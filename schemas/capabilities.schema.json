@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk capabilities --json",
+  "description": "One JSON document on stdout after `yonk capabilities --json`: every leaf command with its usage, flags, exit codes and `--dry-run` mode, plus every error code a `yonk/error` document can carry. Fields are documented in docs/EMBEDDING.md.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "yonk_version", "global_flags", "dry_run_modes", "commands", "error_codes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/capabilities" },
+    "schema_version": { "const": 1 },
+    "yonk_version": { "type": "string" },
+    "global_flags": { "type": "array", "items": { "type": "string" } },
+    "dry_run_modes": {
+      "type": "object",
+      "required": ["preview", "no-op", "refused"],
+      "additionalProperties": false,
+      "properties": {
+        "preview": { "type": "string" },
+        "no-op": { "type": "string" },
+        "refused": { "type": "string" }
+      }
+    },
+    "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+    "error_codes": { "type": "array", "items": { "$ref": "#/$defs/error_code" } }
+  },
+  "$defs": {
+    "command": {
+      "type": "object",
+      "required": ["name", "about", "usage", "flags", "json", "changes_files", "writes", "dry_run", "dry_run_note", "exit_codes"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "The command path, e.g. `queue run`." },
+        "about": { "type": "string" },
+        "usage": { "type": "string" },
+        "flags": { "type": "array", "items": { "type": "string" } },
+        "json": { "type": "boolean", "description": "Whether the command takes `--json`." },
+        "changes_files": { "type": "boolean" },
+        "writes": { "type": ["string", "null"], "description": "What the command writes; null when it only reads." },
+        "dry_run": { "enum": ["preview", "no-op", "refused"] },
+        "dry_run_note": { "type": "string" },
+        "exit_codes": {
+          "type": "object",
+          "description": "Exit code (as a string) to its meaning.",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "error_code": {
+      "type": "object",
+      "required": ["code", "next_step", "retryable"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string" },
+        "next_step": { "type": "string" },
+        "retryable": { "type": "boolean" }
+      }
+    }
+  }
+}

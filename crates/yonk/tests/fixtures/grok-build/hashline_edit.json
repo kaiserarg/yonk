@@ -1,0 +1,33 @@
+{
+  "hookEventName": "pre_tool_use",
+  "sessionId": "grok-1",
+  "workspaceRoot": "@CWD@",
+  "timestamp": "2026-12-13T10:00:00+00:00",
+  "permissionMode": "default",
+  "toolName": "hashline_edit",
+  "toolUseId": "call-3",
+  "toolInput": {
+    "edits": [
+      {
+        "anchor": "2:ab12",
+        "replace": "  return 5;"
+      }
+    ],
+    "file_path": "@FILE@"
+  },
+  "toolInputTruncated": false,
+  "session_id": "grok-1",
+  "permission_mode": "default",
+  "tool_name": "hashline_edit",
+  "tool_input": {
+    "edits": [
+      {
+        "anchor": "2:ab12",
+        "replace": "  return 5;"
+      }
+    ],
+    "file_path": "@FILE@"
+  },
+  "tool_use_id": "call-3",
+  "hook_event_name": "PreToolUse"
+}

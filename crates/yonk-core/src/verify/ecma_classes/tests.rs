@@ -1,0 +1,1145 @@
+use super::super::scan::{scan_file, ANY_MEMBER};
+use super::super::{ChangedEntity, TestMap};
+use crate::Language;
+
+/// Split symbols (`C.m`) and `(class, whole)` of a TypeScript source.
+fn split(lang: Language, src: &str) -> (Vec<String>, Vec<(String, bool)>) {
+    let scan = scan_file(lang, src).expect("parses");
+    let members = scan
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .filter(|n| n.contains('.'))
+        .collect();
+    let classes = scan
+        .classes
+        .iter()
+        .map(|c| (c.name.clone(), c.whole))
+        .collect();
+    (members, classes)
+}
+
+/// (what, language, source, split symbols, `(class, whole)`).
+type SplitCase<'a> = (
+    &'a str,
+    Language,
+    &'a str,
+    &'a [&'a str],
+    &'a [(&'a str, bool)],
+);
+
+#[test]
+fn which_classes_and_members_split() {
+    let ts = Language::TypeScript;
+    let js = Language::JavaScript;
+    let cases: &[SplitCase] = &[
+        (
+            "plain class: methods split; protocol names, accessors with a setter, private methods, fields stay",
+            ts,
+            "export class C {\n  x = 1;\n  #p = 2;\n  run() { return 1; }\n  static make() { return new C(); }\n  get size2() { return 1; }\n  set size2(v) {}\n  toString() { return ''; }\n  then() {}\n  [Symbol.iterator]() {}\n  #hidden() {}\n}\n",
+            &["C.make", "C.run"],
+            &[("C", false)],
+        ),
+        (
+            "not exported, JavaScript",
+            js,
+            "class C {\n  run() { return 1; }\n}\nexport default C;\n",
+            &["C.run"],
+            &[("C", false)],
+        ),
+        (
+            "a base names a class: the graph decides",
+            js,
+            "class A { a() {} }\nclass B extends A { b() {} }\n",
+            &["A.a", "B.b"],
+            &[("A", false), ("B", false)],
+        ),
+        (
+            "decorated class",
+            ts,
+            "@Component()\nexport class C {\n  run() { return 1; }\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "decorated member",
+            ts,
+            "export class C {\n  @Input() run() { return 1; }\n  other() {}\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "static block",
+            js,
+            "class C {\n  static { C.init(); }\n  run() {}\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "passed to a top-level call",
+            js,
+            "class C {\n  run() {}\n}\nObject.assign(C.prototype, mixin);\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "two classes of one name",
+            js,
+            "class C {\n  run() {}\n}\nif (x) {\n  class C {\n    run() {}\n  }\n}\n",
+            &[],
+            &[("C", true), ("C", true)],
+        ),
+        (
+            "nested in a function",
+            js,
+            "function f() {\n  class C {\n    run() {}\n  }\n  return C;\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "extends an expression",
+            js,
+            "class C extends mixin(Base) {\n  run() {}\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "a method named by a string",
+            js,
+            "class C {\n  ['run']() {}\n  other() {}\n}\n",
+            &[],
+            &[("C", true)],
+        ),
+        (
+            "overloads are one member; abstract ones too",
+            ts,
+            "export abstract class C {\n  abstract kind(): string;\n  f(a: number): void;\n  f(a: string): void;\n  f(a: any) {}\n}\n",
+            &["C.f", "C.kind"],
+            &[("C", false)],
+        ),
+    ];
+    for (what, lang, src, members, classes) in cases {
+        let (got_members, got_classes) = split(*lang, src);
+        assert_eq!(got_members, *members, "{what}: members");
+        let classes: Vec<(String, bool)> =
+            classes.iter().map(|(n, w)| (n.to_string(), *w)).collect();
+        assert_eq!(got_classes, classes, "{what}: classes");
+    }
+}
+
+#[test]
+fn computed_lookups_mention_every_member() {
+    let any = ANY_MEMBER.to_string();
+    let class_any = format!("{ANY_MEMBER}C");
+    // (what, source of function or class `f`/`C`, whether `f`'s or
+    // `C.m`'s mentions hold `*`, `*C`)
+    let cases: &[(&str, &str, &str, Option<&String>)] = &[
+        (
+            "built key",
+            "function f(o, n) { return o['get' + n](); }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "template key",
+            "function f(o, n) { return o[`${n}s`]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "called key",
+            "function f(o, n) { return o[norm(n)](); }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "Reflect",
+            "function f(o, n) { return Reflect.get(o, n); }",
+            "f",
+            Some(&any),
+        ),
+        ("eval", "function f(s) { return eval(s); }", "f", Some(&any)),
+        (
+            "lists names",
+            "function f(o) { return Object.getOwnPropertyNames(o); }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "destructures by a built key",
+            "function f(o, n) { const { ['x' + n]: v } = o; return v; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "own class by a built key",
+            "class C { m(u) { return this[u.toLowerCase()]; } n() {} }",
+            "C.m",
+            Some(&class_any),
+        ),
+        (
+            "own class from an arrow function",
+            "class C { m(us) { return us.map((u) => this['a' + u]); } n() {} }",
+            "C.m",
+            Some(&class_any),
+        ),
+        (
+            "`this` of a nested function is not the class",
+            "class C { m(u) { return function () { return this['a' + u]; }; } n() {} }",
+            "C.m",
+            Some(&any),
+        ),
+        (
+            "variable key",
+            "function f(o, k) { return o[k](); }",
+            "f",
+            None,
+        ),
+        (
+            "property key",
+            "function f(o, a) { return o[a.unit]; }",
+            "f",
+            None,
+        ),
+        (
+            "index arithmetic",
+            "function f(a, i) { return a[i + 1]; }",
+            "f",
+            None,
+        ),
+        (
+            "literal object",
+            "function f(k) { return { a: 1 }[k + 'x']; }",
+            "f",
+            None,
+        ),
+        // A key function returning only string literals names only them
+        // (bead yonk-kh18): luxon's `Duration.get`.
+        (
+            "own class by a static key function of literals",
+            "class C {\n  static norm(u) {\n    const n = { hour: 'hours', hours: 'hours' }[u ? u.toLowerCase() : u];\n    if (!n) throw new Error(u);\n    return n;\n  }\n  value(u) { return this[C.norm(u)]; }\n  get hours() { return 1; }\n}",
+            "C.value",
+            None,
+        ),
+        (
+            "key function of literals",
+            "function norm(u) { const n = { h: 'hours' }[u]; return n || 'minutes'; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "key function choosing between literals",
+            "function norm(u) { if (u === 'h') return 'hours'; return u === 'm' ? ('minutes') : ['days', 'weeks'][0]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "key function whose nested function returns a parameter",
+            "function norm(u) { const g = () => u; return 'hours'; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "destructured by a key function of literals",
+            "function norm(u) { return 'hours'; }\nfunction f(o, u) { const { [norm(u)]: v } = o; return v; }",
+            "f",
+            None,
+        ),
+        (
+            "key function may return its parameter",
+            "function norm(u) { return u === 'h' ? 'hours' : u; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function returns a call",
+            "function norm(u) { return u.toLowerCase(); }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function reassigns its variable",
+            "function norm(u) { let n = 'hours'; n = u; return n; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function reassigns its variable in parentheses",
+            "function norm(u) { let n = 'hours'; (n) = u; return n; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function destructures into its variable",
+            "function norm(u) { let n = 'hours'; ({ n } = u); return n; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function returns a variable declared only in a block",
+            "let n = 'x';\nfunction norm(u) { if (u) { const n = 'hours'; } return n; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function looks up a module constant",
+            "const UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function spreads into its lookup",
+            "function norm(u) { return { ...base, h: 'hours' }[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "async key function",
+            "async function norm(u) { return 'hours'; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function shadowed by a parameter",
+            "function norm(u) { return 'hours'; }\nfunction f(o, u, norm) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function passed around",
+            "function norm(u) { return 'hours'; }\nexport const fns = { norm };\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "key function reassigned",
+            "function norm(u) { return 'hours'; }\nnorm = (u) => u;\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "imported key function",
+            "import { norm } from './norm.js';\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "optional call of a key function",
+            "function norm(u) { return 'hours'; }\nfunction f(o, u) { return o[norm?.(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "own class by a patched static key function",
+            "class C {\n  static norm(u) { return 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}\nC.norm = (u) => u;",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static key function patched by a string key",
+            "class C {\n  static norm(u) { return 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}\nC['norm'] = (u) => u;",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static key function of an aliased class",
+            "class C {\n  static norm(u) { return 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}\nexport function f(x) { Object.assign(C, x); }",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static key function of a class passed in parentheses",
+            "class C {\n  static norm(u) { return 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}\nexport function f(x) { Object.assign((C), x); }",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static key function of a class handed out",
+            "class C {\n  static norm(u) { return 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}\nexport const all = [C];",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static key function: `new`, `instanceof`, `extends`, export are fine",
+            "export default class C {\n  static norm(u) { return 'hours'; }\n  static of(x) { return x instanceof C ? x : new C(); }\n  value(u) { return this[C.norm(u)]; }\n}\nclass D extends C {}\nexport { D, C as Dur };",
+            "C.value",
+            None,
+        ),
+        (
+            // Every use of `Duration` in luxon's real `src/duration.js` (at
+            // the benchmark's pinned `f427515a38`; bead yonk-3iny): a
+            // top-level factory, the key function handed to a helper as a
+            // value (which can't replace it), static calls, and the name in
+            // a string. On that file `Duration.get`'s mentions hold no
+            // `*Duration`, and no symbol there mentions `*` at all.
+            "own class by a static key function: luxon's uses of `Duration`",
+            "const INVALID = 'Invalid C';\nfunction clone(dur, alts) { return new C({ ...dur, ...alts }); }\nfunction normalizeObject(obj, fn) { const out = {}; for (const k in obj) out[fn(k)] = obj[k]; return out; }\nexport default class C {\n  static fromObject(obj) {\n    if (typeof obj !== 'object') throw new Error(`C.fromObject: got ${obj}`);\n    return new C({ values: normalizeObject(obj, C.norm) });\n  }\n  static fromLike(x) { return C.isC(x) ? x : C.fromObject(x); }\n  static norm(u) {\n    const n = { hour: 'hours', hours: 'hours' }[u ? u.toLowerCase() : u];\n    if (!n) throw new Error(u);\n    return n;\n  }\n  static isC(o) { return (o && o.isLuxonC) || false; }\n  plus(d) { const dur = C.fromLike(d); return clone(this, dur); }\n  set(values) { return clone(this, { ...this.values, ...normalizeObject(values, C.norm) }); }\n  shiftTo(...units) { units = units.map((u) => C.norm(u)); return units; }\n  toString() { return `C { values: ${JSON.stringify(this.values)} }`; }\n  value(u) { return this[C.norm(u)]; }\n  get hours() { return 1; }\n}",
+            "C.value",
+            None,
+        ),
+        (
+            "own class by an instance key method (a subclass may override it)",
+            "class C {\n  norm(u) { return 'hours'; }\n  value(u) { return this[this.norm(u)]; }\n}",
+            "C.value",
+            Some(&class_any),
+        ),
+        (
+            "own class by a static generator",
+            "class C {\n  static *norm(u) { yield 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}",
+            "C.value",
+            Some(&class_any),
+        ),
+        ("written", "function f(o, k) { o['x' + k] = 1; }", "f", None),
+        // Bead yonk-fr6y: luxon's `simpleParse` writes into its own `{}`
+        // and reads `match[cursor + i]` with a loop counter `i`.
+        (
+            "write into a local object",
+            "function f(keys, v) { const ret = {}; for (let i = 0; i < keys.length; i++) { ret[keys[i]] = v; } return ret; }",
+            "f",
+            None,
+        ),
+        (
+            "luxon simpleParse: index plus a counter",
+            "function f(...keys) {\n  return (match, cursor) => {\n    const ret = {};\n    let i;\n    for (i = 0; i < keys.length; i++) {\n      ret[keys[i]] = parseInteger(match[cursor + i]);\n    }\n    return [ret, null, cursor + i];\n  };\n}",
+            "f",
+            None,
+        ),
+        (
+            "index plus a `for` counter",
+            "function f(a, c) { for (let i = 0; i < 3; i += 1) { if ((i)) a[c + i](); } }",
+            "f",
+            None,
+        ),
+        (
+            "index plus a `var` counter",
+            "function f(a, c) { var i = 0; while (i < 3) { a[i + c](); ++i; } }",
+            "f",
+            None,
+        ),
+        (
+            "plus two parameters",
+            "function f(a, c, i) { return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter given a string",
+            "function f(a, c) { let i = 0; i = 'get'; return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter declared with a string",
+            "function f(a, c) { let i = 'get'; return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter appended to",
+            "function f(a, c, s) { let i = 0; i += s; return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter given a string in a closure",
+            "function f(a, c, xs) { let i = 0; xs.forEach((x) => { i = x; }); return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter destructured into",
+            "function f(a, c, xs) { let i = 0; [i] = xs; return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter of a `for in`",
+            "function f(a, c, o) { let i = 0; for (i in o) {} return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "`var` without a number redeclares a parameter",
+            "function f(a, c, i) { var i; return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "`var` counter given a string elsewhere in the function",
+            "function f(a, c) { if (c) { var i = 'get'; } for (var i = 0; i < 3; i++) { a[c + i](); } }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter of another block",
+            "function f(a, c, i) { { let i = 0; } return a[c + i]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "counter of the outer function",
+            "function f(a, c, xs) { let i = 0; return xs.map((x) => a[c + i]); }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "only counted",
+            "function f(o) { return Object.getOwnPropertyNames(o).length; }",
+            "f",
+            None,
+        ),
+    ];
+    for (what, src, symbol, want) in cases {
+        let scan = scan_file(Language::JavaScript, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol} in {:?}", scan.symbols));
+        let got = sym.strs.iter().find(|s| s.starts_with(ANY_MEMBER));
+        assert_eq!(got, *want, "{what}: {:?}", sym.strs);
+    }
+    // TypeScript: a cast of literals is still literals.
+    let scan = scan_file(
+        Language::TypeScript,
+        "function norm(u: string): string {\n  const n = { h: 'hours' }[u];\n  return n as string;\n}\nexport function f(o: any, u: string) { return o[norm(u)!]; }\n",
+    )
+    .expect("parses");
+    let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+    assert!(
+        !f.strs.iter().any(|s| s.starts_with(ANY_MEMBER)),
+        "{:?}",
+        f.strs
+    );
+    // `with` is sloppy-mode JavaScript only.
+    let scan = scan_file(
+        Language::JavaScript,
+        "function f(o) { with (o) { run(); } }",
+    )
+    .expect("parses");
+    assert!(scan.symbols[0].strs.contains(&any), "{:?}", scan.symbols);
+}
+
+/// The `ts-members` fixture: two classes using each other through a
+/// barrel (luxon's `DateTime` and `Duration`), a base from outside the
+/// repo, a TypeScript family with an abstract method and overloads.
+#[test]
+fn a_method_reaches_only_tests_that_name_it_and_reach_its_class() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-members");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        let mut out: Vec<String> = names
+            .iter()
+            .map(|n| match *n {
+                "add" | "scale" => format!("tests/{n}.test.ts"),
+                _ => format!("tests/{n}.test.js"),
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    // Every test reaching `DateTime`: `get` through `Duration.plusTo`
+    // (`Duration.get` may call any `Duration` member).
+    let date_time = t(&["built", "get", "human", "iso", "string"]);
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        // Only the test calling `diff`, and `callBuilt`'s caller, which
+        // may call any member of what it reaches.
+        ("src/datetime.js", "DateTime.diff", t(&["built", "human"])),
+        // `toString` (a protocol name, so part of the class) calls
+        // `toISO`: every test reaching `DateTime`, through the barrel.
+        ("src/datetime.js", "DateTime.toISO", date_time.clone()),
+        ("src/util.js", "fmt", date_time.clone()),
+        ("src/datetime.js", "DateTime", date_time.clone()),
+        ("src/datetime.js", "DateTime.fromMillis", date_time),
+        // `this[key()]` in `Duration.get`: it may call every `Duration` member.
+        ("src/duration.js", "Duration.plusTo", t(&["built", "get"])),
+        (
+            "src/duration.js",
+            "Duration.toHuman",
+            t(&["built", "get", "human"]),
+        ),
+        ("src/util.js", "pad", t(&["built", "get", "human", "scale"])),
+        // A getter is mentioned by its name.
+        (
+            "src/duration.js",
+            "Duration.get hours",
+            t(&["built", "get", "human"]),
+        ),
+        // A string names a member (`vi.spyOn(d, 'span')`).
+        (
+            "src/duration.js",
+            "Duration.span",
+            t(&["built", "get", "spy"]),
+        ),
+        ("src/util.js", "span", t(&["built", "get", "spy"])),
+        ("src/duration.js", "Duration.get", t(&["built", "get"])),
+        (
+            "src/duration.js",
+            "Duration",
+            t(&["built", "get", "human", "spy"]),
+        ),
+        // A base from outside the repo calls methods by name: the class
+        // stays whole.
+        ("src/widget.js", "Widget.render", t(&["widget"])),
+        ("src/util.js", "widgetHelper", t(&["widget"])),
+        // A TypeScript family: `describe` calls `this.kind()`, an
+        // override; overloads are one member.
+        ("src/money.ts", "Money.add", t(&["add"])),
+        ("src/money.ts", "Money.scale", t(&["scale"])),
+        ("src/money.ts", "Money.kind", t(&["scale"])),
+        ("src/money.ts", "Base.kind", t(&["scale"])),
+        ("src/money.ts", "Base.describe", t(&["scale"])),
+        ("src/money.ts", "Money", t(&["add", "scale"])),
+        // Names `toISO` and `toHuman` but reaches no class.
+        ("src/util.js", "plainHelper", t(&["scale", "unrelated"])),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
+    }
+}
+
+/// A variable key that may hold a name built by concatenation or a
+/// template elsewhere in the file mentions every member (bead yonk-liyg).
+#[test]
+fn variable_keys_holding_built_names_mention_every_member() {
+    let any = ANY_MEMBER.to_string();
+    // (what, source, symbol, whether its mentions hold `*`)
+    let cases: &[(&str, &str, &str, bool)] = &[
+        (
+            "built into a local",
+            "function f(o, n) { const k = 'get' + n; return o[k](); }",
+            "f",
+            true,
+        ),
+        (
+            "built into a module variable",
+            "const k = `${unit}s`;\nfunction f(o) { return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "appended to",
+            "function f(o, n) { let k = n; k += 's'; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "through a variable that holds a built name",
+            "function f(o, n) { const a = n + 'x'; const k = a; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "built by a caller",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u) { return get(o, 'to' + u); }",
+            "get",
+            true,
+        ),
+        (
+            "templated by a caller",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u) { return get(o, `to${u}`); }",
+            "get",
+            true,
+        ),
+        (
+            "built by a caller of a caller",
+            "function get(o, k) { return o[k](); }\nfunction mid(o, k) { return get(o, k); }\nfunction f(o, u) { return mid(o, 'to' + u); }",
+            "get",
+            true,
+        ),
+        (
+            "caller passes a variable it built",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u) { const n = 'to' + u; return get(o, n); }",
+            "get",
+            true,
+        ),
+        (
+            "arrow function in a const, a default parameter",
+            "const get = (o, k = 'a') => o[k];\nfunction f(o, u) { return get(o, u.concat('s')); }",
+            "get",
+            true,
+        ),
+        (
+            "TypeScript-style method called through a receiver",
+            "class C { get(k) { return this[k]; } n() {} }\nfunction f(c, u) { return c.get('a' + u); }",
+            "C.get",
+            true,
+        ),
+        (
+            "a spread argument may hold anything",
+            "function get(o, k) { return o[k](); }\nfunction f(args) { return get(...args); }",
+            "get",
+            true,
+        ),
+        (
+            "callers pass literals",
+            "function get(o, k) { return o[k](); }\nfunction f(o) { return get(o, 'toISO'); }",
+            "get",
+            false,
+        ),
+        (
+            "callers pass a variable",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u) { return get(o, u); }",
+            "get",
+            false,
+        ),
+        (
+            "a built name at another position",
+            "function get(o, k, s) { return o[k](s); }\nfunction f(o) { return get(o, 'toISO', 'a' + o); }",
+            "get",
+            false,
+        ),
+        (
+            "arithmetic on an index",
+            "function f(a) { let i = 0; i += 1; const j = i + 1; return a[i] + a[j]; }",
+            "f",
+            false,
+        ),
+        (
+            "an anonymous callback",
+            "function f(o, ks) { return ks.map((k) => o[k]); }",
+            "f",
+            false,
+        ),
+    ];
+    for (what, src, symbol, want) in cases {
+        let scan = scan_file(Language::JavaScript, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol} in {:?}", scan.symbols));
+        assert_eq!(sym.strs.contains(&any), *want, "{what}: {:?}", sym.strs);
+    }
+    // TypeScript parameters, `this` included.
+    let scan = scan_file(
+        Language::TypeScript,
+        "function get(this: Window, o: any, k?: string) { return o[k](); }\nfunction f(o: any, u: string) { return get.call(window, o, 'to' + u) || get(o, `to${u}`); }",
+    )
+    .expect("parses");
+    assert!(
+        scan.symbols
+            .iter()
+            .any(|s| s.name == "get" && s.strs.contains(&any)),
+        "{:?}",
+        scan.symbols
+    );
+}
+
+/// The `ts-forward` fixture: a lookup by a parameter (`call(o, key)`)
+/// whose caller in another file builds the name (`call(d, 'to' + unit)`)
+/// reaches every member; one whose callers pass literals (`pick`) only
+/// what they name (bead yonk-liyg).
+#[test]
+fn a_name_built_in_another_file_reaches_every_member() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-forward");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("src/duration.js", "Duration.toHours", &["hours", "human"]),
+        ("src/duration.js", "Duration.toDays", &["human", "pick"]),
+        ("src/lookup.js", "pick", &["pick"]),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        let want: Vec<String> = want.iter().map(|t| format!("tests/{t}.test.js")).collect();
+        assert_eq!(got, want, "{path}::{entity}");
+    }
+}
+
+/// The `ts-literal-keys` fixture (bead yonk-kh18): luxon's `Duration.get`
+/// looks a member up by `this[Duration.normalizeUnit(unit)]`, and
+/// `normalizeUnit` returns only string literals, so `get` reaches only the
+/// members those name (`pick` likewise through a top-level `unitKey`); `lookup`'s key function may return a built name,
+/// so it still reaches every member.
+#[test]
+fn a_key_function_of_literals_reaches_only_the_members_it_names() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-literal-keys");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("tests/{n}.test.js")).collect()
+    };
+    let cases: &[(&str, Vec<String>)] = &[
+        // Named by `unitKey` only: not `get`'s test.
+        ("Duration.get days", t(&["human", "lookup", "pick"])),
+        ("Duration.toHuman", t(&["human", "lookup"])),
+        // Named by `normalizeUnit`: `get`'s test, through it, not `pick`'s.
+        ("Duration.get hours", t(&["get", "lookup"])),
+        ("Duration.get minutes", t(&["get", "lookup"])),
+        // `lookup` may call any member.
+        ("Duration.normalizeUnit", t(&["get", "lookup"])),
+        ("Duration.get", t(&["get", "lookup"])),
+        ("Duration.loose", t(&["lookup"])),
+        ("unitKey", t(&["lookup", "pick"])),
+    ];
+    for (entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity("src/duration.js", *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{entity}");
+    }
+}
+
+/// `this.name` in a method of a top-level class, and a method's own name,
+/// name a member of that class's lineage (bead yonk-j2rm): only such
+/// mentions, in methods whose
+/// `this` is the instance, of a class whose prototype the file leaves
+/// alone, go to [`Symbol::this_refs`](super::super::scan::Symbol::this_refs).
+#[test]
+fn this_member_mentions_name_their_class() {
+    // (what, source, symbol, its `this_refs`)
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "a method calling a sibling",
+            "class C { a() { return this.b(); } b() {} }",
+            "C.a",
+            &["C.a", "C.b"],
+        ),
+        (
+            "a protocol method, part of the class",
+            "class C { toJSON() { return this.toISO(); } toISO() {} }",
+            "C",
+            &["C.toISO", "C.toJSON"],
+        ),
+        (
+            "an arrow function keeps `this`",
+            "class C { a(xs) { return xs.map(() => this.b()); } b() {} }",
+            "C.a",
+            &["C.a", "C.b"],
+        ),
+        (
+            "exported, a static method",
+            "export class C { static a() { return this.b(); } static b() {} }",
+            "C.a",
+            &["C.a", "C.b"],
+        ),
+        (
+            "also named another way",
+            "class C { a(o) { return this.b() + o.b(); } b() {} }",
+            "C.a",
+            &["C.a"],
+        ),
+        (
+            "also named by a bare identifier",
+            "class C { a() { const { b } = this; return this.b() + b; } b() {} }",
+            "C.a",
+            &["C.a"],
+        ),
+        (
+            "a plain function binds its own `this`",
+            "class C { a(xs) { return xs.map(function () { return this.b(); }); } b() {} }",
+            "C.a",
+            &["C.a"],
+        ),
+        (
+            "an object literal's method",
+            "class C { a() { return { f() { return this.b(); } }; } b() {} }",
+            "C.a",
+            &["C.a"],
+        ),
+        (
+            "a class expression",
+            "const C = class { a() { return this.b(); } b() {} };",
+            "C",
+            &[],
+        ),
+        (
+            "a nested class",
+            "function f() { return class D { a() { return this.b(); } }; }",
+            "f",
+            &[],
+        ),
+        (
+            "the file touches its prototype",
+            "class C { a() { return this.b(); } b() {} }\nC.prototype.x = 1;",
+            "C.a",
+            &[],
+        ),
+        (
+            "a computed or private name",
+            "class C { #p() {} a() { return this['b']() + this.#p(); } b() {} }",
+            "C.a",
+            &["C.a"],
+        ),
+    ];
+    for (what, src, symbol, want) in cases {
+        let scan = scan_file(Language::JavaScript, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol} in {:?}", scan.symbols));
+        assert_eq!(sym.this_refs, *want, "{what}");
+        // The plain mention is kept for everything else that reads refs.
+        for w in want.iter() {
+            let name = w.split_once('.').expect("Class.name").1;
+            assert!(sym.refs.iter().any(|r| r == name), "{what}: {:?}", sym.refs);
+        }
+    }
+    // TypeScript: a field initializer's `this` is the instance, but the
+    // field is no method: left to the plain mention.
+    let scan = scan_file(
+        Language::TypeScript,
+        "class C { f = () => this.b(); a(): number { return this.b(); } b(): number { return 1; } }",
+    )
+    .expect("parses");
+    let refs = |name: &str| -> Vec<String> {
+        scan.symbols
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.this_refs.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(refs("C.a"), ["C.a", "C.b"]);
+    assert!(refs("C").is_empty(), "{:?}", scan.symbols);
+}
+
+/// The `ts-this-members` fixture (bead yonk-j2rm): luxon's
+/// `DateTime.toJSON` calls `this.toISO()`, which is `DateTime.toISO`, not
+/// `Duration.toISO`, though the test reaches both classes; `this.m()` in
+/// a family reaches the bases' and subclasses' `m`; a `this` that may be
+/// another object keeps reaching every reached class's `m`.
+#[test]
+fn this_member_calls_reach_only_their_class_lineage() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-this-members");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("tests/{n}.test.js")).collect()
+    };
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        // Not `json`, which reaches `Duration` but calls only `DateTime`'s.
+        ("src/duration.js", "Duration.toISO", t(&["iso"])),
+        ("src/duration.js", "Duration.toHuman", t(&["json"])),
+        ("src/datetime.js", "DateTime.toISO", t(&["json"])),
+        // `describe`'s `this.area()`: the subclasses' overrides and the
+        // base's own, not `Other.area`'s (which `square` also reaches),
+        // except where `this` may be anything: a plain function in `each`,
+        // a class whose prototype is touched, a class that stays whole.
+        ("src/shapes.js", "Square.area", t(&["each", "square"])),
+        ("src/shapes.js", "Circle.area", t(&["each", "square"])),
+        ("src/shapes.js", "Shape.area", t(&["each", "square"])),
+        (
+            "src/shapes.js",
+            "Other.area",
+            t(&["each", "legacy", "widget"]),
+        ),
+        // `Square.label`'s `this.name()` is inherited from `Shape`.
+        ("src/shapes.js", "Shape.name", t(&["label", "square"])),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
+    }
+}
+
+/// `inst.name` on a `const inst` of the same function holding a new
+/// instance of a top-level class `C` (`new C(...)`, or a static factory
+/// of `C` that only returns `new C(...)` / `new this(...)`) names a member
+/// of `C`'s lineage, like `this.name` (bead yonk-88k3). Anything that may
+/// bind `inst` or `C` to something else keeps the plain mention.
+#[test]
+fn local_receiver_mentions_name_their_class() {
+    let js = Language::JavaScript;
+    let ts = Language::TypeScript;
+    // (what, language, source, symbol, its `this_refs`)
+    let cases: &[(&str, Language, &str, &str, &[&str])] = &[
+        (
+            "`new C()` in a static method",
+            js,
+            "class C { static a() { const i = new C(); return i.b(); } b() {} }",
+            "C.a",
+            &["C.a", "C.b"],
+        ),
+        (
+            "`new C()` in a top-level function",
+            js,
+            "class C { b() {} }\nfunction f() { const i = new C(1); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "an arrow function in between keeps the binding",
+            js,
+            "class C { b() {} }\nfunction f(xs) { const i = new C(); return xs.map((x) => i.b(x)); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "a static factory returning `new this()`",
+            js,
+            "class C { static make() { return new this(); } b() {} }\nfunction f() { const i = C.make(); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "a static factory returning `new C()` on every path",
+            js,
+            "class C { static make(x) { if (x) { return new C(x); } return new C(0); } b() {} }\nfunction f() { const i = C.make(1); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "a factory that may return something else",
+            js,
+            "class C { static make(x) { if (x) return {}; return new C(); } b() {} }\nfunction f() { const i = C.make(1); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a factory's nested function returns don't count, the method has none",
+            js,
+            "class C { static make() { const g = () => { return new C(); }; g(); } b() {} }\nfunction f() { const i = C.make(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "an async factory returns a promise",
+            js,
+            "class C { static async make() { return new C(); } b() {} }\nfunction f() { const i = C.make(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "an instance method is no factory",
+            js,
+            "class C { make() { return new C(); } b() {} }\nfunction f() { const i = C.make(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "`let` may be reassigned",
+            js,
+            "class C { b() {} }\nfunction f() { let i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "an arrow parameter shadows the receiver",
+            js,
+            "class C { b() {} }\nfunction f(xs) { const i = new C(); return xs.map((i) => i.b()); }",
+            "f",
+            &[],
+        ),
+        (
+            "an inner block declares it again",
+            js,
+            "class C { b() {} }\nfunction f(o) { const i = new C(); { const i = o; return i.b(); } }",
+            "f",
+            &[],
+        ),
+        (
+            "a destructuring declares it again",
+            js,
+            "class C { b() {} }\nfunction f(o, xs) { const i = new C(); return xs.map(({ i }) => i.b()); }",
+            "f",
+            &[],
+        ),
+        (
+            "a parameter shadows the class",
+            js,
+            "class C { b() {} }\nfunction f(C) { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "an enclosing function's parameter shadows the class",
+            js,
+            "class C { b() {} }\nfunction f(C) { return () => { const i = new C(); return i.b(); }; }",
+            "f",
+            &[],
+        ),
+        (
+            "not a class of the file",
+            js,
+            "import { C } from './c.js';\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "two receivers of two classes, one name",
+            js,
+            "class C { b() {} }\nclass D { b() {} }\nfunction f() { const i = new C(); const j = new D(); return i.b() + j.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "the file touches the class's prototype",
+            js,
+            "class C { b() {} }\nC.prototype.x = 1;\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a module-level `const` is no function's",
+            js,
+            "class C { b() {} }\nconst i = new C();\nexport function f() { return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "TypeScript, with a type annotation",
+            ts,
+            "class C { b(): number { return 1; } }\nfunction f(): number { const i: C = new C(); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "TypeScript, a nested class shadows it",
+            ts,
+            "class C { b(): number { return 1; } }\nfunction f(): number { class C { b(): number { return 2; } } const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+    ];
+    for (what, lang, src, symbol, want) in cases {
+        let scan = scan_file(*lang, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol} in {:?}", scan.symbols));
+        assert_eq!(sym.this_refs, *want, "{what}");
+        assert!(sym.refs.iter().any(|r| r == "b"), "{what}: {:?}", sym.refs);
+    }
+}
+
+/// The `ts-local-receivers` fixture (bead yonk-88k3): luxon's
+/// `DateTime.fromObject` calls `inst.toISO()` on `const inst = new
+/// DateTime(...)`, which is never `Duration.toISO`, though the test reaches
+/// both classes. A receiver from a factory that may return something else
+/// keeps reaching every reached class's `toISO`.
+#[test]
+fn local_receiver_calls_reach_only_their_class_lineage() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-local-receivers");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("tests/{n}.test.js")).collect()
+    };
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        // Not `object` or `factory`: they reach `Duration` but call
+        // only `DateTime.toISO`.
+        ("src/duration.js", "Duration.toISO", t(&["iso", "parsed"])),
+        (
+            "src/datetime.js",
+            "DateTime.toISO",
+            t(&["factory", "object", "parsed"]),
+        ),
+        (
+            "src/duration.js",
+            "Duration.toHuman",
+            t(&["factory", "object", "parsed"]),
+        ),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
+    }
+}

@@ -1,0 +1,63 @@
+{
+  "name": "yonk-test",
+  "networks": {
+    "back": {
+      "name": "backnet",
+      "ipam": {}
+    },
+    "ext": {
+      "name": "proxy",
+      "ipam": {},
+      "external": true
+    }
+  },
+  "services": {
+    "host": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx",
+      "network_mode": "host"
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx",
+      "networks": {
+        "back": null,
+        "ext": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "shared",
+          "target": "/c",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 3001,
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "host_ip": "::1",
+          "target": 7000,
+          "published": "7000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "shared": {
+      "name": "cache"
+    }
+  }
+}

@@ -1,0 +1,1274 @@
+//! Git's clean line merge that drops a binding the other side still uses
+//! (bead yonk-o35y).
+//!
+//! One side removes an import (or deletes a definition) together with its
+//! uses; the other side adds a new use of it, away from the import block.
+//! The edits don't touch, so git's line merge is clean, and the result calls
+//! a name nothing binds. The entity merge makes the same choice (each unit
+//! changed on one side only), and validation rejects it
+//! ([`Rejection::UnresolvedName`](crate::validate::Rejection)); git's clean
+//! line merge must not then be returned either.
+//!
+//! [`unresolved`] runs the semantic checks on git's result, and [`units`]
+//! picks the units that removed the names they flag: the import units, and
+//! (bead yonk-pxp6) the definitions one side deleted or renamed while the
+//! other side added a call to them, a read through a member
+//! (`jsonCodec.encode`, bead yonk-1a81) or a plain value read (`[foo]`,
+//! `f(foo)`, bead yonk-7l79). The merge emits those
+//! as conflicts, so the person merging sees the removal next to the kept
+//! version and decides.
+
+use super::mentions;
+use crate::checks::{check_parsed, FindingKind};
+use crate::matching::{Change, EntityChange, Sources};
+use crate::parse::Parsed;
+use crate::{Entity, EntityKind, Language};
+use std::collections::HashSet;
+
+mod reads;
+
+/// The names the merged text uses but one side stopped binding (renamed,
+/// deleted, or no longer imported): the checks' broken references. Base,
+/// ours and theirs come parsed: only `merged` is parsed here.
+pub(super) fn unresolved(
+    lang: Language,
+    src: Sources,
+    parsed: [&Parsed; 3],
+    merged: &str,
+) -> Vec<String> {
+    let [b, o, t] = parsed;
+    let mut names: Vec<String> = check_parsed(
+        lang,
+        [src.base, src.ours, src.theirs, merged],
+        [Some(b), Some(o), Some(t), None],
+    )
+    .into_iter()
+    .filter(|f| f.kind == FindingKind::BrokenReference)
+    .map(|f| f.symbol)
+    .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The `names` ([`unresolved`]) a side lost a binding for: each is a real
+/// break in the merged text. A side that uses the name without binding it
+/// gets it some other way (a test runner's global `expect`, an ambient
+/// type): not a binding the merge lost, so left out. Only bare uses count
+/// (bead yonk-mvsb): `obj.expect`, a key `expect: 1` or Python's
+/// `mock.expect` name a member, not the name in scope.
+///
+/// That holds even when the other side added uses written for the dropped
+/// import (chai's `expect(x).to.equal(y)` under the runner's global): only
+/// validation of a clean entity merge rejects that, never git's clean
+/// result (bead yonk-6fm5, see `checks::check_parsed_strict`).
+///
+/// With `definitions`, a top-level definition of the name binds it too (a
+/// `const jsonCodec` one side deleted along with its uses, bead yonk-7f1z);
+/// without, only an import does, which is what [`units`] wants for its
+/// import units (definitions have their own rule there).
+pub(super) fn lost<'a>(
+    lang: Language,
+    units: [&[Entity]; 3],
+    src: Sources,
+    parsed: [&Parsed; 3],
+    names: &'a [String],
+    definitions: bool,
+) -> Vec<&'a str> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let texts = [src.base, src.ours, src.theirs];
+    let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
+    // Each side's bare uses of the names, by offset: one tree walk a side.
+    let uses: [Option<Vec<(&str, usize)>>; 2] =
+        [1, 2].map(|v| crate::checks::bare_uses(lang, &parsed[v].tree, texts[v], &wanted));
+    let unbound_use = |n: &str| {
+        (1..3).any(|v| {
+            let (mut bound, mut used) = (false, false);
+            for e in units[v] {
+                let Some(t) = texts[v].get(e.span.clone()) else {
+                    continue;
+                };
+                if definitions && e.kind != EntityKind::Interstitial && e.name == n {
+                    bound = true;
+                } else if e.kind == EntityKind::Import {
+                    bound |= t.lines().any(|l| mentions(l, n));
+                } else {
+                    used |= match &uses[v - 1] {
+                        Some(at) => at.iter().any(|&(m, i)| m == n && e.span.contains(&i)),
+                        // No pack (can't happen for a parsed file): any
+                        // whole-word mention counts, as before.
+                        None => t.lines().any(|l| mentions(l, n)),
+                    };
+                }
+            }
+            used && !bound
+        })
+    };
+    wanted.into_iter().filter(|n| !unbound_use(n)).collect()
+}
+
+/// Indexes in `changes` of the units that removed a name git's clean
+/// result `merged` still uses: the import units that bound one of
+/// `imports` (as [`lost`] returns them) in base and that the two sides left
+/// different (one side removed an import the other side's code still
+/// needs), and the top-level definitions of one of `names` ([`unresolved`])
+/// that a side deleted or renamed while the other side added a bare call to
+/// it, a read through a member or a plain value read (beads yonk-pxp6,
+/// yonk-1a81 and yonk-7l79, see [`definitions`]). A lost definition whose
+/// only new uses the rules there do not count (a Go deletion the file never
+/// used, a read the other side's own local shadows) leaves git's clean
+/// result standing, flagged (bead yonk-7f1z). `parsed` are base's, ours'
+/// and theirs' parses, reused for the value reads.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn units(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    parsed: [&Parsed; 3],
+    src: Sources,
+    names: &[String],
+    imports: &[&str],
+    merged: &str,
+) -> HashSet<usize> {
+    if names.is_empty() {
+        return HashSet::new();
+    }
+    let mut out: HashSet<usize> = changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.kind == EntityKind::Import
+                && text(units[1], src.ours, c.ours.index)
+                    != text(units[2], src.theirs, c.theirs.index)
+                && text(units[0], src.base, c.base)
+                    .is_some_and(|was| imports.iter().any(|n| was.lines().any(|l| mentions(l, n))))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    out.extend(definitions(
+        lang, changes, units, parsed, src, names, merged,
+    ));
+    out
+}
+
+/// The definition units of [`units`]: a top-level definition named `n` (one
+/// of `names`) that one side deleted or renamed and the other side kept
+/// under its name, where git's clean result `merged` uses `n` and the
+/// removing side uses it nowhere.
+///
+/// The checks match names only (a deleted `run` collides with any `x.run`,
+/// a comment or a method `run() {}`), so only bare uses count here (see
+/// [`calls`]): a call `n(` not after `.`, `::`, `->` or a defining keyword,
+/// and not a method header; or a member read `n.x` / `n?.x` (bead
+/// yonk-1a81: a false clean merge is the worst bug, so a deleted constant
+/// the other side still reads conflicts like a deleted function it still
+/// calls) not after `.`, `::`, `->`, `@`, a quote or `/`; both outside
+/// comment lines. Since bead yonk-7l79 a plain value read counts too
+/// (`[n]`, `f(n)`, `x = n`, `{ n }`, a type `x: N`): read off the syntax
+/// tree ([`reads::reads`]), so keys, keyword arguments, members, comments
+/// and strings named `n` never count, nor does a read inside a scope that
+/// binds `n` itself (a parameter or local of that name). A removing side
+/// that still uses `n`, or
+/// imports it, gets it from elsewhere (it moved the definition to another
+/// file): no conflict. In Go a deleted definition may have moved to another
+/// file of the package with no import at all, so a deletion counts only
+/// where the removing side also dropped calls base made in this file; a
+/// rename in place always counts.
+fn definitions(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    parsed: [&Parsed; 3],
+    src: Sources,
+    names: &[String],
+    merged: &str,
+) -> Vec<usize> {
+    let texts = [src.base, src.ours, src.theirs];
+    let mut out = Vec::new();
+    for (i, c) in changes.iter().enumerate() {
+        if matches!(
+            c.kind,
+            EntityKind::Import | EntityKind::Interstitial | EntityKind::Statement
+        ) {
+            continue;
+        }
+        let Some(def) = c.base.and_then(|b| units[0].get(b)) else {
+            continue;
+        };
+        let Some(name) = names.iter().find(|n| **n == def.name) else {
+            continue;
+        };
+        let kept = |ch: &Change| matches!(ch, Change::Unchanged | Change::Modified);
+        let removed = |ch: &Change| match ch {
+            Change::Deleted => Some(false),
+            Change::Renamed { .. } => Some(true),
+            _ => None,
+        };
+        let (v, renamed) = match (removed(&c.ours.change), removed(&c.theirs.change)) {
+            (Some(r), None) if kept(&c.theirs.change) => (1, r),
+            (None, Some(r)) if kept(&c.ours.change) => (2, r),
+            _ => continue,
+        };
+        let own = units[v]
+            .iter()
+            .filter_map(|e| Some((e.kind, texts[v].get(e.span.clone())?)));
+        let mut elsewhere = false;
+        for (kind, t) in own {
+            elsewhere |= match kind {
+                // An import of the name, or one that binds names unseen
+                // (Python's `from m import *`, Go's `import . "m"`), may
+                // bring it back (bead yonk-r2ga).
+                EntityKind::Import => t.lines().any(|l| mentions(l, name) || star_import(lang, l)),
+                _ => calls(t, name) > 0,
+            };
+        }
+        // Text rules first; the value reads parse (merged) or walk a tree
+        // only when those found nothing.
+        if elsewhere
+            || (calls(merged, name) == 0 && !reads::reads(lang, merged, None, name))
+            || reads::reads(lang, texts[v], Some(parsed[v]), name)
+        {
+            continue;
+        }
+        if lang == Language::Go
+            && !renamed
+            && calls(src.base, name) == 0
+            && !reads::reads(lang, src.base, Some(parsed[0]), name)
+        {
+            continue;
+        }
+        out.push(i);
+    }
+    out
+}
+
+/// Whether import line `l` binds names it doesn't spell out: Python's
+/// `from m import *` or Go's dot import (`import . "m"`, or `. "m"` inside
+/// an import block).
+fn star_import(lang: Language, l: &str) -> bool {
+    match lang {
+        Language::Python => l.contains("import *"),
+        Language::Go => l.trim_start().starts_with(". \"") || l.contains("import . \""),
+        _ => false,
+    }
+}
+
+/// How many bare uses of `name` `text` has (see [`definitions`]): calls
+/// `name(` and member reads `name.x` / `name?.x` (bead yonk-1a81: a
+/// deleted `const jsonCodec` read as `jsonCodec.encode(...)` is as lost as
+/// a deleted function called bare).
+fn calls(text: &str, name: &str) -> usize {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut n = 0;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if ["//", "#", "/*", "*"]
+            .iter()
+            .any(|p| trimmed.starts_with(p))
+        {
+            continue;
+        }
+        for (i, _) in line.match_indices(name) {
+            let (before, after) = (&line[..i], &line[i + name.len()..]);
+            if before.chars().next_back().is_some_and(ident)
+                || after.chars().next().is_some_and(ident)
+            {
+                continue;
+            }
+            if let Some(member) = member_access(after) {
+                // A receiver: not a member itself, a decorator
+                // (`@run.setter`) or a file name in a string or path
+                // (`"run.sh"`, `./run.ts`).
+                if !before.ends_with(['.', ':', '>', '@', '\'', '"', '`', '/', '\\'])
+                    && member.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+                {
+                    n += 1;
+                }
+                continue;
+            }
+            let Some(args) = after.trim_start().strip_prefix('(') else {
+                continue;
+            };
+            let before = before.trim_end();
+            if not_bare(before)
+                || before
+                    .rsplit(|c: char| !ident(c))
+                    .next()
+                    .is_some_and(|w| DEFINES.contains(&w))
+            {
+                continue;
+            }
+            if method_header(args) {
+                continue;
+            }
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The member name after `.` or `?.` that starts `after`, if any.
+fn member_access(after: &str) -> Option<&str> {
+    after
+        .strip_prefix("?.")
+        .or_else(|| after.strip_prefix('.').filter(|m| !m.starts_with('.')))
+}
+
+/// Whether `before`, the trimmed text ahead of `name(`, makes it something
+/// other than a bare call: a member (`x.run(`, `Mod::run(`, `p->run(`), a
+/// Go method header (`func (t *T) run(`), or other text after a lone `>`
+/// (JSX such as `<p>run(x)</p>`). A lone `:` (an object value such as
+/// `data: run(x)`, a ternary or a `case`) and an arrow's `=>` still leave a
+/// bare call; object keys and type annotations never reach here, as their
+/// name is followed by `:` rather than `(`.
+fn not_bare(before: &str) -> bool {
+    if before.ends_with("::") || before.ends_with("->") {
+        return true;
+    }
+    if before.ends_with("=>") {
+        return false;
+    }
+    before.ends_with(['.', '>', ')'])
+}
+
+/// Keywords that put a definition's name right after them.
+const DEFINES: &[&str] = &[
+    "def", "function", "func", "fn", "class", "async", "get", "set",
+];
+
+/// Whether `args`, the rest of a line after `name(`, closes the parentheses
+/// on that line and goes on with `{` or `:` (a method header such as
+/// `run() {` or `run(): void {`, not a call).
+fn method_header(args: &str) -> bool {
+    let mut depth = 1usize;
+    for (i, c) in args.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = args[i + 1..].trim_start();
+                    return rest.starts_with('{') || rest.starts_with(':');
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The text of unit `i` of `v` in `src`, if any.
+fn text<'a>(v: &[Entity], src: &'a str, i: Option<usize>) -> Option<&'a str> {
+    src.get(v.get(i?)?.span.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::merge::{merge_files_report, MergeStrategy};
+    use crate::{MergeOptions, MergeOutcome};
+    use std::path::Path;
+
+    macro_rules! fixture {
+        ($dir:literal, $ext:literal) => {
+            (
+                concat!("f.", $ext),
+                include_str!(concat!("../../../../tests/fixtures/", $dir, "/base.", $ext)),
+                include_str!(concat!("../../../../tests/fixtures/", $dir, "/ours.", $ext)),
+                include_str!(concat!(
+                    "../../../../tests/fixtures/",
+                    $dir,
+                    "/theirs.",
+                    $ext
+                )),
+            )
+        };
+    }
+
+    /// Git merges each cleanly and leaves a name unbound. Yonk conflicts on
+    /// the import block alone, in both directions; the rest merges.
+    #[test]
+    fn conflict_is_on_the_import_block() {
+        let cases = [
+            ("sinon", fixture!("git_clean_drops_used_import", "ts")),
+            (
+                "sinon",
+                fixture!("git_clean_drops_used_import_in_place", "ts"),
+            ),
+            ("mock", fixture!("git_clean_drops_used_import_py", "py")),
+            ("strings", fixture!("git_clean_drops_used_import_go", "go")),
+        ];
+        for (name, (path, base, ours, theirs)) in cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let r = merge_files_report(Path::new(path), base, o, t, &MergeOptions::default())
+                    .unwrap();
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{path}: {r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{path}: {merged}");
+                // Git's clean result left a name dangling: a break caught.
+                assert!(r.breaks > 0, "{path}: {r:?}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                let block = &merged[start..end];
+                assert!(block.contains(name), "{path}: {merged}");
+                // The other side's new use stays, outside the conflict.
+                assert!(
+                    merged[end..].contains(&format!("{name}.")),
+                    "{path}: {merged}"
+                );
+            }
+        }
+    }
+
+    /// Bead yonk-mvsb: the import-removing side still spells the name, but
+    /// only as a member or key (`env.sinon`, `{ sinon: true }`, Python's
+    /// `mocker.mock`, `stub(mock=1)`), never as a bare use: it doesn't get
+    /// the name some other way, so the binding is lost and the import block
+    /// conflicts, as when it drops every mention. Before, any whole-word
+    /// mention hid the loss and git's clean result came back.
+    #[test]
+    fn member_uses_on_the_removing_side_do_not_hide_a_lost_import() {
+        let (path, base, ours, theirs) = fixture!("git_clean_drops_used_import", "ts");
+        let ts = ours.replace(
+            "const spy = vi.fn();",
+            "const spy = env.sinon.spy();\n  const cfg = { sinon: true };",
+        );
+        let (py_path, py_base, py_ours, py_theirs) =
+            fixture!("git_clean_drops_used_import_py", "py");
+        let py = py_ours.replace("spy = mocker.stub()", "spy = mocker.mock.stub(mock=1)");
+        let cases = [
+            ("sinon", path, base, ts.as_str(), theirs),
+            ("mock", py_path, py_base, py.as_str(), py_theirs),
+        ];
+        for (name, path, base, ours, theirs) in cases {
+            assert_ne!(ours, base, "{path}: the replace must apply");
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let r = merge_files_report(Path::new(path), base, o, t, &MergeOptions::default())
+                    .unwrap();
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{path}: {r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{path}: {merged}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                assert!(merged[start..end].contains(name), "{path}: {merged}");
+                assert!(r.breaks > 0, "{path}: {r:?}");
+            }
+        }
+    }
+
+    /// Control for the above: a bare use on the removing side (a global
+    /// `sinon`) still means the name is ambient there, not lost.
+    #[test]
+    fn bare_use_on_the_removing_side_keeps_gits_clean_result() {
+        let (path, base, ours, theirs) = fixture!("git_clean_drops_used_import", "ts");
+        let ours = ours.replace("const spy = vi.fn();", "const spy = sinon.spy();");
+        let git = crate::line::merge_lines(base, &ours, theirs, &Default::default());
+        assert!(git.is_clean());
+        let r = merge_files_report(
+            Path::new(path),
+            base,
+            &ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text));
+    }
+
+    /// Bead yonk-6fm5: ours drops chai's `expect` import and keeps the
+    /// runner's global `expect`; theirs adds a chai-style test
+    /// (`.to.equal`) away from the imports. Git is clean. Validation may
+    /// reject a clean entity merge for it (yonk-js91), but the name is still
+    /// bound, so git's clean result is returned as is, in both directions:
+    /// yonk adds
+    /// no conflict git does not have for a rebound import.
+    #[test]
+    fn rebound_import_keeps_gits_clean_result() {
+        let path = "a.spec.ts";
+        let base = "import { expect } from 'chai';\n\ndescribe('s', () => {\n  it('a', () => {\n    expect(1).toBe(1);\n  });\n});\n\nexport const x = 1;\n";
+        let ours = "describe('s', () => {\n  it('a', () => {\n    expect(1).toBe(1);\n  });\n});\n\nexport const x = 1;\n";
+        let theirs = "import { expect } from 'chai';\n\ndescribe('s', () => {\n  it('a', () => {\n    expect(1).toBe(1);\n  });\n});\n\nexport const x = 1;\n\nit('b', () => {\n  expect(2).to.equal(2);\n});\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let git = crate::line::merge_lines(base, o, t, &Default::default());
+            assert!(git.is_clean(), "{}", git.text);
+            assert!(!git.text.contains("from 'chai'"), "{}", git.text);
+            let r =
+                merge_files_report(Path::new(path), base, o, t, &MergeOptions::default()).unwrap();
+            assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{r:?}");
+            assert_eq!(r.breaks, 0, "{r:?}");
+        }
+    }
+
+    /// Bead yonk-7f1z (nest f0c95c8): ours deletes `const jsonCodec` with its
+    /// uses, theirs adds a test that reads it (`jsonCodec.encode(...)`).
+    /// Git merges cleanly into code that reads a name nothing defines. Bead
+    /// yonk-1a81 decided that this conflicts, as a deleted function called
+    /// bare does (yonk-pxp6): the conflict is on the deleted `const` alone,
+    /// in both directions and with both diff algorithms, the new read stays
+    /// outside it, and the dangling name still counts as a break caught.
+    /// Ours also swapped chai's imported `expect` for the test runner's
+    /// global one: not a lost binding, so not counted.
+    #[test]
+    fn deleted_definition_read_through_a_member_conflicts() {
+        let dir = "bench_regress_nest_f0c95c8_nats_record_serializer_spec";
+        let (path, base, ours, theirs) = fixture!(
+            "bench_regress_nest_f0c95c8_nats_record_serializer_spec",
+            "ts"
+        );
+        // `git merge`'s line merge (histogram, as the merge driver runs it)
+        // and `git merge-file`'s (Myers, the default).
+        let git_merge = MergeOptions {
+            line: crate::line::MergeOptions {
+                diff_algorithm: crate::line::DiffAlgorithm::Histogram,
+                level: crate::line::MergeLevel::Zealous,
+                ..Default::default()
+            },
+            ..MergeOptions::default()
+        };
+        for opts in [&git_merge, &MergeOptions::default()] {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                assert!(crate::line::merge_lines(base, o, t, &Default::default()).is_clean());
+                let r = merge_files_report(Path::new(path), base, o, t, opts).unwrap();
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{dir}");
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{dir}: {r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{dir}: {merged}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                assert!(
+                    merged[start..end].contains("const jsonCodec = nats.JSONCodec();"),
+                    "{dir}: {merged}"
+                );
+                assert!(
+                    merged[end..].contains("jsonCodec.encode"),
+                    "{dir}: {merged}"
+                );
+                assert!(!merged.contains("from 'chai'"), "{dir}: {merged}");
+                assert_eq!(r.breaks, 1, "{dir}: {r:?}");
+            }
+        }
+    }
+
+    /// Bead yonk-max1: a follow-up of yonk-7f1z said the Myers line merge
+    /// (`git merge-file`'s default, and Yonk's library default) repeats
+    /// theirs' new test on nest f0c95c8 while histogram (`git merge`, the
+    /// driver) does not. It does not reproduce, neither at 7f1z's commit nor
+    /// now, nor with git 2.43's `git merge-file` (plain, `--diff3`,
+    /// `--zdiff3`): every one equals git's ort merge (`expected.ts`), in both
+    /// directions. Pin that, and that Yonk's result doesn't depend on the
+    /// line diff either: the new test appears once.
+    #[test]
+    fn myers_and_histogram_agree_on_nest_f0c95c8() {
+        use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels};
+        let dir = "bench_regress_nest_f0c95c8_nats_record_serializer_spec";
+        let (path, base, ours, theirs) = fixture!(
+            "bench_regress_nest_f0c95c8_nats_record_serializer_spec",
+            "ts"
+        );
+        let expected = include_str!(
+            "../../../../tests/fixtures/bench_regress_nest_f0c95c8_nats_record_serializer_spec/expected.ts"
+        );
+        let new_test = "it('nats message with data and nats headers'";
+        assert_eq!(theirs.matches(new_test).count(), 1);
+        let opts = |diff_algorithm| crate::line::MergeOptions {
+            diff_algorithm,
+            ..Default::default()
+        };
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let mut results = Vec::new();
+            for alg in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+                let line = merge_lines_with_options(base, o, t, &Labels::default(), &opts(alg));
+                assert!(line.is_clean(), "{dir} {alg:?}");
+                assert_eq!(line.text, expected, "{dir} {alg:?}");
+                let r = merge_files_report(
+                    Path::new(path),
+                    base,
+                    o,
+                    t,
+                    &MergeOptions {
+                        line: opts(alg),
+                        ..MergeOptions::default()
+                    },
+                )
+                .unwrap();
+                let text = r.outcome.text().to_owned();
+                assert_eq!(text.matches(new_test).count(), 1, "{dir} {alg:?}: {text}");
+                results.push(text);
+            }
+            assert_eq!(results[0], results[1], "{dir}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod definitions {
+    use super::{calls, reads};
+    use crate::line::{merge_lines, Labels};
+    use crate::merge::{merge_files_report, MergeStrategy};
+    use crate::Language;
+    use crate::{MergeOptions, MergeOutcome};
+    use std::path::Path;
+
+    macro_rules! fixture {
+        ($dir:literal, $ext:literal) => {
+            (
+                concat!("f.", $ext),
+                include_str!(concat!("../../../../tests/fixtures/", $dir, "/base.", $ext)),
+                include_str!(concat!("../../../../tests/fixtures/", $dir, "/ours.", $ext)),
+                include_str!(concat!(
+                    "../../../../tests/fixtures/",
+                    $dir,
+                    "/theirs.",
+                    $ext
+                )),
+            )
+        };
+    }
+
+    fn merge(path: &str, base: &str, ours: &str, theirs: &str) -> crate::merge::MergeReport {
+        merge_files_report(
+            Path::new(path),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+        .unwrap()
+    }
+
+    /// Bead yonk-pxp6: one side deletes or renames a definition (and its
+    /// own calls), the other adds a call to it far away. Git merges each
+    /// cleanly into code that calls a name nothing defines. Yonk conflicts
+    /// on that definition alone, in both directions; the new call stays,
+    /// outside the conflict.
+    #[test]
+    fn conflict_is_on_the_removed_definition() {
+        let cases = [
+            (
+                "formatDate",
+                fixture!("git_clean_calls_deleted_function", "ts"),
+            ),
+            (
+                "load",
+                fixture!("git_clean_calls_renamed_function_py", "py"),
+            ),
+            (
+                "parseKey",
+                fixture!("git_clean_calls_renamed_function_go", "go"),
+            ),
+            (
+                "parseKey",
+                fixture!("git_clean_calls_deleted_function_go", "go"),
+            ),
+        ];
+        for (name, (path, base, ours, theirs)) in cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                assert!(merge_lines(base, o, t, &Labels::default()).is_clean());
+                let r = merge(path, base, o, t);
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{path}: {r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{path}: {merged}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                let block = &merged[start..end];
+                assert!(block.contains(&format!("{name}(")), "{path}: {merged}");
+                assert!(calls(&merged[end..], name) > 0, "{path}: {merged}");
+            }
+        }
+    }
+
+    /// Where the removed name is not really lost, git's clean result
+    /// stands: no new false conflict.
+    #[test]
+    fn names_still_bound_stay_clean() {
+        let base = "export function run(n: number): number {\n  return n + 1;\n}\n\n\
+                    export function a(): number {\n  return run(1);\n}\n\n\
+                    export function b(): number {\n  return 2;\n}\n\n\
+                    export function c(): number {\n  return 3;\n}\n";
+        let tail = "\nexport function d(): number {\n  return run(4);\n}\n";
+        let theirs = format!("{base}{tail}");
+        // Ours moved `run` to another module and imports it from there.
+        let moved = format!(
+            "import {{ run }} from './run';\n\n{}",
+            &base[base.find("export function a").unwrap()..]
+        );
+        // Ours deleted `run`; theirs only calls a method of that name, or
+        // defines one, or mentions it in a comment.
+        let deleted = base
+            .replace(
+                "export function run(n: number): number {\n  return n + 1;\n}\n\n",
+                "",
+            )
+            .replace("return run(1);", "return 2;");
+        let method =
+            format!("{base}\nexport function d(j: Job): number {{\n  return j.run(4);\n}}\n");
+        let defines =
+            format!("{base}\nexport class Job {{\n  run(): number {{\n    return 4;\n  }}\n}}\n");
+        let comment = format!(
+            "{base}\n// run(4) was here\nexport function d(): number {{\n  return 4;\n}}\n"
+        );
+        let cases = [
+            (moved.as_str(), theirs.as_str()),
+            (deleted.as_str(), method.as_str()),
+            (deleted.as_str(), defines.as_str()),
+            (deleted.as_str(), comment.as_str()),
+        ];
+        for (ours, theirs) in cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean());
+                let r = merge("f.ts", base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{o}\n---\n{t}");
+            }
+        }
+    }
+
+    /// Go: a function deleted from a file whose own code never called it may
+    /// have moved to another file of the package, which needs no import.
+    /// Git's clean result stands; a rename in place still conflicts.
+    #[test]
+    fn go_deletion_without_local_calls_stays_clean() {
+        let base = "package p\n\nfunc helper() int {\n\treturn 1\n}\n\n\
+                    func A() int {\n\treturn 2\n}\n\nfunc B() int {\n\treturn 3\n}\n";
+        let ours = base.replace("func helper() int {\n\treturn 1\n}\n\n", "");
+        let theirs = format!("{base}\nfunc C() int {{\n\treturn helper()\n}}\n");
+        let git = merge_lines(base, &ours, &theirs, &Labels::default());
+        assert!(git.is_clean());
+        let r = merge("p.go", base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text));
+
+        let renamed = base.replace("helper", "helperV2");
+        let r = merge("p.go", base, &renamed, &theirs);
+        assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
+    }
+
+    /// Bead yonk-1a81: one side deletes a top-level constant (and its own
+    /// reads), the other adds a read through a member far away. Git merges
+    /// each cleanly into code that reads a name nothing defines; Yonk
+    /// conflicts on the deleted definition alone, in both directions, and
+    /// the new read stays outside the conflict.
+    #[test]
+    fn member_read_of_a_deleted_definition_conflicts() {
+        let ts_base = "const codec = makeCodec();\n\n\
+                       export function a(): string {\n  return codec.encode(1);\n}\n\n\
+                       export function b(): number {\n  return 2;\n}\n\n\
+                       export function c(): number {\n  return 3;\n}\n";
+        let ts_ours = ts_base
+            .replace("const codec = makeCodec();\n\n", "")
+            .replace("codec.encode(1)", "JSON.stringify(1)");
+        let ts_theirs = format!(
+            "{ts_base}\nexport function d(): string | undefined {{\n  return codec?.encode(4);\n}}\n"
+        );
+        let py_base = "SETTINGS = {\"a\": 1}\n\n\ndef a():\n    return SETTINGS.get(\"a\")\n\n\n\
+                       def b():\n    return 2\n\n\ndef c():\n    return 3\n";
+        let py_ours = py_base
+            .replace("SETTINGS = {\"a\": 1}\n\n\n", "")
+            .replace("SETTINGS.get(\"a\")", "1");
+        let py_theirs = format!("{py_base}\n\ndef d():\n    return SETTINGS.get(\"d\")\n");
+        let go_base = "package p\n\nvar registry = newRegistry()\n\n\
+                       func A() int {\n\treturn registry.Len()\n}\n\n\
+                       func B() int {\n\treturn 2\n}\n\nfunc C() int {\n\treturn 3\n}\n";
+        let go_ours = go_base
+            .replace("var registry = newRegistry()\n\n", "")
+            .replace("registry.Len()", "1");
+        let go_theirs = format!("{go_base}\nfunc D() int {{\n\treturn registry.Len()\n}}\n");
+        let cases = [
+            ("codec", "f.ts", ts_base, ts_ours, ts_theirs),
+            ("SETTINGS", "f.py", py_base, py_ours, py_theirs),
+            ("registry", "p.go", go_base, go_ours, go_theirs),
+        ];
+        for (name, path, base, ours, theirs) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                assert!(
+                    merge_lines(base, o, t, &Labels::default()).is_clean(),
+                    "{path}"
+                );
+                let r = merge(path, base, o, t);
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{path}: {r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{path}: {merged}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                assert!(merged[start..end].contains(name), "{path}: {merged}");
+                assert!(calls(&merged[end..], name) > 0, "{path}: {merged}");
+            }
+        }
+    }
+
+    /// Bead yonk-7l79: one side deletes a top-level definition (and its own
+    /// uses), the other adds a plain value read of it far away (`[foo]`,
+    /// `f(foo)`, `x = foo`, `{ foo }`). Git merges each cleanly into code
+    /// that reads a name nothing defines; Yonk conflicts on the deleted
+    /// definition alone, in both directions, and the new read stays outside
+    /// the conflict.
+    #[test]
+    fn value_read_of_a_deleted_definition_conflicts() {
+        let ts_base = "const LIMIT = 10;\n\n\
+                       export function a(): number {\n  return LIMIT + 1;\n}\n\n\
+                       export function b(): number {\n  return 2;\n}\n\n\
+                       export function c(): number {\n  return 3;\n}\n";
+        let ts_ours = ts_base
+            .replace("const LIMIT = 10;\n\n", "")
+            .replace("LIMIT + 1", "11");
+        let ts_reads = [
+            "export function d(): number[] {\n  return [LIMIT];\n}\n",
+            "export function d(): number {\n  return Math.max(LIMIT, 4);\n}\n",
+            "export function d(): object {\n  return { LIMIT };\n}\n",
+            "export function d(): string {\n  return `${LIMIT}`;\n}\n",
+        ];
+        let py_base = "TIMEOUT = 5\n\n\ndef a():\n    return TIMEOUT * 2\n\n\n\
+                       def b():\n    return 2\n\n\ndef c():\n    return 3\n";
+        let py_ours = py_base
+            .replace("TIMEOUT = 5\n\n\n", "")
+            .replace("TIMEOUT * 2", "10");
+        let py_reads = [
+            "def d():\n    return [TIMEOUT]\n",
+            "def d():\n    return max(TIMEOUT, 4)\n",
+            "def d():\n    return connect(timeout=TIMEOUT)\n",
+            // `global` makes the assignment rebind the top-level name, so
+            // the read is of the deleted definition (yonk-mbs3).
+            "def d():\n    global TIMEOUT\n    TIMEOUT = TIMEOUT + 1\n    return [TIMEOUT]\n",
+        ];
+        let go_base = "package p\n\nvar limit = 10\n\n\
+                       func A() int {\n\treturn limit + 1\n}\n\n\
+                       func B() int {\n\treturn 2\n}\n\nfunc C() int {\n\treturn 3\n}\n";
+        let go_ours = go_base
+            .replace("var limit = 10\n\n", "")
+            .replace("limit + 1", "11");
+        let go_reads = [
+            "func D() []int {\n\treturn []int{limit}\n}\n",
+            "func D() int {\n\treturn max(limit, 4)\n}\n",
+        ];
+        let mut cases = Vec::new();
+        for r in ts_reads {
+            cases.push((
+                "LIMIT",
+                "f.ts",
+                ts_base,
+                ts_ours.clone(),
+                format!("{ts_base}\n{r}"),
+            ));
+        }
+        for r in py_reads {
+            cases.push((
+                "TIMEOUT",
+                "f.py",
+                py_base,
+                py_ours.clone(),
+                format!("{py_base}\n\n{r}"),
+            ));
+        }
+        for r in go_reads {
+            cases.push((
+                "limit",
+                "p.go",
+                go_base,
+                go_ours.clone(),
+                format!("{go_base}\n{r}"),
+            ));
+        }
+        for (name, path, base, ours, theirs) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean(), "{path}: {theirs}");
+                let r = merge(path, base, o, t);
+                let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
+                    panic!("{path}: {theirs}\n{r:?}");
+                };
+                assert_eq!(*conflicts, 1, "{path}: {merged}");
+                let start = merged.find("<<<<<<<").unwrap();
+                let end = merged.find(">>>>>>>").unwrap();
+                assert!(merged[start..end].contains(name), "{path}: {merged}");
+                // The new read stays, after the conflict.
+                let lang = Language::from_path(Path::new(path)).unwrap();
+                let after = merged[end..].split_once('\n').map_or("", |(_, a)| a);
+                let tail = match lang == Language::Go {
+                    true => format!("package p\n\n{after}"),
+                    false => after.to_string(),
+                };
+                assert!(reads::reads(lang, &tail, None, name), "{path}: {merged}");
+                assert!(r.breaks > 0, "{path}: {r:?}");
+            }
+        }
+    }
+
+    /// A deleted definition whose name the other side only uses as
+    /// something else (a key, a keyword argument's name, a member, a
+    /// parameter or local of its own, a string) leaves git's clean result
+    /// standing: no new false conflict.
+    #[test]
+    fn value_reads_of_other_things_stay_clean() {
+        let ts_base = "const LIMIT = 10;\n\n\
+                       export function a(): number {\n  return LIMIT + 1;\n}\n\n\
+                       export function b(): number {\n  return 2;\n}\n\n\
+                       export function c(): number {\n  return 3;\n}\n";
+        let ts_ours = ts_base
+            .replace("const LIMIT = 10;\n\n", "")
+            .replace("LIMIT + 1", "11");
+        let ts_other = [
+            "export function d(): object {\n  return { LIMIT: 4 };\n}\n",
+            "export function d(j: Job): number {\n  return j.LIMIT;\n}\n",
+            "export function d(LIMIT: number): number[] {\n  return [LIMIT];\n}\n",
+            "export function d(): number[] {\n  const LIMIT = 4;\n  return [LIMIT];\n}\n",
+            "export function d(): string {\n  return 'LIMIT';\n}\n",
+        ];
+        let py_base = "TIMEOUT = 5\n\n\ndef a():\n    return TIMEOUT * 2\n\n\n\
+                       def b():\n    return 2\n\n\ndef c():\n    return 3\n";
+        let py_ours = py_base
+            .replace("TIMEOUT = 5\n\n\n", "")
+            .replace("TIMEOUT * 2", "10");
+        let py_other = [
+            "def d():\n    return connect(TIMEOUT=4)\n",
+            "def d(TIMEOUT):\n    return [TIMEOUT]\n",
+            "def d():\n    return [TIMEOUT for TIMEOUT in range(3)]\n",
+        ];
+        let mut cases = Vec::new();
+        for r in ts_other {
+            cases.push(("f.ts", ts_base, ts_ours.clone(), format!("{ts_base}\n{r}")));
+        }
+        for r in py_other {
+            cases.push((
+                "f.py",
+                py_base,
+                py_ours.clone(),
+                format!("{py_base}\n\n{r}"),
+            ));
+        }
+        for (path, base, ours, theirs) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean(), "{path}: {theirs}");
+                let r = merge(path, base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{path}: {theirs}");
+            }
+        }
+    }
+
+    /// A member read that is not of the deleted name (`j.codec.x`, a
+    /// file name in a string) leaves git's clean result standing.
+    #[test]
+    fn member_reads_of_other_things_stay_clean() {
+        let base = "export function codec(n: number): number {\n  return n + 1;\n}\n\n\
+                    export function a(): number {\n  return codec(1);\n}\n\n\
+                    export function b(): number {\n  return 2;\n}\n\n\
+                    export function c(): number {\n  return 3;\n}\n";
+        let deleted = base
+            .replace(
+                "export function codec(n: number): number {\n  return n + 1;\n}\n\n",
+                "",
+            )
+            .replace("return codec(1);", "return 2;");
+        let member =
+            format!("{base}\nexport function d(j: Job): number {{\n  return j.codec.size;\n}}\n");
+        let file =
+            format!("{base}\nexport function d(): string {{\n  return load('codec.json');\n}}\n");
+        for theirs in [&member, &file] {
+            for (o, t) in [
+                (deleted.as_str(), theirs.as_str()),
+                (theirs.as_str(), deleted.as_str()),
+            ] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean());
+                let r = merge("f.ts", base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{o}\n---\n{t}");
+            }
+        }
+    }
+
+    /// Bead yonk-r2ga: the other side's new use of the deleted or renamed
+    /// definition is a plain reference, not a call or a member read: a
+    /// callback, an argument, a type. Git merges cleanly into code that
+    /// names something nothing defines; Yonk conflicts on the definition,
+    /// in both directions.
+    #[test]
+    fn plain_references_to_a_removed_definition_conflict() {
+        let ts_base = "export function run(n: number): number {\n  return n + 1;\n}\n\n\
+                       export function a(): number {\n  return run(1);\n}\n\n\
+                       export function b(): number {\n  return 2;\n}\n\n\
+                       export function c(): number {\n  return 3;\n}\n";
+        let ts_ours = ts_base
+            .replace(
+                "export function run(n: number): number {\n  return n + 1;\n}\n\n",
+                "",
+            )
+            .replace("return run(1);", "return 1;");
+        let ty_base = "export interface Opts {\n  n: number;\n}\n\n\
+                       export function a(o: Opts): number {\n  return o.n;\n}\n\n\
+                       export function b(): number {\n  return 2;\n}\n\n\
+                       export function c(): number {\n  return 3;\n}\n";
+        let ty_ours = ty_base
+            .replace("export interface Opts {\n  n: number;\n}\n\n", "")
+            .replace("a(o: Opts)", "a(o: { n: number })");
+        let py_base = "def load(p):\n    return p\n\n\ndef a():\n    return load(1)\n\n\n\
+                       def b():\n    return 2\n\n\ndef c():\n    return 3\n";
+        let py_ours = py_base.replace("load", "read");
+        let go_base = "package p\n\nfunc parseKey(s string) string {\n\treturn s\n}\n\n\
+                       func A() string {\n\treturn parseKey(\"a\")\n}\n\n\
+                       func B() int {\n\treturn 2\n}\n\nfunc C() int {\n\treturn 3\n}\n";
+        let go_ours = go_base.replace("parseKey", "parseName");
+        let cases: Vec<(&str, &str, String, String)> = vec![
+            (
+                "f.ts",
+                ts_base,
+                ts_ours.clone(),
+                "\nexport function d(xs: number[]) {\n  return xs.map(run);\n}\n".into(),
+            ),
+            (
+                "f.ts",
+                ts_base,
+                ts_ours.clone(),
+                "\nexport const handlers = [run];\n".into(),
+            ),
+            (
+                "f.ts",
+                ts_base,
+                ts_ours,
+                "\nexport function d() {\n  return { cb: run };\n}\n".into(),
+            ),
+            (
+                "f.ts",
+                ty_base,
+                ty_ours,
+                "\nexport function d(o: Opts): number {\n  return o.n * 2;\n}\n".into(),
+            ),
+            ("f.py", py_base, py_ours, "\n\nHANDLERS = [load]\n".into()),
+            ("f.go", go_base, go_ours, "\nvar keyFn = parseKey\n".into()),
+        ];
+        for (path, base, ours, tail) in cases {
+            let theirs = format!("{base}{tail}");
+            for (o, t) in [(ours.as_str(), theirs.as_str()), (&theirs, &ours)] {
+                assert!(
+                    merge_lines(base, o, t, &Labels::default()).is_clean(),
+                    "{tail}"
+                );
+                let r = merge(path, base, o, t);
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{tail}");
+                assert_eq!(r.outcome.conflicts(), 1, "{tail}: {}", r.outcome.text());
+                assert!(r.breaks > 0, "{tail}");
+            }
+        }
+    }
+
+    /// Bead yonk-r2ga: a name spelled like the removed definition that is a
+    /// local, a parameter, a member, a key or text keeps git's clean result.
+    #[test]
+    fn locals_members_and_text_named_like_it_stay_clean() {
+        let base = "export function run(n: number): number {\n  return n + 1;\n}\n\n\
+                    export function a(): number {\n  return run(1);\n}\n\n\
+                    export function b(): number {\n  return 2;\n}\n\n\
+                    export function c(): number {\n  return 3;\n}\n";
+        let ours = base
+            .replace(
+                "export function run(n: number): number {\n  return n + 1;\n}\n\n",
+                "",
+            )
+            .replace("return run(1);", "return 1;");
+        let tails = [
+            "\nexport function d(run: () => number) {\n  return [run];\n}\n",
+            "\nexport function d() {\n  const run = 4;\n  return [run];\n}\n",
+            "\nexport function d(xs: number[]) {\n  return xs.map((run) => run + 1);\n}\n",
+            "\nexport function d(j: { run: number }) {\n  return j.run;\n}\n",
+            "\nexport const d = { run: 1 };\n",
+            "\nexport const d = 'run';\n",
+            "\n// run is gone\nexport const d = 1;\n",
+        ];
+        for tail in tails {
+            let theirs = format!("{base}{tail}");
+            for (o, t) in [(ours.as_str(), theirs.as_str()), (&theirs, &ours)] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean(), "{tail}");
+                let r = merge("f.ts", base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{tail}");
+            }
+        }
+        // Python: a parameter or a local named like it, a keyword argument,
+        // or a removing side whose star import may bring it back.
+        let base = "def load(p):\n    return p\n\n\ndef a():\n    return load(1)\n\n\n\
+                    def b():\n    return 2\n\n\ndef c():\n    return 3\n";
+        let ours = base.replace("load", "read");
+        for tail in [
+            "\n\ndef d(load):\n    return [load]\n",
+            "\n\ndef d():\n    load = 1\n    return [load]\n",
+            "\n\ndef d(f):\n    return f(load=1)\n",
+        ] {
+            let theirs = format!("{base}{tail}");
+            for (o, t) in [(ours.as_str(), theirs.as_str()), (&theirs, &ours)] {
+                let git = merge_lines(base, o, t, &Labels::default());
+                assert!(git.is_clean(), "{tail}");
+                let r = merge("f.py", base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{tail}");
+            }
+        }
+        // Ours deleted `load` and star-imports a module that may define it.
+        let starred = format!(
+            "from loaders import *\n\n\n{}",
+            &base[base.find("def a").unwrap()..]
+        )
+        .replace("return load(1)", "return 1");
+        // Without the star import, the same merge conflicts.
+        let plain = starred.replace("from loaders import *\n\n\n", "");
+        let theirs = format!("{base}\n\nHANDLERS = [load]\n");
+        assert_eq!(merge("f.py", base, &plain, &theirs).outcome.conflicts(), 1);
+        let git = merge_lines(base, &starred, &theirs, &Labels::default());
+        assert!(git.is_clean());
+        let r = merge("f.py", base, &starred, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text));
+        // Go: ours deleted `parseKey` and dot-imports a package that may
+        // define it; without the dot import the same merge conflicts.
+        let base = "package p\n\nfunc parseKey(s string) string {\n\treturn s\n}\n\n\
+                    func A() string {\n\treturn parseKey(\"a\")\n}\n\n\
+                    func B() int {\n\treturn 2\n}\n\nfunc C() int {\n\treturn 3\n}\n";
+        let plain = base
+            .replace("func parseKey(s string) string {\n\treturn s\n}\n\n", "")
+            .replace("return parseKey(\"a\")", "return \"a\"");
+        let dotted = plain.replace(
+            "package p\n",
+            "package p\n\nimport . \"example.com/keys\"\n",
+        );
+        let theirs = format!("{base}\nvar keyFn = parseKey\n");
+        assert_eq!(merge("f.go", base, &plain, &theirs).outcome.conflicts(), 1);
+        let git = merge_lines(base, &dotted, &theirs, &Labels::default());
+        assert!(git.is_clean());
+        let r = merge("f.go", base, &dotted, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text));
+    }
+    /// Bead yonk-eiwc: the other side's new use of the deleted definition
+    /// sits after a lone `:` (an object value) or an arrow's `=>`. Git
+    /// merges cleanly; Yonk still conflicts on the deleted definition.
+    #[test]
+    fn calls_after_colon_or_arrow_still_conflict() {
+        let base = "export function run(n: number): number {\n  return n + 1;\n}\n\n\
+                    export function a(): number {\n  return run(1);\n}\n\n\
+                    export function b(): number {\n  return 2;\n}\n\n\
+                    export function c(): number {\n  return 3;\n}\n";
+        let ours = base
+            .replace(
+                "export function run(n: number): number {\n  return n + 1;\n}\n\n",
+                "",
+            )
+            .replace("return run(1);", "return 1;");
+        let uses = [
+            "\nexport function d(x: number) {\n  return { data: run(x) };\n}\n",
+            "\nexport function d(xs: number[]) {\n  return xs.map(x => run(x));\n}\n",
+        ];
+        for tail in uses {
+            let theirs = format!("{base}{tail}");
+            for (o, t) in [(ours.as_str(), theirs.as_str()), (&theirs, &ours)] {
+                assert!(merge_lines(base, o, t, &Labels::default()).is_clean());
+                let r = merge("f.ts", base, o, t);
+                assert_eq!(r.outcome.conflicts(), 1, "{tail}: {}", r.outcome.text());
+            }
+        }
+    }
+
+    #[test]
+    fn bare_calls_only() {
+        let cases = [
+            ("run(1)", 1),
+            ("x = await run (1);", 1),
+            ("new run()", 1),
+            ("j.run(1)", 0),
+            ("Mod::run(1)", 0),
+            ("p->run(1)", 0),
+            ("def run(x):", 0),
+            ("function run(x) {", 0),
+            ("func (t *T) run() {", 0),
+            ("  run(): void {", 0),
+            ("  run(a, b) {", 0),
+            ("// run(1)", 0),
+            ("# run(1)", 0),
+            ("rerun(1) + run_x(2) + run", 0),
+            ("f(run(1), run(2))", 2),
+            ("describe('x', () => { run(1) })", 1),
+            // Member reads (bead yonk-1a81): the receiver counts, a member
+            // or a file name does not.
+            ("run.x(1)", 1),
+            ("  data: run.encode({", 1),
+            ("run?.x", 1),
+            ("f(run.a, run.b)", 2),
+            ("j.run.x", 0),
+            ("j?.run.x", 0),
+            ("@run.setter", 0),
+            ("exec('run.sh')", 0),
+            ("import './run.js'", 0),
+            ("run..x", 0),
+            ("run.5", 0),
+            ("// run.x", 0),
+            // Bead yonk-eiwc: a lone `:` or `=>` still leaves a bare call.
+            ("  data: run(x),", 1),
+            ("xs.map(x => run(x))", 1),
+            ("xs.map((x) =>run(x))", 1),
+            ("ok ? a : run(x)", 1),
+            ("case 1: run(x)", 1),
+            ("{ run: run(x) }", 1),
+            ("Mod:: run(1)", 0),
+            ("p -> run(1)", 0),
+            ("<p>run(x)</p>", 0),
+            // Object keys and type annotations named `run` are not calls.
+            ("{ run: 1, x: run }", 0),
+            ("let run: (x: number) => void;", 0),
+            ("  run(x: number): void;", 0),
+            ("  run?: () => void;", 0),
+        ];
+        for (line, n) in cases {
+            assert_eq!(calls(line, "run"), n, "{line}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod parse_counts {
+    use crate::merge::{merge_files_report, MergeStrategy};
+    use crate::MergeOptions;
+    use std::path::Path;
+
+    /// Parses one merge runs (this thread's parser-cache count).
+    fn parses_for(path: &str, base: &str, ours: &str, theirs: &str) -> (usize, MergeStrategy) {
+        let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+        let before = parses();
+        let r = merge_files_report(
+            Path::new(path),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+        .unwrap();
+        (parses() - before, r.strategy)
+    }
+
+    /// Bead yonk-3kdk: the checks reuse the merge's parses of base, ours and
+    /// theirs. A merge whose entity result validation rejects for an
+    /// unresolved name parses each input once, the entity result once and
+    /// git's clean result once; it used to parse the three inputs again
+    /// for each check run (twice).
+    #[test]
+    fn checks_reuse_the_merges_parses() {
+        // Ours renames `foo` to `bar`, theirs adds a call to `foo`: the
+        // entity merge is clean, validation rejects it, git's clean result
+        // is checked, and the renamed definition conflicts.
+        let base = "def foo():\n    return 1\n\n\ndef main():\n    return 0\n";
+        let ours = "def bar():\n    return 1\n\n\ndef main():\n    return 0\n";
+        let theirs = "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n";
+        let (n, strategy) = parses_for("m.py", base, ours, theirs);
+        assert_eq!(strategy, MergeStrategy::Entity);
+        assert_eq!(n, 5);
+        // Ours removes an import, theirs uses it far away: git's clean
+        // result is checked too, and the import block conflicts.
+        let base = include_str!("../../../../tests/fixtures/git_clean_drops_used_import/base.ts");
+        let ours = include_str!("../../../../tests/fixtures/git_clean_drops_used_import/ours.ts");
+        let theirs =
+            include_str!("../../../../tests/fixtures/git_clean_drops_used_import/theirs.ts");
+        let (n, strategy) = parses_for("f.ts", base, ours, theirs);
+        assert_eq!(strategy, MergeStrategy::Entity);
+        assert_eq!(n, 5);
+    }
+}

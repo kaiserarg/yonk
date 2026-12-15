@@ -1,0 +1,1 @@
+Ours renames `load` to `read_text` (and its call); theirs adds a call to `load` far below. Git's line merge is clean and calls the old name (resolved.py); Yonk conflicts on the renamed definition (bead yonk-pxp6).

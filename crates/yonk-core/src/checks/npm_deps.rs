@@ -1,0 +1,1056 @@
+//! Imports of npm packages the merged `package.json` no longer declares
+//! (bead yonk-o8vv).
+//!
+//! nestjs/swagger 0b244611a479: one side replaced `lodash` with `es-toolkit`
+//! in `package.json`; the other side added `import { cloneDeep } from
+//! 'lodash'` to a source file. Each file merges on its own, so the import is
+//! kept, the merged `package.json` lacks `lodash`, and `tsc` cannot find the
+//! module. The code merge is faithful to both sides; the break is between
+//! two files.
+//!
+//! The rule, per TypeScript or JavaScript file of the merge: a side added an
+//! import of a package (`import .. from 'p'`, `export .. from 'p'`,
+//! `require('p')`, `import('p')`, `import x = require('p')`), the merged
+//! file keeps more of those imports than the other side has, a
+//! `package.json` of the merge in the file's directory or above it declares
+//! the package in that side's version, and no `package.json` there (in the
+//! merge or, unchanged, in the repository) declares it in the merged
+//! result. The finding is a [`FindingKind::BrokenReference`] to the package
+//! name, blaming the other side when it removed the package from its
+//! `package.json` (else the resolution of `package.json` dropped it).
+//!
+//! Declared means listed under `dependencies`, `devDependencies`,
+//! `peerDependencies` or `optionalDependencies`. Relative and absolute
+//! specifiers, `#imports` and `scheme:` specifiers (`node:fs`) name no
+//! package. A `package.json` that does not parse as JSON (conflict
+//! markers) makes the packages it governs unknown, and they are not
+//! reported; so does a merged source file with a syntax error.
+//!
+//! Cost: only `package.json` files are read up front, and only when one of
+//! them lost a declaration that a side had does any source file's tree get
+//! walked, once per version.
+
+use super::{FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, BASE, MERGED};
+use crate::line::{ConflictStyle, DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
+use crate::Language;
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+use tree_sitter::Node;
+
+const MANIFEST: &str = "package.json";
+
+/// The dependency sections that make a package importable.
+const SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+];
+
+/// A `package.json`'s declared packages per version (base, ours, theirs,
+/// merged): `None` when that version does not parse.
+type Declared = [Option<BTreeSet<String>>; 4];
+
+/// The `package.json` files of a merge, by directory (`""` for the root).
+pub(super) struct Manifests {
+    changed: Vec<(String, Declared)>,
+}
+
+impl Manifests {
+    /// The merge's `package.json` files, or `None` when none of them lost,
+    /// in the merged result, a package that ours or theirs declares (the
+    /// common case: then nothing else is read or walked).
+    pub(super) fn of(files: &[FileVersions]) -> Option<Manifests> {
+        let mut changed = Vec::new();
+        let mut lost = false;
+        for f in files {
+            let Some(dir) = manifest_dir(f.path) else {
+                continue;
+            };
+            let declared = [f.base, f.ours, f.theirs, f.merged].map(declared);
+            if let Some(merged) = &declared[MERGED] {
+                lost |= declared[1..3]
+                    .iter()
+                    .flatten()
+                    .any(|side| side.iter().any(|p| !merged.contains(p)));
+            }
+            changed.push((dir.to_string(), declared));
+        }
+        lost.then_some(Manifests { changed })
+    }
+
+    /// The `package.json` paths in the directory of a JavaScript or
+    /// TypeScript file of the merge, or above it, that the merge did not
+    /// change, for files a changed one governs: they may still declare a
+    /// package a changed one dropped (a workspace root).
+    pub(super) fn unchanged_wanted(&self, files: &[FileVersions]) -> Vec<String> {
+        let changed: BTreeSet<&str> = self.changed.iter().map(|(d, _)| d.as_str()).collect();
+        let mut wanted = BTreeSet::new();
+        for f in files.iter().filter(|f| is_script(f.path)) {
+            let dirs = ancestors(f.path);
+            if !dirs.iter().any(|d| changed.contains(d)) {
+                continue;
+            }
+            for d in dirs.iter().filter(|d| !changed.contains(*d)) {
+                wanted.insert(manifest_path(d));
+            }
+        }
+        wanted.into_iter().collect()
+    }
+}
+
+/// Report imports a side added of packages no merged `package.json` above
+/// the file declares. `unchanged` holds the texts read for
+/// [`Manifests::unchanged_wanted`]: `(path, Some(text))`, or `None` for a
+/// path that does not exist.
+pub(super) fn missing_dependencies(
+    manifests: &Manifests,
+    unchanged: &[(&str, Option<&str>)],
+    files: &[FileAnalysis],
+    out: &mut Vec<Finding>,
+) {
+    let unchanged: HashMap<&str, Option<Option<BTreeSet<String>>>> = unchanged
+        .iter()
+        .filter_map(|(path, text)| Some((manifest_dir(path)?, text.map(declared))))
+        .collect();
+    for f in files {
+        let mut found = Vec::new();
+        file_missing(manifests, &unchanged, f, &mut found);
+        out.extend(found.into_iter().map(|(finding, _)| finding));
+    }
+}
+
+/// [`missing_dependencies`] for one file: each finding with the side that
+/// added the import.
+fn file_missing(
+    manifests: &Manifests,
+    unchanged: &HashMap<&str, Option<Option<BTreeSet<String>>>>,
+    f: &FileAnalysis,
+    out: &mut Vec<(Finding, MergeSide)>,
+) {
+    let Some(path) = f.path.filter(|p| is_script(p)) else {
+        return;
+    };
+    let dirs = ancestors(path);
+    let governing: Vec<&Declared> = manifests
+        .changed
+        .iter()
+        .filter(|(d, _)| dirs.contains(&d.as_str()))
+        .map(|(_, decl)| decl)
+        .collect();
+    // Packages a side declares that the merged result lost; nothing to
+    // look for in this file otherwise.
+    let mut lost: BTreeSet<&str> = BTreeSet::new();
+    for decl in &governing {
+        if let Some(merged) = &decl[MERGED] {
+            for side in decl[1..3].iter().flatten() {
+                lost.extend(
+                    side.iter()
+                        .map(String::as_str)
+                        .filter(|p| !merged.contains(*p)),
+                );
+            }
+        }
+    }
+    if lost.is_empty() {
+        return;
+    }
+    // Unknown (a manifest that does not parse) is never reported.
+    let mut merged_decl: Vec<&BTreeSet<String>> = Vec::new();
+    let mut unknown = false;
+    for decl in &governing {
+        match &decl[MERGED] {
+            Some(m) => merged_decl.push(m),
+            None => unknown = true,
+        }
+    }
+    for d in &dirs {
+        match unchanged.get(d) {
+            Some(Some(Some(m))) => merged_decl.push(m),
+            Some(Some(None)) => unknown = true,
+            _ => {}
+        }
+    }
+    if unknown {
+        return;
+    }
+    lost.retain(|p| !merged_decl.iter().any(|m| m.contains(*p)));
+    if lost.is_empty() {
+        return;
+    }
+    let Some(imports) = import_counts(f) else {
+        return;
+    };
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (y, x) = (side.version(), side.other().version());
+        for &pkg in &lost {
+            let n = |v: usize| imports[v].get(pkg).copied().unwrap_or(0);
+            let declared_by =
+                |v: usize, d: &Declared| d[v].as_ref().is_some_and(|s| s.contains(pkg));
+            if n(y) <= n(BASE) || n(MERGED) <= n(x) || !governing.iter().any(|d| declared_by(y, d))
+            {
+                continue;
+            }
+            let removed = governing
+                .iter()
+                .any(|d| declared_by(BASE, d) && d[x].as_ref().is_some_and(|s| !s.contains(pkg)));
+            let extra = n(MERGED) - n(x);
+            let imports = if extra == 1 { "an import" } else { "imports" };
+            let message = if removed {
+                format!(
+                    "{} removed `{pkg}` from package.json, but {} added {imports} of it \
+                     that the merge kept",
+                    side.other().name(),
+                    side.name(),
+                )
+            } else {
+                format!(
+                    "{} added {imports} of `{pkg}` and declared it in package.json, but \
+                     the merged package.json does not declare it",
+                    side.name(),
+                )
+            };
+            let finding = Finding {
+                path: Some(path.to_string()),
+                kind: FindingKind::BrokenReference,
+                symbol: pkg.to_string(),
+                side: removed.then_some(side.other()),
+                message,
+            };
+            out.push((finding, side));
+        }
+    }
+}
+
+/// An import the merge driver must not report clean (bead yonk-jmjg): a
+/// finding of `missing_dependencies` for one script, the side that added
+/// the import, and where the package's imports sit in the merged text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingImport {
+    pub finding: Finding,
+    /// The side whose new code imports the package.
+    pub added_by: MergeSide,
+    /// Byte ranges, in the merged script, of its imports of the package.
+    pub ranges: Vec<Range<usize>>,
+}
+
+/// Whether ours or theirs may add an import of an npm package to the
+/// script at repo path `path`: a line scan, so the merge driver reads no
+/// `package.json` for the common merge that adds none. A side's line that
+/// it holds more often than base and that has a quote and `from`,
+/// `require` or `import` counts. `false` for a file that is not
+/// JavaScript or TypeScript.
+pub fn may_add_package_import(path: &str, base: &str, ours: &str, theirs: &str) -> bool {
+    if !is_script(path) {
+        return false;
+    }
+    let looks_like_import = |l: &str| {
+        l.contains(['\'', '"', '`'])
+            && (l.contains("from") || l.contains("require") || l.contains("import"))
+    };
+    let mut in_base: HashMap<&str, usize> = HashMap::new();
+    for l in base.lines().filter(|l| looks_like_import(l)) {
+        *in_base.entry(l).or_insert(0) += 1;
+    }
+    [ours, theirs].iter().any(|side| {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        side.lines().filter(|l| looks_like_import(l)).any(|l| {
+            let n = seen.entry(l).or_insert(0);
+            *n += 1;
+            *n > in_base.get(l).copied().unwrap_or(0)
+        })
+    })
+}
+
+/// The `package.json` paths that may govern the script at `path`: one in
+/// its directory and in each above it, nearest first.
+pub fn manifest_paths(path: &str) -> Vec<String> {
+    ancestors(path).into_iter().map(manifest_path).collect()
+}
+
+/// `missing_dependencies` for one script of a merge, for the merge
+/// driver, which sees one file at a time (bead yonk-jmjg). `manifests`
+/// holds every `package.json` of [`manifest_paths`] in each version
+/// (empty where a version lacks it), changed by the merge or not: an
+/// unchanged one that still declares the package (a workspace root) clears
+/// the finding. `None` when the script's versions cannot be analyzed (too
+/// large, or one does not parse) while a manifest lost a package a side
+/// declares: the caller cannot tell, so must not trust a clean result.
+/// Each version is parsed only when a manifest lost such a package.
+pub fn script_missing_imports(
+    script: &FileVersions,
+    manifests: &[FileVersions],
+) -> Option<Vec<MissingImport>> {
+    let Some(m) = Manifests::of(manifests) else {
+        return Some(Vec::new());
+    };
+    let f = super::analyze_file(script)?;
+    let mut found = Vec::new();
+    file_missing(&m, &HashMap::new(), &f, &mut found);
+    Some(
+        found
+            .into_iter()
+            .map(|(finding, added_by)| {
+                let ranges = import_ranges(&f, &finding.symbol);
+                MissingImport {
+                    finding,
+                    added_by,
+                    ranges,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Byte ranges of the imports of `pkg` in the merged version of `f`.
+fn import_ranges(f: &FileAnalysis, pkg: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let (Some(tree), src) = (f.trees[MERGED].as_deref(), f.src[MERGED]) else {
+        return out;
+    };
+    super::walk(tree, |node| {
+        if specifier(node, src).and_then(package_name) == Some(pkg) {
+            out.push(node.byte_range());
+        }
+    });
+    out
+}
+
+/// `merged` with each line that holds one of `imports` put in a conflict
+/// (bead yonk-jmjg): the side that added the import keeps the lines, the
+/// other side's section is empty, so resolving it is choosing whether the
+/// import stays. Markers are written as the line merge writes them
+/// (`ours`, `base`, `theirs` labels; a `|||||||` section, empty, for diff3
+/// and zdiff3). Lines of one import, and touching ones, form one block.
+/// Returns the text and the number of conflict blocks (0: no range).
+pub fn conflict_imports(
+    merged: &str,
+    imports: &[MissingImport],
+    style: ConflictStyle,
+    marker_size: usize,
+) -> (String, usize) {
+    let size = match marker_size {
+        0 => DEFAULT_MARKER_SIZE,
+        n => n.min(MAX_MARKER_SIZE),
+    };
+    // Whole lines, with the side that added them (`None`: both did).
+    let mut spans: Vec<(usize, usize, Option<MergeSide>)> = Vec::new();
+    for imp in imports {
+        for r in &imp.ranges {
+            if r.start > r.end || r.end > merged.len() {
+                continue;
+            }
+            let start = merged[..r.start].rfind('\n').map_or(0, |i| i + 1);
+            let end = merged[r.end..]
+                .find('\n')
+                .map_or(merged.len(), |i| r.end + i + 1);
+            spans.push((start, end, Some(imp.added_by)));
+        }
+    }
+    spans.sort_by_key(|&(s, e, _)| (s, e));
+    let mut blocks: Vec<(usize, usize, Option<MergeSide>)> = Vec::new();
+    for (s, e, side) in spans {
+        match blocks.last_mut() {
+            Some(last) if s <= last.1 => {
+                last.1 = last.1.max(e);
+                if last.2 != side {
+                    last.2 = None;
+                }
+            }
+            _ => blocks.push((s, e, side)),
+        }
+    }
+    let mut out = String::with_capacity(merged.len() + blocks.len() * 4 * (size + 8));
+    let mut pos = 0;
+    for &(s, e, side) in &blocks {
+        out.push_str(&merged[pos..s]);
+        pos = e;
+        let lines = &merged[s..e];
+        let eol = if lines.ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let section = |out: &mut String, keep: bool| {
+            if keep {
+                out.push_str(lines);
+                if !lines.ends_with('\n') {
+                    out.push_str(eol);
+                }
+            }
+        };
+        let marker = |out: &mut String, c: char, label: &str| {
+            for _ in 0..size {
+                out.push(c);
+            }
+            if !label.is_empty() {
+                out.push(' ');
+                out.push_str(label);
+            }
+            out.push_str(eol);
+        };
+        marker(&mut out, '<', "ours");
+        section(&mut out, side != Some(MergeSide::Theirs));
+        if style != ConflictStyle::Merge {
+            marker(&mut out, '|', "base");
+        }
+        marker(&mut out, '=', "");
+        section(&mut out, side != Some(MergeSide::Ours));
+        marker(&mut out, '>', "theirs");
+    }
+    out.push_str(&merged[pos..]);
+    (out, blocks.len())
+}
+
+/// Imports per package, per version; `None` when a version has no tree or
+/// the merged one has a syntax error.
+fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<[HashMap<&'a str, usize>; 4]> {
+    let mut counts: [HashMap<&'a str, usize>; 4] = Default::default();
+    for (v, c) in counts.iter_mut().enumerate() {
+        let tree = f.trees[v].as_deref()?;
+        if v == MERGED && tree.root_node().has_error() {
+            return None;
+        }
+        let src = f.src[v];
+        super::walk(tree, |node| {
+            if let Some(pkg) = specifier(node, src).and_then(package_name) {
+                *c.entry(pkg).or_insert(0) += 1;
+            }
+        });
+    }
+    Some(counts)
+}
+
+/// The module specifier `node` imports, without quotes.
+fn specifier<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let lit = match node.kind() {
+        "import_statement" | "export_statement" | "import_require_clause" => {
+            node.child_by_field_name("source")?
+        }
+        "call_expression" => {
+            let callee = node.child_by_field_name("function")?;
+            let is_import = callee.kind() == "import"
+                || (callee.kind() == "identifier"
+                    && src.get(callee.byte_range()) == Some("require"));
+            if !is_import {
+                return None;
+            }
+            let args = node.child_by_field_name("arguments")?;
+            let mut cursor = args.walk();
+            let first = args.named_children(&mut cursor).next()?;
+            first
+        }
+        _ => return None,
+    };
+    if lit.kind() != "string" {
+        return None;
+    }
+    let text = src.get(lit.byte_range())?;
+    Some(text.trim_matches(|c| c == '"' || c == '\''))
+}
+
+/// The npm package a bare specifier names: `lodash/fp` -> `lodash`,
+/// `@scope/pkg/sub` -> `@scope/pkg`; `None` for relative, absolute,
+/// `#internal` and `scheme:` specifiers.
+fn package_name(spec: &str) -> Option<&str> {
+    if spec.is_empty() || spec.starts_with(['.', '/', '#']) {
+        return None;
+    }
+    let end = if spec.starts_with('@') {
+        let slash = spec.find('/')?;
+        if slash == 1 {
+            return None;
+        }
+        spec[slash + 1..]
+            .find('/')
+            .map_or(spec.len(), |i| slash + 1 + i)
+    } else {
+        spec.find('/').unwrap_or(spec.len())
+    };
+    let name = &spec[..end];
+    let ok = !name.ends_with('/')
+        && !name.contains(':')
+        && !name.contains(char::is_whitespace)
+        && !name.contains('\\');
+    ok.then_some(name)
+}
+
+/// The packages a `package.json` text declares; empty for an absent file,
+/// `None` when it does not parse.
+fn declared(text: &str) -> Option<BTreeSet<String>> {
+    if text.trim().is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mut out = BTreeSet::new();
+    for section in SECTIONS {
+        if let Some(deps) = json.get(section).and_then(|d| d.as_object()) {
+            out.extend(deps.keys().cloned());
+        }
+    }
+    Some(out)
+}
+
+/// The directory of a `package.json` path (`""` at the root).
+fn manifest_dir(path: &str) -> Option<&str> {
+    if path == MANIFEST {
+        return Some("");
+    }
+    path.strip_suffix(MANIFEST)?.strip_suffix('/')
+}
+
+fn manifest_path(dir: &str) -> String {
+    if dir.is_empty() {
+        MANIFEST.to_string()
+    } else {
+        format!("{dir}/{MANIFEST}")
+    }
+}
+
+/// Every directory above `path`, nearest first, ending with `""`.
+fn ancestors(path: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut p = path;
+    while let Some(i) = p.rfind('/') {
+        p = &p[..i];
+        out.push(p);
+    }
+    out.push("");
+    out
+}
+
+fn is_script(path: &str) -> bool {
+    matches!(
+        Language::from_path(std::path::Path::new(path)),
+        Some(Language::TypeScript | Language::Tsx | Language::JavaScript)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checks::{check_merge, check_merge_in, RepoFiles};
+
+    #[test]
+    fn package_names_of_specifiers() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("lodash", Some("lodash")),
+            ("lodash/fp", Some("lodash")),
+            ("@nestjs/common", Some("@nestjs/common")),
+            ("@nestjs/common/decorators", Some("@nestjs/common")),
+            ("./local", None),
+            ("../up", None),
+            ("/abs", None),
+            ("#internal", None),
+            ("node:fs", None),
+            ("@scope", None),
+            ("@/alias", None),
+            ("", None),
+        ];
+        for (spec, want) in cases {
+            assert_eq!(package_name(spec), *want, "{spec}");
+        }
+    }
+
+    #[test]
+    fn ancestors_nearest_first() {
+        assert_eq!(ancestors("a/b/c.ts"), vec!["a/b", "a", ""]);
+        assert_eq!(ancestors("c.ts"), vec![""]);
+        assert_eq!(manifest_dir("package.json"), Some(""));
+        assert_eq!(manifest_dir("pkg/a/package.json"), Some("pkg/a"));
+        assert_eq!(manifest_dir("xpackage.json"), None);
+    }
+
+    const PKG_BASE: &str = r#"{"name":"x","dependencies":{"lodash":"^4","rxjs":"^7"}}"#;
+    /// Theirs replaced lodash with es-toolkit (nestjs/swagger v12).
+    const PKG_NO_LODASH: &str = r#"{"name":"x","dependencies":{"es-toolkit":"^1","rxjs":"^7"}}"#;
+    const SRC_BASE: &str = "import { a } from './a';\n\nexport const f = () => a;\n";
+    const SRC_LODASH: &str =
+        "import { cloneDeep } from 'lodash';\nimport { a } from './a';\n\nexport const f = () => cloneDeep(a);\n";
+
+    /// One merge: a TypeScript file and a `package.json`, each as
+    /// `[base, ours, theirs, merged]`.
+    struct Case {
+        name: &'static str,
+        src_path: &'static str,
+        src: [&'static str; 4],
+        pkg_path: &'static str,
+        pkg: [&'static str; 4],
+        /// The side blamed, `None` inside for a finding with no side;
+        /// outer `None`: no finding.
+        expect: Option<Option<MergeSide>>,
+    }
+
+    fn findings(c: &Case, repo: Option<&dyn RepoFiles>) -> Vec<Finding> {
+        let files = [
+            FileVersions {
+                path: c.src_path,
+                base: c.src[0],
+                ours: c.src[1],
+                theirs: c.src[2],
+                merged: c.src[3],
+            },
+            FileVersions {
+                path: c.pkg_path,
+                base: c.pkg[0],
+                ours: c.pkg[1],
+                theirs: c.pkg[2],
+                merged: c.pkg[3],
+            },
+        ];
+        match repo {
+            Some(r) => check_merge_in(&files, r),
+            None => check_merge(&files),
+        }
+    }
+
+    fn lodash(f: &[Finding]) -> Vec<&Finding> {
+        f.iter().filter(|f| f.symbol == "lodash").collect()
+    }
+
+    #[test]
+    fn import_of_a_package_the_other_side_removed() {
+        let conflicted =
+            "<<<<<<< ours\n{\"dependencies\":{\"lodash\":\"^4\"}}\n=======\n{}\n>>>>>>> theirs\n";
+        let cases = [
+            Case {
+                name: "swagger 0b244611a479: ours adds the import, theirs drops lodash",
+                src_path: "lib/services/wrapper.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: Some(Some(MergeSide::Theirs)),
+            },
+            Case {
+                name: "mirrored sides, require() in JavaScript, nested package",
+                src_path: "packages/a/src/x.js",
+                src: [
+                    "const a = 1;\n",
+                    "const a = 1;\n",
+                    "const fp = require('lodash/fp');\nconst a = 1;\n",
+                    "const fp = require('lodash/fp');\nconst a = 1;\n",
+                ],
+                pkg_path: "packages/a/package.json",
+                pkg: [PKG_BASE, PKG_NO_LODASH, PKG_BASE, PKG_NO_LODASH],
+                expect: Some(Some(MergeSide::Ours)),
+            },
+            Case {
+                name: "resolution dropped a package ours added with its import",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_NO_LODASH, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: Some(None),
+            },
+            Case {
+                name: "the resolution kept lodash",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_BASE],
+                expect: None,
+            },
+            Case {
+                name: "the resolution switched the import (the human's fix)",
+                src_path: "src/x.ts",
+                src: [
+                    SRC_BASE,
+                    SRC_LODASH,
+                    SRC_BASE,
+                    "import { cloneDeep } from 'es-toolkit/compat';\nimport { a } from './a';\n\nexport const f = () => cloneDeep(a);\n",
+                ],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+            Case {
+                name: "the import was already in base: the removing side's own break",
+                src_path: "src/x.ts",
+                src: [SRC_LODASH, SRC_LODASH, SRC_LODASH, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+            Case {
+                name: "both sides add the import",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_LODASH, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+            Case {
+                name: "package.json in a sibling directory does not govern the file",
+                src_path: "packages/b/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "packages/a/package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+            Case {
+                name: "merged package.json still conflicted: unknown",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, conflicted],
+                expect: None,
+            },
+            Case {
+                name: "moved to devDependencies still declares it",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+                pkg_path: "package.json",
+                pkg: [
+                    PKG_BASE,
+                    PKG_BASE,
+                    r#"{"dependencies":{"rxjs":"^7"},"devDependencies":{"lodash":"^4"}}"#,
+                    r#"{"dependencies":{"rxjs":"^7"},"devDependencies":{"lodash":"^4"}}"#,
+                ],
+                expect: None,
+            },
+            Case {
+                name: "merged source has a syntax error",
+                src_path: "src/x.ts",
+                src: [SRC_BASE, SRC_LODASH, SRC_BASE, "import { cloneDeep } from 'lodash';\n<<<<<<< ours\n"],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+            Case {
+                name: "not a JavaScript or TypeScript file",
+                src_path: "src/x.py",
+                src: ["a = 1\n", "import lodash\na = 1\n", "a = 1\n", "import lodash\na = 1\n"],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            },
+        ];
+        for c in &cases {
+            let found = findings(c, None);
+            let got = lodash(&found);
+            match c.expect {
+                None => assert!(got.is_empty(), "{}: expected none, got {got:#?}", c.name),
+                Some(side) => {
+                    assert_eq!(got.len(), 1, "{}: {found:#?}", c.name);
+                    let f = got[0];
+                    assert_eq!(f.kind, FindingKind::BrokenReference, "{}", c.name);
+                    assert_eq!(f.side, side, "{}", c.name);
+                    assert_eq!(f.path.as_deref(), Some(c.src_path), "{}", c.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn swagger_message_names_the_package_and_sides() {
+        let c = Case {
+            name: "swagger",
+            src_path: "lib/x.ts",
+            src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+            pkg_path: "package.json",
+            pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+            expect: None,
+        };
+        let found = findings(&c, None);
+        assert_eq!(
+            found.iter().map(|f| f.to_string()).collect::<Vec<_>>(),
+            vec![
+                "lib/x.ts: broken-reference: theirs removed `lodash` from package.json, but ours \
+                 added an import of it that the merge kept"
+            ]
+        );
+    }
+
+    /// A repository whose unchanged files are given by path.
+    struct Repo(&'static [(&'static str, &'static str)]);
+    impl RepoFiles for Repo {
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            paths
+                .iter()
+                .map(|p| {
+                    self.0
+                        .iter()
+                        .find(|(q, _)| q == p)
+                        .map(|(_, t)| t.to_string())
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn an_unchanged_workspace_root_that_still_declares_it_clears_the_finding() {
+        let c = Case {
+            name: "workspace",
+            src_path: "packages/a/src/x.ts",
+            src: [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH],
+            pkg_path: "packages/a/package.json",
+            pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+            expect: None,
+        };
+        // Without the repository it is reported; with a root package.json
+        // that declares lodash it is not; with one that doesn't, it is.
+        assert_eq!(lodash(&findings(&c, None)).len(), 1);
+        let root = Repo(&[("package.json", r#"{"devDependencies":{"lodash":"^4"}}"#)]);
+        assert!(lodash(&findings(&c, Some(&root))).is_empty());
+        let other = Repo(&[("package.json", r#"{"devDependencies":{"jest":"^29"}}"#)]);
+        assert_eq!(lodash(&findings(&c, Some(&other))).len(), 1);
+        let broken = Repo(&[("packages/package.json", "{ not json")]);
+        assert!(lodash(&findings(&c, Some(&broken))).is_empty());
+    }
+
+    #[test]
+    fn no_package_json_change_reads_nothing() {
+        let files = [FileVersions {
+            path: "src/x.ts",
+            base: SRC_BASE,
+            ours: SRC_LODASH,
+            theirs: SRC_BASE,
+            merged: SRC_LODASH,
+        }];
+        assert!(Manifests::of(&files).is_none());
+        let pkg = [FileVersions {
+            path: "package.json",
+            base: PKG_BASE,
+            ours: PKG_BASE,
+            theirs: r#"{"dependencies":{"lodash":"^4","rxjs":"^8"}}"#,
+            merged: r#"{"dependencies":{"lodash":"^4","rxjs":"^8"}}"#,
+        }];
+        assert!(Manifests::of(&pkg).is_none());
+    }
+
+    #[test]
+    fn import_forms_each_count() {
+        let forms = [
+            "import x from 'lodash';\n",
+            "import * as x from \"lodash\";\n",
+            "import 'lodash';\n",
+            "export { x } from 'lodash';\n",
+            "const x = require('lodash');\n",
+            "const x = await import('lodash');\n",
+            "import x = require('lodash');\n",
+        ];
+        for form in forms {
+            let c = Case {
+                name: form,
+                src_path: "x.ts",
+                src: ["const a = 1;\n", form, "const a = 1;\n", form],
+                pkg_path: "package.json",
+                pkg: [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH],
+                expect: None,
+            };
+            assert_eq!(lodash(&findings(&c, None)).len(), 1, "{form}");
+        }
+    }
+
+    /// The merge driver's view (bead yonk-jmjg): one script, and every
+    /// `package.json` above it in each version.
+    fn driver(
+        src_path: &str,
+        src: [&str; 4],
+        manifests: &[(&str, [&str; 4])],
+    ) -> Option<Vec<MissingImport>> {
+        let script = FileVersions {
+            path: src_path,
+            base: src[0],
+            ours: src[1],
+            theirs: src[2],
+            merged: src[3],
+        };
+        let files: Vec<FileVersions> = manifests
+            .iter()
+            .map(|(path, v)| FileVersions {
+                path,
+                base: v[0],
+                ours: v[1],
+                theirs: v[2],
+                merged: v[3],
+            })
+            .collect();
+        script_missing_imports(&script, &files)
+    }
+
+    #[test]
+    fn driver_finds_the_added_import_and_where_it_is() {
+        let src = [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH];
+        let pkg = [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH];
+        let found = driver("lib/x.ts", src, &[("package.json", pkg)]).unwrap();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].finding.symbol, "lodash");
+        assert_eq!(found[0].added_by, MergeSide::Ours);
+        assert_eq!(found[0].finding.side, Some(MergeSide::Theirs));
+        let r = found[0].ranges.clone();
+        assert_eq!(r.len(), 1);
+        assert_eq!(
+            &SRC_LODASH[r[0].clone()],
+            "import { cloneDeep } from 'lodash';"
+        );
+        // Mirrored: theirs adds the import, ours drops lodash.
+        let src = [SRC_BASE, SRC_BASE, SRC_LODASH, SRC_LODASH];
+        let pkg = [PKG_BASE, PKG_NO_LODASH, PKG_BASE, PKG_NO_LODASH];
+        let found = driver("lib/x.ts", src, &[("package.json", pkg)]).unwrap();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].added_by, MergeSide::Theirs);
+    }
+
+    #[test]
+    fn driver_keeps_an_unchanged_workspace_root_that_declares_it_clean() {
+        let src = [SRC_BASE, SRC_LODASH, SRC_BASE, SRC_LODASH];
+        let pkg = [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH];
+        let root = r#"{"devDependencies":{"lodash":"^4"}}"#;
+        let other = r#"{"devDependencies":{"jest":"^29"}}"#;
+        let path = "packages/a/src/x.ts";
+        let with_root = |root: &'static str| {
+            driver(
+                path,
+                src,
+                &[
+                    ("packages/a/package.json", pkg),
+                    ("package.json", [root; 4]),
+                ],
+            )
+            .unwrap()
+        };
+        assert!(with_root(root).is_empty());
+        assert_eq!(with_root(other).len(), 1);
+        // An unchanged root that does not parse: unknown, never reported.
+        assert!(with_root("{ not json").is_empty());
+    }
+
+    #[test]
+    fn driver_reads_no_script_when_no_manifest_lost_a_package() {
+        // A script too large to analyze: unknown only when it matters.
+        let big = format!("{SRC_LODASH}{}", "// pad\n".repeat(200_000));
+        let src = [SRC_BASE, big.as_str(), SRC_BASE, big.as_str()];
+        let kept = [PKG_BASE, PKG_BASE, PKG_BASE, PKG_BASE];
+        assert_eq!(
+            driver("x.ts", src, &[("package.json", kept)]),
+            Some(Vec::new())
+        );
+        assert_eq!(driver("x.ts", src, &[]), Some(Vec::new()));
+        let dropped = [PKG_BASE, PKG_BASE, PKG_NO_LODASH, PKG_NO_LODASH];
+        assert_eq!(driver("x.ts", src, &[("package.json", dropped)]), None);
+    }
+
+    #[test]
+    fn may_add_package_import_scans_added_lines() {
+        let cases: &[(&str, &str, &str, &str, bool)] = &[
+            ("x.ts", SRC_BASE, SRC_LODASH, SRC_BASE, true),
+            ("x.ts", SRC_BASE, SRC_BASE, SRC_LODASH, true),
+            ("x.js", "", "const _ = require(\"lodash\");\n", "", true),
+            ("x.ts", SRC_LODASH, SRC_LODASH, SRC_LODASH, false),
+            ("x.ts", SRC_BASE, "const a = 'b';\n", SRC_BASE, false),
+            ("x.ts", SRC_BASE, SRC_BASE, SRC_BASE, false),
+            // A second copy of a line base already has.
+            (
+                "x.ts",
+                SRC_LODASH,
+                &*Box::leak(format!("{SRC_LODASH}{SRC_LODASH}").into_boxed_str()),
+                SRC_LODASH,
+                true,
+            ),
+            ("x.py", "", "from lodash import x  # 'q'\n", "", false),
+        ];
+        for (path, b, o, t, want) in cases {
+            assert_eq!(
+                may_add_package_import(path, b, o, t),
+                *want,
+                "{path} {o:?} {t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_paths_nearest_first() {
+        assert_eq!(
+            manifest_paths("packages/a/src/x.ts"),
+            vec![
+                "packages/a/src/package.json",
+                "packages/a/package.json",
+                "packages/package.json",
+                "package.json"
+            ]
+        );
+    }
+
+    fn missing(ranges: &[(usize, usize)], added_by: MergeSide) -> MissingImport {
+        MissingImport {
+            finding: Finding {
+                path: None,
+                kind: FindingKind::BrokenReference,
+                symbol: "lodash".into(),
+                side: None,
+                message: String::new(),
+            },
+            added_by,
+            ranges: ranges.iter().map(|&(s, e)| s..e).collect(),
+        }
+    }
+
+    #[test]
+    fn conflict_imports_wraps_whole_lines() {
+        let text = "import a from 'lodash';\nconst x = 1;\nimport {\n  b,\n} from 'lodash/fp';\n";
+        let at = |needle: &str| text.find(needle).unwrap();
+        let first = (at("import a"), at(";\nconst"));
+        let multi = (at("import {"), text.len() - 2);
+        /// Name, import ranges, adding side, style, marker size, text, blocks.
+        type Case<'a> = (
+            &'a str,
+            &'a [(usize, usize)],
+            MergeSide,
+            ConflictStyle,
+            usize,
+            &'a str,
+            usize,
+        );
+        let cases: &[Case] = &[
+            (
+                "ours added, merge style",
+                &[first],
+                MergeSide::Ours,
+                ConflictStyle::Merge,
+                0,
+                "<<<<<<< ours\nimport a from 'lodash';\n=======\n>>>>>>> theirs\nconst x = 1;\nimport {\n  b,\n} from 'lodash/fp';\n",
+                1,
+            ),
+            (
+                "theirs added, diff3, marker size 3, two blocks",
+                &[first, multi],
+                MergeSide::Theirs,
+                ConflictStyle::Diff3,
+                3,
+                "<<< ours\n||| base\n===\nimport a from 'lodash';\n>>> theirs\nconst x = 1;\n<<< ours\n||| base\n===\nimport {\n  b,\n} from 'lodash/fp';\n>>> theirs\n",
+                2,
+            ),
+            ("no range", &[], MergeSide::Ours, ConflictStyle::Merge, 0, text, 0),
+            ("a range past the end is skipped", &[(0, 999)], MergeSide::Ours, ConflictStyle::Merge, 0, text, 0),
+        ];
+        for (name, ranges, side, style, size, want, n) in cases {
+            let (got, blocks) = conflict_imports(text, &[missing(ranges, *side)], *style, *size);
+            assert_eq!(got, *want, "{name}");
+            assert_eq!(blocks, *n, "{name}");
+        }
+        // No final newline, CRLF, and overlapping ranges from both sides.
+        let (got, n) = conflict_imports(
+            "a;\r\nimport x from 'y'",
+            &[missing(&[(4, 21)], MergeSide::Ours)],
+            ConflictStyle::Merge,
+            0,
+        );
+        assert_eq!(
+            got,
+            "a;\r\n<<<<<<< ours\nimport x from 'y'\n=======\n>>>>>>> theirs\n"
+        );
+        assert_eq!(n, 1);
+        let crlf = "import x from 'y';\r\n";
+        let (got, _) = conflict_imports(
+            crlf,
+            &[
+                missing(&[(0, 18)], MergeSide::Ours),
+                missing(&[(7, 18)], MergeSide::Theirs),
+            ],
+            ConflictStyle::Merge,
+            0,
+        );
+        assert_eq!(got, "<<<<<<< ours\r\nimport x from 'y';\r\n=======\r\nimport x from 'y';\r\n>>>>>>> theirs\r\n");
+    }
+}

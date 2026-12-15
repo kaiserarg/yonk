@@ -1,0 +1,49 @@
+# Tests the VS Code and Cursor extension (integrations/vscode/): `npm test`
+# compiles it with tsc and runs its unit tests (test/claims.test.ts) in plain
+# Node, then `vsce package` checks that it still packages into a .vsix. No
+# Rust build and no VS Code instance, so it takes under a minute.
+#
+# Kept as its own workflow (not a job in ci.yml), like npm.yml, so it doesn't
+# collide with other edits to ci.yml and stays out of queue-merge's needs.
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+name: vscode
+
+on:
+  pull_request:
+    paths:
+      - "integrations/vscode/**"
+      - ".github/workflows/vscode.yml"
+  push:
+    branches: [main]
+    paths:
+      - "integrations/vscode/**"
+      - ".github/workflows/vscode.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension-test:
+    name: vscode extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: integrations/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integrations/vscode/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Package the extension
+        run: npx --no-install vsce package --out yonk-vscode.vsix

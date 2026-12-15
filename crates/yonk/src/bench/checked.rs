@@ -1,0 +1,599 @@
+//! `yonk bench`: run `yonk check`'s semantic checks on every merge where
+//! Yonk removed a conflict, and report the removals they flag: candidates
+//! for a false clean merge (like express `c319fe260ade`, a rename against a
+//! new caller), found by the bench instead of by hand.
+//!
+//! Runs right after the replay's Yonk merge, on its worktree (a
+//! [`MergeView`] of [`Run::Yonk`]), so nothing is merged again. Like
+//! `yonk check --base --head`, every file either side changed since the
+//! merge base goes to [`yonk_core::checks::check_merge_in`] (base, ours,
+//! theirs, and Yonk's merged file from the worktree), so cross-file breaks
+//! count; files Yonk left conflicted are not checked. Unchanged files the
+//! checks need (a `go.mod`, an imported decorator module) are read from the
+//! first parent's tree, as `yonk check` does. A finding is a suspect
+//! when it is in a file whose conflict Yonk removed and it is a break
+//! (`yonk check` without `--strict`: any kind but `both-edited`, which every
+//! removed conflict has by definition).
+//!
+//! The same checks also run on plain git's result for each file Yonk
+//! conflicted on and git merged cleanly ([`classify_added`]): a
+//! `broken-reference` there, or a semantic break the merge driver itself
+//! counts in git's clean result (`MergeReport::breaks`), makes Yonk's
+//! conflict a caught break, counted apart from the conflicts Yonk added.
+//! A conflict the driver keeps on structure alone (`refused_clean`) stays
+//! a conflict added, but is counted apart as a clean merge refused.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::Stdio;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use yonk_core::checks::{
+    check_merge_in, FileVersions, Finding, FindingKind, RepoFiles, MAX_FILE_BYTES,
+};
+use yonk_core::merge::{merge_files_report, MergeOptions};
+
+use super::replay::{MergeRecord, MergeView, Run};
+
+/// A possible false clean merge: a check finding in a file whose conflict
+/// Yonk removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspect {
+    pub commit: String,
+    pub path: String,
+    /// The finding's kind label (`broken-reference`, ...).
+    pub kind: &'static str,
+    pub symbol: String,
+    pub message: String,
+}
+
+/// Suspects per merge, collected through [`Checked::inspect`].
+#[derive(Debug, Default)]
+pub struct Checked {
+    by_merge: HashMap<String, Vec<Suspect>>,
+    /// Merges whose check could not run, with the error (reported on stderr
+    /// by the caller, never fatal).
+    pub errors: Vec<(String, String)>,
+}
+
+impl Checked {
+    /// Check a Yonk run that removed at least one conflict.
+    pub fn inspect(&mut self, view: &MergeView<'_>) {
+        if view.run != Run::Yonk {
+            return;
+        }
+        let removed: BTreeSet<&str> = view
+            .git_conflicted
+            .iter()
+            .filter(|f| !view.conflicted.contains(f))
+            .map(String::as_str)
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        match check_view(view, &removed) {
+            Ok(s) => {
+                self.by_merge.insert(view.merge.commit.clone(), s);
+            }
+            Err(e) => self
+                .errors
+                .push((view.merge.commit.clone(), format!("{e:#}"))),
+        }
+    }
+
+    /// The suspects of one merge.
+    pub fn suspects(&self, commit: &str) -> &[Suspect] {
+        self.by_merge.get(commit).map_or(&[], Vec::as_slice)
+    }
+
+    /// Removed conflicts (files) of one merge with at least one suspect.
+    pub fn removed_flagged(&self, commit: &str) -> usize {
+        self.suspects(commit)
+            .iter()
+            .map(|s| s.path.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    /// [`Self::removed_flagged`] summed over `records`.
+    pub fn total_flagged(&self, records: &[MergeRecord]) -> usize {
+        records
+            .iter()
+            .map(|r| self.removed_flagged(&r.commit))
+            .sum()
+    }
+
+    /// The text section: how many removals the checks flag, and each
+    /// suspect. Empty when no conflict was removed.
+    pub fn render_text(&self, records: &[MergeRecord]) -> String {
+        let removed: usize = records.iter().map(MergeRecord::conflicts_removed).sum();
+        if removed == 0 {
+            return String::new();
+        }
+        let mut out = format!(
+            "{} of {} removed conflicts flagged by yonk check (possible false clean merges).\n",
+            self.total_flagged(records),
+            removed
+        );
+        for r in records {
+            for s in self.suspects(&r.commit) {
+                out.push_str(&format!(
+                    "  {}  {}: {}: {}\n",
+                    r.commit.get(..12).unwrap_or(&r.commit),
+                    s.path,
+                    s.kind,
+                    s.message
+                ));
+            }
+        }
+        out
+    }
+
+    /// Add to a `--json` document: `removed_flagged` (int) in `summary` (the
+    /// repo replayed) and in each `merges` entry, and a top-level
+    /// `false_clean_suspects` array of `{commit, path, kind, symbol,
+    /// message}`, in replay order.
+    pub fn add_to_json(&self, doc: &mut Value, records: &[MergeRecord]) {
+        if let Some(summary) = doc.get_mut("summary").and_then(Value::as_object_mut) {
+            summary.insert("removed_flagged".into(), json!(self.total_flagged(records)));
+        }
+        if let Some(merges) = doc.get_mut("merges").and_then(Value::as_array_mut) {
+            for (entry, r) in merges.iter_mut().zip(records) {
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert(
+                        "removed_flagged".into(),
+                        json!(self.removed_flagged(&r.commit)),
+                    );
+                }
+            }
+        }
+        let suspects: Vec<Value> = records
+            .iter()
+            .flat_map(|r| self.suspects(&r.commit))
+            .map(|s| {
+                json!({
+                    "commit": s.commit,
+                    "path": s.path,
+                    "kind": s.kind,
+                    "symbol": s.symbol,
+                    "message": s.message,
+                })
+            })
+            .collect();
+        if let Some(obj) = doc.as_object_mut() {
+            obj.insert("false_clean_suspects".into(), Value::Array(suspects));
+        }
+    }
+}
+
+/// Run the checks on the Yonk-merged worktree of `view`; the suspects in
+/// the `removed` files.
+fn check_view(view: &MergeView<'_>, removed: &BTreeSet<&str>) -> Result<Vec<Suspect>> {
+    let mut suspects: Vec<Suspect> = merge_findings(view, Merged::Worktree)?
+        .into_iter()
+        .filter(|f| f.kind != FindingKind::BothEdited)
+        .filter_map(|f| {
+            let path = f.path?;
+            removed.contains(path.as_str()).then(|| Suspect {
+                commit: view.merge.commit.clone(),
+                path,
+                kind: f.kind.label(),
+                symbol: f.symbol,
+                message: f.message,
+            })
+        })
+        .collect();
+    suspects.sort_by(|a, b| (&a.path, a.kind, &a.symbol).cmp(&(&b.path, b.kind, &b.symbol)));
+    suspects.dedup();
+    Ok(suspects)
+}
+
+/// What the bench makes of the `added` files (Yonk conflicted, git merged
+/// cleanly): see [`classify_added`]. Both lists sorted, never overlapping.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AddedVerdicts {
+    /// Caught breaks: git's clean result there is broken.
+    pub caught_breaks: Vec<String>,
+    /// Clean merges refused: of the rest, the files the merge driver
+    /// conflicts on on structure alone, with no finding in git's clean
+    /// result (`MergeReport::refused_clean`, bead yonk-bokd). Still
+    /// conflicts added; this only says why.
+    pub refused_clean: Vec<String>,
+}
+
+/// Sorts the `added` files (Yonk conflicted, git merged cleanly).
+///
+/// Caught breaks: those whose plain-git result has a `broken-reference`
+/// finding (a use of a name one side deleted or renamed), or that the merge
+/// driver conflicts on because of a break in git's line merge (as in express
+/// `8a5ecd3d8934`, see `driver_verdicts`). Clean merges refused: of the
+/// others, those the merge driver conflicts on with `refused_clean` set.
+/// `git_clean` is the plain-git run's stage-0 index
+/// (path -> `"<mode> <oid>"`, see `replay::clean_entries`); `view` is
+/// any view of the replay's worktree whose `conflicted` is plain git's
+/// conflicted files. Like the suspects, every file either side changed is
+/// checked, so a definition moved to another file is seen.
+pub fn classify_added(
+    view: &MergeView<'_>,
+    git_clean: &BTreeMap<String, String>,
+    added: &[String],
+) -> Result<AddedVerdicts> {
+    if added.is_empty() {
+        return Ok(AddedVerdicts::default());
+    }
+    let mut paths: Vec<String> = merge_findings(view, Merged::Index(git_clean))?
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .filter_map(|f| f.path)
+        .filter(|p| added.contains(p))
+        .collect();
+    // The repo-wide checks miss some dangling names the merge driver sees
+    // (express `8a5ecd3d8934`: a `var deprecate = require('depd')(...)`
+    // one side deleted, a `deprecate(...)` call the other kept). So also
+    // ask the merge driver itself, per file: a file it conflicts on while
+    // counting a semantic break in git's clean result (`MergeReport::breaks`,
+    // bead yonk-pxp6) is a caught break too.
+    let rest: Vec<&String> = added.iter().filter(|p| !paths.contains(p)).collect();
+    let mut refused_clean = Vec::new();
+    if !rest.is_empty() {
+        let (caught, refused) = driver_verdicts(view, &rest)?;
+        paths.extend(caught);
+        refused_clean = refused;
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    refused_clean.retain(|p| !paths.contains(p));
+    refused_clean.sort_unstable();
+    refused_clean.dedup();
+    Ok(AddedVerdicts {
+        caught_breaks: paths,
+        refused_clean,
+    })
+}
+
+/// Of `paths`, those the merge driver (`merge_files_report` on the merge
+/// base's, ours' and theirs' blobs) leaves conflicted while counting a
+/// semantic break in git's clean line merge of the same inputs (first
+/// list), and those it leaves conflicted as a refused clean merge, with no
+/// break (second list). Each file is merged once. A path absent on a side,
+/// binary, too large or not UTF-8 is in neither, and so is one whose merge
+/// fails: it stays a plain conflict added.
+fn driver_verdicts(view: &MergeView<'_>, paths: &[&String]) -> Result<(Vec<String>, Vec<String>)> {
+    let (p1, p2) = (&view.merge.parent1, &view.merge.parent2);
+    let mb = view.git_stdout(&["merge-base", p1, p2], "finding the merge base")?;
+    let ancestor = String::from_utf8_lossy(&mb).trim().to_owned();
+    if ancestor.is_empty() {
+        bail!("no merge base");
+    }
+    let names: Vec<String> = paths
+        .iter()
+        .flat_map(|p| [&ancestor, p1, p2].map(|rev| format!("{rev}:{p}")))
+        .collect();
+    // `cat-file --batch` reads one object name per line.
+    if names.iter().any(|n| n.contains('\n')) {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let blobs = cat_blobs(view, &refs)?;
+    let opts = MergeOptions::default();
+    let mut caught = Vec::new();
+    let mut refused = Vec::new();
+    for (path, three) in paths.iter().zip(names.chunks(3)) {
+        let text = |n: &String| blobs.get(n.as_str()).and_then(|b| b.as_deref());
+        let (Some(b), Some(o), Some(t)) = (text(&three[0]), text(&three[1]), text(&three[2]))
+        else {
+            continue;
+        };
+        if let Ok(r) = merge_files_report(Path::new(path.as_str()), b, o, t, &opts) {
+            if r.outcome.conflicts() == 0 {
+                continue;
+            }
+            if r.breaks > 0 {
+                caught.push((*path).clone());
+            } else if r.refused_clean {
+                refused.push((*path).clone());
+            }
+        }
+    }
+    Ok((caught, refused))
+}
+
+/// Where a merge's result is read from.
+#[derive(Clone, Copy)]
+enum Merged<'a> {
+    /// The files in the view's worktree.
+    Worktree,
+    /// Stage-0 index entries (path -> `"<mode> <oid>"`) saved after a merge;
+    /// a changed path without one was deleted by the merge.
+    Index(&'a BTreeMap<String, String>),
+}
+
+/// [`check_merge_in`] over every file either side of `view`'s merge changed
+/// since the merge base, minus the view's conflicted files, with the merged
+/// text read from `merged`; files neither side changed (a `go.mod`) are
+/// read from the first parent's tree.
+fn merge_findings(view: &MergeView<'_>, merged: Merged<'_>) -> Result<Vec<Finding>> {
+    let (p1, p2) = (&view.merge.parent1, &view.merge.parent2);
+    let mb = view.git_stdout(&["merge-base", p1, p2], "finding the merge base")?;
+    let ancestor = String::from_utf8_lossy(&mb).trim().to_owned();
+    if ancestor.is_empty() {
+        bail!("no merge base");
+    }
+    // Path -> blob ids (ancestor, ours, theirs); a path changed on one side
+    // keeps the ancestor's blob on the other.
+    let mut paths: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
+    for (slot, side) in [(1, p1), (2, p2)] {
+        let raw = view.git_stdout(
+            &[
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                "--no-ext-diff",
+                &ancestor,
+                side,
+            ],
+            "listing changed files",
+        )?;
+        for (path, old, new) in parse_diff_raw(&raw) {
+            let e = paths
+                .entry(path)
+                .or_insert_with(|| [old.clone(), old.clone(), old]);
+            e[slot] = new;
+        }
+    }
+    let conflicted: BTreeSet<&str> = view.conflicted.iter().map(String::as_str).collect();
+    paths.retain(|p, _| !conflicted.contains(p.as_str()));
+
+    // The merged blob of a path, for `Merged::Index`: `None` when deleted.
+    let index_oid = |path: &str| match merged {
+        Merged::Index(entries) => entries.get(path).map(|e| e.rsplit(' ').next().unwrap_or(e)),
+        Merged::Worktree => None,
+    };
+    let mut ids: Vec<&str> = paths
+        .values()
+        .flatten()
+        .filter_map(|id| id.as_deref())
+        .chain(paths.keys().filter_map(|p| index_oid(p)))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let blobs = cat_blobs(view, &ids)?;
+    let text = |id: &Option<String>| match id {
+        None => Some(""),
+        Some(id) => blobs.get(id.as_str()).and_then(|b| b.as_deref()),
+    };
+
+    let mut files: Vec<(&str, &str, &str, &str, String)> = Vec::new();
+    for (path, [a, o, t]) in &paths {
+        let (Some(a), Some(o), Some(t)) = (text(a), text(o), text(t)) else {
+            continue; // binary, not UTF-8 or too large: nothing to check
+        };
+        let merged = match merged {
+            Merged::Worktree => match std::fs::read(view.worktree.join(path)) {
+                Ok(bytes) => match String::from_utf8(bytes) {
+                    Ok(s) if s.len() <= MAX_FILE_BYTES => s,
+                    _ => continue,
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(_) => continue,
+            },
+            Merged::Index(_) => match index_oid(path) {
+                None => String::new(),
+                Some(id) => match blobs.get(id).and_then(|b| b.as_deref()) {
+                    Some(s) => s.to_owned(),
+                    None => continue,
+                },
+            },
+        };
+        files.push((path, a, o, t, merged));
+    }
+    let versions: Vec<FileVersions> = files
+        .iter()
+        .map(|(path, base, ours, theirs, merged)| FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        })
+        .collect();
+    // Files neither side changed (a `go.mod`, an imported decorator module)
+    // come from ours' tree, as in `yonk check`; a changed one left out above
+    // (conflicted, binary) is not read.
+    let tree = ViewTree {
+        view,
+        rev: p1,
+        skip: &|p| paths.contains_key(p) || conflicted.contains(p),
+    };
+    Ok(check_merge_in(&versions, &tree))
+}
+
+/// One commit's tree in the replay's worktree, as [`RepoFiles`] (bead
+/// yonk-4wex): one `git cat-file --batch` with the replay's isolated git.
+/// A path `skip` holds, a path git can't name on one line, or any git
+/// error reads as absent.
+struct ViewTree<'a> {
+    view: &'a MergeView<'a>,
+    rev: &'a str,
+    skip: &'a dyn Fn(&str) -> bool,
+}
+
+impl RepoFiles for ViewTree<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        let specs = tree_specs(self.rev, paths, self.skip);
+        let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();
+        let Ok(mut blobs) = cat_blobs(self.view, &ids) else {
+            return vec![None; paths.len()];
+        };
+        specs
+            .iter()
+            .map(|s| s.as_deref().and_then(|s| blobs.remove(s).flatten()))
+            .collect()
+    }
+}
+
+/// The `rev:path` object name of each path, `None` for one that must not
+/// be read: empty, holding whitespace (`cat-file --batch` reads one name
+/// per line), or in `skip`.
+fn tree_specs(rev: &str, paths: &[String], skip: &dyn Fn(&str) -> bool) -> Vec<Option<String>> {
+    paths
+        .iter()
+        .map(|p| {
+            let plain = !p.is_empty() && !p.contains(char::is_whitespace) && !skip(p);
+            plain.then(|| format!("{rev}:{p}"))
+        })
+        .collect()
+}
+
+/// `git diff --raw -z --no-abbrev` entries: (path, old blob, new blob), a
+/// blob `None` when the path is absent on that side. Submodules are
+/// skipped.
+fn parse_diff_raw(out: &[u8]) -> Vec<(String, Option<String>, Option<String>)> {
+    let mut fields = out.split(|&b| b == 0);
+    let mut entries = Vec::new();
+    while let Some(meta) = fields.next() {
+        if meta.is_empty() {
+            continue;
+        }
+        let Some(path) = fields.next() else { break };
+        let meta = String::from_utf8_lossy(meta);
+        // ":<old mode> <new mode> <old id> <new id> <status>"
+        let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+        let [old_mode, new_mode, old_id, new_id, _] = parts[..] else {
+            continue;
+        };
+        if old_mode == "160000" || new_mode == "160000" {
+            continue;
+        }
+        let blob = |mode: &str, id: &str| {
+            let file = mode.starts_with("100") || mode == "120000";
+            (file && id.bytes().any(|b| b != b'0')).then(|| id.to_owned())
+        };
+        entries.push((
+            String::from_utf8_lossy(path).into_owned(),
+            blob(old_mode, old_id),
+            blob(new_mode, new_id),
+        ));
+    }
+    entries
+}
+
+/// Read blobs with one `git cat-file --batch`: id -> text, `None` for a
+/// blob that is not UTF-8 or larger than [`MAX_FILE_BYTES`].
+fn cat_blobs(view: &MergeView<'_>, ids: &[&str]) -> Result<HashMap<String, Option<String>>> {
+    let mut map = HashMap::with_capacity(ids.len());
+    if ids.is_empty() {
+        return Ok(map);
+    }
+    let mut child = view
+        .git()
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("running git cat-file")?;
+    let mut stdin = child.stdin.take().context("git cat-file's stdin")?;
+    let mut input = ids.join("\n");
+    input.push('\n');
+    let mut out = Vec::new();
+    // Write from another thread so a full stdout pipe can't deadlock us.
+    let read = std::thread::scope(|s| {
+        let writer = s.spawn(move || stdin.write_all(input.as_bytes()));
+        let read = child
+            .stdout
+            .take()
+            .context("git cat-file's stdout")
+            .and_then(|mut o| o.read_to_end(&mut out).context("reading blobs"));
+        let _ = writer.join();
+        read
+    });
+    let status = child.wait().context("waiting for git cat-file")?;
+    read?;
+    if !status.success() {
+        bail!("git cat-file failed");
+    }
+    let mut rest = out.as_slice();
+    for id in ids {
+        let nl = rest
+            .iter()
+            .position(|&b| b == b'\n')
+            .context("truncated git cat-file output")?;
+        let header = String::from_utf8_lossy(&rest[..nl]).into_owned();
+        rest = &rest[nl + 1..];
+        // "<name> missing" for an object name that resolves to nothing (the
+        // name, like `rev:path`, may itself contain spaces).
+        if header.ends_with(" missing") {
+            map.insert((*id).to_owned(), None);
+            continue;
+        }
+        let mut parts = header.split(' ');
+        let (Some(_), Some(kind)) = (parts.next(), parts.next()) else {
+            bail!("unexpected git cat-file header: {header}");
+        };
+        if kind == "missing" {
+            map.insert((*id).to_owned(), None);
+            continue;
+        }
+        let size: usize = parts
+            .next()
+            .and_then(|s| s.parse().ok())
+            .with_context(|| format!("unexpected git cat-file header: {header}"))?;
+        if rest.len() < size + 1 {
+            bail!("truncated git cat-file output");
+        }
+        let body = &rest[..size];
+        rest = &rest[size + 1..];
+        let text = (size <= MAX_FILE_BYTES)
+            .then(|| std::str::from_utf8(body).ok().map(str::to_owned))
+            .flatten();
+        map.insert((*id).to_owned(), text);
+    }
+    Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_specs_leave_out_skipped_and_unnameable_paths() {
+        let paths: Vec<String> = ["go.mod", "a/go.mod", "x y.py", "", "app/deco.py"]
+            .map(String::from)
+            .into();
+        let specs = tree_specs("abc", &paths, &|p| p == "a/go.mod");
+        assert_eq!(
+            specs,
+            vec![
+                Some("abc:go.mod".to_owned()),
+                None,
+                None,
+                None,
+                Some("abc:app/deco.py".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn diff_raw_parsing() {
+        let z = "0".repeat(40);
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let out = format!(
+            ":100644 100644 {a} {b} M\0m.js\0:000000 100644 {z} {a} A\0new.py\0:160000 160000 {a} {b} M\0sub\0:100644 000000 {a} {z} D\0gone.go\0"
+        );
+        let e = parse_diff_raw(out.as_bytes());
+        assert_eq!(
+            e,
+            vec![
+                ("m.js".to_owned(), Some(a.clone()), Some(b.clone())),
+                ("new.py".to_owned(), None, Some(a.clone())),
+                ("gone.go".to_owned(), Some(a), None),
+            ]
+        );
+    }
+}

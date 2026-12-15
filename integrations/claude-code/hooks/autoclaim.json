@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "yonk claim --auto --from-hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

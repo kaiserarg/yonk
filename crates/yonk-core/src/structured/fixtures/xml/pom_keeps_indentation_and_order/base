@@ -1,0 +1,20 @@
+<project>
+	<modelVersion>4.0.0</modelVersion>
+	<dependencies>
+		<dependency>
+			<groupId>zz</groupId>
+			<artifactId>last</artifactId>
+			<version>1</version>
+		</dependency>
+		<dependency>
+			<groupId>mm</groupId>
+			<artifactId>middle</artifactId>
+			<version>1</version>
+		</dependency>
+		<dependency>
+			<groupId>aa</groupId>
+			<artifactId>first</artifactId>
+			<version>1</version>
+		</dependency>
+	</dependencies>
+</project>

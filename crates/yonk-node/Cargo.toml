@@ -1,0 +1,38 @@
+[package]
+name = "yonk-node"
+description = "Node.js bindings for yonk-core (napi-rs): merge files in-process from JavaScript."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Built into a `.node` addon and shipped on npm as `yonk-node` (npm/yonk-node/).
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The napi glue is opt-in so the default workspace build (and swarm/verify.sh)
+# needs no Node toolchain. Build the addon with
+# `cargo build -p yonk-node --features napi`.
+default = []
+napi = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[dependencies]
+yonk-core.workspace = true
+napi = { version = "3", default-features = false, features = ["napi4"], optional = true }
+napi-derive = { version = "3", optional = true }
+
+[build-dependencies]
+napi-build = { version = "2", optional = true }
+
+# Not `workspace = true`: the workspace forbids unsafe code, and the code
+# `#[napi]` generates carries its own `#[allow(unsafe_code)]` around the N-API
+# callbacks, which a `forbid` rejects (E0453). This crate denies unsafe code
+# instead, so hand-written `unsafe` still fails the build; see src/node.rs.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

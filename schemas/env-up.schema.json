@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk env up --json",
+  "description": "One line of JSON on stdout after `yonk env up --json`: the compose project of this worktree and the host port given to each published container port.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "project", "branch", "dry_run", "compose_file", "services", "ports", "router_url", "databases", "database_url", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/env-up" },
+    "schema_version": { "const": 1 },
+    "project": { "type": "string", "description": "Compose project name for this worktree's environment." },
+    "branch": { "type": "string" },
+    "dry_run": { "type": "boolean", "description": "True when nothing was reserved, written or started." },
+    "compose_file": { "type": "string", "description": "The generated compose file (not written on a dry run)." },
+    "services": {
+      "type": "array",
+      "description": "Services with published ports, each with the URLs it is reachable at on this machine.",
+      "items": {
+        "type": "object",
+        "required": ["name", "urls"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "urls": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "ports": {
+      "type": "array",
+      "description": "Host ports, one per published container port.",
+      "items": {
+        "type": "object",
+        "required": ["service", "target", "protocol", "published", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "service": { "type": "string" },
+          "target": { "type": "integer", "minimum": 0 },
+          "protocol": { "type": "string" },
+          "published": { "type": "integer", "minimum": 0 },
+          "url": { "type": ["string", "null"], "description": "http://localhost:<published> for TCP ports, null for UDP." }
+        }
+      }
+    },
+    "router_url": { "type": ["string", "null"], "description": "http://<branch>.localhost:<router port>/, where `yonk env router` serves this branch's app; null when the branch publishes no app TCP port." },
+    "databases": {
+      "type": "array",
+      "description": "The worktree's own Postgres database in each Postgres service, cloned from the service's database (the template). Empty with --no-db.",
+      "items": {
+        "type": "object",
+        "required": ["service", "database", "template", "status", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "service": { "type": "string" },
+          "database": { "type": "string", "description": "The worktree's database name." },
+          "template": { "type": "string", "description": "The database it is cloned from." },
+          "status": { "enum": ["planned", "created", "exists"], "description": "planned on a dry run; created now; exists from an earlier env up." },
+          "url": { "type": ["string", "null"], "description": "postgres://... on this machine, null when the Postgres port is not published." }
+        }
+      }
+    },
+    "database_url": { "type": ["string", "null"], "description": "DATABASE_URL of the first database reachable from this machine, or null." },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

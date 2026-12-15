@@ -1,0 +1,27 @@
+[project]
+name = "demo"
+version = "0.4.0"
+description = "A demo"
+dependencies = [
+    "requests>=2.31",
+    "rich>=13",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# Poetry-managed groups
+[tool.poetry.group.test.dependencies]
+pytest = "^8.0"
+coverage = "^7.4"
+# property-based tests
+hypothesis = "^6.98"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+select = ["E", "F"]
+
+[tool.mypy]
+strict = true

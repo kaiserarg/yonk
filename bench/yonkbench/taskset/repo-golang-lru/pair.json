@@ -1,0 +1,23 @@
+{
+  "id": "repo-golang-lru",
+  "kind": "repo",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: pinned public repository; two feature requests written for YonkBench that touch the same files (simplelru/lru.go, simplelru/lru_interface.go, lru.go and their tests)",
+  "check": "go vet ./... && go test . ./simplelru",
+  "repo": {
+    "url": "https://github.com/hashicorp/golang-lru",
+    "rev": "d8515860cebc7b25ff2d29fada3f10a43611c28b",
+    "ref": "v2.0.7"
+  },
+  "agents": [
+    {
+      "id": "cap",
+      "prompt": "Add a method Cap() int that returns the cache's capacity to simplelru.LRU (simplelru/lru.go), to the LRUCache interface (simplelru/lru_interface.go) and to Cache (lru.go). Add tests."
+    },
+    {
+      "id": "newest",
+      "prompt": "Add a method GetNewest() (key K, value V, ok bool) that returns the most recently used entry to simplelru.LRU (simplelru/lru.go), to the LRUCache interface (simplelru/lru_interface.go) and to Cache (lru.go). Add tests."
+    }
+  ]
+}

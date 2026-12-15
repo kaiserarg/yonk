@@ -1,0 +1,929 @@
+//! Statement-level merge of one unit both sides changed, where the two
+//! sides' edits touch different statements whose lines are adjacent (bead
+//! yonk-he0h, class `disjoint_statements` of `docs/bench/SAME_ENTITY.md`).
+//! Git's line merge, like xdiff, conflicts on changes that touch without an
+//! unchanged line between them: ours inserts a statement right before the
+//! one theirs rewrites, or edits the statement right after theirs' edit.
+//!
+//! Here the unit's line diffs (base to ours, base to theirs) are taken apart
+//! into hunks. When no hunk of one side overlaps a hunk of the other, and at
+//! every place where two of them touch the boundary is provably a boundary
+//! between two statements in all three versions, the hunks are applied
+//! together. Anything in doubt returns `None` and the caller keeps the line
+//! merge's conflict. A wrong clean merge is the worst outcome, so each
+//! touching pair must pass every one of these checks:
+//!
+//! 1. **No overlap.** The base ranges the two hunks replace don't overlap,
+//!    and they are not two insertions at the same place (their order would
+//!    be a guess). Identical hunks on both sides are taken once.
+//! 2. **One reading.** No hunk of a side deletes a line that is still in
+//!    that side, or inserts a line that was already in base: then the
+//!    lines base and the side share appear in the same order and number in
+//!    both, and every minimal diff has these hunks. With repeated lines
+//!    (`x = x + 1`, `}`) the diff could put a hunk elsewhere, and the two
+//!    sides may have changed one and the same line.
+//!
+//!    **No slide.** The diff could not have placed either hunk one line
+//!    over, across the boundary (an inserted line equal to its neighbour):
+//!    the adjacency would then be an artefact of the alignment. And a pure
+//!    insertion only touches a rewrite whose order against it is provable
+//!    (bead yonk-e6qb): the rewrite's old and new lines split into whole
+//!    statements, and the statement next to the insertion (the first one
+//!    when the insertion is before the rewrite, the last one when after)
+//!    is one statement rewritten in place: same indentation, and the same
+//!    target or callee (its head, without `const`/`let`/`var`/`await` or a
+//!    compound operator; `return` and `throw` match themselves), or the
+//!    same tokens but for one identifier with an identifier in common. No
+//!    other statement of the old or new lines may match it. Any other
+//!    rewrite may be read as an insertion at the same spot plus a
+//!    deletion, and the order of the two insertions would be a guess.
+//! 3. **Statement boundary.** In base and in both sides, at the boundary:
+//!    no string or comment is open, the innermost open bracket is a block's
+//!    `{` (or none; always none in Python), the last code line before it
+//!    ends a statement (`;` or `}` in TS/JS; a complete logical line in
+//!    Python; Go's automatic semicolon rule) or opens a block that neither
+//!    hunk changed, and the first code line after it starts a statement (an
+//!    identifier that does not continue the previous one, such as `else` or
+//!    `catch`) or closes the block. The open-bracket stack is the same in
+//!    all three versions.
+//! 4. **Whole hunks.** Each hunk's old and new lines are bracket-balanced:
+//!    neither side's edit opens or closes a block around the other's.
+//! 5. **No interaction.** No identifier one hunk writes (assigns, declares,
+//!    increments), before or after the edit, and no identifier its side
+//!    added to or removed from the unit altogether (a rename), appears in
+//!    the other hunk's new code.
+//!
+//! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
+//! never merged here. The result still goes through the caller's result
+//! validation (a re-parse and the semantic checks).
+
+use super::line;
+use crate::Language;
+use std::collections::HashSet;
+use std::ops::Range;
+
+/// Lexical family of a language: how strings, comments and statement ends
+/// look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Ecma,
+    Python,
+    Go,
+}
+
+fn family_of(lang: Language) -> Option<Family> {
+    if lang == Language::Python {
+        Some(Family::Python)
+    } else if lang == Language::Go {
+        Some(Family::Go)
+    } else if [Language::TypeScript, Language::Tsx, Language::JavaScript].contains(&lang) {
+        Some(Family::Ecma)
+    } else {
+        None
+    }
+}
+
+/// One line of a lexed unit.
+#[derive(Debug, Clone, Default)]
+struct Line {
+    /// The line's code, trimmed: comments removed and every string literal
+    /// reduced to `""`.
+    code: String,
+    /// Open brackets at the end of the line, outermost first.
+    stack: Vec<u8>,
+    /// The fewest brackets open at any point of the line (from its start).
+    min_depth: usize,
+    /// The line ends inside a string or a block comment.
+    open: bool,
+    /// Python: the line ends with a backslash continuation.
+    cont: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Code,
+    /// In a string opened by `quote`; `triple` for Python's `'''`/`"""`.
+    Str {
+        quote: u8,
+        triple: bool,
+    },
+    BlockComment,
+}
+
+/// Lex `text` into lines. `None` when the brackets don't match (a regex
+/// literal or anything else this lexer does not model), so nothing is
+/// trusted.
+fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
+    let mut out = Vec::new();
+    let mut mode = Mode::Code;
+    let mut stack: Vec<u8> = Vec::new();
+    for raw in text.split_inclusive('\n') {
+        let b = raw.trim_end_matches(['\n', '\r']).as_bytes();
+        let mut code: Vec<u8> = Vec::with_capacity(b.len());
+        let mut min_depth = stack.len();
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            match mode {
+                Mode::BlockComment => {
+                    if c == b'*' && b.get(i + 1) == Some(&b'/') {
+                        mode = Mode::Code;
+                        i += 2;
+                        continue;
+                    }
+                }
+                Mode::Str { quote, triple } => {
+                    let raw_go = fam == Family::Go && quote == b'`';
+                    if c == b'\\' && !raw_go {
+                        i += 2;
+                        continue;
+                    }
+                    if c == quote {
+                        if !triple {
+                            mode = Mode::Code;
+                        } else if b.get(i + 1) == Some(&quote) && b.get(i + 2) == Some(&quote) {
+                            mode = Mode::Code;
+                            i += 3;
+                            continue;
+                        }
+                    }
+                }
+                Mode::Code => {
+                    let next = b.get(i + 1).copied();
+                    match c {
+                        b'#' if fam == Family::Python => break,
+                        b'/' if fam != Family::Python && next == Some(b'/') => break,
+                        b'/' if fam != Family::Python && next == Some(b'*') => {
+                            mode = Mode::BlockComment;
+                            code.push(b' ');
+                            i += 2;
+                            continue;
+                        }
+                        b'\'' | b'"' | b'`' => {
+                            if c == b'`' && fam == Family::Python {
+                                return None;
+                            }
+                            let triple = fam == Family::Python
+                                && next == Some(c)
+                                && b.get(i + 2) == Some(&c);
+                            code.extend_from_slice(b"\"\"");
+                            mode = Mode::Str { quote: c, triple };
+                            i += if triple { 3 } else { 1 };
+                            continue;
+                        }
+                        b'(' | b'[' | b'{' => stack.push(c),
+                        b')' | b']' | b'}' => {
+                            let want = match c {
+                                b')' => b'(',
+                                b']' => b'[',
+                                _ => b'{',
+                            };
+                            if stack.pop() != Some(want) {
+                                return None;
+                            }
+                            min_depth = min_depth.min(stack.len());
+                        }
+                        _ => {}
+                    }
+                    code.push(c);
+                }
+            }
+            i += 1;
+        }
+        // A one-quote string left open at the end of the line: only a
+        // backslash continuation (Python, TS/JS) or a template or raw
+        // string may span lines.
+        let mut cont = false;
+        if let Mode::Str { quote, triple } = mode {
+            let spans = triple || quote == b'`' || b.last() == Some(&b'\\');
+            if !spans {
+                return None;
+            }
+        } else if fam == Family::Python && b.last() == Some(&b'\\') && mode == Mode::Code {
+            cont = true;
+        }
+        let code = String::from_utf8_lossy(&code).trim().to_owned();
+        out.push(Line {
+            code,
+            stack: stack.clone(),
+            min_depth,
+            open: mode != Mode::Code,
+            cont,
+        });
+    }
+    Some(out)
+}
+
+/// One version of the unit: its lines and their lexing.
+struct Version<'a> {
+    lines: Vec<&'a str>,
+    lexed: Vec<Line>,
+}
+
+impl Version<'_> {
+    /// Open brackets right before line `at`, or `None` inside a string or
+    /// comment.
+    fn stack_at(&self, at: usize) -> Option<&[u8]> {
+        match at.checked_sub(1) {
+            None => Some(&[]),
+            Some(p) => {
+                let l = self.lexed.get(p)?;
+                (!l.open).then_some(l.stack.as_slice())
+            }
+        }
+    }
+
+    /// Lines `r` hold whole bracket pairs and no open string or comment at
+    /// either end.
+    fn balanced(&self, r: &Range<usize>) -> bool {
+        if r.is_empty() {
+            return true;
+        }
+        let (Some(start), Some(end)) = (self.stack_at(r.start), self.stack_at(r.end)) else {
+            return false;
+        };
+        start == end
+            && self.lexed[r.clone()]
+                .iter()
+                .all(|l| l.min_depth >= start.len())
+    }
+
+    /// Lines `r` split into the statements that make them up, at the
+    /// bracket depth where `r` starts (a statement nested in a block counts
+    /// with its block; in Python a block header counts with the first line
+    /// of its body). `None` unless `r` provably starts and ends at statement
+    /// boundaries and never leaves its starting depth.
+    fn split(&self, r: &Range<usize>, fam: Family) -> Option<Vec<Range<usize>>> {
+        let depth = self.stack_at(r.start)?.len();
+        // The last code line before `r` ends a statement or opens a block.
+        if let Some(prev) = self.lexed[..r.start]
+            .iter()
+            .rev()
+            .find(|l| !l.code.is_empty() || l.open)
+        {
+            if prev.open || prev.cont || ends_statement(&prev.code, fam).is_none() {
+                return None;
+            }
+        }
+        let mut out = Vec::new();
+        let mut cur = r.start;
+        for i in r.clone() {
+            let l = &self.lexed[i];
+            if l.min_depth < depth {
+                return None;
+            }
+            if l.stack.len() == depth
+                && !l.open
+                && !l.cont
+                && !l.code.is_empty()
+                && matches!(ends_statement(&l.code, fam), Some(End::Statement))
+            {
+                out.push(cur..i + 1);
+                cur = i + 1;
+            }
+        }
+        // Nothing but blank or comment lines after the last statement.
+        if self.lexed[cur..r.end]
+            .iter()
+            .any(|l| !l.code.is_empty() || l.open)
+        {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// The open-bracket stack at a statement boundary right before line
+    /// `at`, or `None` when it is not provably one. Lines from `hunk` on
+    /// (before `at`) belong to the hunk ending there: a block opener among
+    /// them was changed, so a statement after it is not apart from it.
+    fn boundary(&self, at: usize, hunk: usize, fam: Family) -> Option<&[u8]> {
+        let stack = self.stack_at(at)?;
+        match (fam, stack.last()) {
+            (Family::Python, None) => {}
+            (Family::Python, Some(_)) => return None,
+            (_, None | Some(b'{')) => {}
+            _ => return None,
+        }
+        // The last code line before the boundary.
+        let mut j = at;
+        let prev = loop {
+            j = j.checked_sub(1)?;
+            let l = &self.lexed[j];
+            if l.open {
+                return None;
+            }
+            if !l.code.is_empty() {
+                break l;
+            }
+        };
+        if prev.cont {
+            return None;
+        }
+        let opener = match ends_statement(&prev.code, fam)? {
+            End::Statement => false,
+            End::Opener => true,
+        };
+        if opener && j >= hunk {
+            return None;
+        }
+        // The first code line after it.
+        let mut next = None;
+        for l in &self.lexed[at..] {
+            if !l.code.is_empty() {
+                next = Some(l);
+                break;
+            }
+            if l.open {
+                return None;
+            }
+        }
+        if let Some(n) = next {
+            starts_statement(&n.code, &prev.code, fam).then_some(())?;
+        }
+        Some(stack)
+    }
+}
+
+enum End {
+    Statement,
+    /// The line opens a block: `{` after `)` or a block keyword, or a
+    /// Python line ending in `:`.
+    Opener,
+}
+
+/// How the code line `code` ends, if at a statement boundary.
+fn ends_statement(code: &str, fam: Family) -> Option<End> {
+    let last = *code.as_bytes().last()?;
+    let before_brace = || code[..code.len() - 1].trim_end();
+    let block_brace = |s: &str| {
+        s.is_empty()
+            || s.ends_with(')')
+            || s.ends_with("=>")
+            || ["else", "try", "finally", "do"]
+                .iter()
+                .any(|k| s == *k || s.ends_with(&format!(" {k}")) || s.ends_with(&format!("}}{k}")))
+    };
+    match fam {
+        Family::Python => match last {
+            b':' => Some(End::Opener),
+            _ => Some(End::Statement),
+        },
+        Family::Ecma => match last {
+            b';' | b'}' => Some(End::Statement),
+            b'{' if block_brace(before_brace()) => Some(End::Opener),
+            _ => None,
+        },
+        Family::Go => match last {
+            b'{' if before_brace().ends_with(')') || before_brace().is_empty() => Some(End::Opener),
+            b')' | b']' | b'}' | b'"' | b';' => Some(End::Statement),
+            b'+' if code.ends_with("++") => Some(End::Statement),
+            b'-' if code.ends_with("--") => Some(End::Statement),
+            c if c.is_ascii_alphanumeric() || c == b'_' => Some(End::Statement),
+            _ => None,
+        },
+    }
+}
+
+/// Words that continue the statement before them (or its compound
+/// statement) when they lead a line.
+const CONTINUES: &[&str] = &[
+    "else",
+    "elif",
+    "except",
+    "finally",
+    "catch",
+    "in",
+    "of",
+    "instanceof",
+    "as",
+    "satisfies",
+    "extends",
+    "implements",
+    "and",
+    "or",
+    "is",
+    "case",
+    "default",
+];
+
+/// Whether the code line `code` starts a statement after `prev`, or closes
+/// the enclosing block.
+fn starts_statement(code: &str, prev: &str, fam: Family) -> bool {
+    let first = code.as_bytes()[0];
+    if first == b'}' {
+        return fam != Family::Python;
+    }
+    if !(first.is_ascii_alphabetic() || first == b'_' || (first == b'$' && fam == Family::Ecma)) {
+        return false;
+    }
+    let word: &str = code
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .next()
+        .unwrap_or("");
+    if CONTINUES.contains(&word) {
+        return false;
+    }
+    // `do { ... }` then `while (x);`.
+    !(word == "while" && prev.ends_with('}'))
+}
+
+/// What a statement's code line starts with up to its first `=`, `(` or
+/// `:`: the target it assigns, or the function it calls.
+fn head(code: &str) -> &str {
+    code.split(['=', '(', ':']).next().unwrap_or("").trim()
+}
+
+/// Keywords and receivers that never make two edits interact.
+const IGNORED: &[&str] = &[
+    "this",
+    "self",
+    "super",
+    "cls",
+    "const",
+    "let",
+    "var",
+    "return",
+    "if",
+    "else",
+    "for",
+    "while",
+    "new",
+    "function",
+    "await",
+    "async",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "None",
+    "True",
+    "False",
+    "nil",
+    "def",
+    "func",
+    "in",
+    "of",
+    "not",
+    "and",
+    "or",
+    "is",
+    "typeof",
+    "void",
+    "pass",
+];
+
+/// The identifiers of a code line (words not starting with a digit).
+fn idents(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|w| w.chars().next().is_some_and(|c| !c.is_ascii_digit()))
+        .filter(|w| !IGNORED.contains(w))
+}
+
+/// The identifiers a code line writes: the left-hand side of an assignment,
+/// or the whole line for a declaration-like statement or an increment.
+fn writes<'a>(code: &'a str, out: &mut HashSet<&'a str>) {
+    const DECLARES: &[&str] = &[
+        "for",
+        "with",
+        "import",
+        "from",
+        "def",
+        "class",
+        "function",
+        "del",
+        "global",
+        "nonlocal",
+        "func",
+        "type",
+        "var",
+        "let",
+        "const",
+        "async",
+        "export",
+        "interface",
+        "enum",
+    ];
+    let first = code
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .next()
+        .unwrap_or("");
+    if DECLARES.contains(&first) || code.contains("++") || code.contains("--") {
+        out.extend(idents(code));
+        return;
+    }
+    let b = code.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        if c != b'=' {
+            continue;
+        }
+        let prev = i.checked_sub(1).map(|p| b[p]);
+        let next = b.get(i + 1).copied();
+        // `==`, `===`, `!=`, `<=`, `>=`, `=>`.
+        if next == Some(b'=') || next == Some(b'>') || prev == Some(b'=') {
+            continue;
+        }
+        if matches!(prev, Some(b'!') | Some(b'<') | Some(b'>')) {
+            // `<<=` and `>>=` assign; plain `<=`/`>=` compare.
+            let shift = i >= 2 && b[i - 2] == prev.unwrap_or(0);
+            if !shift {
+                continue;
+            }
+        }
+        out.extend(idents(&code[..i]));
+        return;
+    }
+}
+
+/// A hunk of one side's diff: base lines `base` replaced by the side's
+/// lines `new`.
+#[derive(Debug, Clone)]
+struct Hunk {
+    /// 1 ours, 2 theirs; 3 for an identical hunk of both.
+    side: usize,
+    base: Range<usize>,
+    new: Range<usize>,
+}
+
+/// Merge `texts` (base, ours, theirs) of one unit statement by statement.
+/// `Some` only for a clean result where every pair of touching edits passed
+/// the checks of the module doc; `None` otherwise. When that fails, the
+/// hunks both sides made identically are folded into base
+/// ([`fold_identical`]) and the checks run once more from there.
+pub(super) fn merge(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Option<String> {
+    merge_once(texts, lang, opts).or_else(|| {
+        let folded = fold_identical(texts, opts.diff_algorithm)?;
+        merge_once([&folded, texts[1], texts[2]], lang, opts)
+    })
+}
+
+/// Bead yonk-8pj0 (Chart.js 148c66f, `core.title.js`): base with every
+/// hunk that both sides made identically (same base lines, same new lines)
+/// applied, or `None` when there is none. Both sides hold such a change, so
+/// base with it applied is an ancestor of both as good as base; merging
+/// from there drops the shared hunk from both diffs. That matters for
+/// check 2 (one reading): a shared new function body that repeats base's
+/// `}` lines no longer stops the merge of two other edits far from it, and
+/// the other hunks are still checked, now against the folded base.
+fn fold_identical(texts: [&str; 3], alg: line::DiffAlgorithm) -> Option<String> {
+    let [b, o, t] = texts;
+    fn lines(s: &str) -> Vec<&str> {
+        s.split_inclusive('\n').collect()
+    }
+    let (bl, ol, tl) = (lines(b), lines(o), lines(t));
+    let theirs = line::diff_ranges(b, t, alg);
+    let mut out = String::with_capacity(b.len() + 64);
+    let mut at = 0;
+    let mut folded = false;
+    for (ob, on) in line::diff_ranges(b, o, alg) {
+        let same = |(tb, tn): &(Range<usize>, Range<usize>)| {
+            *tb == ob && tl.get(tn.clone()) == ol.get(on.clone())
+        };
+        if !theirs.iter().any(same) {
+            continue;
+        }
+        bl.get(at..ob.start)?.iter().for_each(|l| out.push_str(l));
+        ol.get(on)?.iter().for_each(|l| out.push_str(l));
+        at = ob.end;
+        folded = true;
+    }
+    bl.get(at..)?.iter().for_each(|l| out.push_str(l));
+    folded.then_some(out)
+}
+
+fn merge_once(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Option<String> {
+    let fam = family_of(lang)?;
+    if fam == Family::Ecma && texts.iter().any(|t| has_jsx(t)) {
+        return None;
+    }
+    let mut versions = Vec::with_capacity(3);
+    for t in texts {
+        versions.push(Version {
+            lines: t.split_inclusive('\n').collect(),
+            lexed: lex(t, fam)?,
+        });
+    }
+    let [b, o, t] = texts;
+    let alg = opts.diff_algorithm;
+    let side_hunks = |s: &str, side: usize| {
+        line::diff_ranges(b, s, alg)
+            .into_iter()
+            .map(move |(base, new)| Hunk { side, base, new })
+    };
+    let ours: Vec<Hunk> = side_hunks(o, 1).collect();
+    let theirs: Vec<Hunk> = side_hunks(t, 2).collect();
+    let text_of = |h: &Hunk, v: usize| &versions[v].lines[h.new.clone()];
+    let mut all: Vec<Hunk> = Vec::with_capacity(ours.len() + theirs.len());
+    let mut touching: Vec<(usize, usize)> = Vec::new();
+    let mut identical: HashSet<usize> = HashSet::new();
+    for x in &ours {
+        for (yi, y) in theirs.iter().enumerate() {
+            if x.base == y.base && text_of(x, 1) == text_of(y, 2) {
+                identical.insert(yi);
+                continue;
+            }
+            let (p, q) = if (x.base.start, x.base.end) <= (y.base.start, y.base.end) {
+                (x, y)
+            } else {
+                (y, x)
+            };
+            if p.base.end > q.base.start || (p.base.is_empty() && p.base == q.base) {
+                return None;
+            }
+        }
+    }
+    for x in ours {
+        let both = theirs
+            .iter()
+            .enumerate()
+            .any(|(yi, y)| identical.contains(&yi) && y.base == x.base);
+        all.push(Hunk {
+            side: if both { 3 } else { 1 },
+            ..x
+        });
+    }
+    for (yi, y) in theirs.into_iter().enumerate() {
+        if !identical.contains(&yi) {
+            all.push(y);
+        }
+    }
+    all.sort_by_key(|h| (h.base.start, h.base.end));
+    for i in 1..all.len() {
+        if all[i - 1].base.end == all[i].base.start {
+            touching.push((i - 1, i));
+        }
+    }
+    if touching.is_empty() {
+        // Nothing touches: the line merge would not have conflicted here.
+        return None;
+    }
+    // 2a. One reading of each side's diff: no hunk of a side deletes a line
+    // still in that side or inserts a line already in base. Then the lines
+    // the two versions share appear in the same order and number in both,
+    // every minimal diff matches them alike, and the hunks are the only
+    // ones. Otherwise repeated lines (`x = x + 1`, `}`) may align either
+    // way, a hunk may sit somewhere else, and the two sides may have
+    // changed one and the same line.
+    for h in &all {
+        // An identical hunk (3) has ours' lines; theirs holds the same.
+        let side = &versions[if h.side == 2 { 2 } else { 1 }];
+        if versions[0].lines[h.base.clone()]
+            .iter()
+            .any(|l| side.lines.contains(l))
+            || side.lines[h.new.clone()]
+                .iter()
+                .any(|l| versions[0].lines.contains(l))
+        {
+            return None;
+        }
+    }
+    let changed = presence_changed(&versions);
+    for &(pi, qi) in &touching {
+        let (p, q) = (&all[pi], &all[qi]);
+        if p.side == q.side || p.side == 3 || q.side == 3 {
+            return None;
+        }
+        apart(p, q, &versions, &changed, fam)?;
+    }
+    // Apply every hunk to base.
+    let mut out = String::with_capacity(o.len().max(t.len()) + 64);
+    let mut at = 0;
+    for h in &all {
+        for l in &versions[0].lines[at..h.base.start] {
+            out.push_str(l);
+        }
+        let v = if h.side == 2 { 2 } else { 1 };
+        for l in &versions[v].lines[h.new.clone()] {
+            out.push_str(l);
+        }
+        at = h.base.end;
+    }
+    for l in &versions[0].lines[at..] {
+        out.push_str(l);
+    }
+    Some(out)
+}
+
+/// Checks 2 to 5 of the module doc for hunk `p`, ending at the base line
+/// where hunk `q` (of the other side) starts.
+fn apart(
+    p: &Hunk,
+    q: &Hunk,
+    versions: &[Version],
+    changed: &[HashSet<&str>; 3],
+    fam: Family,
+) -> Option<()> {
+    let at = q.base.start;
+    let (base, pv, qv) = (&versions[0], &versions[p.side], &versions[q.side]);
+    // 2. No slide: the line before the boundary is the same in base and
+    // in p's side (p could move up by one), or the line after it is the
+    // same in base and in q's side (q could move down by one).
+    let same = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(a), Some(b)) => a.trim() == b.trim(),
+        _ => false,
+    };
+    fn before<'v>(v: &Version<'v>, i: usize) -> Option<&'v str> {
+        i.checked_sub(1).and_then(|i| v.lines.get(i).copied())
+    }
+    fn line<'v>(v: &Version<'v>, i: usize) -> Option<&'v str> {
+        v.lines.get(i).copied()
+    }
+    if same(before(base, at), before(pv, p.new.end)) || same(line(base, at), line(qv, q.new.start))
+    {
+        return None;
+    }
+    // 2b. An insertion next to a rewrite: the rewrite's statement next to
+    // the insertion must provably be one base statement rewritten in place
+    // (see `same_statement`), matched by no other statement of the
+    // rewrite. Otherwise the rewrite may be an insertion at the same spot
+    // plus a deletion, and the order of the two insertions is a guess.
+    for (ins, other, ov) in [(p, q, qv), (q, p, pv)] {
+        if ins.base.is_empty() && !other.new.is_empty() && !other.base.is_empty() {
+            // `ins` before `other` when it is `p`, after it when it is `q`.
+            let first = std::ptr::eq(ins, p);
+            anchored(base, &other.base, ov, &other.new, first, fam)?;
+        }
+    }
+    // 3. A statement boundary in all three versions, inside the same
+    // brackets. In q's side, p's old lines are unchanged and end at
+    // q's start.
+    let q_hunk_start = q.new.start.checked_sub(at - p.base.start)?;
+    let s0 = base.boundary(at, p.base.start, fam)?;
+    let s1 = pv.boundary(p.new.end, p.new.start, fam)?;
+    let s2 = qv.boundary(q.new.start, q_hunk_start, fam)?;
+    if s0 != s1 || s0 != s2 {
+        return None;
+    }
+    // 4. Whole hunks.
+    for (h, v) in [(p, pv), (q, qv)] {
+        if !base.balanced(&h.base) || !v.balanced(&h.new) {
+            return None;
+        }
+    }
+    // 5. No interaction.
+    let code = |v: &Version, r: &Range<usize>| -> Vec<String> {
+        v.lexed[r.clone()].iter().map(|l| l.code.clone()).collect()
+    };
+    let touched = |h: &Hunk, v: &Version| -> HashSet<String> {
+        let (old, new) = (code(base, &h.base), code(v, &h.new));
+        let mut w = HashSet::new();
+        for l in old.iter().chain(&new) {
+            writes(l, &mut w);
+        }
+        let mut out: HashSet<String> = w.into_iter().map(str::to_owned).collect();
+        out.extend(changed[h.side].iter().map(|s| (*s).to_owned()));
+        out
+    };
+    let uses = |h: &Hunk, v: &Version| -> HashSet<String> {
+        code(v, &h.new)
+            .iter()
+            .flat_map(|l| idents(l).map(str::to_owned).collect::<Vec<_>>())
+            .collect()
+    };
+    if !touched(p, pv).is_disjoint(&uses(q, qv)) || !touched(q, qv).is_disjoint(&uses(p, pv)) {
+        return None;
+    }
+    Some(())
+}
+
+/// Check 2b for a rewrite of base lines `old` (in `base`) into lines `new`
+/// (in `side`) with an insertion of the other side right before it
+/// (`first`) or right after it: both ranges split into whole statements,
+/// the statement next to the insertion is the same statement before and
+/// after (`same_statement`), and no other statement of either range
+/// matches it, so no reading of the diff puts a different statement there.
+fn anchored(
+    base: &Version,
+    old: &Range<usize>,
+    side: &Version,
+    new: &Range<usize>,
+    first: bool,
+    fam: Family,
+) -> Option<()> {
+    let olds = base.split(old, fam)?;
+    let news = side.split(new, fam)?;
+    let pick = |v: &Vec<Range<usize>>| if first { v.first() } else { v.last() }.cloned();
+    let (a, b) = (pick(&olds)?, pick(&news)?);
+    let same = |x: &Range<usize>, y: &Range<usize>| same_statement(base, x, side, y);
+    let matches_b = olds.iter().filter(|x| same(x, &b)).count();
+    let matches_a = news.iter().filter(|y| same(&a, y)).count();
+    (same(&a, &b) && matches_a == 1 && matches_b == 1).then_some(())
+}
+
+/// Whether statement `x` of `vx` and statement `y` of `vy` are one
+/// statement rewritten in place: same indentation, and either the same
+/// target or callee (`key`), or the same tokens but for one identifier
+/// (a renamed callee or target), with an identifier in common.
+fn same_statement(vx: &Version, x: &Range<usize>, vy: &Version, y: &Range<usize>) -> bool {
+    let first_code =
+        |v: &Version, r: &Range<usize>| r.clone().find(|&i| !v.lexed[i].code.is_empty());
+    let (Some(i), Some(j)) = (first_code(vx, x), first_code(vy, y)) else {
+        return false;
+    };
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    if indent(vx.lines[i]) != indent(vy.lines[j]) {
+        return false;
+    }
+    let (kx, ky) = (key(&vx.lexed[i].code), key(&vy.lexed[j].code));
+    if kx.is_some() && kx == ky {
+        return true;
+    }
+    fn raw<'a>(v: &Version<'a>, r: &Range<usize>) -> Vec<&'a str> {
+        v.lines[r.clone()].iter().flat_map(|l| tokens(l)).collect()
+    }
+    one_identifier_apart(&raw(vx, x), &raw(vy, y))
+}
+
+/// What identifies a statement across a rewrite: its `head` without a
+/// declaration keyword (`const`, `let`, `var`, `export`, `await`) and
+/// without a compound operator (`x +=` is `x`); just the keyword for a
+/// `return` or `throw`. `None` when nothing is left.
+fn key(code: &str) -> Option<String> {
+    const DROP: &[&str] = &["const", "let", "var", "export", "await"];
+    let word = code
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .next()
+        .unwrap_or("");
+    if word == "return" || word == "throw" {
+        return Some(word.to_owned());
+    }
+    let h =
+        head(code).trim_end_matches(|c: char| "+-*/%&|^<>?!~.".contains(c) || c.is_whitespace());
+    let mut words = h.split_whitespace().peekable();
+    while words.peek().is_some_and(|w| DROP.contains(w)) {
+        words.next();
+    }
+    let k = words.collect::<Vec<_>>().join(" ");
+    (!k.is_empty()).then_some(k)
+}
+
+/// The tokens of a source line: identifier or number runs, and each other
+/// non-space character alone.
+fn tokens(line: &str) -> impl Iterator<Item = &str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut rest = line;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start();
+        let c = rest.chars().next()?;
+        let len = if word(c) {
+            rest.find(|c: char| !word(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (t, r) = rest.split_at(len);
+        rest = r;
+        Some(t)
+    })
+}
+
+/// Token lists equal but for one position, where both hold an identifier,
+/// with an identifier (not a keyword) in common elsewhere.
+fn one_identifier_apart(a: &[&str], b: &[&str]) -> bool {
+    let ident = |t: &str| {
+        t.chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+    };
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diffs = a.iter().zip(b).filter(|(x, y)| x != y);
+    let Some((x, y)) = diffs.next() else {
+        return false;
+    };
+    if diffs.next().is_some() || !ident(x) || !ident(y) {
+        return false;
+    }
+    a.iter()
+        .zip(b)
+        .any(|(s, t)| s == t && ident(s) && !IGNORED.contains(s))
+}
+
+/// Per side (index 1 ours, 2 theirs), the identifiers that occur in its
+/// unit but not in base's, or in base's but not in its: names it introduced
+/// or renamed away.
+fn presence_changed<'a>(versions: &'a [Version]) -> [HashSet<&'a str>; 3] {
+    let set = |v: &'a Version| -> HashSet<&'a str> {
+        v.lexed.iter().flat_map(|l| idents(&l.code)).collect()
+    };
+    let base = set(&versions[0]);
+    let diff = |i: usize| -> HashSet<&'a str> {
+        let s = set(&versions[i]);
+        s.symmetric_difference(&base).copied().collect()
+    };
+    [HashSet::new(), diff(1), diff(2)]
+}
+
+/// Whether a TS/JS unit holds a line that looks like JSX (`<div`, `</`,
+/// `<>`): text between tags is not code this lexer understands.
+fn has_jsx(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start().as_bytes();
+        l.first() == Some(&b'<')
+            && l.get(1)
+                .is_some_and(|&c| c.is_ascii_alphabetic() || c == b'/' || c == b'>')
+    })
+}
+
+#[cfg(test)]
+#[path = "statements_tests.rs"]
+mod tests;

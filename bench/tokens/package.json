@@ -1,0 +1,10 @@
+{
+  "name": "yonk-bench-tokens",
+  "private": true,
+  "description": "Token-savings benchmark for yonk (see docs/bench/TOKENS.md)",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/tokenizer": "0.0.4",
+    "js-tiktoken": "1.0.21"
+  }
+}

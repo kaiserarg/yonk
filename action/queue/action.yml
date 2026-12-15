@@ -1,0 +1,146 @@
+# Yonk queue: a merge queue built for agent PR volume.
+#
+# PRs whose entities don't overlap are batched, merged onto main with Yonk,
+# tested as that exact merge (default: `yonk verify`, only the affected
+# tests), and pushed to main only if the tests pass and main has not moved.
+# A failing batch is bisected; a PR that fails on its own is ejected. Queue
+# state lives in the ref `refs/yonk/queue`: no server.
+#
+#   on:
+#     pull_request_target:
+#       types: [labeled]          # enqueue when the `queue` label is added
+#     push:
+#       branches: [main]          # (optional) keep draining after landings
+#     workflow_dispatch:
+#   concurrency: yonk-queue        # one queue writer at a time
+#   permissions:
+#     contents: write              # push to main and refs/yonk/queue
+#   jobs:
+#     queue:
+#       runs-on: ubuntu-latest
+#       steps:
+#         - uses: actions/checkout@v4
+#           with:
+#             fetch-depth: 0
+#         - if: github.event.label.name == 'queue'
+#           uses: kaiserarg/yonk/action/queue@main
+#           with:
+#             command: enqueue
+#             pr: ${{ github.event.pull_request.number }}
+#             head: ${{ github.event.pull_request.head.sha }}
+#         - uses: kaiserarg/yonk/action/queue@main
+#           with:
+#             command: run
+#             test-command: npm ci && yonk verify --base "$YONK_QUEUE_BASE"
+#
+# Pushing to a protected main needs a token or app allowed to bypass the
+# protection (pass it to actions/checkout).
+name: Yonk queue
+description: Merge queue that batches non-overlapping PRs, merges them with Yonk and lands only tested merges.
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  command:
+    description: "`enqueue`, `dequeue`, `run` or `status`."
+    required: true
+  pr:
+    description: PR number (enqueue, dequeue).
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  head:
+    description: PR head commit (enqueue).
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  main:
+    description: The branch PRs land on.
+    required: false
+    default: main
+  remote:
+    description: The remote that holds main and the queue ref.
+    required: false
+    default: origin
+  test-command:
+    description: Shell command that tests a candidate merge (run in a worktree of it; `YONK_QUEUE_BASE`, `YONK_QUEUE_CANDIDATE`, `YONK_QUEUE_PRS` are set). Default is `yonk verify --base "$YONK_QUEUE_BASE"`.
+    required: false
+    default: ""
+  max-batch:
+    description: Most PRs in one batch.
+    required: false
+    default: "8"
+  strict-check:
+    description: Eject PRs that `yonk check` has semantic findings for.
+    required: false
+    default: "false"
+  version:
+    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    required: false
+    default: latest
+  yonk-path:
+    description: Use this yonk binary instead of installing a release.
+    required: false
+    default: ""
+  working-directory:
+    description: The repository.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_PATH: ${{ inputs.yonk-path }}
+        YONK_VERSION: ${{ inputs.version }}
+        INSTALL_SH: ${{ github.action_path }}/../../install.sh
+      run: |
+        set -euo pipefail
+        if [ -n "$YONK_PATH" ]; then
+          bin=$(cd "$(dirname "$YONK_PATH")" && pwd)/$(basename "$YONK_PATH")
+        else
+          export YONK_INSTALL_DIR="$RUNNER_TEMP/yonk-bin"
+          sh "$INSTALL_SH"
+          bin="$YONK_INSTALL_DIR/yonk"
+        fi
+        "$bin" --version
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+        echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+
+    - name: yonk queue
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        COMMAND: ${{ inputs.command }}
+        PR: ${{ inputs.pr }}
+        HEAD: ${{ inputs.head }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        TEST_COMMAND: ${{ inputs.test-command }}
+        MAX_BATCH: ${{ inputs.max-batch }}
+        STRICT: ${{ inputs.strict-check }}
+      run: |
+        set -euo pipefail
+        common=(queue --remote "$REMOTE" --main "$MAIN")
+        case "$COMMAND" in
+          enqueue)
+            if ! git rev-parse --verify --quiet "$HEAD^{commit}" >/dev/null; then
+              git fetch --quiet --no-tags "$REMOTE" "refs/pull/$PR/head"
+            fi
+            "$YONK" "${common[@]}" enqueue --pr "$PR" --head "$HEAD" ;;
+          dequeue)
+            "$YONK" "${common[@]}" dequeue --pr "$PR" ;;
+          status)
+            "$YONK" "${common[@]}" status ;;
+          run)
+            args=(run --max-batch "$MAX_BATCH")
+            if [ -n "$TEST_COMMAND" ]; then args+=(--test-cmd "$TEST_COMMAND"); fi
+            if [ "$STRICT" = true ]; then args+=(--strict-check); fi
+            "$YONK" "${common[@]}" "${args[@]}" ;;
+          *)
+            echo "::error title=yonk::unknown command '$COMMAND' (enqueue, dequeue, run, status)"
+            exit 1 ;;
+        esac

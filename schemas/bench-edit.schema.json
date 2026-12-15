@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk bench edit --json",
+  "description": "One JSON document after `yonk bench edit --json [PATH...]`: entity edits vs search-and-replace over every function and method of the corpus, in total and per language. Method: docs/bench/EDIT.md.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "version",
+    "files",
+    "skipped_files",
+    "skipped_entities",
+    "total",
+    "languages"
+  ],
+  "properties": {
+    "schema": { "const": "yonk/bench-edit" },
+    "schema_version": { "const": 1 },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped_files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped_entities": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total": {
+      "$ref": "#/$defs/stats"
+    },
+    "languages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stats"
+      }
+    }
+  },
+  "$defs": {
+    "stats": {
+      "type": "object",
+      "required": [
+        "label",
+        "entities",
+        "search_replace",
+        "entity_edit",
+        "request_ratio"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "entities": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "search_replace": {
+          "type": "object",
+          "required": [
+            "exact_ok",
+            "exact_not_unique",
+            "exact_fail_rate",
+            "drift",
+            "min_unique_snippet",
+            "request_bytes",
+            "latency_ns"
+          ],
+          "properties": {
+            "latency_ns": {
+              "$ref": "#/$defs/latency"
+            }
+          }
+        },
+        "entity_edit": {
+          "type": "object",
+          "required": [
+            "ok",
+            "byte_identical",
+            "ambiguous",
+            "missing",
+            "refused",
+            "mismatch",
+            "fail_rate",
+            "request_bytes",
+            "latency_ns"
+          ],
+          "properties": {
+            "latency_ns": {
+              "$ref": "#/$defs/latency"
+            }
+          }
+        },
+        "request_ratio": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "latency": {
+      "type": "object",
+      "required": [
+        "median",
+        "p95"
+      ],
+      "properties": {
+        "median": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p95": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

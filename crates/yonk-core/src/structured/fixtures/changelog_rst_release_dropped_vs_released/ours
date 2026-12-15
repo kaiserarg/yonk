@@ -1,0 +1,18 @@
+Flask Changelog
+===============
+
+Version 1.0
+-----------
+
+unreleased
+
+-   Skip :meth:`app.run <Flask.run>` when run from the command line.
+-   Fix a ``ValueError`` caused by invalid ``Range`` requests in some
+    cases.
+
+Version 0.12.2
+--------------
+
+Released on May 16 2017
+
+- Fix a bug in `safe_join` on Windows.

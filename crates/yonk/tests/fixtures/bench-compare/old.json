@@ -1,0 +1,187 @@
+{
+  "timestamp": "20261212T125118Z",
+  "yonk_main": "7adab79",
+  "limit": 300,
+  "parallel": "5 repos at once on 4 CPUs (yonk bench has no --jobs flag on main)",
+  "git": "2.43",
+  "repos": [
+    {
+      "repo": "expressjs/express",
+      "head": "43fca52d28",
+      "merges": 300,
+      "git_conflicts": 350,
+      "removed": 11,
+      "added": 2,
+      "git_merges_conflicted": 85,
+      "yonk_merges_conflicted": 85,
+      "git_conflict_lines": 34128,
+      "yonk_conflict_lines": 33428,
+      "clean_diffs": 2,
+      "fully_clean_matches_human": 0,
+      "fully_clean_differs_from_human": 0,
+      "wall_s": 171,
+      "merges_with_removed_conflicts": [
+        "c96c690dc087",
+        "121fe9982b62",
+        "62e12fe7105b",
+        "c319fe260ade",
+        "501e24e0a941",
+        "531f024e486c",
+        "4aa2801054c6",
+        "9bf1247716c1",
+        "402ec83157db",
+        "db4a061ed624"
+      ],
+      "merges_with_added_conflicts": [
+        {
+          "commit": "cd6df7699dba",
+          "files": [
+            "lib/request.js"
+          ]
+        },
+        {
+          "commit": "4aa2801054c6",
+          "files": [
+            "lib/request.js"
+          ]
+        }
+      ],
+      "skipped": 0
+    },
+    {
+      "repo": "pallets/flask",
+      "head": "49943b5a94",
+      "merges": 300,
+      "git_conflicts": 78,
+      "removed": 0,
+      "added": 0,
+      "git_merges_conflicted": 27,
+      "yonk_merges_conflicted": 27,
+      "git_conflict_lines": 6326,
+      "yonk_conflict_lines": 6254,
+      "clean_diffs": 0,
+      "fully_clean_matches_human": 0,
+      "fully_clean_differs_from_human": 0,
+      "wall_s": 120,
+      "merges_with_removed_conflicts": [],
+      "merges_with_added_conflicts": [],
+      "skipped": 0
+    },
+    {
+      "repo": "chartjs/Chart.js",
+      "head": "027cc91d6e",
+      "merges": 300,
+      "git_conflicts": 47,
+      "removed": 0,
+      "added": 0,
+      "git_merges_conflicted": 14,
+      "yonk_merges_conflicted": 14,
+      "git_conflict_lines": 2634,
+      "yonk_conflict_lines": 2540,
+      "clean_diffs": 0,
+      "fully_clean_matches_human": 0,
+      "fully_clean_differs_from_human": 0,
+      "wall_s": 122,
+      "merges_with_removed_conflicts": [],
+      "merges_with_added_conflicts": [],
+      "skipped": 0
+    },
+    {
+      "repo": "nestjs/nest",
+      "head": "bfebc75880",
+      "merges": 300,
+      "git_conflicts": 128,
+      "removed": 7,
+      "added": 0,
+      "git_merges_conflicted": 59,
+      "yonk_merges_conflicted": 58,
+      "git_conflict_lines": 3795,
+      "yonk_conflict_lines": 3519,
+      "clean_diffs": 0,
+      "fully_clean_matches_human": 0,
+      "fully_clean_differs_from_human": 1,
+      "wall_s": 245,
+      "merges_with_removed_conflicts": [
+        "e3337210c3a6",
+        "5d1b19bca65c"
+      ],
+      "merges_with_added_conflicts": [],
+      "skipped": 0
+    },
+    {
+      "repo": "prometheus/prometheus",
+      "head": "d1b193ef81",
+      "merges": 300,
+      "git_conflicts": 34,
+      "removed": 3,
+      "added": 0,
+      "git_merges_conflicted": 8,
+      "yonk_merges_conflicted": 7,
+      "git_conflict_lines": 914,
+      "yonk_conflict_lines": 842,
+      "clean_diffs": 0,
+      "fully_clean_matches_human": 1,
+      "fully_clean_differs_from_human": 0,
+      "wall_s": 320,
+      "merges_with_removed_conflicts": [
+        "85782d1300bc",
+        "f6beddd492fd",
+        "29946d1eb06e"
+      ],
+      "merges_with_added_conflicts": [],
+      "skipped": 0
+    }
+  ],
+  "totals": {
+    "merges": 1500,
+    "git_conflicts": 637,
+    "removed": 21,
+    "added": 2,
+    "git_merges_conflicted": 193,
+    "yonk_merges_conflicted": 191,
+    "git_conflict_lines": 47797,
+    "yonk_conflict_lines": 46583
+  },
+  "false_clean_merges_known": [
+    {
+      "repo": "expressjs/express",
+      "commit": "c319fe260ade",
+      "file": "lib/application.js",
+      "bead": "yonk-slg.13",
+      "status": "still reproduces on 7adab79"
+    },
+    {
+      "repo": "prometheus/prometheus",
+      "commit": "f6beddd492fd",
+      "file": "cmd/prometheus/features_test.go",
+      "bead": "yonk-slg.14",
+      "status": "cross-file; still merges clean on 7adab79"
+    },
+    {
+      "repo": "nestjs/nest",
+      "commit": "5d1b19bca65c",
+      "file": "packages/microservices/test/server/server-redis.spec.ts",
+      "bead": "new (this run)",
+      "status": "NEW on 7adab79: import-set merge drops `import * as sinon` (ours) while theirs adds a test calling sinon.stub/spy; git conflicts on the import block"
+    }
+  ],
+  "removed_conflict_review": {
+    "checked": 21,
+    "exact_or_whitespace": 7,
+    "benign": 10,
+    "false_clean": 3,
+    "notes": [
+      "nest e3337210c3a6 io-adapter.ts: Yonk fully clean; differs from human only because the human duplicated an import line (Yonk is better)",
+      "nest 5d1b19bca65c listeners-metadata-explorer.spec.ts: theirs adds `from '../constants'` without .js while ours moved to Node16 .js imports; human added .js. Convention drift, same as git with non-adjacent hunks; noted in the new bead",
+      "nest 5d1b19bca65c lazy-module-loader.spec.ts: new tests keep chai-style expect().to.equal under vitest (vitest accepts chai style); benign",
+      "express 62e12fe7105b/9bf1247716c1, nest router files: import order only; express 531f024e486c keeps an unused require"
+    ]
+  },
+  "previous": "/mnt/project-files/bench/latest.json (20261212T085052Z, c697004)",
+  "delta": {
+    "removed": 14,
+    "added": 2,
+    "false_clean_new": 1,
+    "yonk_merges_conflicted": -2
+  }
+}

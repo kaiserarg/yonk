@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk save --json",
+  "description": "One line of JSON on stdout after `yonk save --json`: the intent commit written (or, with --dry-run or nothing to save, not written), its subject, its Yonk-Entities, Yonk-Intent and Bead trailers, and the full commit message.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "saved",
+    "dry_run",
+    "commit",
+    "subject",
+    "intent",
+    "bead",
+    "entities",
+    "message"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/save"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "saved": {
+      "type": "boolean"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "subject": {
+      "type": "string"
+    },
+    "intent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bead": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "message": {
+      "type": "string"
+    }
+  }
+}

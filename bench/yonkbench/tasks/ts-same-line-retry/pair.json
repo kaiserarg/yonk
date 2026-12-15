@@ -1,0 +1,49 @@
+{
+  "id": "ts-same-line-retry",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "source": "synthetic mock pair: both agents change the same constant: a true conflict in both modes",
+  "check": null,
+  "agents": [
+    {
+      "id": "five",
+      "prompt": "Set RETRIES in config.ts to 5.",
+      "edits": [
+        {
+          "file": "config.ts",
+          "sub": "^export const RETRIES = \\d+;$",
+          "with": "export const RETRIES = 5;"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "ten",
+      "prompt": "Set RETRIES in config.ts to 10.",
+      "edits": [
+        {
+          "file": "config.ts",
+          "sub": "^export const RETRIES = \\d+;$",
+          "with": "export const RETRIES = 10;"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": null
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": null
+    }
+  }
+}

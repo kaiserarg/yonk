@@ -1,0 +1,19 @@
+pkgbase = yonk-bin
+	pkgdesc = Agent-native semantic merge engine that merges code entity by entity (prebuilt binary)
+	pkgver = 0.0.1
+	pkgrel = 1
+	url = https://github.com/kaiserarg/yonk
+	arch = x86_64
+	arch = aarch64
+	license = Apache-2.0
+	depends = gcc-libs
+	depends = glibc
+	provides = yonk=0.0.1
+	conflicts = yonk
+	options = !strip
+	source_x86_64 = yonk-bin-0.0.1-x86_64.tar.gz::https://github.com/kaiserarg/yonk/releases/download/v0.0.1/yonk-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = FILLED_BY_UPDATE_SH
+	source_aarch64 = yonk-bin-0.0.1-aarch64.tar.gz::https://github.com/kaiserarg/yonk/releases/download/v0.0.1/yonk-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = FILLED_BY_UPDATE_SH
+
+pkgname = yonk-bin

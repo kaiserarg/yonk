@@ -1,0 +1,2856 @@
+{
+  "run": "20261214T080546Z",
+  "yonk": "yonk 0.0.1",
+  "kind": "commit",
+  "configs": [
+    "bench/verify/repos.toml",
+    "bench/verify/repos-js.toml"
+  ],
+  "repos": [
+    {
+      "name": "click",
+      "url": "https://github.com/pallets/click",
+      "framework": "pytest",
+      "head": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+      "cases": [
+        {
+          "commit": "c3535905c77a29afc84861b29d3ad366ce5451bd",
+          "kind": "commit",
+          "base": "bc36cd1a2b3bc18f401a98476154dbc5a2d212c9",
+          "src_files": [
+            "src/click/shell_completion.py"
+          ],
+          "test_files": [
+            "tests/test_shell_completion.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 23.793
+          },
+          "selection_seconds": 0.115,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 21.048
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 21.482
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 20,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "0039359443e73ab1034c63a1f6d58aba22c0ebc8",
+          "kind": "commit",
+          "base": "c943271a269e6941fcc51e3506ead074b9dda6be",
+          "src_files": [
+            "src/click/core.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.288
+          },
+          "selection_seconds": 0.234,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 20.577
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 22.389
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 20,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "fc6c7c47edd6110b6bd5a1a5297b2035214b0cd1",
+          "kind": "commit",
+          "base": "5b9630f50fde938b72ad8c99542efe3a6f5717e2",
+          "src_files": [
+            "src/click/types.py"
+          ],
+          "test_files": [
+            "tests/test_types.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 19.323
+          },
+          "selection_seconds": 0.215,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 16.839
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.863
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 20,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "5b9630f50fde938b72ad8c99542efe3a6f5717e2",
+          "kind": "commit",
+          "base": "73e155006526575548d143ef519995f540547e52",
+          "src_files": [
+            "src/click/_termui_impl.py",
+            "src/click/_winconsole.py",
+            "src/click/core.py",
+            "src/click/decorators.py",
+            "src/click/formatting.py",
+            "src/click/parser.py",
+            "src/click/termui.py",
+            "src/click/types.py",
+            "src/click/utils.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.308
+          },
+          "selection_seconds": 0.422,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 17.28
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 20.337
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 21,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_imports.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "73e155006526575548d143ef519995f540547e52",
+          "kind": "commit",
+          "base": "fed9049f7a07550d560a91b30c5b0b3e17d54981",
+          "src_files": [
+            "src/click/_utils.py",
+            "src/click/core.py",
+            "src/click/parser.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.904
+          },
+          "selection_seconds": 0.235,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.599
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 18.769
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 21,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_imports.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": [],
+          "full_tail": ".................................................................... [ 28%]\n........................................................................ [ 33%]\n........................................................................ [ 37%]\n........................................................................ [ 42%]\n........................................................................ [ 47%]\n........................................................................ [ 52%]\n........................................................................ [ 56%]\n........................................................................ [ 61%]\n........................................................................ [ 66%]\n........................................................................ [ 71%]\n.......................................................sssssssssssssssss [ 75%]\nssss................ss.................................................. [ 80%]\n........................................................................ [ 85%]\n........................................................................ [ 90%]\n........................................................................ [ 94%]\n........................................................................ [ 99%]\n....                                                                     [100%]\n---------- generated xml file: /tmp/jpf4-work-commit/click/junit.xml -----------\n1492 passed, 23 skipped, 30000 deselected, 1 xfailed in 11.92s\n",
+          "verify_tail": " subprocess,\n                \"Popen\",\n                partial(subprocess.Popen, stdout=f),\n            )\n            with force_subprocess_stdout:\n                with check_raise:\n                    click.echo_via_pager(test_input)\n    \n        out, err = capfd.readouterr()\n    \n        pager = pager_out_tmp.read_text()\n    \n>       assert pager == expected_pager, (\n            f\"Unexpected pager output in test case '{test.description}'\"\n        )\nE       AssertionError: Unexpected pager output in test case 'Exception in generator function argument'\nE       assert 'test' == ''\nE         \nE         + test\n\ntests/test_utils.py:438: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_utils.py::test_echo_via_pager[test5- less ] - AssertionErro...\n=== 1 failed, 1491 passed, 23 skipped, 30000 deselected, 1 xfailed in 10.96s ===\nyonk verify: base fed9049f7a, mode selected, 21 of 21 test files\nyonk verify: running `pytest tests/test_arguments.py tests/test_basic.py tests/test_chain.py tests/test_command_decorators.py tests/test_commands.py tests/test_compat.py tests/test_context.py tests/test_custom_classes.py tests/test_defaults.py tests/test_formatting.py tests/test_imports.py tests/test_info_dict.py tests/test_normalization.py tests/test_options.py tests/test_parser.py tests/test_shell_completion.py tests/test_stream_lifecycle.py tests/test_termui.py tests/test_testing.py tests/test_types.py tests/test_utils.py` in .\n"
+        },
+        {
+          "commit": "831c8f0948af519e45b90801d7430ff25451f972",
+          "kind": "commit",
+          "base": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+          "src_files": [
+            "src/click/__init__.py",
+            "src/click/core.py",
+            "src/click/exceptions.py",
+            "src/click/parser.py"
+          ],
+          "test_files": [
+            "tests/test_commands.py",
+            "tests/test_options.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.885
+          },
+          "flaky": {
+            "exit": 1,
+            "seconds": 18.46,
+            "rerun_seconds": 17.397,
+            "failing_units": [
+              "tests/test_utils.py"
+            ],
+            "tail": "ttr(click._termui_impl, \"isatty\", lambda x: True)\n    \n        test_input = test.test_input()\n        expected_pager = test.expected_pager\n        expected_stdout = test.expected_stdout\n        expected_stderr = test.expected_stderr\n        expected_error = test.expected_error\n    \n        check_raise = pytest.raises(expected_error) if expected_error else nullcontext()\n    \n        pager_out_tmp = tmp_path / \"pager_out.txt\"\n        with pager_out_tmp.open(\"w\") as f:\n            force_subprocess_stdout = patch.object(\n                subprocess,\n                \"Popen\",\n                partial(subprocess.Popen, stdout=f),\n            )\n            with force_subprocess_stdout:\n                with check_raise:\n                    click.echo_via_pager(test_input)\n    \n        out, err = capfd.readouterr()\n    \n        pager = pager_out_tmp.read_text()\n    \n>       assert pager == expected_pager, (\n            f\"Unexpected pager output in test case '{test.description}'\"\n        )\nE       AssertionError: Unexpected pager output in test case 'Exception in generator argument'\nE       assert 'test' == ''\nE         \nE         + test\n\ntests/test_utils.py:438: AssertionError\n---------- generated xml file: /tmp/jpf4-work-commit/click/junit.xml -----------\n=========================== short test summary info ============================\nFAILED tests/test_utils.py::test_echo_via_pager[test6- less] - AssertionError...\n1 failed, 1491 passed, 23 skipped, 30000 deselected, 1 xfailed in 11.90s\n"
+          },
+          "selection_seconds": 0.31,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 17.397
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 18.143
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 21,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_imports.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+          "kind": "commit",
+          "base": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+          "src_files": [
+            "src/click/shell_completion.py"
+          ],
+          "test_files": [
+            "tests/test_shell_completion.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 17.316
+          },
+          "flaky": {
+            "exit": 1,
+            "seconds": 12.157,
+            "rerun_seconds": 10.287,
+            "failing_units": [
+              "tests/test_utils.py"
+            ],
+            "tail": "k._termui_impl, \"isatty\", lambda x: True)\n    \n        test_input = test.test_input()\n        expected_pager = test.expected_pager\n        expected_stdout = test.expected_stdout\n        expected_stderr = test.expected_stderr\n        expected_error = test.expected_error\n    \n        check_raise = pytest.raises(expected_error) if expected_error else nullcontext()\n    \n        pager_out_tmp = tmp_path / \"pager_out.txt\"\n        with pager_out_tmp.open(\"w\") as f:\n            force_subprocess_stdout = patch.object(\n                subprocess,\n                \"Popen\",\n                partial(subprocess.Popen, stdout=f),\n            )\n            with force_subprocess_stdout:\n                with check_raise:\n                    click.echo_via_pager(test_input)\n    \n        out, err = capfd.readouterr()\n    \n        pager = pager_out_tmp.read_text()\n    \n>       assert pager == expected_pager, (\n            f\"Unexpected pager output in test case '{test.description}'\"\n        )\nE       AssertionError: Unexpected pager output in test case 'Exception in generator function argument'\nE       assert 'test' == ''\nE         \nE         + test\n\ntests/test_utils.py:438: AssertionError\n---------- generated xml file: /tmp/jpf4-work-commit/click/junit.xml -----------\n=========================== short test summary info ============================\nFAILED tests/test_utils.py::test_echo_via_pager[test5-cat] - AssertionError: ...\n1 failed, 1488 passed, 23 skipped, 30000 deselected, 1 xfailed in 7.62s\n"
+          },
+          "selection_seconds": 0.111,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.287
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.563
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: .gitignore",
+            "selected": 21,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_imports.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+          "kind": "commit",
+          "base": "c5cced7b3096804567688df645194e3ed3dfa88b",
+          "src_files": [
+            "src/click/__init__.py",
+            "src/click/_compat.py",
+            "src/click/_termui_impl.py",
+            "src/click/termui.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 14.481
+          },
+          "selection_seconds": 0.257,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 16.528
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 17.085
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 21,
+            "total_tests": 21,
+            "tests": [
+              "tests/test_arguments.py",
+              "tests/test_basic.py",
+              "tests/test_chain.py",
+              "tests/test_command_decorators.py",
+              "tests/test_commands.py",
+              "tests/test_compat.py",
+              "tests/test_context.py",
+              "tests/test_custom_classes.py",
+              "tests/test_defaults.py",
+              "tests/test_formatting.py",
+              "tests/test_imports.py",
+              "tests/test_info_dict.py",
+              "tests/test_normalization.py",
+              "tests/test_options.py",
+              "tests/test_parser.py",
+              "tests/test_shell_completion.py",
+              "tests/test_stream_lifecycle.py",
+              "tests/test_termui.py",
+              "tests/test_testing.py",
+              "tests/test_types.py",
+              "tests/test_utils.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 8,
+        "skipped": 0,
+        "broken": 0,
+        "caught": 0,
+        "missed": 0,
+        "flaky": 2,
+        "missed_units": 0,
+        "verify_only_failures": 1,
+        "full_seconds": 138.56,
+        "verify_seconds": 147.63,
+        "saved_pct": -6.6,
+        "median_full_seconds": 17.34,
+        "median_verify_seconds": 18.82,
+        "median_selection_seconds": 0.23,
+        "modes": {
+          "full": 1,
+          "selected": 7
+        },
+        "mean_selected_fraction": 0.982
+      }
+    },
+    {
+      "name": "packaging",
+      "url": "https://github.com/pypa/packaging",
+      "framework": "pytest",
+      "head": "a1527f8bed98d3faa41a83048564d02e56d20a76",
+      "cases": [
+        {
+          "commit": "a1527f8bed98d3faa41a83048564d02e56d20a76",
+          "kind": "commit",
+          "base": "08c75d0881f9190add04c162b930c27b0fd759a3",
+          "src_files": [
+            "noxfile.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 88.644
+          },
+          "selection_seconds": 0.148,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 96.087
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.92
+          },
+          "selection": {
+            "mode": "none",
+            "reason": "changed dev tooling reaches no test: noxfile.py",
+            "selected": 0,
+            "total_tests": 35,
+            "tests": []
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "08c75d0881f9190add04c162b930c27b0fd759a3",
+          "kind": "commit",
+          "base": "7ca67dc89c204fd4773793da8d9cfb38b738ea07",
+          "src_files": [
+            "src/packaging/tags.py"
+          ],
+          "test_files": [
+            "tests/test_tags.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 80.511
+          },
+          "selection_seconds": 0.391,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 84.737
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 100.37
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: .gitignore",
+            "selected": 35,
+            "total_tests": 35,
+            "tests": [
+              "tests/property/test_markers_prepared_environment.py",
+              "tests/property/test_ranges_cross_epoch.py",
+              "tests/property/test_ranges_overlapping_literals.py",
+              "tests/property/test_ranges_pep440_extended.py",
+              "tests/property/test_ranges_pubgrub.py",
+              "tests/property/test_ranges_set_algebra.py",
+              "tests/property/test_ranges_set_relations.py",
+              "tests/property/test_ranges_to_specifier_set.py",
+              "tests/property/test_specifier_comparison.py",
+              "tests/property/test_specifier_extended.py",
+              "tests/property/test_specifier_fast_match.py",
+              "tests/property/test_specifier_implied.py",
+              "tests/property/test_specifier_matching.py",
+              "tests/property/test_version_format.py",
+              "tests/property/test_version_normalization.py",
+              "tests/property/test_version_ordering.py",
+              "tests/property/test_version_releases.py",
+              "tests/test_dependency_groups.py",
+              "tests/test_direct_url.py",
+              "tests/test_elffile.py",
+              "tests/test_errors.py",
+              "tests/test_licenses.py",
+              "tests/test_manylinux.py",
+              "tests/test_markers.py",
+              "tests/test_metadata.py",
+              "tests/test_musllinux.py",
+              "tests/test_pylock.py",
+              "tests/test_pylock_select.py",
+              "tests/test_ranges.py",
+              "tests/test_requirements.py",
+              "tests/test_specifiers.py",
+              "tests/test_tags.py",
+              "tests/test_tokenizer.py",
+              "tests/test_utils.py",
+              "tests/test_version.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "7ca67dc89c204fd4773793da8d9cfb38b738ea07",
+          "kind": "commit",
+          "base": "425291b989abca4e01e429e6ff08c8cc378b6a66",
+          "src_files": [
+            "src/packaging/metadata.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 121.465
+          },
+          "selection_seconds": 0.155,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 116.672
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 4.269
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 35,
+            "tests": [
+              "tests/test_metadata.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "425291b989abca4e01e429e6ff08c8cc378b6a66",
+          "kind": "commit",
+          "base": "97acbde30c9855f2e963b574a6b73df4ded2198c",
+          "src_files": [
+            "src/packaging/licenses/__init__.py",
+            "src/packaging/tags.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 109.643
+          },
+          "selection_seconds": 0.12,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 98.504
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 5.115
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 35,
+            "tests": [
+              "tests/test_licenses.py",
+              "tests/test_metadata.py",
+              "tests/test_pylock.py",
+              "tests/test_pylock_select.py",
+              "tests/test_tags.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "97acbde30c9855f2e963b574a6b73df4ded2198c",
+          "kind": "commit",
+          "base": "e159f64b080795458ea9fdfdb3d171ff125e9bd4",
+          "src_files": [
+            "benchmarks/utils.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 88.118
+          },
+          "selection_seconds": 0.18,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 81.132
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.283
+          },
+          "selection": {
+            "mode": "none",
+            "reason": "changed dev tooling reaches no test: benchmarks/utils.py",
+            "selected": 0,
+            "total_tests": 35,
+            "tests": []
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "e159f64b080795458ea9fdfdb3d171ff125e9bd4",
+          "kind": "commit",
+          "base": "17517100c95af0ffb8ad304c1cca77258c35c29b",
+          "src_files": [
+            "src/packaging/markers.py"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 58.848
+          },
+          "selection_seconds": 0.084,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 57.303
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.387
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 4,
+            "total_tests": 35,
+            "tests": [
+              "tests/property/test_markers_prepared_environment.py",
+              "tests/test_markers.py",
+              "tests/test_pylock.py",
+              "tests/test_pylock_select.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "17517100c95af0ffb8ad304c1cca77258c35c29b",
+          "kind": "commit",
+          "base": "1eb66ee0a5259a2f6ffb23735bf9a6757abc1e7b",
+          "src_files": [
+            "src/packaging/tags.py"
+          ],
+          "test_files": [
+            "tests/test_tags.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 63.868
+          },
+          "selection_seconds": 0.104,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 57.078
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.284
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 3,
+            "total_tests": 35,
+            "tests": [
+              "tests/test_pylock.py",
+              "tests/test_pylock_select.py",
+              "tests/test_tags.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "1eb66ee0a5259a2f6ffb23735bf9a6757abc1e7b",
+          "kind": "commit",
+          "base": "04270c6e246d430d1241afc5eec9b78b011b2fc7",
+          "src_files": [
+            "src/packaging/_parser.py"
+          ],
+          "test_files": [
+            "tests/test_markers.py",
+            "tests/test_metadata.py"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 46.134
+          },
+          "selection_seconds": 0.085,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 37.998
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 5.772
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 8,
+            "total_tests": 35,
+            "tests": [
+              "tests/property/test_markers_prepared_environment.py",
+              "tests/test_dependency_groups.py",
+              "tests/test_markers.py",
+              "tests/test_metadata.py",
+              "tests/test_pylock.py",
+              "tests/test_pylock_select.py",
+              "tests/test_requirements.py",
+              "tests/test_tokenizer.py"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 8,
+        "skipped": 0,
+        "broken": 0,
+        "caught": 0,
+        "missed": 0,
+        "flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 629.51,
+        "verify_seconds": 122.4,
+        "saved_pct": 80.6,
+        "median_full_seconds": 82.93,
+        "median_verify_seconds": 3.83,
+        "median_selection_seconds": 0.13,
+        "modes": {
+          "full": 1,
+          "none": 2,
+          "selected": 5
+        },
+        "mean_selected_fraction": 0.2
+      }
+    },
+    {
+      "name": "chi",
+      "url": "https://github.com/go-chi/chi",
+      "framework": "go",
+      "head": "7a71d40988a63728d8a700c0667325ed29fd3933",
+      "cases": [
+        {
+          "commit": "7a71d40988a63728d8a700c0667325ed29fd3933",
+          "kind": "commit",
+          "base": "a13852e080eae0ce6855d94aaab2a3e0ce92f23b",
+          "src_files": [
+            "middleware/compress.go"
+          ],
+          "test_files": [
+            "middleware/compress_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 29.495
+          },
+          "selection_seconds": 0.076,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 29.035
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.141
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 36,
+            "tests": [
+              "middleware/compress_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "a13852e080eae0ce6855d94aaab2a3e0ce92f23b",
+          "kind": "commit",
+          "base": "c40cd392708d42e39e998c6e0f8272e4bd605bbc",
+          "src_files": [
+            "middleware/route_headers.go"
+          ],
+          "test_files": [
+            "middleware/route_headers_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 28.839
+          },
+          "selection_seconds": 0.048,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.163
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.835
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 36,
+            "tests": [
+              "middleware/route_headers_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "26b9ddf137b09e5e9a470df9d4a1d7a5e923be98",
+          "kind": "commit",
+          "base": "96afd85283141620483d79cde88468226a4c0c6b",
+          "src_files": [
+            "middleware/route_headers.go"
+          ],
+          "test_files": [
+            "middleware/route_headers_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 28.523
+          },
+          "selection_seconds": 0.061,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.794
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.724
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 31,
+            "total_tests": 36,
+            "tests": [
+              "middleware/basic_auth_test.go",
+              "middleware/clean_path_test.go",
+              "middleware/client_ip_bench_test.go",
+              "middleware/client_ip_example_test.go",
+              "middleware/client_ip_test.go",
+              "middleware/compress_test.go",
+              "middleware/content_charset_test.go",
+              "middleware/content_encoding_test.go",
+              "middleware/content_type_test.go",
+              "middleware/deprecation_test.go",
+              "middleware/get_head_test.go",
+              "middleware/heartbeat_test.go",
+              "middleware/logger_test.go",
+              "middleware/maybe_test.go",
+              "middleware/middleware_test.go",
+              "middleware/nocache_test.go",
+              "middleware/path_rewrite_test.go",
+              "middleware/realip_test.go",
+              "middleware/recoverer_test.go",
+              "middleware/request_id_test.go",
+              "middleware/request_size_test.go",
+              "middleware/route_headers_test.go",
+              "middleware/strip_test.go",
+              "middleware/sunset_test.go",
+              "middleware/supress_notfound_test.go",
+              "middleware/terminal_test.go",
+              "middleware/throttle_test.go",
+              "middleware/url_format_test.go",
+              "middleware/value_test.go",
+              "middleware/wrap_writer_readfrom_test.go",
+              "middleware/wrap_writer_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "96afd85283141620483d79cde88468226a4c0c6b",
+          "kind": "commit",
+          "base": "843cbef288a6b5a0c38e68591e67e0376e2a85bd",
+          "src_files": [
+            "tree.go"
+          ],
+          "test_files": [
+            "mux_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 29.138
+          },
+          "selection_seconds": 0.079,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.206
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 32.99
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 28,
+            "total_tests": 36,
+            "tests": [
+              "middleware/basic_auth_test.go",
+              "middleware/clean_path_test.go",
+              "middleware/client_ip_example_test.go",
+              "middleware/client_ip_test.go",
+              "middleware/compress_test.go",
+              "middleware/content_charset_test.go",
+              "middleware/content_encoding_test.go",
+              "middleware/content_type_test.go",
+              "middleware/deprecation_test.go",
+              "middleware/get_head_test.go",
+              "middleware/heartbeat_test.go",
+              "middleware/middleware_test.go",
+              "middleware/nocache_test.go",
+              "middleware/path_rewrite_test.go",
+              "middleware/realip_test.go",
+              "middleware/recoverer_test.go",
+              "middleware/request_id_test.go",
+              "middleware/request_size_test.go",
+              "middleware/strip_test.go",
+              "middleware/sunset_test.go",
+              "middleware/supress_notfound_test.go",
+              "middleware/throttle_test.go",
+              "middleware/url_format_test.go",
+              "middleware/value_test.go",
+              "mux_test.go",
+              "path_value_test.go",
+              "pattern_test.go",
+              "tree_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "843cbef288a6b5a0c38e68591e67e0376e2a85bd",
+          "kind": "commit",
+          "base": "0dcaf76138c83279bb7f656c55392001526f936c",
+          "src_files": [
+            "middleware/compress.go"
+          ],
+          "test_files": [
+            "middleware/compress_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 28.095
+          },
+          "selection_seconds": 0.045,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.217
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.703
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 36,
+            "tests": [
+              "middleware/compress_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "0dcaf76138c83279bb7f656c55392001526f936c",
+          "kind": "commit",
+          "base": "a88744d1d872984f727d810024600f8c86987f64",
+          "src_files": [
+            "middleware/nocache.go"
+          ],
+          "test_files": [
+            "middleware/nocache_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 28.1
+          },
+          "selection_seconds": 0.034,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 26.657
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.013
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 31,
+            "total_tests": 36,
+            "tests": [
+              "middleware/basic_auth_test.go",
+              "middleware/clean_path_test.go",
+              "middleware/client_ip_bench_test.go",
+              "middleware/client_ip_example_test.go",
+              "middleware/client_ip_test.go",
+              "middleware/compress_test.go",
+              "middleware/content_charset_test.go",
+              "middleware/content_encoding_test.go",
+              "middleware/content_type_test.go",
+              "middleware/deprecation_test.go",
+              "middleware/get_head_test.go",
+              "middleware/heartbeat_test.go",
+              "middleware/logger_test.go",
+              "middleware/maybe_test.go",
+              "middleware/middleware_test.go",
+              "middleware/nocache_test.go",
+              "middleware/path_rewrite_test.go",
+              "middleware/realip_test.go",
+              "middleware/recoverer_test.go",
+              "middleware/request_id_test.go",
+              "middleware/request_size_test.go",
+              "middleware/route_headers_test.go",
+              "middleware/strip_test.go",
+              "middleware/sunset_test.go",
+              "middleware/supress_notfound_test.go",
+              "middleware/terminal_test.go",
+              "middleware/throttle_test.go",
+              "middleware/url_format_test.go",
+              "middleware/value_test.go",
+              "middleware/wrap_writer_readfrom_test.go",
+              "middleware/wrap_writer_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "9f8adb1aabaa8a91180a821111d3f8e668d1c0bf",
+          "kind": "commit",
+          "base": "04f7f55a7b5ddb2ecd79a8d813b2256c1113b8a9",
+          "src_files": [
+            "middleware/wrap_writer.go"
+          ],
+          "test_files": [
+            "middleware/wrap_writer_readfrom_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.732
+          },
+          "selection_seconds": 0.032,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.176
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 26.601
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 29,
+            "total_tests": 34,
+            "tests": [
+              "middleware/basic_auth_test.go",
+              "middleware/clean_path_test.go",
+              "middleware/client_ip_bench_test.go",
+              "middleware/client_ip_example_test.go",
+              "middleware/client_ip_test.go",
+              "middleware/compress_test.go",
+              "middleware/content_charset_test.go",
+              "middleware/content_encoding_test.go",
+              "middleware/content_type_test.go",
+              "middleware/deprecation_test.go",
+              "middleware/get_head_test.go",
+              "middleware/heartbeat_test.go",
+              "middleware/logger_test.go",
+              "middleware/maybe_test.go",
+              "middleware/middleware_test.go",
+              "middleware/path_rewrite_test.go",
+              "middleware/realip_test.go",
+              "middleware/recoverer_test.go",
+              "middleware/request_id_test.go",
+              "middleware/route_headers_test.go",
+              "middleware/strip_test.go",
+              "middleware/sunset_test.go",
+              "middleware/supress_notfound_test.go",
+              "middleware/terminal_test.go",
+              "middleware/throttle_test.go",
+              "middleware/url_format_test.go",
+              "middleware/value_test.go",
+              "middleware/wrap_writer_readfrom_test.go",
+              "middleware/wrap_writer_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "3a33ba578e0dd93444e0ff386cc26e665d92e31e",
+          "kind": "commit",
+          "base": "60755706125129a9f9dfb99ac22f7ba016a1b60c",
+          "src_files": [
+            "middleware/supress_notfound.go"
+          ],
+          "test_files": [
+            "middleware/supress_notfound_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.986
+          },
+          "selection_seconds": 0.035,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 27.224
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 26.939
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 28,
+            "total_tests": 33,
+            "tests": [
+              "middleware/basic_auth_test.go",
+              "middleware/clean_path_test.go",
+              "middleware/client_ip_bench_test.go",
+              "middleware/client_ip_example_test.go",
+              "middleware/client_ip_test.go",
+              "middleware/compress_test.go",
+              "middleware/content_charset_test.go",
+              "middleware/content_encoding_test.go",
+              "middleware/content_type_test.go",
+              "middleware/deprecation_test.go",
+              "middleware/get_head_test.go",
+              "middleware/heartbeat_test.go",
+              "middleware/logger_test.go",
+              "middleware/maybe_test.go",
+              "middleware/middleware_test.go",
+              "middleware/path_rewrite_test.go",
+              "middleware/realip_test.go",
+              "middleware/recoverer_test.go",
+              "middleware/request_id_test.go",
+              "middleware/route_headers_test.go",
+              "middleware/strip_test.go",
+              "middleware/sunset_test.go",
+              "middleware/supress_notfound_test.go",
+              "middleware/terminal_test.go",
+              "middleware/throttle_test.go",
+              "middleware/url_format_test.go",
+              "middleware/value_test.go",
+              "middleware/wrap_writer_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 8,
+        "skipped": 0,
+        "broken": 0,
+        "caught": 0,
+        "missed": 0,
+        "flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 219.47,
+        "verify_seconds": 143.95,
+        "saved_pct": 34.4,
+        "median_full_seconds": 27.21,
+        "median_verify_seconds": 26.77,
+        "median_selection_seconds": 0.05,
+        "modes": {
+          "selected": 8
+        },
+        "mean_selected_fraction": 0.536
+      }
+    },
+    {
+      "name": "uuid",
+      "url": "https://github.com/google/uuid",
+      "framework": "go",
+      "head": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d",
+      "cases": [
+        {
+          "commit": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d",
+          "kind": "commit",
+          "base": "0e97ed3b537927cb4afea366bc4cc36f6eb37e75",
+          "src_files": [
+            "time.go",
+            "version6.go"
+          ],
+          "test_files": [
+            "time_test.go",
+            "version6_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.691
+          },
+          "selection_seconds": 0.028,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.63
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.308
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 7,
+            "total_tests": 7,
+            "tests": [
+              "json_test.go",
+              "null_test.go",
+              "seq_test.go",
+              "sql_test.go",
+              "time_test.go",
+              "uuid_test.go",
+              "version6_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "0e97ed3b537927cb4afea366bc4cc36f6eb37e75",
+          "kind": "commit",
+          "base": "d55c313874fe007c6aaecc68211b6c7c7fc84aad",
+          "src_files": [
+            "uuid.go"
+          ],
+          "test_files": [
+            "uuid_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.343
+          },
+          "selection_seconds": 0.031,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.258
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.289
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 5,
+            "tests": [
+              "json_test.go",
+              "null_test.go",
+              "seq_test.go",
+              "sql_test.go",
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "d55c313874fe007c6aaecc68211b6c7c7fc84aad",
+          "kind": "commit",
+          "base": "e8d82d30a3eb641530570da83295395651911778",
+          "src_files": [
+            "doc.go",
+            "hash.go",
+            "uuid.go",
+            "version6.go",
+            "version7.go"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.393
+          },
+          "selection_seconds": 0.032,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.239
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.309
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 5,
+            "tests": [
+              "json_test.go",
+              "null_test.go",
+              "seq_test.go",
+              "sql_test.go",
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "e8d82d30a3eb641530570da83295395651911778",
+          "kind": "commit",
+          "base": "53dda83ebe99c23d0e66c2472abdbf178097c3b8",
+          "src_files": [
+            "util.go"
+          ],
+          "test_files": [
+            "uuid_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.354
+          },
+          "selection_seconds": 0.025,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.228
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.274
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 5,
+            "tests": [
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "53dda83ebe99c23d0e66c2472abdbf178097c3b8",
+          "kind": "commit",
+          "base": "6e10cd1027e225e3ad7bfcc13c896abd165b02ef",
+          "src_files": [
+            "time.go",
+            "version6.go"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.341
+          },
+          "selection_seconds": 0.021,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.247
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.265
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 5,
+            "tests": [
+              "json_test.go",
+              "null_test.go",
+              "seq_test.go",
+              "sql_test.go",
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "6e10cd1027e225e3ad7bfcc13c896abd165b02ef",
+          "kind": "commit",
+          "base": "b5b9aeb1d146751d5a09f1b2ca83fd9731d3a8fa",
+          "src_files": [
+            "hash.go"
+          ],
+          "test_files": [
+            "json_test.go",
+            "sql_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.405
+          },
+          "selection_seconds": 0.024,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.278
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.294
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 3,
+            "total_tests": 5,
+            "tests": [
+              "json_test.go",
+              "sql_test.go",
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "b5b9aeb1d146751d5a09f1b2ca83fd9731d3a8fa",
+          "kind": "commit",
+          "base": "0f11ee6918f41a04c201eceeadf612a377bc7fbc",
+          "src_files": [
+            "version7.go"
+          ],
+          "test_files": [
+            "null_test.go"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.418
+          },
+          "selection_seconds": 0.027,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.277
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.302
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 2,
+            "total_tests": 5,
+            "tests": [
+              "null_test.go",
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "016b199544692f745ffc8867b914129ecb47ef06",
+          "kind": "commit",
+          "base": "1d8b6ea0990d688105843a9a67b1d07222350502",
+          "src_files": [
+            "version7.go"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.401
+          },
+          "selection_seconds": 0.019,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.415
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 0.281
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 1,
+            "total_tests": 5,
+            "tests": [
+              "uuid_test.go"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 8,
+        "skipped": 0,
+        "broken": 0,
+        "caught": 0,
+        "missed": 0,
+        "flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 3.57,
+        "verify_seconds": 3.32,
+        "saved_pct": 7.0,
+        "median_full_seconds": 0.27,
+        "median_verify_seconds": 0.29,
+        "median_selection_seconds": 0.03,
+        "modes": {
+          "selected": 8
+        },
+        "mean_selected_fraction": 0.675
+      }
+    },
+    {
+      "name": "remeda",
+      "url": "https://github.com/remeda/remeda",
+      "framework": "vitest",
+      "head": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+      "cases": [
+        {
+          "commit": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+          "kind": "commit",
+          "base": "0ad74822d850d5c50fadd60f3c62942cddfa3202",
+          "src_files": [
+            "packages/brand/eslint.config.ts",
+            "packages/docs/eslint.config.ts",
+            "packages/remeda/eslint.config.ts",
+            "packages/remeda/src/toTitleCase.ts",
+            "packages/remeda/src/truncate.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+            "packages/remeda/src/funnel.lodash-debounce.test.ts",
+            "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+            "packages/remeda/src/funnel.lodash-throttle.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 98.719
+          },
+          "selection_seconds": 0.202,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 32.304
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 34.615
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: package-lock.json, packages/brand/package.json, packages/docs/package.json and 1 more",
+            "selected": 181,
+            "total_tests": 181,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/floor.test.ts",
+              "packages/remeda/src/forEach.test.ts",
+              "packages/remeda/src/forEachObj.test.ts",
+              "packages/remeda/src/fromEntries.test.ts",
+              "packages/remeda/src/fromKeys.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle.test.ts",
+              "packages/remeda/src/funnel.reference-batch.test.ts",
+              "packages/remeda/src/funnel.remeda-debounce.test.ts",
+              "packages/remeda/src/funnel.test.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/groupByProp.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "0ad74822d850d5c50fadd60f3c62942cddfa3202",
+          "kind": "commit",
+          "base": "2a8002fc9fbd114948e75ef188f060d4a32a8e6b",
+          "src_files": [
+            "packages/docs/src/lib/as-html.ts"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 30.842
+          },
+          "selection_seconds": 0.312,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 32.732
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 41.128
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: package-lock.json, packages/docs/package.json, packages/docs/src/components/function-description.astro and 2 more",
+            "selected": 181,
+            "total_tests": 181,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/floor.test.ts",
+              "packages/remeda/src/forEach.test.ts",
+              "packages/remeda/src/forEachObj.test.ts",
+              "packages/remeda/src/fromEntries.test.ts",
+              "packages/remeda/src/fromKeys.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle.test.ts",
+              "packages/remeda/src/funnel.reference-batch.test.ts",
+              "packages/remeda/src/funnel.remeda-debounce.test.ts",
+              "packages/remeda/src/funnel.test.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/groupByProp.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "e32a975369faae51eb9ec2e8591a73698561d405",
+          "kind": "commit",
+          "base": "de9f3dd73931711f5e4b4220c90b73cc40b6626e",
+          "src_files": [
+            "packages/docs/eslint.config.ts",
+            "packages/remeda/tsdown.config.ts"
+          ],
+          "test_files": [
+            "packages/remeda/test/size.test.ts"
+          ],
+          "base_full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 41.343
+          },
+          "skipped": "full suite fails at the base",
+          "base_tail": "nged: run `npm run build`, then `npm run test:size -- -u` to update the snapshot: Snapshot `bundle sizes 1` mismatched\n\n- Expected\n+ Received\n\n@@ -3,7 +3,7 @@\n    \"filter + map: 477 B minified, 285 B gzip\",\n    \"pipe: 2232 B minified, 1016 B gzip\",\n    \"pipe + map + filter + take: 3056 B minified, 1387 B gzip\",\n    \"top 15: 4626 B minified, 1671 B gzip\",\n    \"pipe + top 15: 6850 B minified, 2516 B gzip\",\n-   \"whole library: 35781 B minified, 10999 B gzip\",\n+   \"whole library: 35777 B minified, 10998 B gzip\",\n  ]\n\n \u276f test/size.test.ts:141:3\n    139|     ),\n    140|     \"Bundle sizes changed: run `npm run build`, then `npm run test:siz\u2026\n    141|   ).resolves.toMatchInlineSnapshot(`\n       |   ^\n    142|     [\n    143|       \"map: 270 B minified, 202 B gzip\",\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
+        },
+        {
+          "commit": "b7d47c0acee6a7ae55f1e2312d275e50a0612e73",
+          "kind": "commit",
+          "base": "9428d359d430fa7092c3c943a906b5d6418aa376",
+          "src_files": [
+            "packages/remeda/src/fromEntries.ts",
+            "packages/remeda/src/internal/types/WidePropertyKey.ts",
+            "packages/remeda/src/prop.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/fromEntries.test-d.ts",
+            "packages/remeda/src/internal/types/WidePropertyKey.test-d.ts",
+            "packages/remeda/src/prop.test-d.ts",
+            "packages/remeda/src/prop.test.ts"
+          ],
+          "base_full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 54.999
+          },
+          "skipped": "full suite fails at the base",
+          "base_tail": "nged: run `npm run build`, then `npm run test:size -- -u` to update the snapshot: Snapshot `bundle sizes 1` mismatched\n\n- Expected\n+ Received\n\n@@ -3,7 +3,7 @@\n    \"filter + map: 477 B minified, 285 B gzip\",\n    \"pipe: 2232 B minified, 1016 B gzip\",\n    \"pipe + map + filter + take: 3056 B minified, 1387 B gzip\",\n    \"top 15: 4626 B minified, 1671 B gzip\",\n    \"pipe + top 15: 6850 B minified, 2516 B gzip\",\n-   \"whole library: 35781 B minified, 10999 B gzip\",\n+   \"whole library: 35777 B minified, 10998 B gzip\",\n  ]\n\n \u276f test/size.test.ts:141:3\n    139|     ),\n    140|     \"Bundle sizes changed: run `npm run build`, then `npm run test:siz\u2026\n    141|   ).resolves.toMatchInlineSnapshot(`\n       |   ^\n    142|     [\n    143|       \"map: 270 B minified, 202 B gzip\",\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
+        },
+        {
+          "commit": "9428d359d430fa7092c3c943a906b5d6418aa376",
+          "kind": "commit",
+          "base": "7d731022208fb26734d291439fc52b47f6506b98",
+          "src_files": [
+            "packages/remeda/vitest.config.ts"
+          ],
+          "test_files": [
+            "packages/remeda/test/size.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 117.156
+          },
+          "selection_seconds": 0.199,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 107.454
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 32.448
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: .github/workflows/ci-library.yml, package-lock.json, packages/remeda/package.json",
+            "selected": 181,
+            "total_tests": 181,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/floor.test.ts",
+              "packages/remeda/src/forEach.test.ts",
+              "packages/remeda/src/forEachObj.test.ts",
+              "packages/remeda/src/fromEntries.test.ts",
+              "packages/remeda/src/fromKeys.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle.test.ts",
+              "packages/remeda/src/funnel.reference-batch.test.ts",
+              "packages/remeda/src/funnel.remeda-debounce.test.ts",
+              "packages/remeda/src/funnel.test.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/groupByProp.test.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/test/size.test.ts"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "7d731022208fb26734d291439fc52b47f6506b98",
+          "kind": "commit",
+          "base": "c341f28abbb756b6437c9a7da468edb4528e1986",
+          "src_files": [
+            "packages/remeda/src/dropWhile.ts",
+            "packages/remeda/src/filter.ts",
+            "packages/remeda/src/find.ts",
+            "packages/remeda/src/flatMap.ts",
+            "packages/remeda/src/forEach.ts",
+            "packages/remeda/src/internal/fusedSequence.ts",
+            "packages/remeda/src/internal/lazyEvaluator.ts",
+            "packages/remeda/src/internal/requireData.ts",
+            "packages/remeda/src/internal/types/NonEmptyPrefix.ts",
+            "packages/remeda/src/map.ts",
+            "packages/remeda/src/mapWithFeedback.ts",
+            "packages/remeda/src/pipe.ts",
+            "packages/remeda/src/takeWhile.ts",
+            "packages/remeda/src/uniqueBy.ts",
+            "packages/remeda/src/zipWith.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/differenceWith.test-prop.ts",
+            "packages/remeda/src/dropFirstBy.test.ts",
+            "packages/remeda/src/dropLast.test.ts",
+            "packages/remeda/src/dropWhile.test-prop.ts",
+            "packages/remeda/src/dropWhile.test.ts",
+            "packages/remeda/src/internal/fusedSequence.test.ts",
+            "packages/remeda/src/intersectionWith.test-prop.ts",
+            "packages/remeda/src/mapWithFeedback.test-prop.ts",
+            "packages/remeda/src/pipe.test.ts",
+            "packages/remeda/src/takeWhile.test-prop.ts",
+            "packages/remeda/src/uniqueBy.test-prop.ts",
+            "packages/remeda/src/uniqueWith.test-prop.ts",
+            "packages/remeda/src/when.test.ts",
+            "packages/remeda/test/forceFusion.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 93.373
+          },
+          "selection_seconds": 0.377,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 50.759
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.807
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 118,
+            "total_tests": 180,
+            "tests": [
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/forEach.test.ts",
+              "packages/remeda/src/forEachObj.test.ts",
+              "packages/remeda/src/fromEntries.test.ts",
+              "packages/remeda/src/fromKeys.test.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/groupByProp.test.ts",
+              "packages/remeda/src/hasAtLeast.test.ts",
+              "packages/remeda/src/hasProp.test.ts",
+              "packages/remeda/src/hasSubObject.test.ts",
+              "packages/remeda/src/identity.test.ts",
+              "packages/remeda/src/indexBy.test.ts",
+              "packages/remeda/src/internal/fusedSequence.test.ts",
+              "packages/remeda/src/internal/iterableDataFirst.test.ts",
+              "packages/remeda/src/internal/purryWithLazyByArity.test.ts",
+              "packages/remeda/src/internal/requireData.test.ts",
+              "packages/remeda/src/intersection.test.ts",
+              "packages/remeda/src/intersectionWith.test.ts",
+              "packages/remeda/src/invert.test.ts",
+              "packages/remeda/src/isDeepEqual.test.ts",
+              "packages/remeda/src/isIncludedIn.test.ts",
+              "packages/remeda/src/isShallowEqual.test.ts",
+              "packages/remeda/src/join.test.ts",
+              "packages/remeda/src/keys.test.ts",
+              "packages/remeda/src/last.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "c341f28abbb756b6437c9a7da468edb4528e1986",
+          "kind": "commit",
+          "base": "5bfad2a3bd053a2b44a0d07622e02af14170a3da",
+          "src_files": [
+            "packages/remeda/src/conditional.ts",
+            "packages/remeda/src/internal/purryOn.ts",
+            "packages/remeda/src/internal/quickSelect.ts",
+            "packages/remeda/src/internal/types/HasWritableKeys.ts",
+            "packages/remeda/src/internal/types/Resolved.ts",
+            "packages/remeda/src/isEmptyish.ts",
+            "packages/remeda/src/nthBy.ts",
+            "packages/remeda/src/prop.ts",
+            "packages/remeda/src/splice.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/conditional.test.ts",
+            "packages/remeda/src/nthBy.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 51.548
+          },
+          "selection_seconds": 0.165,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 24.984
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 14.204
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: packages/remeda/src/internal/purryOn.ts, packages/remeda/src/internal/quickSelect.ts, packages/remeda/src/internal/types/HasWritableKeys.ts and 1 more",
+            "selected": 180,
+            "total_tests": 180,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/floor.test.ts",
+              "packages/remeda/src/forEach.test.ts",
+              "packages/remeda/src/forEachObj.test.ts",
+              "packages/remeda/src/fromEntries.test.ts",
+              "packages/remeda/src/fromKeys.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-debounce.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+              "packages/remeda/src/funnel.lodash-throttle.test.ts",
+              "packages/remeda/src/funnel.reference-batch.test.ts",
+              "packages/remeda/src/funnel.remeda-debounce.test.ts",
+              "packages/remeda/src/funnel.test.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/groupByProp.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "5bfad2a3bd053a2b44a0d07622e02af14170a3da",
+          "kind": "commit",
+          "base": "b979262801004ff32efbd5254c7351804d115259",
+          "src_files": [
+            "packages/remeda/src/internal/purryOrderRules.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/nthBy.test.ts",
+            "packages/remeda/src/rankBy.test.ts",
+            "packages/remeda/src/sortBy.test.ts",
+            "packages/remeda/src/takeFirstBy.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 26.775
+          },
+          "selection_seconds": 0.167,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 20.453
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.716
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 6,
+            "total_tests": 180,
+            "tests": [
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/nthBy.test.ts",
+              "packages/remeda/src/rankBy.test.ts",
+              "packages/remeda/src/sortBy.test.ts",
+              "packages/remeda/src/takeFirstBy.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 6,
+        "skipped": 2,
+        "broken": 1,
+        "caught": 1,
+        "missed": 0,
+        "flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 268.69,
+        "verify_seconds": 131.92,
+        "saved_pct": 50.9,
+        "median_full_seconds": 32.52,
+        "median_verify_seconds": 23.33,
+        "median_selection_seconds": 0.2,
+        "modes": {
+          "full": 4,
+          "selected": 2
+        },
+        "mean_selected_fraction": 0.781
+      }
+    },
+    {
+      "name": "luxon",
+      "url": "https://github.com/moment/luxon",
+      "framework": "jest",
+      "head": "f427515a38f6a671f8de663e6bcc040ed81f114e",
+      "cases": [
+        {
+          "commit": "f427515a38f6a671f8de663e6bcc040ed81f114e",
+          "kind": "commit",
+          "base": "aeb7427a8d27f9737bf6d93f836296fe964471de",
+          "src_files": [
+            "src/duration.js",
+            "src/impl/util.js"
+          ],
+          "test_files": [
+            "test/duration/units.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.28
+          },
+          "selection_seconds": 0.046,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.154
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.256
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 58,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/impl/english.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "aeb7427a8d27f9737bf6d93f836296fe964471de",
+          "kind": "commit",
+          "base": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "src_files": [
+            "src/interval.js"
+          ],
+          "test_files": [
+            "test/interval/info.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.199
+          },
+          "selection_seconds": 0.037,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.139
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.082
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/duration/proto.test.js",
+              "test/interval/info.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "kind": "commit",
+          "base": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "src_files": [
+            "src/datetime.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.19
+          },
+          "selection_seconds": 0.039,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.122
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.071
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/degrade.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/relative.test.js",
+              "test/duration/proto.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "kind": "commit",
+          "base": "8a798d11be628373a5f7742391162950e5b222be",
+          "src_files": [
+            "src/impl/tokenParser.js"
+          ],
+          "test_files": [
+            "test/datetime/tokenParse.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.293
+          },
+          "selection_seconds": 0.05,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.209
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.168
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 4,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/proto.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/duration/proto.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "8a798d11be628373a5f7742391162950e5b222be",
+          "kind": "commit",
+          "base": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "src_files": [
+            "src/impl/formatter.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.152
+          },
+          "selection_seconds": 0.034,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.121
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.358
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 9,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/proto.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/format.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/proto.test.js",
+              "test/interval/format.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "kind": "commit",
+          "base": "d249e0eda7180720e741cab1feaebd9234dc196b",
+          "src_files": [
+            "src/duration.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.064
+          },
+          "selection_seconds": 0.044,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.233
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.077
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "d249e0eda7180720e741cab1feaebd9234dc196b",
+          "kind": "commit",
+          "base": "9ae1ab928bab18dae0b1b788ab6aa870805860dc",
+          "src_files": [
+            "src/impl/regexParser.js"
+          ],
+          "test_files": [
+            "test/datetime/regexParse.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.144
+          },
+          "selection_seconds": 0.041,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.159
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.051
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 5,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/duration/proto.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "9ae1ab928bab18dae0b1b788ab6aa870805860dc",
+          "kind": "commit",
+          "base": "cb02c9b01abdcfe318a7eaa5ce56ed6f296ea048",
+          "src_files": [
+            "src/zones/fixedOffsetZone.js"
+          ],
+          "test_files": [
+            "test/zones/fixedOffset.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.076
+          },
+          "selection_seconds": 0.031,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.154
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.177
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 54,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 8,
+        "skipped": 0,
+        "broken": 0,
+        "caught": 0,
+        "missed": 0,
+        "flaky": 0,
+        "verify_flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 17.29,
+        "verify_seconds": 12.24,
+        "saved_pct": 29.2,
+        "speedup": 1.41,
+        "median_full_seconds": 2.15,
+        "median_verify_seconds": 1.26,
+        "median_selection_seconds": 0.04,
+        "modes": {
+          "selected": 8
+        },
+        "mean_selected_fraction": 0.416
+      },
+      "run": "20261214T201416Z",
+      "yonk": "yonk 0.0.1",
+      "yonk_commit": "1b0a2141"
+    }
+  ],
+  "totals": {
+    "cases": 46,
+    "skipped": 2,
+    "broken": 1,
+    "caught": 1,
+    "missed": 0,
+    "flaky": 2,
+    "verify_flaky": 0,
+    "missed_units": 0,
+    "verify_only_failures": 1,
+    "full_seconds": 1277.09,
+    "verify_seconds": 561.46,
+    "saved_pct": 56.0,
+    "speedup": 2.27,
+    "median_full_seconds": 20.52,
+    "median_verify_seconds": 3.05,
+    "median_selection_seconds": 0.08,
+    "modes": {
+      "full": 6,
+      "none": 2,
+      "selected": 38
+    },
+    "mean_selected_fraction": 0.59
+  }
+}

@@ -1,0 +1,16 @@
+/target
+/.swarm/
+.env
+.env.*
+!.env.example
+*.swp
+.DS_Store
+node_modules/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+__pycache__/

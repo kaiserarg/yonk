@@ -1,0 +1,22 @@
+{
+  "id": "ts-interface-fields",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "same-entity",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add an optional field at the end of one interface and a function that uses it",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "email",
+      "prompt": "Add an optional field email?: string to the User interface in user.ts and an exported function contact(u: User): string returning the email or 'no email'. Add a test in email.test.ts.",
+      "fake": "agents/email.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "admin",
+      "prompt": "Add an optional field admin?: boolean to the User interface in user.ts and an exported function isAdmin(u: User): boolean. Add a test in admin.test.ts.",
+      "fake": "agents/admin.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

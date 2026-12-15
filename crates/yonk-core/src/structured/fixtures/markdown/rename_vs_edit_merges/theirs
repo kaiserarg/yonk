@@ -1,0 +1,21 @@
+# Widget
+
+A small widget library.
+
+## Install
+
+```sh
+npm install widget
+```
+
+## Usage
+
+Call `widget()` and pass an options object.
+
+## License
+
+MIT
+
+## Support
+
+Email us.

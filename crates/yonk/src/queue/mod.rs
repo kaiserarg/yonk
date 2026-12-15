@@ -1,0 +1,252 @@
+//! `yonk queue`: a merge queue for agent PR volume, with no server.
+//!
+//! - `yonk queue enqueue --pr N --head REV` records the PR and what it
+//!   touches (entities, or whole files) in the queue ref `refs/yonk/queue`.
+//! - `yonk queue run` takes PRs whose touches don't overlap as one batch,
+//!   merges them onto main with the yonk merge driver (`git merge-tree`, no
+//!   worktree), runs the test command (default `yonk verify`) on that exact
+//!   merge in a throwaway worktree, and moves main to it by compare-and-swap
+//!   only if the tests passed and main has not moved. A failing batch is
+//!   bisected; a PR that fails alone is ejected.
+//! - `yonk queue status` and `yonk queue dequeue --pr N`.
+//!
+//! With `--remote origin` the queue ref, main and PR heads are fetched from
+//! and pushed to the remote (what the GitHub Action in `action/queue` does);
+//! without it the local refs are used. See [`engine`] for the invariant.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Subcommand};
+use serde_json::json;
+
+pub mod engine;
+pub mod git;
+pub mod state;
+
+#[cfg(test)]
+mod sim;
+
+use engine::{apply, Entry, Event, Step};
+use git::{Git, GitBackend};
+
+#[derive(Args, Debug)]
+pub struct QueueArgs {
+    #[command(subcommand)]
+    pub cmd: QueueCmd,
+    /// The repository (default: the current directory).
+    #[arg(long, short = 'C', global = true)]
+    pub repo: Option<PathBuf>,
+    /// Fetch and push the queue, main and PR heads through this remote
+    /// (default: work on local refs only).
+    #[arg(long, global = true)]
+    pub remote: Option<String>,
+    /// The branch PRs land on.
+    #[arg(long, global = true, default_value = "main")]
+    pub main: String,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum QueueCmd {
+    /// Add a PR to the queue (again, after a new push: it goes to the back).
+    Enqueue {
+        /// PR number.
+        #[arg(long)]
+        pr: u64,
+        /// The PR's head commit.
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+    },
+    /// Take a PR out of the queue.
+    Dequeue {
+        #[arg(long)]
+        pr: u64,
+    },
+    /// Show the queue, the next batch and recent events.
+    Status {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Build, test and land batches until the queue is empty.
+    Run {
+        /// Shell command that tests a candidate, run in a worktree of it with
+        /// `YONK_QUEUE_BASE` (the main it was built on), `YONK_QUEUE_CANDIDATE`
+        /// and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"].
+        #[arg(long)]
+        test_cmd: Option<String>,
+        /// Most PRs in one batch.
+        #[arg(long, default_value_t = 8)]
+        max_batch: usize,
+        /// Stop after this many steps (builds), even if PRs remain.
+        #[arg(long, default_value_t = 100)]
+        max_steps: usize,
+        /// Run one step only.
+        #[arg(long)]
+        once: bool,
+        /// Eject PRs that `yonk check` reports semantic findings for.
+        #[arg(long)]
+        strict_check: bool,
+    },
+}
+
+pub fn run(args: QueueArgs) -> Result<ExitCode> {
+    let repo = match &args.repo {
+        Some(p) => p.clone(),
+        None => std::env::current_dir().context("reading the current directory")?,
+    };
+    let git = Git { repo };
+    let remote = args.remote.as_deref();
+    let backend = |test_cmd: Option<String>, strict_check: bool| -> Result<GitBackend<'_>> {
+        let yonk = std::env::current_exe().context("locating the yonk binary")?;
+        Ok(GitBackend {
+            git: &git,
+            remote: args.remote.clone(),
+            main: args.main.clone(),
+            test_cmd: test_cmd.unwrap_or_else(|| git::default_test_cmd(&yonk)),
+            yonk,
+            strict_check,
+        })
+    };
+    match args.cmd {
+        QueueCmd::Enqueue { pr, ref head } => {
+            let head = match git.rev_parse(head)? {
+                Some(h) => h,
+                None => bail!("unknown revision `{head}`"),
+            };
+            let mut backend = backend(None, false)?;
+            let tip = engine::Backend::tip(&mut backend)?;
+            let touches = git::touches(&git, &tip, &head)?;
+            let n = touches.len();
+            update(&git, remote, &format!("enqueue #{pr}"), |s| {
+                s.enqueue(Entry {
+                    pr,
+                    head: head.clone(),
+                    touches: touches.clone(),
+                })
+            })?;
+            println!("queued #{pr} at {} ({n} touches)", short(&head));
+            Ok(ExitCode::SUCCESS)
+        }
+        QueueCmd::Dequeue { pr } => {
+            let mut found = false;
+            update(&git, remote, &format!("dequeue #{pr}"), |s| {
+                found = s.remove(pr)
+            })?;
+            if found {
+                println!("dequeued #{pr}");
+                Ok(ExitCode::SUCCESS)
+            } else {
+                eprintln!("#{pr} is not queued");
+                Ok(ExitCode::from(1))
+            }
+        }
+        QueueCmd::Status { json } => {
+            let stored = state::load(&git, remote)?;
+            let next = stored.state.next_batch(8);
+            if json {
+                let mut v = state::to_json(&stored.state);
+                v["next_batch"] = json!(next);
+                let v = crate::json_out::stamp("queue-status", v);
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                println!(
+                    "{} queued; next batch: {next:?}",
+                    stored.state.entries.len()
+                );
+                for e in &stored.state.entries {
+                    let touches: Vec<String> = e
+                        .touches
+                        .iter()
+                        .map(|t| match &t.entity {
+                            Some(n) => format!("{}:{n}", t.path),
+                            None => t.path.clone(),
+                        })
+                        .collect();
+                    println!("  #{} {} {}", e.pr, short(&e.head), touches.join(" "));
+                }
+                for ev in stored.state.log.iter().rev().take(10) {
+                    println!("  {}", describe(ev));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        QueueCmd::Run {
+            ref test_cmd,
+            max_batch,
+            max_steps,
+            once,
+            strict_check,
+        } => {
+            let mut backend = backend(test_cmd.clone(), strict_check)?;
+            let steps = if once { 1 } else { max_steps };
+            for _ in 0..steps {
+                let stored = state::load(&git, remote)?;
+                let mut state = stored.state.clone();
+                let outcome = engine::step(&mut state, &mut backend, max_batch)?;
+                println!("{}", describe_step(&outcome));
+                match outcome {
+                    Step::Idle => break,
+                    Step::MainMoved => continue,
+                    _ => {}
+                }
+                // Save; if the queue changed meanwhile (an enqueue during the
+                // test run), apply the same outcome to the new state.
+                if state::save(&git, remote, stored.commit.as_deref(), &state, "run").is_err() {
+                    update(&git, remote, "run", |s| apply(s, &outcome))?;
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Load, change and save the queue, retrying a few times if another
+/// process saved in between.
+fn update(
+    git: &Git,
+    remote: Option<&str>,
+    why: &str,
+    mut change: impl FnMut(&mut engine::State),
+) -> Result<()> {
+    let mut last = None;
+    for _ in 0..5 {
+        let stored = state::load(git, remote)?;
+        let mut state = stored.state;
+        change(&mut state);
+        match state::save(git, remote, stored.commit.as_deref(), &state, why) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("saving the queue failed")))
+}
+
+fn short(id: &str) -> &str {
+    &id[..id.len().min(10)]
+}
+
+fn describe(ev: &Event) -> String {
+    match ev {
+        Event::Landed { prs, commit, .. } => format!("landed {prs:?} as {}", short(commit)),
+        Event::Ejected { pr, reason } => format!("ejected #{pr}: {reason}"),
+    }
+}
+
+fn describe_step(step: &Step) -> String {
+    match step {
+        Step::Idle => "queue empty".into(),
+        Step::Landed { prs, commit, .. } => {
+            let prs: Vec<String> = prs.iter().map(|(p, _)| format!("#{p}")).collect();
+            format!("landed {} as {}", prs.join(" "), short(commit))
+        }
+        Step::Ejected { pr, reason, .. } => format!("ejected #{pr}: {reason}"),
+        Step::Split {
+            left,
+            right,
+            reason,
+        } => format!("batch failed ({reason}); bisecting {left:?} | {right:?}"),
+        Step::MainMoved => "main moved before landing; rebuilding".into(),
+    }
+}

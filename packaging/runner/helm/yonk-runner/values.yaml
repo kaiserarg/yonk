@@ -1,0 +1,43 @@
+# Values for the yonk-runner chart. The defaults render the same Deployment and
+# NetworkPolicy as packaging/runner/kubernetes.yaml.
+
+image:
+  # Published by .github/workflows/release.yml for every release. Mirror it
+  # into your internal registry and point this at the mirror if the cluster
+  # cannot pull from ghcr.io.
+  repository: ghcr.io/kaiserarg/yonk-runner
+  # Empty: the chart's appVersion (the Yonk release this chart ships with).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+runner:
+  # Seconds between `yonk ci` runs (YONK_RUNNER_INTERVAL). 0 runs once and the
+  # container exits, which a Deployment restarts: keep it above 0.
+  interval: 60
+  # Extra `yonk ci` arguments (YONK_CI_ARGS).
+  ciArgs: ""
+  # More container env entries, e.g. [{name: FOO, value: bar}].
+  extraEnv: []
+
+repo:
+  # The PersistentVolumeClaim holding the git checkout, mounted at /work.
+  # Create and fill it yourself; ReadWriteOnce is enough for one replica.
+  existingClaim: yonk-repo
+
+resources: {}
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+networkPolicy:
+  # Deny all ingress and egress for the runner pod (your CNI must enforce
+  # NetworkPolicy). Keep it on unless `yonk ci` must reach something.
+  enabled: true
+  # Egress rules to allow, e.g. an internal git server. Empty: deny all.
+  egress: []

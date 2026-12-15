@@ -1,0 +1,134 @@
+# Speed budget: fails when a change makes parse, match or merge noticeably
+# slower. The merge driver runs thousands of times a day per agent fleet, so a
+# slowdown is a bug.
+#
+# How: on one runner, run the criterion benches (crates/yonk-core/benches/)
+# for the base commit and save them as baseline `base`, then for the head
+# commit as `head`, and compare the medians with
+# crates/yonk-core/benches/check_regression.py. Running both on the same
+# runner removes the machine-to-machine spread that a checked-in baseline
+# would suffer from.
+#
+# Threshold: a bench fails when its median time grows by more than 25% on
+# two passes in a row; the second re-benches both sides, as runners are noisy
+# (PERF_THRESHOLD_PCT below; the reasoning is in check_regression.py). Benches
+# that exist on only one side are skipped. If the base commit has no benches
+# yet, the job only checks that the benches build and run. A change that
+# doesn't touch crates/yonk-core or the Cargo files passes without benching.
+#
+# Base commit: the PR base for pull_request, the previous commit for a push to
+# main, otherwise (agent branches, manual runs) the merge base with main.
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+name: Perf
+
+on:
+  pull_request:
+    paths:
+      - "crates/yonk-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/perf.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/yonk-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/perf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PERF_THRESHOLD_PCT: "25"
+
+jobs:
+  bench:
+    name: speed budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test the regression check
+        run: python3 -I crates/yonk-core/benches/check_regression.py --self-test
+
+      - name: Pick the base commit
+        id: base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          if [ -n "${PR_BASE:-}" ]; then
+            base=$PR_BASE
+          else
+            git fetch --no-tags origin main
+            base=$(git merge-base HEAD origin/main)
+            if [ "$base" = "$head" ]; then
+              base=$(git rev-parse HEAD^)
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          # Path filters don't hold for branch pushes (a new branch, or main
+          # merged into it), so check what this change itself touches. A
+          # change outside the benched code can't move the timings: pass.
+          if ! git diff --quiet "$(git merge-base "$base" HEAD)" HEAD -- crates/yonk-core Cargo.toml Cargo.lock .github/workflows/perf.yml; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::no change to crates/yonk-core or Cargo files since $base; speed budget skipped"
+          fi
+          if git cat-file -e "$base:crates/yonk-core/benches/merge.rs" 2>/dev/null; then
+            echo "has_benches=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_benches=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::base $base has no benches yet; running head benches only"
+          fi
+          echo "head $head, base $base"
+
+      - name: Bench the base commit
+        if: steps.base.outputs.relevant == 'true' && steps.base.outputs.has_benches == 'true'
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CRITERION_HOME: ${{ github.workspace }}/target/criterion
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          cd "$RUNNER_TEMP/base"
+          cargo bench -p yonk-core --bench merge --locked -- --save-baseline base --noplot
+
+      - name: Bench the head commit
+        if: steps.base.outputs.relevant == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CRITERION_HOME: ${{ github.workspace }}/target/criterion
+        run: cargo bench -p yonk-core --bench merge --locked -- --save-baseline head --noplot
+
+      - name: Compare against the base
+        if: steps.base.outputs.relevant == 'true' && steps.base.outputs.has_benches == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CRITERION_HOME: ${{ github.workspace }}/target/criterion
+        run: |
+          set -uo pipefail
+          check() { python3 -I crates/yonk-core/benches/check_regression.py --criterion-dir target/criterion base head; }
+          check && exit 0
+          # Shared runners are noisy: a real slowdown shows up twice. Re-bench
+          # both sides once, back to back, and fail only if it repeats.
+          echo "::notice::over budget on the first pass; re-running both benches once"
+          (cd "$RUNNER_TEMP/base" && cargo bench -p yonk-core --bench merge --locked -- --save-baseline base --noplot) || exit 1
+          cargo bench -p yonk-core --bench merge --locked -- --save-baseline head --noplot || exit 1
+          check

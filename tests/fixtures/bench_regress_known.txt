@@ -1,0 +1,6 @@
+# Benchmark regression cases (tests/fixtures/bench_regress_*) that Yonk still
+# fails, each with the bead that has to fix it.
+# Format: <case> <bead-id>
+# crates/yonk/tests/bench_regressions.rs skips these in the never-worse test and
+# fails as soon as one of them passes: remove the line then. Never add a case
+# here to make a red test green; the list only shrinks.

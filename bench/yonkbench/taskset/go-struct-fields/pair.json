@@ -1,0 +1,22 @@
+{
+  "id": "go-struct-fields",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "same-entity",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a field at the end of one struct and a function that uses it",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "tls",
+      "prompt": "Add a field TLS bool to Config in server.go and a method Scheme() string returning 'https' when TLS is set, else 'http'. Add a test in tls_test.go.",
+      "fake": "agents/tls.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "timeout",
+      "prompt": "Add a field TimeoutSec int to Config in server.go and a method HasTimeout() bool. Add a test in timeout_test.go.",
+      "fake": "agents/timeout.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

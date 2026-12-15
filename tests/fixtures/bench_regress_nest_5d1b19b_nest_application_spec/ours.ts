@@ -1,0 +1,202 @@
+import { RequestMethod } from '@nestjs/common';
+import { loadPackage } from '@nestjs/common/utils/load-package.util.js';
+import * as microservicesPackage from '@nestjs/microservices';
+import { MicroserviceOptions } from '@nestjs/microservices';
+import { ApplicationConfig } from '../application-config.js';
+import { NestContainer } from '../injector/container.js';
+import { GraphInspector } from '../inspector/graph-inspector.js';
+import { NestApplication } from '../nest-application.js';
+import { mapToExcludeRoute } from './../middleware/utils.js';
+import { NoopHttpAdapter } from './utils/noop-adapter.js';
+
+describe('NestApplication', () => {
+  beforeAll(async () => {
+    // Pre-populate the package cache so that connectMicroservice()
+    // can synchronously retrieve @nestjs/microservices via loadPackageCached.
+    // Use the already-imported module to avoid a slow dynamic import() on CI.
+    await loadPackage(
+      '@nestjs/microservices',
+      'NestApplication tests',
+      () => microservicesPackage,
+    );
+  });
+
+  describe('Hybrid Application', () => {
+    class Interceptor {
+      public intercept(context, next) {
+        return next();
+      }
+    }
+    it('default should use new ApplicationConfig', async () => {
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      const instance = new NestApplication(
+        container,
+        new NoopHttpAdapter({}),
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+      instance.useGlobalInterceptors(new Interceptor());
+      const microservice = instance.connectMicroservice<MicroserviceOptions>(
+        {},
+      );
+      expect((instance as any).config.getGlobalInterceptors().length).toBe(1);
+      expect(
+        (microservice as any).applicationConfig.getGlobalInterceptors().length,
+      ).toBe(0);
+    });
+    it('should inherit existing ApplicationConfig', async () => {
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      const instance = new NestApplication(
+        container,
+        new NoopHttpAdapter({}),
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+      instance.useGlobalInterceptors(new Interceptor());
+      const microservice = instance.connectMicroservice<MicroserviceOptions>(
+        {},
+        { inheritAppConfig: true },
+      );
+      expect((instance as any).config.getGlobalInterceptors().length).toBe(1);
+      expect(
+        (microservice as any).applicationConfig.getGlobalInterceptors().length,
+      ).toBe(1);
+    });
+
+    it('should immediately initialize microservice by default', async () => {
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      const instance = new NestApplication(
+        container,
+        new NoopHttpAdapter({}),
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+
+      const microservice = instance.connectMicroservice<MicroserviceOptions>(
+        {},
+        {},
+      );
+
+      expect((microservice as any).isInitialized).toBe(true);
+      expect((microservice as any).wasInitHookCalled).toBe(true);
+    });
+
+    it('should defer microservice initialization when deferInitialization is true', async () => {
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      const instance = new NestApplication(
+        container,
+        new NoopHttpAdapter({}),
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+
+      const microservice = instance.connectMicroservice<MicroserviceOptions>(
+        {},
+        { deferInitialization: true },
+      );
+
+      expect((microservice as any).isInitialized).toBe(false);
+      expect((microservice as any).wasInitHookCalled).toBe(false);
+    });
+  });
+  describe('Global Prefix', () => {
+    it('should get correct global prefix options', () => {
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      const instance = new NestApplication(
+        container,
+        new NoopHttpAdapter({}),
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+      const excludeRoute = ['foo', { path: 'bar', method: RequestMethod.GET }];
+      instance.setGlobalPrefix('api', {
+        exclude: excludeRoute,
+      });
+      expect(applicationConfig.getGlobalPrefixOptions()).toEqual({
+        exclude: mapToExcludeRoute(excludeRoute),
+      });
+    });
+  });
+  describe('Double initialization', () => {
+    it('should initialize application only once', async () => {
+      const noopHttpAdapter = new NoopHttpAdapter({});
+      (noopHttpAdapter as any).init = vi.fn();
+
+      const applicationConfig = new ApplicationConfig();
+
+      const container = new NestContainer(applicationConfig);
+      container.setHttpAdapter(noopHttpAdapter);
+
+      const instance = new NestApplication(
+        container,
+        noopHttpAdapter,
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+
+      await instance.init();
+      await instance.init();
+
+      expect((noopHttpAdapter as any).init).toHaveBeenCalledOnce();
+    });
+  });
+  describe('useWebSocketAdapter', () => {
+    function createInstance(): NestApplication {
+      const noopHttpAdapter = new NoopHttpAdapter({});
+      const applicationConfig = new ApplicationConfig();
+      const container = new NestContainer(applicationConfig);
+      container.setHttpAdapter(noopHttpAdapter);
+      return new NestApplication(
+        container,
+        noopHttpAdapter,
+        applicationConfig,
+        new GraphInspector(container),
+        {},
+      );
+    }
+
+    it('should not warn when called before WS module registration', () => {
+      const instance = createInstance();
+      const warnSpy = vi.spyOn((instance as any).logger, 'warn');
+
+      instance.useWebSocketAdapter({} as any);
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('should warn when called after WS module registration', () => {
+      const instance = createInstance();
+      (instance as any).socketModule = { register: vi.fn() };
+      instance.registerWsModule();
+      const warnSpy = vi.spyOn((instance as any).logger, 'warn');
+
+      instance.useWebSocketAdapter({} as any);
+
+      expect(warnSpy).toHaveBeenCalledOnce();
+      expect(warnSpy.mock.calls[0]?.[0]).toMatch(
+        /useWebSocketAdapter\(\) was called after WebSocket gateways were already initialized/,
+      );
+    });
+
+    it('should still set the adapter on ApplicationConfig even when called too late', () => {
+      const instance = createInstance();
+      instance.registerWsModule();
+      const adapter = { create: () => undefined } as any;
+
+      instance.useWebSocketAdapter(adapter);
+
+      expect((instance as any).config.getIoAdapter()).toBe(adapter);
+    });
+  });
+});

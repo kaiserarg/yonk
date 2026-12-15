@@ -1,0 +1,165 @@
+name: Docker
+
+# The container image ghcr.io/kaiserarg/yonk: the release binary plus git
+# (packaging/docker/Dockerfile, documented in packaging/README.md).
+#
+# - Pull requests that touch the image or the binary: build the image for
+#   linux/amd64 from a freshly compiled binary (served to the Dockerfile from
+#   the build context, named like the release asset) and run `yonk --version`
+#   in it. Nothing is pushed.
+# - After a release: build linux/amd64 + linux/arm64 from the release assets
+#   and push the `<version>` tag, plus `latest` for non-prerelease versions.
+#   release.yml creates the GitHub Release with GITHUB_TOKEN, and events made
+#   with that token do not start other workflows, so the trigger is the
+#   Release workflow finishing (workflow_run). `release: published` covers a
+#   release made by hand; workflow_dispatch re-publishes a given version.
+
+on:
+  pull_request:
+    paths:
+      - "packaging/docker/**"
+      - ".github/workflows/docker.yml"
+      - "crates/yonk/**"
+      - "crates/yonk-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to package, e.g. 0.1.0 or v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.event.pull_request.number || github.event.workflow_run.head_branch || github.event.release.tag_name || inputs.version || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/kaiserarg/yonk
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pr-build:
+    name: build image and run yonk --version
+    if: github.event_name == 'pull_request'
+    # Same runner as the release's linux build, so the binary needs no newer
+    # glibc than the debian base image has.
+    runs-on: ubuntu-22.04
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Build the binary
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          cargo build --release --locked -p yonk
+
+      - name: Stage it as a release asset
+        run: |
+          set -euo pipefail
+          # Same name, layout and checksum file as release.yml produces.
+          mkdir -p dist stage
+          cp target/release/yonk stage/
+          chmod +x stage/yonk
+          tar -C stage -czf dist/yonk-x86_64-unknown-linux-gnu.tar.gz yonk
+          (cd dist && sha256sum yonk-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Build the image
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg YONK_DOWNLOAD_URL=file:///ctx \
+            -f packaging/docker/Dockerfile -t yonk:pr dist
+
+      - name: Run yonk --version in the image
+        run: |
+          set -euo pipefail
+          want=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          got=$(docker run --rm yonk:pr --version)
+          echo "$got"
+          [ "$got" = "yonk $want" ] || { echo "::error::expected 'yonk $want', got '$got'"; exit 1; }
+          docker run --rm --entrypoint git yonk:pr --version
+          # The documented usage: the current directory mounted at /repo.
+          git init -q mounted
+          docker run --rm -v "$PWD/mounted:/repo" --entrypoint git yonk:pr status --short
+
+  publish:
+    name: publish to GHCR
+    if: >-
+      github.event_name == 'release' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve the version and tags
+        id: version
+        env:
+          RAW: ${{ github.event.workflow_run.head_branch || github.event.release.tag_name || inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${RAW#v}"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::not a release version: '$RAW'"
+            exit 1
+          fi
+          tags="${IMAGE}:${version}"
+          case "$version" in
+            *-*) ;;                         # prerelease: no latest
+            *) tags="${tags},${IMAGE}:latest" ;;
+          esac
+          {
+            echo "version=$version"
+            echo "tags=$tags"
+          } >> "$GITHUB_OUTPUT"
+          echo "$tags"
+
+      # v4.2.2, pinned by commit. The Dockerfile at the released tag.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: v${{ steps.version.outputs.version }}
+
+      # v4.4.0, pinned by commit.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      # v4.4.1, pinned by commit.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      # v4.8.0, pinned by commit.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # v7.4.0, pinned by commit.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: packaging/docker
+          file: packaging/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            YONK_VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.version.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          push: true
+
+      - name: Run yonk --version in the pushed image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          got=$(docker run --rm "${IMAGE}:${VERSION}" --version)
+          echo "$got"
+          [ "$got" = "yonk ${VERSION}" ] || { echo "::error::expected 'yonk ${VERSION}', got '$got'"; exit 1; }

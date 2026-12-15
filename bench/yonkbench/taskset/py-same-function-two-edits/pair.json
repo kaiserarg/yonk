@@ -1,0 +1,22 @@
+{
+  "id": "py-same-function-two-edits",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "same-entity",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a guard at the top of the same function body",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "comments",
+      "prompt": "Make parse_line(line) in parse.py return None for comment lines that start with '#', and make parse(text) skip them. Add a test in a new file test_comments.py.",
+      "fake": "agents/comments.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "nokey",
+      "prompt": "Make parse_line(line) in parse.py raise ValueError when the line has no '='. Add a test in a new file test_nokey.py.",
+      "fake": "agents/nokey.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

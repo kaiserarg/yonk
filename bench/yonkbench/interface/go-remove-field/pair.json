@@ -1,0 +1,68 @@
+{
+  "id": "go-remove-field",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "semantic-break",
+  "source": "interface-change pair (remove a field), modelled on Passes Alone, Fails Together: one agent removes the Note field from the Order struct; the other adds a new function that reads o.Note",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go test ./...",
+  "agents": [
+    {
+      "id": "slim",
+      "prompt": "Remove the unused Note field from Order in order.go.",
+      "edits": [
+        {
+          "file": "order.go",
+          "replace": "\tNote  string\n",
+          "with": ""
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "describe",
+      "prompt": "Add describe.go with Describe(o Order) string that returns o.Note when it is set, else o.Summary(), and a test in describe_test.go.",
+      "edits": [
+        {
+          "file": "describe.go",
+          "write": "package bench\n\n// Describe is the order's note, or its summary without one.\nfunc Describe(o Order) string {\n\tif o.Note != \"\" {\n\t\treturn o.Note\n\t}\n\treturn o.Summary()\n}\n"
+        },
+        {
+          "file": "describe_test.go",
+          "write": "package bench\n\nimport \"testing\"\n\nfunc TestDescribe(t *testing.T) {\n\tif got := Describe(Order{ID: 7}); got != \"#7\" {\n\t\tt.Fatalf(\"Describe() = %q\", got)\n\t}\n}\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "describe.go",
+          "replace": "\tif o.Note != \"\" {\n\t\treturn o.Note\n\t}\n",
+          "with": ""
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 2
+    }
+  }
+}

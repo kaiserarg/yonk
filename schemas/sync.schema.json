@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk sync --json",
+  "description": "One line of JSON on stdout after `yonk sync --json`: the fetch, merge (or rebase) and semantic check steps with their status, conflicted files or findings, and the next step.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "dry_run",
+    "outcome",
+    "mode",
+    "branch",
+    "remote",
+    "onto",
+    "upstream",
+    "driver",
+    "saved",
+    "steps",
+    "conflicts",
+    "findings",
+    "pr",
+    "error",
+    "next_step"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/sync"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "true with --dry-run: every step is `planned` and nothing ran."
+    },
+    "outcome": {
+      "enum": [
+        "planned",
+        "clean",
+        "conflict",
+        "breaks",
+        "refused",
+        "failed"
+      ],
+      "description": "Exit 0 for planned, clean and landed; 1 for conflict, breaks and check-failed; 2 for refused and failed."
+    },
+    "mode": {
+      "enum": [
+        "merge",
+        "rebase"
+      ]
+    },
+    "branch": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The current branch; null when refused before it was known."
+    },
+    "remote": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "onto": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The branch caught up with (--onto, else the remote's default branch)."
+    },
+    "upstream": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "`<remote>/<onto>`."
+    },
+    "driver": {
+      "type": "boolean",
+      "description": "Whether the yonk merge driver is configured (merge.yonk.driver)."
+    },
+    "saved": {
+      "type": "boolean",
+      "description": "Whether --save stashes uncommitted changes (the tree was dirty)."
+    },
+    "steps": {
+      "type": "array",
+      "description": "The steps run (or planned), in order; a run stops at the first `failed` one, except a `check` that found breaks during sync.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "command",
+          "status",
+          "detail"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": [
+              "save",
+              "fetch",
+              "merge",
+              "rebase",
+              "check",
+              "land-check",
+              "push",
+              "pr",
+              "restore"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "description": "The exact command line (shell-quoted)."
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "ok",
+              "skipped",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "description": "Files the merge or rebase left conflicted.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Semantic findings of `yonk check` when it found a break.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "symbol",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pr": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The PR's URL (land, when gh opened or found it)."
+    },
+    "error": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message",
+            "next_step"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "enum": [
+                "not-a-repo",
+                "invalid-argument",
+                "operation-in-progress",
+                "detached-head",
+                "no-commits",
+                "no-remote",
+                "dirty-tree",
+                "failed",
+                "io",
+                "on-base-branch",
+                "invalid-config"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "next_step": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "description": "Set when the command refused to start (outcome `refused`)."
+    },
+    "next_step": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What to run next when the result needs the agent."
+    }
+  }
+}

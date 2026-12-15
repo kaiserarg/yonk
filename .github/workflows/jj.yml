@@ -1,0 +1,72 @@
+# Jujutsu end to end: installs a pinned jj release and runs
+# crates/yonk/tests/jj_e2e.rs (`yonk setup --jj`, then `jj resolve --tool
+# yonk`) and crates/yonk/tests/workflows.rs (git rebase, cherry-pick,
+# pull --rebase, stash pop and `jj rebase` + `jj resolve`) against it. The main
+# CI job has no jj, so their jj tests skip there; here YONK_TEST_JJ_REQUIRED=1
+# turns a skip into a failure.
+#
+# Kept as its own workflow (not a job in ci.yml) so it doesn't collide with
+# other edits to ci.yml. 
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+#
+# To bump jj: change JJ_VERSION and JJ_SHA256 (sha256 of the release asset
+# jj-v<version>-x86_64-unknown-linux-musl.tar.gz).
+name: jj
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/jj.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/jj.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jj-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  JJ_VERSION: "0.48.0"
+  JJ_SHA256: "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e"
+
+jobs:
+  jj-e2e:
+    name: jj end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: jj-e2e
+      - name: Install jj ${{ env.JJ_VERSION }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/jj"
+          mkdir -p "$dir"
+          asset="jj-v${JJ_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL --retry 3 -o "$dir/$asset" \
+            "https://github.com/jj-vcs/jj/releases/download/v${JJ_VERSION}/${asset}"
+          echo "${JJ_SHA256}  $dir/$asset" | sha256sum -c -
+          tar -xzf "$dir/$asset" -C "$dir" ./jj
+          "$dir/jj" --version
+          echo "YONK_TEST_JJ=$dir/jj" >> "$GITHUB_ENV"
+      - name: cargo test (jj end to end)
+        env:
+          YONK_TEST_JJ_REQUIRED: "1"
+        run: cargo test -p yonk --locked --test jj_e2e --test workflows -- --nocapture

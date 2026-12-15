@@ -1,0 +1,150 @@
+# Repositories for the public `yonk bench` benchmark (bench/run.sh).
+#
+# Each [[repo]] is cloned from `url`, checked out (detached) at the pinned
+# `commit`, and replayed with `yonk bench --json --limit <max_merges>`: the
+# newest `max_merges` two-parent merge commits reachable from `commit`.
+# Commits were pinned on 2026-12-12 (the default branch's HEAD that day).
+#
+# Picked for: popular, TS/JS, Python or Go (Yonk's MVP languages), and a
+# history with real merge commits (repos that only squash-merge have nothing
+# to replay).
+
+[[repo]]
+name = "nestjs/nest"
+url = "https://github.com/nestjs/nest"
+commit = "bfebc75880b4b90f7e869a3bf3e691a6a1986783"
+language = "typescript"
+max_merges = 500
+
+[[repo]]
+name = "webpack/webpack"
+url = "https://github.com/webpack/webpack"
+commit = "3bcf1b121397d61323889111d8b7c9634e78bc51"
+language = "javascript"
+max_merges = 500
+
+[[repo]]
+name = "expressjs/express"
+url = "https://github.com/expressjs/express"
+commit = "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+language = "javascript"
+max_merges = 500
+
+[[repo]]
+name = "socketio/socket.io"
+url = "https://github.com/socketio/socket.io"
+commit = "afb901fbb9a0300b0175acc3484ef430f01018c1"
+language = "typescript"
+max_merges = 500
+
+[[repo]]
+name = "typeorm/typeorm"
+url = "https://github.com/typeorm/typeorm"
+commit = "a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5"
+language = "typescript"
+max_merges = 500
+
+[[repo]]
+name = "chartjs/Chart.js"
+url = "https://github.com/chartjs/Chart.js"
+commit = "027cc91d6ef936d545bb4eb630aecf298240c02a"
+language = "javascript"
+max_merges = 500
+
+[[repo]]
+name = "mochajs/mocha"
+url = "https://github.com/mochajs/mocha"
+commit = "7ba3304e7cacc9e34ee28e820fc3c9184c630d4f"
+language = "javascript"
+max_merges = 500
+
+[[repo]]
+name = "pallets/flask"
+url = "https://github.com/pallets/flask"
+commit = "49943b5a94413a530761350f04e896f76e8d620e"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "psf/requests"
+url = "https://github.com/psf/requests"
+commit = "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "pytest-dev/pytest"
+url = "https://github.com/pytest-dev/pytest"
+commit = "29fb1dbcbb1355b15a60022a5670f3c8620789f8"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "numpy/numpy"
+url = "https://github.com/numpy/numpy"
+commit = "15df73a46864ea8c511852a7ef0b81cbd847706e"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "matplotlib/matplotlib"
+url = "https://github.com/matplotlib/matplotlib"
+commit = "8f010da511b5e6b667d7f8fcb3c26174d678fba7"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "ipython/ipython"
+url = "https://github.com/ipython/ipython"
+commit = "65fa4887fa7ae76f87c958202f57b01d635aed61"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "pallets/click"
+url = "https://github.com/pallets/click"
+commit = "656c391b60c93f2cb052967f7e9c66a8d678900d"
+language = "python"
+max_merges = 500
+
+[[repo]]
+name = "prometheus/prometheus"
+url = "https://github.com/prometheus/prometheus"
+commit = "d1b193ef81573662daefb7d03f52f08eb9f25d11"
+language = "go"
+max_merges = 500
+
+[[repo]]
+name = "etcd-io/etcd"
+url = "https://github.com/etcd-io/etcd"
+commit = "175b34a94ac1af47ca00c2bdac1f81a7bc120b98"
+language = "go"
+max_merges = 500
+
+[[repo]]
+name = "hashicorp/terraform"
+url = "https://github.com/hashicorp/terraform"
+commit = "ff79b3b490ca06ec4acc0003212f46a0e89c9008"
+language = "go"
+max_merges = 500
+
+[[repo]]
+name = "containerd/containerd"
+url = "https://github.com/containerd/containerd"
+commit = "c835b182b2b89d8fb39f329c75ff293aa7cfa310"
+language = "go"
+max_merges = 500
+
+[[repo]]
+name = "helm/helm"
+url = "https://github.com/helm/helm"
+commit = "430dbf06a571c274038ea5ded46f22360a3bc591"
+language = "go"
+max_merges = 500
+
+[[repo]]
+name = "docker/compose"
+url = "https://github.com/docker/compose"
+commit = "0efe34149d01d05f05f33f176de96509a7eb4a3d"
+language = "go"
+max_merges = 500

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk tests-for --json",
+  "description": "One line of JSON on stdout after `yonk tests-for <path>[::entity] --json`: the target and the tests that reach it.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "target", "tests"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/tests-for" },
+    "schema_version": { "const": 1 },
+    "target": {
+      "type": "object",
+      "required": ["path", "entity"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "description": "Repo-relative path." },
+        "entity": { "type": ["string", "null"], "description": "The entity, or null for a whole file." }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "framework"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "description": "The test's runnable id." },
+          "path": { "type": "string" },
+          "framework": { "enum": ["vitest", "jest", "pytest", "go-test", "cargo-test", "junit"] }
+        }
+      }
+    }
+  }
+}

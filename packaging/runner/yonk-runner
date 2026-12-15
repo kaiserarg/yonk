@@ -1,0 +1,96 @@
+#!/bin/sh
+# yonk-runner: run `yonk ci` on your own machines (container, VM or bare
+# metal). Nothing here talks to a network: the runner only calls the local
+# `yonk` binary inside a local git checkout. See packaging/runner/README.md.
+#
+#   yonk-runner                 run `yonk ci $YONK_CI_ARGS` once (or forever
+#                               every $YONK_RUNNER_INTERVAL seconds)
+#   yonk-runner -- <args...>    same, with explicit `yonk ci` arguments
+#   yonk-runner --check         preflight only: binary, `yonk ci`, repository
+#   yonk-runner --help
+#
+# Environment:
+#   YONK_BIN               yonk binary (default: `yonk` on PATH)
+#   YONK_REPO              git checkout to run in (default: current directory)
+#   YONK_CI_ARGS           arguments for `yonk ci`, split on whitespace
+#   YONK_RUNNER_INTERVAL   seconds between runs; 0 (default) runs once and
+#                          exits with `yonk ci`'s exit code
+
+set -eu
+
+YONK_BIN=${YONK_BIN:-yonk}
+YONK_REPO=${YONK_REPO:-.}
+YONK_CI_ARGS=${YONK_CI_ARGS:-}
+YONK_RUNNER_INTERVAL=${YONK_RUNNER_INTERVAL:-0}
+
+log() {
+    printf 'yonk-runner: %s\n' "$*" >&2
+}
+
+die() {
+    log "error: $*"
+    exit 2
+}
+
+usage() {
+    sed -n '2,17s/^# \{0,1\}//p' "$0"
+}
+
+preflight() {
+    command -v "$YONK_BIN" >/dev/null 2>&1 || die "yonk binary not found: $YONK_BIN (set YONK_BIN)"
+    "$YONK_BIN" --version >/dev/null 2>&1 || die "$YONK_BIN --version failed"
+    "$YONK_BIN" ci --help >/dev/null 2>&1 ||
+        die "$YONK_BIN has no working \`ci\` command; install a yonk release that ships \`yonk ci\`"
+    [ -d "$YONK_REPO" ] || die "YONK_REPO is not a directory: $YONK_REPO"
+    git -C "$YONK_REPO" rev-parse --git-dir >/dev/null 2>&1 ||
+        die "YONK_REPO is not a git repository: $YONK_REPO"
+    case $YONK_RUNNER_INTERVAL in
+        '' | *[!0-9]*) die "YONK_RUNNER_INTERVAL must be a whole number of seconds: $YONK_RUNNER_INTERVAL" ;;
+    esac
+}
+
+stop=0
+on_signal() {
+    stop=1
+    log "stopping"
+    [ -n "${sleeper:-}" ] && kill "$sleeper" 2>/dev/null
+    exit 0
+}
+
+mode=run
+case ${1:-} in
+    -h | --help) usage; exit 0 ;;
+    --check) mode=check; shift ;;
+    --) shift ;;
+    '') ;;
+    *) die "unknown argument: $1 (pass yonk ci arguments after --)" ;;
+esac
+
+preflight
+if [ "$mode" = check ]; then
+    log "ok: $("$YONK_BIN" --version 2>/dev/null) in $YONK_REPO"
+    exit 0
+fi
+
+if [ $# -eq 0 ] && [ -n "$YONK_CI_ARGS" ]; then
+    # Word splitting is the documented contract of YONK_CI_ARGS.
+    # shellcheck disable=SC2086
+    set -- $YONK_CI_ARGS
+fi
+
+cd "$YONK_REPO"
+
+if [ "$YONK_RUNNER_INTERVAL" -eq 0 ]; then
+    exec "$YONK_BIN" ci "$@"
+fi
+
+trap on_signal INT TERM
+while [ "$stop" -eq 0 ]; do
+    status=0
+    "$YONK_BIN" ci "$@" || status=$?
+    log "yonk ci exited $status; next run in ${YONK_RUNNER_INTERVAL}s"
+    sleep "$YONK_RUNNER_INTERVAL" &
+    sleeper=$!
+    wait "$sleeper" || true
+    sleeper=
+done

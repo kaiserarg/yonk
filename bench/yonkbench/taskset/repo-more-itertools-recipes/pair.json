@@ -1,0 +1,23 @@
+{
+  "id": "repo-more-itertools-recipes",
+  "kind": "repo",
+  "language": "python",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: pinned public repository; two feature requests written for YonkBench that touch the same files (more_itertools/recipes.py, recipes.pyi, docs/api.rst, tests/test_recipes.py)",
+  "check": "python3 -m unittest -q",
+  "repo": {
+    "url": "https://github.com/more-itertools/more-itertools",
+    "rev": "8c1a6ef241b51ff055e89219f050ccf4f15f37f6",
+    "ref": "v10.8.0"
+  },
+  "agents": [
+    {
+      "id": "running-mean",
+      "prompt": "Add a recipe running_mean(iterable, *, maxlen=None) to more_itertools/recipes.py that yields the mean of the items seen so far (or of the last maxlen items). Export it in __all__, add its type stub to more_itertools/recipes.pyi, list it in docs/api.rst, and add tests to tests/test_recipes.py."
+    },
+    {
+      "id": "cumulative-product",
+      "prompt": "Add a recipe cumulative_product(iterable, *, initial=None) to more_itertools/recipes.py that yields running products, like itertools.accumulate with operator.mul. Export it in __all__, add its type stub to more_itertools/recipes.pyi, list it in docs/api.rst, and add tests to tests/test_recipes.py."
+    }
+  ]
+}

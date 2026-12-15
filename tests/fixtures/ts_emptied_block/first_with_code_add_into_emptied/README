@@ -1,0 +1,1 @@
+Ours deletes the only function of an if (FLAG) block that comes first in the file and keeps code besides it; theirs adds one after it: the addition lands inside the block (bead yonk-pe7u).

@@ -1,0 +1,49 @@
+[package]
+name = "yonk"
+description = "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["git", "merge", "ai-agents", "tree-sitter", "ci"]
+categories = ["development-tools", "command-line-utilities"]
+
+# `cargo binstall yonk` downloads the GitHub Release archive instead of
+# compiling. The URLs follow the release asset contract in packaging/README.md
+# (unversioned asset names, binary at the archive root); the
+# `cargo test -p yonk --test packaging` and `--test install_channels` tests
+# check them against release.yml.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/yonk-{ target }.tar.gz"
+bin-dir = "yonk{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/yonk-{ target }.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/yonk-{ target }.zip"
+pkg-fmt = "zip"
+
+[[bin]]
+name = "yonk"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+clap_complete = "4"
+ctrlc = "3"
+serde_json = { version = "1", features = ["preserve_order"] }
+flate2 = "1"
+yonk-core.workspace = true
+
+# `bench` external drivers: kill a driver's process group before reaping it.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+
+[lints]
+workspace = true

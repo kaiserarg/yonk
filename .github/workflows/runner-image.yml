@@ -1,0 +1,79 @@
+name: Runner image
+
+# Builds the self-hosted runner image (packaging/runner/Dockerfile), smoke-tests
+# it offline, lints and renders the Helm chart, and runs the documented
+# bare-metal install for real.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/runner/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/runner-image.yml"
+  pull_request:
+    paths:
+      - "packaging/runner/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/runner-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f packaging/runner/Dockerfile -t yonk-runner:ci .
+      - name: Smoke test (no network, non-root)
+        run: |
+          docker run --rm --network none --entrypoint yonk yonk-runner:ci --version
+          docker run --rm --network none --entrypoint yonk-runner yonk-runner:ci --help
+          test "$(docker run --rm --network none --entrypoint id yonk-runner:ci -u)" = 10001
+          # Once the binary ships `yonk ci`, the runner preflight must pass on a mounted repo.
+          if docker run --rm --network none --entrypoint yonk yonk-runner:ci ci --help >/dev/null 2>&1; then
+            git init -q "$RUNNER_TEMP/repo" && chmod -R a+rwX "$RUNNER_TEMP/repo"
+            docker run --rm --network none -v "$RUNNER_TEMP/repo:/work" yonk-runner:ci --check
+          fi
+
+  helm:
+    name: Helm chart (lint and render)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: Lint and render against kubernetes.yaml
+        run: YONK_TEST_HELM_REQUIRED=1 sh packaging/runner/tests/test-helm.sh
+
+  install:
+    name: documented install (systemd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p yonk
+      - name: install-runner.sh as root
+        run: sudo sh packaging/runner/install-runner.sh target/release/yonk
+      - name: Check the installed runner
+        run: |
+          id yonk
+          /usr/local/bin/yonk --version
+          /usr/local/bin/yonk-runner --help
+          systemd-analyze verify /etc/systemd/system/yonk-runner.service
+          sudo systemctl daemon-reload
+          systemctl cat yonk-runner

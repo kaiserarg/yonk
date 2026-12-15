@@ -1,0 +1,23 @@
+{
+  "id": "repo-google-btree",
+  "kind": "repo",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: pinned public repository; two feature requests written for YonkBench that touch the same files (btree_generic.go and btree_generic_test.go; btree.go is the pre-Go 1.18 copy and is not built)",
+  "check": "go test ./...",
+  "repo": {
+    "url": "https://github.com/google/btree",
+    "rev": "aeba20f7a1e1315badec4eca4fdc9f754f5f880a",
+    "ref": "v1.1.3"
+  },
+  "agents": [
+    {
+      "id": "items",
+      "prompt": "Add a method Items() []T to BTreeG in btree_generic.go that returns all items in ascending order, and the matching method Items() []Item on the BTree wrapper in the same file. Add tests for both to btree_generic_test.go."
+    },
+    {
+      "id": "count-range",
+      "prompt": "Add a method CountRange(greaterOrEqual, lessThan T) int to BTreeG in btree_generic.go that counts the items in [greaterOrEqual, lessThan), and the matching method on the BTree wrapper in the same file. Add tests for both to btree_generic_test.go."
+    }
+  ]
+}

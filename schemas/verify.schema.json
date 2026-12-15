@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk verify --json",
+  "description": "Pretty-printed JSON on stdout after `yonk verify --json`: the tests the worktree's diff against the merge base affects. Runs nothing.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "base", "head", "mode", "reason", "changed_entities", "unmapped", "tests", "total_tests", "selected", "flaky"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/verify" },
+    "schema_version": { "const": 1 },
+    "base": { "type": "string", "description": "The merge base commit." },
+    "head": { "const": "worktree" },
+    "mode": { "enum": ["selected", "full", "none"], "description": "Only the selected tests, every test (see `reason`), or nothing." },
+    "reason": { "type": ["string", "null"] },
+    "changed_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "entity"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "entity": { "type": ["string", "null"], "description": "Null for a whole changed file." }
+        }
+      }
+    },
+    "unmapped": { "type": "array", "items": { "type": "string" } },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "framework"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "description": "What the runner is given (a file, a package, a test target)." },
+          "path": { "type": "string" },
+          "framework": { "enum": ["vitest", "jest", "pytest", "go-test", "cargo-test", "junit"] }
+        }
+      }
+    },
+    "total_tests": { "type": "integer", "minimum": 0 },
+    "selected": { "type": "integer", "minimum": 0 },
+    "flaky": {
+      "type": "array",
+      "description": "Selected tests whose recorded history says they are flaky. Reported only: each is still in `tests` and still runs.",
+      "items": {
+        "type": "object",
+        "required": ["id", "score", "flips", "reruns"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "description": "The test id, as in `tests[].id`." },
+          "score": { "type": "number", "minimum": 0, "description": "Share of unchanged reruns whose outcome flipped (`flips / reruns`, 0 to 1)." },
+          "flips": { "type": "integer", "minimum": 0 },
+          "reruns": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

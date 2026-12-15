@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk merge --json",
+  "description": "One line of JSON on stdout after `yonk merge --json`: what the merge driver did with one file. Fields are documented in docs/EMBEDDING.md.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "path", "output", "language", "strategy", "fallback_reason", "clean", "conflicts", "findings", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/merge" },
+    "schema_version": { "const": 1 },
+    "path": { "type": "string", "description": "The path used for language detection (git's %P, else OURS)." },
+    "output": { "type": "string", "description": "Where the result was written." },
+    "language": { "type": "string", "description": "Detected language, or `other`." },
+    "strategy": { "enum": ["trivial", "entity", "git-identical", "line"] },
+    "fallback_reason": {
+      "description": "Why a line merge was used; null unless `strategy` is `line`.",
+      "enum": [null, "unsupported-language", "too-large", "parse-error", "parse-cancelled", "invalid-result", "ambiguous", "entity-conflict"]
+    },
+    "clean": { "type": "boolean" },
+    "conflicts": { "type": "integer", "minimum": 0 },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "dry_run": { "type": "boolean", "description": "True under the global `--dry-run`: nothing was written to `output`." }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["path", "kind", "symbol", "side", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "kind": { "$ref": "#/$defs/finding_kind" },
+        "symbol": { "type": "string" },
+        "side": { "enum": [null, "ours", "theirs"] },
+        "message": { "type": "string" }
+      }
+    },
+    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] }
+  }
+}

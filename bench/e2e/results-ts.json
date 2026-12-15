@@ -1,0 +1,416 @@
+{
+  "schema": "yonk-e2e-bench/1",
+  "yonk": "yonk 0.0.1",
+  "yonk_commit": "be0f29a7-dirty",
+  "tokenizer": "bytes/4",
+  "created": "2026-12-14T11:50:16Z",
+  "summary": {
+    "cases": 8,
+    "git": {
+      "median_time_to_green_s": 9.439,
+      "total_time_to_green_s": 71.67,
+      "median_tokens": 122.5,
+      "total_tokens": 1428,
+      "conflicted_files": 8,
+      "conflict_hunks": 4,
+      "merges_conflicted": 8,
+      "red_first_builds": 0,
+      "never_green": 0
+    },
+    "yonk": {
+      "median_time_to_green_s": 9.402,
+      "total_time_to_green_s": 71.415,
+      "median_tokens": 0.0,
+      "total_tokens": 1649,
+      "conflicted_files": 1,
+      "conflict_hunks": 1,
+      "merges_conflicted": 1,
+      "red_first_builds": 1,
+      "never_green": 0
+    },
+    "caught_breaks": 0,
+    "yonk_breaks": 1,
+    "tokens_saved_pct": -15.5,
+    "time_saved_pct": 0.4
+  },
+  "repos": [
+    {
+      "name": "nestjs/nest",
+      "head": "bfebc75880b4b90f7e869a3bf3e691a6a1986783",
+      "build": [
+        "node_modules/.bin/tsc -b packages"
+      ],
+      "cases": [
+        {
+          "repo": "nestjs/nest",
+          "commit": "8f2d169be5ff",
+          "baseline_build_s": 11.084,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.032,
+            "build_s": 8.484,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 8.516,
+            "tokens": 15
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.167,
+            "build_s": 0.0,
+            "fix_s": 7.567,
+            "first_build_green": false,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 1002,
+            "differs_from_human": [
+              "package-lock.json"
+            ],
+            "time_to_green_s": 7.734,
+            "tokens": 1002
+          },
+          "caught_break": false,
+          "yonk_break": true
+        },
+        {
+          "repo": "nestjs/nest",
+          "commit": "e145484264d8",
+          "baseline_build_s": 6.604,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.029,
+            "build_s": 6.009,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.038,
+            "tokens": 15
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.11,
+            "build_s": 8.457,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 8.567,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "nestjs/nest",
+          "commit": "1f9292f3c9ab",
+          "baseline_build_s": 5.849,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.03,
+            "build_s": 6.508,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.538,
+            "tokens": 15
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.106,
+            "build_s": 5.694,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.8,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "nestjs/nest",
+          "commit": "d6536e98062a",
+          "baseline_build_s": 6.353,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.03,
+            "build_s": 11.779,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 11.809,
+            "tokens": 15
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.094,
+            "build_s": 10.867,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 10.961,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {
+        "dependency install failed": 1
+      },
+      "summary": {
+        "cases": 4,
+        "git": {
+          "median_time_to_green_s": 7.527,
+          "total_time_to_green_s": 32.901,
+          "median_tokens": 15.0,
+          "total_tokens": 60,
+          "conflicted_files": 4,
+          "conflict_hunks": 0,
+          "merges_conflicted": 4,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 8.151,
+          "total_time_to_green_s": 33.062,
+          "median_tokens": 0.0,
+          "total_tokens": 1002,
+          "conflicted_files": 0,
+          "conflict_hunks": 0,
+          "merges_conflicted": 0,
+          "red_first_builds": 1,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 1,
+        "tokens_saved_pct": -1570.0,
+        "time_saved_pct": -0.5
+      },
+      "deps": {
+        "installs": 3,
+        "cache_hits": 9,
+        "install_failures": 2,
+        "install_s": 37.017
+      }
+    },
+    {
+      "name": "typeorm/typeorm",
+      "head": "a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5",
+      "build": [
+        "node_modules/.bin/tsc --noEmit -p ."
+      ],
+      "cases": [
+        {
+          "repo": "typeorm/typeorm",
+          "commit": "82fb53b90c65",
+          "baseline_build_s": 10.29,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.026,
+            "build_s": 9.756,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 230,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 9.782,
+            "tokens": 230
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.159,
+            "build_s": 9.823,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [
+              "CHANGELOG.md"
+            ],
+            "time_to_green_s": 9.982,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "typeorm/typeorm",
+          "commit": "1755e7f59060",
+          "baseline_build_s": 9.541,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.018,
+            "build_s": 9.793,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 251,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 9.811,
+            "tokens": 251
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.163,
+            "build_s": 9.346,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 9.509,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "typeorm/typeorm",
+          "commit": "949bc1717b71",
+          "baseline_build_s": 9.362,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.019,
+            "build_s": 10.06,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 615,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 10.079,
+            "tokens": 615
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.056,
+            "build_s": 9.511,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 647,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 9.567,
+            "tokens": 647
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "typeorm/typeorm",
+          "commit": "7b8f36f061f5",
+          "baseline_build_s": 9.028,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.026,
+            "build_s": 9.071,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 272,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 9.097,
+            "tokens": 272
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.255,
+            "build_s": 9.039,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [
+              "CHANGELOG.md"
+            ],
+            "time_to_green_s": 9.295,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {},
+      "summary": {
+        "cases": 4,
+        "git": {
+          "median_time_to_green_s": 9.796,
+          "total_time_to_green_s": 38.769,
+          "median_tokens": 261.5,
+          "total_tokens": 1368,
+          "conflicted_files": 4,
+          "conflict_hunks": 4,
+          "merges_conflicted": 4,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 9.538,
+          "total_time_to_green_s": 38.353,
+          "median_tokens": 0.0,
+          "total_tokens": 647,
+          "conflicted_files": 1,
+          "conflict_hunks": 1,
+          "merges_conflicted": 1,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": 52.7,
+        "time_saved_pct": 1.1
+      },
+      "deps": {
+        "installs": 3,
+        "cache_hits": 9,
+        "install_failures": 0,
+        "install_s": 23.014
+      }
+    }
+  ]
+}

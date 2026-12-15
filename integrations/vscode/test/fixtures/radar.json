@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "path": "a.ts",
+  "symbol": null,
+  "clear": false,
+  "checked": {
+    "worktrees": 1,
+    "branches": 0,
+    "claims": 1
+  },
+  "hits": [
+    {
+      "source": "worktree",
+      "branch": "agent/x",
+      "worktree": "/work/w2",
+      "agent": "/work/w2",
+      "time": 1797060494,
+      "path": "a.ts",
+      "entity": "foo",
+      "kind": "function",
+      "change": "modified",
+      "uncommitted": true,
+      "theirs": "export function foo() {\n  return 10;\n}\n"
+    },
+    {
+      "source": "claim",
+      "branch": "main",
+      "worktree": null,
+      "agent": "alpha",
+      "time": 1797060494,
+      "path": "a.ts",
+      "entity": "bar",
+      "kind": null,
+      "change": "claimed",
+      "uncommitted": false,
+      "theirs": null
+    }
+  ],
+  "warnings": []
+}

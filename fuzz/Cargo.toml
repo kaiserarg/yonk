@@ -1,0 +1,35 @@
+[package]
+name = "yonk-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+yonk-core = { path = "../crates/yonk-core" }
+
+# Kept out of the main workspace: cargo-fuzz builds it with nightly and
+# sanitizer flags, and `cargo test --workspace` must not need libFuzzer.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "merge_files"
+path = "fuzz_targets/merge_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "delete_vs_change"
+path = "fuzz_targets/delete_vs_change.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

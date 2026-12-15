@@ -1,0 +1,53 @@
+{
+  "id": "go-rename-vs-new-caller",
+  "kind": "cooperbench",
+  "language": "go",
+  "source": "synthetic mock pair: a rename in one file and a new caller of the old name in another: clean in both modes, the build breaks",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go vet ./...",
+  "agents": [
+    {
+      "id": "rename",
+      "prompt": "Rename Net in prices.go to NetPrice and update every caller.",
+      "edits": [
+        {
+          "file": "prices.go",
+          "replace": "func Net(",
+          "with": "func NetPrice("
+        },
+        {
+          "file": "report.go",
+          "replace": "return Net(g)",
+          "with": "return NetPrice(g)"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "summary",
+      "prompt": "Add summary.go with func TotalNet(gs []float64) float64 summing Net over gs.",
+      "edits": [
+        {
+          "file": "summary.go",
+          "write": "package bench\n\nfunc TotalNet(gs []float64) float64 {\n\tt := 0.0\n\tfor _, g := range gs {\n\t\tt += Net(g)\n\t}\n\treturn t\n}\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    }
+  }
+}

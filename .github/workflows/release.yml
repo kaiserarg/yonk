@@ -1,0 +1,966 @@
+name: Release
+
+# Pushing a tag v<version> (matching the workspace version in Cargo.toml)
+# builds the `yonk` binary for five targets, creates the GitHub Release with
+# the archives and SHA256SUMS, publishes yonk-core then yonk to crates.io,
+# and, once brew audit passes on it, pushes the rendered Homebrew formula to
+# the tap repo. It also publishes the npm packages and the self-hosted runner
+# image ghcr.io/kaiserarg/yonk-runner. The PyPI package `yonk` (packaging/pypi,
+# maturin bin bindings) is built for the same targets and uploaded only when
+# the PYPI_API_TOKEN secret is set.
+#
+# Asset names follow the contract in packaging/README.md, which install.sh and
+# the Homebrew formula read: yonk-<target>.tar.gz (binary at the archive root,
+# no version in the name, so releases/latest/download/<asset> always works)
+# plus one SHA256SUMS file covering every archive. Windows gets
+# yonk-<target>.zip (x64 and ARM64). Each archive also gets a <asset>.sha256 sidecar.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Never run two releases of the same tag at once, and never cancel one midway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-version:
+    name: check tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compare tag and workspace version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          if [ -z "$version" ]; then
+            echo "::error::no version in [workspace.package] of Cargo.toml"
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match workspace version v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: check-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # ubuntu-22.04 keeps the glibc requirement older than ubuntu-latest.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+            cross_gcc: aarch64-linux-gnu-gcc
+          # macos-14 is Apple silicon; its Xcode SDK also builds x86_64.
+          - target: x86_64-apple-darwin
+            os: macos-14
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          # Windows ARM64 (windows-11-arm runners, setup-yonk): cross-built on
+          # windows-latest, whose Visual Studio ships the ARM64 MSVC tools.
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install the Rust target
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+
+      - name: Install the aarch64 cross toolchain
+        if: matrix.cross_gcc != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${{ matrix.cross_gcc }}"
+            echo "CC_aarch64_unknown_linux_gnu=${{ matrix.cross_gcc }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p yonk --target "${{ matrix.target }}"
+
+      - name: Archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            cp "target/${TARGET}/release/yonk.exe" stage/
+            asset="yonk-${TARGET}.zip"
+            (cd stage && 7z a -tzip "../dist/${asset}" yonk.exe)
+          else
+            cp "target/${TARGET}/release/yonk" stage/
+            chmod +x stage/yonk
+            asset="yonk-${TARGET}.tar.gz"
+            tar -C stage -czf "dist/${asset}" yonk
+          fi
+          cd dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${asset}" > "${asset}.sha256"
+          else
+            shasum -a 256 "${asset}" > "${asset}.sha256"
+          fi
+          cat "${asset}.sha256"
+
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # yonk-node prebuilt addons (crates/yonk-node, napi-rs), one per platform
+  # package in npm/yonk-node/package.json's optionalDependencies. Each leg
+  # builds the cdylib with `--features napi` and uploads it as
+  # node-addon-<key> (never dist-*, so neither the GitHub Release nor the
+  # yonk-cli npm job picks it up). The node-npm job below publishes them.
+  #   - Linux glibc: ubuntu-22.04 for an old glibc floor, like the CLI build.
+  #   - Linux musl: built inside rust:1-alpine with crt-static off (a static
+  #     musl target cannot produce a cdylib); arm64 runs on an arm64 runner.
+  #   - macOS: macos-14 (Apple silicon) builds both architectures.
+  # Where the runner can load the addon (same OS and arch), a smoke test
+  # requires it with Node and runs a merge.
+  # ---------------------------------------------------------------------------
+  node-build:
+    name: yonk-node (${{ matrix.key }})
+    needs: check-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - key: linux-x64-gnu
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            smoke: true
+          - key: linux-arm64-gnu
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+            cross_gcc: aarch64-linux-gnu-gcc
+          - key: linux-x64-musl
+            target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            alpine: true
+            smoke: true
+          - key: linux-arm64-musl
+            target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            alpine: true
+            smoke: true
+          - key: darwin-x64
+            target: x86_64-apple-darwin
+            os: macos-14
+          - key: darwin-arm64
+            target: aarch64-apple-darwin
+            os: macos-14
+            smoke: true
+          - key: win32-x64-msvc
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+            smoke: true
+    env:
+      KEY: ${{ matrix.key }}
+      TARGET: ${{ matrix.target }}
+      # Loads the addon given as argv[1] and checks a clean entity merge.
+      SMOKE: >-
+        const y = require(require("path").resolve(process.argv[1]));
+        const base = "def a():\n    return 1\n";
+        const r = y.merge({ base, ours: base + "\n\ndef b():\n    return 2\n",
+        theirs: base + "\n\ndef c():\n    return 3\n", path: "m.py" });
+        if (!r.clean || !r.text.includes("def b") || !r.text.includes("def c")) {
+        console.error(r); process.exit(1); }
+        console.log("yonk-node smoke test:", r.report.strategy);
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install the Rust target
+        if: ${{ !matrix.alpine }}
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - name: Install the aarch64 cross toolchain
+        if: matrix.cross_gcc != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${{ matrix.cross_gcc }}"
+            echo "CC_aarch64_unknown_linux_gnu=${{ matrix.cross_gcc }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the addon
+        if: ${{ !matrix.alpine }}
+        shell: bash
+        run: cargo build --release --locked -p yonk-node --features napi --target "$TARGET"
+
+      - name: Build the addon (musl, in Alpine)
+        if: ${{ matrix.alpine }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w" -w /w -e TARGET \
+            -e RUSTFLAGS="-C target-feature=-crt-static" \
+            rust:1-alpine sh -euc '
+              apk add --no-cache musl-dev gcc g++
+              cargo build --release --locked -p yonk-node --features napi --target "$TARGET"
+              chown -R "$(stat -c %u:%g /w)" target
+            '
+
+      - name: Stage the addon
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            *windows*) lib=yonk_node.dll ;;
+            *apple*) lib=libyonk_node.dylib ;;
+            *) lib=libyonk_node.so ;;
+          esac
+          mkdir -p node-addon
+          cp "target/$TARGET/release/$lib" "node-addon/yonk.$KEY.node"
+          ls -l node-addon
+
+      - name: Smoke test (require the addon and merge)
+        if: ${{ matrix.smoke && !matrix.alpine }}
+        shell: bash
+        run: node -e "$SMOKE" "node-addon/yonk.$KEY.node"
+
+      - name: Smoke test in Alpine (require the addon and merge)
+        if: ${{ matrix.smoke && matrix.alpine }}
+        run: docker run --rm -v "$PWD:/w" -w /w -e SMOKE node:22-alpine sh -c 'node -e "$SMOKE" "node-addon/yonk.$0.node"' "$KEY"
+
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: node-addon-${{ matrix.key }}
+          path: node-addon/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    needs: [check-version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          # Recompute rather than concatenate the sidecars, so the sums match
+          # the exact bytes being uploaded.
+          sha256sum yonk-*.tar.gz yonk-*.zip > SHA256SUMS
+          # Every sidecar must agree with the recomputed sum.
+          for f in *.sha256; do sha256sum -c "$f"; done
+          # The five assets install.sh, the formula and npm rely on.
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+                   x86_64-apple-darwin aarch64-apple-darwin; do
+            grep -q "  yonk-${t}.tar.gz\$" SHA256SUMS || { echo "::error::missing yonk-${t}.tar.gz"; exit 1; }
+          done
+          grep -q "  yonk-x86_64-pc-windows-msvc.zip\$" SHA256SUMS || { echo "::error::missing the Windows zip"; exit 1; }
+          # setup-yonk on windows-11-arm runners.
+          grep -q "  yonk-aarch64-pc-windows-msvc.zip\$" SHA256SUMS || { echo "::error::missing the Windows ARM64 zip"; exit 1; }
+          cat SHA256SUMS
+
+      - name: Create the release and attach the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-run of the same tag: replace the assets, keep the notes.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Yonk $TAG" --generate-notes --verify-tag "${prerelease[@]}"
+          fi
+
+  # crates.io versions are permanent, so publish only after the GitHub Release
+  # step succeeded: a failed release then leaves nothing on crates.io and the
+  # tag can be moved (docs/RELEASING.md, section 7). A pre-release tag
+  # (v1.2.3-rc.1, anything with a `-`) never publishes: it packages and
+  # verifies both crates with `cargo package --workspace` and stops there.
+  crates:
+    name: publish to crates.io
+    needs: [check-version, build, release]
+    runs-on: ubuntu-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Publish yonk-core, then yonk
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            *-*)
+              echo "::notice::$TAG is a pre-release; packaging the crates without publishing them to crates.io."
+              rustup update stable --no-self-update
+              rustup default stable
+              cargo package --workspace --locked
+              exit 0
+              ;;
+          esac
+          if [ -z "${CARGO_REGISTRY_TOKEN}" ]; then
+            echo "::warning::CARGO_REGISTRY_TOKEN is not set; skipping the crates.io publish."
+            exit 0
+          fi
+          rustup update stable --no-self-update
+          rustup default stable
+          # cargo publish waits until the crate is in the index, so yonk can
+          # resolve the yonk-core it depends on right after.
+          cargo publish --locked -p yonk-core
+          cargo publish --locked -p yonk
+  # PyPI wheels (`uvx yonk`, `pipx install yonk`): the yonk binary in a wheel,
+  # built by maturin from packaging/pypi/pyproject.toml. The version comes
+  # from Cargo.toml, so it matches the tag checked above.
+  pypi-wheels:
+    name: PyPI wheel (${{ matrix.target }})
+    needs: check-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: x86_64-apple-darwin
+            os: macos-14
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          # Same cross-build as the release archive leg.
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # PyO3/maturin-action v1.51.0, pinned by commit.
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+        with:
+          target: ${{ matrix.target }}
+          working-directory: packaging/pypi
+          manylinux: auto
+          args: --release --locked --out dist
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pypi-${{ matrix.target }}
+          path: packaging/pypi/dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi-sdist:
+    name: PyPI sdist
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # PyO3/maturin-action v1.51.0, pinned by commit.
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+        with:
+          command: sdist
+          working-directory: packaging/pypi
+          args: --out dist
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pypi-sdist
+          path: packaging/pypi/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi:
+    name: publish to PyPI
+    needs: [check-version, pypi-wheels, pypi-sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the PyPI token
+        id: token
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -z "${PYPI_API_TOKEN}" ]; then
+            echo "::warning::PYPI_API_TOKEN is not set; skipping the PyPI publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.token.outputs.publish == 'true'
+        with:
+          pattern: pypi-*
+          path: dist
+          merge-multiple: true
+      - name: Upload the wheels and the sdist
+        if: steps.token.outputs.publish == 'true'
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          # Every file must carry the tag's version (maturin reads Cargo.toml).
+          for f in dist/*; do
+            case "$(basename "$f")" in
+              "yonk-${VERSION}-"*.whl | "yonk-${VERSION}.tar.gz") ;;
+              *) echo "::error::$f does not carry version ${VERSION}"; exit 1 ;;
+            esac
+          done
+          pipx run twine check --strict dist/*
+          pipx run twine upload --skip-existing --non-interactive dist/*
+
+  # ---------------------------------------------------------------------------
+  # npm publish of `yonk-node` (the napi addon) from the node-build legs.
+  # Stages @yonk-cli/node-<platform> per addon and the main yonk-node package
+  # with npm/scripts/stage-node.mjs, then publishes the platform packages
+  # first and yonk-node last, so yonk-node never points at optional
+  # dependencies that are missing. Same modes and the same NPM_TOKEN as the
+  # yonk-cli `npm` job: no token skips with a ::warning::, a -rc tag is a
+  # dry run, any other pre-release goes to the dist-tag `next`, a stable tag to
+  # `latest`, and a version already on npm is skipped. Like every publishing
+  # job it waits for the GitHub Release step.
+  # ---------------------------------------------------------------------------
+  node-npm:
+    name: publish yonk-node to npm
+    needs: [check-version, release, node-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm provenance: signs each package with this workflow run's identity.
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Decide how to publish
+        id: mode
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [ -z "${NPM_TOKEN}" ]; then
+            echo "::warning::NPM_TOKEN is not set; skipping the npm publish of yonk-node ${version}."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dry_run=false
+          dist_tag=latest
+          case "$TAG" in
+            *-rc*) dry_run=true; dist_tag=next ;;
+            *-*) dist_tag=next ;;
+          esac
+          if [ "$dry_run" = true ]; then
+            echo "::notice::$TAG is a release candidate; running npm publish --dry-run only."
+          fi
+          {
+            echo "run=true"
+            echo "version=${version}"
+            echo "dry_run=${dry_run}"
+            echo "dist_tag=${dist_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.mode.outputs.run == 'true'
+
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.mode.outputs.run == 'true'
+        with:
+          pattern: node-addon-*
+          path: node-addon
+          merge-multiple: true
+
+      - name: Stage the yonk-node packages from the addons
+        if: steps.mode.outputs.run == 'true'
+        env:
+          VERSION: ${{ steps.mode.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --version
+          ls -l node-addon
+          # One addon per optional dependency of npm/yonk-node: stage-node.mjs
+          # refuses an addon that is not one, and the count check below
+          # refuses a missing one.
+          keys=$(node -p 'Object.keys(require("./npm/yonk-node/package.json").optionalDependencies).map((n) => n.replace("@yonk-cli/node-", "")).join(" ")')
+          args=()
+          for key in $keys; do
+            test -f "node-addon/yonk.$key.node" || { echo "::error::no addon built for $key"; exit 1; }
+            args+=("$key=node-addon/yonk.$key.node")
+          done
+          # Prints the staged directories, platform packages first.
+          node npm/scripts/stage-node.mjs --version "$VERSION" --out npm-node-dist "${args[@]}" | tee npm-node-dirs.txt
+          want=$(( $(wc -w <<< "$keys") + 1 ))
+          test "$(wc -l < npm-node-dirs.txt)" -eq "$want" || { echo "::error::expected $want staged packages"; exit 1; }
+          test "$(tail -n1 npm-node-dirs.txt)" = "$PWD/npm-node-dist/yonk-node" || { echo "::error::yonk-node must be published last"; exit 1; }
+
+      - name: Publish (platform packages first, then yonk-node)
+        if: steps.mode.outputs.run == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.mode.outputs.version }}
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          # npm expands ${NODE_AUTH_TOKEN} itself; the token is never written out.
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
+          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
+          printf '%s\n' 'registry=https://registry.npmjs.org/' \
+            '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          flags=(--access public --tag "$DIST_TAG")
+          if [ "$DRY_RUN" = true ]; then
+            flags+=(--dry-run)
+          else
+            flags+=(--provenance)
+          fi
+          while IFS= read -r dir; do
+            name=$(node -p 'require(process.argv[1]).name' "$dir/package.json")
+            if [ "$DRY_RUN" != true ] && npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "::notice::${name}@${VERSION} is already on npm; skipping it."
+              continue
+            fi
+            echo "npm publish ${name}@${VERSION} ${flags[*]}"
+            (cd "$dir" && npm publish "${flags[@]}")
+          done < npm-node-dirs.txt
+
+  # ---------------------------------------------------------------------------
+  # Homebrew. brew-audit calls the reusable brew-audit.yml with the release
+  # version: brew audit --strict --online, then brew install and brew test, of
+  # the formula rendered from this release's SHA256SUMS. The homebrew job needs
+  # it, so a formula that fails the audit never reaches the tap. It renders
+  # Formula/yonk.rb with packaging/homebrew/publish-tap.sh and pushes it to
+  # kaiserarg/homebrew-yonk with the HOMEBREW_TAP_TOKEN secret (a fine-grained
+  # token, Contents read and write on that repo only; docs/RELEASING.md,
+  # section 6). Without the secret the push is skipped with a ::warning::, like
+  # the crates.io job. Both skip pre-release tags (v1.2.3-rc.1): the tap only
+  # tracks stable releases. Neither job-level `if` uses always() or !failure(),
+  # so a failed or skipped audit also skips the push.
+  # ---------------------------------------------------------------------------
+  brew-audit:
+    name: brew audit (release)
+    needs: [check-version, release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/brew-audit.yml
+    with:
+      version: ${{ needs.check-version.outputs.version }}
+
+  homebrew:
+    name: publish to the Homebrew tap
+    needs: [check-version, release, brew-audit]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Render the formula and push it to kaiserarg/homebrew-yonk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check-version.outputs.version }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew tap push."
+            exit 0
+          fi
+          # The published SHA256SUMS, so the formula hashes the exact bytes
+          # users download. The tap is public: the clone needs no token.
+          gh release download "$TAG" --pattern SHA256SUMS --output "$RUNNER_TEMP/SHA256SUMS" --clobber
+          git clone https://github.com/kaiserarg/homebrew-yonk "$RUNNER_TEMP/homebrew-yonk"
+          sh packaging/homebrew/publish-tap.sh "$VERSION" "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/homebrew-yonk"
+
+  # ---------------------------------------------------------------------------
+  # Point the AUR packages (packaging/aur) and the draft homebrew-core formula
+  # (packaging/homebrew-core) at this release, so the next version bump doesn't
+  # leave them, and the packaging tests that read them, behind. Runs
+  # packaging/aur/update.sh with the published SHA256SUMS and the crates.io
+  # crate, and packaging/homebrew-core/update.sh with the tag's source tarball,
+  # on a checkout of the default branch. The result is the packaging-v<version>
+  # artifact: the updated packaging/aur and packaging/homebrew-core plus
+  # packaging-v<version>.patch, which the job summary also shows; apply it
+  # with `git apply` and open the PR by hand. An artifact, not a pushed branch
+  # or PR, so the job stays read-only (only `release` and `setup-action-tag`
+  # may write contents) and needs no "Allow GitHub Actions to create pull
+  # requests" setting. Stable tags only, after the crates job, since the AUR
+  # source package is the crates.io crate; when the crate isn't there (crates
+  # job skipped without CARGO_REGISTRY_TOKEN), the AUR update is skipped with a
+  # ::warning:: and homebrew-core is still updated.
+  # ---------------------------------------------------------------------------
+  packaging-update:
+    name: update the AUR and homebrew-core packaging
+    needs: [check-version, release, crates]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Run the packaging update scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The published SHA256SUMS: the AUR yonk-bin package hashes the
+          # exact archives users download.
+          gh release download "$TAG" --pattern SHA256SUMS --output "$RUNNER_TEMP/SHA256SUMS" --clobber
+          crate="$RUNNER_TEMP/yonk-$VERSION.crate"
+          if curl -fsSL --retry 5 --retry-delay 10 -o "$crate" \
+               "https://static.crates.io/crates/yonk/yonk-$VERSION.crate"; then
+            sh packaging/aur/update.sh "$VERSION" "$RUNNER_TEMP/SHA256SUMS" "$crate"
+          else
+            echo "::warning::yonk $VERSION is not on crates.io (was the crates.io publish skipped?); skipping the AUR update."
+          fi
+          # Downloads the tag's source tarball and hashes it.
+          sh packaging/homebrew-core/update.sh "$VERSION"
+
+      - name: Write the patch and the job summary
+        run: |
+          set -euo pipefail
+          patch="packaging-v$VERSION.patch"
+          git diff -- packaging/aur packaging/homebrew-core > "$patch"
+          {
+            echo "## Packaging for $TAG"
+            echo
+            if [ -s "$patch" ]; then
+              echo "Download the \`packaging-v$VERSION\` artifact, run \`git apply $patch\` on main and open a PR:"
+              echo
+              echo '```diff'
+              cat "$patch"
+              echo '```'
+            else
+              echo "packaging/aur and packaging/homebrew-core are already at v$VERSION."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packaging-v${{ needs.check-version.outputs.version }}
+          path: |
+            packaging-v${{ needs.check-version.outputs.version }}.patch
+            packaging/aur
+            packaging/homebrew-core
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # npm publish of the `yonk-cli` packages from the release binaries.
+  # Stages @yonk-cli/<os>-<arch> from each archive with npm/scripts/stage.mjs
+  # (bead yonk-9c3), then publishes the platform packages first and yonk-cli
+  # last, so yonk-cli never points at optional dependencies that are missing.
+  # The version comes from the tag (v1.2.3 -> 1.2.3). npm versions are
+  # permanent too, so like the crates job it waits for the GitHub Release
+  # step: a failed release publishes nothing to npm and the tag can still be
+  # moved (docs/RELEASING.md, section 7).
+  #
+  # Modes, decided by the first step:
+  #   - NPM_TOKEN not set: the job ends green with a ::warning:: and publishes
+  #     nothing.
+  #   - tag contains -rc (v1.2.3-rc.1): dry run. Everything is staged and
+  #     `npm publish --dry-run` runs per package; nothing reaches the registry.
+  #   - any other pre-release (v1.2.3-beta.1): published under the dist-tag
+  #     `next`, so `npm install yonk-cli` keeps resolving the latest stable.
+  #   - a stable tag: published under the dist-tag `latest`.
+  # A version that is already on the registry is skipped, so a re-run of the
+  # same tag finishes the packages a failed run left out.
+  # ---------------------------------------------------------------------------
+  npm:
+    name: publish to npm
+    needs: [check-version, build, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm provenance: signs each package with this workflow run's identity.
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Decide how to publish
+        id: mode
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [ -z "${NPM_TOKEN}" ]; then
+            echo "::warning::NPM_TOKEN is not set; skipping the npm publish of yonk-cli ${version}."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dry_run=false
+          dist_tag=latest
+          case "$TAG" in
+            *-rc*) dry_run=true; dist_tag=next ;;
+            *-*) dist_tag=next ;;
+          esac
+          if [ "$dry_run" = true ]; then
+            echo "::notice::$TAG is a release candidate; running npm publish --dry-run only."
+          fi
+          {
+            echo "run=true"
+            echo "version=${version}"
+            echo "dry_run=${dry_run}"
+            echo "dist_tag=${dist_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.mode.outputs.run == 'true'
+
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.mode.outputs.run == 'true'
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Stage the npm packages from the archives
+        if: steps.mode.outputs.run == 'true'
+        env:
+          VERSION: ${{ steps.mode.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --version
+          # Every archive must match its .sha256 sidecar from the build job.
+          (cd dist && for f in *.sha256; do sha256sum -c "$f"; done)
+          args=()
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+                   x86_64-apple-darwin aarch64-apple-darwin; do
+            mkdir -p "bins/$t"
+            tar -xzf "dist/yonk-$t.tar.gz" -C "bins/$t" yonk
+            args+=("$t=bins/$t/yonk")
+          done
+          for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            mkdir -p "bins/$t"
+            unzip -q "dist/yonk-$t.zip" yonk.exe -d "bins/$t"
+            args+=("$t=bins/$t/yonk.exe")
+          done
+          # Prints the staged directories, platform packages first.
+          # The linux x64 binary runs on this runner and prints the shell
+          # completion scripts the main package ships (completions/).
+          node npm/scripts/stage.mjs --version "$VERSION" --out npm-dist \
+            --completions-from bins/x86_64-unknown-linux-gnu/yonk "${args[@]}" | tee npm-dirs.txt
+          test -s npm-dist/yonk-cli/completions/yonk.bash || { echo "::error::no completion scripts staged"; exit 1; }
+          test "$(wc -l < npm-dirs.txt)" -eq 7 || { echo "::error::expected 7 staged packages"; exit 1; }
+          test "$(tail -n1 npm-dirs.txt)" = "$PWD/npm-dist/yonk-cli" || { echo "::error::yonk-cli must be published last"; exit 1; }
+
+      - name: Publish (platform packages first, then yonk-cli)
+        if: steps.mode.outputs.run == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.mode.outputs.version }}
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          # npm expands ${NODE_AUTH_TOKEN} itself; the token is never written out.
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
+          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
+          printf '%s\n' 'registry=https://registry.npmjs.org/' \
+            '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          flags=(--access public --tag "$DIST_TAG")
+          if [ "$DRY_RUN" = true ]; then
+            flags+=(--dry-run)
+          else
+            flags+=(--provenance)
+          fi
+          while IFS= read -r dir; do
+            name=$(node -p 'require(process.argv[1]).name' "$dir/package.json")
+            if [ "$DRY_RUN" != true ] && npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "::notice::${name}@${VERSION} is already on npm; skipping it."
+              continue
+            fi
+            echo "npm publish ${name}@${VERSION} ${flags[*]}"
+            (cd "$dir" && npm publish "${flags[@]}")
+          done < npm-dirs.txt
+
+  # ---------------------------------------------------------------------------
+  # The moving major tag of the setup-yonk action: `uses:
+  # kaiserarg/yonk/setup-action@v0` resolves to the newest stable v0.x.y
+  # release. Stable tags only (the job-level `if`, and setup-action/
+  # move-major-tag.sh refuses anything but vMAJOR.MINOR.PATCH again), and only
+  # after the GitHub Release step succeeded, since the action downloads that
+  # release's assets. The script skips a release older than the newest of its
+  # major (a re-run of v0.1.0 after v0.2.0 never moves v0 back) and leaves a
+  # tag that already points at this commit alone; otherwise it force-pushes
+  # refs/tags/v<major>. Pushes made with GITHUB_TOKEN start no workflow runs,
+  # so moving v0 never triggers this workflow. Only this job can write.
+  # ---------------------------------------------------------------------------
+  setup-action-tag:
+    name: move the setup-action major tag
+    needs: [check-version, release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Point v<major> at this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh setup-action/move-major-tag.sh "$TAG" "$GITHUB_SHA" origin
+
+  # ---------------------------------------------------------------------------
+  # The self-hosted runner image ghcr.io/kaiserarg/yonk-runner
+  # (packaging/runner/Dockerfile, target `release`), linux/amd64 and
+  # linux/arm64, from this release's linux-gnu binaries (checked against their
+  # .sha256 sidecars), so the image runs exactly the released `yonk`. Like the
+  # other publishing jobs it waits for the GitHub Release step. Every tag pushes
+  # `<version>`; only stable tags also move `latest`, so a pre-release
+  # (v1.2.3-rc.1) never becomes the default pull. Pushes with GITHUB_TOKEN
+  # (packages: write); a re-run of the same tag overwrites `<version>`.
+  # ---------------------------------------------------------------------------
+  runner-image:
+    name: publish the runner image
+    needs: [check-version, build, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/kaiserarg/yonk-runner
+      TAG: ${{ github.ref_name }}
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: dist-*-unknown-linux-gnu
+          path: dist
+          merge-multiple: true
+
+      - name: Stage the Linux binaries
+        run: |
+          set -euo pipefail
+          (cd dist && for f in *.sha256; do sha256sum -c "$f"; done)
+          for pair in x86_64:amd64 aarch64:arm64; do
+            target="${pair%%:*}-unknown-linux-gnu"
+            dir="packaging/runner/dist/linux-${pair##*:}"
+            mkdir -p "$dir"
+            tar -xzf "dist/yonk-${target}.tar.gz" -C "$dir" yonk
+            chmod 0755 "$dir/yonk"
+          done
+          ls -l packaging/runner/dist/*/yonk
+
+      - name: Decide the image tags
+        id: tags
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          tags="${IMAGE}:${version}"
+          case "$version" in
+            *-*) echo "::notice::$TAG is a pre-release; pushing ${IMAGE}:${version} without moving latest." ;;
+            *) tags="${tags},${IMAGE}:latest" ;;
+          esac
+          {
+            echo "version=${version}"
+            echo "tags=${tags}"
+          } >> "$GITHUB_OUTPUT"
+          echo "$tags"
+
+      # v4.4.0, pinned by commit.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      # v4.4.1, pinned by commit.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      # v4.8.0, pinned by commit.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # v7.4.0, pinned by commit. The build context is the repo root, filtered
+      # by packaging/runner/Dockerfile.dockerignore.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: packaging/runner/Dockerfile
+          target: release
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          push: true
+
+      - name: Smoke-test the pushed image (no network, non-root)
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          set -euo pipefail
+          ref="${IMAGE}:${VERSION}"
+          got=$(docker run --rm --network none --entrypoint yonk "$ref" --version)
+          echo "$got"
+          [ "$got" = "yonk ${VERSION}" ] || { echo "::error::expected 'yonk ${VERSION}', got '$got'"; exit 1; }
+          docker run --rm --network none --entrypoint yonk-runner "$ref" --help >/dev/null
+          test "$(docker run --rm --network none --entrypoint id "$ref" -u)" = 10001

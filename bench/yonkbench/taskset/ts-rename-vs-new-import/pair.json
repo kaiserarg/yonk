@@ -1,0 +1,22 @@
+{
+  "id": "ts-rename-vs-new-import",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "semantic-break",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: one agent renames an exported function, the other imports the old name in a new module",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "rename",
+      "prompt": "Rename the exported function slug() in slug.ts to toSlug() and update every import and caller.",
+      "fake": "agents/rename.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "tag",
+      "prompt": "Add tag.ts exporting tagUrl(name: string): string that returns '/t/' + slug(name), importing slug from ./slug.ts. Add a test in tag.test.ts.",
+      "fake": "agents/tag.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

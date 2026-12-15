@@ -1,0 +1,70 @@
+{
+  "id": "py-three-agents",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: three agents each add a function at the end of the same module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "sub",
+      "prompt": "Add sub(a, b) to ops.py and a test in test_sub.py.",
+      "edits": [
+        {
+          "file": "ops.py",
+          "append": "\n\ndef sub(a, b):\n    return a - b\n"
+        },
+        {
+          "file": "test_sub.py",
+          "write": "import unittest\n\nimport ops\n\n\nclass Sub(unittest.TestCase):\n    def test_sub(self):\n        self.assertEqual(ops.sub(3, 1), 2)\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "neg",
+      "prompt": "Add neg(a) to ops.py and a test in test_neg.py.",
+      "edits": [
+        {
+          "file": "ops.py",
+          "append": "\n\ndef neg(a):\n    return -a\n"
+        },
+        {
+          "file": "test_neg.py",
+          "write": "import unittest\n\nimport ops\n\n\nclass Neg(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(ops.neg(3), -3)\n"
+        }
+      ],
+      "fake_delay": 0.5
+    },
+    {
+      "id": "half",
+      "prompt": "Add half(a) to ops.py and a test in test_half.py.",
+      "edits": [
+        {
+          "file": "ops.py",
+          "append": "\n\ndef half(a):\n    return a / 2\n"
+        },
+        {
+          "file": "test_half.py",
+          "write": "import unittest\n\nimport ops\n\n\nclass Half(unittest.TestCase):\n    def test_half(self):\n        self.assertEqual(ops.half(3), 1.5)\n"
+        }
+      ],
+      "fake_delay": 1.0
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 3,
+      "conflicts": 3,
+      "retries": 3,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 3,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

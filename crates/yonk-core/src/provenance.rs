@@ -1,0 +1,719 @@
+//! Merge provenance: which side won in each entity of a merge, so reviewer
+//! agents, people and the audit log can see what yonk merged and why.
+//!
+//! The flow, all best effort (provenance never changes or fails a merge):
+//!
+//! 1. The merge driver merges a file with
+//!    [`crate::merge::merge_files_traced`], which fills a [`Trace`] with one
+//!    [`EntityProvenance`] per entity either side touched.
+//! 2. The driver turns it into a [`FileProvenance`] ([`file_provenance`]),
+//!    stamps it with the commit `HEAD` pointed at during the merge (read from
+//!    the git dir, no `git` spawned; see [`read_head`]) and appends it to
+//!    `<git-common-dir>/yonk/provenance-pending.jsonl` ([`append_pending`]).
+//!    It does so only when the repo opted in ([`enabled_marker`] exists), so
+//!    repos without the hooks never grow a pending file.
+//! 3. The `post-merge` and `post-commit` hooks run `yonk explain --record`.
+//!    When `HEAD` is now a merge commit, the pending records stamped with its
+//!    first parent become a [`Note`] ([`Note::from_pending`]), written as a
+//!    git note under [`NOTES_REF`]. The pending file is then cleared.
+//! 4. `yonk explain <commit> [--json]` reads the note back ([`render`]).
+
+use std::collections::BTreeMap;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::matching::{Change, EntityChange, Sources};
+use crate::merge::{MergeReport, MergeStrategy};
+use crate::{Entity, EntityKind, Language};
+
+/// The git notes ref provenance is written under (`git notes --ref=yonk`).
+pub const NOTES_REF: &str = "refs/notes/yonk";
+
+/// Set to `0`, `false`, `off` or `no` to stop recording provenance.
+pub const ENV_DISABLE: &str = "YONK_PROVENANCE";
+
+/// Version of the note format.
+pub const NOTE_VERSION: u32 = 1;
+
+/// A pending file past this size is dropped rather than appended to: the
+/// hooks were removed, or something keeps merging without committing.
+const PENDING_CAP: u64 = 4 * 1024 * 1024;
+
+/// What the merge did with one entity, or with a whole file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Decision {
+    /// Only ours changed it: ours' version was kept.
+    Ours,
+    /// Only theirs changed it: theirs' version was kept.
+    Theirs,
+    /// Both sides changed it, identically or in lines a merge inside the
+    /// entity could combine; or, for a file, entities came from both sides.
+    Combined,
+    /// The whole file went through git's line merge (a fallback), and it
+    /// was clean.
+    LinePreferred,
+    /// Left with a conflict block.
+    Conflict,
+}
+
+impl Decision {
+    /// Human wording, as `yonk explain` prints it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Decision::Ours => "kept ours",
+            Decision::Theirs => "kept theirs",
+            Decision::Combined => "combined",
+            Decision::LinePreferred => "line-preferred",
+            Decision::Conflict => "conflict",
+        }
+    }
+}
+
+/// One entity either side touched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntityProvenance {
+    /// `function`, `class`, `method`, `type`, `constant` or `import`; or
+    /// the language's finer label for a container (`interface` or `enum`
+    /// for a TypeScript type keyed as a class, see
+    /// [`Language::container_label`]). Display only.
+    pub kind: String,
+    /// The entity's name (ours' name when it was renamed).
+    pub name: String,
+    pub decision: Decision,
+    /// How ours changed it relative to base ([`change_name`]).
+    pub ours: String,
+    /// How theirs changed it relative to base.
+    pub theirs: String,
+}
+
+/// Per-entity provenance of one merge, filled by
+/// [`crate::merge::merge_files_traced`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trace {
+    pub entities: Vec<EntityProvenance>,
+}
+
+impl Trace {
+    /// Replace the trace with the decisions for `changes`; `conflicted` are
+    /// the indices into `changes` of the entities left with a conflict block.
+    /// `units` (base, ours, theirs) and `src` are what `changes` index into;
+    /// they only pick each entity's display label ([`entity_label`]).
+    pub(crate) fn record(
+        &mut self,
+        lang: Language,
+        changes: &[EntityChange],
+        units: [&[Entity]; 3],
+        src: Sources,
+        conflicted: &[usize],
+    ) {
+        self.entities.clear();
+        for (i, c) in changes.iter().enumerate() {
+            if c.kind == EntityKind::Interstitial {
+                continue;
+            }
+            let (o, t) = (c.ours.change.is_changed(), c.theirs.change.is_changed());
+            let decision = match (o, t) {
+                _ if conflicted.contains(&i) => Decision::Conflict,
+                (true, true) => Decision::Combined,
+                (true, false) => Decision::Ours,
+                (false, true) => Decision::Theirs,
+                (false, false) => continue,
+            };
+            self.entities.push(EntityProvenance {
+                kind: entity_label(lang, c, units, src).to_owned(),
+                name: c.name.clone(),
+                decision,
+                ours: change_name(&c.ours.change).to_owned(),
+                theirs: change_name(&c.theirs.change).to_owned(),
+            });
+        }
+    }
+}
+
+/// The label a note gives entity `c`: the language's container label
+/// (`interface`, `enum`) read from its newest text (ours, else theirs, else
+/// base), or [`kind_name`] of its kind.
+fn entity_label(
+    lang: Language,
+    c: &EntityChange,
+    [b, o, t]: [&[Entity]; 3],
+    src: Sources,
+) -> &'static str {
+    fn text<'a>(side: &[Entity], i: Option<usize>, s: &'a str) -> Option<&'a str> {
+        i.and_then(|i| side.get(i))
+            .and_then(|e| s.get(e.span.clone()))
+    }
+    text(o, c.ours.index, src.ours)
+        .or_else(|| text(t, c.theirs.index, src.theirs))
+        .or_else(|| text(b, c.base, src.base))
+        .and_then(|text| lang.container_label(c.kind, text))
+        .unwrap_or_else(|| kind_name(c.kind))
+}
+
+/// Stable name of an entity kind in a note.
+pub fn kind_name(k: EntityKind) -> &'static str {
+    match k {
+        EntityKind::Function => "function",
+        EntityKind::Class => "class",
+        EntityKind::Method => "method",
+        EntityKind::Type => "type",
+        EntityKind::Constant => "constant",
+        EntityKind::Import => "import",
+        EntityKind::Statement => "statement",
+        EntityKind::Interstitial => "code",
+    }
+}
+
+/// Stable name of a side's change in a note.
+pub fn change_name(c: &Change) -> &'static str {
+    match c {
+        Change::Unchanged => "unchanged",
+        Change::Modified => "modified",
+        Change::Added => "added",
+        Change::Deleted => "deleted",
+        Change::Moved => "moved",
+        Change::Renamed { .. } => "renamed",
+        Change::Absent => "absent",
+    }
+}
+
+/// One merged file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileProvenance {
+    /// Path in the repo (git's `%P`).
+    pub path: String,
+    /// Merge path taken ([`crate::stats::strategy_name`]).
+    pub strategy: String,
+    /// What happened to the file as a whole.
+    pub decision: Decision,
+    /// Conflict blocks left in the file.
+    #[serde(default)]
+    pub conflicts: usize,
+    /// Entities either side touched, in match order. Empty for
+    /// trivial merges and line fallbacks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<EntityProvenance>,
+    /// The commit `HEAD` pointed at during the merge (pending records only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+/// Build the provenance of one finished merge. `ours_unchanged` says whether
+/// ours equals base (a trivial merge then took theirs).
+pub fn file_provenance(
+    path: &str,
+    report: &MergeReport,
+    trace: Trace,
+    ours_unchanged: bool,
+) -> FileProvenance {
+    let conflicts = report.outcome.conflicts();
+    // A line fallback has no entities; any other path keeps its trace only
+    // if it went entity by entity.
+    let entities = match report.strategy {
+        MergeStrategy::Entity | MergeStrategy::GitIdentical => trace.entities,
+        MergeStrategy::Trivial | MergeStrategy::Line(_) => Vec::new(),
+    };
+    let decision = if conflicts > 0 {
+        Decision::Conflict
+    } else {
+        match report.strategy {
+            MergeStrategy::Line(_) => Decision::LinePreferred,
+            MergeStrategy::Trivial if ours_unchanged => Decision::Theirs,
+            MergeStrategy::Trivial => Decision::Ours,
+            MergeStrategy::Entity | MergeStrategy::GitIdentical => {
+                let mut ds = entities.iter().map(|e| e.decision);
+                match ds.next() {
+                    Some(first) if ds.all(|d| d == first) => first,
+                    _ => Decision::Combined,
+                }
+            }
+        }
+    };
+    FileProvenance {
+        path: path.to_owned(),
+        strategy: crate::stats::strategy_name(report.strategy).to_owned(),
+        decision,
+        conflicts,
+        entities,
+        head: None,
+    }
+}
+
+/// The provenance of one merge commit, as stored in its git note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub version: u32,
+    /// Files yonk merged, sorted by path.
+    pub files: Vec<FileProvenance>,
+}
+
+impl Note {
+    /// The note for a merge commit whose first parent is `first_parent`,
+    /// from the pending file's text. Keeps records stamped with that parent
+    /// (or unstamped ones), the last record for each path wins (a merge
+    /// redone after an abort), and malformed lines are skipped. `None` when
+    /// no record applies.
+    pub fn from_pending(text: &str, first_parent: &str) -> Option<Note> {
+        let mut files: BTreeMap<String, FileProvenance> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(mut f) = serde_json::from_str::<FileProvenance>(line) else {
+                continue;
+            };
+            if f.head.as_deref().is_some_and(|h| h != first_parent) {
+                continue;
+            }
+            f.head = None;
+            files.insert(f.path.clone(), f);
+        }
+        (!files.is_empty()).then(|| Note {
+            version: NOTE_VERSION,
+            files: files.into_values().collect(),
+        })
+    }
+
+    /// Parse a note's text.
+    pub fn parse(text: &str) -> serde_json::Result<Note> {
+        serde_json::from_str(text)
+    }
+
+    /// The note's text: pretty JSON, so `git notes show` stays readable.
+    pub fn to_json(&self) -> String {
+        // Plain structs of strings and numbers: serialization cannot fail.
+        serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
+    }
+}
+
+/// Human-readable form of a note, as `yonk explain` prints it.
+pub fn render(note: &Note) -> String {
+    let mut out = String::new();
+    for f in &note.files {
+        let conflicts = match f.conflicts {
+            0 => String::new(),
+            1 => ", 1 conflict".to_owned(),
+            n => format!(", {n} conflicts"),
+        };
+        out.push_str(&format!(
+            "{}: {} ({}{conflicts})\n",
+            f.path,
+            f.decision.label(),
+            f.strategy
+        ));
+        for e in &f.entities {
+            out.push_str(&format!(
+                "  {:<15} {} {}  (ours: {}, theirs: {})\n",
+                e.decision.label(),
+                e.kind,
+                e.name,
+                e.ours,
+                e.theirs
+            ));
+        }
+    }
+    out
+}
+
+/// Whether recording is enabled, given the value of [`ENV_DISABLE`].
+pub fn enabled(env_value: Option<&str>) -> bool {
+    crate::stats::enabled(env_value)
+}
+
+/// The pending file in a repo's common git dir.
+pub fn pending_path(git_common_dir: &Path) -> PathBuf {
+    git_common_dir.join("yonk").join("provenance-pending.jsonl")
+}
+
+/// The opt-in marker: the driver records provenance only when it exists.
+/// `yonk explain --install-hooks` creates it.
+pub fn enabled_marker(git_common_dir: &Path) -> PathBuf {
+    git_common_dir.join("yonk").join("provenance-enabled")
+}
+
+/// Append one record to the pending file, creating its directory if needed.
+/// A file past the size cap is started over.
+pub fn append_pending(path: &Path, rec: &FileProvenance) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > PENDING_CAP) {
+        std::fs::remove_file(path)?;
+    }
+    let mut line = serde_json::to_string(rec).map_err(io::Error::other)?;
+    line.push('\n');
+    // One write call per record so concurrent drivers don't interleave lines.
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(line.as_bytes())
+}
+
+/// The git dir (per worktree, where `HEAD` lives) for a work tree at or
+/// above `start`: `$GIT_DIR` if set, else the nearest `.git` directory, or
+/// the directory a `.git` file's `gitdir:` line names.
+pub fn find_git_dir(start: &Path, git_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(d) = git_dir.filter(|d| d.is_dir()) {
+        return Some(absolute(start, d));
+    }
+    for dir in start.ancestors() {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return Some(dot_git);
+        }
+        if dot_git.is_file() {
+            let text = std::fs::read_to_string(&dot_git).ok()?;
+            let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?;
+            let gitdir = absolute(dir, Path::new(gitdir.trim()));
+            return gitdir.is_dir().then_some(gitdir);
+        }
+    }
+    None
+}
+
+fn absolute(base: &Path, p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    }
+}
+
+/// The commit `HEAD` points at, read from the files without spawning git:
+/// a detached `HEAD` holds the id; otherwise the ref it names is read from
+/// the per-worktree git dir, then the common dir, then `packed-refs`.
+/// `None` when it can't be resolved (an unborn branch, an unknown format).
+pub fn read_head(git_dir: &Path, git_common_dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("ref:").map(str::trim) else {
+        return is_oid(head).then(|| head.to_owned());
+    };
+    // Refs are plain relative paths; refuse anything that could escape.
+    if !name.starts_with("refs/") || name.split('/').any(|p| p.is_empty() || p == "..") {
+        return None;
+    }
+    for dir in [git_dir, git_common_dir] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+            let id = text.trim();
+            return is_oid(id).then(|| id.to_owned());
+        }
+    }
+    let packed = std::fs::read_to_string(git_common_dir.join("packed-refs")).ok()?;
+    packed.lines().find_map(|l| {
+        let (id, r) = l.split_once(' ')?;
+        (r.trim() == name && is_oid(id)).then(|| id.to_owned())
+    })
+}
+
+/// A full SHA-1 or SHA-256 object id in hex.
+fn is_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::merge::{merge_files_traced, MergeOptions};
+
+    fn traced(path: &str, base: &str, ours: &str, theirs: &str) -> FileProvenance {
+        let mut trace = Trace::default();
+        let r = merge_files_traced(
+            Path::new(path),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+            Some(&mut trace),
+        )
+        .expect("merge never errors");
+        file_provenance(path, &r, trace, ours == base)
+    }
+
+    fn decisions(f: &FileProvenance) -> Vec<(&str, Decision)> {
+        let mut v: Vec<_> = f
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.decision))
+            .collect();
+        v.sort_by_key(|&(name, _)| name);
+        v
+    }
+
+    const BASE: &str =
+        "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n";
+
+    /// A TypeScript interface or enum is recorded under its keyword, the
+    /// way `yonk outline` labels it; other entities keep their kind's name.
+    #[test]
+    fn ts_interfaces_and_enums_get_their_label() {
+        let base = "export interface Shape {\n  w: number;\n}\n\nfunction f() {\n  return 1;\n}\n";
+        let ours = base.replace("w: number;", "w: number;\n  h: number;");
+        let theirs = format!(
+            "{}\nenum Color {{\n  Red = 1,\n}}\n",
+            base.replace("return 1", "return 2")
+        );
+        let f = traced("a.ts", base, &ours, &theirs);
+        let mut kinds: Vec<_> = f
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.kind.as_str()))
+            .collect();
+        kinds.sort();
+        assert!(kinds.contains(&("Color", "enum")), "{kinds:?}");
+        assert!(kinds.contains(&("f", "function")), "{kinds:?}");
+        assert!(kinds.contains(&("Shape.h", "method")), "{kinds:?}");
+        // A whole (unsplit) interface changed on one side.
+        let base = "interface Tag { id: string }\n\nfunction f() {\n  return 1;\n}\n";
+        let ours = base.replace("id: string", "id: number");
+        let theirs = base.replace("return 1", "return 2");
+        let f = traced("a.ts", base, &ours, &theirs);
+        let mut kinds: Vec<_> = f
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.kind.as_str()))
+            .collect();
+        kinds.sort();
+        assert_eq!(kinds, [("Tag", "interface"), ("f", "function")]);
+        assert!(render(&Note {
+            version: NOTE_VERSION,
+            files: vec![f],
+        })
+        .contains(" interface Tag "));
+    }
+
+    #[test]
+    fn decisions_table() {
+        use Decision::*;
+        struct Case {
+            name: &'static str,
+            path: &'static str,
+            base: &'static str,
+            ours: String,
+            theirs: String,
+            file: Decision,
+            entities: Vec<(&'static str, Decision)>,
+        }
+        let cases = [
+            Case {
+                name: "each side changes one function (git-identical)",
+                path: "m.py",
+                base: BASE,
+                ours: BASE.replace("return 1", "return 10"),
+                theirs: BASE.replace("return 3", "return 30"),
+                file: Combined,
+                entities: vec![("f", Ours), ("h", Theirs)],
+            },
+            Case {
+                name: "both append a function (entity merge)",
+                path: "m.py",
+                base: BASE,
+                ours: format!("{BASE}\n\ndef a():\n    return 4\n"),
+                theirs: format!("{BASE}\n\ndef b():\n    return 5\n"),
+                file: Combined,
+                entities: vec![("a", Ours), ("b", Theirs)],
+            },
+            Case {
+                name: "both change one function differently",
+                path: "m.py",
+                base: BASE,
+                ours: format!(
+                    "{}\n\ndef a():\n    pass\n",
+                    BASE.replace("return 2", "return 20")
+                ),
+                theirs: BASE.replace("return 2", "return 21"),
+                file: Conflict,
+                entities: vec![("a", Ours), ("g", Conflict)],
+            },
+            Case {
+                name: "both make the same change, theirs adds one",
+                path: "m.py",
+                base: BASE,
+                ours: BASE.replace("return 2", "return 20"),
+                theirs: format!(
+                    "{}\n\ndef b():\n    pass\n",
+                    BASE.replace("return 2", "return 20")
+                ),
+                file: Combined,
+                entities: vec![("b", Theirs), ("g", Combined)],
+            },
+            Case {
+                name: "only theirs changed: trivial",
+                path: "m.py",
+                base: BASE,
+                ours: BASE.to_owned(),
+                theirs: BASE.replace("return 2", "return 20"),
+                file: Theirs,
+                entities: vec![],
+            },
+            Case {
+                name: "only ours changed: trivial",
+                path: "m.py",
+                base: BASE,
+                ours: BASE.replace("return 2", "return 20"),
+                theirs: BASE.to_owned(),
+                file: Ours,
+                entities: vec![],
+            },
+            Case {
+                name: "unsupported language: line merge",
+                path: "notes.txt",
+                base: "a\nb\nc\n",
+                ours: "A\nb\nc\n".to_owned(),
+                theirs: "a\nb\nC\n".to_owned(),
+                file: LinePreferred,
+                entities: vec![],
+            },
+            Case {
+                name: "unsupported language, conflicting",
+                path: "notes.txt",
+                base: "a\n",
+                ours: "b\n".to_owned(),
+                theirs: "c\n".to_owned(),
+                file: Conflict,
+                entities: vec![],
+            },
+        ];
+        for c in cases {
+            let f = traced(c.path, c.base, &c.ours, &c.theirs);
+            assert_eq!(f.decision, c.file, "{}: {f:?}", c.name);
+            assert_eq!(decisions(&f), c.entities, "{}: {f:?}", c.name);
+            assert_eq!(f.conflicts > 0, c.file == Conflict, "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn untraced_merge_matches_traced() {
+        let ours = format!("{BASE}\n\ndef a():\n    return 4\n");
+        let theirs = format!("{BASE}\n\ndef b():\n    return 5\n");
+        let opts = MergeOptions::default();
+        let p = Path::new("m.py");
+        let plain = crate::merge::merge_files_report(p, BASE, &ours, &theirs, &opts).unwrap();
+        let mut t = Trace::default();
+        let traced = merge_files_traced(p, BASE, &ours, &theirs, &opts, Some(&mut t)).unwrap();
+        assert_eq!(plain, traced);
+    }
+
+    #[test]
+    fn note_from_pending_filters_dedupes_and_skips_junk() {
+        let rec = |path: &str, head: Option<&str>, d: Decision| {
+            let mut f = FileProvenance {
+                path: path.to_owned(),
+                strategy: "entity".to_owned(),
+                decision: d,
+                conflicts: 0,
+                entities: vec![],
+                head: head.map(str::to_owned),
+            };
+            if d == Decision::Conflict {
+                f.conflicts = 1;
+            }
+            serde_json::to_string(&f).unwrap()
+        };
+        let p = "a".repeat(40);
+        let other = "b".repeat(40);
+        let text = [
+            rec("z.py", Some(&p), Decision::Conflict),
+            rec("old.py", Some(&other), Decision::Ours),
+            "not json".to_owned(),
+            rec("a.go", None, Decision::Theirs),
+            rec("z.py", Some(&p), Decision::Combined),
+        ]
+        .join("\n");
+        let note = Note::from_pending(&text, &p).expect("records apply");
+        let got: Vec<_> = note
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.decision, f.head.is_none()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a.go", Decision::Theirs, true),
+                ("z.py", Decision::Combined, true)
+            ]
+        );
+        assert_eq!(Note::parse(&note.to_json()).unwrap(), note);
+        assert!(Note::from_pending(&text, &"c".repeat(40)).is_some()); // a.go is unstamped
+        assert!(Note::from_pending("", &p).is_none());
+    }
+
+    #[test]
+    fn render_lists_files_and_entities() {
+        let f = traced(
+            "m.py",
+            BASE,
+            &BASE.replace("return 1", "return 10"),
+            &BASE.replace("return 3", "return 30"),
+        );
+        let note = Note {
+            version: NOTE_VERSION,
+            files: vec![f],
+        };
+        let out = render(&note);
+        assert!(out.starts_with("m.py: combined (git-identical)\n"), "{out}");
+        assert!(out.contains("kept ours       function f"), "{out}");
+        assert!(out.contains("kept theirs     function h"), "{out}");
+    }
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn reads_head_from_files() {
+        let root = std::env::temp_dir().join(format!("yonk-prov-head-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let tmp = TempDir(root.clone());
+        let git = tmp.0.join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let write = |p: &str, s: &str| std::fs::write(git.join(p), s).unwrap();
+
+        assert_eq!(find_git_dir(&root.join("sub"), None), Some(git.clone()));
+        write("HEAD", "ref: refs/heads/main\n");
+        assert_eq!(read_head(&git, &git), None, "unborn branch");
+        write(
+            "packed-refs",
+            &format!("# pack-refs\n{b} refs/heads/main\n"),
+        );
+        assert_eq!(read_head(&git, &git), Some(b.clone()), "packed");
+        write("refs/heads/main", &format!("{a}\n"));
+        assert_eq!(read_head(&git, &git), Some(a.clone()), "loose wins");
+        write("HEAD", &format!("{b}\n"));
+        assert_eq!(read_head(&git, &git), Some(b), "detached");
+        write("HEAD", "ref: refs/../../etc/passwd\n");
+        assert_eq!(read_head(&git, &git), None, "escaping ref");
+        write("HEAD", "garbage\n");
+        assert_eq!(read_head(&git, &git), None);
+    }
+
+    #[test]
+    fn pending_file_appends_and_caps() {
+        let root = std::env::temp_dir().join(format!("yonk-prov-pend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let tmp = TempDir(root);
+        let path = pending_path(&tmp.0);
+        let f = FileProvenance {
+            path: "a.py".to_owned(),
+            strategy: "entity".to_owned(),
+            decision: Decision::Ours,
+            conflicts: 0,
+            entities: vec![],
+            head: None,
+        };
+        append_pending(&path, &f).unwrap();
+        append_pending(&path, &f).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
+        std::fs::write(&path, vec![b'x'; PENDING_CAP as usize + 1]).unwrap();
+        append_pending(&path, &f).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        assert!(enabled(None));
+        assert!(!enabled(Some("off")));
+    }
+}

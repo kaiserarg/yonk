@@ -1,0 +1,54 @@
+name: Nix
+
+# Builds the flake (flake.nix) and runs the packaged CLI, so
+# `nix run github:kaiserarg/yonk` keeps working. Runs on PRs and pushes that
+# touch the flake or anything that changes the build (sources, Cargo files).
+
+on:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - .github/workflows/nix.yml
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix-flake:
+    name: nix-flake
+    runs-on: ubuntu-latest
+    steps:
+      # Actions are pinned by commit; the trailing comment names the tag.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: nix flake check
+        run: nix flake check --print-build-logs
+      - name: nix build
+        run: nix build --print-build-logs .#yonk
+      - name: nix run . -- --version
+        run: |
+          out=$(nix run . -- --version)
+          echo "$out"
+          want=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$out" != "yonk $want" ]; then
+            echo "::error::expected 'yonk $want', got '$out'"
+            exit 1
+          fi

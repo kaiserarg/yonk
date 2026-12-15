@@ -1,0 +1,49 @@
+{
+  "id": "ts-class-methods",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "source": "synthetic mock pair: two agents each add a method to the same class",
+  "check": null,
+  "agents": [
+    {
+      "id": "pop",
+      "prompt": "Add a pop(): T | undefined method to Queue in queue.ts that removes and returns the first item.",
+      "edits": [
+        {
+          "file": "queue.ts",
+          "replace": "    this.items.push(x);\n  }\n",
+          "with": "    this.items.push(x);\n  }\n\n  pop(): T | undefined {\n    return this.items.shift();\n  }\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "size",
+      "prompt": "Add a size(): number method to Queue in queue.ts.",
+      "edits": [
+        {
+          "file": "queue.ts",
+          "replace": "    this.items.push(x);\n  }\n",
+          "with": "    this.items.push(x);\n  }\n\n  size(): number {\n    return this.items.length;\n  }\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": null
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": null
+    }
+  }
+}

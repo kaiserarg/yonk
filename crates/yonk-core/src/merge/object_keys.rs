@@ -1,0 +1,564 @@
+//! Key-by-key merge of a top-level object or dict literal (bead yonk-slg.23).
+//!
+//! Route tables, config objects and registries (`export const routes =
+//! {...}`, `HANDLERS = {...}`) are one entity each, so two agents adding
+//! different keys at the end of one used to conflict. When such a unit's
+//! line merge conflicts, [`merge`] merges its entries by key instead:
+//!
+//! - keys added on both sides are kept, ours' then theirs', each after the
+//!   base key it followed;
+//! - a key changed on one side takes that side's entry;
+//! - a key changed on both sides differently, added on both sides with
+//!   different entries, or deleted on one side and changed on the other is
+//!   a conflict on that entry only (multi-line literals; an inline literal
+//!   keeps the line merge's conflict).
+//!
+//! Only plain keys count: identifiers, string literals without escapes and
+//! decimal integers. A spread, a computed key, a method, a comment between
+//! entries, a duplicate key or a key either side moved makes [`merge`]
+//! return `None`, and the caller keeps its line merge. A clean result is
+//! parsed again and must hold exactly the entries the merge meant to write.
+//!
+//! The literal scanner ([`literal`]) is shared with the list-append merge.
+
+use crate::line::{self, ConflictStyle, Labels};
+use crate::parse::{named_children, parse_with_tree};
+use crate::Language;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use tree_sitter::Node;
+
+/// Which literal a unit must hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// A TS/JS object literal or a Python dict.
+    Object,
+    /// A TS/JS array literal or a Python list or tuple (`list_append`).
+    List,
+}
+
+/// One entry of a literal.
+#[derive(Debug, Clone)]
+pub(super) struct Item<'a> {
+    /// Whitespace between the previous comma (or the opening bracket) and
+    /// the entry.
+    pub lead: &'a str,
+    /// The entry's own text (`key: value`, or a list element).
+    pub text: &'a str,
+    /// The normalised key ([`Shape::Object`] only; empty for lists).
+    pub key: String,
+}
+
+/// A unit whose first statement assigns one literal, cut at the literal's
+/// brackets.
+#[derive(Debug, Clone)]
+pub(super) struct Literal<'a> {
+    /// Everything up to and including the opening bracket.
+    pub pre: &'a str,
+    /// Whitespace after the opening bracket; the whole inside when empty.
+    pub head: &'a str,
+    pub items: Vec<Item<'a>>,
+    /// After the last entry up to the closing bracket: an optional comma
+    /// and whitespace.
+    pub tail: &'a str,
+    /// The closing bracket and everything after it.
+    pub post: &'a str,
+    /// A Python tuple: one element needs its trailing comma.
+    pub tuple: bool,
+}
+
+/// The literal the first statement of `unit` assigns, if it is a top-level
+/// `const`/`let`/`var` (optionally exported) or Python module-level
+/// assignment of a `shape` literal whose entries are all plain and whose
+/// separators are bare commas and whitespace. `None` on anything else,
+/// including a parse error.
+pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Literal<'_>> {
+    let python = lang == Language::Python;
+    if !python && !is_ecma(lang) {
+        return None;
+    }
+    let parsed = parse_with_tree(lang, unit).ok()?;
+    let root = parsed.tree.root_node();
+    let stmt = named_children(root)
+        .into_iter()
+        .find(|n| n.kind() != "comment")?;
+    let value = if python {
+        python_value(stmt)?
+    } else {
+        ecma_value(stmt)?
+    };
+    let tuple = value.kind() == "tuple";
+    let ok_kind = match (shape, python) {
+        (Shape::Object, false) => value.kind() == "object",
+        (Shape::Object, true) => value.kind() == "dictionary",
+        (Shape::List, false) => value.kind() == "array",
+        (Shape::List, true) => matches!(value.kind(), "list" | "tuple"),
+    };
+    if !ok_kind {
+        return None;
+    }
+    let range = value.byte_range();
+    // Brackets are one byte each: `{`/`}`, `[`/`]`, `(`/`)`.
+    let (open, close) = (range.start + 1, range.end.checked_sub(1)?);
+    if open > close {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mut at = open;
+    let mut seen = HashSet::new();
+    for child in named_children(value) {
+        let r = child.byte_range();
+        if r.start < at || r.end > close {
+            return None;
+        }
+        let gap = unit.get(at..r.start)?;
+        let lead = if items.is_empty() {
+            gap
+        } else {
+            gap.strip_prefix(',')?
+        };
+        if !blank(lead) {
+            return None;
+        }
+        let key = match shape {
+            Shape::Object => key_of(child, unit, python)?,
+            Shape::List => {
+                if matches!(
+                    child.kind(),
+                    "comment" | "spread_element" | "list_splat" | "parenthesized_list_splat"
+                ) {
+                    return None;
+                }
+                String::new()
+            }
+        };
+        if shape == Shape::Object && !seen.insert(key.clone()) {
+            return None;
+        }
+        items.push(Item {
+            lead,
+            text: unit.get(r.clone())?,
+            key,
+        });
+        at = r.end;
+    }
+    let rest = unit.get(at..close)?;
+    let (head, tail) = if items.is_empty() {
+        (rest, "")
+    } else {
+        (items[0].lead, rest)
+    };
+    if !blank(tail.strip_prefix(',').unwrap_or(tail)) || !blank(head) {
+        return None;
+    }
+    Some(Literal {
+        pre: unit.get(..open)?,
+        head,
+        items,
+        tail,
+        post: unit.get(close..)?,
+        tuple,
+    })
+}
+
+fn is_ecma(lang: Language) -> bool {
+    matches!(lang.name(), "typescript" | "tsx" | "javascript")
+}
+
+fn blank(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_whitespace())
+}
+
+/// The value of a TS/JS `const x = <value>` (optionally exported, with
+/// `as const` or `satisfies T` after it), declaring one name.
+fn ecma_value(stmt: Node) -> Option<Node> {
+    let decl = if stmt.kind() == "export_statement" {
+        stmt.child_by_field_name("declaration")?
+    } else {
+        stmt
+    };
+    if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration") {
+        return None;
+    }
+    let declarators = named_children(decl);
+    let [d] = declarators.as_slice() else {
+        return None;
+    };
+    if d.kind() != "variable_declarator" || d.child_by_field_name("name")?.kind() != "identifier" {
+        return None;
+    }
+    let mut value = d.child_by_field_name("value")?;
+    while matches!(value.kind(), "as_expression" | "satisfies_expression") {
+        value = value.named_child(0)?;
+    }
+    Some(value)
+}
+
+/// The value of a Python `NAME = <value>` or `NAME: T = <value>`.
+fn python_value(stmt: Node) -> Option<Node> {
+    if stmt.kind() != "expression_statement" || stmt.named_child_count() != 1 {
+        return None;
+    }
+    let assign = stmt.named_child(0).filter(|a| a.kind() == "assignment")?;
+    if assign.child_by_field_name("left")?.kind() != "identifier" {
+        return None;
+    }
+    assign.child_by_field_name("right")
+}
+
+/// The normalised key of an object entry, if it is plain: `a`, `"a"` and
+/// `'a'` are all `a`; `1` and `"1"` both `1` (so mixing them can never
+/// merge two keys silently).
+fn key_of(entry: Node, src: &str, python: bool) -> Option<String> {
+    let (kind, key) = match entry.kind() {
+        "shorthand_property_identifier" if !python => ("identifier", entry),
+        "pair" => {
+            let key = entry.child_by_field_name("key")?;
+            (key.kind(), key)
+        }
+        _ => return None,
+    };
+    let text = src.get(key.byte_range())?;
+    match kind {
+        "property_identifier" | "identifier" if !python => Some(text.to_owned()),
+        "string" => {
+            let quote = *text.as_bytes().first()?;
+            if !matches!(quote, b'"' | b'\'') || text.len() < 2 || !text.ends_with(quote as char) {
+                return None;
+            }
+            let inner = &text[1..text.len() - 1];
+            let triple = text.starts_with("\"\"\"") || text.starts_with("'''");
+            if triple || inner.contains(['\\', '"', '\'', '\n']) || inner.contains("${") {
+                return None;
+            }
+            Some(inner.to_owned())
+        }
+        "number" | "integer" => {
+            let plain = text.bytes().all(|b| b.is_ascii_digit())
+                && !text.is_empty()
+                && (text == "0" || !text.starts_with('0'));
+            plain.then(|| text.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// 3-way merge of one piece of text: `None` when both sides changed it
+/// differently.
+pub(super) fn merge3<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else if ours == base {
+        Some(theirs)
+    } else {
+        None
+    }
+}
+
+/// One entry of the merged literal.
+#[derive(Debug, Clone)]
+enum Out<'a> {
+    Clean(Placed<'a>),
+    /// Base, ours and theirs entries (`None` where absent).
+    Conflict([Option<&'a str>; 3], Placed<'a>),
+}
+
+/// An entry's text and where its whitespace comes from.
+#[derive(Debug, Clone)]
+struct Placed<'a> {
+    text: Cow<'a, str>,
+    /// The entry's lead on the side it came from, `None` when it was that
+    /// side's first entry (its lead is the literal's head there).
+    lead: Option<&'a str>,
+}
+
+fn placed<'a>(lit: &Literal<'a>, i: usize) -> Placed<'a> {
+    Placed {
+        text: Cow::Borrowed(lit.items[i].text),
+        lead: (i > 0).then(|| lit.items[i].lead),
+    }
+}
+
+/// Merge the object or dict literal in units `base`, `ours` and `theirs`
+/// key by key. Returns the merged unit and its number of conflict blocks,
+/// or `None` when the units don't qualify or anything is in doubt.
+pub(super) fn merge<'a>(
+    lang: Language,
+    base: &'a str,
+    ours: &'a str,
+    theirs: &'a str,
+    opts: &line::MergeOptions,
+) -> Option<(String, usize)> {
+    let b = literal(lang, base, Shape::Object)?;
+    let o = literal(lang, ours, Shape::Object)?;
+    let t = literal(lang, theirs, Shape::Object)?;
+    let pre = merge3(b.pre, o.pre, t.pre)?;
+    let post = merge3(b.post, o.post, t.post)?;
+    let head = merge3(b.head, o.head, t.head)?;
+    let tail = merge3(b.tail, o.tail, t.tail)?;
+    let index = |l: &Literal| -> HashMap<String, usize> {
+        l.items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.key.clone(), i))
+            .collect()
+    };
+    let (bi, oi, ti) = (index(&b), index(&o), index(&t));
+    // Base keys each side kept must stay in base's order.
+    let kept_in_order = |side: &Literal| {
+        let pos: Vec<usize> = side
+            .items
+            .iter()
+            .filter_map(|it| bi.get(&it.key).copied())
+            .collect();
+        pos.windows(2).all(|w| w[0] < w[1])
+    };
+    if !kept_in_order(&o) || !kept_in_order(&t) {
+        return None;
+    }
+    // Each side's additions, by the base key they follow (`None`: start).
+    let additions = |side: &Literal| -> HashMap<Option<usize>, Vec<usize>> {
+        let mut out: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+        let mut anchor = None;
+        for (i, it) in side.items.iter().enumerate() {
+            match bi.get(&it.key) {
+                Some(&k) => anchor = Some(k),
+                None => out.entry(anchor).or_default().push(i),
+            }
+        }
+        out
+    };
+    let (oa, ta) = (additions(&o), additions(&t));
+    let mut out: Vec<Out<'a>> = Vec::with_capacity(b.items.len() + o.items.len() + t.items.len());
+    let emit_added = |anchor: Option<usize>, out: &mut Vec<Out<'a>>| {
+        for &i in oa.get(&anchor).into_iter().flatten() {
+            let mine = placed(&o, i);
+            match ti.get(&o.items[i].key) {
+                Some(&j) if t.items[j].text != mine.text => {
+                    let sides = [None, Some(o.items[i].text), Some(t.items[j].text)];
+                    out.push(Out::Conflict(sides, mine))
+                }
+                _ => out.push(Out::Clean(mine)),
+            }
+        }
+        for &j in ta.get(&anchor).into_iter().flatten() {
+            if !oi.contains_key(&t.items[j].key) {
+                out.push(Out::Clean(placed(&t, j)));
+            }
+        }
+    };
+    emit_added(None, &mut out);
+    for (k, item) in b.items.iter().enumerate() {
+        let os = oi.get(&item.key).map(|&i| placed(&o, i));
+        let ts = ti.get(&item.key).map(|&j| placed(&t, j));
+        let ot = oi.get(&item.key).map(|&i| o.items[i].text);
+        let tt = ti.get(&item.key).map(|&j| t.items[j].text);
+        let base_text = Some(item.text);
+        if ot == tt || tt == base_text {
+            out.extend(os.map(Out::Clean));
+        } else if ot == base_text {
+            out.extend(ts.map(Out::Clean));
+        } else if let (Some(mut at), Some(ov), Some(tv)) = (os.clone(), ot, tt) {
+            // Both changed the entry: merge its lines (a nested value edited
+            // in different places), or conflict on it.
+            let m = line::merge_lines_with_options(item.text, ov, tv, &Labels::default(), opts);
+            if m.is_clean() {
+                at.text = Cow::Owned(m.text);
+                out.push(Out::Clean(at));
+            } else {
+                out.push(Out::Conflict([base_text, ot, tt], at));
+            }
+        } else {
+            let at = os.or(ts)?;
+            out.push(Out::Conflict([base_text, ot, tt], at));
+        }
+        emit_added(Some(k), &mut out);
+    }
+    // The lead for an entry that was first on its side: the first lead of
+    // a later entry, or the head when it is on its own line.
+    let default = [&o, &t, &b]
+        .iter()
+        .find_map(|l| l.items.get(1).map(|it| it.lead))
+        .unwrap_or(if head.contains('\n') { head } else { " " });
+    let text = render(pre, head, tail, post, default, &out, opts)?;
+    let conflicts = out
+        .iter()
+        .filter(|e| matches!(e, Out::Conflict(..)))
+        .count();
+    if conflicts == 0 {
+        // Parse it again: it must hold exactly the entries meant.
+        let again = literal(lang, &text, Shape::Object)?;
+        let want: Vec<&str> = out
+            .iter()
+            .filter_map(|e| match e {
+                Out::Clean(p) => Some(p.text.as_ref()),
+                Out::Conflict(..) => None,
+            })
+            .collect();
+        let got: Vec<&str> = again.items.iter().map(|it| it.text).collect();
+        if got != want || again.pre != pre || again.post != post {
+            return None;
+        }
+    }
+    Some((text, conflicts))
+}
+
+/// Whether both sides added one key to the literal in `base` with
+/// different entries, or after different base keys: a line merge that comes
+/// out clean then holds the key twice (a silent override in JS and Python),
+/// so it is a false clean merge.
+pub(super) fn clashes(lang: Language, base: &str, ours: &str, theirs: &str) -> bool {
+    let (Some(b), Some(o), Some(t)) = (
+        literal(lang, base, Shape::Object),
+        literal(lang, ours, Shape::Object),
+        literal(lang, theirs, Shape::Object),
+    ) else {
+        return false;
+    };
+    let in_base: HashSet<&str> = b.items.iter().map(|it| it.key.as_str()).collect();
+    // Added keys with their entry and the base key they follow.
+    let added = |side: &Literal<'_>| -> HashMap<String, (String, Option<String>)> {
+        let mut anchor: Option<String> = None;
+        let mut out = HashMap::new();
+        for it in &side.items {
+            if in_base.contains(it.key.as_str()) {
+                anchor = Some(it.key.clone());
+            } else {
+                out.insert(it.key.clone(), (it.text.to_owned(), anchor.clone()));
+            }
+        }
+        out
+    };
+    let (oa, ta) = (added(&o), added(&t));
+    oa.iter()
+        .any(|(k, mine)| ta.get(k).is_some_and(|theirs| theirs != mine))
+}
+
+/// The whole unit as one conflict block, for a literal [`clashes`] flags
+/// that the key merge cannot write entry by entry.
+pub(super) fn whole_conflict(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+) -> String {
+    let mut s = String::with_capacity(base.len() + ours.len() + theirs.len() + 64);
+    let side = |s: &mut String, text: &str| {
+        s.push_str(text);
+        if !text.is_empty() && !text.ends_with('\n') {
+            s.push('\n');
+        }
+    };
+    marker(&mut s, opts, '<');
+    side(&mut s, ours);
+    if opts.style != ConflictStyle::Merge {
+        marker(&mut s, opts, '|');
+        side(&mut s, base);
+    }
+    marker(&mut s, opts, '=');
+    side(&mut s, theirs);
+    marker(&mut s, opts, '>');
+    s
+}
+
+/// Write the merged literal. Conflicting entries need one entry per line
+/// (every lead, the head and the tail on a new line); `None` otherwise.
+fn render(
+    pre: &str,
+    head: &str,
+    tail: &str,
+    post: &str,
+    default: &str,
+    entries: &[Out],
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    let mut s = String::with_capacity(pre.len() + post.len() + 64 * entries.len());
+    s.push_str(pre);
+    let (comma, tail_ws) = match tail.strip_prefix(',') {
+        Some(rest) => (",", rest),
+        None => ("", tail),
+    };
+    let last = entries.len().saturating_sub(1);
+    // Conflict markers must stand on lines of their own: every entry starts
+    // a new line, and so does the closing bracket.
+    if entries.iter().any(|e| matches!(e, Out::Conflict(..))) {
+        let leads = entries.iter().skip(1).map(|e| match e {
+            Out::Clean(p) | Out::Conflict(_, p) => p.lead.unwrap_or(default),
+        });
+        let mut all = std::iter::once(head)
+            .chain(leads)
+            .chain(std::iter::once(tail_ws));
+        if !all.all(|l| l.starts_with('\n')) {
+            return None;
+        }
+    }
+    for (i, e) in entries.iter().enumerate() {
+        let p = match e {
+            Out::Clean(p) | Out::Conflict(_, p) => p,
+        };
+        let lead = if i == 0 {
+            head
+        } else {
+            p.lead.unwrap_or(default)
+        };
+        let sep = if i < last { "," } else { comma };
+        match e {
+            Out::Clean(p) => {
+                s.push_str(lead);
+                s.push_str(&p.text);
+                s.push_str(sep);
+            }
+            Out::Conflict(sides, _) => {
+                let nl = lead.rfind('\n')?;
+                let (lines, indent) = lead.split_at(nl + 1);
+                s.push_str(lines);
+                let entry = |s: &mut String, text: Option<&str>| {
+                    if let Some(text) = text {
+                        s.push_str(indent);
+                        s.push_str(text);
+                        s.push_str(sep);
+                        s.push('\n');
+                    }
+                };
+                let [base, ours, theirs] = *sides;
+                marker(&mut s, opts, '<');
+                entry(&mut s, ours);
+                if opts.style != ConflictStyle::Merge {
+                    marker(&mut s, opts, '|');
+                    entry(&mut s, base);
+                }
+                marker(&mut s, opts, '=');
+                entry(&mut s, theirs);
+                marker(&mut s, opts, '>');
+                // The next lead (or the tail) starts the next line.
+                s.pop();
+            }
+        }
+    }
+    if !entries.is_empty() {
+        s.push_str(tail_ws);
+    }
+    s.push_str(post);
+    Some(s)
+}
+
+/// One conflict marker line, as the rest of the merge writes them.
+fn marker(s: &mut String, opts: &line::MergeOptions, ch: char) {
+    let labels = Labels::default();
+    let size = match opts.marker_size {
+        0 => line::DEFAULT_MARKER_SIZE,
+        n => n.min(line::MAX_MARKER_SIZE),
+    };
+    let label = match ch {
+        '<' => labels.ours.as_str(),
+        '|' => labels.base.as_str(),
+        '>' => labels.theirs.as_str(),
+        _ => "",
+    };
+    (0..size).for_each(|_| s.push(ch));
+    if !label.is_empty() {
+        s.push(' ');
+        s.push_str(label);
+    }
+    s.push('\n');
+}

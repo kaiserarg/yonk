@@ -1,0 +1,25 @@
+{
+  "name": "yonk",
+  "version": "0.0.1",
+  "description": "Semantic merge for parallel AI coding agents: a function-by-function git merge driver, a claim board so agents avoid editing the same function, and its MCP server.",
+  "author": {
+    "name": "Yonk contributors",
+    "url": "https://github.com/kaiserarg/yonk"
+  },
+  "homepage": "https://github.com/kaiserarg/yonk",
+  "repository": "https://github.com/kaiserarg/yonk",
+  "license": "Apache-2.0",
+  "keywords": [
+    "git",
+    "merge",
+    "merge-driver",
+    "multi-agent",
+    "worktrees",
+    "conflicts",
+    "mcp",
+    "tree-sitter"
+  ],
+  "network": {
+    "hosts": []
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk diff --json",
+  "description": "One line of JSON on stdout after `yonk diff --json`: per changed file, the entities added, deleted, modified, renamed or moved, with line counts and signature/export/visibility flags. With `--entity <path>::<name>`, `files` holds that one file and entity, and `entity` its old and new text (or hunks when long).",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "range", "staged", "files", "entity"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/diff" },
+    "schema_version": { "const": 1 },
+    "range": { "type": ["string", "null"], "description": "The `<rev>` or `<a>..<b>` argument; null compares the index (or HEAD with --staged) with the worktree." },
+    "staged": { "type": "boolean" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "from", "status", "language", "added", "removed", "other_added", "other_removed", "fallback", "entities"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "from": { "type": ["string", "null"], "description": "The old path of a renamed or copied file." },
+          "status": { "enum": ["added", "deleted", "modified", "renamed", "copied"] },
+          "language": { "type": ["string", "null"] },
+          "added": { "type": "integer", "minimum": 0 },
+          "removed": { "type": "integer", "minimum": 0 },
+          "other_added": { "type": "integer", "minimum": 0, "description": "Lines added outside every entity." },
+          "other_removed": { "type": "integer", "minimum": 0 },
+          "fallback": { "type": ["string", "null"], "description": "Why the file was not split into entities (use git diff for it)." },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "from", "kind", "change", "added", "removed", "old_start", "old_end", "new_start", "new_end", "signature", "export", "visibility"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string" },
+                "from": { "type": ["string", "null"], "description": "The old name of a renamed entity." },
+                "kind": { "enum": ["fn", "class", "method", "type", "const", "import", "stmt", "other"] },
+                "change": { "enum": ["added", "deleted", "modified", "renamed", "moved"] },
+                "added": { "type": "integer", "minimum": 0 },
+                "removed": { "type": "integer", "minimum": 0 },
+                "old_start": { "type": ["integer", "null"], "minimum": 1 },
+                "old_end": { "type": ["integer", "null"], "minimum": 1 },
+                "new_start": { "type": ["integer", "null"], "minimum": 1 },
+                "new_end": { "type": ["integer", "null"], "minimum": 1 },
+                "signature": { "type": "boolean" },
+                "export": { "type": "boolean" },
+                "visibility": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "entity": {
+      "type": ["object", "null"],
+      "description": "Only with --entity: the entity's text.",
+      "required": ["path", "name", "old_text", "new_text", "hunks"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "name": { "type": "string" },
+        "old_text": { "type": ["string", "null"], "description": "Null when the entity is new, or when it is long and `hunks` is given." },
+        "new_text": { "type": ["string", "null"] },
+        "hunks": { "type": ["string", "null"], "description": "Unified hunks with 3 lines of context, for a long entity (without --full)." }
+      }
+    }
+  }
+}

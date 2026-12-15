@@ -1,0 +1,56 @@
+# Maintainer: kaiserarg <https://github.com/kaiserarg>
+#
+# AUR package `yonk`: builds the yonk CLI from its crates.io tarball.
+# pkgver and sha256sums are rewritten by packaging/aur/update.sh at release
+# time; crates/yonk/tests/packaging_aur.rs fails if pkgver drifts from the
+# workspace version in Cargo.toml.
+
+pkgname=yonk
+pkgver=0.0.1
+pkgrel=1
+pkgdesc="Agent-native semantic merge engine that merges code entity by entity"
+arch=('x86_64' 'aarch64')
+url="https://github.com/kaiserarg/yonk"
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+conflicts=('yonk-bin')
+# The tree-sitter grammars are C, built by the cc crate; makepkg's -flto
+# CFLAGS would hand rustc's linker LTO objects it cannot read.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::https://static.crates.io/crates/$pkgname/$pkgname-$pkgver.crate")
+sha256sums=('FILLED_BY_UPDATE_SH')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+# The crate's own test suite reads files from the git repository that the
+# crates.io tarball does not ship, so check() runs a smoke merge instead: two
+# sides edit different functions of one Python file and must merge cleanly.
+check() {
+  local yonk="$srcdir/$pkgname-$pkgver/target/release/yonk"
+  local dir="$srcdir/smoke"
+  rm -rf "$dir" && mkdir -p "$dir"
+  printf 'def f():\n    return 1\n\n\ndef g():\n    return 2\n' > "$dir/base.py"
+  printf 'def f():\n    return 10\n\n\ndef g():\n    return 2\n' > "$dir/ours.py"
+  printf 'def f():\n    return 1\n\n\ndef g():\n    return 20\n' > "$dir/theirs.py"
+  "$yonk" --version
+  "$yonk" merge -o "$dir/out.py" "$dir/base.py" "$dir/ours.py" "$dir/theirs.py" smoke.py
+  grep -q 'return 10' "$dir/out.py"
+  grep -q 'return 20' "$dir/out.py"
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm0755 -t "$pkgdir/usr/bin/" target/release/yonk
+}

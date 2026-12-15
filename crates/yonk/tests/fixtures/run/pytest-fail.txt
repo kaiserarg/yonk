@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /work/py
+plugins: anyio-4.15.1
+collected 43 items
+
+test_calc.py ........................................FFs                 [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_negative _________________________________
+
+    def test_negative():
+        got = add(-2, -2)
+>       assert got == -5, "negative sums"
+E       AssertionError: negative sums
+E       assert -4 == -5
+
+test_calc.py:12: AssertionError
+_____________________________ TestCart.test_total ______________________________
+
+self = <test_calc.TestCart object at 0x7f0000000000>
+
+    def test_total(self):
+        items = [1, 2]
+>       assert sum(items) == 4
+E       assert 3 == 4
+E        +  where 3 = sum([1, 2])
+
+test_calc.py:17: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_negative - AssertionError: negative sums
+FAILED test_calc.py::TestCart::test_total - assert 3 == 4
+=================== 2 failed, 40 passed, 1 skipped in 0.06s ====================

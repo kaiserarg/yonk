@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+
+### Added
+
+- Dark mode (beta)
+
+## [1.2.0] - 2024-01-10
+
+### Added
+
+- Export to CSV
+
+### Fixed
+
+- Crash on empty input

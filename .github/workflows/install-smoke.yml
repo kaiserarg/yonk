@@ -1,0 +1,80 @@
+name: Install smoke
+
+# Installs yonk through every channel from local artifacts built from this
+# commit (curl script, npm/npx, uvx, pipx, Homebrew, cargo-binstall) and runs
+# `yonk --version` for each: packaging/tests/smoke-install.sh with
+# YONK_SMOKE_REQUIRE=1, so a missing tool fails instead of skipping.
+# Publishes nothing and needs no secrets.
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - packaging/**
+      - npm/**
+      - Cargo.toml
+      - crates/yonk/Cargo.toml
+      - .github/workflows/install-smoke.yml
+      - .github/workflows/release.yml
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - packaging/**
+      - npm/**
+      - Cargo.toml
+      - crates/yonk/Cargo.toml
+      - .github/workflows/install-smoke.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  smoke:
+    name: install smoke (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: install-smoke
+      # Homebrew/actions main, pinned by commit (same as brew-audit.yml).
+      - uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2
+
+      - name: Build the binary
+        run: cargo build --release --locked -p yonk
+
+      - name: Install the channel tools (uv, maturin, cargo-binstall)
+        env:
+          BINSTALL_VERSION: v1.29.0
+        run: |
+          set -euo pipefail
+          pipx install uv
+          pipx install "maturin>=1.5,<2"
+          mkdir -p "$RUNNER_TEMP/binstall"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/cargo-bins/cargo-binstall/releases/download/${BINSTALL_VERSION}/cargo-binstall-x86_64-unknown-linux-musl.tgz" |
+            tar -xz -C "$RUNNER_TEMP/binstall"
+          echo "CARGO_BINSTALL=$RUNNER_TEMP/binstall/cargo-binstall" >> "$GITHUB_ENV"
+
+      - name: Build the PyPI wheel
+        working-directory: packaging/pypi
+        run: maturin build --release --locked --out "$RUNNER_TEMP/wheels"
+
+      - name: Smoke-install every channel
+        env:
+          YONK_BIN: target/release/yonk
+          YONK_SMOKE_REQUIRE: "1"
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+        run: YONK_WHEEL_DIR="$RUNNER_TEMP/wheels" bash packaging/tests/smoke-install.sh

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <!--
+    Yonk social preview (GitHub repo settings and Open Graph), 1280x640.
+    {{HEADLINE}} is filled from docs/BENCHMARK.md by docs/social/render.sh.
+    System font stacks only: nothing is fetched at render time.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10131b"/>
+      <stop offset="1" stop-color="#1a1f2c"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7ad67e"/>
+      <stop offset="1" stop-color="#5cc8d6"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .sans { font-family: Inter, "Helvetica Neue", Helvetica, Arial, "DejaVu Sans", sans-serif; }
+    .mono { font-family: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+  </style>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1280" height="6" fill="url(#accent)"/>
+
+  <!-- Name and pitch -->
+  <g class="sans">
+    <text x="80" y="180" font-size="132" font-weight="800" fill="#f2f4f8" letter-spacing="-4">yonk</text>
+    <text x="84" y="248" font-size="36" font-weight="600" fill="#d6dbe5">Semantic merge for parallel</text>
+    <text x="84" y="294" font-size="36" font-weight="600" fill="#d6dbe5">AI coding agents.</text>
+    <text x="84" y="346" font-size="24" fill="#8c95a8">Merges function by function, not line by line,</text>
+    <text x="84" y="378" font-size="24" fill="#8c95a8">and flags the breaks git merges silently.</text>
+  </g>
+
+  <!-- Entity merge: ours and theirs each add a function; the merge keeps both -->
+  <g class="mono" font-size="17">
+    <rect x="760" y="70" width="200" height="150" rx="12" fill="#222838" stroke="#343b4f"/>
+    <text x="780" y="102" fill="#8c95a8">ours</text>
+    <rect x="780" y="118" width="160" height="26" rx="5" fill="#2c3346"/>
+    <text x="790" y="137" fill="#c7cdd9">total()</text>
+    <rect x="780" y="152" width="160" height="26" rx="5" fill="#25452c" stroke="#7ad67e"/>
+    <text x="790" y="171" fill="#9fe6a2">+ addItem()</text>
+
+    <rect x="1000" y="70" width="200" height="150" rx="12" fill="#222838" stroke="#343b4f"/>
+    <text x="1020" y="102" fill="#8c95a8">theirs</text>
+    <rect x="1020" y="118" width="160" height="26" rx="5" fill="#2c3346"/>
+    <text x="1030" y="137" fill="#c7cdd9">total()</text>
+    <rect x="1020" y="152" width="160" height="26" rx="5" fill="#1f3f47" stroke="#5cc8d6"/>
+    <text x="1030" y="171" fill="#97e0ea">+ discount()</text>
+
+    <path d="M860 220 C860 262 980 250 980 282" fill="none" stroke="#7ad67e" stroke-width="3"/>
+    <path d="M1100 220 C1100 262 980 250 980 282" fill="none" stroke="#5cc8d6" stroke-width="3"/>
+    <path d="M971 274 L980 290 L989 274 Z" fill="#9fd9b0"/>
+
+    <rect x="860" y="294" width="240" height="186" rx="12" fill="#222838" stroke="url(#accent)" stroke-width="2"/>
+    <text x="880" y="326" fill="#8c95a8">merged, no conflict</text>
+    <rect x="880" y="342" width="200" height="26" rx="5" fill="#2c3346"/>
+    <text x="890" y="361" fill="#c7cdd9">total()</text>
+    <rect x="880" y="376" width="200" height="26" rx="5" fill="#25452c" stroke="#7ad67e"/>
+    <text x="890" y="395" fill="#9fe6a2">+ addItem()</text>
+    <rect x="880" y="410" width="200" height="26" rx="5" fill="#1f3f47" stroke="#5cc8d6"/>
+    <text x="890" y="429" fill="#97e0ea">+ discount()</text>
+    <text x="880" y="462" font-size="15" fill="#7ad67e">&#10003; both kept</text>
+  </g>
+
+  <!-- Headline number, filled from docs/BENCHMARK.md -->
+  <rect x="80" y="512" width="1120" height="2" fill="#2a3040"/>
+  <text id="headline" x="80" y="568" class="sans" font-size="40" font-weight="700" fill="url(#accent)">{{HEADLINE}}</text>
+  <text x="80" y="606" class="sans" font-size="20" fill="#8c95a8">Real open-source merges replayed with git and with Yonk</text>
+  <text x="1200" y="606" class="mono" font-size="20" fill="#8c95a8" text-anchor="end">github.com/kaiserarg/yonk</text>
+</svg>

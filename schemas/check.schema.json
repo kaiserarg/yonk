@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk check --json",
+  "description": "`yonk check --json` prints one of two documents. After a merge (`yonk check [REV] --json`): one line describing the merge commit and its findings. In PR mode (`yonk check --base B --head H --json`, same as `--format json`): pretty-printed findings with a line number each, plus the files the in-memory merge leaves conflicted. `clear` is false when a finding counts as a break (any but both-edited, or any with --strict).",
+  "schema_version": 1,
+  "oneOf": [
+    { "$ref": "#/$defs/merge_report" },
+    { "$ref": "#/$defs/pr_report" }
+  ],
+  "$defs": {
+    "merge_report": {
+      "type": "object",
+      "required": ["schema", "schema_version", "merge", "ours", "theirs", "base", "files", "clear", "findings"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/check" },
+        "schema_version": { "const": 1 },
+        "merge": { "type": ["string", "null"], "description": "The merge commit; null for a merge in progress." },
+        "ours": { "type": "string" },
+        "theirs": { "type": "string" },
+        "base": { "type": ["string", "null"] },
+        "files": { "type": "integer", "minimum": 0 },
+        "clear": { "type": "boolean" },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "fixes": {
+          "type": "array",
+          "description": "With `--fix` only: each file `--fix` rewrote (or, with `--dry-run`, would rewrite) or left as is. `findings` and `clear` describe the working tree after the rewrite.",
+          "items": { "$ref": "#/$defs/fix" }
+        }
+      }
+    },
+    "fix": {
+      "type": "object",
+      "required": ["path", "status", "ops", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "description": "Repo-relative path." },
+        "status": { "enum": ["rewritten", "would-rewrite", "refused"] },
+        "ops": { "type": "array", "description": "The recorded refactors replayed onto the file (`rename src/lib.ts::foo -> bar`); empty when refused.", "items": { "type": "string" } },
+        "reason": { "type": ["string", "null"], "description": "Why a refused file was left as is; null otherwise." }
+      }
+    },
+    "pr_report": {
+      "type": "object",
+      "required": ["schema", "schema_version", "findings", "conflicts", "files", "clear"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/check" },
+        "schema_version": { "const": 1 },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/located_finding" } },
+        "conflicts": { "type": "array", "description": "Paths the merge leaves in conflict (not checked).", "items": { "type": "string" } },
+        "files": { "type": "integer", "minimum": 0 },
+        "clear": { "type": "boolean" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["path", "kind", "symbol", "side", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "kind": { "$ref": "#/$defs/finding_kind" },
+        "symbol": { "type": "string" },
+        "side": { "enum": [null, "ours", "theirs"] },
+        "message": { "type": "string" }
+      }
+    },
+    "located_finding": {
+      "type": "object",
+      "required": ["path", "kind", "symbol", "side", "message", "line"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "kind": { "$ref": "#/$defs/finding_kind" },
+        "symbol": { "type": "string" },
+        "side": { "enum": [null, "ours", "theirs"] },
+        "message": { "type": "string" },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "Best-effort 1-based line in the merged file." }
+      }
+    },
+    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "hookEventName": "pre_tool_use",
+  "sessionId": "grok-1",
+  "cwd": "@CWD@",
+  "workspaceRoot": "@CWD@",
+  "timestamp": "2026-12-13T10:00:00+00:00",
+  "permissionMode": "default",
+  "toolName": "search_replace",
+  "toolUseId": "call-4",
+  "toolInput": "{\"file_path\":\"@FILE@\",\"new_string\":\"xxxxxxxx [truncated]",
+  "toolInputTruncated": true,
+  "session_id": "grok-1",
+  "permission_mode": "default",
+  "tool_name": "search_replace",
+  "tool_input": "{\"file_path\":\"@FILE@\",\"new_string\":\"xxxxxxxx [truncated]",
+  "tool_use_id": "call-4",
+  "hook_event_name": "PreToolUse"
+}

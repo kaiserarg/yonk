@@ -1,0 +1,23 @@
+{
+  "id": "repo-google-uuid",
+  "kind": "repo",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: pinned public repository; two feature requests written for YonkBench that touch the same files (uuid.go, uuid_test.go)",
+  "check": "go test ./...",
+  "repo": {
+    "url": "https://github.com/google/uuid",
+    "rev": "0f11ee6918f41a04c201eceeadf612a377bc7fbc",
+    "ref": "v1.6.0"
+  },
+  "agents": [
+    {
+      "id": "is-nil",
+      "prompt": "Add a method IsNil() bool to UUID in uuid.go that reports whether the UUID equals Nil, with a doc comment, and tests in uuid_test.go."
+    },
+    {
+      "id": "uuids-contains",
+      "prompt": "Add a method Contains(u UUID) bool to the UUIDs slice type in uuid.go, next to UUIDs.Strings(), with a doc comment, and tests in uuid_test.go."
+    }
+  ]
+}

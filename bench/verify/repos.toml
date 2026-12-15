@@ -1,0 +1,60 @@
+# Repos for the verify benchmark (bench/verify/run.py, bead yonk-85m.6).
+#
+# Each [[repo]] is cloned shallow at the pinned `head` (or uses a local
+# `path`), then the newest `cases` first-parent commits that change
+# non-test source code are replayed. Keys:
+#   url | path   where to clone from (`path`: a local repo, no network)
+#   head         pinned commit, so a rerun replays the same commits
+#   framework    pytest | go | other (failing files/packages are only
+#                compared with the selection for pytest and go)
+#   full_cmd     the full suite, run in the clone (shell)
+#   venv         make a venv (with system site-packages) under the work dir
+#   setup        shell commands run once in the clone, after the venv
+#   build        shell commands run in the clone before each suite pair,
+#                at the base and again on the working tree (untimed), for
+#                build output the tests read; a failing build skips the case
+#   env          extra environment; `{clone}` is the clone's path
+#   cases, scan  cases wanted, and how many first-parent commits to look at
+#   timeout      seconds per suite run (default 900)
+#
+# Picked for suites that run with no services and few dependencies, and for
+# having many test files or packages (a repo with one test file can't show
+# a saving). Python repos pin pytest 8: pytest 9 refuses some older tests.
+
+[[repo]]
+name = "click"
+url = "https://github.com/pallets/click"
+head = "656c391b60c93f2cb052967f7e9c66a8d678900d"
+framework = "pytest"
+full_cmd = "pytest -q"
+venv = true
+setup = ["python -m pip install -q 'pytest<9'"]
+env = { PYTHONPATH = "{clone}/src" }
+cases = 20
+
+[[repo]]
+name = "packaging"
+url = "https://github.com/pypa/packaging"
+head = "a1527f8bed98d3faa41a83048564d02e56d20a76"
+framework = "pytest"
+full_cmd = "pytest -q"
+venv = true
+setup = ["python -m pip install -q 'pytest<9' hypothesis pretend tomli_w"]
+env = { PYTHONPATH = "{clone}/src" }
+cases = 10
+
+[[repo]]
+name = "chi"
+url = "https://github.com/go-chi/chi"
+head = "7a71d40988a63728d8a700c0667325ed29fd3933"
+framework = "go"
+full_cmd = "go test ./..."
+cases = 12
+
+[[repo]]
+name = "uuid"
+url = "https://github.com/google/uuid"
+head = "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+framework = "go"
+full_cmd = "go test ./..."
+cases = 20

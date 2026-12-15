@@ -1,0 +1,467 @@
+{
+  "schema": "yonk/bench-tokens",
+  "schema_version": 1,
+  "yonk_version": "0.0.1",
+  "method": "ceil(bytes / 4) per command: command line + payload + output",
+  "repos": [
+    {
+      "repo": "expressjs/express",
+      "commit": "1c6f1b0fe400",
+      "scenarios": [
+        {
+          "name": "status",
+          "git": {
+            "commands": [
+              "git status"
+            ],
+            "bytes": 612,
+            "tokens": 153
+          },
+          "yonk": {
+            "commands": [
+              "yonk status"
+            ],
+            "bytes": 557,
+            "tokens": 140
+          }
+        },
+        {
+          "name": "log -20",
+          "git": {
+            "commands": [
+              "git log -20"
+            ],
+            "bytes": 14952,
+            "tokens": 3738
+          },
+          "yonk": {
+            "commands": [
+              "yonk log -n 20"
+            ],
+            "bytes": 1404,
+            "tokens": 351
+          }
+        },
+        {
+          "name": "diff of a recent commit",
+          "git": {
+            "commands": [
+              "git diff 1c6f1b0fe400~1 1c6f1b0fe400"
+            ],
+            "bytes": 21415,
+            "tokens": 5354
+          },
+          "yonk": {
+            "commands": [
+              "yonk diff 1c6f1b0fe400~1..1c6f1b0fe400"
+            ],
+            "bytes": 15183,
+            "tokens": 3796
+          }
+        },
+        {
+          "name": "orient",
+          "git": {
+            "commands": [
+              "git status",
+              "git log -5",
+              "git diff --stat"
+            ],
+            "bytes": 2745,
+            "tokens": 687
+          },
+          "yonk": {
+            "commands": [
+              "yonk orient"
+            ],
+            "bytes": 857,
+            "tokens": 215
+          }
+        },
+        {
+          "name": "conflict read",
+          "git": {
+            "commands": [
+              "git status",
+              "git diff"
+            ],
+            "bytes": 912,
+            "tokens": 229
+          },
+          "yonk": {
+            "commands": [
+              "yonk conflicts",
+              "yonk conflicts src/cart.ts"
+            ],
+            "bytes": 748,
+            "tokens": 188
+          }
+        },
+        {
+          "name": "conflict resolve",
+          "git": {
+            "commands": [
+              "write src/cart.ts",
+              "git add src/cart.ts"
+            ],
+            "bytes": 1016,
+            "tokens": 255
+          },
+          "yonk": {
+            "commands": [
+              "yonk resolve src/cart.ts::total --with -"
+            ],
+            "bytes": 346,
+            "tokens": 87
+          }
+        }
+      ]
+    },
+    {
+      "repo": "pallets/flask",
+      "commit": "bfc8f983871d",
+      "scenarios": [
+        {
+          "name": "status",
+          "git": {
+            "commands": [
+              "git status"
+            ],
+            "bytes": 300,
+            "tokens": 75
+          },
+          "yonk": {
+            "commands": [
+              "yonk status"
+            ],
+            "bytes": 152,
+            "tokens": 38
+          }
+        },
+        {
+          "name": "log -20",
+          "git": {
+            "commands": [
+              "git log -20"
+            ],
+            "bytes": 3255,
+            "tokens": 814
+          },
+          "yonk": {
+            "commands": [
+              "yonk log -n 20"
+            ],
+            "bytes": 818,
+            "tokens": 205
+          }
+        },
+        {
+          "name": "diff of a recent commit",
+          "git": {
+            "commands": [
+              "git diff bfc8f983871d~1 bfc8f983871d"
+            ],
+            "bytes": 8419,
+            "tokens": 2105
+          },
+          "yonk": {
+            "commands": [
+              "yonk diff bfc8f983871d~1..bfc8f983871d"
+            ],
+            "bytes": 637,
+            "tokens": 160
+          }
+        },
+        {
+          "name": "orient",
+          "git": {
+            "commands": [
+              "git status",
+              "git log -5",
+              "git diff --stat"
+            ],
+            "bytes": 1182,
+            "tokens": 296
+          },
+          "yonk": {
+            "commands": [
+              "yonk orient"
+            ],
+            "bytes": 274,
+            "tokens": 69
+          }
+        },
+        {
+          "name": "conflict read",
+          "git": {
+            "commands": [
+              "git status",
+              "git diff"
+            ],
+            "bytes": 912,
+            "tokens": 229
+          },
+          "yonk": {
+            "commands": [
+              "yonk conflicts",
+              "yonk conflicts src/cart.ts"
+            ],
+            "bytes": 748,
+            "tokens": 188
+          }
+        },
+        {
+          "name": "conflict resolve",
+          "git": {
+            "commands": [
+              "write src/cart.ts",
+              "git add src/cart.ts"
+            ],
+            "bytes": 1016,
+            "tokens": 255
+          },
+          "yonk": {
+            "commands": [
+              "yonk resolve src/cart.ts::total --with -"
+            ],
+            "bytes": 346,
+            "tokens": 87
+          }
+        }
+      ]
+    },
+    {
+      "repo": "nestjs/nest",
+      "commit": "bfebc75880b4",
+      "scenarios": [
+        {
+          "name": "status",
+          "git": {
+            "commands": [
+              "git status"
+            ],
+            "bytes": 402,
+            "tokens": 101
+          },
+          "yonk": {
+            "commands": [
+              "yonk status"
+            ],
+            "bytes": 177,
+            "tokens": 45
+          }
+        },
+        {
+          "name": "log -20",
+          "git": {
+            "commands": [
+              "git log -20"
+            ],
+            "bytes": 4639,
+            "tokens": 1160
+          },
+          "yonk": {
+            "commands": [
+              "yonk log -n 20"
+            ],
+            "bytes": 1788,
+            "tokens": 447
+          }
+        },
+        {
+          "name": "diff of a recent commit",
+          "git": {
+            "commands": [
+              "git diff bfebc75880b4~1 bfebc75880b4"
+            ],
+            "bytes": 2610,
+            "tokens": 653
+          },
+          "yonk": {
+            "commands": [
+              "yonk diff bfebc75880b4~1..bfebc75880b4"
+            ],
+            "bytes": 201,
+            "tokens": 51
+          }
+        },
+        {
+          "name": "orient",
+          "git": {
+            "commands": [
+              "git status",
+              "git log -5",
+              "git diff --stat"
+            ],
+            "bytes": 1749,
+            "tokens": 439
+          },
+          "yonk": {
+            "commands": [
+              "yonk orient"
+            ],
+            "bytes": 615,
+            "tokens": 154
+          }
+        },
+        {
+          "name": "conflict read",
+          "git": {
+            "commands": [
+              "git status",
+              "git diff"
+            ],
+            "bytes": 912,
+            "tokens": 229
+          },
+          "yonk": {
+            "commands": [
+              "yonk conflicts",
+              "yonk conflicts src/cart.ts"
+            ],
+            "bytes": 748,
+            "tokens": 188
+          }
+        },
+        {
+          "name": "conflict resolve",
+          "git": {
+            "commands": [
+              "write src/cart.ts",
+              "git add src/cart.ts"
+            ],
+            "bytes": 1016,
+            "tokens": 255
+          },
+          "yonk": {
+            "commands": [
+              "yonk resolve src/cart.ts::total --with -"
+            ],
+            "bytes": 346,
+            "tokens": 87
+          }
+        }
+      ]
+    }
+  ],
+  "per_session": {
+    "cap_bytes": 4000,
+    "harnesses": [
+      {
+        "harness": "claude-code",
+        "always": {
+          "bytes": 3169,
+          "tokens": 793,
+          "parts": [
+            {
+              "what": "skill frontmatter",
+              "source": ".claude/skills/yonk/SKILL.md",
+              "bytes": 361
+            },
+            {
+              "what": "MCP tools/list (11 tools)",
+              "source": "tools/list",
+              "bytes": 2808
+            }
+          ]
+        },
+        "on_trigger": {
+          "bytes": 11632,
+          "tokens": 2908,
+          "parts": [
+            {
+              "what": "skill body",
+              "source": ".claude/skills/yonk/SKILL.md",
+              "bytes": 11632
+            }
+          ]
+        }
+      },
+      {
+        "harness": "codex",
+        "always": {
+          "bytes": 3664,
+          "tokens": 916,
+          "parts": [
+            {
+              "what": "instructions",
+              "source": "AGENTS.md",
+              "bytes": 856
+            },
+            {
+              "what": "MCP tools/list (11 tools)",
+              "source": "tools/list",
+              "bytes": 2808
+            }
+          ]
+        },
+        "on_trigger": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        }
+      },
+      {
+        "harness": "cursor",
+        "always": {
+          "bytes": 3786,
+          "tokens": 947,
+          "parts": [
+            {
+              "what": "instructions",
+              "source": ".cursor/rules/yonk.mdc",
+              "bytes": 978
+            },
+            {
+              "what": "MCP tools/list (11 tools)",
+              "source": "tools/list",
+              "bytes": 2808
+            }
+          ]
+        },
+        "on_trigger": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        }
+      },
+      {
+        "harness": "opencode",
+        "always": {
+          "bytes": 3664,
+          "tokens": 916,
+          "parts": [
+            {
+              "what": "instructions",
+              "source": ".opencode/yonk.md",
+              "bytes": 856
+            },
+            {
+              "what": "MCP tools/list (11 tools)",
+              "source": "tools/list",
+              "bytes": 2808
+            }
+          ]
+        },
+        "on_trigger": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        }
+      },
+      {
+        "harness": "grok-build",
+        "always": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        },
+        "on_trigger": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        }
+      }
+    ]
+  }
+}

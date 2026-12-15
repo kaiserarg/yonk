@@ -1,0 +1,57 @@
+{
+  "id": "py-separate-functions",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: two agents edit the bodies of two different functions far apart in one module: clean for git too",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "slug",
+      "prompt": "Make slug() in text.py strip surrounding whitespace first, and add a test in test_slug.py.",
+      "edits": [
+        {
+          "file": "text.py",
+          "replace": "    return s.lower().replace(\" \", \"-\")\n",
+          "with": "    return s.strip().lower().replace(\" \", \"-\")\n"
+        },
+        {
+          "file": "test_slug.py",
+          "write": "import unittest\n\nimport text\n\n\nclass Slug(unittest.TestCase):\n    def test_slug(self):\n        self.assertEqual(text.slug(\" A b \"), \"a-b\")\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "shout",
+      "prompt": "Make shout() in text.py add an exclamation mark, and add a test in test_shout.py.",
+      "edits": [
+        {
+          "file": "text.py",
+          "replace": "    return s.upper()\n",
+          "with": "    return s.upper() + \"!\"\n"
+        },
+        {
+          "file": "test_shout.py",
+          "write": "import unittest\n\nimport text\n\n\nclass Shout(unittest.TestCase):\n    def test_shout(self):\n        self.assertEqual(text.shout(\"hi\"), \"HI!\")\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

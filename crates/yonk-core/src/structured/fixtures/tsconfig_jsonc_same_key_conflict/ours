@@ -1,0 +1,10 @@
+{
+  // Shared settings for every package.
+  "compilerOptions": {
+    "target": "ES2023", // match the oldest supported Node
+    "module": "NodeNext",
+    /* Type checking */
+    "strict": true,
+  },
+  "include": ["src"],
+}

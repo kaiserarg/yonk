@@ -1,0 +1,1961 @@
+//! `yonk verify`: list or run only the tests a diff affects. Owned by bead
+//! `yonk-85m.3`; the selection itself is `yonk_core::verify` (`yonk-85m.1`).
+//!
+//! 1. Find the base: the merge base of `--base` (default `origin/main`, then
+//!    `main`, then `master`) and `HEAD`.
+//! 2. Collect the changed paths between the base and the working tree
+//!    (tracked changes, staged or not, plus untracked files), and diff each
+//!    supported source file entity by entity.
+//! 3. Ask the entity-to-test map which test files reach those entities.
+//! 4. Print them (`--list`, `--json`) or run them with the framework each
+//!    test file belongs to (the default).
+//! 5. Flaky tracking (bead `yonk-i17j`): each run records every test's
+//!    outcome in `<git-common-dir>/yonk/flaky-history.json`, under a
+//!    fingerprint of the worktree. Tests that flip on reruns of the same code
+//!    are reported next to the selection (stderr, and `flaky` in the JSON).
+//!    They still run, and their failures still fail verify. A Go command
+//!    limited with `-run` records under one id per package and selected test
+//!    function (`./pkg#TestA`, bead `yonk-wl62`), so subset runs never mix
+//!    with whole-package runs in one history.
+//!
+//! # Recall first
+//!
+//! A test skipped that would have failed is the worst bug here, so anything
+//! uncertain selects the full suite and says why: a changed path the map
+//! does not know (config, lockfiles, data, other languages, deleted files),
+//! or a code change that reaches no test at all (more likely a missed edge
+//! than untested code). Only two kinds of diff select nothing: documentation
+//! only, and dev tooling outside the shipped code (`noxfile.py`,
+//! `benchmarks/`, ...) that reaches no test and that no other code file even
+//! names (bead `yonk-7n6r`), other than code in a top-level directory
+//! that is itself tooling no test reaches (bead `yonk-7go5`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use anyhow::{bail, Context, Result};
+use clap::Args;
+use serde_json::json;
+use yonk_core::verify::flaky::{self, FlakyPolicy, FlakyTest, History, Outcome};
+use yonk_core::verify::{diff_entities, ChangedEntity, Framework, TestFile, TestMap};
+use yonk_core::Language;
+
+mod runner_config;
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// Compare against the merge base of this ref and HEAD
+    /// [default: origin/main, else main, else master].
+    #[arg(long)]
+    pub base: Option<String>,
+    /// Print the affected test ids, one per line, instead of running them.
+    #[arg(long)]
+    pub list: bool,
+    /// Print the selection as one JSON object (for harnesses), with known
+    /// flaky tests under `flaky` (still selected). Runs nothing.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Default base refs, tried in order.
+const DEFAULT_BASES: &[&str] = &["origin/main", "main", "master"];
+
+/// Extensions of files no test can observe in a supported framework:
+/// documentation. Everything else that the map doesn't know forces a full run.
+const INERT_EXTS: &[&str] = &["md", "markdown", "rst", "adoc"];
+
+/// File names (in any directory) that only git itself reads and that cannot
+/// change what a test sees in a checkout: ignore rules and blame settings.
+/// Not `.gitattributes`: its eol and filter rules change checked-out bytes.
+const INERT_NAMES: &[&str] = &[".gitignore", ".git-blame-ignore-revs"];
+
+/// Repo-root files that drive dev tooling (task runners), never imported by
+/// shipped code. A change to one that reaches no test runs nothing.
+const TOOLING_FILES: &[(&str, &[&str])] = &[
+    ("noxfile.py", &["noxfile", "nox"]),
+    ("fabfile.py", &["fabfile", "fab "]),
+    ("dodo.py", &["dodo", "doit"]),
+    ("Gulpfile.js", &["Gulpfile", "gulp"]),
+    ("gulpfile.js", &["gulpfile", "gulp"]),
+    ("Gruntfile.js", &["Gruntfile", "grunt"]),
+    ("magefile.go", &["magefile", "mage"]),
+];
+
+/// Top-level directories of dev tooling: benchmarks and docs builds. A code
+/// change under one that reaches no test runs nothing. Each is its own needle.
+const TOOLING_DIRS: &[[&str; 1]] = &[
+    ["benchmarks"],
+    ["benchmark"],
+    ["bench"],
+    ["benches"],
+    ["docs"],
+    ["doc"],
+];
+
+/// What to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Only the selected tests.
+    Selected,
+    /// Every test (see the reason).
+    Full,
+    /// Nothing: the diff touches no code, test or config.
+    None,
+}
+
+impl Mode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Mode::Selected => "selected",
+            Mode::Full => "full",
+            Mode::None => "none",
+        }
+    }
+}
+
+/// The outcome of selection, before anything runs.
+#[derive(Debug)]
+pub(crate) struct Plan {
+    pub base: String,
+    pub mode: Mode,
+    pub reason: Option<String>,
+    pub changed: Vec<ChangedEntity>,
+    pub unmapped: Vec<String>,
+    /// The tests to run: the selection, or every test in full mode.
+    pub tests: Vec<TestFile>,
+    pub total_tests: usize,
+}
+
+pub fn run(args: VerifyArgs) -> Result<ExitCode> {
+    let cwd = std::env::current_dir().context("reading current directory")?;
+    let root = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"])?.trim());
+    let base = merge_base(&root, args.base.as_deref())?;
+    let mut log = FlakyLog::load(&root);
+    if args.list && !args.json {
+        // A warm daemon answers without building the map here.
+        if let Some(ids) = crate::daemon::try_list(&root, &base) {
+            // The daemon adds the per-function ids of Go `-run` commands,
+            // so this matches the cold lookup ([`flaky_ids`]).
+            warn_flaky(&log.history.flaky_among(&ids, &FlakyPolicy::default()));
+            eprintln!("ran nothing: list only");
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    let plan = plan(&root, &base)?;
+    let ids: Vec<String> = plan
+        .tests
+        .iter()
+        .map(|t| test_id(&root, t))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // Built once: the flaky lookup needs the per-function ids of Go `-run`
+    // commands, and a run reuses them.
+    let cmds = commands(&root, &plan);
+    let flaky = log
+        .history
+        .flaky_among(&flaky_ids(&ids, &cmds), &FlakyPolicy::default());
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&crate::json_out::stamp(
+                "verify",
+                plan_json(&root, &plan, &flaky)
+            ))?
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.list {
+        for id in &ids {
+            println!("{id}");
+        }
+        eprintln!("{}", summary(&plan));
+        warn_flaky(&flaky);
+        eprintln!("ran nothing: list only");
+        return Ok(ExitCode::SUCCESS);
+    }
+    eprintln!("{}", summary(&plan));
+    warn_flaky(&flaky);
+    run_tests(&root, cmds, &mut log, &flaky)
+}
+
+/// The history ids to check for flakiness: the selected test ids, then the
+/// per-function ids of Go `-run` commands ([`RunCmd::history_ids`]).
+fn flaky_ids(ids: &[String], cmds: &[RunCmd]) -> Vec<String> {
+    let mut out = ids.to_vec();
+    for cmd in cmds.iter().filter(|c| !c.funcs.is_empty()) {
+        out.extend(cmd.history_ids());
+    }
+    out
+}
+
+/// The per-function history ids of the Go `-run` commands `plan` would run
+/// (`./pkg#TestA`): what the warm daemon adds to its `--list` answer so
+/// its flaky lookup matches [`flaky_ids`] (bead `yonk-6z6q`).
+pub(crate) fn go_function_ids(root: &Path, plan: &Plan) -> Vec<String> {
+    flaky_ids(&[], &commands(root, plan))
+}
+
+/// One line on what was selected and why.
+pub(crate) fn summary(plan: &Plan) -> String {
+    let short = &plan.base[..plan.base.len().min(10)];
+    let mut s = format!(
+        "yonk verify: base {short}, mode {}, {} of {} test files",
+        plan.mode.as_str(),
+        plan.tests.len(),
+        plan.total_tests
+    );
+    if let Some(reason) = &plan.reason {
+        s.push_str(&format!(" ({reason})"));
+    }
+    s
+}
+
+/// Select the tests the changes between `base` and the working tree reach.
+pub(crate) fn plan(root: &Path, base: &str) -> Result<Plan> {
+    let paths = changed_paths(root, base)?;
+    let mut changed = Vec::new();
+    let mut code_changed = false;
+    let mut considered = Vec::new();
+    for path in paths {
+        if is_inert(&path) {
+            continue;
+        }
+        considered.push(path.clone());
+        if Language::from_path(Path::new(&path)).is_none() {
+            // Unknown to the map: reported as unmapped, which forces a full run.
+            changed.push(ChangedEntity::file(path));
+            continue;
+        }
+        code_changed = true;
+        changed.extend(diff_path(root, base, &path));
+    }
+
+    let map = crate::daemon::test_map(root)
+        .with_context(|| format!("building the test map for {}", root.display()))?;
+    let all = map.tests();
+    let total_tests = all.len();
+    let full = |changed, unmapped, reason: String| Plan {
+        base: base.to_string(),
+        mode: Mode::Full,
+        reason: Some(reason),
+        changed,
+        unmapped,
+        tests: all.clone(),
+        total_tests,
+    };
+
+    if considered.is_empty() {
+        return Ok(Plan {
+            base: base.to_string(),
+            mode: Mode::None,
+            reason: Some("no code, test or config changes".into()),
+            changed,
+            unmapped: Vec::new(),
+            tests: Vec::new(),
+            total_tests,
+        });
+    }
+    let selection = map.affected(&changed);
+    if !selection.unmapped.is_empty() {
+        let reason = format!(
+            "changed paths outside the test map: {}",
+            preview(&selection.unmapped)
+        );
+        return Ok(full(changed, selection.unmapped, reason));
+    }
+    if selection.tests.is_empty() && code_changed && !changed.is_empty() {
+        match unreachable_tooling(root, &considered, &map) {
+            Some(reason) => {
+                return Ok(Plan {
+                    base: base.to_string(),
+                    mode: Mode::None,
+                    reason: Some(reason),
+                    changed,
+                    unmapped: Vec::new(),
+                    tests: Vec::new(),
+                    total_tests,
+                })
+            }
+            None => {
+                let reason = "changed code reaches no test".to_string();
+                return Ok(full(changed, Vec::new(), reason));
+            }
+        }
+    }
+    let mode = if selection.tests.is_empty() {
+        Mode::None
+    } else {
+        Mode::Selected
+    };
+    Ok(Plan {
+        base: base.to_string(),
+        mode,
+        reason: (mode == Mode::None).then(|| "changes reach no test".to_string()),
+        changed,
+        unmapped: Vec::new(),
+        tests: selection.tests,
+        total_tests,
+    })
+}
+
+/// The reason to run nothing when every changed path is dev tooling (see
+/// [`tooling_needles`]) that reaches no test, or `None` to run the full suite.
+///
+/// The static graph can miss edges (dynamic imports, `runpy`, a test that
+/// shells out to `nox`), so no other code file in the worktree (tracked or
+/// untracked, tests, conftests and helpers alike) may name the tooling: if
+/// any mentions one of its needles, or a file can't be listed or read, the
+/// full suite runs. Only other tooling files are exempt, and so is a file in
+/// a top-level directory that is dev tooling too (see [`tooling_dir`]):
+/// `tasks/asv_summary.py` printing "All benchmarks:" in packaging (bead
+/// `yonk-7go5`). Such a directory joins the tooling, so its name and the
+/// mentioning file's stem become needles in turn.
+fn unreachable_tooling(root: &Path, paths: &[String], map: &TestMap) -> Option<String> {
+    let mut needles: Vec<String> = Vec::new();
+    for path in paths {
+        needles.extend(tooling_needles(path)?.iter().map(|n| n.to_string()));
+    }
+    let listing = git_bytes(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    let read = |file: &str| match std::fs::read(root.join(file)) {
+        Ok(text) => Ok(Some(String::from_utf8_lossy(&text).into_owned())),
+        // Deleted in the worktree: nothing left to load the tooling.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    };
+    let mut code = Vec::new();
+    let mut texts = Vec::new();
+    let mut configs = Vec::new();
+    for file in listing.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+        let file = std::str::from_utf8(file).ok()?;
+        let name = file.rsplit('/').next().unwrap_or(file);
+        if Language::from_path(Path::new(file)).is_some() && tooling_needles(file).is_none() {
+            code.push(file);
+            if let Some(text) = read(file).ok()? {
+                texts.push((file, text));
+            }
+        } else if RUNNER_CONFIGS.contains(&name) && tooling_needles(file).is_none() {
+            configs.extend(read(file).ok()?.map(|text| (name, text)));
+        }
+    }
+    let base_needles = needles.clone();
+    let mut extra_dirs: Vec<&str> = Vec::new();
+    let mut extra_needles: Vec<String> = Vec::new();
+    // Each pass either finds no mention (done) or exempts one more directory.
+    loop {
+        let in_extra = |f: &str| {
+            f.split_once('/')
+                .is_some_and(|(dir, _)| extra_dirs.contains(&dir))
+        };
+        let names = |text: &str| needles.iter().any(|n| text.contains(n.as_str()));
+        let Some(&(file, _)) = texts.iter().find(|(f, t)| !in_extra(f) && names(t)) else {
+            break;
+        };
+        if extra_dirs.len() >= MAX_EXTRA_TOOLING_DIRS {
+            return None;
+        }
+        let dir = tooling_dir(file, &code, map)?;
+        // The directory, and every file in it that names the tooling, by
+        // stem: other code may run such a file by name.
+        let prefix = format!("{dir}/");
+        let mut new = vec![dir.to_string()];
+        for (f, t) in &texts {
+            if f.starts_with(&prefix) && names(t) {
+                new.extend(
+                    Path::new(f)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_string),
+                );
+            }
+        }
+        extra_dirs.push(dir);
+        needles.extend(new.iter().cloned());
+        extra_needles.extend(new);
+    }
+    // Runner config may load the tooling or an exempt directory before or
+    // during tests (`pretest` scripts, `globalSetup`, `-p tasks.plugin`, a
+    // Makefile `test` target running `nox`), and doctests in either are tests
+    // the map doesn't see. The original needles are searched for as words in
+    // only what a test run reaches (bead `yonk-prwr`): a `docs` extra or a
+    // `docs` script alone doesn't name the docs build.
+    for (name, text) in &configs {
+        let lines = runner_lines(name, text);
+        if DOCTEST_FLAGS.iter().any(|f| lines.contains(f))
+            || extra_needles.iter().any(|n| lines.contains(n.as_str()))
+        {
+            return None;
+        }
+        let reached = runner_config::test_text(name, text);
+        if base_needles
+            .iter()
+            .any(|n| runner_config::names_word(&reached, n))
+        {
+            return None;
+        }
+    }
+    Some(format!(
+        "changed dev tooling reaches no test: {}",
+        preview(paths)
+    ))
+}
+
+/// Non-code files that tell test runners what to load. None may enable
+/// doctests, name a directory that joined the tooling, or run the tooling
+/// from what a test run reaches (see [`runner_config::test_text`]).
+const RUNNER_CONFIGS: &[&str] = &[
+    "package.json",
+    "pyproject.toml",
+    "setup.cfg",
+    "pytest.ini",
+    "tox.ini",
+    "Makefile",
+    "makefile",
+    "GNUmakefile",
+    "justfile",
+    "Justfile",
+];
+
+/// pytest options that collect doctests from code files.
+const DOCTEST_FLAGS: &[&str] = &["doctest-modules", "doctest-glob"];
+
+/// Sections of INI/TOML config that only drive linters and formatters.
+const LINT_SECTIONS: &[&str] = &[
+    "ruff",
+    "flake8",
+    "mypy",
+    "isort",
+    "black",
+    "pylint",
+    "coverage",
+    "codespell",
+    "pyright",
+    "bandit",
+    "pydocstyle",
+    "pycodestyle",
+    "typos",
+    "towncrier",
+    "bumpversion",
+    "check-manifest",
+];
+
+/// The text of runner config `name` that can load code: all of it, except
+/// that INI/TOML sections only linters read (`[tool.ruff.lint.per-file-ignores]`
+/// listing `tasks/*.py`) are dropped.
+fn runner_lines(name: &str, text: &str) -> String {
+    if ![".toml", ".cfg", ".ini"].iter().any(|e| name.ends_with(e)) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut lint = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with('[') {
+            let header = t.to_ascii_lowercase();
+            lint = LINT_SECTIONS.iter().any(|s| header.contains(s));
+        }
+        if !lint {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// How many extra top-level directories [`unreachable_tooling`] may treat as
+/// dev tooling before it gives up and runs the full suite.
+const MAX_EXTRA_TOOLING_DIRS: usize = 4;
+
+/// The top-level directory of `file` if that whole directory is dev tooling
+/// that no test reaches, so `file` naming other tooling can't make a test
+/// load it: `file` is under a top-level directory, and of the code files in
+/// that directory (`code` lists them) none has a path part that looks like
+/// tests (`test*`, `conftest.py`, Python startup hooks), none reaches a
+/// test, and none is unknown to the map. `None` otherwise (root files too:
+/// they may be shipped single-module packages or runner config).
+fn tooling_dir<'a>(file: &'a str, code: &[&str], map: &TestMap) -> Option<&'a str> {
+    let (dir, _) = file.split_once('/')?;
+    let testish = |part: &str| {
+        let part = part.to_ascii_lowercase();
+        part.starts_with("test")
+            || part.starts_with("__test")
+            || matches!(
+                part.as_str(),
+                "conftest.py" | "sitecustomize.py" | "usercustomize.py"
+            )
+    };
+    let prefix = format!("{dir}/");
+    let mut members = Vec::new();
+    for f in code.iter().filter(|f| f.starts_with(&prefix)) {
+        if f.split('/').any(testish) {
+            return None;
+        }
+        members.push(ChangedEntity::file(*f));
+    }
+    let reach = map.affected(&members);
+    (reach.tests.is_empty() && reach.unmapped.is_empty()).then_some(dir)
+}
+
+/// The words other code would use to reach repo-relative `path` if it is
+/// dev tooling: for a [`TOOLING_FILES`] entry at the root, its stem and the
+/// command that runs it; for a file under a [`TOOLING_DIRS`] entry, the
+/// directory. `None` for anything else, including any `conftest.py` (test
+/// setup such as docs doctests the map can't see).
+fn tooling_needles(path: &str) -> Option<&'static [&'static str]> {
+    if path == "conftest.py" || path.ends_with("/conftest.py") {
+        return None;
+    }
+    match path.split_once('/') {
+        None => TOOLING_FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, needles)| *needles),
+        Some((dir, rest)) if !rest.is_empty() => {
+            TOOLING_DIRS.iter().find(|d| d[0] == dir).map(|d| &d[..])
+        }
+        Some(_) => None,
+    }
+}
+
+/// The first few items of `items`, for a reason line.
+fn preview(items: &[String]) -> String {
+    let mut s = items.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    if items.len() > 3 {
+        s.push_str(&format!(" and {} more", items.len() - 3));
+    }
+    s
+}
+
+fn is_inert(path: &str) -> bool {
+    let path = Path::new(path);
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| INERT_NAMES.contains(&n))
+    {
+        return true;
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| INERT_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The changed entities of one supported source file. Anything that can't
+/// be read or diffed counts as a whole-file change.
+fn diff_path(root: &Path, base: &str, path: &str) -> Vec<ChangedEntity> {
+    let whole = || vec![ChangedEntity::file(path)];
+    let new = match std::fs::read(root.join(path)) {
+        Ok(bytes) => bytes,
+        // Deleted: the map doesn't know it, so it is unmapped.
+        Err(_) => return whole(),
+    };
+    let Some(old) = git_bytes(root, &["cat-file", "blob", &format!("{base}:{path}")]) else {
+        // Added (or unreadable at the base).
+        return whole();
+    };
+    match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
+        (Ok(old), Ok(new)) => diff_entities(path, old, new),
+        _ => whole(),
+    }
+}
+
+/// Repo-relative paths that differ between `base` and the working tree,
+/// including untracked (not ignored) files. Sorted and unique.
+fn changed_paths(root: &Path, base: &str) -> Result<Vec<String>> {
+    let tracked = git(
+        root,
+        &["diff", "--name-only", "--no-renames", "-z", base, "--"],
+    )?;
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let paths: BTreeSet<String> = tracked
+        .split('\0')
+        .chain(untracked.split('\0'))
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    Ok(paths.into_iter().collect())
+}
+
+/// The commit to diff against: the merge base of `base` (or the first
+/// default ref that exists) and `HEAD`.
+fn merge_base(root: &Path, base: Option<&str>) -> Result<String> {
+    let refs: Vec<&str> = match base {
+        Some(b) => vec![b],
+        None => DEFAULT_BASES.to_vec(),
+    };
+    for r in &refs {
+        let spec = format!("{r}^{{commit}}");
+        if git(root, &["rev-parse", "--verify", "--quiet", &spec]).is_err() {
+            continue;
+        }
+        let mb = git(root, &["merge-base", r, "HEAD"])
+            .with_context(|| format!("finding the merge base of {r} and HEAD"))?;
+        return Ok(mb.trim().to_string());
+    }
+    match base {
+        Some(b) => bail!("unknown base ref {b:?}"),
+        None => bail!(
+            "no base ref found (tried {}); pass --base <ref>",
+            DEFAULT_BASES.join(", ")
+        ),
+    }
+}
+
+/// Run git in `dir`; stdout on success.
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .context("running git")?;
+    if !out.status.success() {
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    String::from_utf8(out.stdout).context("git printed non-UTF-8 output")
+}
+
+fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// The id a test file is listed and run under: its repo-relative path, or
+/// for Go its package (`./dir`, relative to its module).
+pub(crate) fn test_id(root: &Path, test: &TestFile) -> String {
+    match test.framework {
+        Framework::GoTest => {
+            let dir = parent(&test.path);
+            let module = nearest(root, dir, "go.mod");
+            let rel = dir
+                .strip_prefix(module.as_str())
+                .unwrap_or(dir)
+                .trim_start_matches('/');
+            let pkg = if rel.is_empty() {
+                ".".to_string()
+            } else {
+                format!("./{rel}")
+            };
+            if module.is_empty() {
+                pkg
+            } else {
+                format!("{module}:{pkg}")
+            }
+        }
+        _ => test.path.clone(),
+    }
+}
+
+fn plan_json(root: &Path, plan: &Plan, flaky: &[FlakyTest]) -> serde_json::Value {
+    let changed: Vec<_> = plan
+        .changed
+        .iter()
+        .map(|c| json!({ "path": c.path, "entity": c.entity }))
+        .collect();
+    let tests: Vec<_> = plan
+        .tests
+        .iter()
+        .map(|t| json!({ "id": test_id(root, t), "path": t.path, "framework": t.framework }))
+        .collect();
+    json!({
+        "base": plan.base,
+        "head": "worktree",
+        "mode": plan.mode.as_str(),
+        "reason": plan.reason,
+        "changed_entities": changed,
+        "unmapped": plan.unmapped,
+        "tests": tests,
+        "total_tests": plan.total_tests,
+        "selected": plan.tests.len(),
+        // Reported only: every flaky test is still in `tests` and still runs
+        // (a Go `./pkg#TestA` id is a function of package `./pkg` there).
+        "flaky": flaky,
+    })
+}
+
+/// One runner invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunCmd {
+    /// Repo-relative directory to run in (`""` is the root).
+    pub dir: String,
+    pub program: String,
+    pub args: Vec<String>,
+    /// The ids ([`test_id`]) of the selected tests this command runs.
+    pub tests: Vec<String>,
+    /// Whether the command runs exactly `tests` and nothing else, so a
+    /// failure can only come from one of them (not in full mode, nor for a
+    /// `cargo test` of a whole package).
+    pub exact: bool,
+    /// The Go test functions a `go test -run` command is limited to, sorted;
+    /// empty for every other command (bead `yonk-wl62`).
+    pub funcs: Vec<String>,
+    /// For a `-run` command whose packages run different functions (bead
+    /// `yonk-ll97`): each package's own `pkg#Func` history ids. Empty means
+    /// every package runs every one of [`RunCmd::funcs`].
+    pub run_ids: Vec<String>,
+}
+
+impl RunCmd {
+    /// The ids this command's outcome is recorded under in the flaky
+    /// history: [`RunCmd::tests`], or for a Go `-run` command one id per
+    /// package and selected function (`./pkg#TestA`), so a subset run never
+    /// shares a history with whole-package runs of the same package.
+    pub(crate) fn history_ids(&self) -> Vec<String> {
+        if self.funcs.is_empty() {
+            return self.tests.clone();
+        }
+        if !self.run_ids.is_empty() {
+            return self.run_ids.clone();
+        }
+        self.tests
+            .iter()
+            .flat_map(|t| self.funcs.iter().map(move |f| format!("{t}#{f}")))
+            .collect()
+    }
+}
+
+/// The runner invocations for `plan`: per framework, and per package root
+/// (JS `package.json`, Go `go.mod`). In full mode, each framework present
+/// runs its whole suite.
+pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
+    // (framework, run dir) -> (test files relative to that dir, test ids).
+    type Group = (BTreeSet<String>, BTreeSet<String>);
+    let mut groups: BTreeMap<(Framework, String), Group> = BTreeMap::new();
+    // Go module dir -> package item -> its selected test files.
+    let mut go_pkgs: BTreeMap<String, GoPackages> = BTreeMap::new();
+    for t in &plan.tests {
+        let markers: &[&str] = match t.framework {
+            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::GoTest => &["go.mod"],
+            Framework::CargoTest => &["Cargo.toml"],
+            Framework::JUnit => JAVA_BUILDS,
+            Framework::Pytest => &[],
+        };
+        let dir = nearest_any(root, parent(&t.path), markers);
+        let rel = t
+            .path
+            .strip_prefix(dir.as_str())
+            .unwrap_or(&t.path)
+            .trim_start_matches('/');
+        let item = match t.framework {
+            Framework::GoTest => match parent(rel) {
+                "" => ".".to_string(),
+                d => format!("./{d}"),
+            },
+            Framework::CargoTest => cargo_test_target(rel),
+            Framework::JUnit => java_class(rel),
+            _ => rel.to_string(),
+        };
+        if t.framework == Framework::GoTest {
+            let pkg = go_pkgs
+                .entry(dir.clone())
+                .or_default()
+                .entry(item.clone())
+                .or_default();
+            pkg.0.insert(t.path.clone());
+            pkg.1.insert(test_id(root, t));
+        }
+        let group = groups.entry((t.framework, dir)).or_default();
+        group.0.insert(item);
+        group.1.insert(test_id(root, t));
+    }
+    let full = plan.mode == Mode::Full;
+    groups
+        .into_iter()
+        .flat_map(|((framework, dir), (items, tests))| {
+            if framework == Framework::GoTest && !full {
+                if let Some(pkgs) = go_pkgs.get(&dir) {
+                    return go_commands(root, &dir, pkgs);
+                }
+            }
+            let items: Vec<String> = items.into_iter().collect();
+            let whole_package =
+                framework == Framework::CargoTest && items.iter().any(String::is_empty);
+            let exact = !full && !whole_package;
+            let (program, mut args): (&str, Vec<String>) = match framework {
+                // `--no-install`: never fetch a runner from the network.
+                Framework::Vitest => ("npx", strs(&["--no-install", "vitest", "run"])),
+                Framework::Jest => ("npx", strs(&["--no-install", "jest"])),
+                Framework::Pytest => ("pytest", Vec::new()),
+                Framework::GoTest => ("go", strs(&["test"])),
+                Framework::CargoTest => ("cargo", strs(&["test"])),
+                Framework::JUnit if root.join(&dir).join("pom.xml").is_file() => {
+                    ("mvn", strs(&["test"]))
+                }
+                Framework::JUnit if root.join(&dir).join("gradlew").is_file() => {
+                    ("./gradlew", strs(&["test"]))
+                }
+                Framework::JUnit => ("gradle", strs(&["test"])),
+            };
+            if full {
+                if framework == Framework::GoTest {
+                    args.push("./...".into());
+                }
+            } else if framework == Framework::CargoTest {
+                // Unit tests (an empty item) need the whole package; integration
+                // test crates can run alone.
+                if !items.iter().any(String::is_empty) {
+                    for item in &items {
+                        args.push("--test".into());
+                        args.push(item.clone());
+                    }
+                }
+            } else if framework == Framework::JUnit {
+                if program == "mvn" {
+                    args.push(format!("-Dtest={}", items.join(",")));
+                    args.push("-Dsurefire.failIfNoSpecifiedTests=false".into());
+                } else {
+                    for item in &items {
+                        args.push("--tests".into());
+                        args.push(item.clone());
+                    }
+                }
+            } else {
+                if framework == Framework::Jest {
+                    args.push("--runTestsByPath".into());
+                }
+                args.extend(items);
+            }
+            vec![RunCmd {
+                dir,
+                program: program.to_string(),
+                args,
+                tests: tests.into_iter().collect(),
+                exact,
+                funcs: Vec::new(),
+                run_ids: Vec::new(),
+            }]
+        })
+        .collect()
+}
+
+/// Go package item (`.`, `./pkg`) -> (its selected repo-relative test
+/// files, their test ids).
+type GoPackages = BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>;
+
+/// The `go test` commands for the selected packages of one module (bead
+/// yonk-85m.12). A package whose selected files name their test functions
+/// runs only those, with `-run '^(TestA|TestB)$'`. A package runs whole when
+/// every one of its test files is selected, when any of its test files has
+/// `TestMain`, when a selected file holds suite methods or `var _ =`
+/// registrations, or when anything is uncertain (a file that can't be
+/// listed, read or parsed, or a selection with no test functions): those
+/// share one plain `go test` command, run first. Test ids stay per package
+/// either way; a `-run` command also carries its function names
+/// ([`RunCmd::funcs`]), the unit of its flaky history.
+///
+/// `-run` packages share one command whenever the union of their names
+/// matches, in each of them, exactly the functions selected there (bead
+/// yonk-ll97): one `go test` builds and runs its packages in parallel, so a
+/// selection spanning packages is not slower than `go test ./...`. A
+/// package one of whose other functions shares a name in that union starts
+/// a separate command instead, so no command runs an unselected test.
+fn go_commands(root: &Path, dir: &str, pkgs: &GoPackages) -> Vec<RunCmd> {
+    let mut whole: (Vec<String>, BTreeSet<String>) = Default::default();
+    let mut groups: Vec<GoRunGroup> = Vec::new();
+    for (item, (files, ids)) in pkgs {
+        match go_selected_funcs(root, files) {
+            Some((selected, all)) => {
+                let pkg = GoRunPkg {
+                    item: item.clone(),
+                    ids: ids.clone(),
+                    selected,
+                    all,
+                };
+                match groups.iter_mut().find(|g| g.admits(&pkg)) {
+                    Some(group) => {
+                        group.names.extend(pkg.selected.iter().cloned());
+                        group.pkgs.push(pkg);
+                    }
+                    None => groups.push(GoRunGroup {
+                        names: pkg.selected.clone(),
+                        pkgs: vec![pkg],
+                    }),
+                }
+            }
+            None => {
+                whole.0.push(item.clone());
+                whole.1.extend(ids.iter().cloned());
+            }
+        }
+    }
+    let cmd = |items: Vec<String>, ids: BTreeSet<String>, funcs: Vec<String>, run_ids| {
+        let mut args = strs(&["test"]);
+        args.extend(items);
+        if !funcs.is_empty() {
+            let alts: Vec<String> = funcs.iter().map(|n| regex_quote(n)).collect();
+            args.push("-run".into());
+            args.push(format!("^({})$", alts.join("|")));
+        }
+        RunCmd {
+            dir: dir.to_string(),
+            program: "go".into(),
+            args,
+            tests: ids.into_iter().collect(),
+            exact: true,
+            funcs,
+            run_ids,
+        }
+    };
+    let mut out = Vec::new();
+    if !whole.0.is_empty() {
+        out.push(cmd(whole.0, whole.1, Vec::new(), Vec::new()));
+    }
+    for group in groups {
+        let mut run_ids = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut items = Vec::new();
+        for pkg in group.pkgs {
+            for id in &pkg.ids {
+                run_ids.extend(pkg.selected.iter().map(|f| format!("{id}#{f}")));
+            }
+            ids.extend(pkg.ids);
+            items.push(pkg.item);
+        }
+        // Every package runs every name: the plain product, as before.
+        if group.names.len() * ids.len() == run_ids.len() {
+            run_ids.clear();
+        }
+        let funcs = group.names.into_iter().collect();
+        out.push(cmd(items, ids, funcs, run_ids.into_iter().collect()));
+    }
+    out
+}
+
+/// One package limited to some of its test functions.
+struct GoRunPkg {
+    item: String,
+    ids: BTreeSet<String>,
+    /// The functions to run.
+    selected: BTreeSet<String>,
+    /// Every test function of the package.
+    all: BTreeSet<String>,
+}
+
+/// Packages that share one `go test -run` command.
+struct GoRunGroup {
+    /// The union of the packages' selected functions: the `-run` names.
+    names: BTreeSet<String>,
+    pkgs: Vec<GoRunPkg>,
+}
+
+impl GoRunGroup {
+    /// Whether `pkg` can join without any package, `pkg` included, running
+    /// a function it did not select.
+    fn admits(&self, pkg: &GoRunPkg) -> bool {
+        let runs_only_selected =
+            |p: &GoRunPkg, name: &String| p.selected.contains(name) || !p.all.contains(name);
+        self.names.iter().all(|n| runs_only_selected(pkg, n))
+            && pkg
+                .selected
+                .iter()
+                .all(|n| self.pkgs.iter().all(|p| runs_only_selected(p, n)))
+    }
+}
+
+/// The test functions to pass to `-run` for one package's selected test
+/// files, with every test function of the package, or `None` when the whole
+/// package must run. Each test file of the package directory is read and
+/// parsed once.
+fn go_selected_funcs(
+    root: &Path,
+    files: &BTreeSet<String>,
+) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
+    let pkg_dir = parent(files.iter().next()?);
+    let mut all: Vec<String> = std::fs::read_dir(root.join(pkg_dir))
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with("_test.go"))
+        .map(|name| {
+            if pkg_dir.is_empty() {
+                name
+            } else {
+                format!("{pkg_dir}/{name}")
+            }
+        })
+        .collect();
+    all.sort();
+    // Every test file selected (or a selected one not on disk): the plain
+    // package run is both exact and certain.
+    if files.iter().any(|f| all.binary_search(f).is_err()) || all.len() == files.len() {
+        return None;
+    }
+    let mut names = BTreeSet::new();
+    let mut every = BTreeSet::new();
+    for path in &all {
+        let src = std::fs::read_to_string(root.join(path)).ok()?;
+        let funcs = yonk_core::verify::go::test_functions(&src)?;
+        if funcs.has_main {
+            return None;
+        }
+        if files.contains(path) {
+            if funcs.indirect {
+                return None;
+            }
+            names.extend(funcs.names.iter().cloned());
+        }
+        every.extend(funcs.names);
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some((names, every))
+}
+
+/// `name` with Go regexp (RE2) metacharacters escaped. Go identifiers have
+/// none, so this is a guard, not a rewrite.
+fn regex_quote(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if r"\.+*?()|[]{}^$/".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn strs(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+/// Run every runner command; the exit code is 0 only if all pass, flaky
+/// tests included. Each command's outcome goes into the flaky history.
+fn run_tests(
+    root: &Path,
+    cmds: Vec<RunCmd>,
+    log: &mut FlakyLog,
+    flaky: &[FlakyTest],
+) -> Result<ExitCode> {
+    // Taken before anything runs: the inputs the tests see.
+    let fingerprint = worktree_fingerprint(root);
+    let mut failed = false;
+    let mut failed_flaky: BTreeSet<&str> = BTreeSet::new();
+    for cmd in cmds {
+        let dir = root.join(&cmd.dir);
+        eprintln!(
+            "yonk verify: running `{} {}` in {}",
+            cmd.program,
+            cmd.args.join(" "),
+            if cmd.dir.is_empty() { "." } else { &cmd.dir }
+        );
+        let status = Command::new(&cmd.program)
+            .args(&cmd.args)
+            .current_dir(&dir)
+            .status()
+            .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+        if let Some(fp) = &fingerprint {
+            record_outcome(&mut log.history, &cmd, status.success(), fp);
+        }
+        if !status.success() {
+            failed = true;
+            let ran = cmd.history_ids();
+            failed_flaky.extend(
+                flaky
+                    .iter()
+                    .filter(|f| cmd.tests.contains(&f.id) || ran.contains(&f.id))
+                    .map(|f| f.id.as_str()),
+            );
+        }
+    }
+    if fingerprint.is_some() {
+        log.save();
+    }
+    if !failed_flaky.is_empty() {
+        let names: Vec<&str> = failed_flaky.into_iter().collect();
+        eprintln!(
+            "yonk verify: a failing run includes known flaky tests ({}); the failure still counts, rerun to confirm",
+            names.join(", ")
+        );
+    }
+    Ok(if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Flaky tracking (bead `yonk-i17j`, on `yonk_core::verify::flaky`).
+
+/// The repo's flaky history and where it is saved (`None` outside git).
+pub(crate) struct FlakyLog {
+    path: Option<PathBuf>,
+    pub history: History,
+}
+
+impl FlakyLog {
+    /// Load the history from the common git dir of `root`. A missing or
+    /// broken file is an empty history: tracking never breaks verify.
+    pub(crate) fn load(root: &Path) -> FlakyLog {
+        let path = yonk_core::stats::find_git_common_dir(root, None, None)
+            .map(|common| flaky::history_path(&common));
+        let history = path.as_deref().map_or_else(History::new, History::load);
+        FlakyLog { path, history }
+    }
+
+    /// Save the history; a failure is a warning, never an error.
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        if let Err(e) = self.history.save(path) {
+            eprintln!(
+                "yonk verify: could not save the flaky-test history to {}: {e}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Print one warning per flaky test in the selection. They still run.
+fn warn_flaky(flaky: &[FlakyTest]) {
+    for f in flaky {
+        eprintln!(
+            "yonk verify: {} (still run; a failure still counts)",
+            f.message()
+        );
+    }
+}
+
+/// Record one runner command's outcome for the tests it ran
+/// ([`RunCmd::history_ids`]), under `fingerprint`. A pass is a pass for
+/// each of them. A failure is recorded only when the command ran exactly
+/// one test (one Go function, for a `-run` command), because otherwise it
+/// is not known which test failed. Returns how many runs were recorded.
+fn record_outcome(history: &mut History, cmd: &RunCmd, passed: bool, fingerprint: &str) -> usize {
+    let ids = cmd.history_ids();
+    if passed {
+        for id in &ids {
+            history.record(id, Outcome::Pass, fingerprint);
+        }
+        return ids.len();
+    }
+    match ids.as_slice() {
+        [id] if cmd.exact => {
+            history.record(id, Outcome::Fail, fingerprint);
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Untracked paths left out of [`worktree_fingerprint`]: runner caches and
+/// build output that tests write themselves (`.pytest_cache`, `__pycache__`,
+/// `node_modules`, ...). Counting them would change the fingerprint between
+/// two runs of the same code and hide every flip.
+fn runner_output(path: &str) -> bool {
+    const DIRS: &[&str] = &[
+        "__pycache__",
+        "node_modules",
+        "target",
+        "coverage",
+        "dist",
+        "build",
+        "out",
+    ];
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let is_dir = parts.peek().is_some();
+        if part.starts_with('.') || (is_dir && DIRS.contains(&part)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A fingerprint of the whole worktree: `HEAD`'s tree, the diff of tracked
+/// files against it, and every untracked (not ignored) file except runner
+/// output. Any edit changes it, so only a rerun of exactly the same code
+/// can count as a flip: a test that fails after any change is never called
+/// flaky for it. `None` when git can't answer (then nothing is recorded).
+pub(crate) fn worktree_fingerprint(root: &Path) -> Option<String> {
+    let tree = git_bytes(root, &["rev-parse", "HEAD^{tree}"])?;
+    let diff = git_bytes(
+        root,
+        &[
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "HEAD",
+            "--",
+        ],
+    )?;
+    let untracked = git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let mut parts: Vec<Vec<u8>> = vec![tree, diff];
+    let mut paths: Vec<&[u8]> = untracked
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .collect();
+    paths.sort_unstable();
+    for path in paths {
+        let Ok(rel) = std::str::from_utf8(path) else {
+            parts.push(path.to_vec());
+            continue;
+        };
+        if runner_output(rel) {
+            continue;
+        }
+        parts.push(path.to_vec());
+        // An unreadable file still counts by name.
+        parts.push(std::fs::read(root.join(rel)).unwrap_or_default());
+    }
+    Some(flaky::fingerprint(&parts))
+}
+
+/// Files that mark the root of a Maven or Gradle build.
+const JAVA_BUILDS: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts"];
+
+/// The `cargo test --test` name of an integration test (`tests/x.rs`,
+/// `tests/x/main.rs`) relative to its crate, or `""` for unit tests, which
+/// run with the whole package.
+fn cargo_test_target(rel: &str) -> String {
+    let Some(rest) = rel.strip_prefix("tests/") else {
+        return String::new();
+    };
+    match rest.split_once('/') {
+        Some((name, "main.rs")) => name.to_string(),
+        Some(_) => String::new(),
+        None => rest.strip_suffix(".rs").unwrap_or(rest).to_string(),
+    }
+}
+
+/// The class a JUnit test file holds: fully qualified under a `java/` source
+/// root (`src/test/java/a/b/CTest.java` -> `a.b.CTest`), else its file stem.
+fn java_class(rel: &str) -> String {
+    let stem = rel.strip_suffix(".java").unwrap_or(rel);
+    let qualified = stem
+        .rfind("/java/")
+        .map(|i| &stem[i + "/java/".len()..])
+        .or_else(|| stem.strip_prefix("java/"));
+    match qualified {
+        Some(q) => q.replace('/', "."),
+        None => stem.rsplit('/').next().unwrap_or(stem).to_string(),
+    }
+}
+
+/// The nearest directory at or above `dir` holding any of `markers`, or the
+/// root (`""`), which is also the answer when `markers` is empty.
+fn nearest_any(root: &Path, dir: &str, markers: &[&str]) -> String {
+    let mut dir = dir;
+    loop {
+        if markers.iter().any(|m| root.join(dir).join(m).is_file()) || dir.is_empty() {
+            return dir.to_string();
+        }
+        dir = parent(dir);
+    }
+}
+
+/// The parent directory of a repo-relative path (`""` for the root).
+fn parent(path: &str) -> &str {
+    path.rfind('/').map_or("", |i| &path[..i])
+}
+
+/// The nearest directory at or above repo-relative `dir` holding `marker`,
+/// or the root (`""`).
+fn nearest(root: &Path, dir: &str, marker: &str) -> String {
+    let mut dir = dir;
+    loop {
+        if root.join(dir).join(marker).is_file() {
+            return dir.to_string();
+        }
+        if dir.is_empty() {
+            return String::new();
+        }
+        dir = parent(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tf(path: &str, framework: Framework) -> TestFile {
+        TestFile {
+            path: path.into(),
+            framework,
+        }
+    }
+
+    fn plan_with(mode: Mode, tests: Vec<TestFile>) -> Plan {
+        Plan {
+            base: "abc".into(),
+            mode,
+            reason: None,
+            changed: Vec::new(),
+            unmapped: Vec::new(),
+            total_tests: tests.len(),
+            tests,
+        }
+    }
+
+    #[test]
+    fn inert_paths_are_docs_and_git_metadata_only() {
+        for (path, want) in [
+            ("README.md", true),
+            (".gitignore", true),
+            ("web/.gitignore", true),
+            (".git-blame-ignore-revs", true),
+            (".gitattributes", false),
+            (".gitignore.py", false),
+            ("gitignore", false),
+            (".dockerignore", false),
+            ("docs/x.RST", true),
+            ("a.adoc", true),
+            ("requirements.txt", false),
+            ("package.json", false),
+            ("src/a.ts", false),
+            ("Makefile", false),
+        ] {
+            assert_eq!(is_inert(path), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn commands_group_by_framework_and_root() {
+        let dir = std::env::temp_dir().join(format!("yonk-verify-cmds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("web/src")).unwrap();
+        std::fs::create_dir_all(dir.join("svc/pkg")).unwrap();
+        std::fs::write(dir.join("web/package.json"), "{}").unwrap();
+        std::fs::write(dir.join("svc/go.mod"), "module x\n").unwrap();
+        let tests = vec![
+            tf("web/src/a.test.ts", Framework::Vitest),
+            tf("web/b.spec.ts", Framework::Vitest),
+            tf("j/c.test.js", Framework::Jest),
+            tf("tests/test_a.py", Framework::Pytest),
+            tf("svc/pkg/a_test.go", Framework::GoTest),
+            tf("svc/pkg/b_test.go", Framework::GoTest),
+            tf("svc/root_test.go", Framework::GoTest),
+        ];
+        let cmds = commands(&dir, &plan_with(Mode::Selected, tests.clone()));
+        let got: Vec<(String, String)> = cmds
+            .iter()
+            .map(|c| (c.dir.clone(), format!("{} {}", c.program, c.args.join(" "))))
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("web", "npx --no-install vitest run b.spec.ts src/a.test.ts"),
+            ("", "npx --no-install jest --runTestsByPath j/c.test.js"),
+            ("", "pytest tests/test_a.py"),
+            ("svc", "go test . ./pkg"),
+        ]
+        .iter()
+        .map(|(d, c)| (d.to_string(), c.to_string()))
+        .collect();
+        assert_eq!(got, want);
+
+        let full = commands(&dir, &plan_with(Mode::Full, tests));
+        let got: Vec<String> = full
+            .iter()
+            .map(|c| {
+                format!("{} {}", c.program, c.args.join(" "))
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "npx --no-install vitest run",
+                "npx --no-install jest",
+                "pytest",
+                "go test ./..."
+            ]
+        );
+        assert_eq!(
+            test_id(&dir, &tf("svc/pkg/a_test.go", Framework::GoTest)),
+            "svc:./pkg"
+        );
+        assert_eq!(
+            test_id(&dir, &tf("tests/test_a.py", Framework::Pytest)),
+            "tests/test_a.py"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn go_commands_run_only_selected_test_functions() {
+        const A_TEST: &str = "package a\n\nimport \"testing\"\n\nfunc TestA1(t *testing.T) {}\nfunc TestA2(t *testing.T) {}\nfunc BenchmarkA(b *testing.B) {}\n";
+        const B_TEST: &str = "package a\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n";
+        const MAIN: &str = "package a\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\nfunc TestB(t *testing.T) {}\n";
+        const SUITE: &str =
+            "package a\n\nfunc (s *FooSuite) TestBar() {}\nfunc TestBaz(t *testing.T) {}\n";
+        const BROKEN: &str = "package a\nfunc TestB(t *testing.T) {\n";
+        const NO_TESTS: &str = "package a\nfunc BenchmarkZ(b *testing.B) {}\n";
+        const C_TEST: &str = "package a\n\nimport \"testing\"\n\nfunc TestC(t *testing.T) {}\n";
+        const D_TEST: &str = "package a\n\nimport \"testing\"\n\nfunc TestD(t *testing.T) {}\n";
+        /// (name, files on disk besides `go.mod` and `a.go`, selected
+        /// tests, wanted commands as "args | ids")
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, &'a str)],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let cases: &[Case] = &[
+            (
+                "one of two test files selected: its functions only",
+                &[("a_test.go", A_TEST), ("b_test.go", B_TEST)],
+                &["a_test.go"],
+                &["test . -run ^(TestA1|TestA2)$ | ."],
+            ),
+            (
+                "every test file selected: the whole package",
+                &[("a_test.go", A_TEST), ("b_test.go", B_TEST)],
+                &["a_test.go", "b_test.go"],
+                &["test . | ."],
+            ),
+            (
+                "TestMain in an unselected file: the whole package",
+                &[("a_test.go", A_TEST), ("b_test.go", MAIN)],
+                &["a_test.go"],
+                &["test . | ."],
+            ),
+            (
+                "a test file that doesn't parse: the whole package",
+                &[("a_test.go", A_TEST), ("b_test.go", BROKEN)],
+                &["a_test.go"],
+                &["test . | ."],
+            ),
+            (
+                "testify suite methods in the selected file: the whole package",
+                &[("a_test.go", SUITE), ("b_test.go", B_TEST)],
+                &["a_test.go"],
+                &["test . | ."],
+            ),
+            (
+                "selected file with no test functions: the whole package",
+                &[("a_test.go", A_TEST), ("z_test.go", NO_TESTS)],
+                &["z_test.go"],
+                &["test . | ."],
+            ),
+            (
+                "packages with the same names share a command; whole runs first",
+                &[
+                    ("a_test.go", A_TEST),
+                    ("b_test.go", B_TEST),
+                    ("p/a_test.go", A_TEST),
+                    ("p/b_test.go", B_TEST),
+                    ("q/b_test.go", B_TEST),
+                    ("r/a_test.go", A_TEST),
+                    ("r/b_test.go", B_TEST),
+                ],
+                &["a_test.go", "p/a_test.go", "q/b_test.go", "r/b_test.go"],
+                &[
+                    "test ./q | ./q",
+                    "test . ./p -run ^(TestA1|TestA2)$ | .,./p",
+                    "test ./r -run ^(TestB)$ | ./r",
+                ],
+            ),
+            (
+                "packages with different names share one command (yonk-ll97)",
+                &[
+                    ("p/a_test.go", A_TEST),
+                    ("p/b_test.go", B_TEST),
+                    ("q/c_test.go", C_TEST),
+                    ("q/d_test.go", D_TEST),
+                ],
+                &["p/a_test.go", "q/c_test.go"],
+                &["test ./p ./q -run ^(TestA1|TestA2|TestC)$ | ./p,./q"],
+            ),
+            (
+                "a joining package must not run another's unselected function",
+                &[
+                    ("p/a_test.go", A_TEST),
+                    ("p/c_test.go", C_TEST),
+                    ("q/c_test.go", C_TEST),
+                    ("q/d_test.go", D_TEST),
+                ],
+                &["p/a_test.go", "q/c_test.go"],
+                &[
+                    "test ./p -run ^(TestA1|TestA2)$ | ./p",
+                    "test ./q -run ^(TestC)$ | ./q",
+                ],
+            ),
+            (
+                "nor run one of its own unselected functions",
+                &[
+                    ("p/c_test.go", C_TEST),
+                    ("p/d_test.go", D_TEST),
+                    ("q/a_test.go", A_TEST),
+                    ("q/c_test.go", C_TEST),
+                ],
+                &["p/c_test.go", "q/a_test.go"],
+                &[
+                    "test ./p -run ^(TestC)$ | ./p",
+                    "test ./q -run ^(TestA1|TestA2)$ | ./q",
+                ],
+            ),
+            (
+                "a later package joins the first group it fits",
+                &[
+                    ("p/a_test.go", A_TEST),
+                    ("p/b_test.go", B_TEST),
+                    ("q/a_test.go", A_TEST),
+                    ("q/c_test.go", C_TEST),
+                    ("r/c_test.go", C_TEST),
+                    ("r/d_test.go", D_TEST),
+                ],
+                &["p/a_test.go", "q/c_test.go", "r/d_test.go"],
+                &[
+                    "test ./p ./r -run ^(TestA1|TestA2|TestD)$ | ./p,./r",
+                    "test ./q -run ^(TestC)$ | ./q",
+                ],
+            ),
+        ];
+        for (i, (name, files, selected, want)) in cases.iter().enumerate() {
+            let dir =
+                std::env::temp_dir().join(format!("yonk-verify-gorun-{}-{i}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("go.mod"), "module x\n").unwrap();
+            std::fs::write(dir.join("a.go"), "package a\n").unwrap();
+            for (path, src) in *files {
+                let p = dir.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, src).unwrap();
+            }
+            let tests = selected.iter().map(|p| tf(p, Framework::GoTest)).collect();
+            let got: Vec<String> = commands(&dir, &plan_with(Mode::Selected, tests))
+                .iter()
+                .map(|c| {
+                    assert_eq!((c.program.as_str(), c.dir.as_str()), ("go", ""), "{name}");
+                    assert!(c.exact, "{name}");
+                    // The `-run` names are the command's flaky-history unit.
+                    let run = c.args.iter().skip_while(|a| *a != "-run").nth(1);
+                    let alts = c.funcs.iter().map(|f| regex_quote(f)).collect::<Vec<_>>();
+                    let want_run = (!c.funcs.is_empty()).then(|| format!("^({})$", alts.join("|")));
+                    assert_eq!(run, want_run.as_ref(), "{name}");
+                    format!("{} | {}", c.args.join(" "), c.tests.join(","))
+                })
+                .collect();
+            assert_eq!(got, *want, "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn merged_go_run_command_records_each_package_own_functions() {
+        let dir = std::env::temp_dir().join(format!("yonk-verify-gomerge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, src) in [
+            ("go.mod", "module x\n"),
+            ("p/a_test.go", "package p\nfunc TestA(t *testing.T) {}\n"),
+            ("p/b_test.go", "package p\nfunc TestB(t *testing.T) {}\n"),
+            ("q/c_test.go", "package q\nfunc TestC(t *testing.T) {}\n"),
+            ("q/d_test.go", "package q\nfunc TestD(t *testing.T) {}\n"),
+        ] {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, src).unwrap();
+        }
+        let tests = vec![
+            tf("p/a_test.go", Framework::GoTest),
+            tf("q/c_test.go", Framework::GoTest),
+        ];
+        let cmds = commands(&dir, &plan_with(Mode::Selected, tests));
+        assert_eq!(cmds.len(), 1);
+        let c = &cmds[0];
+        assert_eq!(c.args.join(" "), "test ./p ./q -run ^(TestA|TestC)$");
+        // Never `./p#TestC`: package p has no TestC.
+        assert_eq!(c.history_ids(), ["./p#TestA", "./q#TestC"]);
+        let mut h = History::new();
+        assert_eq!(record_outcome(&mut h, c, true, "fp"), 2);
+        assert!(h.runs("./p#TestC").is_empty());
+        assert_eq!(
+            flaky_ids(&c.tests, &cmds),
+            ["./p", "./q", "./p#TestA", "./q#TestC"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regex_quote_escapes_metacharacters() {
+        assert_eq!(regex_quote("TestA_1"), "TestA_1");
+        assert_eq!(regex_quote("a.b|c$"), r"a\.b\|c\$");
+    }
+
+    #[test]
+    fn commands_for_cargo_and_junit() {
+        let dir = std::env::temp_dir().join(format!("yonk-verify-jvm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in [
+            "geo/tests",
+            "app/src",
+            "mvn/src/test/java/a",
+            "grd/src/test/java",
+        ] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for f in [
+            "geo/Cargo.toml",
+            "app/Cargo.toml",
+            "mvn/pom.xml",
+            "grd/build.gradle",
+        ] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let tests = vec![
+            tf("geo/tests/area.rs", Framework::CargoTest),
+            tf("geo/tests/big/main.rs", Framework::CargoTest),
+            tf("app/src/main.rs", Framework::CargoTest),
+            tf("app/tests/x.rs", Framework::CargoTest),
+            tf("mvn/src/test/java/a/BTest.java", Framework::JUnit),
+            tf("mvn/src/test/java/a/CTest.java", Framework::JUnit),
+            tf("grd/src/test/java/DTest.java", Framework::JUnit),
+        ];
+        let got: Vec<(String, String)> = commands(&dir, &plan_with(Mode::Selected, tests))
+            .iter()
+            .map(|c| (c.dir.clone(), format!("{} {}", c.program, c.args.join(" "))))
+            .collect();
+        let want = [
+            // A unit test selected: the whole package.
+            ("app", "cargo test"),
+            ("geo", "cargo test --test area --test big"),
+            ("grd", "gradle test --tests DTest"),
+            (
+                "mvn",
+                "mvn test -Dtest=a.BTest,a.CTest -Dsurefire.failIfNoSpecifiedTests=false",
+            ),
+        ]
+        .map(|(d, c)| (d.to_string(), c.to_string()));
+        assert_eq!(got, want);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commands_carry_their_test_ids_and_exactness() {
+        let dir = std::env::temp_dir().join(format!("yonk-verify-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["svc/pkg", "geo/tests", "app/src"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("svc/go.mod"), "module x\n").unwrap();
+        std::fs::write(dir.join("geo/Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("app/Cargo.toml"), "").unwrap();
+        let tests = vec![
+            tf("tests/test_a.py", Framework::Pytest),
+            tf("tests/test_b.py", Framework::Pytest),
+            tf("svc/pkg/a_test.go", Framework::GoTest),
+            tf("svc/pkg/b_test.go", Framework::GoTest),
+            tf("geo/tests/area.rs", Framework::CargoTest),
+            tf("app/src/lib.rs", Framework::CargoTest),
+        ];
+        let got = |mode| -> Vec<(String, Vec<String>, bool)> {
+            commands(&dir, &plan_with(mode, tests.clone()))
+                .into_iter()
+                .map(|c| (c.program, c.tests, c.exact))
+                .collect()
+        };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got(Mode::Selected),
+            [
+                (
+                    "pytest".into(),
+                    ids(&["tests/test_a.py", "tests/test_b.py"]),
+                    true
+                ),
+                // Two files of one package: one id.
+                ("go".into(), ids(&["svc:./pkg"]), true),
+                // A unit test runs the whole package: not exact.
+                ("cargo".into(), ids(&["app/src/lib.rs"]), false),
+                ("cargo".into(), ids(&["geo/tests/area.rs"]), true),
+            ]
+        );
+        // Full mode runs whole suites: never exact.
+        assert!(got(Mode::Full).iter().all(|(_, _, exact)| !exact));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_outcome_table() {
+        fn cmd(tests: &[&str], exact: bool) -> RunCmd {
+            RunCmd {
+                dir: String::new(),
+                program: "pytest".into(),
+                args: Vec::new(),
+                tests: tests.iter().map(|s| s.to_string()).collect(),
+                exact,
+                funcs: Vec::new(),
+                run_ids: Vec::new(),
+            }
+        }
+        /// A `go test <pkgs> -run` command limited to `funcs`.
+        fn go_run(pkgs: &[&str], funcs: &[&str]) -> RunCmd {
+            RunCmd {
+                program: "go".into(),
+                funcs: funcs.iter().map(|s| s.to_string()).collect(),
+                ..cmd(pkgs, true)
+            }
+        }
+        use Outcome::{Fail as F, Pass as P};
+        /// (name, command, passed, last recorded outcome per test)
+        type Case<'a> = (&'a str, RunCmd, bool, &'a [(&'a str, Option<Outcome>)]);
+        let cases: &[Case] = &[
+            ("pass of one", cmd(&["a"], true), true, &[("a", Some(P))]),
+            (
+                "pass of several counts for each",
+                cmd(&["a", "b"], true),
+                true,
+                &[("a", Some(P)), ("b", Some(P))],
+            ),
+            (
+                "inexact pass still passed",
+                cmd(&["a"], false),
+                true,
+                &[("a", Some(P))],
+            ),
+            (
+                "failure of exactly one",
+                cmd(&["a"], true),
+                false,
+                &[("a", Some(F))],
+            ),
+            (
+                "failure of several: unknown culprit, nothing recorded",
+                cmd(&["a", "b"], true),
+                false,
+                &[("a", None), ("b", None)],
+            ),
+            (
+                "failure of an inexact command: nothing recorded",
+                cmd(&["a"], false),
+                false,
+                &[("a", None)],
+            ),
+            // Go `-run` commands record per selected function (yonk-wl62),
+            // never under the package id that whole runs use.
+            (
+                "go -run pass: each function of each package",
+                go_run(&["./p", "./q"], &["TestA", "TestB"]),
+                true,
+                &[
+                    ("./p#TestA", Some(P)),
+                    ("./p#TestB", Some(P)),
+                    ("./q#TestA", Some(P)),
+                    ("./q#TestB", Some(P)),
+                    ("./p", None),
+                    ("./q", None),
+                ],
+            ),
+            (
+                "go -run failure of one function: recorded for it",
+                go_run(&["m:./p"], &["TestA"]),
+                false,
+                &[("m:./p#TestA", Some(F)), ("m:./p", None)],
+            ),
+            (
+                "go -run failure of two functions: unknown culprit",
+                go_run(&["./p"], &["TestA", "TestB"]),
+                false,
+                &[("./p#TestA", None), ("./p#TestB", None), ("./p", None)],
+            ),
+            (
+                "go -run failure of one function in two packages: unknown",
+                go_run(&["./p", "./q"], &["TestA"]),
+                false,
+                &[("./p#TestA", None), ("./q#TestA", None)],
+            ),
+            (
+                "whole go package: the package id, as before",
+                RunCmd {
+                    program: "go".into(),
+                    ..cmd(&["./p"], true)
+                },
+                false,
+                &[("./p", Some(F))],
+            ),
+        ];
+        for (name, c, passed, want) in cases {
+            let mut h = History::new();
+            let n = record_outcome(&mut h, c, *passed, "fp");
+            assert_eq!(
+                n,
+                want.iter().filter(|(_, o)| o.is_some()).count(),
+                "{name}"
+            );
+            for (id, outcome) in *want {
+                let got = h.runs(id).last().map(|r| r.outcome);
+                assert_eq!(got, *outcome, "{name}: {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn flaky_ids_add_go_function_ids() {
+        let go = RunCmd {
+            dir: String::new(),
+            program: "go".into(),
+            args: Vec::new(),
+            tests: vec!["./p".into()],
+            exact: true,
+            funcs: vec!["TestA".into(), "TestB".into()],
+            run_ids: Vec::new(),
+        };
+        let whole = RunCmd {
+            tests: vec!["./q".into()],
+            funcs: Vec::new(),
+            ..go.clone()
+        };
+        let ids = vec!["./p".to_string(), "./q".to_string()];
+        assert_eq!(
+            flaky_ids(&ids, &[whole, go.clone()]),
+            ["./p", "./q", "./p#TestA", "./p#TestB"]
+        );
+
+        // A flaky function is reported; the package's subset passes did
+        // not touch the package id's history.
+        let mut h = History::new();
+        for passed in [false, true, false] {
+            let one = RunCmd {
+                funcs: vec!["TestA".into()],
+                ..go.clone()
+            };
+            record_outcome(&mut h, &one, passed, "fp");
+        }
+        let flaky = h.flaky_among(&flaky_ids(&ids, &[go]), &FlakyPolicy::default());
+        let got: Vec<&str> = flaky.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(got, ["./p#TestA"]);
+        assert!(h.runs("./p").is_empty());
+    }
+
+    #[test]
+    fn runner_output_table() {
+        for (path, skip) in [
+            (".pytest_cache/v/cache/lastfailed", true),
+            ("tests/__pycache__/x.pyc", true),
+            ("web/node_modules/a/index.js", true),
+            ("target/debug/x", true),
+            (".env.local", true),
+            ("src/new.py", false),
+            ("tests/test_new.py", false),
+            // A file named like a skipped dir is still an input.
+            ("build", false),
+            ("src/out.ts", false),
+        ] {
+            assert_eq!(runner_output(path), skip, "{path}");
+        }
+    }
+
+    #[test]
+    fn worktree_fingerprint_tracks_every_relevant_change() {
+        let dir = std::env::temp_dir().join(format!("yonk-verify-fp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&dir)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        std::fs::write(dir.join("src/a.py"), "x = 1\n").unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+        let fp = || worktree_fingerprint(&dir).expect("a git repo");
+        let clean = fp();
+        assert_eq!(fp(), clean, "stable without changes");
+
+        // Runner output does not count.
+        std::fs::create_dir_all(dir.join(".pytest_cache")).unwrap();
+        std::fs::write(dir.join(".pytest_cache/lastfailed"), "{}").unwrap();
+        std::fs::create_dir_all(dir.join("src/__pycache__")).unwrap();
+        std::fs::write(dir.join("src/__pycache__/a.pyc"), "x").unwrap();
+        assert_eq!(fp(), clean, "runner caches are ignored");
+
+        // A tracked edit, an untracked file and its content all count.
+        std::fs::write(dir.join("src/a.py"), "x = 2\n").unwrap();
+        let edited = fp();
+        assert_ne!(edited, clean);
+        std::fs::write(dir.join("src/b.py"), "y = 1\n").unwrap();
+        let added = fp();
+        assert_ne!(added, edited);
+        std::fs::write(dir.join("src/b.py"), "y = 2\n").unwrap();
+        assert_ne!(fp(), added);
+
+        // Back to the committed code: back to the same fingerprint.
+        std::fs::remove_file(dir.join("src/b.py")).unwrap();
+        std::fs::write(dir.join("src/a.py"), "x = 1\n").unwrap();
+        assert_eq!(fp(), clean);
+
+        assert!(worktree_fingerprint(&std::env::temp_dir().join("yonk-no-such-dir")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tooling_needles_table() {
+        let nox: &[&str] = &["noxfile", "nox"];
+        for (path, want) in [
+            ("noxfile.py", Some(nox)),
+            ("Gulpfile.js", Some(&["Gulpfile", "gulp"][..])),
+            ("magefile.go", Some(&["magefile", "mage"][..])),
+            ("benchmarks/utils.py", Some(&["benchmarks"][..])),
+            ("bench/deep/x.go", Some(&["bench"][..])),
+            ("docs/conf.py", Some(&["docs"][..])),
+            // Test setup is never tooling, even under a tooling dir.
+            ("docs/conftest.py", None),
+            ("benchmarks/sub/conftest.py", None),
+            // Only at the repo root.
+            ("src/noxfile.py", None),
+            ("src/benchmarks/utils.py", None),
+            // Shipped code and anything else (`tasks.py` is often Celery).
+            ("tasks.py", None),
+            ("src/packaging/tags.py", None),
+            ("setup.py", None),
+            ("conftest.py", None),
+            ("benchmarks", None),
+            ("benchmarks/", None),
+            ("benchmarksx/a.py", None),
+        ] {
+            assert_eq!(tooling_needles(path), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn runner_lines_drop_lint_sections() {
+        let toml = "[tool.pytest.ini_options]\naddopts = '-p tasks.x'\n\
+                    [tool.ruff.lint.per-file-ignores]\n'tasks/*.py' = ['T20']\n\
+                    [[tool.mypy.overrides]]\nmodule = 'tasks'\n[project]\nname = 'p'\n";
+        let kept = runner_lines("pyproject.toml", toml);
+        assert!(kept.contains("-p tasks.x"), "{kept}");
+        assert!(kept.contains("name = 'p'"), "{kept}");
+        assert!(!kept.contains("T20"), "{kept}");
+        assert!(!kept.contains("module = 'tasks'"), "{kept}");
+        // Other formats are kept whole.
+        let json = "{\"ruff\": \"tasks\"}";
+        assert_eq!(runner_lines("package.json", json), json);
+    }
+
+    #[test]
+    fn preview_truncates() {
+        let items: Vec<String> = (0..5).map(|i| i.to_string()).collect();
+        assert_eq!(preview(&items), "0, 1, 2 and 2 more");
+        assert_eq!(preview(&items[..2]), "0, 1");
+    }
+}

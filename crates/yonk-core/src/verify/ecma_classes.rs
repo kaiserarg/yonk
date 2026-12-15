@@ -1,0 +1,1056 @@
+//! TypeScript / JavaScript classes whose methods are dependency-graph
+//! symbols of their own (bead yonk-gcah), the way `python_classes.rs` splits
+//! Python classes.
+//!
+//! Without this, a class is one symbol, and a library whose classes use one
+//! another (luxon's `DateTime` and `Duration`) is one strongly connected
+//! hub: a change to any method reaches every test that touches any class,
+//! however the tests import it (a barrel like `src/luxon.js` only forwards
+//! names). Here a method `m` of a class `C` becomes the symbol `C.m`, and a
+//! symbol depends on `C.m` when its source mentions `m` (as `obj.m`, a bare
+//! `m`, a destructured `{ m }`, or a string `"m"`), and only for a test that
+//! also reaches `C` itself (see `graph.rs`). An accessor `get m` / `set m`
+//! is mentioned by `m`. A private `#m` stays part of the class (`#` marks
+//! a repeated name in entity names).
+//!
+//! JavaScript calls a method without naming it in a few ways, and each one
+//! keeps the method (or the whole class) unsplit, or makes the code doing
+//! it mention every member ([`ANY_MEMBER`](super::scan::ANY_MEMBER)):
+//!
+//! - protocol names the language and runtimes call on objects
+//!   ([`PROTOCOL_NAMES`]: `toString`, `valueOf`, `toJSON`, `then`, `next`,
+//!   `constructor`, ...) and computed names (`[Symbol.iterator]()`) stay
+//!   part of the class;
+//! - a class splits only when it is a top-level declaration (exported or
+//!   not) with a unique name, no decorators (on it or its members), no
+//!   `static {}` block, that no top-level statement passes to a call
+//!   (`Object.assign(C.prototype, mixin)`, `register(C)`), and whose
+//!   `extends` is nothing or a name; a base from outside the repo
+//!   (`extends Error`, `extends HTMLElement`, a framework's `Component`)
+//!   calls overrides by name from code the map doesn't see, so the graph
+//!   splits a class only when every base resolves to a split class in the
+//!   repo, and a family splits together or not at all (see `graph.rs`);
+//! - a computed member access whose key is built at run time
+//!   (`obj["get" + name]`, ``obj[`${unit}s`]``, `this[normalize(unit)]`),
+//!   `Reflect.*`, `Object.getOwnPropertyNames` and friends, `eval`,
+//!   `Function` and `with` mention every member. A key that is a variable,
+//!   a property or index arithmetic (`obj[key]`, `values[unit]`,
+//!   `match[cursor + i]` with a local counter `i`) is not: the name it holds
+//!   was written as a literal or a property name somewhere the test runs,
+//!   which mentions it, unless a name built by concatenation or a template
+//!   may reach the variable: assigned to it, or passed by a caller (in any
+//!   file) of the function whose parameter it is (bead yonk-liyg; see
+//!   `forward.rs`). Nor is a call to a function of the same file that
+//!   returns only string literals (`this[Duration.normalizeUnit(unit)]`,
+//!   bead yonk-kh18): the code mentions the function, which mentions the
+//!   names (see `LiteralCalls`).
+//!
+//! `this.m` in a method of a top-level class `C` (arrow functions in
+//! between keep `this`), and the name of a method `m` of `C` itself,
+//! mention `m` only in `C`'s lineage: its bases and subclasses at any
+//! distance (bead yonk-j2rm; see `graph.rs`), not in every class that
+//! has an `m`. Luxon's `DateTime.toJSON` calls `this.toISO()`, which is
+//! never `Duration.toISO`. Where `this` may be another object the plain
+//! mention stays: a `this` some other function binds (`function () {}`,
+//! an object literal's method, a field initializer), a class expression
+//! or nested class, a class whose `prototype` its file touches
+//! (`C.prototype.m.call(o)`, borrowed methods), a class that keeps its
+//! methods, and a name the symbol also mentions any other way.
+//! `inst.m` on a `const inst = new C(...)` (or a static factory of `C`)
+//! of the same function goes the same way (bead yonk-88k3, see
+//! `local_receivers.rs`): luxon's `DateTime.fromObject` calls
+//! `inst.toISO()`.
+//!
+//! Residual risk, accepted: a member name that reaches a computed access
+//! from outside the code the test runs (a JSON fixture, an environment
+//! variable), or a built name passed along in a way `forward.rs` doesn't
+//! follow (an anonymous callback, an object); a method called with
+//! another `this` from another file (`C.prototype.m.call(o)`, `o.f =
+//! c.m; o.f()`), which then reaches `o`'s members; a third-party library
+//! calling a method of a base-less in-repo class by a name outside
+//! [`PROTOCOL_NAMES`] (a duck-typed plugin hook); and non-JS callers
+//! (templates).
+
+use super::scan::{ClassInfo, ImportScan};
+use crate::parse::{named_children, text};
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
+
+/// Method names the language, Node, browsers or test runners call on
+/// objects without the repo naming them: coercion and serialization,
+/// thenables and iterators, the iterable and set-like protocols, DOM event
+/// listeners, Jest's asymmetric matchers, Node's legacy `inspect`.
+const PROTOCOL_NAMES: &[&str] = &[
+    "constructor",
+    "toString",
+    "toLocaleString",
+    "valueOf",
+    "toJSON",
+    "then",
+    "catch",
+    "finally",
+    "next",
+    "return",
+    "throw",
+    "length",
+    "size",
+    "has",
+    "keys",
+    "values",
+    "entries",
+    "forEach",
+    "handleEvent",
+    "inspect",
+    "asymmetricMatch",
+    "toAsymmetricMatcher",
+    "getExpectedType",
+    "jasmineToString",
+];
+
+/// Callees that look members up by a name given at run time, or list them.
+const DYNAMIC_CALLS: &[&str] = &[
+    "eval",
+    "Function",
+    "Object.getOwnPropertyNames",
+    "Object.getOwnPropertyDescriptors",
+    "Object.getOwnPropertyDescriptor",
+    "Object.defineProperty",
+    "Object.defineProperties",
+];
+
+/// Record the module's classes in `out.classes`, the split methods in
+/// `out.members`, and where its code looks members up by a computed name
+/// in `out.dynamic_at`.
+pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
+    // Top-level class declarations, and names top-level code passes to a
+    // call (which may wrap or extend the class).
+    let mut candidates: Vec<Node> = Vec::new();
+    let mut passed: BTreeSet<&str> = BTreeSet::new();
+    for stmt in named_children(root) {
+        let decl = match stmt.kind() {
+            "export_statement" => stmt
+                .child_by_field_name("declaration")
+                .or_else(|| stmt.child_by_field_name("value")),
+            _ => Some(stmt),
+        };
+        match decl.map(|d| d.kind()) {
+            Some("class_declaration" | "abstract_class_declaration" | "class") => {
+                let decl = decl.expect("matched Some");
+                // `export @dec class` puts the decorator on the statement.
+                if !has_child(stmt, "decorator") {
+                    candidates.push(decl);
+                }
+            }
+            Some("function_declaration" | "generator_function_declaration") => {}
+            _ => passed.extend(call_arguments(stmt, src)),
+        }
+    }
+
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut all: Vec<Node> = Vec::new();
+    let mut keys = LiteralCalls::new(root);
+    let mut forward_index = forward::Index::new(root, src);
+    // Classes whose `prototype` the file touches: their methods may run
+    // with another `this` (`C.prototype.m.call(o)`, borrowed methods).
+    let mut prototyped: BTreeSet<&str> = BTreeSet::new();
+    let mut this_members: Vec<(&str, usize)> = Vec::new();
+    let mut lexical: Vec<Node> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "member_expression" => {
+                let object = n.child_by_field_name("object");
+                let property = n
+                    .child_by_field_name("property")
+                    .filter(|p| p.kind() == "property_identifier");
+                match (object, property) {
+                    (Some(o), Some(p)) if o.kind() == "this" => {
+                        if let Some(class) = own_class(n, src) {
+                            this_members.push((class, p.start_byte()));
+                        }
+                    }
+                    (Some(o), Some(p)) if text(p, src) == "prototype" => {
+                        prototyped.insert(text(o, src));
+                    }
+                    _ => {}
+                }
+            }
+            // A method's own name calls nothing: at most, through `super`
+            // or an override, a member of its class's lineage.
+            "method_definition" | "method_signature" | "abstract_method_signature" => {
+                let name = n
+                    .child_by_field_name("name")
+                    .filter(|p| p.kind() == "property_identifier");
+                if let Some((name, class)) = name.zip(method_class(n, src)) {
+                    this_members.push((class, name.start_byte()));
+                }
+            }
+            "lexical_declaration" => lexical.push(n),
+            "class_declaration" | "abstract_class_declaration" | "class" => {
+                all.push(n);
+                if let Some(name) = n.child_by_field_name("name") {
+                    *counts.entry(text(name, src)).or_default() += 1;
+                }
+            }
+            "subscript_expression" => {
+                // `{ a: 1, b: 2 }[key]`, `[x, y][i]`: a literal has no methods.
+                let literal = n
+                    .child_by_field_name("object")
+                    .is_some_and(|o| matches!(o.kind(), "object" | "array"));
+                if !literal
+                    && !written(n)
+                    && n.child_by_field_name("index")
+                        .is_some_and(|k| !static_key(k, src, &mut keys))
+                {
+                    match own_class(n, src) {
+                        Some(class) => out
+                            .class_dynamic_at
+                            .push((class.to_string(), n.start_byte())),
+                        None => out.dynamic_at.push(n.start_byte()),
+                    }
+                }
+                // `o[k]` where `k` may hold a name built elsewhere (bead yonk-liyg).
+                else if let Some(key) = n
+                    .child_by_field_name("index")
+                    .filter(|k| !literal && !written(n) && k.kind() == "identifier")
+                {
+                    match forward_index.key(key) {
+                        forward::Key::Written => {}
+                        forward::Key::Built => out.dynamic_at.push(n.start_byte()),
+                        forward::Key::Forwarded(entries) => {
+                            out.forwarded.push((entries, n.start_byte()))
+                        }
+                    }
+                }
+            }
+            "call_expression" | "new_expression" => {
+                let callee = n
+                    .child_by_field_name("function")
+                    .or_else(|| n.child_by_field_name("constructor"));
+                if callee.is_some_and(|c| dynamic_callee(c, src)) && !only_counted(n, src) {
+                    out.dynamic_at.push(n.start_byte());
+                }
+            }
+            "with_statement" => out.dynamic_at.push(n.start_byte()),
+            // `const { [key]: v } = obj` reads `obj[key]`.
+            "computed_property_name"
+                if n.parent().is_some_and(|p| p.kind() == "pair_pattern")
+                    && named_children(n)
+                        .first()
+                        .is_some_and(|k| !static_key(*k, src, &mut keys)) =>
+            {
+                out.dynamic_at.push(n.start_byte())
+            }
+            _ => {}
+        }
+        stack.extend(named_children(n));
+    }
+
+    forward::imported_calls(&mut forward_index, out);
+    local_receivers::scan(&lexical, &candidates, src, &mut this_members);
+    out.this_members.extend(
+        this_members
+            .into_iter()
+            .filter(|(class, _)| !prototyped.contains(class))
+            .map(|(class, at)| (class.to_string(), at)),
+    );
+
+    for class in all {
+        let name = class
+            .child_by_field_name("name")
+            .map_or("", |n| text(n, src));
+        let split = !name.is_empty()
+            && candidates.contains(&class)
+            && counts.get(name) == Some(&1)
+            && !passed.contains(name)
+            && !has_child(class, "decorator");
+        let members = split.then(|| methods(class, src)).flatten();
+        match (members, bases(class, src).filter(|_| split)) {
+            (Some(members), Some(bases)) => {
+                for m in members {
+                    out.members.push(format!("{name}.{m}"));
+                }
+                out.classes.push(ClassInfo {
+                    name: name.to_string(),
+                    bases,
+                    whole: false,
+                    local: false,
+                });
+            }
+            _ => out.classes.push(ClassInfo {
+                name: name.to_string(),
+                bases: all_bases(class, src),
+                whole: true,
+                // A class in a function keeps its bases' methods too.
+                local: false,
+            }),
+        }
+    }
+    out.classes
+        .sort_by(|a, b| (a.whole, &a.name).cmp(&(b.whole, &b.name)));
+}
+
+fn has_child(node: Node, kind: &str) -> bool {
+    let mut cursor = node.walk();
+    let found = node.children(&mut cursor).any(|c| c.kind() == kind);
+    found
+}
+
+/// The identifiers passed as call (or `new`) arguments anywhere in `node`.
+fn call_arguments<'s>(node: Node, src: &'s str) -> Vec<&'s str> {
+    let mut out = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "arguments" {
+            let mut inner = named_children(n);
+            while let Some(a) = inner.pop() {
+                if matches!(a.kind(), "identifier" | "type_identifier") {
+                    out.push(text(a, src));
+                }
+                inner.extend(named_children(a));
+            }
+            continue;
+        }
+        stack.extend(named_children(n));
+    }
+    out
+}
+
+/// The `extends` expressions of `class` (TypeScript's `implements` names
+/// only types).
+fn extends(class: Node) -> Vec<Node> {
+    let Some(heritage) = named_children(class)
+        .into_iter()
+        .find(|c| c.kind() == "class_heritage")
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for child in named_children(heritage) {
+        match child.kind() {
+            // TypeScript: `extends_clause` holds the value(s).
+            "extends_clause" => {
+                let mut cursor = child.walk();
+                out.extend(
+                    child
+                        .children_by_field_name("value", &mut cursor)
+                        .filter(|v| v.is_named()),
+                );
+            }
+            "implements_clause" | "comment" => {}
+            // JavaScript: the expression itself.
+            _ => out.push(child),
+        }
+    }
+    out
+}
+
+/// The bases of `class` that must resolve to split classes, or `None` if
+/// the class can't be split (`extends mixin(Base)`, any other expression).
+fn bases(class: Node, src: &str) -> Option<Vec<String>> {
+    extends(class)
+        .into_iter()
+        .map(|b| {
+            matches!(b.kind(), "identifier" | "member_expression").then(|| text(b, src).to_string())
+        })
+        .collect()
+}
+
+/// Every name in the `extends` of a class that keeps its methods, call
+/// arguments included (`extends mixin(Base)`): those keep theirs too.
+fn all_bases(class: Node, src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = extends(class);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "identifier" | "member_expression" => out.push(text(n, src).to_string()),
+            _ => stack.extend(named_children(n)),
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The members of `class` (entity names: `m`, `get m`, `#m`) that only
+/// code naming them can call, or `None` if the class can't be split (a
+/// `static {}` block or a decorator in its body).
+fn methods(class: Node, src: &str) -> Option<Vec<String>> {
+    let body = class.child_by_field_name("body")?;
+    // Member name -> its entity names, and whether every binding of the
+    // name is a plain method.
+    let mut plain: BTreeMap<&str, (Vec<String>, bool)> = BTreeMap::new();
+    for member in named_children(body) {
+        match member.kind() {
+            "method_definition" | "method_signature" | "abstract_method_signature" => {
+                let name_node = member.child_by_field_name("name")?;
+                let name = text(name_node, src);
+                if !matches!(
+                    name_node.kind(),
+                    "property_identifier" | "private_property_identifier"
+                ) {
+                    // `[Symbol.iterator]()` runs unnamed; `["run"]()` and
+                    // `"run"()` define `run` under another spelling.
+                    if !name.starts_with("[Symbol.") {
+                        return None;
+                    }
+                    continue;
+                }
+                let entity = entity_name(member, name, src);
+                // A setter runs on `o[k] = v` with any key (see `written`).
+                let ok = !has_child(member, "decorator")
+                    && !PROTOCOL_NAMES.contains(&name)
+                    && !name.starts_with('#')
+                    && !entity.starts_with("set ");
+                let e = plain.entry(name).or_insert((Vec::new(), true));
+                e.0.push(entity);
+                e.1 &= ok;
+            }
+            "public_field_definition" | "field_definition" => {
+                // A field is set up by the constructor: part of the class.
+                let name = member
+                    .child_by_field_name("name")
+                    .or_else(|| member.child_by_field_name("property"))
+                    .map(|n| text(n, src));
+                if has_child(member, "decorator") {
+                    return None;
+                }
+                if let Some(name) = name {
+                    plain.entry(name).or_insert((Vec::new(), true)).1 = false;
+                }
+            }
+            "comment" | "index_signature" => {}
+            // `static {}`, a decorator before a member: the class's own
+            // code may reach any method.
+            _ => return None,
+        }
+    }
+    let mut out: Vec<String> = plain
+        .into_values()
+        .filter(|(_, ok)| *ok)
+        .flat_map(|(names, _)| names)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
+/// The entity name of method `member` called `name`: `get name` and `set
+/// name` for accessors (see `parse/ecma.rs`).
+fn entity_name(member: Node, name: &str, src: &str) -> String {
+    let mut cursor = member.walk();
+    let accessor = member
+        .children(&mut cursor)
+        .take_while(|c| c.kind() != "property_identifier" && text(*c, src) != name)
+        .find(|c| matches!(c.kind(), "get" | "set"))
+        .map(|c| c.kind());
+    match accessor {
+        Some(a) => format!("{a} {name}"),
+        None => name.to_string(),
+    }
+}
+
+/// Whether a computed key names only what some code wrote literally: a
+/// literal, a variable, a property, arithmetic on them, or a call to a
+/// function of this file that returns only string literals (see
+/// [`LiteralCalls`]). A key built by any other call, string concatenation
+/// or a template with substitutions is not.
+fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> bool {
+    match key.kind() {
+        "identifier"
+        | "number"
+        | "string"
+        | "true"
+        | "false"
+        | "null"
+        | "undefined"
+        | "this"
+        | "member_expression"
+        | "subscript_expression"
+        | "update_expression"
+        | "private_property_identifier" => true,
+        "template_string" => !has_child(key, "template_substitution"),
+        "call_expression" => calls.literal(key, src),
+        "parenthesized_expression"
+        | "unary_expression"
+        | "non_null_expression"
+        | "as_expression"
+        | "satisfies_expression" => named_children(key)
+            .first()
+            .is_some_and(|k| static_key(*k, src, calls)),
+        "ternary_expression" => ["consequence", "alternative"].iter().all(|f| {
+            key.child_by_field_name(f)
+                .is_some_and(|k| static_key(k, src, calls))
+        }),
+        "assignment_expression" => key
+            .child_by_field_name("right")
+            .is_some_and(|k| static_key(k, src, calls)),
+        "binary_expression" => {
+            let (Some(left), Some(right)) = (
+                key.child_by_field_name("left"),
+                key.child_by_field_name("right"),
+            ) else {
+                return false;
+            };
+            let op = key.child_by_field_name("operator").map(|o| text(o, src));
+            let operands = static_key(left, src, calls) && static_key(right, src, calls);
+            match op {
+                // `i + 1` and `cursor + i` for a counter `i` are
+                // arithmetic; `"get" + name` and `a + b` may build a name.
+                Some("+") => operands && (numeric(left, src) || numeric(right, src)),
+                _ => operands,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Whether `node` is a number literal or a local counter (bead yonk-fr6y):
+/// a variable of the function using it, declared in a block or `for` around
+/// the use, that is only ever given number literals (`let i;`, `i = 0`,
+/// `i += 2`, `i++`) and otherwise only read. luxon's `simpleParse` reads
+/// `match[cursor + i]` in its loop; a `+` with one such operand is index
+/// arithmetic like `n + 1`, with the same accepted risk (a string `cursor`
+/// would give `"get0"`). A `var` needs a number initializer, since it may
+/// redeclare a parameter and keep its value.
+fn numeric(node: Node, src: &str) -> bool {
+    if node.kind() == "number" {
+        return true;
+    }
+    if node.kind() != "identifier" {
+        return false;
+    }
+    let name = text(node, src);
+    let number = |v: Option<Node>| v.is_some_and(|v| v.kind() == "number");
+    // The nearest block or `for` of the same function declaring `name`.
+    let mut scope = None;
+    let mut n = node.parent();
+    while let Some(p) = n {
+        let decls = match p.kind() {
+            "statement_block" => named_children(p),
+            "for_statement" => p.child_by_field_name("initializer").into_iter().collect(),
+            "function_declaration"
+            | "function_expression"
+            | "function"
+            | "arrow_function"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "method_definition"
+            | "class_body"
+            | "program" => {
+                // A `var` belongs to the whole function: check every use.
+                return scope.is_some() && every_use_numeric(p, name, src);
+            }
+            _ => Vec::new(),
+        };
+        if scope.is_some() {
+            n = p.parent();
+            continue;
+        }
+        let declarator = decls
+            .into_iter()
+            .filter(|d| matches!(d.kind(), "lexical_declaration" | "variable_declaration"))
+            .flat_map(|d| named_children(d).into_iter().map(move |v| (d, v)))
+            .find(|(_, v)| {
+                v.kind() == "variable_declarator"
+                    && v.child_by_field_name("name")
+                        .is_some_and(|x| x.kind() == "identifier" && text(x, src) == name)
+            });
+        if let Some((decl, v)) = declarator {
+            let lexical =
+                decl.kind() == "lexical_declaration" && text(decl, src).starts_with("let");
+            if !lexical && !number(v.child_by_field_name("value")) {
+                return false;
+            }
+            scope = Some(p);
+            if lexical {
+                break;
+            }
+        }
+        n = p.parent();
+    }
+    scope.is_some_and(|scope| every_use_numeric(scope, name, src))
+}
+
+/// Whether every use of `name` in `scope` (nested functions included)
+/// gives it a number literal or only reads it.
+fn every_use_numeric(scope: Node, name: &str, src: &str) -> bool {
+    let number = |v: Option<Node>| v.is_some_and(|v| v.kind() == "number");
+    identifiers(scope, name, src).into_iter().all(|id| {
+        if id.kind() != "identifier" {
+            return false;
+        }
+        let id = unwrapped(id);
+        let Some(p) = id.parent() else {
+            return false;
+        };
+        let target = |field: &str| p.child_by_field_name(field) == Some(id);
+        match p.kind() {
+            "variable_declarator" if target("name") => {
+                number(p.child_by_field_name("value")) || p.child_by_field_name("value").is_none()
+            }
+            "assignment_expression" | "augmented_assignment_expression" if target("left") => {
+                number(p.child_by_field_name("right"))
+            }
+            "update_expression" => true,
+            "variable_declarator" | "pair" => target("value"),
+            "binary_expression"
+            | "subscript_expression"
+            | "member_expression"
+            | "assignment_expression"
+            | "augmented_assignment_expression"
+            | "arguments"
+            | "array"
+            | "return_statement"
+            | "ternary_expression"
+            | "unary_expression"
+            | "expression_statement"
+            | "template_substitution"
+            | "if_statement"
+            | "while_statement"
+            | "do_statement"
+            | "switch_statement"
+            | "sequence_expression" => true,
+            _ => false,
+        }
+    })
+}
+
+/// Calls whose result is always one of the string literals written in the
+/// called function (bead yonk-kh18): luxon's `this[Duration.normalizeUnit(unit)]`,
+/// where `normalizeUnit` returns a value of `{ hour: "hours", ... }[unit]`.
+/// Such a key names only what the function mentions, and the code calling
+/// it mentions the function, so the graph reaches those members through it.
+///
+/// The callee must be `f(...)` for a top-level `function f` of this file,
+/// or `C.m(...)` for a `static m()` of a top-level class `C` of this file;
+/// neither async nor a generator. Every use of `f` must call it (a use
+/// that passes, shadows or reassigns it may stand for another function);
+/// `C` must never be reassigned, aliased or passed to a call, and no
+/// `X.m = ...` anywhere in the file may replace `m`. Every `return` of the
+/// function must give a string literal, an `a ? b : c`, `a || b`, `a ?? b`
+/// or `a && b` of such values, a lookup in an object or array literal of
+/// such values, or a local variable only ever initialized to such a value
+/// and only read. Anything else (a parameter, a call, a module constant)
+/// keeps the key dynamic.
+///
+/// Residual risk, accepted: another file replacing `C.m` or `f` at run
+/// time (as with any method), and a lookup like `{...}["toString"]` that
+/// yields an inherited function rather than one of the values (no member
+/// is named by a function's source text).
+struct LiteralCalls<'t> {
+    root: Node<'t>,
+    /// Callee source text -> the answer, so each callee is checked once.
+    seen: BTreeMap<String, bool>,
+}
+
+/// How deep [`literal_value`] follows variables before giving up.
+const MAX_LITERAL_DEPTH: usize = 8;
+
+impl<'t> LiteralCalls<'t> {
+    fn new(root: Node<'t>) -> Self {
+        LiteralCalls {
+            root,
+            seen: BTreeMap::new(),
+        }
+    }
+
+    /// Whether `call` always returns a string literal of its callee.
+    fn literal(&mut self, call: Node, src: &str) -> bool {
+        if has_child(call, "optional_chain") {
+            return false;
+        }
+        let Some(callee) = call.child_by_field_name("function") else {
+            return false;
+        };
+        let key = text(callee, src);
+        if let Some(&known) = self.seen.get(key) {
+            return known;
+        }
+        let function = match callee.kind() {
+            "identifier" => top_function(self.root, key, src),
+            "member_expression" if !has_child(callee, "optional_chain") => {
+                match (
+                    callee.child_by_field_name("object"),
+                    callee.child_by_field_name("property"),
+                ) {
+                    (Some(c), Some(m))
+                        if c.kind() == "identifier" && m.kind() == "property_identifier" =>
+                    {
+                        static_method(self.root, text(c, src), text(m, src), src)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let ok = function.is_some_and(|f| returns_literals(f, src));
+        self.seen.insert(key.to_string(), ok);
+        ok
+    }
+}
+
+/// Uses of the variable `name` in `node` (all of it): identifiers, and the
+/// shorthand `{ name }` of an object or a destructuring pattern.
+fn identifiers<'t>(node: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
+    let mut out = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if matches!(
+            n.kind(),
+            "identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+        ) && text(n, src) == name
+        {
+            out.push(n);
+        }
+        stack.extend(named_children(n));
+    }
+    out
+}
+
+/// The declaration of `function name` at the top level of `root`, if it is
+/// the only binding of `name` and every other use of `name` calls it.
+fn top_function<'t>(root: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut decls = named_children(root).into_iter().filter_map(|stmt| {
+        let decl = match stmt.kind() {
+            "export_statement" => stmt.child_by_field_name("declaration")?,
+            _ => stmt,
+        };
+        (decl.kind() == "function_declaration"
+            && decl
+                .child_by_field_name("name")
+                .is_some_and(|n| text(n, src) == name))
+        .then_some(decl)
+    });
+    let decl = decls.next()?;
+    if decls.next().is_some() || has_child(decl, "async") {
+        return None;
+    }
+    let own_name = decl.child_by_field_name("name");
+    let only_called = identifiers(root, name, src).into_iter().all(|id| {
+        Some(id) == own_name
+            || id.kind() == "identifier"
+                && id.parent().is_some_and(|p| {
+                    p.kind() == "call_expression" && p.child_by_field_name("function") == Some(id)
+                })
+    });
+    only_called.then_some(decl)
+}
+
+/// The `static method()` of the top-level class `class` of `root`, if it is
+/// the class's only member of that name, `class` is only used in ways that
+/// can't hand it to other code (never reassigned, aliased, passed or
+/// returned), and nothing assigns to a property `method`.
+fn static_method<'t>(root: Node<'t>, class: &str, method: &str, src: &str) -> Option<Node<'t>> {
+    let mut classes = Vec::new();
+    let mut stack = vec![root];
+    let mut patched = false;
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "class_declaration" | "abstract_class_declaration" | "class"
+                if n.child_by_field_name("name")
+                    .is_some_and(|c| text(c, src) == class) =>
+            {
+                classes.push(n)
+            }
+            "assignment_expression" | "augmented_assignment_expression" => {
+                // `X.m = f`, `X["m"] = f`.
+                patched |= n.child_by_field_name("left").is_some_and(|l| {
+                    let key = match l.kind() {
+                        "member_expression" => l.child_by_field_name("property"),
+                        "subscript_expression" => l.child_by_field_name("index"),
+                        _ => None,
+                    };
+                    key.is_some_and(|k| text(k, src).trim_matches(['"', '\'', '`']) == method)
+                });
+            }
+            _ => {}
+        }
+        stack.extend(named_children(n));
+    }
+    let [decl] = classes[..] else {
+        return None;
+    };
+    let top = decl.parent().and_then(|p| match p.kind() {
+        "export_statement" => p.parent(),
+        _ => Some(p),
+    });
+    if patched
+        || !matches!(
+            decl.kind(),
+            "class_declaration" | "abstract_class_declaration"
+        )
+        || top.map(|t| t.kind()) != Some("program")
+    {
+        return None;
+    }
+    // Uses that can't hand `class` to code that might replace `method`:
+    // `C.x`, `new C()`, `x instanceof C`, `extends C`, exports, types.
+    let escapes = identifiers(root, class, src).into_iter().any(|id| {
+        let outer = unwrapped(id);
+        id.kind() != "identifier"
+            || !outer.parent().is_some_and(|p| match p.kind() {
+                "member_expression" => p.child_by_field_name("object") == Some(outer),
+                "new_expression" => p.child_by_field_name("constructor") == Some(outer),
+                "binary_expression" => p
+                    .child_by_field_name("operator")
+                    .is_some_and(|o| text(o, src) == "instanceof"),
+                "class_declaration" | "abstract_class_declaration" => {
+                    p.child_by_field_name("name") == Some(outer)
+                }
+                "class_heritage" | "extends_clause" | "export_specifier" | "export_statement"
+                | "type_query" => true,
+                _ => false,
+            })
+    });
+    if escapes {
+        return None;
+    }
+    let body = decl.child_by_field_name("body")?;
+    let mut members = named_children(body).into_iter().filter(|m| {
+        m.child_by_field_name("name")
+            .or_else(|| m.child_by_field_name("property"))
+            .is_some_and(|n| text(n, src) == method)
+    });
+    let member = members.next()?;
+    let plain = member.kind() == "method_definition"
+        && member
+            .child_by_field_name("name")
+            .is_some_and(|n| n.kind() == "property_identifier")
+        && has_child(member, "static")
+        && !["async", "get", "set", "*"]
+            .iter()
+            .any(|k| has_child(member, k));
+    (members.next().is_none() && plain).then_some(member)
+}
+
+/// `node`, or the outermost `(node)`, `node!`, `node as T` or `node
+/// satisfies T` around it: what holds that decides how `node` is used.
+fn unwrapped(node: Node) -> Node {
+    let mut node = node;
+    while let Some(w) = node.parent().filter(|w| {
+        matches!(
+            w.kind(),
+            "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        )
+    }) {
+        node = w;
+    }
+    node
+}
+
+/// Whether every `return` of `function` (not of functions inside it) gives
+/// a string literal (see [`literal_value`]).
+fn returns_literals(function: Node, src: &str) -> bool {
+    let Some(body) = function.child_by_field_name("body") else {
+        return false;
+    };
+    if body.kind() != "statement_block" {
+        return false;
+    }
+    let mut stack = named_children(body);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "return_statement" => {
+                let value = named_children(n)
+                    .into_iter()
+                    .find(|c| c.kind() != "comment");
+                if value.is_some_and(|v| !literal_value(v, function, src, 0)) {
+                    return false;
+                }
+            }
+            // Their returns and `this` are their own.
+            "function_declaration"
+            | "function_expression"
+            | "function"
+            | "arrow_function"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "method_definition"
+            | "class_declaration"
+            | "class" => {}
+            // `yield` would make it a generator; `await` is only in async.
+            "yield_expression" | "await_expression" => return false,
+            _ => stack.extend(named_children(n)),
+        }
+    }
+    true
+}
+
+/// Whether `value`, in `function`, is always a string literal written
+/// there (or `undefined` from a missed lookup, which names no method).
+fn literal_value(value: Node, function: Node, src: &str, depth: usize) -> bool {
+    if depth > MAX_LITERAL_DEPTH {
+        return false;
+    }
+    let lit = |v: Node| literal_value(v, function, src, depth + 1);
+    match value.kind() {
+        "string" => true,
+        "parenthesized_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "non_null_expression" => named_children(value).first().is_some_and(|v| lit(*v)),
+        "ternary_expression" => ["consequence", "alternative"]
+            .iter()
+            .all(|f| value.child_by_field_name(f).is_some_and(lit)),
+        "binary_expression" => {
+            let op = value.child_by_field_name("operator").map(|o| text(o, src));
+            matches!(op, Some("||" | "??" | "&&"))
+                && ["left", "right"]
+                    .iter()
+                    .all(|f| value.child_by_field_name(f).is_some_and(lit))
+        }
+        // `{ hour: "hours", ... }[unit]`, `["a", "b"][i]`.
+        "subscript_expression" => value.child_by_field_name("object").is_some_and(|o| {
+            let items = named_children(o)
+                .into_iter()
+                .filter(|c| c.kind() != "comment");
+            match o.kind() {
+                "object" => items
+                    .into_iter()
+                    .all(|p| p.kind() == "pair" && p.child_by_field_name("value").is_some_and(lit)),
+                "array" => items.into_iter().all(lit),
+                _ => false,
+            }
+        }),
+        "identifier" => {
+            let name = text(value, src);
+            let mut declared = false;
+            for id in identifiers(function, name, src) {
+                match id.kind() {
+                    "identifier" => {}
+                    // `{ name }` reads it; `({ name } = o)` rebinds it.
+                    "shorthand_property_identifier" => continue,
+                    _ => return false,
+                }
+                // `(name) = v` and `name! = v` rebind it.
+                let id = unwrapped(id);
+                let Some(p) = id.parent() else {
+                    return false;
+                };
+                match p.kind() {
+                    "variable_declarator" if p.child_by_field_name("name") == Some(id) => {
+                        // Declared in a nested block or function, `name`
+                        // may be another variable where it is returned.
+                        declared |= p.parent().and_then(|d| d.parent())
+                            == function.child_by_field_name("body");
+                        if p.child_by_field_name("value").is_some_and(|v| !lit(v)) {
+                            return false;
+                        }
+                    }
+                    // Reads: none of these rebinds `name`.
+                    "variable_declarator" | "pair" => {
+                        if p.child_by_field_name("value") != Some(id) {
+                            return false;
+                        }
+                    }
+                    "member_expression" | "subscript_expression" => {
+                        // `name.x = v` and `name[k] = v` set a property of
+                        // a string: no rebinding.
+                    }
+                    "return_statement"
+                    | "unary_expression"
+                    | "binary_expression"
+                    | "ternary_expression"
+                    | "arguments"
+                    | "template_substitution"
+                    | "expression_statement"
+                    | "if_statement"
+                    | "switch_statement"
+                    | "throw_statement" => {}
+                    _ => return false,
+                }
+            }
+            declared
+        }
+        _ => false,
+    }
+}
+
+/// Whether `subscript` is only written (`o[k] = v`): that calls no
+/// method, only a setter, and setters never split (see [`methods`]).
+fn written(subscript: Node) -> bool {
+    subscript.parent().is_some_and(|p| {
+        p.kind() == "assignment_expression" && p.child_by_field_name("left") == Some(subscript)
+    })
+}
+
+/// For `this[key]` or `this.name` in a method of a top-level named class
+/// (arrow functions in between keep `this`), that class's name. `None` for
+/// any other receiver, or a `this` some other function binds.
+fn own_class<'s>(access: Node, src: &'s str) -> Option<&'s str> {
+    let object = access.child_by_field_name("object")?;
+    if object.kind() != "this" {
+        return None;
+    }
+    let mut n = access.parent();
+    while let Some(p) = n {
+        match p.kind() {
+            "arrow_function" => {}
+            "method_definition" => return method_class(p, src),
+            "function_declaration"
+            | "function_expression"
+            | "function"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "class_body"
+            | "program" => return None,
+            _ => {}
+        }
+        n = p.parent();
+    }
+    None
+}
+
+/// For a method of a top-level named class declaration, that class's name.
+fn method_class<'s>(method: Node, src: &'s str) -> Option<&'s str> {
+    let class = method
+        .parent()
+        .filter(|b| b.kind() == "class_body")?
+        .parent()?;
+    let top = class.parent().and_then(|p| match p.kind() {
+        "export_statement" => p.parent(),
+        _ => Some(p),
+    });
+    if !matches!(
+        class.kind(),
+        "class_declaration" | "abstract_class_declaration"
+    ) || top.map(|t| t.kind()) != Some("program")
+    {
+        return None;
+    }
+    class.child_by_field_name("name").map(|c| text(c, src))
+}
+
+/// Whether the names `call` lists are only counted:
+/// `Object.getOwnPropertyNames(o).length`.
+fn only_counted(call: Node, src: &str) -> bool {
+    call.parent().is_some_and(|p| {
+        p.kind() == "member_expression"
+            && p.child_by_field_name("object") == Some(call)
+            && p.child_by_field_name("property")
+                .is_some_and(|q| text(q, src) == "length")
+    })
+}
+
+/// Whether calling `callee` looks members up by a computed name or lists
+/// them: `Reflect.get(o, k)`, `Object.getOwnPropertyNames(C.prototype)`.
+fn dynamic_callee(callee: Node, src: &str) -> bool {
+    if !matches!(callee.kind(), "identifier" | "member_expression") {
+        return false;
+    }
+    let name: String = text(callee, src).split_whitespace().collect();
+    let name = name.replace("?.", ".");
+    name.starts_with("Reflect.") || DYNAMIC_CALLS.contains(&name.as_str())
+}
+
+mod forward;
+mod local_receivers;
+
+#[cfg(test)]
+mod tests;

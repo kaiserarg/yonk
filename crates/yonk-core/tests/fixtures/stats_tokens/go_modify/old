@@ -1,0 +1,124 @@
+package cart
+
+import "fmt"
+
+// Fn0 computes item 0.
+func Fn0(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 0
+	}
+	fmt.Println("fn0", total)
+	return total
+}
+
+// Fn1 computes item 1.
+func Fn1(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 1
+	}
+	fmt.Println("fn1", total)
+	return total
+}
+
+// Fn2 computes item 2.
+func Fn2(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 2
+	}
+	fmt.Println("fn2", total)
+	return total
+}
+
+// Fn3 computes item 3.
+func Fn3(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 3
+	}
+	fmt.Println("fn3", total)
+	return total
+}
+
+// Fn4 computes item 4.
+func Fn4(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 4
+	}
+	fmt.Println("fn4", total)
+	return total
+}
+
+// Fn5 computes item 5.
+func Fn5(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 5
+	}
+	fmt.Println("fn5", total)
+	return total
+}
+
+// Fn6 computes item 6.
+func Fn6(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 6
+	}
+	fmt.Println("fn6", total)
+	return total
+}
+
+// Fn7 computes item 7.
+func Fn7(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 7
+	}
+	fmt.Println("fn7", total)
+	return total
+}
+
+// Fn8 computes item 8.
+func Fn8(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 8
+	}
+	fmt.Println("fn8", total)
+	return total
+}
+
+// Fn9 computes item 9.
+func Fn9(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 9
+	}
+	fmt.Println("fn9", total)
+	return total
+}
+
+// Fn10 computes item 10.
+func Fn10(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 10
+	}
+	fmt.Println("fn10", total)
+	return total
+}
+
+// Fn11 computes item 11.
+func Fn11(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v * 11
+	}
+	fmt.Println("fn11", total)
+	return total
+}
+

@@ -1,0 +1,1138 @@
+{
+  "schema": "yonk-e2e-bench/1",
+  "yonk": "yonk 0.0.1",
+  "yonk_commit": "ae93c1fe",
+  "tokenizer": "bytes/4",
+  "created": "2026-12-14T04:14:03Z",
+  "summary": {
+    "cases": 25,
+    "git": {
+      "median_time_to_green_s": 5.412,
+      "total_time_to_green_s": 131.54,
+      "median_tokens": 1033,
+      "total_tokens": 52500,
+      "conflicted_files": 53,
+      "conflict_hunks": 78,
+      "merges_conflicted": 25,
+      "red_first_builds": 2,
+      "never_green": 0
+    },
+    "yonk": {
+      "median_time_to_green_s": 5.759,
+      "total_time_to_green_s": 135.3,
+      "median_tokens": 589,
+      "total_tokens": 42511,
+      "conflicted_files": 42,
+      "conflict_hunks": 56,
+      "merges_conflicted": 21,
+      "red_first_builds": 2,
+      "never_green": 0
+    },
+    "caught_breaks": 0,
+    "yonk_breaks": 0,
+    "tokens_saved_pct": 19.0,
+    "time_saved_pct": -2.9
+  },
+  "repos": [
+    {
+      "name": "helm/helm",
+      "head": "430dbf06a571c274038ea5ded46f22360a3bc591",
+      "build": [
+        "go build ./...",
+        "go vet ./..."
+      ],
+      "cases": [
+        {
+          "repo": "helm/helm",
+          "commit": "a6179d0dd1f5",
+          "baseline_build_s": 9.242,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 2,
+            "merge_s": 0.035,
+            "build_s": 6.754,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 495,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.79,
+            "tokens": 495
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 2,
+            "merge_s": 0.168,
+            "build_s": 6.492,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 525,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.659,
+            "tokens": 525
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "helm/helm",
+          "commit": "ed5789cbdaad",
+          "baseline_build_s": 7.909,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 3,
+            "merge_s": 0.065,
+            "build_s": 5.918,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 3951,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.983,
+            "tokens": 3951
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.251,
+            "build_s": 5.944,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 255,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.195,
+            "tokens": 255
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "helm/helm",
+          "commit": "7c089bed26bd",
+          "baseline_build_s": 9.503,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.032,
+            "build_s": 7.911,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1249,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.943,
+            "tokens": 1249
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.116,
+            "build_s": 7.458,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.574,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "helm/helm",
+          "commit": "03b535d6b71d",
+          "baseline_build_s": 7.782,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.05,
+            "build_s": 7.509,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 786,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.56,
+            "tokens": 786
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.147,
+            "build_s": 7.758,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 814,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.905,
+            "tokens": 814
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {
+        "human merge builds red": 1
+      },
+      "summary": {
+        "cases": 4,
+        "git": {
+          "median_time_to_green_s": 7.175,
+          "total_time_to_green_s": 28.276,
+          "median_tokens": 1017.5,
+          "total_tokens": 6481,
+          "conflicted_files": 4,
+          "conflict_hunks": 7,
+          "merges_conflicted": 4,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 7.117,
+          "total_time_to_green_s": 28.333,
+          "median_tokens": 390.0,
+          "total_tokens": 1594,
+          "conflicted_files": 3,
+          "conflict_hunks": 4,
+          "merges_conflicted": 3,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": 75.4,
+        "time_saved_pct": -0.2
+      }
+    },
+    {
+      "name": "docker/compose",
+      "head": "0efe34149d01d05f05f33f176de96509a7eb4a3d",
+      "build": [
+        "go build ./...",
+        "go vet ./..."
+      ],
+      "cases": [
+        {
+          "repo": "docker/compose",
+          "commit": "bd96d032dfef",
+          "baseline_build_s": 4.892,
+          "git": {
+            "conflicted_files": 3,
+            "conflict_hunks": 4,
+            "merge_s": 0.018,
+            "build_s": 3.045,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2219,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 3.063,
+            "tokens": 2219
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 2,
+            "merge_s": 0.052,
+            "build_s": 3.042,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 608,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 3.094,
+            "tokens": 608
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {},
+      "summary": {
+        "cases": 1,
+        "git": {
+          "median_time_to_green_s": 3.063,
+          "total_time_to_green_s": 3.063,
+          "median_tokens": 2219,
+          "total_tokens": 2219,
+          "conflicted_files": 3,
+          "conflict_hunks": 4,
+          "merges_conflicted": 1,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 3.094,
+          "total_time_to_green_s": 3.094,
+          "median_tokens": 608,
+          "total_tokens": 608,
+          "conflicted_files": 1,
+          "conflict_hunks": 2,
+          "merges_conflicted": 1,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": 72.6,
+        "time_saved_pct": -1.0
+      }
+    },
+    {
+      "name": "prometheus/prometheus",
+      "head": "d1b193ef81573662daefb7d03f52f08eb9f25d11",
+      "build": [
+        "go build ./...",
+        "go vet -stdmethods=false -unreachable=false ./..."
+      ],
+      "cases": [
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "95abcb9bf2d0",
+          "baseline_build_s": 10.093,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.258,
+            "build_s": 7.332,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1312,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.59,
+            "tokens": 1312
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.451,
+            "build_s": 7.861,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1294,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 8.312,
+            "tokens": 1294
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "6bb984de52e7",
+          "baseline_build_s": 7.799,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.146,
+            "build_s": 8.342,
+            "fix_s": 7.959,
+            "first_build_green": false,
+            "green": true,
+            "resolve_tokens": 536,
+            "fix_tokens": 497,
+            "differs_from_human": [
+              "promql/durations_test.go"
+            ],
+            "time_to_green_s": 16.446,
+            "tokens": 1033
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.304,
+            "build_s": 7.802,
+            "fix_s": 8.105,
+            "first_build_green": false,
+            "green": true,
+            "resolve_tokens": 562,
+            "fix_tokens": 497,
+            "differs_from_human": [
+              "promql/durations_test.go"
+            ],
+            "time_to_green_s": 16.211,
+            "tokens": 1059
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "85782d1300bc",
+          "baseline_build_s": 9.199,
+          "git": {
+            "conflicted_files": 3,
+            "conflict_hunks": 3,
+            "merge_s": 0.043,
+            "build_s": 7.133,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 3618,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.176,
+            "tokens": 3618
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.33,
+            "build_s": 7.263,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2532,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.593,
+            "tokens": 2532
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "170b88946182",
+          "baseline_build_s": 7.572,
+          "git": {
+            "conflicted_files": 3,
+            "conflict_hunks": 3,
+            "merge_s": 0.134,
+            "build_s": 7.386,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 3537,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.52,
+            "tokens": 3537
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.594,
+            "build_s": 7.222,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2445,
+            "fix_tokens": 0,
+            "differs_from_human": [
+              "docs/feature_flags.md"
+            ],
+            "time_to_green_s": 7.816,
+            "tokens": 2445
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "f6beddd492fd",
+          "baseline_build_s": 7.818,
+          "git": {
+            "conflicted_files": 14,
+            "conflict_hunks": 32,
+            "merge_s": 0.112,
+            "build_s": 1.319,
+            "fix_s": 7.164,
+            "first_build_green": false,
+            "green": true,
+            "resolve_tokens": 13188,
+            "fix_tokens": 3115,
+            "differs_from_human": [
+              "CHANGELOG.md",
+              "docs/command-line/promtool.md",
+              "docs/feature_flags.md",
+              "promql/parser/parse.go",
+              "promql/promqltest/test.go"
+            ],
+            "time_to_green_s": 8.595,
+            "tokens": 16303
+          },
+          "yonk": {
+            "conflicted_files": 13,
+            "conflict_hunks": 23,
+            "merge_s": 2.008,
+            "build_s": 1.21,
+            "fix_s": 7.199,
+            "first_build_green": false,
+            "green": true,
+            "resolve_tokens": 18124,
+            "fix_tokens": 3556,
+            "differs_from_human": [
+              "CHANGELOG.md",
+              "docs/command-line/promtool.md",
+              "docs/feature_flags.md",
+              "promql/parser/ast.go",
+              "promql/parser/parse.go",
+              "promql/promqltest/test.go"
+            ],
+            "time_to_green_s": 10.417,
+            "tokens": 21680
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "29946d1eb06e",
+          "baseline_build_s": 9.898,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.049,
+            "build_s": 7.024,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 145,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.073,
+            "tokens": 145
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.461,
+            "build_s": 6.95,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.411,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "prometheus/prometheus",
+          "commit": "656a8880c958",
+          "baseline_build_s": 10.184,
+          "git": {
+            "conflicted_files": 2,
+            "conflict_hunks": 3,
+            "merge_s": 0.166,
+            "build_s": 7.514,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1826,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.68,
+            "tokens": 1826
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 1.133,
+            "build_s": 6.763,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 787,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 7.896,
+            "tokens": 787
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {
+        "human merge builds red": 1
+      },
+      "summary": {
+        "cases": 7,
+        "git": {
+          "median_time_to_green_s": 7.59,
+          "total_time_to_green_s": 62.08,
+          "median_tokens": 1826,
+          "total_tokens": 27774,
+          "conflicted_files": 25,
+          "conflict_hunks": 44,
+          "merges_conflicted": 7,
+          "red_first_builds": 2,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 7.896,
+          "total_time_to_green_s": 65.656,
+          "median_tokens": 1294,
+          "total_tokens": 29797,
+          "conflicted_files": 21,
+          "conflict_hunks": 31,
+          "merges_conflicted": 6,
+          "red_first_builds": 2,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": -7.3,
+        "time_saved_pct": -5.8
+      }
+    },
+    {
+      "name": "pallets/click",
+      "head": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+      "build": [
+        "python3 -m compileall -q src",
+        "{yonk} verify --base {base}"
+      ],
+      "cases": [
+        {
+          "repo": "pallets/click",
+          "commit": "51054b847220",
+          "baseline_build_s": 6.847,
+          "git": {
+            "conflicted_files": 2,
+            "conflict_hunks": 5,
+            "merge_s": 0.039,
+            "build_s": 5.285,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 3591,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.324,
+            "tokens": 3591
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 4,
+            "merge_s": 0.466,
+            "build_s": 5.577,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2674,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 6.044,
+            "tokens": 2674
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "831a687bc823",
+          "baseline_build_s": 6.438,
+          "git": {
+            "conflicted_files": 3,
+            "conflict_hunks": 3,
+            "merge_s": 0.046,
+            "build_s": 5.499,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2989,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.546,
+            "tokens": 2989
+          },
+          "yonk": {
+            "conflicted_files": 3,
+            "conflict_hunks": 3,
+            "merge_s": 0.469,
+            "build_s": 5.216,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 2935,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.685,
+            "tokens": 2935
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "7944461a80b7",
+          "baseline_build_s": 5.401,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.017,
+            "build_s": 5.395,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 607,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.412,
+            "tokens": 607
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.029,
+            "build_s": 5.73,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 589,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.759,
+            "tokens": 589
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "a28d839d3e68",
+          "baseline_build_s": 5.584,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.012,
+            "build_s": 4.736,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 586,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.748,
+            "tokens": 586
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.015,
+            "build_s": 4.525,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.54,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "ea811f9540a9",
+          "baseline_build_s": 5.548,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.016,
+            "build_s": 4.929,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.945,
+            "tokens": 15
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 0,
+            "merge_s": 0.025,
+            "build_s": 4.914,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 15,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.939,
+            "tokens": 15
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "8008ab93aa43",
+          "baseline_build_s": 0.77,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.016,
+            "build_s": 0.619,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 369,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.635,
+            "tokens": 369
+          },
+          "yonk": {
+            "conflicted_files": 0,
+            "conflict_hunks": 0,
+            "merge_s": 0.019,
+            "build_s": 0.556,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 0,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.575,
+            "tokens": 0
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "cbc676549ec5",
+          "baseline_build_s": 6.881,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.023,
+            "build_s": 5.302,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1865,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.325,
+            "tokens": 1865
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.095,
+            "build_s": 4.861,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 1889,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.956,
+            "tokens": 1889
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/click",
+          "commit": "240603f240a9",
+          "baseline_build_s": 5.452,
+          "git": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.026,
+            "build_s": 5.252,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 213,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 5.278,
+            "tokens": 213
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.18,
+            "build_s": 4.328,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 177,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 4.508,
+            "tokens": 177
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {},
+      "summary": {
+        "cases": 8,
+        "git": {
+          "median_time_to_green_s": 5.301,
+          "total_time_to_green_s": 37.213,
+          "median_tokens": 596.5,
+          "total_tokens": 10235,
+          "conflicted_files": 12,
+          "conflict_hunks": 14,
+          "merges_conflicted": 8,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 4.947,
+          "total_time_to_green_s": 37.006,
+          "median_tokens": 383.0,
+          "total_tokens": 8279,
+          "conflicted_files": 9,
+          "conflict_hunks": 11,
+          "merges_conflicted": 6,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": 19.1,
+        "time_saved_pct": 0.6
+      }
+    },
+    {
+      "name": "pallets/flask",
+      "head": "49943b5a94413a530761350f04e896f76e8d620e",
+      "build": [
+        "python3 -m compileall -q src",
+        "{yonk} verify --base {base}"
+      ],
+      "cases": [
+        {
+          "repo": "pallets/flask",
+          "commit": "258d68b6ff5e",
+          "baseline_build_s": 0.649,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.012,
+            "build_s": 0.51,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 462,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.522,
+            "tokens": 462
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.084,
+            "build_s": 0.469,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 355,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.553,
+            "tokens": 355
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/flask",
+          "commit": "153433f61258",
+          "baseline_build_s": 0.171,
+          "git": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.015,
+            "build_s": 0.084,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 954,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.099,
+            "tokens": 954
+          },
+          "yonk": {
+            "conflicted_files": 1,
+            "conflict_hunks": 1,
+            "merge_s": 0.043,
+            "build_s": 0.097,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 125,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.14,
+            "tokens": 125
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/flask",
+          "commit": "97c830190ff8",
+          "baseline_build_s": 0.09,
+          "git": {
+            "conflicted_files": 3,
+            "conflict_hunks": 3,
+            "merge_s": 0.018,
+            "build_s": 0.081,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 3450,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.099,
+            "tokens": 3450
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.174,
+            "build_s": 0.075,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 814,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.248,
+            "tokens": 814
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/flask",
+          "commit": "73739a29f4c1",
+          "baseline_build_s": 0.113,
+          "git": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.011,
+            "build_s": 0.077,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 515,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.088,
+            "tokens": 515
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.054,
+            "build_s": 0.077,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 513,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.131,
+            "tokens": 513
+          },
+          "caught_break": false,
+          "yonk_break": false
+        },
+        {
+          "repo": "pallets/flask",
+          "commit": "ed5b24041741",
+          "baseline_build_s": 0.15,
+          "git": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.012,
+            "build_s": 0.088,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 410,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.1,
+            "tokens": 410
+          },
+          "yonk": {
+            "conflicted_files": 2,
+            "conflict_hunks": 2,
+            "merge_s": 0.047,
+            "build_s": 0.092,
+            "fix_s": 0.0,
+            "first_build_green": true,
+            "green": true,
+            "resolve_tokens": 426,
+            "fix_tokens": 0,
+            "differs_from_human": [],
+            "time_to_green_s": 0.139,
+            "tokens": 426
+          },
+          "caught_break": false,
+          "yonk_break": false
+        }
+      ],
+      "skipped": {
+        "human merge builds red": 22
+      },
+      "summary": {
+        "cases": 5,
+        "git": {
+          "median_time_to_green_s": 0.099,
+          "total_time_to_green_s": 0.908,
+          "median_tokens": 515,
+          "total_tokens": 5791,
+          "conflicted_files": 9,
+          "conflict_hunks": 9,
+          "merges_conflicted": 5,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "yonk": {
+          "median_time_to_green_s": 0.14,
+          "total_time_to_green_s": 1.211,
+          "median_tokens": 426,
+          "total_tokens": 2233,
+          "conflicted_files": 8,
+          "conflict_hunks": 8,
+          "merges_conflicted": 5,
+          "red_first_builds": 0,
+          "never_green": 0
+        },
+        "caught_breaks": 0,
+        "yonk_breaks": 0,
+        "tokens_saved_pct": 61.4,
+        "time_saved_pct": -33.4
+      }
+    }
+  ]
+}

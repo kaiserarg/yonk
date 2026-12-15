@@ -1,0 +1,1078 @@
+//! Receiver types for the heads-up scan (bead yonk-vrhj): in `x.method`,
+//! what type is `x`, when one file alone can tell?
+//!
+//! A member want (`Cart.charge`) used to count every `x.charge` in a file
+//! that sees `Cart`. Now each receiver gets the set of types it may have:
+//!
+//! - an identifier: the types of every place in the file that binds that
+//!   name (a typed declaration or parameter, an assignment from `new T()`,
+//!   `T()`, `T{}` or a literal, a class or type definition, an import of a
+//!   module). The file's bindings are merged without scopes, which only ever
+//!   adds types. A binding the reader can't type (an untyped parameter, a
+//!   destructuring, a loop variable, a call's result) makes the receiver
+//!   [`Ty::Unknown`], and so does a name the file never binds;
+//! - `this` (TS/JS) in a class body, and a method's `self`/`cls` (Python):
+//!   the enclosing class;
+//! - `new T()`, `T()` (Python, a CapWords name), `T{}`/`&T{}` (Go), a
+//!   literal, and `ns.T` with `ns` an imported module (TS/JS, Python).
+//!
+//! The caller keeps a use unless every type is known and none of them is
+//! the member's owner or related to it ([`keep`]). Unknown stays a match.
+
+use std::collections::{HashMap, HashSet};
+
+use tree_sitter::Node;
+
+use super::Fam;
+
+/// One possible type of a receiver.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Ty {
+    /// Could be anything: the use is kept.
+    Unknown,
+    /// A literal, primitive, array, slice, map or function: never an
+    /// instance of a user class.
+    Builtin,
+    /// A module or package.
+    Module,
+    /// A class, struct, interface or type, by its simple name.
+    Named(String),
+}
+
+/// Whether a use with receiver types `tys` may reach a member of `owner`.
+/// `related(n)` tells whether type `n` may be `owner`, a subtype or a
+/// supertype of it; it is only asked about user type names.
+pub(super) fn keep(fam: Fam, tys: &[Ty], owner: &str, related: impl FnMut(&str) -> bool) -> bool {
+    if tys.is_empty() {
+        return true;
+    }
+    let mut others: Vec<&str> = Vec::new();
+    for t in tys {
+        match t {
+            Ty::Unknown => return true,
+            Ty::Builtin | Ty::Module => {}
+            Ty::Named(n) if n == owner => return true,
+            Ty::Named(n) if builtin_type(fam, n) => {}
+            Ty::Named(n) => others.push(n),
+        }
+    }
+    others.into_iter().any(related)
+}
+
+/// Library types and globals that are never a user class.
+fn builtin_type(fam: Fam, name: &str) -> bool {
+    let list: &[&str] = match fam {
+        Fam::Ts => &[
+            "Array",
+            "ReadonlyArray",
+            "Map",
+            "ReadonlyMap",
+            "Set",
+            "ReadonlySet",
+            "WeakMap",
+            "WeakSet",
+            "Promise",
+            "Date",
+            "RegExp",
+            "String",
+            "Number",
+            "Boolean",
+            "Symbol",
+            "BigInt",
+            "Error",
+            "JSON",
+            "Math",
+            "Reflect",
+            "Intl",
+            "console",
+        ],
+        Fam::Py => &[
+            "str",
+            "int",
+            "float",
+            "bool",
+            "bytes",
+            "bytearray",
+            "complex",
+            "list",
+            "dict",
+            "set",
+            "frozenset",
+            "tuple",
+            "List",
+            "Dict",
+            "Set",
+            "FrozenSet",
+            "Tuple",
+        ],
+        Fam::Go => &[
+            "bool",
+            "string",
+            "int",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint",
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "uintptr",
+            "float32",
+            "float64",
+            "complex64",
+            "complex128",
+            "byte",
+            "rune",
+            "error",
+        ],
+    };
+    list.contains(&name)
+}
+
+/// Globals an unbound TS/JS receiver name means.
+const TS_GLOBALS: [&str; 6] = ["console", "Math", "JSON", "Reflect", "Intl", "Promise"];
+
+/// How one binding site types its name.
+#[derive(Clone, Copy)]
+enum Site<'t> {
+    /// Untyped: anything.
+    Unknown,
+    /// A class or type definition of that name (a static member use).
+    Class(&'t str),
+    /// A type annotation node.
+    Type(Node<'t>),
+    /// A value expression node.
+    Value(Node<'t>),
+}
+
+/// The types of each receiver in `objects` (nodes of the tree rooted at
+/// `root`, parsed from `src`). `modules` are the file's names bound to a
+/// whole module or package by an import.
+pub(super) fn receiver_types<'t>(
+    fam: Fam,
+    root: Node<'t>,
+    src: &'t str,
+    objects: &[Node<'t>],
+    modules: &HashSet<&str>,
+) -> Vec<Vec<Ty>> {
+    if objects.is_empty() {
+        return Vec::new();
+    }
+    let text = |n: Node| src.get(n.byte_range()).unwrap_or_default();
+    let objects: Vec<Node> = objects.iter().map(|&o| unwrap(fam, o)).collect();
+    // Names whose bindings are needed.
+    let need: HashSet<&str> = objects
+        .iter()
+        .filter(|o| o.kind() == "identifier")
+        .map(|o| text(*o))
+        .collect();
+    // One walk of the file for the binding sites of those names, its type
+    // parameters, type aliases and classes.
+    let mut reader = Reader {
+        fam,
+        src,
+        type_params: HashSet::new(),
+        aliases: HashSet::new(),
+        classes: HashSet::new(),
+    };
+    let mut sites: HashMap<&str, Vec<Site>> = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        binding_sites(fam, n, src, &need, &mut sites, &mut reader);
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    objects
+        .iter()
+        .map(|&obj| {
+            let t = text(obj);
+            let module = modules.contains(t);
+            if module && obj.kind() != "identifier" {
+                return vec![Ty::Module]; // Python's `import a.b`
+            }
+            match (fam, obj.kind()) {
+                (Fam::Ts, "this") => return vec![ts_this(obj, src)],
+                (Fam::Py, "identifier") if t == "self" || t == "cls" => {
+                    if let Some(c) = py_self(obj, src) {
+                        return vec![c];
+                    }
+                }
+                (_, "identifier") => {}
+                (Fam::Ts, "member_expression") | (Fam::Py, "attribute") => {
+                    return vec![reader.namespaced(obj, modules)]
+                }
+                _ => return vec![reader.value_ty(obj)],
+            }
+            match sites.get(t) {
+                Some(list) => {
+                    let mut tys = Vec::new();
+                    for s in list {
+                        match s {
+                            Site::Unknown => tys.push(Ty::Unknown),
+                            Site::Class(c) => tys.push(Ty::Named((*c).to_string())),
+                            Site::Type(n) => tys.extend(reader.type_ty(*n)),
+                            Site::Value(n) => tys.push(reader.value_ty(*n)),
+                        }
+                    }
+                    // A local that shadows a module in some scope.
+                    if module {
+                        tys.push(Ty::Module);
+                    }
+                    tys
+                }
+                None if module => vec![Ty::Module],
+                None if fam == Fam::Ts && TS_GLOBALS.contains(&t) => vec![Ty::Named(t.to_string())],
+                None => vec![Ty::Unknown],
+            }
+        })
+        .collect()
+}
+
+/// `(x)`, `x!` (TS) -> `x`.
+fn unwrap(fam: Fam, mut n: Node) -> Node {
+    while n.kind() == "parenthesized_expression"
+        || (fam == Fam::Ts && n.kind() == "non_null_expression")
+    {
+        match n.named_child(0) {
+            Some(inner) => n = inner,
+            None => break,
+        }
+    }
+    n
+}
+
+/// Reads types and values of one file.
+struct Reader<'t> {
+    fam: Fam,
+    src: &'t str,
+    /// Generic type parameters: a use typed by one is unknown.
+    type_params: HashSet<&'t str>,
+    /// Type aliases and type variables (`type C = ...`, `T = TypeVar(...)`).
+    aliases: HashSet<&'t str>,
+    /// Classes defined in the file (Python: `C()` builds one).
+    classes: HashSet<&'t str>,
+}
+
+impl<'t> Reader<'t> {
+    fn text(&self, n: Node) -> &'t str {
+        self.src.get(n.byte_range()).unwrap_or_default()
+    }
+
+    /// A type name read from an annotation.
+    fn named(&self, name: &str) -> Ty {
+        if self.type_params.contains(name) || self.aliases.contains(name) {
+            Ty::Unknown
+        } else {
+            Ty::Named(name.to_string())
+        }
+    }
+
+    /// `ns.T` (TS/JS, Python) with `ns` an imported module: the class `T`
+    /// itself (a static member). Anything else: unknown.
+    fn namespaced(&self, n: Node, modules: &HashSet<&str>) -> Ty {
+        let (o, p) = match self.fam {
+            Fam::Ts => ("object", "property"),
+            _ => ("object", "attribute"),
+        };
+        let (Some(obj), Some(prop)) = (n.child_by_field_name(o), n.child_by_field_name(p)) else {
+            return Ty::Unknown;
+        };
+        let prop = self.text(prop);
+        if modules.contains(self.text(obj)) && cap_words(prop) {
+            Ty::Named(prop.to_string())
+        } else {
+            Ty::Unknown
+        }
+    }
+
+    /// The types a type annotation allows (several for a union).
+    fn type_ty(&self, n: Node) -> Vec<Ty> {
+        let mut out = Vec::new();
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            let t = self.text(n);
+            let ty = match (self.fam, n.kind()) {
+                (Fam::Ts, "type_annotation" | "parenthesized_type" | "readonly_type")
+                | (Fam::Ts | Fam::Py, "union_type")
+                | (Fam::Py, "type")
+                | (Fam::Go, "pointer_type" | "parenthesized_type") => {
+                    let mut c = n.walk();
+                    stack.extend(n.named_children(&mut c));
+                    continue;
+                }
+                (Fam::Py, "binary_operator")
+                    if n.child_by_field_name("operator")
+                        .is_some_and(|o| self.text(o) == "|") =>
+                {
+                    stack.extend(n.child_by_field_name("left"));
+                    stack.extend(n.child_by_field_name("right"));
+                    continue;
+                }
+                (Fam::Ts, "type_identifier") | (Fam::Go, "type_identifier") => self.named(t),
+                (Fam::Py, "identifier") => match t {
+                    "Any" | "object" | "Self" => Ty::Unknown,
+                    _ => self.named(t),
+                },
+                (Fam::Py, "none") => Ty::Builtin,
+                (Fam::Ts, "predefined_type") => match t {
+                    "any" | "unknown" | "object" => Ty::Unknown,
+                    _ => Ty::Builtin,
+                },
+                (Fam::Ts, "array_type" | "tuple_type" | "literal_type" | "function_type") => {
+                    Ty::Builtin
+                }
+                (Fam::Ts, "generic_type") | (Fam::Go, "generic_type") => {
+                    let field = if self.fam == Fam::Ts { "name" } else { "type" };
+                    match n.child_by_field_name(field) {
+                        Some(name) => {
+                            stack.push(name);
+                            continue;
+                        }
+                        None => Ty::Unknown,
+                    }
+                }
+                (Fam::Ts, "nested_type_identifier") | (Fam::Go, "qualified_type") => {
+                    match n.child_by_field_name("name") {
+                        Some(name) => Ty::Named(self.text(name).to_string()),
+                        None => Ty::Unknown,
+                    }
+                }
+                (Fam::Py, "attribute") => match n.child_by_field_name("attribute") {
+                    Some(a) => Ty::Named(self.text(a).to_string()),
+                    None => Ty::Unknown,
+                },
+                // `list[Cart]`: the container; `Optional[Cart]` and the
+                // like: unknown.
+                (Fam::Py, "generic_type") => {
+                    let mut c = n.walk();
+                    let head = n
+                        .named_children(&mut c)
+                        .find(|c| c.kind() == "identifier")
+                        .map(|c| self.text(c));
+                    match head {
+                        Some(h) if builtin_type(Fam::Py, h) => Ty::Named(h.to_string()),
+                        _ => Ty::Unknown,
+                    }
+                }
+                (
+                    Fam::Go,
+                    "slice_type"
+                    | "array_type"
+                    | "implicit_length_array_type"
+                    | "map_type"
+                    | "channel_type"
+                    | "function_type",
+                ) => Ty::Builtin,
+                _ => Ty::Unknown,
+            };
+            out.push(ty);
+        }
+        if out.is_empty() {
+            out.push(Ty::Unknown);
+        }
+        out
+    }
+
+    /// The type of a value expression, when it is plain.
+    fn value_ty(&self, n: Node) -> Ty {
+        let mut n = n;
+        loop {
+            match (self.fam, n.kind()) {
+                (_, "parenthesized_expression")
+                | (Fam::Ts, "non_null_expression" | "satisfies_expression") => {
+                    match n.named_child(0) {
+                        Some(inner) => n = inner,
+                        None => return Ty::Unknown,
+                    }
+                }
+                (Fam::Go, "unary_expression")
+                    if n.child_by_field_name("operator")
+                        .is_some_and(|o| self.text(o) == "&") =>
+                {
+                    match n.child_by_field_name("operand") {
+                        Some(inner) => n = inner,
+                        None => return Ty::Unknown,
+                    }
+                }
+                _ => break,
+            }
+        }
+        match (self.fam, n.kind()) {
+            (Fam::Ts, "as_expression") => {
+                let tys = n
+                    .named_child(1)
+                    .map(|t| self.type_ty(t))
+                    .unwrap_or_default();
+                match tys.as_slice() {
+                    [one] => one.clone(),
+                    _ => Ty::Unknown,
+                }
+            }
+            (Fam::Ts, "new_expression") => match n.child_by_field_name("constructor") {
+                Some(c) if c.kind() == "identifier" => self.named(self.text(c)),
+                Some(c) if c.kind() == "member_expression" => c
+                    .child_by_field_name("property")
+                    .map_or(Ty::Unknown, |p| Ty::Named(self.text(p).to_string())),
+                _ => Ty::Unknown,
+            },
+            (
+                Fam::Ts,
+                "string"
+                | "template_string"
+                | "number"
+                | "regex"
+                | "array"
+                | "object"
+                | "true"
+                | "false"
+                | "null"
+                | "arrow_function"
+                | "function_expression"
+                | "function",
+            ) => Ty::Builtin,
+            (Fam::Py, "call") => {
+                let Some(f) = n.child_by_field_name("function") else {
+                    return Ty::Unknown;
+                };
+                let name = match f.kind() {
+                    "identifier" => self.text(f),
+                    "attribute" => f
+                        .child_by_field_name("attribute")
+                        .map_or("", |a| self.text(a)),
+                    _ => "",
+                };
+                if self.classes.contains(name) || (cap_words(name) && !self.aliases.contains(name))
+                {
+                    Ty::Named(name.to_string())
+                } else {
+                    Ty::Unknown
+                }
+            }
+            (
+                Fam::Py,
+                "string"
+                | "concatenated_string"
+                | "integer"
+                | "float"
+                | "list"
+                | "dictionary"
+                | "set"
+                | "tuple"
+                | "list_comprehension"
+                | "dictionary_comprehension"
+                | "set_comprehension"
+                | "generator_expression"
+                | "true"
+                | "false"
+                | "none"
+                | "lambda",
+            ) => Ty::Builtin,
+            (Fam::Go, "composite_literal") => match n.child_by_field_name("type") {
+                Some(t) => match self.type_ty(t).as_slice() {
+                    [one] => one.clone(),
+                    _ => Ty::Unknown,
+                },
+                None => Ty::Unknown,
+            },
+            (Fam::Go, "call_expression")
+                if n.child_by_field_name("function")
+                    .is_some_and(|f| self.text(f) == "new") =>
+            {
+                let arg = n
+                    .child_by_field_name("arguments")
+                    .and_then(|a| a.named_child(0));
+                match arg {
+                    Some(a) if matches!(a.kind(), "identifier" | "type_identifier") => {
+                        self.named(self.text(a))
+                    }
+                    Some(a) => match self.type_ty(a).as_slice() {
+                        [one] => one.clone(),
+                        _ => Ty::Unknown,
+                    },
+                    None => Ty::Unknown,
+                }
+            }
+            (
+                Fam::Go,
+                "interpreted_string_literal"
+                | "raw_string_literal"
+                | "int_literal"
+                | "float_literal"
+                | "imaginary_literal"
+                | "rune_literal"
+                | "true"
+                | "false"
+                | "nil"
+                | "func_literal",
+            ) => Ty::Builtin,
+            _ => Ty::Unknown,
+        }
+    }
+}
+
+/// `Cart`, `HttpClient`: a class name by convention (not `CONSTANT`).
+fn cap_words(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().any(|c| c.is_ascii_lowercase())
+}
+
+/// `this` in a TS/JS class body (also inside arrow functions there): the
+/// class. Inside a `function` or an object literal: unknown.
+fn ts_this(node: Node, src: &str) -> Ty {
+    let mut n = node.parent();
+    while let Some(p) = n {
+        match p.kind() {
+            "class_body" => {
+                return p
+                    .parent()
+                    .and_then(|c| c.child_by_field_name("name"))
+                    .and_then(|name| src.get(name.byte_range()))
+                    .map_or(Ty::Unknown, |s| Ty::Named(s.to_string()));
+            }
+            "function_declaration"
+            | "function_expression"
+            | "function"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "object"
+            | "program" => return Ty::Unknown,
+            _ => n = p.parent(),
+        }
+    }
+    Ty::Unknown
+}
+
+/// `self`/`cls` as the first parameter of a method directly in a Python
+/// class body: the class. `None` when it is not one (then it is read like
+/// any other name).
+fn py_self(node: Node, src: &str) -> Option<Ty> {
+    let name = src.get(node.byte_range())?;
+    let mut n = node.parent();
+    let func = loop {
+        let p = n?;
+        match p.kind() {
+            "function_definition" => break p,
+            "class_definition" | "module" => return None,
+            _ => n = p.parent(),
+        }
+    };
+    let first = func.child_by_field_name("parameters")?.named_child(0)?;
+    let first = match first.kind() {
+        "identifier" => first,
+        "typed_parameter" => first.named_child(0)?,
+        _ => return None,
+    };
+    if src.get(first.byte_range())? != name {
+        return None;
+    }
+    let mut up = func.parent()?;
+    if up.kind() == "decorated_definition" {
+        up = up.parent()?;
+    }
+    if up.kind() != "block" {
+        return None;
+    }
+    let class = up.parent().filter(|c| c.kind() == "class_definition")?;
+    let cname = class.child_by_field_name("name")?;
+    Some(Ty::Named(src.get(cname.byte_range())?.to_string()))
+}
+
+/// Identifier-like nodes under `n` (and `n` itself), for patterns.
+fn idents_under(n: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut stack = vec![n];
+    while let Some(n) = stack.pop() {
+        if matches!(
+            n.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) {
+            out.push(n);
+        }
+        let mut c = n.walk();
+        stack.extend(n.named_children(&mut c));
+    }
+    out
+}
+
+/// Record the binding sites node `n` holds for the names in `need`, and
+/// the type parameters, aliases and classes it declares.
+fn binding_sites<'t>(
+    fam: Fam,
+    n: Node<'t>,
+    src: &'t str,
+    need: &HashSet<&str>,
+    sites: &mut HashMap<&'t str, Vec<Site<'t>>>,
+    reader: &mut Reader<'t>,
+) {
+    let text = |n: Node| -> &'t str { src.get(n.byte_range()).unwrap_or_default() };
+    let mut add = |name: Node<'t>, site: Site<'t>| {
+        let t = text(name);
+        if need.contains(t) {
+            sites.entry(t).or_default().push(site);
+        }
+    };
+    let unknown = Site::Unknown;
+    let all_unknown = |n: Node<'t>, add: &mut dyn FnMut(Node<'t>, Site<'t>)| {
+        for id in idents_under(n) {
+            add(id, Site::Unknown);
+        }
+    };
+    let field = |f: &str| n.child_by_field_name(f);
+    match (fam, n.kind()) {
+        // ---- TypeScript / JavaScript
+        (Fam::Ts, "variable_declarator") => match field("name") {
+            Some(name) if name.kind() == "identifier" => {
+                let site = match (field("type"), field("value")) {
+                    (Some(t), _) => Site::Type(t),
+                    (None, Some(v)) => Site::Value(v),
+                    (None, None) => unknown,
+                };
+                add(name, site);
+            }
+            Some(p) => all_unknown(p, &mut add),
+            None => {}
+        },
+        (Fam::Ts, "required_parameter" | "optional_parameter") => {
+            if let Some(p) = field("pattern").or_else(|| field("name")) {
+                match (p.kind(), field("type")) {
+                    ("this", _) => {}
+                    ("identifier", Some(t)) => add(p, Site::Type(t)),
+                    _ => all_unknown(p, &mut add),
+                }
+            }
+        }
+        (Fam::Ts, "formal_parameters") => {
+            // JavaScript: bare parameters and patterns.
+            let mut c = n.walk();
+            for p in n.named_children(&mut c) {
+                if !matches!(p.kind(), "required_parameter" | "optional_parameter") {
+                    all_unknown(p, &mut add);
+                }
+            }
+        }
+        (Fam::Ts, "arrow_function") => {
+            if let Some(p) = field("parameter") {
+                add(p, unknown);
+            }
+        }
+        (Fam::Ts, "for_in_statement") => {
+            if let Some(l) = field("left") {
+                all_unknown(l, &mut add);
+            }
+        }
+        (Fam::Ts, "catch_clause") => {
+            if let Some(p) = field("parameter") {
+                all_unknown(p, &mut add);
+            }
+        }
+        (Fam::Ts, "assignment_expression") => match field("left") {
+            Some(l) if l.kind() == "identifier" => match field("right") {
+                Some(r) => add(l, Site::Value(r)),
+                None => add(l, unknown),
+            },
+            Some(l) if l.kind().ends_with("pattern") => all_unknown(l, &mut add),
+            _ => {}
+        },
+        (Fam::Ts, "augmented_assignment_expression") => {
+            if let Some(l) = field("left").filter(|l| l.kind() == "identifier") {
+                add(l, unknown);
+            }
+        }
+        (Fam::Ts, "class_declaration" | "abstract_class_declaration" | "class") => {
+            if let Some(name) = field("name") {
+                add(name, Site::Class(text(name)));
+            }
+        }
+        (
+            Fam::Ts,
+            "function_declaration"
+            | "generator_function_declaration"
+            | "function_expression"
+            | "function"
+            | "generator_function"
+            | "enum_declaration"
+            | "internal_module"
+            | "module",
+        ) => {
+            if let Some(name) = field("name") {
+                add(name, unknown);
+            }
+        }
+        (Fam::Ts, "import_statement") => {
+            // Module bindings come from the caller; other imported names
+            // are values of any type.
+            let mut c = n.walk();
+            for clause in n
+                .named_children(&mut c)
+                .filter(|c| c.kind() == "import_clause")
+            {
+                for id in idents_under(clause) {
+                    let inside_ns = id.parent().is_some_and(|p| p.kind() == "namespace_import");
+                    if !inside_ns {
+                        add(id, unknown);
+                    }
+                }
+            }
+        }
+        (Fam::Ts, "type_parameter") => {
+            if let Some(name) = field("name") {
+                reader.type_params.insert(text(name));
+            }
+        }
+        (Fam::Ts, "type_alias_declaration") => {
+            if let Some(name) = field("name") {
+                reader.aliases.insert(text(name));
+            }
+        }
+        (Fam::Ts, "shorthand_property_identifier_pattern") => add(n, unknown),
+        (Fam::Ts, _)
+            if n.kind() == "identifier"
+                && n.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "object_pattern"
+                            | "array_pattern"
+                            | "rest_pattern"
+                            | "pair_pattern"
+                            | "assignment_pattern"
+                            | "object_assignment_pattern"
+                    )
+                }) =>
+        {
+            add(n, unknown);
+        }
+
+        // ---- Python
+        (Fam::Py, "assignment") => {
+            let Some(l) = field("left") else { return };
+            if l.kind() == "identifier" {
+                // `T = TypeVar("T")`, `Alias = Cart`: a name used as a type.
+                reader.aliases.insert(text(l));
+                let site = match (field("type"), field("right")) {
+                    (Some(t), _) => Site::Type(t),
+                    (None, Some(r)) => Site::Value(r),
+                    (None, None) => unknown,
+                };
+                add(l, site);
+            } else if matches!(l.kind(), "pattern_list" | "tuple_pattern" | "list_pattern") {
+                all_unknown(l, &mut add);
+            }
+        }
+        (Fam::Py, "augmented_assignment") => {
+            if let Some(l) = field("left").filter(|l| l.kind() == "identifier") {
+                add(l, unknown);
+            }
+        }
+        (Fam::Py, "named_expression") => {
+            if let (Some(name), Some(v)) = (field("name"), field("value")) {
+                add(name, Site::Value(v));
+            }
+        }
+        (Fam::Py, "for_statement" | "for_in_clause") => {
+            if let Some(l) = field("left") {
+                all_unknown(l, &mut add);
+            }
+        }
+        (Fam::Py, "as_pattern") => {
+            if let Some(a) = field("alias") {
+                all_unknown(a, &mut add);
+            }
+        }
+        (Fam::Py, "except_clause") => {
+            if let Some(a) = field("alias") {
+                all_unknown(a, &mut add);
+            }
+        }
+        (Fam::Py, "parameters" | "lambda_parameters") => {
+            let mut c = n.walk();
+            for p in n.named_children(&mut c) {
+                match p.kind() {
+                    "identifier" => add(p, unknown),
+                    "typed_parameter" => {
+                        let t = p.child_by_field_name("type");
+                        let mut c2 = p.walk();
+                        for id in p.named_children(&mut c2) {
+                            match (id.kind(), t) {
+                                ("identifier", Some(t)) => add(id, Site::Type(t)),
+                                ("type", _) => {}
+                                _ => all_unknown(id, &mut add),
+                            }
+                        }
+                    }
+                    "typed_default_parameter" => {
+                        if let Some(name) = p.child_by_field_name("name") {
+                            match p.child_by_field_name("type") {
+                                Some(t) => add(name, Site::Type(t)),
+                                None => add(name, unknown),
+                            }
+                        }
+                    }
+                    "default_parameter" => {
+                        if let Some(name) = p.child_by_field_name("name") {
+                            all_unknown(name, &mut add);
+                        }
+                    }
+                    _ => all_unknown(p, &mut add),
+                }
+            }
+        }
+        (Fam::Py, "class_definition") => {
+            if let Some(name) = field("name") {
+                reader.classes.insert(text(name));
+                add(name, Site::Class(text(name)));
+            }
+        }
+        (Fam::Py, "function_definition") => {
+            if let Some(name) = field("name") {
+                add(name, unknown);
+            }
+        }
+        (Fam::Py, "global_statement" | "nonlocal_statement" | "case_pattern") => {
+            all_unknown(n, &mut add);
+        }
+        (Fam::Py, "import_from_statement") => {
+            let mut c = n.walk();
+            for name in n.children_by_field_name("name", &mut c) {
+                let local = match name.kind() {
+                    "aliased_import" => name.child_by_field_name("alias"),
+                    _ => Some(name),
+                };
+                if let Some(l) = local {
+                    add(l, unknown);
+                }
+            }
+        }
+        (Fam::Py, "type_parameter") => {
+            for id in idents_under(n) {
+                reader.type_params.insert(text(id));
+            }
+        }
+        (Fam::Py, "identifier")
+            if n.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "pattern_list"
+                        | "tuple_pattern"
+                        | "list_pattern"
+                        | "list_splat_pattern"
+                        | "dictionary_splat_pattern"
+                        | "as_pattern_target"
+                        | "splat_pattern"
+                )
+            }) =>
+        {
+            add(n, unknown);
+        }
+
+        // ---- Go
+        (Fam::Go, "var_spec" | "const_spec") => {
+            let mut c = n.walk();
+            let names: Vec<Node> = n.children_by_field_name("name", &mut c).collect();
+            let values: Vec<Node> = field("value")
+                .map(|v| {
+                    let mut c = v.walk();
+                    v.named_children(&mut c).collect()
+                })
+                .unwrap_or_default();
+            for (i, name) in names.iter().enumerate() {
+                let site = match (field("type"), values.get(i)) {
+                    (Some(t), _) => Site::Type(t),
+                    (None, Some(v)) if values.len() == names.len() => Site::Value(*v),
+                    _ => unknown,
+                };
+                add(*name, site);
+            }
+        }
+        (Fam::Go, "short_var_declaration" | "assignment_statement") => {
+            let list = |f: &str| -> Vec<Node<'t>> {
+                n.child_by_field_name(f)
+                    .map(|l| {
+                        let mut c = l.walk();
+                        l.named_children(&mut c).collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let plain = n.kind() == "short_var_declaration"
+                || n.child_by_field_name("operator")
+                    .is_some_and(|o| text(o) == "=");
+            let (left, right) = (list("left"), list("right"));
+            for (i, l) in left.iter().enumerate() {
+                if l.kind() != "identifier" {
+                    continue;
+                }
+                match right.get(i) {
+                    Some(r) if plain && left.len() == right.len() => add(*l, Site::Value(*r)),
+                    _ => add(*l, unknown),
+                }
+            }
+        }
+        (Fam::Go, "parameter_declaration") => {
+            let t = field("type");
+            let mut c = n.walk();
+            for name in n.children_by_field_name("name", &mut c) {
+                match t {
+                    Some(t) => add(name, Site::Type(t)),
+                    None => add(name, unknown),
+                }
+            }
+        }
+        (Fam::Go, "variadic_parameter_declaration") => {
+            if let Some(name) = field("name") {
+                add(name, unknown);
+            }
+        }
+        (Fam::Go, "range_clause" | "receive_statement") => {
+            if let Some(l) = field("left") {
+                all_unknown(l, &mut add);
+            }
+        }
+        (Fam::Go, "type_switch_statement") => {
+            if let Some(a) = field("alias") {
+                all_unknown(a, &mut add);
+            }
+        }
+        (Fam::Go, "function_declaration") => {
+            if let Some(name) = field("name") {
+                add(name, unknown);
+            }
+        }
+        (Fam::Go, "type_spec") => {
+            if let Some(name) = field("name") {
+                add(name, Site::Class(text(name)));
+            }
+        }
+        (Fam::Go, "type_alias") => {
+            if let Some(name) = field("name") {
+                reader.aliases.insert(text(name));
+                add(name, unknown);
+            }
+        }
+        (Fam::Go, "type_parameter_declaration") => {
+            let mut c = n.walk();
+            for name in n.children_by_field_name("name", &mut c) {
+                reader.type_params.insert(text(name));
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Type hierarchy.
+
+/// The types one file declares, each with the names it extends, embeds or
+/// implements (every name in its heritage, so a mixin call or a generic
+/// argument counts too: more relations only keep more uses).
+pub(super) fn type_decls(fam: Fam, root: Node, src: &str) -> Vec<(String, Vec<String>)> {
+    let text = |n: Node| src.get(n.byte_range()).unwrap_or_default().to_string();
+    let names_under = |n: Node, out: &mut Vec<String>| {
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            if matches!(
+                n.kind(),
+                "identifier" | "type_identifier" | "property_identifier"
+            ) {
+                out.push(text(n));
+            }
+            let mut c = n.walk();
+            stack.extend(n.named_children(&mut c));
+        }
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let mut c = n.walk();
+        stack.extend(n.named_children(&mut c));
+        let Some(name) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let mut bases = Vec::new();
+        match (fam, n.kind()) {
+            (
+                Fam::Ts,
+                "class_declaration"
+                | "abstract_class_declaration"
+                | "class"
+                | "interface_declaration",
+            ) => {
+                let mut c = n.walk();
+                for h in n
+                    .named_children(&mut c)
+                    .filter(|h| matches!(h.kind(), "class_heritage" | "extends_type_clause"))
+                {
+                    names_under(h, &mut bases);
+                }
+            }
+            (Fam::Ts, "type_alias_declaration") => {
+                if let Some(v) = n.child_by_field_name("value") {
+                    names_under(v, &mut bases);
+                }
+            }
+            (Fam::Py, "class_definition") => {
+                if let Some(s) = n.child_by_field_name("superclasses") {
+                    names_under(s, &mut bases);
+                }
+            }
+            (Fam::Go, "type_spec" | "type_alias") => {
+                let Some(t) = n.child_by_field_name("type") else {
+                    continue;
+                };
+                match t.kind() {
+                    // Only embedded fields promote methods.
+                    "struct_type" => {
+                        let mut s = vec![t];
+                        while let Some(x) = s.pop() {
+                            if x.kind() == "field_declaration" {
+                                if x.child_by_field_name("name").is_none() {
+                                    if let Some(ft) = x.child_by_field_name("type") {
+                                        names_under(ft, &mut bases);
+                                    }
+                                }
+                                continue;
+                            }
+                            let mut c = x.walk();
+                            s.extend(x.named_children(&mut c));
+                        }
+                    }
+                    _ => names_under(t, &mut bases),
+                }
+            }
+            _ => continue,
+        }
+        out.push((text(name), bases));
+    }
+    out
+}
+
+/// The names related to `owner` through `decls`: its subtypes (any depth)
+/// and its supertypes (any depth), with `owner` itself.
+pub(super) fn related_names(owner: &str, decls: &[(String, Vec<String>)]) -> HashSet<String> {
+    let mut subs: HashSet<String> = HashSet::from([owner.to_string()]);
+    loop {
+        let before = subs.len();
+        for (name, bases) in decls {
+            if !subs.contains(name) && bases.iter().any(|b| subs.contains(b)) {
+                subs.insert(name.clone());
+            }
+        }
+        if subs.len() == before {
+            break;
+        }
+    }
+    let mut supers: HashSet<String> = HashSet::from([owner.to_string()]);
+    loop {
+        let before = supers.len();
+        for (name, bases) in decls {
+            if supers.contains(name) {
+                supers.extend(bases.iter().cloned());
+            }
+        }
+        if supers.len() == before {
+            break;
+        }
+    }
+    subs.extend(supers);
+    subs
+}

@@ -1,0 +1,9 @@
+{
+  "conversation_id": "conv-1",
+  "generation_id": "gen-1",
+  "hook_event_name": "beforeReadFile",
+  "cursor_version": "2.1.0",
+  "workspace_roots": ["{{ROOT}}"],
+  "file_path": "{{ROOT}}/src/a.ts",
+  "content": "x"
+}

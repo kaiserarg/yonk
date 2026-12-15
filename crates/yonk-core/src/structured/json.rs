@@ -1,0 +1,1855 @@
+//! Key-wise 3-way merge for JSON manifests and lockfiles (`package.json`,
+//! `package-lock.json`, `npm-shrinkwrap.json`) and for other JSON config
+//! files (`tsconfig.json`, `.eslintrc.json`, `composer.json`; see
+//! [`merge_config`]).
+//!
+//! Each version is parsed into an order-preserving tree that keeps every
+//! scalar and key exactly as written. The merge only runs when all three
+//! versions are laid out the way npm writes them (`JSON.stringify(v, null,
+//! indent)`: one member per line, two or four spaces or a tab), with arrays
+//! and objects written on a single line kept as they are. This is checked
+//! by printing each parsed version back and comparing byte for byte; any
+//! difference means [`Structured::Unsupported`], so the output never
+//! reformats a file.
+//!
+//! Keys match by their spelling. A key may hold backslash escapes (a jest
+//! `transform` pattern like `"^.+\\.(t|j)s$"`) as long as no two keys of one
+//! object decode to the same string, in any version or in the merged
+//! result; otherwise the merge is [`Structured::Unsupported`].
+//!
+//! Merge rules, value by value: equal on both sides, or changed on one side
+//! only, takes that value; objects changed on both sides (or added on both
+//! sides) merge key by key; anything else changed on both sides (the same
+//! key with different scalars or arrays, or changed on one side and removed
+//! on the other) is a [`Structured::Conflict`]. Arrays are atomic, except
+//! in [`merge_config`], which merges an array changed on both sides as lines.
+//!
+//! Key order follows ours. A key only theirs added goes right after the key
+//! that precedes it in theirs (after any keys ours added at the same place).
+//! When every version of an object has its keys in sorted (byte) order, as
+//! npm keeps `dependencies`, the merged keys are sorted too.
+//!
+//! In `package.json` ([`merge`]) one kind of value changed on both sides is
+//! not a conflict: a dependency (under `dependencies`, `devDependencies`,
+//! `peerDependencies` or `optionalDependencies`) or the top-level `version`
+//! bumped from base to two different semvers. The higher one is taken, as
+//! [`bump::pick_higher`] decides; a dependency may also go from an exact
+//! pin to a caret or tilde range on one side
+//! ([`bump::pick_higher_npm_range`]; the decision table for every driver is
+//! in [`bump`]). See `resolve_bumps`.
+//!
+//! A dependency removed on one side and bumped on the other is not a
+//! conflict either (decision yonk-gs11): the removal wins. Release merges
+//! (`Merge tag '3.x'` into 4.x) bring the old line's bumps of a dependency
+//! the new line dropped; `yonk bench --why` found the human merge kept the
+//! removal in 124 of 124 such keys in express and nest. The rule is narrow:
+//! the key must be a string in base, gone from that section on one side,
+//! and on the other side raised from base by [`bump::npm_range_raised`]
+//! (same operator, or an exact pin against a `^`/`~` range, strictly
+//! higher). A downgrade, `workspace:*`, a git URL, a non-string value, or a
+//! removing side that moved the key to another dependency section keeps the
+//! conflict. [`clashes`] reports such a key as settled, as it does a bump.
+
+use super::bump::{self, Scheme, Side};
+use super::Structured;
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+/// Deepest nesting parsed; deeper input is left to the line merge.
+const MAX_DEPTH: usize = 128;
+
+#[derive(Debug, Clone)]
+enum Kind<'a> {
+    /// A string, number, `true`, `false` or `null`, as written.
+    Scalar(&'a str),
+    Array(Vec<Value<'a>>),
+    /// Members in source order; each key as written, quotes included.
+    Object(Vec<(&'a str, Value<'a>)>),
+    /// An array changed on both sides and merged as lines, printed as is.
+    /// Only in merge output (see `merge_array_lines`).
+    Merged(String),
+}
+
+#[derive(Debug, Clone)]
+struct Value<'a> {
+    kind: Kind<'a>,
+    /// The source text of an array or object written on one line, printed
+    /// as is.
+    inline: Option<&'a str>,
+}
+
+impl PartialEq for Value<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.kind, &other.kind) {
+            (Kind::Scalar(a), Kind::Scalar(b)) => a == b,
+            (Kind::Array(a), Kind::Array(b)) => a == b,
+            (Kind::Object(a), Kind::Object(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// A parsed document and how it was laid out.
+struct Doc<'a> {
+    root: Value<'a>,
+    indent: &'a str,
+    /// `"\n"` or `""`: what follows the root value.
+    trailer: &'a str,
+    /// Whether any member key has a backslash escape.
+    escaped_keys: bool,
+}
+
+/// Merge three versions of a `package.json`. See the module docs.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
+    let (Some(b), Some(mut o), Some(mut t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs))
+    else {
+        return Structured::Unsupported;
+    };
+    resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None)
+}
+
+/// Merge three versions of a JSON config file with no rule of its own
+/// (`tsconfig.json`, `.eslintrc.json`, `composer.json`): each key, at any
+/// depth, is an entity. Ours' formatting and key order are kept and theirs'
+/// new keys are placed as in [`merge`]; the same key changed differently on
+/// both sides is a conflict on that key only. Unlike [`merge`], there is no
+/// version-bump rule, and an array changed on both sides merges as lines, as
+/// git would, on that array's own text: the result must parse back as one
+/// array printed the same way, with no duplicate keys, or it is a conflict.
+///
+/// Anything this merge cannot read (comments, as `tsconfig.json` allows;
+/// trailing commas; a layout it would not print back byte for byte) is
+/// [`Structured::Unsupported`], so the caller runs the line merge.
+pub fn merge_config(base: &str, ours: &str, theirs: &str) -> Structured {
+    merge_config_with(base, ours, theirs, crate::line::DiffAlgorithm::default())
+}
+
+/// [`merge_config`] with the caller's line diff for arrays changed on both
+/// sides.
+pub fn merge_config_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: crate::line::DiffAlgorithm,
+) -> Structured {
+    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
+        return Structured::Unsupported;
+    };
+    merge_docs(
+        &b,
+        &o,
+        &t,
+        ours.len() + theirs.len() / 8,
+        Some(diff_algorithm),
+    )
+}
+
+/// Every key of a `package.json` that both sides changed differently, as
+/// [`merge`] sees them, for reports (`yonk bench --why`); [`merge`] itself
+/// stops at the first. Each key is a dotted path as in
+/// [`Structured::clash_key`] (`version`, `dependencies.typescript`,
+/// `(root)`), in ours' order, then keys only theirs has. `settled` is true
+/// when the bump rule (`resolve_bumps`) takes the higher version there, so
+/// [`merge`] does not conflict on it. `None` when [`merge`] would return
+/// [`Structured::Unsupported`] (a layout it does not handle).
+pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
+    let (b, o, t) = (parse_doc(base)?, parse_doc(ours)?, parse_doc(theirs)?);
+    let mut raw = Vec::new();
+    collect_clashes(
+        Some(&b.root),
+        Some(&o.root),
+        Some(&t.root),
+        &mut Vec::new(),
+        &mut raw,
+    );
+    let (mut o, mut t) = (o, t);
+    resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    let mut left = Vec::new();
+    collect_clashes(
+        Some(&b.root),
+        Some(&o.root),
+        Some(&t.root),
+        &mut Vec::new(),
+        &mut left,
+    );
+    Some(
+        raw.into_iter()
+            .map(|key| Clash {
+                settled: !left.contains(&key),
+                key,
+            })
+            .collect(),
+    )
+}
+
+/// One key both sides changed differently (see [`clashes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clash {
+    /// The dotted key path.
+    pub key: String,
+    /// Whether the bump rule settles it (both sides bumped a version).
+    pub settled: bool,
+}
+
+/// [`merge_value`]'s conflict test, walked over every member instead of
+/// stopping at the first clash: pushes each clashing key path to `out`.
+fn collect_clashes<'a>(
+    b: Option<&Value<'a>>,
+    o: Option<&Value<'a>>,
+    t: Option<&Value<'a>>,
+    path: &mut Vec<&'a str>,
+    out: &mut Vec<String>,
+) {
+    if o == t || t == b || o == b {
+        return;
+    }
+    let empty = Vec::new();
+    let base_members = match b.map(|v| &v.kind) {
+        None => Some(&empty),
+        Some(Kind::Object(m)) => Some(m),
+        Some(_) => None,
+    };
+    let (Some(bm), Some(Kind::Object(om)), Some(Kind::Object(tm))) =
+        (base_members, o.map(|v| &v.kind), t.map(|v| &v.kind))
+    else {
+        out.push(key_path(path));
+        return;
+    };
+    fn find<'m, 'a>(m: &'m Members<'a>, k: &str) -> Option<&'m Value<'a>> {
+        m.iter().find(|(mk, _)| *mk == k).map(|(_, v)| v)
+    }
+    for (k, ov) in om {
+        path.push(k);
+        collect_clashes(find(bm, k), Some(ov), find(tm, k), path, out);
+        path.pop();
+    }
+    for (k, tv) in tm {
+        if find(om, k).is_none() {
+            path.push(k);
+            collect_clashes(find(bm, k), None, Some(tv), path, out);
+            path.pop();
+        }
+    }
+}
+
+/// A member key path (JSON string tokens) as a dotted key, `(root)` when
+/// empty.
+fn key_path(path: &[&str]) -> String {
+    if path.is_empty() {
+        return "(root)".to_owned();
+    }
+    let mut key = String::new();
+    for (i, k) in path.iter().enumerate() {
+        if i > 0 {
+            key.push('.');
+        }
+        // A member key is its JSON string token, quotes included.
+        match serde_json::from_str::<String>(k) {
+            Ok(k) => key.push_str(&k),
+            Err(_) => key.push_str(k.trim_matches('"')),
+        }
+    }
+    key
+}
+
+/// The `package.json` objects whose members are dependency versions.
+const DEPENDENCY_SECTIONS: [&str; 4] = [
+    "\"dependencies\"",
+    "\"devDependencies\"",
+    "\"peerDependencies\"",
+    "\"optionalDependencies\"",
+];
+
+/// Settle every dependency version, and the top-level `version`, that both
+/// sides bumped from base to different semvers: the side holding the lower
+/// version is set to the higher one, so the key-wise merge then sees the
+/// same value on both sides. Only string values present in all three
+/// versions are touched, and only where [`bump::pick_higher_npm_range`]
+/// (dependencies) or [`bump::pick_higher`] (the version) answers; anything
+/// else (a downgrade, `workspace:*`, a git URL, a key inside a single-line
+/// object) is left for [`merge_value`] to conflict on. The winning value is
+/// copied as written, so the output stays byte-identical to what either
+/// side wrote.
+///
+/// A dependency one side removed and the other raised (see the module
+/// docs) is set back to base's value on the side that kept it, so the merge
+/// sees a one-sided removal. Any other removal against a change keeps its
+/// conflict.
+fn resolve_bumps<'a>(b: &Value<'a>, o: &mut Value<'a>, t: &mut Value<'a>) {
+    // The package's own version is one exact semver, never a range, so it
+    // takes the plain rule: a pin against a range there is malformed and
+    // keeps its conflict.
+    resolve_bump(b, o, t, &["\"version\""], |b, o, t| {
+        bump::pick_higher(b, o, t, Scheme::Semver)
+    });
+    let mut removals: Vec<(Side, &str, &'a str, &'a str)> = Vec::new();
+    for section in DEPENDENCY_SECTIONS {
+        let (Some(bm), Some(om), Some(tm)) = (
+            members_at(b, section),
+            members_at(o, section),
+            members_at(t, section),
+        ) else {
+            continue;
+        };
+        let scalars = |m: &Members<'a>| -> HashMap<&'a str, &'a str> {
+            m.iter()
+                .filter_map(|(k, v)| match v.kind {
+                    Kind::Scalar(s) => Some((*k, s)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (bs, os, ts) = (scalars(bm), scalars(om), scalars(tm));
+        // Removed on one side, raised on the other: the removal wins
+        // (yonk-gs11). The side that kept it is reset to base's value
+        // below, so the key-wise merge sees a one-sided removal.
+        for (k, bv) in bm {
+            let Kind::Scalar(bv) = bv.kind else {
+                continue;
+            };
+            let has = |m: &Members<'a>| m.iter().any(|(mk, _)| mk == k);
+            let (kept, removed_by, kv) = match (has(om), has(tm)) {
+                (false, true) => (Side::Theirs, &*o, ts.get(k)),
+                (true, false) => (Side::Ours, &*t, os.get(k)),
+                _ => continue,
+            };
+            let raised = match (unquote(bv), kv.and_then(|v| unquote(v))) {
+                (Some(bu), Some(ku)) => bump::npm_range_raised(bu, ku),
+                _ => false,
+            };
+            if raised && !moved_section(b, removed_by, section, k) {
+                removals.push((kept, section, *k, bv));
+            }
+        }
+        let keys: Vec<&'a str> = om
+            .iter()
+            .filter_map(|(k, v)| {
+                let Kind::Scalar(ov) = v.kind else {
+                    return None;
+                };
+                let (bv, tv) = (bs.get(k)?, ts.get(k)?);
+                (ov != *tv && ov != *bv && tv != bv).then_some(*k)
+            })
+            .collect();
+        for key in keys {
+            resolve_bump(b, o, t, &[section, key], bump::pick_higher_npm_range);
+        }
+    }
+    for (kept, section, key, base_value) in removals {
+        let side = match kept {
+            Side::Ours => &mut *o,
+            Side::Theirs => &mut *t,
+        };
+        if let Some(slot) = scalar_slot(side, &[section, key]) {
+            *slot = base_value;
+        }
+    }
+}
+
+/// Whether `key` sits in a dependency section of `r` other than `section`
+/// where base does not have it: a dependency moved between sections (say
+/// to `devDependencies`), not dropped. Single-line sections count too.
+fn moved_section(b: &Value<'_>, r: &Value<'_>, section: &str, key: &str) -> bool {
+    let has = |v: &Value<'_>, s: &str| -> bool {
+        let Kind::Object(root) = &v.kind else {
+            return false;
+        };
+        root.iter().any(|(rk, sv)| {
+            *rk == s && matches!(&sv.kind, Kind::Object(m) if m.iter().any(|(k, _)| *k == key))
+        })
+    };
+    DEPENDENCY_SECTIONS
+        .iter()
+        .any(|&other| other != section && has(r, other) && !has(b, other))
+}
+
+/// The members of the multi-line object under the top-level `key`.
+fn members_at<'v, 'a>(v: &'v Value<'a>, key: &str) -> Option<&'v Members<'a>> {
+    if v.inline.is_some() {
+        return None;
+    }
+    let Kind::Object(members) = &v.kind else {
+        return None;
+    };
+    let section = &members.iter().find(|(k, _)| *k == key)?.1;
+    match (&section.kind, section.inline) {
+        (Kind::Object(m), None) => Some(m),
+        _ => None,
+    }
+}
+
+/// If the string scalar at `path` was bumped on both sides and `higher`
+/// picks one, set the other side to the winner's value.
+fn resolve_bump<'a>(
+    b: &Value<'a>,
+    o: &mut Value<'a>,
+    t: &mut Value<'a>,
+    path: &[&str],
+    higher: fn(&str, &str, &str) -> Option<Side>,
+) {
+    let (Some(bv), Some(ov), Some(tv)) =
+        (scalar_at(b, path), scalar_at(o, path), scalar_at(t, path))
+    else {
+        return;
+    };
+    let (Some(bu), Some(ou), Some(tu)) = (unquote(bv), unquote(ov), unquote(tv)) else {
+        return;
+    };
+    let Some(side) = higher(bu, ou, tu) else {
+        return;
+    };
+    let (loser, winner) = match side {
+        Side::Ours => (t, ov),
+        Side::Theirs => (o, tv),
+    };
+    if let Some(slot) = scalar_slot(loser, path) {
+        *slot = winner;
+        bump::record(&dotted(path), ou, tu, side);
+    }
+}
+
+/// A JSON key path as a dotted name, quotes dropped: `dependencies.express`.
+fn dotted(path: &[&str]) -> String {
+    let mut key = String::new();
+    for (i, k) in path.iter().enumerate() {
+        if i > 0 {
+            key.push('.');
+        }
+        key.push_str(k.trim_matches('"'));
+    }
+    key
+}
+
+/// The contents of a JSON string token without escapes.
+fn unquote(s: &str) -> Option<&str> {
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .filter(|s| !s.contains('\\'))
+}
+
+/// Merge three versions of an npm lockfile (`package-lock.json`,
+/// `npm-shrinkwrap.json`): the key-wise merge, except for the project's own
+/// version. `package.json`'s dependency bump rule does not apply here.
+///
+/// The lockfile's top-level `"version"` (and `packages[""].version` in
+/// lockfile v2 and v3) is a copy of `package.json`'s version, which npm
+/// rewrites on every install. When both sides bumped it to different valid
+/// semvers (two release branches), the higher one is taken instead of a
+/// conflict, as [`merge`] does for `package.json`'s own version. Any other
+/// value changed on both sides is still a [`Structured::Conflict`].
+pub fn merge_lock(base: &str, ours: &str, theirs: &str) -> Structured {
+    let (Some(b), Some(o), Some(mut t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs))
+    else {
+        return Structured::Unsupported;
+    };
+    let mut o = o;
+    for path in [
+        &["\"version\""][..],
+        &["\"packages\"", "\"\"", "\"version\""],
+    ] {
+        reconcile_version(&b.root, &mut o.root, &mut t.root, path);
+    }
+    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None)
+}
+
+/// Merge three parsed versions; with `arrays` (a line diff), merge arrays
+/// changed on both sides as lines (see [`merge_config`]) instead of
+/// conflicting on them.
+fn merge_docs(
+    b: &Doc<'_>,
+    o: &Doc<'_>,
+    t: &Doc<'_>,
+    cap: usize,
+    arrays: Option<crate::line::DiffAlgorithm>,
+) -> Structured {
+    let lines = arrays.map(|alg| (o.indent, alg));
+    match merge_value(Some(&b.root), Some(&o.root), Some(&t.root), 0, lines) {
+        Ok(Some(root)) => {
+            // Keys match by their spelling, so two spellings of one key
+            // (`"a"` and `"\u0061"`) from different sides could both land in
+            // one object: a duplicate key, which is not a clean merge.
+            if (b.escaped_keys || o.escaped_keys || t.escaped_keys) && has_duplicate_keys(&root) {
+                return Structured::Unsupported;
+            }
+            let mut out = String::with_capacity(cap);
+            write_value(&mut out, &root, 0, o.indent);
+            out.push_str(o.trailer);
+            Structured::Clean(out)
+        }
+        Ok(None) => Structured::Unsupported,
+        Err(Conflict(mut path)) => {
+            path.reverse();
+            Structured::conflict_on(&key_path(&path))
+        }
+    }
+}
+
+/// If the string scalar at `path` changed on both sides to two different
+/// valid semvers, set the lower side to the higher one. Nothing happens when
+/// the path is missing on any side, goes through a single-line object, or a
+/// value is not a plain semver string.
+fn reconcile_version<'a>(b: &Value<'a>, o: &mut Value<'a>, t: &mut Value<'a>, path: &[&str]) {
+    let (Some(bv), Some(ov), Some(tv)) =
+        (scalar_at(b, path), scalar_at(o, path), scalar_at(t, path))
+    else {
+        return;
+    };
+    if ov == tv || ov == bv || tv == bv || bump::policy() == bump::BumpPolicy::Conflict {
+        return;
+    }
+    let (Some(ou), Some(tu)) = (unquote(ov), unquote(tv)) else {
+        return;
+    };
+    let Some(order) = super::go_sum::compare_npm_semver(ou, tu) else {
+        return;
+    };
+    let (loser, winner, side) = match order {
+        std::cmp::Ordering::Less => (o, tv, Side::Theirs),
+        std::cmp::Ordering::Greater => (t, ov, Side::Ours),
+        // Equal precedence but different text (build metadata): conflict.
+        std::cmp::Ordering::Equal => return,
+    };
+    if let Some(slot) = scalar_slot(loser, path) {
+        *slot = winner;
+        bump::record(&dotted(path), ou, tu, side);
+    }
+}
+
+/// The scalar at `path` (object keys, quotes included), if every object on
+/// the way is laid out over several lines.
+fn scalar_at<'a>(v: &Value<'a>, path: &[&str]) -> Option<&'a str> {
+    let mut cur = v;
+    for key in path {
+        if cur.inline.is_some() {
+            return None;
+        }
+        let Kind::Object(members) = &cur.kind else {
+            return None;
+        };
+        cur = &members.iter().find(|(k, _)| k == key)?.1;
+    }
+    match cur.kind {
+        Kind::Scalar(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'a str> {
+    let mut cur = v;
+    for key in path {
+        if cur.inline.is_some() {
+            return None;
+        }
+        let Kind::Object(members) = &mut cur.kind else {
+            return None;
+        };
+        cur = &mut members.iter_mut().find(|(k, _)| k == key)?.1;
+    }
+    match &mut cur.kind {
+        Kind::Scalar(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// Parse `text` and check it prints back byte for byte.
+fn parse_doc(text: &str) -> Option<Doc<'_>> {
+    let (body, trailer) = match text.strip_suffix('\n') {
+        Some(b) => (b, "\n"),
+        None => (text, ""),
+    };
+    let mut p = Parser {
+        s: body,
+        b: body.as_bytes(),
+        i: 0,
+        escaped_keys: false,
+    };
+    let root = p.value(0)?;
+    p.ws();
+    if p.i != p.b.len() {
+        return None;
+    }
+    let indent = detect_indent(body);
+    let mut printed = String::with_capacity(body.len());
+    write_value(&mut printed, &root, 0, indent);
+    (printed == body).then_some(Doc {
+        root,
+        indent,
+        trailer,
+        escaped_keys: p.escaped_keys,
+    })
+}
+
+/// A member key (a JSON string token, quotes included) as the string it
+/// stands for; `None` for an invalid escape or a lone surrogate.
+fn decode_key(key: &str) -> Option<Cow<'_, str>> {
+    if key.contains('\\') {
+        serde_json::from_str::<String>(key).ok().map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed(key.get(1..key.len().checked_sub(1)?)?))
+    }
+}
+
+/// Whether two keys of one object decode to the same string. Every key
+/// decodes, since all were checked when parsed.
+fn duplicate_keys(members: &[(&str, Value<'_>)]) -> bool {
+    let mut keys: Vec<Option<Cow<'_, str>>> = members.iter().map(|(k, _)| decode_key(k)).collect();
+    if keys.iter().any(Option::is_none) {
+        return true;
+    }
+    keys.sort_unstable();
+    keys.windows(2).any(|w| w[0] == w[1])
+}
+
+/// Whether any object in `v` has two keys that decode to the same string.
+fn has_duplicate_keys(v: &Value<'_>) -> bool {
+    match &v.kind {
+        Kind::Scalar(_) | Kind::Merged(_) => false,
+        Kind::Array(items) => items.iter().any(has_duplicate_keys),
+        Kind::Object(members) => {
+            duplicate_keys(members) || members.iter().any(|(_, v)| has_duplicate_keys(v))
+        }
+    }
+}
+
+/// The indent unit: the leading whitespace of the second line.
+fn detect_indent(body: &str) -> &str {
+    let Some(second) = body.split('\n').nth(1) else {
+        return "  ";
+    };
+    let n = second
+        .bytes()
+        .take_while(|c| *c == b' ' || *c == b'\t')
+        .count();
+    if n == 0 {
+        "  "
+    } else {
+        &second[..n]
+    }
+}
+
+struct Parser<'a> {
+    s: &'a str,
+    b: &'a [u8],
+    i: usize,
+    /// Set once a member key with a backslash escape is parsed.
+    escaped_keys: bool,
+}
+
+impl<'a> Parser<'a> {
+    fn ws(&mut self) {
+        while let Some(c) = self.b.get(self.i) {
+            if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
+                self.i += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        if self.b.get(self.i) == Some(&c) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Option<Value<'a>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        self.ws();
+        let start = self.i;
+        let kind = match *self.b.get(self.i)? {
+            b'{' => {
+                self.i += 1;
+                let mut members: Vec<(&'a str, Value<'a>)> = Vec::new();
+                let mut escaped = false;
+                self.ws();
+                if !self.eat(b'}') {
+                    loop {
+                        self.ws();
+                        let key = self.string()?;
+                        if key.contains('\\') {
+                            escaped = true;
+                        }
+                        self.ws();
+                        if !self.eat(b':') {
+                            return None;
+                        }
+                        let v = self.value(depth + 1)?;
+                        members.push((key, v));
+                        self.ws();
+                        if self.eat(b'}') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                // Duplicate keys are ambiguous. An escaped key could equal
+                // another key spelled differently, so then keys compare
+                // decoded (an escape that does not decode is unsupported).
+                if escaped {
+                    self.escaped_keys = true;
+                    if duplicate_keys(&members) {
+                        return None;
+                    }
+                } else {
+                    let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
+                    keys.sort_unstable();
+                    if keys.windows(2).any(|w| w[0] == w[1]) {
+                        return None;
+                    }
+                }
+                Kind::Object(members)
+            }
+            b'[' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                self.ws();
+                if !self.eat(b']') {
+                    loop {
+                        items.push(self.value(depth + 1)?);
+                        self.ws();
+                        if self.eat(b']') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                Kind::Array(items)
+            }
+            b'"' => Kind::Scalar(self.string()?),
+            _ => Kind::Scalar(self.literal()?),
+        };
+        let inline = match kind {
+            Kind::Scalar(_) => None,
+            _ => {
+                let raw = self.s.get(start..self.i)?;
+                (!raw.contains('\n')).then_some(raw)
+            }
+        };
+        Some(Value { kind, inline })
+    }
+
+    /// A string token, quotes included.
+    fn string(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        if !self.eat(b'"') {
+            return None;
+        }
+        loop {
+            match *self.b.get(self.i)? {
+                b'"' => {
+                    self.i += 1;
+                    return self.s.get(start..self.i);
+                }
+                b'\\' => self.i += 2,
+                c if c < 0x20 => return None,
+                _ => self.i += 1,
+            }
+        }
+    }
+
+    /// A number, `true`, `false` or `null`.
+    fn literal(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        while let Some(c) = self.b.get(self.i) {
+            if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'+' | b'.') {
+                self.i += 1;
+            } else {
+                break;
+            }
+        }
+        let tok = self.s.get(start..self.i)?;
+        let number = |t: &str| {
+            let t = t.strip_prefix('-').unwrap_or(t);
+            t.starts_with(|c: char| c.is_ascii_digit())
+                && t.bytes()
+                    .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
+        };
+        (matches!(tok, "true" | "false" | "null") || number(tok)).then_some(tok)
+    }
+}
+
+/// Print `v` the way `JSON.stringify(v, null, indent)` does, keeping
+/// single-line arrays and objects as written.
+fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
+    if let Some(raw) = v.inline {
+        out.push_str(raw);
+        return;
+    }
+    let newline = |out: &mut String, depth: usize| {
+        out.push('\n');
+        for _ in 0..depth {
+            out.push_str(indent);
+        }
+    };
+    match &v.kind {
+        Kind::Scalar(s) => out.push_str(s),
+        Kind::Merged(s) => out.push_str(s),
+        Kind::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push('[');
+            for (n, item) in items.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                newline(out, depth + 1);
+                write_value(out, item, depth + 1, indent);
+            }
+            newline(out, depth);
+            out.push(']');
+        }
+        Kind::Object(members) => {
+            if members.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push('{');
+            for (n, (k, item)) in members.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                newline(out, depth + 1);
+                out.push_str(k);
+                out.push_str(": ");
+                write_value(out, item, depth + 1, indent);
+            }
+            newline(out, depth);
+            out.push('}');
+        }
+    }
+}
+
+/// A clash, with its member keys from the clashing value up to the root.
+struct Conflict<'a>(Vec<&'a str>);
+
+/// 3-way merge of one value at nesting `depth`; `None` is "absent".
+/// `Ok(None)` means the merged value is absent (removed). With `lines` (the
+/// indent unit and line diff), an array changed on both sides merges as
+/// lines.
+fn merge_value<'a>(
+    b: Option<&Value<'a>>,
+    o: Option<&Value<'a>>,
+    t: Option<&Value<'a>>,
+    depth: usize,
+    lines: Option<(&str, crate::line::DiffAlgorithm)>,
+) -> Result<Option<Value<'a>>, Conflict<'a>> {
+    if o == t || t == b {
+        return Ok(o.cloned());
+    }
+    if o == b {
+        return Ok(t.cloned());
+    }
+    // Both changed, differently: only objects on both sides merge deeper.
+    // An object both sides added merges against an empty base.
+    let empty = Vec::new();
+    let base_members = match b.map(|v| &v.kind) {
+        None => &empty,
+        Some(Kind::Object(m)) => m,
+        Some(Kind::Array(_)) => {
+            return match (b, o, t, lines) {
+                (Some(b), Some(o), Some(t), Some((indent, alg))) => {
+                    merge_array_lines(b, o, t, depth, indent, alg)
+                        .map(Some)
+                        .ok_or(Conflict(Vec::new()))
+                }
+                _ => Err(Conflict(Vec::new())),
+            };
+        }
+        Some(_) => return Err(Conflict(Vec::new())),
+    };
+    match (o.map(|v| &v.kind), t.map(|v| &v.kind)) {
+        (Some(Kind::Object(om)), Some(Kind::Object(tm))) => Ok(Some(Value {
+            kind: Kind::Object(merge_members(base_members, om, tm, depth + 1, lines)?),
+            inline: None,
+        })),
+        _ => Err(Conflict(Vec::new())),
+    }
+}
+
+/// Line merge of an array changed on both sides, each version printed as it
+/// sits at `depth`. `None` (a conflict) unless the line merge is clean and
+/// its result parses back as one array that prints the same way and holds no
+/// object with two keys that decode to the same string.
+fn merge_array_lines<'a>(
+    b: &Value<'a>,
+    o: &Value<'a>,
+    t: &Value<'a>,
+    depth: usize,
+    indent: &str,
+    diff_algorithm: crate::line::DiffAlgorithm,
+) -> Option<Value<'a>> {
+    if !matches!(
+        (&b.kind, &o.kind, &t.kind),
+        (Kind::Array(_), Kind::Array(_), Kind::Array(_))
+    ) {
+        return None;
+    }
+    let print = |v: &Value<'_>| {
+        let mut s = String::new();
+        write_value(&mut s, v, depth, indent);
+        s.push('\n');
+        s
+    };
+    let opts = crate::line::MergeOptions {
+        diff_algorithm,
+        ..crate::line::MergeOptions::default()
+    };
+    let lm = crate::line::merge_lines_with_options(
+        &print(b),
+        &print(o),
+        &print(t),
+        &crate::line::Labels::default(),
+        &opts,
+    );
+    if !lm.is_clean() {
+        return None;
+    }
+    let text = lm.text.strip_suffix('\n')?;
+    let mut p = Parser {
+        s: text,
+        b: text.as_bytes(),
+        i: 0,
+        escaped_keys: false,
+    };
+    let v = p.value(depth)?;
+    if p.i != text.len() || !matches!(v.kind, Kind::Array(_)) || has_duplicate_keys(&v) {
+        return None;
+    }
+    let mut again = String::with_capacity(text.len());
+    write_value(&mut again, &v, depth, indent);
+    (again == text).then(|| Value {
+        kind: Kind::Merged(text.to_owned()),
+        inline: None,
+    })
+}
+
+type Members<'a> = Vec<(&'a str, Value<'a>)>;
+
+fn merge_members<'a>(
+    b: &Members<'a>,
+    o: &Members<'a>,
+    t: &Members<'a>,
+    depth: usize,
+    lines: Option<(&str, crate::line::DiffAlgorithm)>,
+) -> Result<Members<'a>, Conflict<'a>> {
+    let index = |m: &'_ Members<'a>| -> HashMap<&'a str, usize> {
+        m.iter().enumerate().map(|(i, (k, _))| (*k, i)).collect()
+    };
+    let (bi, oi, ti) = (index(b), index(o), index(t));
+    let get = |m: &'_ Members<'a>, idx: &HashMap<&'a str, usize>, k: &str| -> Option<Value<'a>> {
+        idx.get(k).map(|&i| m[i].1.clone())
+    };
+
+    let mut out: Members<'a> = Vec::with_capacity(o.len().max(t.len()));
+    for (k, ov) in o {
+        let (bv, tv) = (get(b, &bi, k), get(t, &ti, k));
+        let merged =
+            merge_value(bv.as_ref(), Some(ov), tv.as_ref(), depth, lines).map_err(|mut c| {
+                c.0.push(k);
+                c
+            })?;
+        if let Some(v) = merged {
+            out.push((k, v));
+        }
+    }
+    let sorted = |m: &Members<'_>| m.windows(2).all(|w| w[0].0 < w[1].0);
+    let keep_sorted = sorted(o) && sorted(t) && sorted(b);
+
+    // Keys only theirs has: added by theirs, or removed by ours.
+    let mut prev: Option<&str> = None;
+    for (k, tv) in t {
+        if oi.contains_key(k) {
+            prev = Some(k);
+            continue;
+        }
+        let bv = get(b, &bi, k);
+        let merged = merge_value(bv.as_ref(), None, Some(tv), depth, lines).map_err(|mut c| {
+            c.0.push(k);
+            c
+        })?;
+        let Some(v) = merged else {
+            continue;
+        };
+        if keep_sorted {
+            out.push((k, v));
+        } else {
+            // After the key before it in theirs, then past keys only ours
+            // added there.
+            let mut at = match prev.and_then(|p| out.iter().position(|(ok, _)| *ok == p)) {
+                Some(i) => i + 1,
+                None => 0,
+            };
+            while at < out.len() && !ti.contains_key(out[at].0) && !bi.contains_key(out[at].0) {
+                at += 1;
+            }
+            out.insert(at, (k, v));
+        }
+        prev = Some(k);
+    }
+    if keep_sorted {
+        out.sort_by(|x, y| x.0.cmp(y.0));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean(base: &str, ours: &str, theirs: &str) -> String {
+        match merge(base, ours, theirs) {
+            Structured::Clean(s) => s,
+            other => panic!("expected clean, got {other:?}"),
+        }
+    }
+
+    fn config(base: &str, ours: &str, theirs: &str) -> String {
+        match merge_config(base, ours, theirs) {
+            Structured::Clean(s) => s,
+            other => panic!("expected clean, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn config_arrays_merge_as_lines() {
+        let base = "{\n  \"files\": [\n    \"a\",\n    \"b\",\n    \"c\"\n  ]\n}\n";
+        let ours = "{\n  \"files\": [\n    \"a0\",\n    \"b\",\n    \"c\"\n  ]\n}\n";
+        let theirs = "{\n  \"files\": [\n    \"a\",\n    \"b\",\n    \"c0\"\n  ]\n}\n";
+        assert_eq!(
+            config(base, ours, theirs),
+            "{\n  \"files\": [\n    \"a0\",\n    \"b\",\n    \"c0\"\n  ]\n}\n"
+        );
+        // `package.json` keeps arrays atomic.
+        assert!(merge(base, ours, theirs).is_conflict());
+        // Nested arrays print at their own depth.
+        let nest = |x: &str, y: &str| {
+            format!("{{\n  \"o\": {{\n    \"f\": [\n      \"{x}\",\n      \"b\",\n      \"{y}\"\n    ]\n  }}\n}}\n")
+        };
+        assert_eq!(
+            config(&nest("a", "c"), &nest("a0", "c"), &nest("a", "c0")),
+            nest("a0", "c0")
+        );
+        // Both appended: the line merge conflicts, so does the key.
+        let ours = "{\n  \"files\": [\n    \"a\",\n    \"b\",\n    \"c\",\n    \"d\"\n  ]\n}\n";
+        let theirs = "{\n  \"files\": [\n    \"a\",\n    \"b\",\n    \"c\",\n    \"e\"\n  ]\n}\n";
+        assert_eq!(
+            merge_config(base, ours, theirs),
+            Structured::conflict_on("files")
+        );
+        // Single-line arrays changed on both sides: one line, a conflict.
+        let one = |v: &str| format!("{{\n  \"lib\": [{v}]\n}}\n");
+        assert!(merge_config(&one("\"a\""), &one("\"b\""), &one("\"c\"")).is_conflict());
+        // An array that turned into an object on one side: a conflict.
+        let obj = "{\n  \"files\": {\n    \"a\": 1\n  }\n}\n";
+        assert!(merge_config(base, ours, obj).is_conflict());
+    }
+
+    #[test]
+    fn config_array_line_merge_refuses_duplicate_keys() {
+        // Each side adds `"b"` to the same object in an array, at different
+        // lines: the line merge is clean but the object has `"b"` twice.
+        let arr = |members: &str| format!("{{\n  \"o\": [\n    {{\n{members}    }}\n  ]\n}}\n");
+        let base = arr("      \"a\": 1,\n      \"m\": 1,\n      \"z\": 1\n");
+        let ours = arr("      \"b\": 1,\n      \"a\": 1,\n      \"m\": 1,\n      \"z\": 1\n");
+        let theirs = arr("      \"a\": 1,\n      \"m\": 1,\n      \"z\": 2,\n      \"b\": 2\n");
+        assert!(merge_config(&base, &ours, &theirs).is_conflict());
+    }
+
+    #[test]
+    fn config_keeps_ours_layout_and_adds_theirs_keys() {
+        // Four-space indent, single-line arrays and objects kept as written.
+        let base = "{\n    \"compilerOptions\": {\n        \"strict\": true,\n        \"paths\": {\"@/*\": [\"src/*\"]}\n    }\n}";
+        let ours = base.replace(
+            "\"strict\": true,",
+            "\"strict\": true,\n        \"outDir\": \"dist\",",
+        );
+        let theirs = base.replace(
+            "\"strict\": true,",
+            "\"strict\": true,\n        \"noEmit\": true,",
+        );
+        assert_eq!(
+            config(base, &ours, &theirs),
+            base.replace(
+                "\"strict\": true,",
+                "\"strict\": true,\n        \"outDir\": \"dist\",\n        \"noEmit\": true,"
+            )
+        );
+        // Not laid out as JSON.stringify would: left to the line merge.
+        let odd = "{ \"a\": 1,\n  \"b\": 2 }\n";
+        assert_eq!(merge_config(odd, odd, odd), Structured::Unsupported);
+    }
+
+    #[test]
+    fn clashes_lists_every_key_and_marks_settled_bumps() {
+        let pkg = |version: &str, a: &str, b: &str, main: &str| {
+            format!(
+                "{{\n  \"version\": \"{version}\",\n  \"main\": \"{main}\",\n  \"dependencies\": {{\n    \"a\": \"{a}\",\n    \"b\": \"{b}\"\n  }}\n}}\n"
+            )
+        };
+        let c = |key: &str, settled| Clash {
+            key: key.into(),
+            settled,
+        };
+        let base = pkg("1.0.0", "^1.0.0", "^1.0.0", "i.js");
+        // (ours, theirs, expected clashes)
+        let cases = [
+            // Nothing changed on both sides.
+            (
+                pkg("1.0.0", "^1.1.0", "^1.0.0", "i.js"),
+                pkg("1.0.0", "^1.0.0", "^1.0.0", "x.js"),
+                vec![],
+            ),
+            // Own version bumped on both sides: settled.
+            (
+                pkg("1.1.0", "^1.0.0", "^1.0.0", "i.js"),
+                pkg("2.0.0", "^1.0.0", "^1.0.0", "i.js"),
+                vec![c("version", true)],
+            ),
+            // Every clash listed, not just the first; a downgrade is not settled.
+            (
+                pkg("1.1.0", "^1.2.0", "^0.9.0", "a.js"),
+                pkg("1.2.0", "^1.3.0", "^1.1.0", "b.js"),
+                vec![
+                    c("version", true),
+                    c("main", false),
+                    c("dependencies.a", true),
+                    c("dependencies.b", false),
+                ],
+            ),
+        ];
+        for (ours, theirs, want) in cases {
+            assert_eq!(
+                clashes(&base, &ours, &theirs),
+                Some(want),
+                "{ours} / {theirs}"
+            );
+        }
+        // A key both sides added differently, and one ours removed while
+        // theirs changed it.
+        let base = "{\n  \"a\": 1,\n  \"b\": 1\n}\n";
+        let ours = "{\n  \"a\": 2,\n  \"c\": 1\n}\n";
+        let theirs = "{\n  \"a\": 3,\n  \"b\": 2,\n  \"c\": 2\n}\n";
+        assert_eq!(
+            clashes(base, ours, theirs),
+            Some(vec![c("a", false), c("c", false), c("b", false)])
+        );
+        // The first key agrees with merge's clash key.
+        assert_eq!(merge(base, ours, theirs).clash_key(), Some("a"));
+        // A layout merge does not handle: None, as merge is Unsupported.
+        let odd = "{\n  \"a\" : 2\n}\n";
+        assert_eq!(clashes(base, odd, theirs), None);
+        assert_eq!(merge(base, odd, theirs), Structured::Unsupported);
+    }
+
+    #[test]
+    fn round_trips_npm_layout() {
+        for doc in [
+            "{\n  \"a\": 1,\n  \"b\": [\n    \"x\",\n    {}\n  ],\n  \"c\": {\n    \"d\": null\n  }\n}\n",
+            "{\n    \"a\": \"\\\"q\\\"\",\n    \"files\": [\"a\", \"b\"]\n}",
+            "{\n\t\"a\": -1.5e3\n}\n",
+            "[]\n",
+            "{}",
+        ] {
+            assert!(parse_doc(doc).is_some(), "{doc}");
+        }
+    }
+
+    #[test]
+    fn unsupported_inputs() {
+        let ok = "{\n  \"a\": 1\n}\n";
+        for bad in [
+            "{\n  \"a\": 1,\n}\n",                   // trailing comma
+            "{\n  \"a\" : 1\n}\n",                   // not npm layout
+            "{\n  \"a\": 1\n}\n\n",                  // extra blank line
+            "{\n  \"a\": 1,\n  \"a\": 2\n}\n",       // duplicate key
+            "{\n  \"a\": 1,\n  \"\\u0061\": 2\n}\n", // duplicate key, escaped
+            "{\n  \"\\q\": 1\n}\n",                  // invalid escape in a key
+            "{\n  \"\\ud800\": 1\n}\n",              // lone surrogate in a key
+            "{\n  \"a\": tru\n}\n",                  // bad literal
+            "{\n  \"a\": 1\n}\n// comment\n",        // trailing junk
+            "{\r\n  \"a\": 1\r\n}\r\n",              // CRLF
+        ] {
+            assert_eq!(merge(ok, bad, ok), Structured::Unsupported, "{bad}");
+            assert_eq!(merge(bad, ok, ok), Structured::Unsupported, "{bad}");
+        }
+        let deep = format!("{}{}\n", "[".repeat(500), "]".repeat(500));
+        assert_eq!(merge(ok, &deep, ok), Structured::Unsupported);
+    }
+
+    #[test]
+    fn escaped_keys_merge_key_wise() {
+        // Every key spelled the same on all sides: merged by keys, escapes
+        // kept as written.
+        let doc = |a: &str, b: &str| {
+            format!("{{\n  \"\\u0061\": {a},\n  \"x\\\"y\": {{\n    \"\\\\\": {b}\n  }}\n}}\n")
+        };
+        assert_eq!(
+            clean(&doc("1", "1"), &doc("2", "1"), &doc("1", "3")),
+            doc("2", "3")
+        );
+        assert_eq!(
+            merge(&doc("1", "1"), &doc("2", "1"), &doc("3", "1")),
+            Structured::conflict_on("a")
+        );
+    }
+
+    #[test]
+    fn two_spellings_of_one_key_never_merge_clean() {
+        let base = "{\n  \"b\": 1\n}\n";
+        let ours = "{\n  \"b\": 1,\n  \"\\u0061\": 1\n}\n";
+        let theirs = "{\n  \"b\": 1,\n  \"a\": 2\n}\n";
+        assert_eq!(merge(base, ours, theirs), Structured::Unsupported);
+        assert_eq!(merge(base, theirs, ours), Structured::Unsupported);
+        // Nested too.
+        let nest = |inner: &str| format!("{{\n  \"o\": {{\n    \"b\": 1{inner}\n  }}\n}}\n");
+        assert_eq!(
+            merge(
+                &nest(""),
+                &nest(",\n    \"\\u0061\": 1"),
+                &nest(",\n    \"a\": 1")
+            ),
+            Structured::Unsupported
+        );
+        // A respelled key is a removal plus an addition: with no other
+        // copy of the key, that merges clean.
+        let respelled = "{\n  \"b\": 2,\n  \"a\": 1\n}\n";
+        let one = "{\n  \"b\": 1,\n  \"a\": 1\n}\n";
+        assert_eq!(
+            clean(ours, respelled, one),
+            "{\n  \"b\": 2,\n  \"a\": 1\n}\n"
+        );
+    }
+
+    #[test]
+    fn nestjs_jest_transform_key_merges_by_keys() {
+        // `nest new` writes this jest `transform` key; it is the same on
+        // all sides, so the file merges by keys instead of by lines.
+        let doc = |version: &str, extra_dep: &str| {
+            format!(
+                r#"{{
+  "name": "api",
+  "version": "{version}",
+  "scripts": {{
+    "build": "nest build",
+    "test": "jest"
+  }},
+  "dependencies": {{
+    "@nestjs/common": "^10.0.0",
+    "@nestjs/core": "^10.0.0"{extra_dep}
+  }},
+  "jest": {{
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "rootDir": "src",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {{
+      "^.+\\.(t|j)s$": "ts-jest"
+    }},
+    "testEnvironment": "node"
+  }}
+}}
+"#
+            )
+        };
+        let base = doc("0.0.1", "");
+        let ours = doc("0.0.2", "");
+        let theirs = doc("0.0.1", ",\n    \"rxjs\": \"^7.8.1\"");
+        assert!(parse_doc(&base).is_some_and(|d| d.escaped_keys));
+        assert_eq!(
+            clean(&base, &ours, &theirs),
+            doc("0.0.2", ",\n    \"rxjs\": \"^7.8.1\"")
+        );
+    }
+
+    #[test]
+    fn same_key_different_values_conflicts() {
+        let base = "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"1\"\n  }\n}\n";
+        let cases = [
+            // scalar changed both ways
+            (
+                "{\n  \"name\": \"1.1.0\",\n  \"deps\": {\n    \"a\": \"1\"\n  }\n}\n",
+                "{\n  \"name\": \"2.0.0\",\n  \"deps\": {\n    \"a\": \"1\"\n  }\n}\n",
+            ),
+            // nested key changed both ways
+            (
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"2\"\n  }\n}\n",
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"3\"\n  }\n}\n",
+            ),
+            // same new key added with different values
+            (
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"1\",\n    \"b\": \"1\"\n  }\n}\n",
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"1\",\n    \"b\": \"2\"\n  }\n}\n",
+            ),
+            // changed on one side, removed on the other
+            (
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"2\"\n  }\n}\n",
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {}\n}\n",
+            ),
+            // object on one side, scalar on the other
+            (
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": {\n    \"a\": \"1\",\n    \"x\": 1\n  }\n}\n",
+                "{\n  \"name\": \"1.0.0\",\n  \"deps\": \"none\"\n}\n",
+            ),
+        ];
+        for (ours, theirs) in cases {
+            assert!(merge(base, ours, theirs).is_conflict(), "{ours}{theirs}");
+            assert!(merge(base, theirs, ours).is_conflict(), "{theirs}{ours}");
+        }
+    }
+
+    #[test]
+    fn arrays_are_atomic() {
+        let base = "{\n  \"files\": [\n    \"a\",\n    \"b\"\n  ]\n}\n";
+        let ours = "{\n  \"files\": [\n    \"z\",\n    \"b\"\n  ]\n}\n";
+        let theirs = "{\n  \"files\": [\n    \"a\",\n    \"y\"\n  ]\n}\n";
+        assert!(merge(base, ours, theirs).is_conflict());
+        // One side only: taken.
+        assert_eq!(clean(base, ours, base), ours);
+    }
+
+    #[test]
+    fn parallel_additions_keep_sorted_order() {
+        let base = "{\n  \"dependencies\": {\n    \"b\": \"1\",\n    \"d\": \"1\"\n  }\n}\n";
+        let ours = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b\": \"1\",\n    \"d\": \"2\"\n  }\n}\n";
+        let theirs = "{\n  \"dependencies\": {\n    \"b\": \"1\",\n    \"c\": \"1\",\n    \"d\": \"1\",\n    \"e\": \"1\"\n  }\n}\n";
+        let want = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b\": \"1\",\n    \"c\": \"1\",\n    \"d\": \"2\",\n    \"e\": \"1\"\n  }\n}\n";
+        assert_eq!(clean(base, ours, theirs), want);
+    }
+
+    #[test]
+    fn unsorted_keys_insert_after_their_anchor() {
+        let base = "{\n  \"name\": \"x\",\n  \"version\": \"1\",\n  \"main\": \"i.js\"\n}\n";
+        let ours = "{\n  \"name\": \"x\",\n  \"version\": \"1\",\n  \"types\": \"i.d.ts\",\n  \"main\": \"i.js\"\n}\n";
+        let theirs = "{\n  \"name\": \"x\",\n  \"version\": \"2\",\n  \"license\": \"MIT\",\n  \"main\": \"i.js\",\n  \"bin\": \"b\"\n}\n";
+        let want = "{\n  \"name\": \"x\",\n  \"version\": \"2\",\n  \"types\": \"i.d.ts\",\n  \"license\": \"MIT\",\n  \"main\": \"i.js\",\n  \"bin\": \"b\"\n}\n";
+        assert_eq!(clean(base, ours, theirs), want);
+    }
+
+    #[test]
+    fn removals_and_identical_changes() {
+        let base = "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n";
+        let ours = "{\n  \"a\": 1,\n  \"c\": 4\n}\n";
+        let theirs = "{\n  \"b\": 2,\n  \"c\": 4\n}\n";
+        assert_eq!(clean(base, ours, theirs), "{\n  \"c\": 4\n}\n");
+    }
+
+    #[test]
+    fn both_added_object_merges_key_wise() {
+        let base = "{\n  \"a\": 1\n}\n";
+        let ours = "{\n  \"a\": 1,\n  \"scripts\": {\n    \"test\": \"t\"\n  }\n}\n";
+        let theirs = "{\n  \"a\": 1,\n  \"scripts\": {\n    \"lint\": \"l\"\n  }\n}\n";
+        // One key each is trivially sorted, so the result is sorted too.
+        let want =
+            "{\n  \"a\": 1,\n  \"scripts\": {\n    \"lint\": \"l\",\n    \"test\": \"t\"\n  }\n}\n";
+        assert_eq!(clean(base, ours, theirs), want);
+    }
+
+    #[test]
+    fn lock_takes_the_higher_project_version() {
+        let doc = |v: &str, dep: &str| {
+            format!(
+                "{{\n  \"name\": \"app\",\n  \"version\": \"{v}\",\n  \"lockfileVersion\": 3,\n  \"packages\": {{\n    \"\": {{\n      \"version\": \"{v}\"\n    }},\n    \"node_modules/x\": {{\n      \"version\": \"{dep}\"\n    }}\n  }}\n}}\n"
+            )
+        };
+        let base = doc("0.2.6", "1.0.0");
+        // (ours, theirs, merged project version)
+        for (o, t, want) in [
+            ("0.2.8", "0.2.7", "0.2.8"),
+            ("0.2.12", "0.2.13", "0.2.13"),
+            ("0.2.0-alpha.25", "0.2.0-alpha.27", "0.2.0-alpha.27"),
+            ("0.3.0-rc.1", "0.2.10", "0.3.0-rc.1"),
+            ("1.0.0", "1.0.0-beta.1", "1.0.0"),
+        ] {
+            let got = merge_lock(&base, &doc(o, "1.0.0"), &doc(t, "1.0.0"));
+            assert_eq!(got, Structured::Clean(doc(want, "1.0.0")), "{o} {t}");
+        }
+        // Only the project's own version: a dependency moved two ways, a
+        // version that is not plain semver, or equal precedence with
+        // different text still conflicts.
+        for (ours, theirs) in [
+            (doc("0.2.6", "1.1.0"), doc("0.2.6", "1.2.0")),
+            (doc("0.2.8", "1.1.0"), doc("0.2.7", "1.2.0")),
+            (doc("0.2.8", "1.0.0"), doc("next", "1.0.0")),
+            (doc("v0.2.8", "1.0.0"), doc("0.2.7", "1.0.0")),
+            (doc("0.2.8", "1.0.0"), doc("0.2", "1.0.0")),
+            (doc("0.2.8+a", "1.0.0"), doc("0.2.8+b", "1.0.0")),
+        ] {
+            assert!(merge_lock(&base, &ours, &theirs).is_conflict());
+        }
+        // package.json takes the higher version too (yonk-slg.47).
+        let manifest = |v: &str| format!("{{\n  \"name\": \"app\",\n  \"version\": \"{v}\"\n}}\n");
+        assert_eq!(
+            merge(&manifest("0.2.6"), &manifest("0.2.8"), &manifest("0.2.7")),
+            Structured::Clean(manifest("0.2.8"))
+        );
+    }
+
+    #[test]
+    fn lock_v1_has_only_the_top_level_version() {
+        let doc = |v: &str| {
+            format!(
+                "{{\n  \"name\": \"app\",\n  \"version\": \"{v}\",\n  \"lockfileVersion\": 1\n}}\n"
+            )
+        };
+        assert_eq!(
+            merge_lock(&doc("0.1.12"), &doc("0.2.0-alpha.28"), &doc("0.1.16")),
+            Structured::Clean(doc("0.2.0-alpha.28"))
+        );
+    }
+
+    /// A `package.json` with a version, the four dependency sections and
+    /// `scripts`/`engines`, each holding `x`.
+    fn manifest(version: &str, x: &str) -> String {
+        let mut out = format!("{{\n  \"name\": \"app\",\n  \"version\": \"{version}\",\n");
+        for section in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+            "scripts",
+            "engines",
+        ] {
+            out.push_str(&format!(
+                "  \"{section}\": {{\n    \"a\": \"1.0.0\",\n    \"x\": \"{x}\",\n    \"z\": \"1.0.0\"\n  }},\n"
+            ));
+        }
+        out.push_str("  \"private\": true\n}\n");
+        out
+    }
+
+    /// `manifest`, with `x` set to `v` in `section` only.
+    fn with_dep(section: &str, v: &str) -> String {
+        let doc = manifest("1.0.0", "1.0.0");
+        let from = format!("\"{section}\": {{\n    \"a\": \"1.0.0\",\n    \"x\": \"1.0.0\"");
+        let to = format!("\"{section}\": {{\n    \"a\": \"1.0.0\",\n    \"x\": \"{v}\"");
+        doc.replace(&from, &to)
+    }
+
+    fn fixture(name: &str) -> String {
+        let path = crate::test_support::manifest_dir()
+            .join("../../tests/fixtures/bumps/package-json")
+            .join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn bumps_same_dependency_to_higher() {
+        // express f9256ef36fa9: `merge-descriptors` 1.0.1 -> 1.0.3 vs
+        // ^2.0.0 and `version` 4.19.2 -> 4.20.0 vs 5.0.0-beta.3, next to
+        // one-sided dependency and `scripts` changes. The human kept the
+        // higher of each; the rest of the file is the plain key-wise merge.
+        let (base, ours, theirs) = (
+            fixture("base.json"),
+            fixture("ours.json"),
+            fixture("theirs.json"),
+        );
+        let want = fixture("expected.json");
+        assert_eq!(
+            merge(&base, &ours, &theirs),
+            Structured::Clean(want.clone())
+        );
+        assert_eq!(merge(&base, &theirs, &ours), Structured::Clean(want));
+
+        // Every dependency section and the version, on either side.
+        for section in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            let base = manifest("1.0.0", "1.0.0");
+            for (o, t, want) in [
+                ("1.0.3", "^2.0.0", "^2.0.0"),
+                ("^2.0.0", "1.0.3", "^2.0.0"),
+                ("^1.2.0", "^1.10.0", "^1.10.0"),
+                ("~1.0.5", "~1.0.4", "~1.0.5"),
+                ("=1.0.1", "~1.1.0", "~1.1.0"),
+                ("2.0.0", "5.0.0-beta.3", "5.0.0-beta.3"),
+            ] {
+                let (ours, theirs) = (with_dep(section, o), with_dep(section, t));
+                assert_eq!(
+                    merge(&base, &ours, &theirs),
+                    Structured::Clean(with_dep(section, want)),
+                    "{section}: {o} vs {t}"
+                );
+            }
+        }
+        let base = manifest("4.19.2", "1.0.0");
+        for (o, t, want) in [
+            ("5.0.0-beta.3", "4.20.0", "5.0.0-beta.3"),
+            ("4.20.0", "5.0.0-beta.3", "5.0.0-beta.3"),
+        ] {
+            assert_eq!(
+                merge(&base, &manifest(o, "1.0.0"), &manifest(t, "1.0.0")),
+                Structured::Clean(manifest(want, "1.0.0")),
+                "version: {o} vs {t}"
+            );
+        }
+        // Bumps on both sides next to other one-sided changes.
+        let base = manifest("1.0.0", "1.0.0");
+        let ours =
+            with_dep("devDependencies", "1.2.0").replace("\"private\": true", "\"private\": false");
+        let theirs = with_dep("devDependencies", "1.3.0")
+            .replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\"");
+        let want = with_dep("devDependencies", "1.3.0")
+            .replace("\"private\": true", "\"private\": false")
+            .replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\"");
+        assert_eq!(merge(&base, &ours, &theirs), Structured::Clean(want));
+    }
+
+    #[test]
+    fn other_keys_keep_their_conflicts() {
+        let base = manifest("1.0.0", "1.0.0");
+        for section in ["scripts", "engines"] {
+            let ours = with_dep(section, "1.0.3");
+            let theirs = with_dep(section, "1.0.4");
+            assert!(merge(&base, &ours, &theirs).is_conflict(), "{section}");
+        }
+        // A nested dependency object (not a top-level section) is not a bump.
+        let base =
+            "{\n  \"pkg\": {\n    \"dependencies\": {\n      \"x\": \"1.0.0\"\n    }\n  }\n}\n";
+        let ours = base.replace("\"x\": \"1.0.0\"", "\"x\": \"1.0.1\"");
+        let theirs = base.replace("\"x\": \"1.0.0\"", "\"x\": \"1.0.2\"");
+        assert!(merge(base, &ours, &theirs).is_conflict());
+        // A single-line dependency object is left alone.
+        let base = "{\n  \"dependencies\": {\"x\": \"1.0.0\"}\n}\n";
+        let ours = base.replace("1.0.0", "1.0.1");
+        let theirs = base.replace("1.0.0", "1.0.2");
+        assert!(merge(base, &ours, &theirs).is_conflict());
+    }
+
+    /// `manifest("1.0.0", "1.0.0")` with `x` removed from `section` only.
+    fn without_dep(section: &str) -> String {
+        let doc = manifest("1.0.0", "1.0.0");
+        let from = format!("\"{section}\": {{\n    \"a\": \"1.0.0\",\n    \"x\": \"1.0.0\",\n");
+        let to = format!("\"{section}\": {{\n    \"a\": \"1.0.0\",\n");
+        assert!(doc.contains(&from));
+        doc.replace(&from, &to)
+    }
+
+    #[test]
+    fn removal_beats_a_raise() {
+        // yonk-gs11: one side dropped the dependency, the other bumped it
+        // (express `Merge tag '3.x'` into 4.x: 4.x dropped `connect`, the
+        // 3.x tag bumped it). Humans kept the removal in 124 of 124.
+        let base = manifest("1.0.0", "1.0.0");
+        for section in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            let removed = without_dep(section);
+            for raised in [
+                "1.0.1",
+                "2.0.0",
+                "^1.2.0",
+                "~1.0.5",
+                "=1.1.0",
+                "5.0.0-beta.3",
+            ] {
+                let bumped = with_dep(section, raised);
+                for (ours, theirs) in [(&removed, &bumped), (&bumped, &removed)] {
+                    assert_eq!(
+                        merge(&base, ours, theirs),
+                        Structured::Clean(removed.clone()),
+                        "{section}: removed vs {raised}"
+                    );
+                    let c = clashes(&base, ours, theirs).unwrap();
+                    let key = format!("{section}.x");
+                    assert_eq!(c, vec![Clash { key, settled: true }], "{section}: {raised}");
+                }
+            }
+        }
+        // Next to other changes on both sides: each is still merged.
+        let ours =
+            without_dep("dependencies").replace("\"version\": \"1.0.0\"", "\"version\": \"2.0.0\"");
+        let theirs = with_dep("dependencies", "1.1.0")
+            .replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\"")
+            .replace("\"private\": true", "\"private\": false");
+        let want = without_dep("dependencies")
+            .replace("\"version\": \"1.0.0\"", "\"version\": \"2.0.0\"")
+            .replace("\"private\": true", "\"private\": false");
+        assert_eq!(
+            merge(&base, &ours, &theirs),
+            Structured::Clean(want.clone())
+        );
+        assert_eq!(merge(&base, &theirs, &ours), Structured::Clean(want));
+    }
+
+    /// yonk-9b7s: the release-line shape itself (express `Merge tag '3.x'`
+    /// into 4.x, 49 files). The new line takes a major own-version bump and
+    /// drops several dependencies; the old line takes a patch release and
+    /// bumps those same dependencies (patch, major, pin to caret). No
+    /// separate release-line rule is needed: the yonk-gs11 removal rule and
+    /// the bump rule settle every key, in both merge directions. A removed
+    /// dependency the old line lowered, or one the new line moved to
+    /// another section, still conflicts.
+    #[test]
+    fn express_release_line_merge_keeps_the_removals() {
+        let doc = |version: &str, deps: &[(&str, &str)], dev: &[(&str, &str)]| {
+            let list = |m: &[(&str, &str)]| {
+                m.iter()
+                    .map(|(k, v)| format!("    \"{k}\": \"{v}\""))
+                    .collect::<Vec<_>>()
+                    .join(",\n")
+            };
+            format!(
+                "{{\n  \"name\": \"express\",\n  \"version\": \"{version}\",\n  \"dependencies\": {{\n{}\n  }},\n  \"devDependencies\": {{\n{}\n  }}\n}}\n",
+                list(deps),
+                list(dev)
+            )
+        };
+        let dev = [("mocha", "1.12.0"), ("should", "1.2.2")];
+        let base = doc(
+            "3.4.0",
+            &[
+                ("commander", "1.2.0"),
+                ("connect", "2.9.0"),
+                ("cookie", "0.1.0"),
+                ("mkdirp", "0.3.5"),
+                ("send", "0.1.4"),
+            ],
+            &dev,
+        );
+        // 4.x: major release, drops commander, connect and mkdirp, bumps
+        // send, adds parseurl.
+        let four = doc(
+            "4.0.0",
+            &[
+                ("cookie", "0.1.0"),
+                ("parseurl", "1.0.1"),
+                ("send", "0.2.0"),
+            ],
+            &dev,
+        );
+        // 3.x: patch release that bumps every one of them.
+        let three = |connect: &str| {
+            doc(
+                "3.4.1",
+                &[
+                    ("commander", "^1.3.0"),
+                    ("connect", connect),
+                    ("cookie", "0.1.0"),
+                    ("mkdirp", "1.0.0"),
+                    ("send", "0.1.5"),
+                ],
+                &[("mocha", "1.13.0"), ("should", "1.2.2")],
+            )
+        };
+        let bumped = three("2.9.1");
+        // The 3.x devDependency bump of a key 4.x left alone merges in.
+        let want = four.replacen("\"mocha\": \"1.12.0\"", "\"mocha\": \"1.13.0\"", 1);
+        assert_ne!(want, four);
+        assert_eq!(
+            merge(&base, &four, &bumped),
+            Structured::Clean(want.clone())
+        );
+        assert_eq!(merge(&base, &bumped, &four), Structured::Clean(want));
+        for (o, t) in [(&four, &bumped), (&bumped, &four)] {
+            let mut keys: Vec<_> = clashes(&base, o, t).unwrap();
+            keys.sort_by(|a, b| a.key.cmp(&b.key));
+            let want: Vec<_> = [
+                "dependencies.commander",
+                "dependencies.connect",
+                "dependencies.mkdirp",
+                "dependencies.send",
+                "version",
+            ]
+            .map(|key| Clash {
+                key: key.to_owned(),
+                settled: true,
+            })
+            .to_vec();
+            assert_eq!(keys, want);
+        }
+
+        // The old line lowered a dependency the new line dropped: not a
+        // raise, so no clean merge.
+        let lowered = three("2.8.0");
+        for (o, t) in [(&four, &lowered), (&lowered, &four)] {
+            assert!(merge(&base, o, t).is_conflict());
+            let open: Vec<_> = clashes(&base, o, t)
+                .unwrap()
+                .into_iter()
+                .filter(|c| !c.settled)
+                .map(|c| c.key)
+                .collect();
+            assert_eq!(open, ["dependencies.connect"]);
+        }
+
+        // The new line moved connect to devDependencies rather than
+        // dropping it: the bump would be lost silently, so it conflicts.
+        let moved = doc(
+            "4.0.0",
+            &[
+                ("cookie", "0.1.0"),
+                ("parseurl", "1.0.1"),
+                ("send", "0.2.0"),
+            ],
+            &[
+                ("connect", "2.9.0"),
+                ("mocha", "1.12.0"),
+                ("should", "1.2.2"),
+            ],
+        );
+        assert!(merge(&base, &moved, &bumped).is_conflict());
+        assert!(merge(&base, &bumped, &moved).is_conflict());
+    }
+
+    #[test]
+    fn removal_against_any_other_change_conflicts() {
+        let base = manifest("1.0.0", "1.0.0");
+        let removed = without_dep("dependencies");
+        // Not a raise: a downgrade, the same version spelled otherwise, a
+        // caret against a tilde, a non-registry spec, a non-string.
+        let base_caret = base.replacen("\"x\": \"1.0.0\"", "\"x\": \"^1.2.0\"", 1);
+        let removed_caret = base_caret.replacen("    \"x\": \"^1.2.0\",\n", "", 1);
+        for (b, r, changed) in [
+            (&base, &removed, "0.9.0"),
+            (&base, &removed, "^1.0.0"),
+            (&base, &removed, "1.0.0-rc.1"),
+            (&base_caret, &removed_caret, "~1.3.0"),
+            (&base_caret, &removed_caret, "^1.1.0"),
+            (&base, &removed, "workspace:*"),
+            (&base, &removed, "github:a/b#v1.2.0"),
+            (&base, &removed, "latest"),
+            (&base, &removed, ">=1.1.0"),
+        ] {
+            let from = if b == &base {
+                "\"x\": \"1.0.0\""
+            } else {
+                "\"x\": \"^1.2.0\""
+            };
+            let other = b.replacen(from, &format!("\"x\": \"{changed}\""), 1);
+            assert_ne!(&other, b);
+            assert!(merge(b, r, &other).is_conflict(), "removed vs {changed}");
+            assert!(merge(b, &other, r).is_conflict(), "{changed} vs removed");
+            let c = clashes(b, r, &other).unwrap();
+            assert!(c.iter().any(|c| !c.settled), "{changed}: {c:?}");
+        }
+        let nested = base.replacen("\"x\": \"1.0.0\"", "\"x\": {\"v\": \"1.1.0\"}", 1);
+        assert!(merge(&base, &removed, &nested).is_conflict());
+        let number = base.replacen("\"x\": \"1.0.0\"", "\"x\": 2", 1);
+        assert!(merge(&base, &removed, &number).is_conflict());
+
+        // Moved to another dependency section on the removing side: the
+        // bump would be lost silently, so it stays a conflict.
+        let dev_x = "\"devDependencies\": {\n    \"a\": \"1.0.0\",\n    \"x\": \"1.0.0\",\n";
+        let dev_no_x = "\"devDependencies\": {\n    \"a\": \"1.0.0\",\n";
+        let base = manifest("1.0.0", "1.0.0").replacen(dev_x, dev_no_x, 1);
+        let dropped = base.replacen("    \"x\": \"1.0.0\",\n", "", 1);
+        let moved = dropped.replacen(dev_no_x, dev_x, 1);
+        let bumped = base.replacen("\"x\": \"1.0.0\"", "\"x\": \"1.1.0\"", 1);
+        assert_ne!(moved, dropped);
+        // Control: dropped, not moved, is the removal rule.
+        assert_eq!(
+            merge(&base, &dropped, &bumped),
+            Structured::Clean(dropped.clone())
+        );
+        assert!(merge(&base, &moved, &bumped).is_conflict());
+        assert!(merge(&base, &bumped, &moved).is_conflict());
+        // Moved into a single-line section counts too.
+        let base = "{\n  \"dependencies\": {\n    \"x\": \"1.0.0\",\n    \"y\": \"1.0.0\"\n  },\n  \"private\": true\n}\n";
+        let dropped =
+            "{\n  \"dependencies\": {\n    \"y\": \"1.0.0\"\n  },\n  \"private\": true\n}\n";
+        let moved = "{\n  \"dependencies\": {\n    \"y\": \"1.0.0\"\n  },\n  \"devDependencies\": {\"x\": \"1.0.0\"},\n  \"private\": true\n}\n";
+        let bumped = base.replacen("\"x\": \"1.0.0\"", "\"x\": \"1.1.0\"", 1);
+        assert_eq!(
+            merge(base, dropped, &bumped),
+            Structured::Clean(dropped.to_owned())
+        );
+        assert!(merge(base, moved, &bumped).is_conflict());
+        assert!(merge(base, &bumped, moved).is_conflict());
+
+        // The whole section removed on one side is not this rule.
+        let base = "{\n  \"dependencies\": {\n    \"x\": \"1.0.0\"\n  },\n  \"private\": true\n}\n";
+        let gone = "{\n  \"private\": true\n}\n";
+        let bumped = base.replace("1.0.0", "1.1.0");
+        assert!(merge(base, gone, &bumped).is_conflict());
+        // Added on both sides with different versions: no base to compare.
+        let base = manifest("1.0.0", "1.0.0").replacen("    \"x\": \"1.0.0\",\n", "", 1);
+        assert!((merge(
+            &base,
+            &with_dep("dependencies", "1.1.0"),
+            &with_dep("dependencies", "1.2.0")
+        ))
+        .is_conflict());
+    }
+
+    #[test]
+    fn downgrade_conflicts() {
+        let base = manifest("1.0.0", "^1.2.3");
+        for (o, t) in [
+            ("^1.2.0", "^1.4.0"),
+            ("^1.4.0", "^1.2.0"),
+            ("^1.2.3", "^1.4.0"), // unchanged on ours: not a both-sides bump
+            ("1.2.0", "^1.4.0"),
+            ("^1.3.0", "~1.4.0"), // caret against tilde
+            (">=1.3.0", "1.4.0"), // open range against a pin
+            ("^1.3.0", "^1.3.0+b"),
+        ] {
+            let doc = |v: &str| base.replacen("\"x\": \"^1.2.3\"", &format!("\"x\": \"{v}\""), 1);
+            let got = merge(&base, &doc(o), &doc(t));
+            if o == "^1.2.3" {
+                assert_eq!(got, Structured::Clean(doc(t)));
+            } else {
+                assert!((got).is_conflict(), "{o} vs {t}");
+            }
+        }
+        // The package's own version moved down on one side.
+        let base = manifest("5.0.0-beta.3", "1.0.0");
+        assert!((merge(
+            &base,
+            &manifest("4.20.0", "1.0.0"),
+            &manifest("5.0.0", "1.0.0")
+        ))
+        .is_conflict());
+    }
+
+    #[test]
+    fn workspace_and_git_specs_conflict() {
+        let base = manifest("1.0.0", "1.0.0");
+        for (o, t) in [
+            ("workspace:*", "1.1.0"),
+            ("1.1.0", "workspace:^1.2.0"),
+            ("github:a/b#x", "1.1.0"),
+            ("1.2.0", "github:a/b#v1.3.0"),
+            ("git+https://github.com/a/b.git#v1.2.0", "1.1.0"),
+            ("npm:other@1.2.0", "1.1.0"),
+            ("latest", "1.1.0"),
+            ("1.1.0 || 2.0.0", "1.1.0"),
+            ("file:../x", "link:../x"),
+        ] {
+            let (ours, theirs) = (with_dep("dependencies", o), with_dep("dependencies", t));
+            assert!(merge(&base, &ours, &theirs).is_conflict(), "{o} vs {t}");
+            assert!(merge(&base, &theirs, &ours).is_conflict(), "{t} vs {o}");
+        }
+    }
+
+    #[test]
+    fn keeps_inline_arrays_and_four_space_indent() {
+        let base = "{\n    \"files\": [\"a\"],\n    \"v\": 1\n}";
+        let ours = "{\n    \"files\": [\"a\"],\n    \"v\": 2\n}";
+        let theirs = "{\n    \"files\": [\"a\", \"b\"],\n    \"v\": 1\n}";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "{\n    \"files\": [\"a\", \"b\"],\n    \"v\": 2\n}"
+        );
+    }
+}

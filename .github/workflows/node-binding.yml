@@ -1,0 +1,80 @@
+# Tests the napi-rs Node bindings (crates/yonk-node): builds the addon
+# (`cargo build -p yonk-node --features napi`) and the yonk CLI, then runs
+#   * crates/yonk-node/test/merge.test.mjs: the addon merges exactly like
+#     `yonk merge`, and its errors carry stable codes;
+#   * npm/test/yonk-node.test.mjs with the real addon, so its "real built
+#     addon merges through staged packages" test runs instead of skipping.
+# The default workspace build (ci.yml, swarm/verify.sh) leaves the napi feature
+# off, so without this workflow the addon is never built or loaded in CI.
+# Fails if any node test was skipped.
+#
+# Kept as its own workflow (not a job in ci.yml), like npm.yml and vscode.yml,
+# so it doesn't collide with other edits to ci.yml and stays out of
+# queue-merge's needs. Swarm PRs get no pull_request run, so the push to
+# `agent/**` runs it; the result is a check run on the head commit.
+name: node binding
+
+on:
+  pull_request:
+    paths:
+      - "crates/yonk-node/**"
+      - "crates/yonk-core/**"
+      - "crates/yonk/src/**"
+      - "npm/yonk-node/**"
+      - "npm/scripts/*-node.mjs"
+      - "npm/test/yonk-node.test.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/node-binding.yml"
+  push:
+    branches: [main, "agent/**"]
+    paths:
+      - "crates/yonk-node/**"
+      - "crates/yonk-core/**"
+      - "crates/yonk/src/**"
+      - "npm/yonk-node/**"
+      - "npm/scripts/*-node.mjs"
+      - "npm/test/yonk-node.test.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/node-binding.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-binding-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  node-test:
+    name: yonk-node addon tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: node-binding
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the addon and the yonk CLI
+        run: |
+          cargo build --locked -p yonk-node --features napi
+          cargo build --locked -p yonk
+      - name: node --test (addon and npm package)
+        env:
+          YONK_NODE_ADDON: ${{ github.workspace }}/target/debug/libyonk_node.so
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap crates/yonk-node/test/merge.test.mjs npm/test/yonk-node.test.mjs | tee "$RUNNER_TEMP/out.tap"
+          # A skip means the addon or the yonk binary wasn't found: fail
+          # instead of passing with fewer tests.
+          grep -q '^# skipped 0$' "$RUNNER_TEMP/out.tap" || { echo "::error::node binding tests skipped some tests"; exit 1; }

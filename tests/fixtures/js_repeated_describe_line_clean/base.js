@@ -1,0 +1,27 @@
+var assert = require('assert');
+var express = require('../');
+
+function makeApp() {
+  return { routes: [] };
+}
+
+describe('app.get', function(){
+  it('adds a route', function(){
+    var app = makeApp();
+    assert.equal(app.routes.length, 0);
+  })
+})
+
+describe('app.post', function(){
+  it('adds a route', function(){
+    var app = express();
+    assert.ok(app.routes);
+  })
+})
+
+describe('app.put', function(){
+  it('adds a route', function(){
+    var app = express();
+    assert.ok(app);
+  })
+})

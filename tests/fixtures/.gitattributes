@@ -1,0 +1,2 @@
+# Fixtures are compared byte for byte; keep CRLF cases and all line endings as committed.
+* -text

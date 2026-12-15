@@ -1,0 +1,87 @@
+# Public repos scanned by collect.py. lang = the repo's main MVP language.
+# limit = most recent qualifying merges kept per repo.
+
+[[repo]]
+name = "microsoft/vscode"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "microsoft/typescript-go"
+lang = "go"
+limit = 18
+
+[[repo]]
+name = "temporalio/temporal"
+lang = "go"
+limit = 18
+
+[[repo]]
+name = "grafana/grafana"
+lang = "go"
+limit = 18
+
+[[repo]]
+name = "home-assistant/core"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "langchain-ai/langgraph"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "supabase/supabase"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "vercel/next.js"
+lang = "js"
+limit = 18
+
+[[repo]]
+name = "cline/cline"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "microsoft/vscode-pull-request-github"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "anthropics/claude-code-action"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "BerriAI/litellm"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "apache/airflow"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "mlflow/mlflow"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "getsentry/sentry"
+lang = "python"
+limit = 18
+
+[[repo]]
+name = "prometheus/prometheus"
+lang = "go"
+limit = 18
+
+[[repo]]
+name = "continuedev/continue"
+lang = "ts"
+limit = 18

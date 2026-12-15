@@ -1,0 +1,10 @@
+{
+  "name": "yonk-site-checks",
+  "private": true,
+  "description": "Pinned tools the Pages workflow runs on the built site: vnu (Nu Html Checker) and Lighthouse CI. Not part of the site.",
+  "license": "MIT",
+  "devDependencies": {
+    "@lhci/cli": "0.17.0",
+    "vnu-jar": "26.12.9"
+  }
+}

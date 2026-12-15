@@ -1,0 +1,126 @@
+# Yonk conflict forecast: on a pull request that Git reports as conflicting
+# with its base, say whether Yonk would have merged it.
+#
+# Runs Git's merge of the PR onto its base in the runner (`git merge-tree`, no
+# checkout changes), then runs the real `yonk merge` driver on every file Git
+# leaves in conflict, and posts ONE comment on the PR with the result and a
+# one-line install. Later pushes update that comment in place. No comment is
+# created unless Yonk resolves at least one conflicted file. The forecast is
+# advice: it never fails the job.
+#
+# The yonk check action (kaiserarg/yonk/action) already runs this forecast
+# (its `conflict-comment` input). Use this action on its own when you want
+# the forecast without the semantic checks:
+#
+#   permissions:
+#     contents: read
+#     pull-requests: write     # for the comment; fork PRs only get a warning
+#   steps:
+#     - uses: actions/checkout@v4
+#       with:
+#         fetch-depth: 0       # the forecast needs the merge base
+#     - uses: kaiserarg/yonk/integrations/github-action@main
+#       # with:
+#       #   conflict-comment: false   # opt out of the comment
+#
+# The logic lives in forecast.py (standard-library Python 3, git 2.38+).
+name: Yonk conflict forecast
+description: On a conflicted pull request, comment whether Yonk's entity-level merge would resolve the conflict.
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  conflict-comment:
+    description: >-
+      Post (or update) the forecast comment on the pull request. Set to `false`
+      to opt out; the forecast then only prints to the job log.
+    required: false
+    default: "true"
+  github-token:
+    description: "Token for the comment. Needs `pull-requests: write`."
+    required: false
+    default: ${{ github.token }}
+  base:
+    description: Base commit or ref. Default is the pull request's base commit.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: Head commit or ref. Default is the pull request's head commit.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  version:
+    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    required: false
+    default: latest
+  yonk-path:
+    description: Use this yonk binary instead of installing a release.
+    required: false
+    default: ""
+  working-directory:
+    description: The repository to forecast.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_PATH: ${{ inputs.yonk-path }}
+        YONK_VERSION: ${{ inputs.version }}
+        INSTALL_SH: ${{ github.action_path }}/../../install.sh
+      run: |
+        set -euo pipefail
+        if [ -n "$YONK_PATH" ]; then
+          bin=$(cd "$(dirname "$YONK_PATH")" && pwd)/$(basename "$YONK_PATH")
+        else
+          export YONK_INSTALL_DIR="$RUNNER_TEMP/yonk-bin"
+          sh "$INSTALL_SH"
+          bin="$YONK_INSTALL_DIR/yonk"
+        fi
+        "$bin" --version
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Fetch the commits to compare
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: |
+        set -uo pipefail
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+          echo "::warning title=yonk conflict forecast::no base/head: run on pull_request or set the base and head inputs"
+          exit 0
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --quiet --no-tags --unshallow origin || true
+        fi
+        for rev in "$BASE" "$HEAD"; do
+          if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+            git fetch --quiet --no-tags origin "$rev" || true
+          fi
+        done
+
+    - name: Conflict forecast
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        CONFLICT_COMMENT: ${{ inputs.conflict-comment }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        FORECAST_PY: ${{ github.action_path }}/forecast.py
+      run: |
+        set -u
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then exit 0; fi
+        extra=()
+        if [ "$CONFLICT_COMMENT" = false ]; then extra+=(--no-comment); fi
+        python3 "$FORECAST_PY" --yonk "$YONK" --base "$BASE" --head "$HEAD" "${extra[@]}" \
+          || echo "::warning title=yonk conflict forecast::forecast failed; see the log"

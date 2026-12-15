@@ -1,0 +1,437 @@
+//! Go: `go test` discovery, package imports resolved through `go.mod`, and
+//! same-package visibility (every file of a directory sees the others'
+//! top-level names without an import).
+
+use super::ecma::{join, normalize, parent};
+use super::scan::{unquote, Import, ImportScan};
+use super::{Framework, LangSupport, Repo};
+use crate::parse::{named_children, parse_entities, text, Parsed};
+use crate::{EntityKind, Language};
+use tree_sitter::Node;
+
+pub(super) struct Go;
+
+impl LangSupport for Go {
+    fn is_test(&self, path: &str) -> bool {
+        path.ends_with("_test.go")
+    }
+
+    fn framework(&self, _path: &str, _repo: &Repo) -> Framework {
+        Framework::GoTest
+    }
+
+    fn scan_imports(&self, root: Node, src: &str, out: &mut ImportScan) {
+        for child in named_children(root) {
+            match child.kind() {
+                "package_clause" => {
+                    out.package = named_children(child)
+                        .into_iter()
+                        .next()
+                        .map(|n| text(n, src).to_string());
+                }
+                "import_declaration" => {
+                    out.ranges.push(child.byte_range());
+                    let mut stack = vec![child];
+                    while let Some(node) = stack.pop() {
+                        if node.kind() == "import_spec" {
+                            import_spec(node, src, out);
+                        } else {
+                            stack.extend(named_children(node));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The non-test `.go` files of the package directory an import path
+    /// names, found through the longest matching `go.mod` module path.
+    /// Standard library and third-party packages resolve to nothing.
+    fn resolve(&self, spec: &str, _from: &str, repo: &Repo) -> Vec<String> {
+        let best = repo
+            .go_modules()
+            .iter()
+            .filter(|(module, _)| {
+                spec == module
+                    || spec
+                        .strip_prefix(module.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(module, _)| module.len());
+        let Some((module, dir)) = best else {
+            return Vec::new();
+        };
+        let rest = spec[module.len()..].trim_start_matches('/');
+        let Some(pkg_dir) = normalize(&join(dir, rest)) else {
+            return Vec::new();
+        };
+        repo.files_in_dir(&pkg_dir)
+            .filter(|f| f.ends_with(".go") && !self.is_test(f))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Every use of a package-level name spells it (Go has no lookup of
+    /// declarations by string). Known blind spots: `//go:linkname` and
+    /// assembly (`.s`) references to a deleted name.
+    fn textual_refs(&self) -> bool {
+        true
+    }
+
+    /// Package `init` functions, `var _ = ...` declarations and
+    /// `TestMain` run for every test of the package, though nothing names
+    /// them.
+    fn runs_unnamed(&self, name: &str) -> bool {
+        matches!(name, "init" | "_" | "TestMain")
+    }
+
+    /// `_` is assigned to, never read.
+    fn is_blank(&self, name: &str) -> bool {
+        name == "_"
+    }
+
+    /// The other files of the same directory: non-test files for a non-test
+    /// file, every file for a test file (tests see test helpers too).
+    fn peers(&self, path: &str, repo: &Repo) -> Vec<String> {
+        let is_test = self.is_test(path);
+        repo.files_in_dir(parent(path))
+            .filter(|f| *f != path && f.ends_with(".go") && (is_test || !self.is_test(f)))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Standard library packages whose `init` registers something in global
+/// state other code reads (hash and image format registries, `expvar` and
+/// `pprof` HTTP handlers, the embedded time zone database), plus cgo's `C`
+/// and `unsafe`. Adding or removing one can change code that never names
+/// it, so an import change of one widens to the whole file.
+const GLOBAL_INIT: &[&str] = &[
+    "C",
+    "crypto",
+    "embed",
+    "expvar",
+    "hash",
+    "image",
+    "net/http/pprof",
+    "net/rpc",
+    "plugin",
+    "runtime",
+    "time/tzdata",
+    "unsafe",
+];
+
+/// For a Go file whose only top-level change is its imports: the top-level
+/// symbols of `new` that mention a name bound by an added, removed or
+/// changed import (bead yonk-69np). A symbol whose own text changed is
+/// reported by the caller anyway. `None` (callers then treat the whole
+/// file as changed) when either version doesn't scan, a changed import is
+/// a dot or blank import, or its package is outside the standard library
+/// or in [`GLOBAL_INIT`]: those can change code that never names them
+/// through the package's `init`.
+/// Each version comes with its parse, reused rather than parsed again
+/// (bead yonk-io9j).
+pub(super) fn import_users(old: (&str, &Parsed), new: (&str, &Parsed)) -> Option<Vec<String>> {
+    let before = super::scan::scan_parsed(Language::Go, old.0, old.1)?;
+    let after = super::scan::scan_parsed(Language::Go, new.0, new.1)?;
+    // cgo: the C preamble is the comment above `import "C"`, part of the
+    // import entity, and can change without any Go text changing.
+    let cgo = |imports: &[Import]| {
+        imports.iter().any(|i| match i {
+            Import::Namespace { spec, .. }
+            | Import::Star { spec }
+            | Import::SideEffect { spec }
+            | Import::Opaque { spec } => spec == "C",
+            _ => false,
+        })
+    };
+    if cgo(&before.imports) || cgo(&after.imports) {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut added = Vec::new();
+    for import in symmetric_difference(&before.imports, &after.imports) {
+        let Import::Namespace { local, spec } = import else {
+            return None;
+        };
+        if !std_inert(spec) {
+            return None;
+        }
+        let name = if local.is_empty() {
+            std_package_name(spec).to_string()
+        } else {
+            local.clone()
+        };
+        if after.imports.contains(import) {
+            added.push(name.clone());
+        }
+        names.push(name);
+    }
+    if names
+        .iter()
+        .any(|n| after.module_refs.binary_search(n).is_ok())
+    {
+        return None;
+    }
+    let users: Vec<String> = after
+        .symbols
+        .iter()
+        .filter(|s| names.iter().any(|n| s.refs.binary_search(n).is_ok()))
+        .map(|s| s.name.clone())
+        .collect();
+    // An added import nothing uses doesn't compile ("imported and not
+    // used"), which fails every test of the package.
+    let unused = added.iter().any(|n| {
+        !after
+            .symbols
+            .iter()
+            .any(|s| s.refs.binary_search(n).is_ok())
+    });
+    (!unused).then_some(users)
+}
+
+/// Top-level path elements of the standard library. A module path without
+/// a dot (`module myapp`) is not enough: local modules can be dotless too.
+const STD_ROOTS: &[&str] = &[
+    "archive",
+    "bufio",
+    "bytes",
+    "cmp",
+    "compress",
+    "container",
+    "context",
+    "database",
+    "debug",
+    "encoding",
+    "errors",
+    "flag",
+    "fmt",
+    "go",
+    "html",
+    "index",
+    "io",
+    "iter",
+    "log",
+    "maps",
+    "math",
+    "mime",
+    "net",
+    "os",
+    "path",
+    "reflect",
+    "regexp",
+    "slices",
+    "sort",
+    "strconv",
+    "strings",
+    "structs",
+    "sync",
+    "syscall",
+    "testing",
+    "text",
+    "time",
+    "unicode",
+    "unique",
+    "weak",
+];
+
+/// The imports in one list and not the other, counted as multisets.
+fn symmetric_difference<'a>(a: &'a [Import], b: &'a [Import]) -> Vec<&'a Import> {
+    let mut out = Vec::new();
+    for (x, y) in [(a, b), (b, a)] {
+        let mut used = vec![false; y.len()];
+        for i in x {
+            match y.iter().enumerate().position(|(j, o)| !used[j] && o == i) {
+                Some(j) => used[j] = true,
+                None => out.push(i),
+            }
+        }
+    }
+    out
+}
+
+/// A standard library import path (its first element in [`STD_ROOTS`])
+/// outside [`GLOBAL_INIT`].
+fn std_inert(spec: &str) -> bool {
+    let first = spec.split('/').next().unwrap_or("");
+    STD_ROOTS.contains(&first)
+        && !GLOBAL_INIT.iter().any(|g| {
+            spec == *g
+                || spec
+                    .strip_prefix(g)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+}
+
+/// The name a standard library package is bound to without an alias: its
+/// last path element, skipping a major version suffix (`math/rand/v2`).
+pub(super) fn std_package_name(spec: &str) -> &str {
+    let mut parts = spec.rsplit('/');
+    let last = parts.next().unwrap_or(spec);
+    let is_version =
+        last.len() > 1 && last.starts_with('v') && last[1..].bytes().all(|b| b.is_ascii_digit());
+    match parts.next() {
+        Some(prev) if is_version => prev,
+        _ => last,
+    }
+}
+
+fn import_spec(node: Node, src: &str, out: &mut ImportScan) {
+    let Some(path) = node.child_by_field_name("path") else {
+        return;
+    };
+    let spec = unquote(text(path, src));
+    match node.child_by_field_name("name") {
+        Some(name) => match name.kind() {
+            "dot" => out.imports.push(Import::Star { spec }),
+            "blank_identifier" => out.imports.push(Import::SideEffect { spec }),
+            _ => out.imports.push(Import::Namespace {
+                local: text(name, src).to_string(),
+                spec,
+            }),
+        },
+        // Bound to the target package's own name.
+        None => out.imports.push(Import::Namespace {
+            local: String::new(),
+            spec,
+        }),
+    }
+}
+
+/// The functions `go test` runs in one `_test.go` file (bead yonk-85m.12),
+/// so `yonk verify` can pass them to `go test -run` instead of running the
+/// whole package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoTestFuncs {
+    /// Top-level `TestXxx`, `ExampleXxx` and `FuzzXxx` functions, in source
+    /// order. `BenchmarkXxx` is left out: `go test` runs benchmarks only
+    /// with `-bench`. `TestMain` is left out too; see [`Self::has_main`].
+    pub names: Vec<String>,
+    /// The file defines `TestMain`, which wraps every test of the package:
+    /// callers should run the whole package.
+    pub has_main: bool,
+    /// The file may hold tests that no top-level function names: suite
+    /// methods named `TestXxx` (testify, gocheck), run by a `TestXxx` that
+    /// may live in another file, or a `var _ = ...` registration (Ginkgo's
+    /// `var _ = Describe(...)`). Callers should run the whole package.
+    pub indirect: bool,
+}
+
+/// The `go test` functions of a `_test.go` file's source, or `None` if it
+/// doesn't parse (callers then run the whole package).
+pub fn test_functions(src: &str) -> Option<GoTestFuncs> {
+    let entities = parse_entities(Language::Go, src).ok()?;
+    let mut out = GoTestFuncs::default();
+    for e in &entities {
+        let name = e.name.as_str();
+        match e.kind {
+            EntityKind::Function => {}
+            // `Recv.TestXxx`: a suite test some other function runs.
+            EntityKind::Method => {
+                let method = name.rsplit('.').next().unwrap_or(name);
+                out.indirect |= is_test_name(method, "Test");
+                continue;
+            }
+            // `var _ = Describe(...)`, alone or in a group.
+            EntityKind::Constant => {
+                let src_text = src.get(e.span.clone()).unwrap_or("");
+                out.indirect |= name == "_" || blank_var(src_text);
+                continue;
+            }
+            _ => continue,
+        }
+        if name == "TestMain" {
+            out.has_main = true;
+        } else if ["Test", "Example", "Fuzz"]
+            .iter()
+            .any(|prefix| is_test_name(name, prefix))
+        {
+            out.names.push(name.to_string());
+        }
+    }
+    Some(out)
+}
+
+/// Whether a top-level `var`/`const` declaration's text mentions the blank
+/// identifier, as in `var _ = Describe(...)` or a `var ( _ = ... )` group.
+/// Widens on doubt: any `_` token counts.
+fn blank_var(decl: &str) -> bool {
+    decl.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|token| token == "_")
+}
+
+/// `go test`'s rule: `name` is `prefix` alone, or `prefix` followed by
+/// anything but a lowercase letter (`TestFoo`, `Test_foo`, not `Testify`).
+fn is_test_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.chars().next().is_some_and(char::is_lowercase))
+}
+
+#[cfg(test)]
+mod test_function_tests {
+    use super::*;
+
+    #[test]
+    fn tests_no_top_level_function_names_are_indirect() {
+        // (source, indirect)
+        let cases: &[(&str, bool)] = &[
+            ("package a\nfunc (s *FooSuite) TestBar() {}\nfunc TestBaz(t *testing.T) {}\n", true),
+            ("package a\nfunc (s *S) TestX(c *C) {}\n", true),
+            ("package a\nvar _ = Describe(\"x\", func() {})\nfunc TestBaz(t *testing.T) {}\n", true),
+            ("package a\nvar (\n\t_ = Describe(\"x\", func() {})\n\t_ = Describe(\"y\", func() {})\n)\n", true),
+            ("package a\nvar (\n\tn = 1\n\t_ = Suite(&S{})\n)\n", true),
+            ("package a\nfunc (s *S) helper() {}\nvar n = 1\nfunc TestBaz(t *testing.T) {}\n", false),
+        ];
+        for (src, indirect) in cases {
+            let got = test_functions(src).unwrap_or_else(|| panic!("no parse: {src}"));
+            assert_eq!(got.indirect, *indirect, "{src}");
+        }
+    }
+
+    #[test]
+    fn test_functions_table() {
+        // (source, names, has_main); `None` names: doesn't parse.
+        type Case<'a> = (&'a str, Option<&'a [&'a str]>, bool);
+        let cases: &[Case] = &[
+            (
+                "package a\n\nimport \"testing\"\n\nfunc TestA1(t *testing.T) {}\nfunc TestA2(t *testing.T) {}\n",
+                Some(&["TestA1", "TestA2"]),
+                false,
+            ),
+            (
+                "package a\nfunc Test(t *testing.T) {}\nfunc Test_x(t *testing.T) {}\nfunc Testify() {}\nfunc helper() {}\n",
+                Some(&["Test", "Test_x"]),
+                false,
+            ),
+            (
+                "package a\nfunc BenchmarkB(b *testing.B) {}\nfunc ExampleE() {}\nfunc Example_suffix() {}\nfunc FuzzF(f *testing.F) {}\n",
+                Some(&["ExampleE", "Example_suffix", "FuzzF"]),
+                false,
+            ),
+            (
+                "package a\nfunc TestMain(m *testing.M) {}\nfunc TestX(t *testing.T) {}\n",
+                Some(&["TestX"]),
+                true,
+            ),
+            (
+                "package a\ntype S struct{}\nfunc (S) Helper() {}\nvar x = 1\n",
+                Some(&[]),
+                false,
+            ),
+            ("package a\nfunc TestBroken(t *testing.T) {\n", None, false),
+        ];
+        for (src, names, has_main) in cases {
+            let got = test_functions(src);
+            match names {
+                None => assert_eq!(got, None, "{src}"),
+                Some(names) => {
+                    let got = got.unwrap_or_else(|| panic!("no parse: {src}"));
+                    assert_eq!(got.names, *names, "{src}");
+                    assert_eq!(got.has_main, *has_main, "{src}");
+                    assert!(!got.indirect, "{src}");
+                }
+            }
+        }
+    }
+}

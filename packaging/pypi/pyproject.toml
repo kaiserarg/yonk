@@ -1,0 +1,49 @@
+# PyPI package `yonk`: the `yonk` Rust binary in a wheel, built by maturin with
+# `bindings = "bin"` (no Python code, nothing imported). This is what makes
+#
+#   uvx yonk --version
+#   pipx install yonk
+#
+# work. The version is not written here: maturin reads it from the workspace
+# Cargo.toml through crates/yonk/Cargo.toml, so the wheel, the crate, the npm
+# package and the GitHub Release always carry the same version.
+#
+# Build a wheel for this machine (publishes nothing):
+#
+#   maturin build --release -m packaging/pypi/pyproject.toml --out dist
+#
+# See packaging/pypi/README.md.
+
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "yonk"
+dynamic = ["version"]
+description = "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.8"
+keywords = ["git", "merge", "ai-agents", "tree-sitter", "ci"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Version Control :: Git",
+]
+
+[project.urls]
+Homepage = "https://github.com/kaiserarg/yonk"
+Repository = "https://github.com/kaiserarg/yonk"
+Issues = "https://github.com/kaiserarg/yonk/issues"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "../../crates/yonk/Cargo.toml"
+strip = true

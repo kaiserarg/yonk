@@ -1,0 +1,22 @@
+{
+  "id": "py-move-vs-edit",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: one agent moves a helper to the top of the module, the other fixes a bug inside that helper",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "reorder",
+      "prompt": "In names.py, move the helper clean() above the functions that use it. Do not change what any function does.",
+      "fake": "agents/reorder.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "capitalize",
+      "prompt": "Make clean() in names.py also capitalize the name, so full_name(' ada ', 'lovelace') returns 'Ada Lovelace'. Update the existing test in test_names.py.",
+      "fake": "agents/capitalize.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

@@ -1,0 +1,8553 @@
+//! Entity-level 3-way merge. Owned by `swarm/seed/040-entity-merge.md`.
+//!
+//! [`merge_files`] merges a file function by function:
+//!
+//! 1. Detect the language from the path ([`Language::from_path`]).
+//! 2. Parse base, ours and theirs into entities ([`parse_entities`](crate::parse::parse_entities)) and fold
+//!    the interstitials into named units: blank lines and closing braces go
+//!    to the entity after them, unkeyed statements and loose comments to the
+//!    entity before them, or to a unit of their own right after a class's
+//!    last member (see `units`). A stand-alone section comment between two
+//!    top-level definitions (`// ---- fixtures`, blank lines around it) is
+//!    a unit of its own, keyed by its text, while all three versions keep
+//!    it in place (see `comments`). Top-level statements with a stable key
+//!    (`exports.version = ...`, `describe('x', ...)`) are units of their own
+//!    ([`EntityKind::Statement`]).
+//! 3. Match the units across the three versions ([`match_entities_with`],
+//!    with the language pack's [`MatchOptions`]).
+//! 4. Merge unit by unit: one side changed it, take that side; both changed it
+//!    identically, take it; both changed it differently, run a line-level
+//!    3-way merge inside the unit only (an import block is first tried as a
+//!    set of statements, see [`crate::imports`]; a top-level object or dict
+//!    literal whose line merge conflicts merges key by key instead, see
+//!    `object_keys`; a list both sides only appended to keeps both sides'
+//!    items, see `list_append`). Added on both sides with different text,
+//!    or deleted on one side and changed on the other, is a conflict.
+//! 5. Assemble the file in ours' layout, or in theirs' layout when only
+//!    theirs moved units (so a move made by one side is kept, whichever side
+//!    made it; when both sides moved units, ours' layout wins). Where both
+//!    sides added units after the same anchor, ours' additions come first,
+//!    then theirs'.
+//!
+//! Fallback is sacred: an unsupported language, a file over
+//! [`MergeOptions::max_file_bytes`], a parse error in any version, duplicate
+//! names that moved, a class member that would land outside its class, or a
+//! clean entity merge that validation rejects ([`crate::validate`]: the result
+//! no longer parses, carries a top-level line twice or loses one, defines a
+//! name more often than either side, or uses a name one side removed) all go
+//! to the whole-file line merge.
+//! [`MergeReport::strategy`] says which path was taken.
+//!
+//! Yonk never adds a conflict git would not have: when the entity merge
+//! leaves conflicts but git's whole-file line merge is clean, git's result is
+//! returned (reported as [`FallbackReason::EntityConflict`]). "Git" is
+//! `git merge-file` (the line merge with [`MergeOptions::line`]) or `git
+//! merge` (merge-ort, which always diffs with histogram): either one's clean
+//! result counts. The entity conflict stands only where git's clean result
+//! is a false clean merge the entity merge caught: a semantic check
+//! ([`crate::checks`]) flags a dangling reference or a clashing definition
+//! in it, one side deleted a definition whose own code the other edited,
+//! both sides edited one definition and its line merge alone conflicts, or
+//! one side moved a definition into a block that the other deleted.
+//! Likewise, a parse error or an ambiguous match falls back to `git
+//! merge`'s histogram result when `git merge-file`'s conflicts and it is
+//! clean, unless a semantic check flags a break in it.
+//! The other line fallbacks keep the result of the caller's own diff
+//! algorithm (yonk-q3r5): an unsupported language or an oversized file
+//! cannot be checked for breaks, and a histogram-only clean result can hide
+//! a delete-versus-edit that no check sees
+//! (`ts_wrapped_delete_vs_move_edit`); a result that validation rejected
+//! ([`FallbackReason::InvalidResult`]) or a delete against a swapped unit
+//! (`passed`) already signals that the entity merge saw a hazard. Callers
+//! that replace `git merge` (the merge driver, the Node binding) diff with
+//! histogram, so for them every fallback already is `git merge`'s result.
+//!
+//! When no unit was added, deleted, moved or renamed on either side and the
+//! whole-file line merge is clean, that line merge is returned as is, so the
+//! output is byte-identical to `git merge-file`; this path is reported as
+//! [`MergeStrategy::GitIdentical`] so `bench` can count it apart from real
+//! entity merges.
+
+use crate::line::{self, Labels};
+use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, Sources};
+#[cfg(test)]
+use crate::parse::parse_entities;
+use crate::parse::{parse_for_merge_many, ParseError, Parsed, BLOCK_SEP};
+use crate::validate::{self, loose_lines, Inputs};
+#[cfg(test)]
+use crate::validate::{blocks_kept, loose_lines_conserved};
+use crate::{Entity, EntityKind, Language};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+pub use crate::validate::Rejection;
+
+/// Options for a single file merge.
+#[derive(Debug, Clone)]
+pub struct MergeOptions {
+    /// Files larger than this use line-level fallback.
+    pub max_file_bytes: usize,
+    /// Conflict style and marker size for every conflict this merge writes,
+    /// whether from the whole-file line merge, a line merge inside a unit,
+    /// or a conflict between whole units (git's `merge.conflictStyle` and
+    /// `%L`).
+    pub line: line::MergeOptions,
+}
+
+impl Default for MergeOptions {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: 1024 * 1024,
+            line: line::MergeOptions::default(),
+        }
+    }
+}
+
+/// Result of merging one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeOutcome {
+    /// Merged cleanly; contains the merged file contents.
+    Clean(String),
+    /// Real conflicts remain; contents include conflict markers.
+    Conflict { merged: String, conflicts: usize },
+}
+
+impl MergeOutcome {
+    /// The merged text, with conflict markers if any.
+    pub fn text(&self) -> &str {
+        match self {
+            MergeOutcome::Clean(s) => s,
+            MergeOutcome::Conflict { merged, .. } => merged,
+        }
+    }
+
+    /// Number of conflict blocks (0 when clean).
+    pub fn conflicts(&self) -> usize {
+        match self {
+            MergeOutcome::Clean(_) => 0,
+            MergeOutcome::Conflict { conflicts, .. } => *conflicts,
+        }
+    }
+}
+
+/// Which path a merge took, so `bench` can count them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MergeStrategy {
+    /// One side unchanged, or both sides identical: no merge needed.
+    Trivial,
+    /// Merged entity by entity.
+    Entity,
+    /// Parsed into entities, found no structural change (no entity added,
+    /// deleted, moved or renamed), and git's line merge was clean, so its
+    /// output was returned byte for byte.
+    GitIdentical,
+    /// Whole-file line-level merge, for the given reason.
+    Line(FallbackReason),
+}
+
+/// Why a merge fell back to the whole-file line merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FallbackReason {
+    /// The path's language has no entity parser.
+    UnsupportedLanguage,
+    /// A version exceeds [`MergeOptions::max_file_bytes`].
+    TooLarge,
+    /// A version failed to parse into entities (a syntax error, or no tree).
+    ParseError,
+    /// A version's parse ran over its work or time budget and was cancelled
+    /// ([`ParseError::Cancelled`]): the
+    /// file may well be valid, just too slow to parse here (often a big file
+    /// on a loaded machine), so it is reported apart from a parse error.
+    ParseCancelled,
+    /// The entity merge was clean but validation rejected its result
+    /// (see [`crate::validate`]); the [`Rejection`] says why.
+    InvalidResult(Rejection),
+    /// Entity identity is ambiguous: duplicate names (`#n` keys) changed
+    /// structurally, a class member would land outside its class, one side
+    /// moved code into another unit (wrapped a function in a block) or moved
+    /// a unit that the other side deleted, and git's line merge conflicts
+    /// there, or one side deleted a unit the other swapped with a neighbour,
+    /// or two units share a line (`x = 1; y = 2`), which a unit-by-unit
+    /// merge would split.
+    Ambiguous,
+    /// The entity merge left conflicts, but git's whole-file line merge
+    /// (`git merge-file`'s, or the histogram one `git merge` runs) was clean
+    /// and not a false clean merge the entity merge caught (see the module
+    /// docs), so git's result was used: Yonk never conflicts where git
+    /// would not. Benchmarks count this as "line-preferred".
+    EntityConflict,
+}
+
+/// A merge result plus the path that produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeReport {
+    pub outcome: MergeOutcome,
+    pub strategy: MergeStrategy,
+    /// Import blocks merged as a set of statements
+    /// ([`crate::imports::merge_imports`]) instead of line by line; only
+    /// nonzero for [`MergeStrategy::Entity`].
+    pub import_sets: usize,
+    /// Entity counts, for merges that went entity by entity
+    /// ([`MergeStrategy::Entity`] and [`MergeStrategy::GitIdentical`]);
+    /// `None` for trivial merges and line fallbacks.
+    pub entities: Option<EntityCounts>,
+    /// Conflict blocks git's whole-file line merge leaves on the same inputs,
+    /// when the merge already knows it without extra work: trivial and
+    /// git-identical merges (0), line fallbacks (their own count), entity
+    /// merges that ran the line merge first because nothing was added,
+    /// deleted, moved or renamed, and entity conflicts (which always ask
+    /// git's line merge, see [`FallbackReason::EntityConflict`]). `None`
+    /// means finding out takes one more line merge, which callers that need
+    /// it (stats) run themselves.
+    pub line_conflicts: Option<usize>,
+    /// Semantic breaks caught: findings (a dangling reference or a clashing
+    /// definition, not a both-edited review hint) in git's clean line merge
+    /// of these inputs, which Yonk therefore refused and kept as a conflict,
+    /// or, where Yonk keeps git's clean result (a name one side deleted as a
+    /// definition and the other still uses: never worse than git), flagged
+    /// on it. A top-level literal both sides added one key to with
+    /// different entries (git's clean result holds the key twice, see
+    /// `literal_clashes`) counts too: a clashing definition. 0 for every
+    /// other merge. Recorded in `stats.jsonl` as `breaks`.
+    pub breaks: usize,
+    /// Git's line merge of these inputs is clean, but Yonk kept a conflict
+    /// although no semantic check found a break ([`Self::breaks`] is 0):
+    /// the false clean merges git makes that the entity merge catches by
+    /// structure alone (an edit to a definition the other side deleted or
+    /// moved, a keyed statement both sides added differently, overlapping
+    /// edits git's whole-file merge lined up differently). Not counted as
+    /// breaks, since nothing shows git's result is wrong, only that it hides
+    /// a conflict. Recorded in `stats.jsonl` as `refused_clean`.
+    pub refused_clean: bool,
+    /// A config file (JSON config, TOML) whose key-level merge found a key
+    /// both sides changed differently, while git's line merge of the file
+    /// was clean: Yonk keeps git's result (never worse than git) and says so
+    /// as a warning. Holds the clashing key (a dotted path such as
+    /// `compilerOptions.target`), or an empty string when the format cannot
+    /// name it. `None` for every other merge.
+    pub config_clash: Option<String>,
+}
+
+/// How many entities an entity-level merge saw and how each was touched.
+/// Interstitial units (blank lines, loose comments, unkeyed top-level
+/// statements) are not counted. Cheap: counted from the match the merge builds anyway.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct EntityCounts {
+    /// Named entities across the three versions (each matched entity once).
+    #[serde(default)]
+    pub total: usize,
+    /// Changed (modified, added, deleted, moved or renamed) by ours only.
+    #[serde(default)]
+    pub ours: usize,
+    /// Changed by theirs only.
+    #[serde(default)]
+    pub theirs: usize,
+    /// Changed by both sides: identically, merged inside the entity, or
+    /// left conflicted.
+    #[serde(default)]
+    pub both: usize,
+    /// Entities left with a conflict block.
+    #[serde(default)]
+    pub conflicted: usize,
+}
+
+impl EntityCounts {
+    /// Count a match; `conflicted` starts at 0.
+    fn from_changes(changes: &[EntityChange]) -> Self {
+        let mut n = Self::default();
+        for c in changes
+            .iter()
+            .filter(|c| c.kind != EntityKind::Interstitial)
+        {
+            n.total += 1;
+            match (c.ours.change.is_changed(), c.theirs.change.is_changed()) {
+                (true, true) => n.both += 1,
+                (true, false) => n.ours += 1,
+                (false, true) => n.theirs += 1,
+                (false, false) => {}
+            }
+        }
+        n
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MergeError {
+    /// Kept for API compatibility; [`merge_files`] no longer returns it.
+    #[error("entity-level merge is not implemented yet (see swarm backlog)")]
+    NotImplemented,
+}
+
+/// Merge three versions of a file. See the module docs for the algorithm.
+pub fn merge_files(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Result<MergeOutcome, MergeError> {
+    merge_files_report(path, base, ours, theirs, opts).map(|r| r.outcome)
+}
+
+/// [`merge_files`], also reporting which [`MergeStrategy`] was used.
+pub fn merge_files_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Result<MergeReport, MergeError> {
+    merge_files_traced(path, base, ours, theirs, opts, None)
+}
+
+/// [`merge_files_report`], also recording which side won in each entity
+/// into `trace` (see [`crate::provenance`]). The trace is filled only when
+/// the merge went entity by entity; it stays empty otherwise.
+pub fn merge_files_traced(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> Result<MergeReport, MergeError> {
+    if ours == theirs || theirs == base {
+        return Ok(report(
+            MergeOutcome::Clean(ours.to_owned()),
+            MergeStrategy::Trivial,
+        ));
+    }
+    if ours == base {
+        return Ok(report(
+            MergeOutcome::Clean(theirs.to_owned()),
+            MergeStrategy::Trivial,
+        ));
+    }
+    let fallback = |reason| Ok(line_report(base, ours, theirs, &opts.line, reason));
+    if let Some(r) = crate::structured::merge_report(path, base, ours, theirs, opts) {
+        return Ok(r);
+    }
+
+    let Some(lang) = Language::from_path(path) else {
+        return fallback(FallbackReason::UnsupportedLanguage);
+    };
+    if [base, ours, theirs]
+        .iter()
+        .any(|s| s.len() > opts.max_file_bytes)
+    {
+        return fallback(FallbackReason::TooLarge);
+    }
+    // Parse errors and ambiguous matches take git's whole-file line merge:
+    // `git merge-file`'s, or `git merge`'s when only that one is clean.
+    let git_fallback = |reason| {
+        Ok(git_line_report(
+            lang, base, ours, theirs, &opts.line, reason,
+        ))
+    };
+    // Parsing is most of a merge's cost: the three versions parse at once,
+    // once each: the entities as the plain parse has them, the tree (both
+    // for the semantic checks, which then parse only the merged text, bead
+    // yonk-3kdk), and the entities with repeated statements kept as units
+    // (see `groups`).
+    let parsed = parse_for_merge_many(lang, [base, ours, theirs]);
+    let [Ok((pb, gb)), Ok((po, go)), Ok((pt, gt))] = parsed else {
+        return git_fallback(parse_failure_reason(&parsed));
+    };
+    let src = Sources { base, ours, theirs };
+    entity_merge(lang, src, [&pb, &po, &pt], Some([gb, go, gt]), opts, trace)
+}
+
+/// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
+/// when any parse was cancelled (its outcome is unknown, so a syntax error
+/// elsewhere does not make it a parse error), else
+/// [`FallbackReason::ParseError`]. A version skipped because another one
+/// failed first ([`ParseError::Skipped`], bead yonk-hnf5) adds nothing: the
+/// other version's error decides.
+fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason {
+    if results
+        .iter()
+        .any(|r| matches!(r, Err(ParseError::Cancelled(_))))
+    {
+        FallbackReason::ParseCancelled
+    } else {
+        FallbackReason::ParseError
+    }
+}
+
+/// The entity merge of a supported file, from its parses. With `grouped`
+/// (each version's entities with repeated top-level statements kept, see
+/// `groups`), those statements are units of their own, paired by order
+/// where that is safe; when keeping them would make the merge fall back,
+/// or come out clean but doubtful, it runs again without them, from the
+/// plain parse's entities: exactly the merge without groups.
+fn entity_merge(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    grouped: Option<[Vec<Entity>; 3]>,
+    opts: &MergeOptions,
+    mut trace: Option<&mut crate::provenance::Trace>,
+) -> Result<MergeReport, MergeError> {
+    let Sources { base, ours, theirs } = src;
+    let fallback = |reason| Ok(line_report(base, ours, theirs, &opts.line, reason));
+    let git_fallback = |reason| {
+        Ok(git_line_report(
+            lang, base, ours, theirs, &opts.line, reason,
+        ))
+    };
+    let [pb, po, pt] = parses;
+    // A container in another form in one input (a test suite split into
+    // its cases in one version, one statement in another): the units
+    // can't pair, so the line merge decides.
+    if lang.form_changed(&[&pb.entities, &po.entities, &pt.entities]) {
+        return git_fallback(FallbackReason::Ambiguous);
+    }
+    // Code both sides added at one place that likely clashes (rival test
+    // cases): those units conflict, the rest merges (bead yonk-ysd4).
+    let Some(rivals) = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]) else {
+        return git_fallback(FallbackReason::Ambiguous);
+    };
+    // The merge folds copies of the entities into units.
+    let (mut b, mut o, mut t) = (
+        pb.entities.clone(),
+        po.entities.clone(),
+        pt.entities.clone(),
+    );
+    unkey_emptied_blocks([&mut b, &mut o, &mut t]);
+    // Lines between units, as the plain parse has them (grouped statements
+    // included): what a clean result must conserve.
+    let loose = (
+        loose_lines(&b, base),
+        loose_lines(&o, ours),
+        loose_lines(&t, theirs),
+    );
+    // Repeated statements are units of their own, paired by order, only in
+    // the groups where that is safe (see `groups`).
+    if let Some([mut rb, mut ro, mut rt]) = grouped {
+        unkey_emptied_blocks([&mut rb, &mut ro, &mut rt]);
+        let unstable: HashSet<String> = groups::unstable([(&rb, base), (&ro, ours), (&rt, theirs)])
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let pick = |e: &Entity| unstable.contains(family(&e.name));
+        (b, o, t) = (
+            groups::fold(rb, pick),
+            groups::fold(ro, pick),
+            groups::fold(rt, pick),
+        );
+    }
+    // Whether any group is kept: a retry without them can then do better.
+    let kept = [&b, &o, &t].iter().any(|v| v.iter().any(groups::grouped));
+    macro_rules! retry {
+        () => {
+            entity_merge(lang, src, parses, None, opts, trace)
+        };
+    }
+    // Each version's named entities, before folding: the code itself,
+    // without the statements folded into its unit (see `entity_caught`).
+    let cores = [&b, &o, &t].map(|v| {
+        v.iter()
+            .filter(|e| e.kind != EntityKind::Interstitial)
+            .map(|e| e.span.clone())
+            .collect::<Vec<_>>()
+    });
+    // Go methods sit at top level; TS/JS and Python methods nest in a class.
+    let nested = lang.nests_members();
+    // Section comments are units of their own only while that is safe for
+    // all three versions (see `comments`).
+    let openers = comments::openers(lang);
+    let emptied = emptied_openers([&b, &o, &t], [base, ours, theirs]);
+    let (mut b, mut o, mut t) = (
+        units(b, base, nested, openers, &emptied),
+        units(o, ours, nested, openers, &emptied),
+        units(t, theirs, nested, openers, &emptied),
+    );
+    if openers.is_some() && !comments::stable(&b, &o, &t) {
+        for v in [&mut b, &mut o, &mut t] {
+            comments::join(v);
+        }
+    }
+    let match_opts = MatchOptions::for_language(lang);
+    let changes = match_entities_with(&b, &o, &t, src, &match_opts);
+    if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
+        return fallback(FallbackReason::Ambiguous);
+    }
+    // The matcher lays the units out in ours' order. If only theirs
+    // reordered units, match the other way round so the output follows
+    // theirs' layout and theirs' move is kept.
+    let ours_reordered = reordered(&changes, |c| c.ours.index);
+    let theirs_reordered = reordered(&changes, |c| c.theirs.index);
+    let layout = match (ours_reordered, theirs_reordered) {
+        (false, false) => Layout::Unmoved,
+        (_, false) => Layout::Ours { other_moved: false },
+        (true, true) => Layout::Ours { other_moved: true },
+        (false, true) => Layout::Theirs,
+    };
+    // A fallback's clean line merge may drop an import the merged code
+    // still uses, as on the entity path (bead yonk-enh0, see
+    // `unbound_fallback`).
+    let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
+        r.map(|r| unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r))
+    };
+    // A unit that starts in the middle of a line (two members on one line,
+    // `x = 1; y = 2`, or a comment `units` could not hand back) can't be
+    // emitted on a line of its own without splitting that line, which
+    // breaks Python's indentation: the line merge decides (bead yonk-l7ev).
+    if [(&b, base), (&o, ours), (&t, theirs)]
+        .into_iter()
+        .any(|(v, s)| starts_mid_line(v, s))
+    {
+        return if kept {
+            retry!()
+        } else {
+            checked(git_fallback(FallbackReason::Ambiguous), &changes)
+        };
+    }
+    // `#n` keys are numbered by position: a reorder may pair the wrong
+    // definitions, and so may a duplicate that was added, deleted or moved.
+    // Fold the statement groups back and try again before falling back.
+    if layout != Layout::Unmoved && [&b, &o, &t].iter().any(|v| has_duplicates(v)) {
+        return if kept {
+            retry!()
+        } else {
+            checked(git_fallback(FallbackReason::Ambiguous), &changes)
+        };
+    }
+    let changes = if layout == Layout::Theirs {
+        let swapped = Sources {
+            base,
+            ours: theirs,
+            theirs: ours,
+        };
+        swap_sides(
+            match_entities_with(&b, &t, &o, swapped, &match_opts),
+            &b,
+            &o,
+            &t,
+        )
+    } else {
+        changes
+    };
+    if duplicates_moved(&changes, &b, &o, &t) {
+        return if kept {
+            retry!()
+        } else {
+            checked(git_fallback(FallbackReason::Ambiguous), &changes)
+        };
+    }
+    // An enum's variants or a match's arms moved: their order may mean
+    // something (discriminants, `derive(Ord)`, `--help` order), so git's
+    // line merge decides.
+    if nested
+        && layout != Layout::Unmoved
+        && ordered_members_moved(&changes, &b, lang.orders_deep_members())
+    {
+        return checked(fallback(FallbackReason::Ambiguous), &changes);
+    }
+    let Some(rival_units) = rival_units(&rivals, &changes, &o, &t) else {
+        // A rival unit the merge can't find: the line merge decides.
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    };
+    let mut counts = EntityCounts::from_changes(&changes);
+    // Git's line-merge conflicts, when we run that merge anyway (for stats).
+    let mut line_conflicts = None;
+    // That line merge (with `opts.line`), kept so it runs at most once.
+    let mut git = None;
+    // No unit added, deleted, moved or renamed: when git's line merge is
+    // clean, return it byte for byte. A reorder shows up in the layout, not
+    // in the per-unit changes, so it counts as structural too.
+    if !structural(&changes) && layout == Layout::Unmoved && rival_units.is_empty() {
+        let lm = line_merge(base, ours, theirs, &opts.line);
+        // Unless it drops a binding the merged code still uses (an import
+        // one side removed, the other side's new use far from it): then
+        // the entity merge below decides (see `unbound`).
+        let unbound = |text: &str| {
+            let names = unbound::unresolved(lang, src, parses, text);
+            let lost = unbound::lost(lang, [&b, &o, &t], src, parses, &names, false);
+            unbound::units(
+                lang,
+                &changes,
+                [&b, &o, &t],
+                parses,
+                src,
+                &names,
+                &lost,
+                text,
+            )
+        };
+        if lm.is_clean()
+            && !(validate::removes_names(&changes) && !unbound(&lm.text).is_empty())
+            && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
+        {
+            if let Some(tr) = trace.as_deref_mut() {
+                tr.record(lang, &changes, [&b, &o, &t], src, &[]);
+            }
+            return Ok(MergeReport {
+                outcome: MergeOutcome::Clean(lm.text),
+                strategy: MergeStrategy::GitIdentical,
+                entities: Some(counts),
+                import_sets: 0,
+                line_conflicts: Some(0),
+                breaks: 0,
+                refused_clean: false,
+                config_clash: None,
+            });
+        }
+        line_conflicts = Some(lm.conflicts);
+        git = Some(lm);
+    }
+    let merge = |force: &HashSet<usize>| {
+        merge_units(
+            &changes, &b, &o, &t, src, nested, layout, lang, &opts.line, force,
+        )
+    };
+    // A version split over constants, one part bumped by each side: those
+    // parts conflict (see `version_parts`).
+    let split_version = version_parts::split(&changes);
+    let Some(merged) = merge(&split_version) else {
+        // Spans didn't index the sources: never trust a partial result.
+        return checked(git_fallback(FallbackReason::ParseError), &changes);
+    };
+    // With rival units, only a merge that is clean and valid without
+    // forcing them is trusted outside them (checked below): on any other
+    // path the line merge decides, as before bead yonk-ysd4.
+    let rivals_fall_back = || checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    if !rival_units.is_empty()
+        && (merged.conflicts > 0 || merged.misplaced || merged.passed || merged.relocated)
+    {
+        return rivals_fall_back();
+    }
+    if merged.misplaced {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
+    if merged.passed {
+        // A delete against a unit swapped with one other: git merge-file's
+        // line merge decides, as before (no histogram preference here).
+        return checked(fallback(FallbackReason::Ambiguous), &changes);
+    }
+    // A move against a delete conflicts on the whole carrying unit. Git's
+    // line merge usually pins it down to the moved lines: prefer it when it
+    // conflicts too. When it is clean (the code moved far from where the
+    // other side deleted it), it is a false clean merge: keep the entity
+    // merge's conflict.
+    if merged.relocated {
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        if !lm.is_clean() {
+            return Ok(report(
+                line_outcome(lm),
+                MergeStrategy::Line(FallbackReason::Ambiguous),
+            ));
+        }
+        line_conflicts = Some(0);
+    }
+    counts.conflicted = merged.conflicted;
+    let entity_report = |outcome| MergeReport {
+        outcome,
+        strategy: MergeStrategy::Entity,
+        entities: Some(counts),
+        line_conflicts,
+        import_sets: merged.import_sets,
+        breaks: 0,
+        refused_clean: false,
+        config_clash: None,
+    };
+
+    if merged.conflicts == 0 {
+        // Never trust a clean entity merge unchecked: on any doubt, git's
+        // line merge (conflicted if it conflicts) is the answer.
+        let inputs = Inputs {
+            lang,
+            src,
+            loose: [&loose.0, &loose.1, &loose.2],
+            ours: &o,
+            theirs: &t,
+            changes: &changes,
+            parsed: parses,
+        };
+        let members = merged.deep.then_some(merged.members.as_slice());
+        let valid = validate::validate(&inputs, &merged.text, &merged.nested, members);
+        // With groups kept, any doubt (a rejected result, or a statement
+        // merged on its own that calls a definition the other side deleted,
+        // which folded into a neighbour conflicted with that delete) means
+        // merging as before.
+        if kept && (valid.is_err() || breaks_parsed(lang, src, parses, &merged.text) > 0) {
+            return retry!();
+        }
+        // A spec that changed its flat container (a Go `const (` group):
+        // the merge can't tell whether it still means the same thing.
+        if let Ok(result) = &valid {
+            if lang.container_changed(&[&pb.entities, &po.entities, &pt.entities, result]) {
+                if kept {
+                    return retry!();
+                }
+                return fallback(FallbackReason::Ambiguous);
+            }
+        }
+        if !rival_units.is_empty() {
+            // Never a conflict git's line merge would not have: then its
+            // result stands, as before bead yonk-ysd4.
+            let lm = git
+                .take()
+                .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+            if lm.is_clean() {
+                return rivals_fall_back();
+            }
+            line_conflicts = Some(lm.conflicts);
+            return match (&valid, merge(&rival_units)) {
+                // The same merge with the rival units in conflict, and
+                // nothing else changed: never clean.
+                (Ok(_), Some(forced)) if forced.conflicts > 0 => {
+                    if let Some(tr) = trace.as_deref_mut() {
+                        tr.record(lang, &changes, [&b, &o, &t], src, &forced.conflicted_at);
+                    }
+                    counts.conflicted = forced.conflicted;
+                    Ok(MergeReport {
+                        outcome: MergeOutcome::Conflict {
+                            merged: forced.text,
+                            conflicts: forced.conflicts,
+                        },
+                        strategy: MergeStrategy::Entity,
+                        entities: Some(counts),
+                        line_conflicts,
+                        import_sets: forced.import_sets,
+                        breaks: 0,
+                        refused_clean: false,
+                        config_clash: None,
+                    })
+                }
+                _ => rivals_fall_back(),
+            };
+        }
+        if let Err(why) = valid {
+            let lm = git
+                .take()
+                .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+            // Git's line merge is clean but drops a binding the merged code
+            // still uses: the units that removed it conflict instead.
+            // Each such binding is a semantic break caught (a dangling
+            // reference in git's clean result), counted for stats. A lost
+            // binding no unit is forced for (see `unbound::units`) leaves
+            // git's clean result standing, flagged: still counted.
+            let (force, dangling) = match lm.is_clean() && validate::removes_names(&changes) {
+                true => {
+                    let names = unbound::unresolved(lang, src, parses, &lm.text);
+                    let units = [&b[..], &o[..], &t[..]];
+                    let imports = unbound::lost(lang, units, src, parses, &names, false);
+                    (
+                        unbound::units(
+                            lang, &changes, units, parses, src, &names, &imports, &lm.text,
+                        ),
+                        unbound::lost(lang, units, src, parses, &names, true).len(),
+                    )
+                }
+                false => (HashSet::new(), 0),
+            };
+            if force.is_empty() {
+                return Ok(MergeReport {
+                    breaks: dangling,
+                    ..report(
+                        line_outcome(lm),
+                        MergeStrategy::Line(FallbackReason::InvalidResult(why)),
+                    )
+                });
+            }
+            let forced = match merge(&force).filter(|m| m.conflicts > 0) {
+                Some(m) => {
+                    if let Some(tr) = trace.as_deref_mut() {
+                        tr.record(lang, &changes, [&b, &o, &t], src, &m.conflicted_at);
+                    }
+                    m
+                }
+                // The whole file conflicts: no per-entity provenance.
+                None => whole_file_conflict(base, ours, theirs, &opts.line),
+            };
+            counts.conflicted = forced.conflicted;
+            return Ok(MergeReport {
+                outcome: MergeOutcome::Conflict {
+                    merged: forced.text,
+                    conflicts: forced.conflicts,
+                },
+                strategy: MergeStrategy::Entity,
+                entities: Some(counts),
+                line_conflicts: Some(0),
+                import_sets: forced.import_sets,
+                breaks: dangling,
+                refused_clean: false,
+                config_clash: None,
+            });
+        }
+        if let Some(tr) = trace.as_deref_mut() {
+            tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
+        }
+        return Ok(entity_report(MergeOutcome::Clean(merged.text)));
+    }
+    // Never add a conflict git would not have: when git's line merge is
+    // clean, return it, unless it is one of the false clean merges git makes
+    // and the entity merge caught: a semantic check flags a real break in
+    // it, one side deleted a definition whose code the other edited, one
+    // side moved a definition the other deleted (the conflict above), or
+    // both edited one definition and its line merge alone conflicts (git's
+    // whole-file merge only lined the edits up differently).
+    //
+    // For stats (bead yonk-k4fz): semantic findings and clashing literal
+    // keys are breaks caught; a conflict kept on structure alone (an
+    // `entity_caught` case, or a move against a delete, relocated or
+    // rescoped, where git is clean) is a clean merge refused.
+    let mut caught = 0;
+    let mut refused = merged.relocated;
+    if !merged.relocated && !merged.rescoped {
+        let lm = git.unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        line_conflicts = Some(lm.conflicts);
+        if let Some(text) = git_clean(lm, base, ours, theirs, &opts.line) {
+            caught = breaks_parsed(lang, src, parses, &text)
+                + literal_clashes(lang, &changes, [&b, &o, &t], src);
+            if caught == 0 {
+                if !entity_caught(&changes, [&b, &o, &t], src, &cores, &opts.line, &text) {
+                    return Ok(report(
+                        MergeOutcome::Clean(text),
+                        MergeStrategy::Line(FallbackReason::EntityConflict),
+                    ));
+                }
+                refused = true;
+            }
+        }
+    } else if merged.rescoped {
+        // The conflict stands whatever git does; ask git only to tell a
+        // refused clean merge from a conflict git has too. Stats would run
+        // this line merge anyway when `line_conflicts` is unknown.
+        let lm = git.unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        line_conflicts = Some(lm.conflicts);
+        refused = git_clean(lm, base, ours, theirs, &opts.line).is_some();
+    }
+    if let Some(tr) = trace {
+        tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
+    }
+    Ok(MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: merged.text,
+            conflicts: merged.conflicts,
+        },
+        strategy: MergeStrategy::Entity,
+        entities: Some(counts),
+        line_conflicts,
+        import_sets: merged.import_sets,
+        breaks: caught,
+        refused_clean: refused && caught == 0,
+        config_clash: None,
+    })
+}
+
+/// Git's clean result for these inputs, if git merges them cleanly: the
+/// line merge `lm` (run with `opts`, so `git merge-file` by default), or else
+/// the histogram line merge `git merge` (merge-ort) runs, which lines up some
+/// edits Myers turns into conflicts (flask 3a9d54f, Chart.js 148c66f).
+fn git_clean(
+    lm: line::LineMerge,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    if lm.is_clean() {
+        return Some(lm.text);
+    }
+    if opts.diff_algorithm == line::DiffAlgorithm::Histogram {
+        return None;
+    }
+    let histogram = line::MergeOptions {
+        diff_algorithm: line::DiffAlgorithm::Histogram,
+        ..*opts
+    };
+    let h = line_merge(base, ours, theirs, &histogram);
+    h.is_clean().then_some(h.text)
+}
+
+/// Whether the entity merge caught a conflict that git's clean line merge
+/// hides, on a definition's own code (the named entity from its header on,
+/// not the statements folded into its unit):
+///
+/// - one side deleted a definition whose code the other side edited; git
+///   can come out clean by grafting the edit onto a neighbour or dropping
+///   it. A rename (the same header under a new name, with the body kept) is
+///   not a delete.
+/// - both sides edited one definition and git's line merge of that
+///   definition alone conflicts; the whole-file merge only lined the edits
+///   up differently.
+/// - one side added a member to a container (a class, a test suite) the
+///   other side deleted; git can come out clean by grafting the member onto
+///   the container before it (`deleted_parent::member_added_to_deleted`).
+///
+/// An edit only to the folded statements (a top-level `describe(...)` after
+/// a function the other side replaced) leaves the code intact: git's clean
+/// result is trusted there.
+fn entity_caught(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    cores: &[Vec<std::ops::Range<usize>>; 3],
+    opts: &line::MergeOptions,
+    merged: &str,
+) -> bool {
+    /// A side's units, text, cores and index in a change.
+    type Side<'a> = (
+        &'a [Entity],
+        &'a str,
+        &'a [std::ops::Range<usize>],
+        fn(&EntityChange) -> Option<usize>,
+    );
+    fn text_of<'a>(side: Side<'a>, i: usize) -> Option<(&'a Entity, &'a str)> {
+        let e = side.0.get(i)?;
+        Some((e, side.1.get(e.span.clone())?))
+    }
+    /// The definition's own code in `unit`: from its header to its end.
+    fn core_of<'a>(side: Side<'a>, unit: &Entity) -> Option<&'a str> {
+        let first = side.2.partition_point(|r| r.start < unit.span.start);
+        let r = side.2[first..].iter().find(|r| r.end <= unit.span.end)?;
+        Some(from_header(side.1.get(r.clone())?, short_name(&unit.name)))
+    }
+    let base: Side = (units[0], src.base, &cores[0], |c| c.base);
+    let ours: Side = (units[1], src.ours, &cores[1], |c| c.ours.index);
+    let theirs: Side = (units[2], src.theirs, &cores[2], |c| c.theirs.index);
+    let same = |e: &Entity, unit: &Entity| family(&e.name) == family(&unit.name);
+    // A member added to a container the other side deleted.
+    if deleted_parent::member_added_to_deleted(changes, units) {
+        return true;
+    }
+    changes.iter().any(|c| {
+        let Some((unit, was)) = c.base.and_then(|i| text_of(base, i)) else {
+            // Both sides added the same keyed statement (`exports.x = ...`,
+            // `describe('x', ...)`) with different code: git keeps both, so
+            // one silently overrides or shadows the other. The checks don't
+            // flag it (a statement defines no symbol), so catch it here,
+            // as they catch a function added twice.
+            let o = c.ours.index.and_then(|i| text_of(ours, i));
+            let t = c.theirs.index.and_then(|i| text_of(theirs, i));
+            return matches!(
+                (o, t),
+                (Some((oe, ot)), Some((te, tt)))
+                    if oe.kind == EntityKind::Statement
+                        && te.kind == EntityKind::Statement
+                        && ot.trim() != tt.trim()
+            );
+        };
+        if unit.kind == EntityKind::Interstitial {
+            return false;
+        }
+        let name = short_name(&unit.name);
+        // No core found: treat the whole unit as code.
+        let core = core_of(base, unit).unwrap_or(was);
+        let (o, t) = (
+            c.ours.index.and_then(|i| text_of(ours, i)),
+            c.theirs.index.and_then(|i| text_of(theirs, i)),
+        );
+        // Both kept it under its name: do their edits to the code overlap?
+        if let (Some((oe, ot)), Some((te, tt))) = (o, t) {
+            if same(oe, unit) && same(te, unit) {
+                let oc = core_of(ours, oe).unwrap_or(ot);
+                let tc = core_of(theirs, te).unwrap_or(tt);
+                // Unless one side only moved the code elsewhere and git's
+                // merge took the other's edit along (see `moved`).
+                return oc != core
+                    && tc != core
+                    && oc != tc
+                    && !line_merge(core, oc, tc, opts).is_clean()
+                    && !moved::moved_edit(core, oc, tc, src.base, src.ours, src.theirs, merged)
+                    && !moved::moved_edit(core, tc, oc, src.base, src.theirs, src.ours, merged);
+            }
+        }
+        let (header, body) = core.split_once('\n').unwrap_or((core, ""));
+        let header = code_line(header).unwrap_or("");
+        [(o, ours, theirs), (t, theirs, ours)]
+            .into_iter()
+            .any(|(kept, keeper, other)| {
+                // One side kept the definition under its name and changed its
+                // code...
+                let Some((kept, now)) = kept else {
+                    return false;
+                };
+                if !same(kept, unit) || now.contains(core) {
+                    return false;
+                }
+                // A keyed statement whose body the other side kept in the file
+                // (`req.__defineGetter__('x', function(){...})` rewritten as
+                // `defineGetter(req, 'x', function x(){...})`): its key changed,
+                // not its code, and git's line merge lines the edit up with it.
+                // The other side must have added the body's lines to one unit
+                // (a new one, or the one it folded the rewrite into): lines it
+                // added here and there, or that every function has (`return
+                // x;`), are no rewrite.
+                if unit.kind == EntityKind::Statement
+                    && changes.iter().any(|a| {
+                        let Some((_, now)) = (other.3)(a).and_then(|i| text_of(other, i)) else {
+                            return false;
+                        };
+                        // The unit paired with this one (under a new key) had
+                        // none of it before: base's copy is this unit's.
+                        let was = a
+                            .base
+                            .filter(|_| !std::ptr::eq(a, c))
+                            .and_then(|i| text_of(base, i))
+                            .map_or("", |(_, t)| t);
+                        body_kept(body, was, now)
+                    })
+                {
+                    return false;
+                }
+                // ...unless the other side already wrote that same change
+                // itself (it split or rewrote the definition and carried the
+                // edit along): nothing of the change is lost.
+                if absorbed(
+                    core,
+                    core_of(keeper, kept).unwrap_or(now),
+                    other.1,
+                    src.base,
+                ) {
+                    return false;
+                }
+                // ...and the other dropped it (or the matcher paired it with
+                // other code), unless the unit paired with it or one the other
+                // side added holds the body under the same header with a new
+                // name: a rename, which the matcher may not pair when the
+                // statements folded into the unit changed too.
+                let mut renamed_copy = false;
+                for (e, t) in changes
+                    .iter()
+                    .filter(|a| a.base.is_none() || std::ptr::eq(*a, c))
+                    .filter_map(|a| text_of(other, (other.3)(a)?))
+                {
+                    let to = short_name(&e.name);
+                    // Whole words only: `def` holds an `f`.
+                    let want = replace_word(header, name);
+                    if !name.is_empty()
+                        && !to.is_empty()
+                        && t.lines()
+                            .filter_map(code_line)
+                            .any(|l| replace_word(l, to) == want)
+                    {
+                        if t.contains(body) {
+                            return false;
+                        }
+                        renamed_copy = true;
+                    }
+                }
+                // Or the other side moved the code elsewhere (into a method,
+                // say) and git's merge took this side's edit along (see
+                // `moved`). A renamed, edited copy is not a move: whether it
+                // is a rename is the matcher's call (its rename threshold).
+                let kept_core = core_of(keeper, kept).unwrap_or(now);
+                renamed_copy
+                    || !moved::moved_edit(core, "", kept_core, src.base, other.1, keeper.1, merged)
+            })
+    })
+}
+
+/// Whether `deleter` (the side that dropped a definition) already carries
+/// the change the other side made to it, `core` becoming `edited`: every
+/// hunk of that change inserts code lines, and each hunk's code lines
+/// together with the code line just before and just after it in `edited`
+/// (its context; at least one must exist), in order and adjacent, occur
+/// more often in `deleter` than in `base`. So the deleting side wrote that
+/// same change, in that same place, itself (prometheus e752e733e12b: ours
+/// split `commitSamples` into `commitFloats` and others, carrying theirs'
+/// `newlyStale` edit). The context matters: an edited line alone may match
+/// an unrelated edit the deleting side made elsewhere (fuzz: ours deletes
+/// `f0` and turns `f1`'s `return c;` into `return c * 2;`, theirs makes the
+/// same edit to `f0`), which would drop the change. A hunk that only deletes
+/// lines, or whose code is already as common in `base`, is not proof
+/// either: the change may be lost.
+fn absorbed(core: &str, edited: &str, deleter: &str, base: &str) -> bool {
+    fn code(text: &str) -> Vec<&str> {
+        text.lines().filter_map(code_line).collect()
+    }
+    fn count(hay: &[&str], run: &[&str]) -> usize {
+        if run.is_empty() || run.len() > hay.len() {
+            return 0;
+        }
+        hay.windows(run.len()).filter(|w| *w == run).count()
+    }
+    let hunks = line::inserted_hunks(core, edited);
+    if hunks.is_empty() {
+        return false;
+    }
+    let lines: Vec<&str> = edited.split_inclusive('\n').collect();
+    let (deleter, base) = (code(deleter), code(base));
+    hunks.iter().all(|h| {
+        let inner: Vec<&str> = lines
+            .get(h.clone())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|l| code_line(l))
+            .collect();
+        let before = lines
+            .get(..h.start)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find_map(|l| code_line(l));
+        let after = lines
+            .get(h.end..)
+            .unwrap_or_default()
+            .iter()
+            .find_map(|l| code_line(l));
+        if inner.is_empty() || (before.is_none() && after.is_none()) {
+            return false;
+        }
+        let run: Vec<&str> = before.into_iter().chain(inner).chain(after).collect();
+        count(&deleter, &run) > count(&base, &run)
+    })
+}
+
+/// Whether a unit that held `before` and now holds `after` gained `body`'s
+/// code lines (at least two of them): at least 60% of them, each as many
+/// more times as `body` holds it, so a copy the unit already had doesn't
+/// count.
+fn body_kept(body: &str, before: &str, after: &str) -> bool {
+    let lines: Vec<&str> = body.lines().filter_map(code_line).collect();
+    if lines.len() < 2 {
+        return false;
+    }
+    let count = |src: &str, l: &str| src.lines().filter(|s| s.trim() == l).count();
+    let kept = lines
+        .iter()
+        .filter(|l| count(after, l) >= count(before, l) + count(body, l))
+        .count();
+    kept * 5 >= lines.len() * 3
+}
+
+/// `code` from its first line naming `name` (the definition's header), so
+/// leading doc comments and decorators don't count; all of it when no line
+/// does.
+fn from_header<'a>(code: &'a str, name: &str) -> &'a str {
+    if name.is_empty() {
+        return code;
+    }
+    let mut at = 0;
+    for line in code.split_inclusive('\n') {
+        if mentions(line, name) {
+            return &code[at..];
+        }
+        at += line.len();
+    }
+    code
+}
+
+/// Whether the semantic checks flag a real break (a dangling reference or a
+/// clashing definition) in `merged`. Both-edited findings are review hints,
+/// not breaks: git's clean result stands.
+fn breaks(lang: Language, base: &str, ours: &str, theirs: &str, merged: &str) -> bool {
+    use crate::checks::{check, FindingKind};
+    check(lang, base, ours, theirs, merged)
+        .iter()
+        .any(|f| f.kind != FindingKind::BothEdited)
+}
+
+/// How many real breaks [`breaks`] would flag in `merged` (0 means none),
+/// with base, ours and theirs already parsed: only `merged` is parsed (bead
+/// yonk-3kdk). The count is recorded in `stats.jsonl` as `breaks`.
+fn breaks_parsed(lang: Language, src: Sources, parsed: [&Parsed; 3], merged: &str) -> usize {
+    use crate::checks::{check_parsed, FindingKind};
+    let [b, o, t] = parsed;
+    check_parsed(
+        lang,
+        [src.base, src.ours, src.theirs, merged],
+        [Some(b), Some(o), Some(t), None],
+    )
+    .iter()
+    .filter(|f| f.kind != FindingKind::BothEdited)
+    .count()
+}
+
+/// A trivial merge or a line fallback: no entity counts.
+fn report(outcome: MergeOutcome, strategy: MergeStrategy) -> MergeReport {
+    let line_conflicts = match strategy {
+        // One side unchanged or both identical: git's line merge is clean.
+        MergeStrategy::Trivial => Some(0),
+        // The line fallback *is* git's line merge.
+        MergeStrategy::Line(_) => Some(outcome.conflicts()),
+        MergeStrategy::Entity | MergeStrategy::GitIdentical => None,
+    };
+    MergeReport {
+        outcome,
+        strategy,
+        entities: None,
+        import_sets: 0,
+        line_conflicts,
+        breaks: 0,
+        refused_clean: false,
+        config_clash: None,
+    }
+}
+
+/// Whole-file line merge, reported as a fallback for `reason`.
+fn line_report(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+    reason: FallbackReason,
+) -> MergeReport {
+    let m = line_merge(base, ours, theirs, opts);
+    report(line_outcome(m), MergeStrategy::Line(reason))
+}
+
+/// Whole-file line merge for a parse error or an ambiguous match, reported
+/// as a fallback for `reason`. Like [`line_report`], except that when that
+/// merge conflicts (with Myers, as `git merge-file` runs it) but the
+/// histogram merge `git merge` runs is clean, the histogram result is
+/// returned: Yonk never conflicts where `git merge` would not. That result
+/// is refused, and the conflict kept, when a semantic check flags a break
+/// in it (a dangling reference or a clashing definition), as for
+/// [`FallbackReason::EntityConflict`]. A version that does not parse
+/// yields no findings, so a parse error takes `git merge`'s result as is.
+///
+/// Not used for a move against a delete (`relocated`): there a clean line
+/// merge, whichever diff it uses, is a false clean merge.
+fn git_line_report(
+    lang: Language,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+    reason: FallbackReason,
+) -> MergeReport {
+    let lm = line_merge(base, ours, theirs, opts);
+    if !lm.is_clean() && opts.diff_algorithm != line::DiffAlgorithm::Histogram {
+        let histogram = line::MergeOptions {
+            diff_algorithm: line::DiffAlgorithm::Histogram,
+            ..*opts
+        };
+        let h = line_merge(base, ours, theirs, &histogram);
+        if h.is_clean() && !breaks(lang, base, ours, theirs, &h.text) {
+            return report(MergeOutcome::Clean(h.text), MergeStrategy::Line(reason));
+        }
+    }
+    report(line_outcome(lm), MergeStrategy::Line(reason))
+}
+
+/// A line-merge fallback taken after parsing (an ambiguous match, a
+/// misplaced member, a delete against a swap), checked like the entity
+/// path's clean results (bead yonk-enh0): when its merge is clean but drops
+/// a binding the merged code still uses (an import one side removed with its
+/// uses while the other side added a use far from it, or a definition one
+/// side deleted while the other added a call, see `unbound::units`), the
+/// whole file conflicts instead. The units are not trusted to localize the
+/// conflict here: the match that made this a fallback is the doubtful part.
+/// A lost binding no unit is blamed for leaves the clean result standing,
+/// counted in [`MergeReport::breaks`]. A parse error before this point has
+/// no parses to check, and keeps git's result.
+fn unbound_fallback(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    units: [&[Entity]; 3],
+    changes: &[EntityChange],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    if !validate::removes_names(changes) {
+        return r;
+    }
+    let names = unbound::unresolved(lang, src, parses, text);
+    if names.is_empty() {
+        return r;
+    }
+    let imports = unbound::lost(lang, units, src, parses, &names, false);
+    let force = unbound::units(lang, changes, units, parses, src, &names, &imports, text);
+    let dangling = unbound::lost(lang, units, src, parses, &names, true).len();
+    if force.is_empty() {
+        return MergeReport {
+            breaks: dangling,
+            ..r
+        };
+    }
+    let whole = whole_file_conflict(src.base, src.ours, src.theirs, opts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: whole.text,
+            conflicts: whole.conflicts,
+        },
+        // Git's line merge was clean: the conflict is Yonk's.
+        line_conflicts: Some(0),
+        breaks: dangling,
+        ..r
+    }
+}
+
+/// The whole file as one conflict block: ours against theirs.
+fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Merged {
+    let mut out = Merged {
+        text: String::with_capacity(ours.len() + theirs.len() + 64),
+        conflicts: 0,
+        conflicted: 0,
+        conflicted_at: Vec::new(),
+        misplaced: false,
+        import_sets: 0,
+        relocated: false,
+        rescoped: false,
+        passed: false,
+        nested: Vec::new(),
+        members: Vec::new(),
+        deep: false,
+    };
+    conflict(&mut out, opts, base, ours, theirs);
+    out
+}
+
+/// A line merge as a [`MergeOutcome`].
+fn line_outcome(m: line::LineMerge) -> MergeOutcome {
+    if m.is_clean() {
+        MergeOutcome::Clean(m.text)
+    } else {
+        MergeOutcome::Conflict {
+            merged: m.text,
+            conflicts: m.conflicts,
+        }
+    }
+}
+
+/// How many top-level literals both sides changed had one key added on
+/// both sides with different values or in different places
+/// ([`object_keys::clashes`]): git's clean line merge then holds the key
+/// twice, a false clean merge (a silent override in JS and Python, an
+/// error in TypeScript). 0 means none. Each one counts as a break caught
+/// ([`MergeReport::breaks`]).
+fn literal_clashes(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+) -> usize {
+    changes
+        .iter()
+        .filter(|c| c.kind == EntityKind::Constant)
+        .filter(|c| {
+            let (Some(Some(b)), Some(Some(o)), Some(Some(t))) = (
+                slice(src.base, units[0], c.base),
+                slice(src.ours, units[1], c.ours.index),
+                slice(src.theirs, units[2], c.theirs.index),
+            ) else {
+                return false;
+            };
+            o != b && t != b && o != t && object_keys::clashes(lang, b, o, t)
+        })
+        .count()
+}
+
+/// Line-level merge with the default labels and the given style and size.
+fn line_merge(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> line::LineMerge {
+    line::merge_lines_with_options(base, ours, theirs, &Labels::default(), opts)
+}
+
+/// Name of the unit holding everything after the last named entity.
+const TRAILER: &str = "$";
+
+/// Name of the unit holding the file header: the code before the first
+/// named entity, up to its last non-blank line; see [`units`].
+const HEADER: &str = "^";
+
+/// Name prefix of the unit holding the code right after a class's last
+/// member (`$end:C` for class `C`); see [`units`].
+const CLASS_END: &str = "$end:";
+
+/// Name prefix of the unit holding a top-level block's opener (`if FLAG:`
+/// and the block's own code before its first definition) after another
+/// unit, when one version emptied the block: `^open:if FLAG`. See
+/// [`emptied_openers`] and [`units`].
+const BLOCK_OPEN: &str = "^open:";
+
+/// Fold the interstitials into named units, so the units still tile the
+/// file. Blank lines and lone closers (`}`, `);`) go to the named entity
+/// after them, except closers that end the previous unit's last line (the
+/// `;` of `function f() {...};`), which stay with it. An interstitial with
+/// code or comments goes to the named entity before it, up to its last
+/// non-blank line (a top-level statement stays with what precedes it, so an
+/// entity inserted after it on both sides can't carry it twice); its
+/// trailing blank lines go forward. When it
+/// follows the last member of a class (TS/JS, Python), it becomes a unit of
+/// its own named [`CLASS_END`] + class, so members added at the end of the
+/// class on both sides land inside it, before that code. Content before
+/// the first named entity is the [`HEADER`] unit up to its last non-blank
+/// line (blank lines go forward); whatever follows the last named
+/// entity's unit becomes one interstitial unit named [`TRAILER`].
+///
+/// With `comments` (the language's comment openers), a stand-alone comment
+/// block between two top-level definitions becomes one unit per paragraph,
+/// named [`comments::COMMENT`] + its text, instead of folding into the unit
+/// before it; [`comments::join`] undoes that when it is not safe.
+///
+/// A block in `emptied` ([`emptied_openers`]) that follows another unit has
+/// its opener as a unit of its own, named [`BLOCK_OPEN`] + its label, in
+/// every version: where it holds definitions, rather than folded into the
+/// first one; where it holds none, rather than folded into the unit before
+/// it (its closer goes forward, as after a block's last definition). A
+/// definition the other side adds then lands inside the block (bead
+/// yonk-omos).
+fn units(
+    entities: Vec<Entity>,
+    src: &str,
+    nested: bool,
+    comments: Option<&[&str]>,
+    emptied: &HashSet<String>,
+) -> Vec<Entity> {
+    let bytes = src.as_bytes();
+    let mut out: Vec<Entity> = Vec::with_capacity(entities.len() / 2 + 1);
+    let mut gap: Option<usize> = None;
+    let mut ends: HashMap<String, usize> = HashMap::new();
+    let mut entities = entities.into_iter().peekable();
+    // The closer of a member-less class, split off its header: handled as
+    // the interstitial after the class's last member would be.
+    let mut closer: Option<Entity> = None;
+    // Index in `out` of the last named unit that is not a member: the
+    // container of the members after it.
+    let mut container: Option<usize> = None;
+    loop {
+        let split_closer = closer.is_some();
+        let Some(mut e) = closer.take().or_else(|| entities.next()) else {
+            break;
+        };
+        if e.kind != EntityKind::Interstitial {
+            let start = gap.take().unwrap_or(e.span.start);
+            let mut end = e.span.end;
+            // A class with no members spans its closer too. Split it off
+            // as it is when the class has members, so a member the other
+            // side adds lands inside the class.
+            if nested && e.kind == EntityKind::Class {
+                if let Some(at) = empty_class_closer(&bytes[e.span.clone()]) {
+                    end = e.span.start + at;
+                    let next = entities.next_if(|n| n.kind == EntityKind::Interstitial);
+                    closer = Some(Entity {
+                        kind: EntityKind::Interstitial,
+                        name: String::new(),
+                        span: end..next.map_or(e.span.end, |n| n.span.end),
+                    });
+                }
+            }
+            if e.kind != EntityKind::Method {
+                container = Some(out.len());
+            }
+            out.push(Entity {
+                span: start..end,
+                ..e
+            });
+            continue;
+        }
+        // A comment that ends the previous unit's last line (`end: int  #
+        // index`, where the parser ends the member before the comment)
+        // stays on that line, with that unit: split off as the start of a
+        // unit of its own (the class's closer, a section comment), the merge
+        // put it on a line of its own (bead yonk-2py3).
+        if gap.is_none() {
+            if let Some(prev) = out.last_mut() {
+                if let Some(n) = trailing_comment(bytes, prev.span.end, e.span.clone()) {
+                    prev.span.end = e.span.start + n;
+                    e.span.start += n;
+                    if e.span.is_empty() {
+                        continue;
+                    }
+                }
+            }
+        }
+        let text = &bytes[e.span.clone()];
+        if !emptied.is_empty() && !out.is_empty() {
+            let (prev, next) = (out.last().and_then(block_of), entities.peek());
+            if let Some((label, end)) = block_opener(&src[e.span.clone()], prev, next, emptied) {
+                let end = e.span.start + end;
+                let name = format!("{BLOCK_OPEN}{label}");
+                let seen = ends.entry(name.clone()).or_insert(0);
+                *seen += 1;
+                let name = match *seen {
+                    1 => name,
+                    n => format!("{name}#{n}"),
+                };
+                out.push(Entity {
+                    kind: EntityKind::Interstitial,
+                    name,
+                    span: gap.take().unwrap_or(e.span.start)..end,
+                });
+                if end < e.span.end {
+                    gap = Some(end);
+                }
+                continue;
+            }
+        }
+        let closers_only = text
+            .iter()
+            .all(|b| b.is_ascii_whitespace() || b"{}()[];,".contains(b));
+        // The closers after the last of a run of ordered members (a Rust
+        // enum's variants, a match's arms, in a method too): their own
+        // unit, like the code after a class's last member, so a unit added
+        // after the container on both sides doesn't carry them twice.
+        let ordered_end = nested
+            && closers_only
+            && !text.iter().all(u8::is_ascii_whitespace)
+            && out.last().is_some_and(|prev| {
+                let Some((owner, _)) = family(&prev.name).rsplit_once('.') else {
+                    return false;
+                };
+                let holder = container.and_then(|at| out.get(at));
+                prev.kind == EntityKind::Method
+                    && holder
+                        .is_some_and(|h| h.kind != EntityKind::Class || family(&h.name) != owner)
+                    && !entities.peek().is_some_and(|n| {
+                        n.kind == EntityKind::Method
+                            && family(&n.name).rsplit_once('.').map(|(o, _)| o) == Some(owner)
+                    })
+            });
+        // The closer after a nested type's header with no members after
+        // it (an empty nested Java class, whose header stops before its
+        // closer): handled like the closer after its last member.
+        let open_header = nested
+            && closers_only
+            && out.last().is_some_and(|prev| {
+                prev.kind == EntityKind::Method
+                    && bytes[prev.span.clone()]
+                        .iter()
+                        .rposition(|b| !b.is_ascii_whitespace())
+                        .is_some_and(|i| bytes[prev.span.start + i] == b'{')
+            });
+        match out.last_mut() {
+            Some(prev)
+                if (!(closers_only || block_closer(text, prev)) || ordered_end || open_header)
+                    && gap.is_none()
+                    && !opens_block(prev, entities.peek()) =>
+            {
+                // End of the last line holding non-whitespace.
+                let last = text.iter().rposition(|b| !b.is_ascii_whitespace());
+                let end = match last {
+                    Some(i) => text[i..]
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .map_or(e.span.end, |n| e.span.start + i + n + 1),
+                    None => e.span.start,
+                };
+                // Code after a class's last member (its closer and a
+                // top-level statement): its own unit, so members added at
+                // the end of the class on both sides go before it and it is
+                // never carried by two of them.
+                let class = match prev.kind {
+                    _ if !nested => None,
+                    // The closer of an empty nested type.
+                    EntityKind::Method if open_header => Some(family(&prev.name)),
+                    EntityKind::Method => family(&prev.name).rsplit_once('.').map(|(c, _)| c),
+                    // The closer split off a member-less class.
+                    EntityKind::Class if split_closer => Some(family(&prev.name)),
+                    _ => None,
+                }
+                .filter(|&c| {
+                    !entities.peek().is_some_and(|n| {
+                        n.kind == EntityKind::Method
+                            && family(&n.name).rsplit_once('.').map(|(nc, _)| nc) == Some(c)
+                    })
+                });
+                let section = comments.and_then(|openers| {
+                    let next = entities.peek();
+                    let member = |x: Option<&Entity>| {
+                        nested && x.is_some_and(|x| x.kind == EntityKind::Method)
+                    };
+                    let between = next.is_some_and(|n| n.kind != EntityKind::Interstitial)
+                        && !member(Some(prev))
+                        && !member(next)
+                        && class.is_none();
+                    comments::paragraphs(
+                        src.get(e.span.start..end).filter(|_| between)?,
+                        e.span.start == 0 || bytes[e.span.start - 1] == b'\n',
+                        src.get(end..e.span.end)?,
+                        openers,
+                    )
+                });
+                if let Some(paras) = section {
+                    let mut from = e.span.start;
+                    for to in paras.into_iter().map(|n| e.span.start + n) {
+                        out.push(Entity {
+                            kind: EntityKind::Interstitial,
+                            name: comments::key(src.get(from..to).unwrap_or_default()),
+                            span: from..to,
+                        });
+                        from = to;
+                    }
+                } else if let Some(class) = class {
+                    let name = format!("{CLASS_END}{class}");
+                    let seen = ends.entry(name.clone()).or_insert(0);
+                    *seen += 1;
+                    // A repeated class name gets a `#n` key, so the
+                    // duplicate-name guards apply to it.
+                    let name = match *seen {
+                        1 => name,
+                        n => format!("{name}#{n}"),
+                    };
+                    out.push(Entity {
+                        kind: EntityKind::Interstitial,
+                        name,
+                        span: e.span.start..end,
+                    });
+                } else {
+                    prev.span.end = end;
+                }
+                if end < e.span.end {
+                    gap = Some(end);
+                }
+            }
+            // The file header (comments, a package clause, top-level code
+            // before the first named entity): its own unit, up to its last
+            // non-blank line, so entities added before the first one on
+            // both sides don't each carry it.
+            None if gap.is_none()
+                && entities
+                    .peek()
+                    .is_some_and(|n| n.kind != EntityKind::Interstitial) =>
+            {
+                match text.iter().rposition(|b| !b.is_ascii_whitespace()) {
+                    Some(i) => {
+                        let end = text[i..]
+                            .iter()
+                            .position(|&b| b == b'\n')
+                            .map_or(e.span.end, |n| e.span.start + i + n + 1);
+                        out.push(Entity {
+                            kind: EntityKind::Interstitial,
+                            name: HEADER.to_owned(),
+                            span: e.span.start..end,
+                        });
+                        if end < e.span.end {
+                            gap = Some(end);
+                        }
+                    }
+                    None => gap = Some(e.span.start),
+                }
+            }
+            Some(prev) if gap.is_none() => {
+                // Closers only. The rest of the previous unit's last line
+                // (the `;` of `function f() {...};`) stays with it, so the
+                // `}` and `;` are never pulled apart onto two lines; the
+                // lines after it go forward.
+                let start = e.span.start;
+                let line = text
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(text.len(), |n| n + 1);
+                let mid_line = start > 0 && bytes[start - 1] != b'\n';
+                let end = if mid_line && !text[..line].iter().all(u8::is_ascii_whitespace) {
+                    prev.span.end = start + line;
+                    start + line
+                } else {
+                    start
+                };
+                if end < e.span.end {
+                    gap = Some(end);
+                }
+            }
+            _ => {
+                gap.get_or_insert(e.span.start);
+            }
+        }
+    }
+    if let Some(start) = gap {
+        // No named entity at all, as when a side deleted every function of
+        // an `if X` block: the code is the header, as it is when the block
+        // holds a function, and the block's closer (or the trailing blank
+        // lines) the trailer, so a function the other side adds lands
+        // inside the block.
+        if out.is_empty() {
+            let text = bytes.get(start..).unwrap_or_default();
+            // A braced block that keeps code besides its definitions
+            // (`if (FLAG) {\n  const flag = 0;\n}`) splits before its
+            // closer too, as the header ends before the first definition
+            // where it holds some (bead yonk-pe7u).
+            let braced = || {
+                let (_, at) = block_opener(src.get(start..)?, None, None, emptied)?;
+                text.get(at..)?.contains(&b'}').then_some(at)
+            };
+            let split = empty_class_closer(text).or_else(braced).or_else(|| {
+                let i = text.iter().rposition(|b| !b.is_ascii_whitespace())?;
+                let n = text[i..].iter().position(|&b| b == b'\n')?;
+                Some(i + n + 1).filter(|&at| at < text.len())
+            });
+            if let Some(at) = split {
+                out.push(Entity {
+                    kind: EntityKind::Interstitial,
+                    name: HEADER.to_owned(),
+                    span: start..start + at,
+                });
+                out.push(Entity {
+                    kind: EntityKind::Interstitial,
+                    name: TRAILER.to_owned(),
+                    span: start + at..src.len(),
+                });
+                return out;
+            }
+        }
+        // A class's closers at the end of the file (`}`, or `})` after a
+        // test suite's last case, bead yonk-slg.63): the class's own
+        // [`CLASS_END`] unit, as before code after it, and the blank lines
+        // after them the trailer. Two sides deleting the class, one of
+        // them the blank line after it too, then merge as for a class in
+        // mid-file instead of conflicting over the trailer.
+        let text = bytes.get(start..).unwrap_or_default();
+        let class = match out.last() {
+            Some(prev) if nested && prev.kind == EntityKind::Method => family(&prev.name)
+                .rsplit_once('.')
+                .map(|(c, _)| c.to_owned()),
+            _ => None,
+        };
+        let closers = text
+            .iter()
+            .rposition(|b| !b.is_ascii_whitespace())
+            .filter(|_| {
+                text.iter()
+                    .all(|b| b.is_ascii_whitespace() || b"{}()[];,".contains(b))
+            });
+        let split = closers.and_then(|i| {
+            let at = text[i..].iter().position(|&b| b == b'\n')?;
+            Some(i + at + 1).filter(|&at| at < text.len())
+        });
+        if let (Some(class), Some(at)) = (class, split) {
+            let name = format!("{CLASS_END}{class}");
+            let seen = ends.entry(name.clone()).or_insert(0);
+            *seen += 1;
+            let name = match *seen {
+                1 => name,
+                n => format!("{name}#{n}"),
+            };
+            out.push(Entity {
+                kind: EntityKind::Interstitial,
+                name,
+                span: start..start + at,
+            });
+            out.push(Entity {
+                kind: EntityKind::Interstitial,
+                name: TRAILER.to_owned(),
+                span: start + at..src.len(),
+            });
+            return out;
+        }
+        out.push(Entity {
+            kind: EntityKind::Interstitial,
+            name: TRAILER.to_owned(),
+            span: start..src.len(),
+        });
+    }
+    out
+}
+
+/// A block left with no definitions in one version (`if FLAG:` after a
+/// side deleted its functions) that holds some in another. Python keys
+/// such a block as a statement (`if FLAG`, so `if __name__ ==
+/// "__main__":` is an entity of its own), which then matches no unit of
+/// the versions where the block holds functions: the merge conflicted.
+/// Here it turns back into plain code in every version, as it is when it
+/// holds functions (its header lines are interstitials then) and as an
+/// emptied TS block is: `units` makes it the header and a function the
+/// other side adds lands inside it. Validation still guards the result.
+fn unkey_emptied_blocks(versions: [&mut Vec<Entity>; 3]) {
+    let keys = emptied_blocks(&[&versions[0][..], &versions[1][..], &versions[2][..]]);
+    if !keys.is_empty() {
+        for v in versions {
+            unkey(v, &keys);
+        }
+    }
+}
+
+/// A top-level statement (no block in its name): the key of a block with
+/// no definitions (Python's `if FLAG`).
+fn block_statement(e: &Entity) -> bool {
+    e.kind == EntityKind::Statement && !e.name.contains(BLOCK_SEP)
+}
+
+/// The names of the blocks that are a statement in one of `versions` and
+/// hold definitions in another (see `unkey_emptied_blocks`).
+pub(crate) fn emptied_blocks(versions: &[&[Entity]]) -> HashSet<String> {
+    let all = || versions.iter().flat_map(|v| v.iter());
+    if !all().any(block_statement) {
+        return HashSet::new();
+    }
+    let blocks: HashSet<&str> = all().filter_map(block_of).collect();
+    all()
+        .filter(|e| block_statement(e) && blocks.contains(e.name.as_str()))
+        .map(|e| e.name.clone())
+        .collect()
+}
+
+/// Turn the statements named in `keys` back into plain code.
+pub(crate) fn unkey(v: &mut [Entity], keys: &HashSet<String>) {
+    for e in v.iter_mut() {
+        if block_statement(e) && keys.contains(&e.name) {
+            e.kind = EntityKind::Interstitial;
+            e.name.clear();
+        }
+    }
+}
+
+/// The top-level block (`if X`) a definition nested in one belongs to
+/// (`if X/f`, `if X/C.m`), or `None` at top level.
+pub(crate) fn block_of(e: &Entity) -> Option<&str> {
+    let name = family(&e.name);
+    // Functions, classes and (TS: `declare global/Window`) types nest in
+    // blocks; a quoted type name is an ambient module (`declare module
+    // "a/b"`), always top-level.
+    let nests = match e.kind {
+        EntityKind::Function | EntityKind::Class | EntityKind::Method => true,
+        EntityKind::Type => !name.starts_with(['"', '\'', '`']),
+        _ => false,
+    };
+    nests
+        .then(|| name.rsplit_once(BLOCK_SEP).map(|(block, _)| block))
+        .flatten()
+}
+
+/// Whether interstitial `text` after unit `prev` only closes `prev`'s
+/// block: `prev` is nested in a block and every non-blank line of `text`
+/// starts with a closing bracket and opens nothing, as the closer of a
+/// TS/JS module wrapper does (`}).call(this);`, `}(jQuery);`). A line that
+/// starts with a closing bracket never starts a statement, so it goes
+/// forward as a bare `}` does, and a definition both sides add at the end
+/// of the block lands inside it.
+fn block_closer(text: &[u8], prev: &Entity) -> bool {
+    block_of(prev).is_some()
+        && text.iter().any(|b| !b.is_ascii_whitespace())
+        && text.split(|&b| b == b'\n').all(|line| {
+            let line = line.trim_ascii_start();
+            line.is_empty() || (b"})]".contains(&line[0]) && !line.contains(&b'{'))
+        })
+}
+
+/// Whether the code between `prev` and `next` opens `next`'s block (`if
+/// X:`, `} else {`): it then goes with `next`, so wrapping a function in a
+/// block, or deleting the block, changes one unit and not two.
+fn opens_block(prev: &Entity, next: Option<&Entity>) -> bool {
+    next.and_then(block_of)
+        .is_some_and(|b| block_of(prev) != Some(b))
+}
+
+/// The top-level blocks (`if FLAG`, by label) whose opener goes with
+/// different units across `versions` when folded the usual way (into the
+/// block's first definition): the block holds definitions in some version
+/// and none in another that still has it, or its first definition differs
+/// between versions (a side added one before it, or deleted it). Exactly
+/// one line opens such a block in each version that has it (`if FLAG:`,
+/// `if (FLAG) {`; see [`opener_line`]). Their openers become units of
+/// their own (see [`units`]), so every version folds them the same way
+/// (bead yonk-omos). Nested blocks (`try/except E`) are left out.
+fn emptied_openers(versions: [&[Entity]; 3], texts: [&str; 3]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let labels: HashSet<&str> = versions
+        .iter()
+        .flat_map(|v| v.iter().filter_map(block_of))
+        .filter(|b| !b.contains(BLOCK_SEP))
+        .collect();
+    'label: for label in labels {
+        let mut firsts = Vec::new();
+        let mut emptied = false;
+        for v in 0..3 {
+            let first = versions[v].iter().find(|e| block_of(e) == Some(label));
+            let openers = texts[v].lines().filter(|l| opener_line(l, label)).count();
+            match first {
+                Some(e) if openers == 1 => firsts.push(e.name.as_str()),
+                Some(_) => continue 'label,
+                None => emptied |= openers == 1,
+            }
+        }
+        if emptied || firsts.windows(2).any(|w| w[0] != w[1]) {
+            out.insert(label.to_owned());
+        }
+    }
+    out
+}
+
+/// Whether `line` opens the block labelled `label`: its words are the
+/// label's, then at most a `:` or `{` (`if FLAG:`, `if (FLAG) {`).
+fn opener_line(line: &str, label: &str) -> bool {
+    let mut words = line.split_whitespace();
+    for want in label.split(' ') {
+        match words.next() {
+            Some(w) if w == want => {}
+            Some(w) if words.clone().next().is_none() => {
+                // The last word may carry the `:` or `{`.
+                return w.strip_suffix([':', '{']).is_some_and(|w| w == want)
+                    && label.ends_with(want);
+            }
+            _ => return false,
+        }
+    }
+    match (words.next(), words.next()) {
+        (None, _) => true,
+        (Some(w), None) => w == ":" || w == "{",
+        _ => false,
+    }
+}
+
+/// Where the opener unit of an `emptied` block ends in interstitial `text`
+/// (offset from its start), and the block's label: when `next` (the unit
+/// after `text`) is the block's first definition (`prev`, the block of the
+/// unit before, is another), at `text`'s last
+/// non-blank line; when the block holds no definition here (`next` is not
+/// in it), `text` must end with the block (only deeper-indented lines after
+/// its opener, then for a braced block its closer lines), and the opener
+/// unit ends before the closer, which goes forward.
+fn block_opener<'e>(
+    text: &str,
+    prev: Option<&str>,
+    next: Option<&'e Entity>,
+    emptied: &'e HashSet<String>,
+) -> Option<(&'e str, usize)> {
+    let line_end = |at: usize| text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+    if let Some(label) = next.and_then(block_of).filter(|b| emptied.contains(*b)) {
+        let label = emptied.get(label)?;
+        if prev == Some(label.as_str()) || !text.lines().any(|l| opener_line(l, label)) {
+            return None;
+        }
+        let last = text.rfind(|c: char| !c.is_whitespace())?;
+        return Some((label, line_end(last)));
+    }
+    // Lines with their start offsets.
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for l in text.split_inclusive('\n') {
+        lines.push((at, l));
+        at += l.len();
+    }
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let blank = |l: &str| l.trim().is_empty();
+    let (i, label) = lines.iter().enumerate().find_map(|(i, (_, l))| {
+        emptied
+            .iter()
+            .find(|b| opener_line(l, b))
+            .map(|b| (i, b.as_str()))
+    })?;
+    let depth = indent(lines[i].1);
+    let rest = &lines[i + 1..];
+    // The closer lines at the end (`}`, braced blocks only).
+    let closer =
+        |l: &str| !blank(l) && indent(l) == depth && l.trim().chars().all(|c| "})];,".contains(c));
+    let body_end = rest
+        .iter()
+        .rposition(|(_, l)| !blank(l))
+        .map_or(0, |n| n + 1);
+    let braced = lines[i].1.trim_end().ends_with('{');
+    let close_from = if braced {
+        let n = rest[..body_end]
+            .iter()
+            .rposition(|(_, l)| !closer(l))
+            .map_or(0, |n| n + 1);
+        if n == body_end || !rest[n..body_end].iter().all(|(_, l)| closer(l) || blank(l)) {
+            return None;
+        }
+        n
+    } else {
+        body_end
+    };
+    if !rest[..close_from]
+        .iter()
+        .all(|(_, l)| blank(l) || indent(l) > depth)
+    {
+        return None;
+    }
+    // The opener unit runs to the last non-blank line before the closer.
+    let last = rest[..close_from]
+        .iter()
+        .rposition(|(_, l)| !blank(l))
+        .map_or(i, |n| i + 1 + n);
+    let (start, l) = lines[last];
+    Some((label, start + l.len()))
+}
+
+/// Where the closer of a class header that spans a whole member-less class
+/// (`class C {\n}\n`) starts: the offset of the trailing lines made only of
+/// closers (at least one `}`), when the line before them ends with `{`.
+fn empty_class_closer(text: &[u8]) -> Option<usize> {
+    let closer = |line: &[u8]| {
+        line.iter()
+            .all(|b| b.is_ascii_whitespace() || b"})];,".contains(b))
+    };
+    let mut at = text.len();
+    let mut braces = false;
+    loop {
+        // Start of the line ending at `at` (its newline excluded).
+        let body_end = if text[..at].ends_with(b"\n") {
+            at - 1
+        } else {
+            at
+        };
+        let start = text[..body_end]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        let line = &text[start..at];
+        if !closer(line) {
+            let opens = line.trim_ascii_end().ends_with(b"{");
+            return (opens && braces && at < text.len()).then_some(at);
+        }
+        braces |= line.contains(&b'}');
+        if start == 0 {
+            return None;
+        }
+        at = start;
+    }
+}
+
+/// Whether either side added, deleted, moved or renamed a unit.
+fn structural(changes: &[EntityChange]) -> bool {
+    changes.iter().any(|c| {
+        [&c.ours.change, &c.theirs.change]
+            .iter()
+            .any(|ch| !matches!(ch, Change::Unchanged | Change::Modified))
+    })
+}
+
+/// Whose layout the output follows, and how leading blank lines are merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// Neither side reordered units: ours' layout, units merged whole.
+    Unmoved,
+    /// Ours' layout. `other_moved`: theirs reordered units too.
+    Ours { other_moved: bool },
+    /// Theirs' layout: only theirs reordered units.
+    Theirs,
+}
+
+/// Whether a side put two units that it shares with base in a different
+/// order than base has them. `side` gives the unit's index on that side.
+fn reordered(changes: &[EntityChange], side: fn(&EntityChange) -> Option<usize>) -> bool {
+    let mut pairs: Vec<(usize, usize)> = changes
+        .iter()
+        .filter(|c| c.kind != EntityKind::Interstitial)
+        .filter_map(|c| Some((side(c)?, c.base?)))
+        .collect();
+    pairs.sort_unstable();
+    pairs.windows(2).any(|w| w[0].1 > w[1].1)
+}
+
+/// Whether entities of `kind` may hold members (`Method` units named
+/// `Owner.member` right after them): classes, and in Rust also an enum or
+/// struct (its variants or fields) and a function (its dispatch match's
+/// arms). Only classes hold members in the other nesting packs.
+fn is_container(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::Class | EntityKind::Type | EntityKind::Function
+    )
+}
+
+/// Whether a side moved two members of a container other than a class (an
+/// enum's variants, a struct's fields, a match's arms) past each other.
+/// Members of a class may move: their order means nothing. With `deep`
+/// false, so may members of a class's member (Java's nested classes).
+fn ordered_members_moved(changes: &[EntityChange], base: &[Entity], deep: bool) -> bool {
+    let mut ordered: HashSet<usize> = HashSet::new();
+    let mut container: Option<(EntityKind, &str)> = None;
+    for (i, e) in base.iter().enumerate() {
+        match e.kind {
+            EntityKind::Interstitial => {}
+            EntityKind::Method => {
+                // A member of a member (an arm of a method's match) is
+                // ordered whatever holds the method.
+                let owner = family(&e.name).rsplit_once('.').map(|(o, _)| o);
+                let in_member = |name: &str| {
+                    owner.and_then(|o| o.rsplit_once('.')).map(|(p, _)| p) == Some(name)
+                };
+                if container.is_some_and(|(k, name)| {
+                    k != EntityKind::Class || (owner != Some(name) && (deep || !in_member(name)))
+                }) {
+                    ordered.insert(i);
+                }
+            }
+            kind => container = Some((kind, family(&e.name))),
+        }
+    }
+    if ordered.is_empty() {
+        return false;
+    }
+    let moved = |side: fn(&EntityChange) -> Option<usize>| {
+        let mut pairs: Vec<(usize, usize)> = changes
+            .iter()
+            .filter_map(|c| Some((side(c)?, c.base.filter(|b| ordered.contains(b))?)))
+            .collect();
+        pairs.sort_unstable();
+        pairs.windows(2).any(|w| w[0].1 > w[1].1)
+    };
+    moved(|c| c.ours.index) || moved(|c| c.theirs.index)
+}
+
+/// Whether a member holds members of its own (`C.f.E::A` right after
+/// `C.f`): a Rust method split into its dispatch match's arms.
+fn has_deep_members(units: &[Entity]) -> bool {
+    let mut last_member: Option<&str> = None;
+    for e in units {
+        match e.kind {
+            EntityKind::Interstitial => {}
+            EntityKind::Method => {
+                let name = family(&e.name);
+                let owner = name.rsplit_once('.').map(|(o, _)| o);
+                if owner.is_some() && owner == last_member {
+                    return true;
+                }
+                last_member = Some(name);
+            }
+            _ => last_member = None,
+        }
+    }
+    false
+}
+
+/// Whether any unit carries a `#n` duplicate key.
+fn has_duplicates(units: &[Entity]) -> bool {
+    units.iter().any(|e| family(&e.name).len() != e.name.len())
+}
+
+/// Split a unit into its leading blank lines and the rest. Blank lines go to
+/// the unit after them, so a moved unit's leading blank lines change with its
+/// neighbours even though its code doesn't.
+fn split_blank_prefix(unit: &str) -> (&str, &str) {
+    let mut at = 0;
+    for line in unit.split_inclusive('\n') {
+        if !line.ends_with('\n') || !line.trim().is_empty() {
+            break;
+        }
+        at += line.len();
+    }
+    unit.split_at(at)
+}
+
+/// One side changed only the blank lines in front of a unit (a unit was
+/// added or removed right before it), the other changed its code: the
+/// changed blank lines and the changed code, which a line merge of the whole
+/// unit may see as one clash when the code change is on its first line
+/// (bead yonk-9ke3). `None` unless the blank lines merge too: kept by one
+/// side or changed alike by both.
+fn blank_lines_only<'a>(b: &str, o: &'a str, t: &'a str) -> Option<(&'a str, &'a str)> {
+    let (bp, bb) = split_blank_prefix(b);
+    let (op, ob) = split_blank_prefix(o);
+    let (tp, tb) = split_blank_prefix(t);
+    let code = if ob == bb {
+        tb
+    } else if tb == bb {
+        ob
+    } else {
+        return None;
+    };
+    let prefix = if op == bp {
+        tp
+    } else if tp == bp || tp == op {
+        op
+    } else {
+        return None;
+    };
+    Some((prefix, code))
+}
+
+/// The scope whose members a unit's leading blank lines separate it from:
+/// its container for a member, `""` at the top level.
+fn unit_scope(name: &str, kind: EntityKind, nested: bool) -> &str {
+    if !nested || kind != EntityKind::Method {
+        return "";
+    }
+    family(name).rsplit_once('.').map_or("", |(cls, _)| cls)
+}
+
+/// Whether a unit comes first in its scope when `prev` (name and kind) is
+/// the unit before it: nothing, the file header or its own container.
+fn opens_scope(
+    prev: Option<(&str, EntityKind)>,
+    name: &str,
+    kind: EntityKind,
+    nested: bool,
+) -> bool {
+    match prev {
+        None => true,
+        Some((p, _)) if p == HEADER => true,
+        Some((p, pk)) => {
+            let s = unit_scope(name, kind, nested);
+            pk != EntityKind::Interstitial && !s.is_empty() && family(p) == s
+        }
+    }
+}
+
+/// Whether a unit's leading blank lines separate it from a sibling: a named
+/// unit, not the header, trailer, a class's tail or a comment unit.
+fn separated(name: &str, kind: EntityKind) -> bool {
+    kind != EntityKind::Interstitial
+        && name != HEADER
+        && name != TRAILER
+        && !name.starts_with(CLASS_END)
+        && !name.starts_with(BLOCK_OPEN)
+        && !name.starts_with(comments::COMMENT)
+}
+
+/// One version's view of unit `i`: its leading blank lines and whether it
+/// comes first in its scope there.
+fn blank_view<'a>(
+    src: &'a str,
+    units: &[Entity],
+    i: usize,
+    nested: bool,
+) -> Option<(&'a str, bool)> {
+    let e = units.get(i)?;
+    let text = src.get(e.span.clone())?;
+    let prev = i
+        .checked_sub(1)
+        .and_then(|j| units.get(j))
+        .map(|p| (p.name.as_str(), p.kind));
+    Some((
+        split_blank_prefix(text).0,
+        opens_scope(prev, &e.name, e.kind, nested),
+    ))
+}
+
+/// The leading blank lines a unit should have where the merge put it, when
+/// the ones it was emitted with belong to another position: a unit that
+/// came first in its scope on the side it was taken from (no blank line
+/// before it) and now follows a sibling, or the reverse (both sides deleted
+/// what came before it). `None` keeps what was emitted.
+///
+/// The separator comes from a version where the unit has the same position
+/// (first or not) as in the result, else from the most common one of its
+/// scope's units in that position in any version, else in the file. A
+/// unit glued to a sibling with no separator to copy gets one blank line. Only blank lines between units change, so the code
+/// the merge chose is untouched.
+fn blank_prefix_for<'a>(
+    c: &EntityChange,
+    emitted: &str,
+    first: bool,
+    versions: [(&'a str, &[Entity], Option<usize>); 3],
+    nested: bool,
+) -> Option<&'a str> {
+    let views: Vec<(&str, bool)> = versions
+        .iter()
+        .filter_map(|&(src, units, i)| blank_view(src, units, i?, nested))
+        .collect();
+    let mismatched = views.iter().any(|&(p, f)| p == emitted && f != first);
+    let matched = views.iter().any(|&(p, f)| p == emitted && f == first);
+    if !mismatched || matched {
+        return None;
+    }
+    if let Some(&(p, _)) = views.iter().find(|&&(_, f)| f == first) {
+        return Some(p);
+    }
+    let scope = unit_scope(&c.name, c.kind, nested);
+    // The most common separator of units in that position: in the unit's
+    // scope, else anywhere in the file.
+    let common = |same_scope: bool| -> Option<&'a str> {
+        let mut counts: Vec<(&'a str, usize)> = Vec::new();
+        for (src, units, _) in versions {
+            for (i, e) in units.iter().enumerate() {
+                if !separated(&e.name, e.kind)
+                    || (same_scope && unit_scope(&e.name, e.kind, nested) != scope)
+                {
+                    continue;
+                }
+                match blank_view(src, units, i, nested) {
+                    Some((p, f)) if f == first => match counts.iter_mut().find(|(q, _)| *q == p) {
+                        Some((_, n)) => *n += 1,
+                        None => counts.push((p, 1)),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        // A tie goes to the one seen first.
+        let mut best: Option<(&'a str, usize)> = None;
+        for (p, n) in counts {
+            if best.map_or(true, |(_, m)| n > m) {
+                best = Some((p, n));
+            }
+        }
+        best.map(|(p, _)| p)
+    };
+    match common(true).or_else(|| common(false)) {
+        Some(p) => Some(p).filter(|&p| p != emitted),
+        // Glued to a sibling with no separator anywhere to copy: one blank
+        // line, as most code has between definitions.
+        None if !first && emitted.is_empty() => Some("\n"),
+        None => None,
+    }
+}
+
+/// Turn changes matched as (base, theirs, ours) back into (base, ours,
+/// theirs): swap the sides and name each unit as the matcher would (ours'
+/// name if ours has it, else theirs', else base's). The order is kept, so it
+/// follows theirs' layout, with ours-only units after their nearest anchor.
+fn swap_sides(
+    changes: Vec<EntityChange>,
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+) -> Vec<EntityChange> {
+    changes
+        .into_iter()
+        .map(|c| {
+            let (o, t) = (c.theirs, c.ours);
+            let named = o
+                .index
+                .and_then(|i| ours.get(i))
+                .or_else(|| t.index.and_then(|i| theirs.get(i)))
+                .or_else(|| c.base.and_then(|i| base.get(i)));
+            let (kind, name) = match named {
+                Some(e) => (e.kind, e.name.clone()),
+                None => (c.kind, c.name),
+            };
+            EntityChange {
+                kind,
+                name,
+                base: c.base,
+                ours: o,
+                theirs: t,
+            }
+        })
+        .collect()
+}
+
+/// The merged text and its number of conflict blocks.
+struct Merged {
+    text: String,
+    conflicts: usize,
+    /// Named (non-interstitial) units that got a conflict block.
+    conflicted: usize,
+    /// Their indices into the changes, for [`crate::provenance`].
+    conflicted_at: Vec<usize>,
+    /// A class member was emitted outside its class.
+    misplaced: bool,
+    /// Import blocks merged as a set (see [`crate::imports`]).
+    import_sets: usize,
+    /// A unit carrying code that one side moved and the other deleted got a
+    /// conflict block (see [`relocated`]).
+    relocated: bool,
+    /// One side deleted a definition that the other kept in another scope
+    /// (moved into or out of a block) and changed: that conflict
+    /// stands even where git's line merge is clean, which keeps the moved
+    /// code the delete meant to remove.
+    rescoped: bool,
+    /// One side deleted a unit that the other side kept but swapped with
+    /// one other unit: the line merge decides.
+    passed: bool,
+    /// Per emitted unit nested in a top-level block, its block-scoped
+    /// names on ours and theirs (see [`blocks_kept`]).
+    nested: Vec<[Option<String>; 2]>,
+    /// When some version has members of members (a Rust method split into
+    /// its match's arms), per emitted member its names on ours and theirs:
+    /// the result must hold exactly these members, so one that landed in
+    /// the wrong scope (a method inside a method's body) is caught.
+    members: Vec<[Option<String>; 2]>,
+    /// Whether `members` was kept (some version has members of members).
+    deep: bool,
+}
+
+/// Merge an import unit changed (or added) on both sides as a set of
+/// statements. `false` when it is not an import unit or the set merge is not
+/// safe: the caller then does the line merge or conflict it would anyway.
+fn import_set(
+    out: &mut Merged,
+    c: &EntityChange,
+    lang: Language,
+    b: &str,
+    o: &str,
+    t: &str,
+    src: Sources,
+) -> bool {
+    if c.kind != EntityKind::Import {
+        return false;
+    }
+    match crate::imports::merge_imports(lang, b, o, t, [src.base, src.ours, src.theirs]) {
+        Some(text) => {
+            push(&mut out.text, &text);
+            out.import_sets += 1;
+            true
+        }
+        None => false,
+    }
+}
+
+/// `name` without the `#n` suffix the parser adds to duplicate keys.
+pub(crate) fn family(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => name,
+    }
+}
+
+/// The class a unit belongs to (`C` for method `C.m`, `A.B` for `A.B.m`),
+/// or "" at top level.
+fn scope(c: &EntityChange, nested: bool) -> &str {
+    if !nested || c.kind != EntityKind::Method {
+        return "";
+    }
+    family(&c.name).rsplit_once('.').map_or("", |(cls, _)| cls)
+}
+
+/// Whether an entity with a duplicated name (`#n` key in any version) was
+/// added, deleted, moved or renamed. Duplicate keys are numbered by position,
+/// so after such a change the matcher may pair the wrong definitions.
+fn duplicates_moved(
+    changes: &[EntityChange],
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+) -> bool {
+    let dup: HashSet<&str> = [base, ours, theirs]
+        .iter()
+        .flat_map(|v| v.iter())
+        .filter(|e| family(&e.name).len() != e.name.len())
+        .map(|e| family(&e.name))
+        .collect();
+    if dup.is_empty() {
+        return false;
+    }
+    changes.iter().any(|c| {
+        let names = [
+            c.base.and_then(|i| base.get(i)),
+            c.ours.index.and_then(|i| ours.get(i)),
+            c.theirs.index.and_then(|i| theirs.get(i)),
+        ];
+        names
+            .iter()
+            .flatten()
+            .any(|e| dup.contains(family(&e.name)))
+            && structural(std::slice::from_ref(c))
+    })
+}
+
+/// Whether a rename pairing rests on the statements folded into a unit
+/// rather than on the definition itself. Units carry the loose statements
+/// after their definition (a file's trailing `describe(...)` calls), and
+/// those shift to another unit when the definition holding them is
+/// deleted: a renamed definition that now holds them can then look like a
+/// rename of the deleted one, and the definition it really renames like
+/// one that side deleted (a false delete-versus-edit conflict). So match
+/// again with each unit cut to its own code (the `cores` it holds); if a
+/// rename on either side pairs with a different partner there, identity
+/// is ambiguous. Only runs when the first match found a rename.
+fn rename_hinges_on_folded_code(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    cores: &[Vec<std::ops::Range<usize>>; 3],
+    src: Sources,
+    opts: &MatchOptions,
+) -> bool {
+    let renamed = |c: &Change| matches!(c, Change::Renamed { .. });
+    if !changes
+        .iter()
+        .any(|c| renamed(&c.ours.change) || renamed(&c.theirs.change))
+    {
+        return false;
+    }
+    let cut = |units: &[Entity], cores: &[std::ops::Range<usize>]| -> Vec<Entity> {
+        units
+            .iter()
+            .map(|u| {
+                let first = cores.partition_point(|r| r.start < u.span.start);
+                let end = (u.kind != EntityKind::Interstitial)
+                    .then(|| {
+                        cores[first..]
+                            .iter()
+                            .take_while(|r| r.end <= u.span.end)
+                            .map(|r| r.end)
+                            .last()
+                    })
+                    .flatten();
+                Entity {
+                    kind: u.kind,
+                    name: u.name.clone(),
+                    span: u.span.start..end.unwrap_or(u.span.end),
+                }
+            })
+            .collect()
+    };
+    let [b, o, t] = units;
+    let (cb, co, ct) = (cut(b, &cores[0]), cut(o, &cores[1]), cut(t, &cores[2]));
+    let cut_changes = match_entities_with(&cb, &co, &ct, src, opts);
+    type Index = fn(&EntityChange) -> Option<usize>;
+    type Of = fn(&EntityChange) -> &Change;
+    // Per side, base index -> side index in the cut match, and back.
+    let pairs = |side: Index| {
+        let pairs = cut_changes.iter().filter_map(|c| Some((c.base?, side(c)?)));
+        let by_base: HashMap<usize, usize> = pairs.clone().collect();
+        let by_side: HashMap<usize, usize> = pairs.map(|(b, s)| (s, b)).collect();
+        (by_base, by_side)
+    };
+    let sides: [(Index, Of); 2] = [
+        (|c| c.ours.index, |c| &c.ours.change),
+        (|c| c.theirs.index, |c| &c.theirs.change),
+    ];
+    sides.iter().any(|&(index, change)| {
+        let (by_base, by_side) = pairs(index);
+        changes.iter().any(|c| {
+            let (Some(bi), Some(si)) = (c.base, index(c)) else {
+                return false;
+            };
+            // Paired elsewhere when cut: the fold made this rename.
+            renamed(change(c))
+                && (by_base.get(&bi).is_some_and(|&s| s != si)
+                    || by_side.get(&si).is_some_and(|&b| b != bi))
+        })
+    })
+}
+
+/// The changes that carry a rival unit ([`Language::rival_adds`]: ours'
+/// names, theirs' names), for [`merge_units`] to conflict. `None` when a
+/// rival name is no unit of its side, so the merge can't pin it down.
+fn rival_units(
+    rivals: &[Vec<String>; 2],
+    changes: &[EntityChange],
+    ours: &[Entity],
+    theirs: &[Entity],
+) -> Option<HashSet<usize>> {
+    let mut out = HashSet::new();
+    if rivals.iter().all(Vec::is_empty) {
+        return Some(out);
+    }
+    let mut found: HashSet<(bool, &str)> = HashSet::new();
+    for (i, c) in changes.iter().enumerate() {
+        let sides = [
+            (true, c.ours.index.and_then(|x| ours.get(x)), &rivals[0]),
+            (
+                false,
+                c.theirs.index.and_then(|x| theirs.get(x)),
+                &rivals[1],
+            ),
+        ];
+        for (side, unit, names) in sides {
+            if let Some(e) = unit.filter(|e| names.contains(&e.name)) {
+                found.insert((side, e.name.as_str()));
+                out.insert(i);
+            }
+        }
+    }
+    let all = rivals[0]
+        .iter()
+        .all(|n| found.contains(&(true, n.as_str())))
+        && rivals[1]
+            .iter()
+            .all(|n| found.contains(&(false, n.as_str())));
+    all.then_some(out)
+}
+
+/// Merge every matched unit and assemble the file. Returns `None` if a span
+/// does not index its source.
+#[allow(clippy::too_many_arguments)]
+fn merge_units(
+    changes: &[EntityChange],
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    src: Sources,
+    nested: bool,
+    layout: Layout,
+    lang: Language,
+    opts: &line::MergeOptions,
+    force: &HashSet<usize>,
+) -> Option<Merged> {
+    let mut out = Merged {
+        text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
+        conflicts: 0,
+        conflicted: 0,
+        conflicted_at: Vec::new(),
+        misplaced: false,
+        import_sets: 0,
+        relocated: false,
+        rescoped: false,
+        passed: false,
+        nested: Vec::new(),
+        members: Vec::new(),
+        deep: false,
+    };
+    // Classes deleted by one side: the other side's new members conflict.
+    // Nested class headers are `Method` units, so deleted members count too
+    // (a member's scope only ever names a class).
+    let deleted = |side: fn(&EntityChange) -> Option<usize>| -> HashSet<&str> {
+        changes
+            .iter()
+            // A member may hold members too (a Rust method's arms).
+            .filter(|c| {
+                (is_container(c.kind) || c.kind == EntityKind::Method)
+                    && c.base.is_some()
+                    && side(c).is_none()
+            })
+            .filter_map(|c| base.get(c.base?).map(|e| e.name.as_str()))
+            .collect()
+    };
+    let (ours_deleted, theirs_deleted) = (deleted(|c| c.ours.index), deleted(|c| c.theirs.index));
+    // Keys emitted by more than one unit: a one-sided addition with such a
+    // key (say ours renamed `f` to `h` and theirs added `h`) conflicts.
+    let mut key_count: HashMap<(EntityKind, &str), usize> = HashMap::new();
+    for c in changes {
+        let o = c.ours.index.and_then(|i| ours.get(i)).map(Entity::key);
+        let t = c.theirs.index.and_then(|i| theirs.get(i)).map(Entity::key);
+        for k in o.iter().chain(t.iter().filter(|&&k| Some(k) != o)) {
+            *key_count.entry(*k).or_insert(0) += 1;
+        }
+    }
+    let clash =
+        |e: &Entity| e.kind != EntityKind::Interstitial && key_count.get(&e.key()) > Some(&1);
+    // Units that carry a unit both sides lost, on the side that moved it
+    // (wrapped it in a block, re-indented it): the other side deleted it.
+    let (ours_carriers, theirs_carriers) = relocated(changes, base, ours, theirs, src);
+    // Units that carry code both sides cut from a unit they kept, on the
+    // side that moved it: the other side deleted it.
+    let (ours_stranded, theirs_stranded) = stranded(changes, [base, ours, theirs], src);
+    // Containers one side deleted and the other changed: one block each
+    // (see `deleted_parent`).
+    let (parents, parent_of) = deleted_parent::groups(changes, [base, ours, theirs], src, nested);
+    // Per group, how many of its changes are still to come; the group
+    // whose changes are being skipped. Another unit among them means the
+    // block would not sit where the versions have it: no entity merge.
+    let mut parents_left: Vec<usize> = vec![0; parents.len()];
+    for &g in parent_of.values() {
+        parents_left[g] += 1;
+    }
+    let mut parent_open: Option<usize> = None;
+    // How many units a side moved this unit past (or past it): its
+    // relative order to each of them differs from base's.
+    let flips = |c: &EntityChange, ours_side: bool| -> usize {
+        let at = |d: &EntityChange| {
+            if ours_side {
+                d.ours.index
+            } else {
+                d.theirs.index
+            }
+        };
+        let (Some(b), Some(x)) = (c.base, at(c)) else {
+            return 0;
+        };
+        changes
+            .iter()
+            .filter(|d| matches!((d.base, at(d)), (Some(db), Some(dx)) if (db < b) != (dx < x)))
+            .count()
+    };
+    // The scopes whose members may come next, innermost last: the class
+    // (or other container) of the last named unit, and, for a Rust method
+    // split into its match's arms, that method (`C.f` for arm `C.f.E::A`).
+    let mut open: Vec<&str> = Vec::new();
+    // The last member emitted: a member scoped to it opens it.
+    let mut last_member: Option<&str> = None;
+    // With members of members (three levels), every emitted member is
+    // checked against the result's (see `Merged::members`).
+    let deep = nested && [base, ours, theirs].iter().any(|v| has_deep_members(v));
+    out.deep = deep;
+    // The last unit that wrote text: whether the next one opens its scope.
+    let mut prev_out: Option<(&str, EntityKind)> = None;
+    // The last forced one-sided add's block (see `join_forced_add`).
+    let mut forced_add: Option<ForcedAdd> = None;
+    for &i in &insertion_order(changes, nested) {
+        let c = &changes[i];
+        if let Some(&g) = parent_of.get(&i) {
+            if parent_open.is_some_and(|open| open != g) {
+                return None;
+            }
+            if parent_open.is_none() {
+                let (b, o, t) = parents[g].texts(src)?;
+                conflict(&mut out, opts, b, o, t);
+                out.conflicted += 1;
+                out.conflicted_at.push(parents[g].head);
+            }
+            parents_left[g] -= 1;
+            parent_open = (parents_left[g] > 0).then_some(g);
+            continue;
+        }
+        if parent_open.is_some() {
+            return None;
+        }
+        let b = slice(src.base, base, c.base)?;
+        let o = slice(src.ours, ours, c.ours.index)?;
+        let t = slice(src.theirs, theirs, c.theirs.index)?;
+        let ours_add = c.ours.index.and_then(|i| ours.get(i));
+        let theirs_add = c.theirs.index.and_then(|i| theirs.get(i));
+        let base_unit = c.base.and_then(|i| base.get(i));
+        let unit_names = [base_unit, ours_add, theirs_add]
+            .map(|e| e.map_or(short_name(&c.name), |e| short_name(&e.name)));
+        let rescoped = |kept: Option<&Entity>| match (base_unit, kept) {
+            (Some(b), Some(k)) => {
+                b.kind != EntityKind::Interstitial
+                    && family(&b.name) != family(&k.name)
+                    && short_name(&b.name) == short_name(&k.name)
+            }
+            _ => false,
+        };
+        // The member's class, or any class enclosing it, is gone.
+        let member_of_deleted = |gone: &HashSet<&str>| {
+            let mut s = scope(c, nested);
+            nested
+                && c.kind == EntityKind::Method
+                && loop {
+                    if gone.contains(s) {
+                        break true;
+                    }
+                    match s.rsplit_once('.') {
+                        Some((outer, _)) => s = outer,
+                        None => break false,
+                    }
+                }
+        };
+        let mut before = out.conflicts;
+        let mut len_before = out.text.len();
+        // Set when the indentation-aware merge took one side's block.
+        let mut reindented: Option<usize> = None;
+        let carries = c.ours.index.is_some_and(|i| ours_carriers.contains(&i))
+            || c.theirs.index.is_some_and(|i| theirs_carriers.contains(&i));
+        let strands = c.ours.index.is_some_and(|i| ours_stranded.contains(&i))
+            || c.theirs.index.is_some_and(|i| theirs_stranded.contains(&i));
+        match (b, o, t) {
+            // Removed a binding the other side's code still uses (see
+            // `unbound`).
+            // A unit one side added, forced next to another such unit
+            // (rival test cases both sides added at one place): one block
+            // holds both sides' adds, as git shows them.
+            (None, Some(x), None) | (None, None, Some(x)) if force.contains(&i) => {
+                let joined = join_forced_add(&mut out, opts, &mut forced_add, x, o.is_some());
+                before -= joined.conflicts;
+                len_before = joined.start;
+            }
+            _ if force.contains(&i) => conflict(
+                &mut out,
+                opts,
+                b.unwrap_or(""),
+                o.unwrap_or(""),
+                t.unwrap_or(""),
+            ),
+            // Moved by one side, deleted by the other.
+            _ if carries => {
+                out.relocated = true;
+                conflict(
+                    &mut out,
+                    opts,
+                    b.unwrap_or(""),
+                    o.unwrap_or(""),
+                    t.unwrap_or(""),
+                )
+            }
+            // Holds code one side cut from a unit and the other deleted
+            // (see `stranded`): git's clean line merge may still decide.
+            _ if strands => conflict(
+                &mut out,
+                opts,
+                b.unwrap_or(""),
+                o.unwrap_or(""),
+                t.unwrap_or(""),
+            ),
+            (None, Some(o), None) if member_of_deleted(&theirs_deleted) => {
+                conflict(&mut out, opts, "", o, "")
+            }
+            (None, None, Some(t)) if member_of_deleted(&ours_deleted) => {
+                conflict(&mut out, opts, "", "", t)
+            }
+            (None, Some(o), None) if ours_add.is_some_and(clash) => {
+                conflict(&mut out, opts, "", o, "")
+            }
+            (None, None, Some(t)) if theirs_add.is_some_and(clash) => {
+                conflict(&mut out, opts, "", "", t)
+            }
+            // Both sides made the same change, even if it is only a blank
+            // line. A member that one side adds next to it is a separate
+            // unit, so it is kept the same way git keeps an insertion that
+            // nothing touches. Bead yonk-6b33 (prometheus `f6beddd492fd`
+            // `promql/parser/ast.go`, in tests/fixtures/bench-wins) checked
+            // this: git's conflict there comes only from where a leftover
+            // blank line sits.
+            (_, Some(o), Some(t)) if o == t => push(&mut out.text, o),
+            (Some(b), Some(o), Some(t)) if layout != Layout::Unmoved => {
+                // Merge the code, and take the leading blank lines from the
+                // layout side, which placed the unit, unless only the other
+                // side changed them and that side moved nothing.
+                let (bp, bb) = split_blank_prefix(b);
+                let (op, ob) = split_blank_prefix(o);
+                let (tp, tb) = split_blank_prefix(t);
+                let prefix = match layout {
+                    Layout::Theirs if tp == bp => op,
+                    Layout::Theirs => tp,
+                    Layout::Ours { other_moved: false } if op == bp => tp,
+                    _ => op,
+                };
+                push(&mut out.text, prefix);
+                if ob == tb || tb == bb {
+                    out.text.push_str(ob);
+                } else if ob == bb {
+                    out.text.push_str(tb);
+                } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
+                } else {
+                    let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang);
+                    reindented = side;
+                    out.conflicts += m.conflicts;
+                    out.text.push_str(&m.text);
+                }
+            }
+            (Some(b), Some(o), Some(t)) => {
+                if o == b {
+                    push(&mut out.text, t);
+                } else if t == b {
+                    push(&mut out.text, o);
+                } else if let Some((prefix, code)) = blank_lines_only(b, o, t) {
+                    push(&mut out.text, prefix);
+                    out.text.push_str(code);
+                } else if import_set(&mut out, c, lang, b, o, t, src) {
+                } else {
+                    let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
+                    reindented = side;
+                    out.conflicts += m.conflicts;
+                    push(&mut out.text, &m.text);
+                }
+            }
+            // Added on both sides with different text.
+            (None, Some(o), Some(t)) => {
+                if !import_set(&mut out, c, lang, "", o, t, src) {
+                    conflict(&mut out, opts, "", o, t)
+                }
+            }
+            // The blank lines a side left at the end of the file when it
+            // deleted base's last unit (that unit's leading blank lines)
+            // are no trailer when the merge keeps a definition: it brings
+            // its own, so keeping them doubles a separator (bead
+            // yonk-n2qt).
+            (None, Some(x), None) | (None, None, Some(x))
+                if c.name == TRAILER
+                    && x.trim().is_empty()
+                    && changes.iter().any(|d| {
+                        let ours_side = c.ours.index.is_some();
+                        let kept = if ours_side {
+                            d.ours.index
+                        } else {
+                            d.theirs.index
+                        };
+                        d.base.is_some() && d.base == base.len().checked_sub(1) && kept.is_none()
+                    })
+                    && changes.iter().any(|d| {
+                        d.kind != EntityKind::Interstitial
+                            && (d.ours.index.is_some() || d.theirs.index.is_some())
+                    }) => {}
+            (None, Some(x), None) | (None, None, Some(x)) => push(&mut out.text, x),
+            // Deleted by theirs: fine if ours left its code alone. Its
+            // leading blank lines don't count: they change with its
+            // neighbours (a unit added, deleted or moved before it). Kept in another scope (moved
+            // into or out of a block), it is a move against a delete: git's
+            // clean result is no answer (`Merged::rescoped`).
+            (Some(b), Some(o), None) if !same_code(o, b) => {
+                out.rescoped |= rescoped(ours_add);
+                conflict(&mut out, opts, b, o, "")
+            }
+            // Deleted by ours: fine if theirs left it alone.
+            (Some(b), None, Some(t)) if !same_code(t, b) => {
+                out.rescoped |= rescoped(theirs_add);
+                conflict(&mut out, opts, b, "", t)
+            }
+            // Moved by one side past two or more units (or they all moved
+            // past it, which is no likelier), deleted by the other: git
+            // keeps the moved copy (with whatever it needs that the delete
+            // took along, such as an import), and the move may have been
+            // made for a reason the delete undoes.
+            (Some(b), Some(o), None) if flips(c, true) > 1 => {
+                out.relocated = true;
+                conflict(&mut out, opts, b, o, "")
+            }
+            (Some(b), None, Some(t)) if flips(c, false) > 1 => {
+                out.relocated = true;
+                conflict(&mut out, opts, b, "", t)
+            }
+            // It swapped places with one unit: either may have moved, so
+            // leave it to git's line merge.
+            (Some(_), Some(_), None) if flips(c, true) == 1 => out.passed = true,
+            (Some(_), None, Some(_)) if flips(c, false) == 1 => out.passed = true,
+            _ => {}
+        }
+        if out.conflicts > before && c.kind != EntityKind::Interstitial {
+            out.conflicted += 1;
+            out.conflicted_at.push(i);
+        }
+        // Leading blank lines that belong to the unit's old position (see
+        // `blank_prefix_for`).
+        if out.conflicts == before
+            && out.text.len() > len_before
+            && separated(&c.name, c.kind)
+            && (len_before == 0 || out.text[..len_before].ends_with('\n'))
+        {
+            let piece = &out.text[len_before..];
+            let (emitted, rest) = split_blank_prefix(piece);
+            let closer = rest.trim_start().starts_with(['}', ')', ']']);
+            if !closer {
+                let first = opens_scope(prev_out, &c.name, c.kind, nested);
+                let versions = [
+                    (src.ours, ours, c.ours.index),
+                    (src.theirs, theirs, c.theirs.index),
+                    (src.base, base, c.base),
+                ];
+                if let Some(want) = blank_prefix_for(c, emitted, first, versions, nested) {
+                    let end = len_before + emitted.len();
+                    out.text.replace_range(len_before..end, want);
+                }
+            }
+        }
+        if out.text.len() > len_before {
+            prev_out = Some((c.name.as_str(), c.kind));
+        }
+        if out.text.len() > len_before {
+            let scoped = |e: Option<&Entity>| {
+                e.filter(|e| block_of(e).is_some())
+                    .map(|e| family(&e.name).to_owned())
+            };
+            // A re-indented unit is in the block of the side it took.
+            let names = match reindented {
+                Some(1) => [scoped(ours_add), None],
+                Some(_) => [None, scoped(theirs_add)],
+                None => [scoped(ours_add), scoped(theirs_add)],
+            };
+            if names.iter().any(Option::is_some) {
+                out.nested.push(names);
+            }
+        }
+        let emitted = o.is_some() || t.is_some();
+        if nested && emitted && out.conflicts == before {
+            match c.kind {
+                // The class closed: a member after this is outside it.
+                EntityKind::Interstitial
+                    if c.name.starts_with(CLASS_END) && out.text.len() > len_before =>
+                {
+                    // The scope closed, and every scope inside it. Its
+                    // parent stays open only if the scope was a member.
+                    let closed = family(&c.name[CLASS_END.len()..]);
+                    match open.iter().rposition(|&s| s == closed) {
+                        Some(at) => open.truncate(at),
+                        None => open.clear(),
+                    }
+                    last_member = None;
+                }
+                EntityKind::Interstitial => {}
+                kind if is_container(kind) => {
+                    open.clear();
+                    open.push(family(&c.name));
+                    last_member = None;
+                }
+                EntityKind::Method => {
+                    let s = scope(c, nested);
+                    if last_member == Some(s) {
+                        // The first member of a member (an arm of `C.f`).
+                        open.push(s);
+                    } else {
+                        // A member of an enclosing scope: the inner ones
+                        // closed (their closers lead this unit).
+                        while open.len() > 1 && open.last() != Some(&s) {
+                            open.pop();
+                        }
+                    }
+                    if open.last() != Some(&s) {
+                        out.misplaced = true;
+                    }
+                    last_member = Some(family(&c.name));
+                }
+                _ => {
+                    open.clear();
+                    last_member = None;
+                }
+            }
+        }
+        if deep && emitted && c.kind == EntityKind::Method && out.text.len() > len_before {
+            let name = |e: Option<&Entity>| e.map(|e| family(&e.name).to_owned());
+            let names = match reindented {
+                Some(1) => [name(ours_add), None],
+                Some(_) => [None, name(theirs_add)],
+                None => [name(ours_add), name(theirs_add)],
+            };
+            out.members.push(names);
+        }
+    }
+    Some(out)
+}
+
+/// A forced conflict block of units one side added (see
+/// [`join_forced_add`]): where it starts and ends in the merged text, its
+/// conflict count, and each side's added text.
+struct ForcedAdd {
+    start: usize,
+    end: usize,
+    conflicts: usize,
+    ours: String,
+    theirs: String,
+}
+
+/// Write `text`, a unit one side (`ours_side`) added that must conflict,
+/// as a conflict against nothing. When the last thing written is such a
+/// block (`last`), rewrite that block with `text` joined to its side, so
+/// rival adds both sides made at one place read as one block, ours
+/// against theirs, instead of one block per unit. Lossless: taking one
+/// side in every block gives back that side's units in order. Returns the
+/// block replaced (its start, and conflicts to discount), or one at the
+/// current end with no conflicts.
+fn join_forced_add(
+    out: &mut Merged,
+    opts: &line::MergeOptions,
+    last: &mut Option<ForcedAdd>,
+    text: &str,
+    ours_side: bool,
+) -> ForcedAdd {
+    let mut block = match last.take() {
+        Some(b) if b.end == out.text.len() => {
+            out.text.truncate(b.start);
+            out.conflicts -= b.conflicts;
+            b
+        }
+        _ => ForcedAdd {
+            start: out.text.len(),
+            end: 0,
+            conflicts: 0,
+            ours: String::new(),
+            theirs: String::new(),
+        },
+    };
+    let replaced = ForcedAdd {
+        start: block.start,
+        end: block.end,
+        conflicts: block.conflicts,
+        ours: String::new(),
+        theirs: String::new(),
+    };
+    if ours_side {
+        block.ours.push_str(text);
+    } else {
+        block.theirs.push_str(text);
+    }
+    let c0 = out.conflicts;
+    conflict(out, opts, "", &block.ours, &block.theirs);
+    block.end = out.text.len();
+    block.conflicts = out.conflicts - c0;
+    *last = Some(block);
+    replaced
+}
+
+/// The line merge of one unit both sides changed. A top-level literal
+/// (`kind` [`EntityKind::Constant`]) whose line merge conflicts, or holds
+/// one key twice, merges entry by entry when that conflicts less (object
+/// and dict keys, see `object_keys`), or keeps both sides' new items when
+/// both sides only appended to a list (see `list_append`). When the line
+/// merge conflicts because one side re-indented the unit (wrapped it in a
+/// block or unwrapped it), the indentation-aware merge (`reindent`) may
+/// still merge it cleanly; it then also returns the side (1 ours, 2 theirs)
+/// whose block it is in. When it conflicts because one side changed the
+/// definition's header line and the other the code right after it, the
+/// header-aware merge (`header`) may merge the two apart. When the sides edited
+/// different statements on adjacent lines, the statement-level merge
+/// (`statements`) may take both.
+fn unit_merge(
+    texts: [&str; 3],
+    names: [&str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    lang: Language,
+) -> (line::LineMerge, Option<usize>) {
+    let [b, o, t] = texts;
+    let m = line_merge(b, o, t, opts);
+    // A clean line merge of a literal both sides added one key to, with
+    // different values or in different places, holds that key twice.
+    let constant = kind == EntityKind::Constant;
+    let clash = constant && m.is_clean() && object_keys::clashes(lang, b, o, t);
+    if m.is_clean() && !clash {
+        return (m, None);
+    }
+    // A version constant bumped differently on both sides (`version`).
+    if let Some(text) = version::merge(texts, kind, lang) {
+        return (line::LineMerge { text, conflicts: 0 }, None);
+    }
+    if constant {
+        match object_keys::merge(lang, b, o, t, opts) {
+            Some((text, conflicts)) if clash || conflicts <= m.conflicts => {
+                return (line::LineMerge { text, conflicts }, None);
+            }
+            _ if clash => {
+                let text = object_keys::whole_conflict(b, o, t, opts);
+                return (line::LineMerge { text, conflicts: 1 }, None);
+            }
+            Some(_) => {}
+            // Both sides only appended to a list literal (`list_append`).
+            None => {
+                if let Some(text) = list_append::merge(lang, b, o, t) {
+                    return (line::LineMerge { text, conflicts: 0 }, None);
+                }
+            }
+        }
+    }
+    if let Some(text) = decorators::merge(texts, opts, lang) {
+        return (line::LineMerge { text, conflicts: 0 }, None);
+    }
+    match reindent::merge(texts, names, opts) {
+        Some((text, side)) => (line::LineMerge { text, conflicts: 0 }, Some(side)),
+        None => match header::merge(texts, names, opts) {
+            Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
+            // One side's change at the conflict is whitespace only (JS, TS
+            // and Go, never Python): see `whitespace`. Else both sides edited
+            // one statement in different tokens (`same_statement`); not for a
+            // top-level literal (`object_keys` and `list_append` own those)
+            // nor a type: a struct field or interface method both sides
+            // changed two ways (params and result) is a conflict.
+            None => match whitespace::merge(texts, opts, lang).or_else(|| {
+                (!constant && kind != EntityKind::Type)
+                    .then(|| same_statement::merge(texts, opts, lang))
+                    .flatten()
+            }) {
+                Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
+                // Adjacent edits to different statements (`statements`), only
+                // in code bodies: functions, methods and keyed statements.
+                None => match matches!(
+                    kind,
+                    EntityKind::Function | EntityKind::Method | EntityKind::Statement
+                )
+                .then(|| {
+                    statements::merge(texts, lang, opts).or_else(|| {
+                        // The same after undoing whitespace-only changes
+                        // that touch the other side, inside mixed hunks
+                        // too (`whitespace::undo_touching`, bead yonk-8pj0).
+                        let [o, t] = whitespace::undo_touching(texts, opts, lang)?;
+                        statements::merge([b, &o, &t], lang, opts)
+                    })
+                })
+                .flatten()
+                {
+                    Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
+                    None => (m, None),
+                },
+            },
+        },
+    }
+}
+
+/// Units, by index on each side (ours, theirs), that carry the code of a
+/// base unit the matcher saw both sides lose. A side that wrapped a function
+/// in a block (`if not TYPE_CHECKING:`) or moved it into another unit didn't
+/// delete it, it moved it; if the other side really deleted it, taking both
+/// "deletions" plus the moved code silently keeps code the other side meant
+/// to remove, along with whatever it removed with it (an import), so the
+/// carrier must conflict. When both sides carry it, both kept it: no
+/// conflict here.
+fn relocated(
+    changes: &[EntityChange],
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    src: Sources,
+) -> (HashSet<usize>, HashSet<usize>) {
+    let mut carriers = (HashSet::new(), HashSet::new());
+    let lost: Vec<(&str, &str)> = changes
+        .iter()
+        .filter(|c| c.ours.index.is_none() && c.theirs.index.is_none())
+        .filter_map(|c| {
+            let e = base.get(c.base?)?;
+            // Only definitions get wrapped or moved into a block; loose
+            // statements (the file's trailer) just shift between units.
+            (e.kind != EntityKind::Interstitial)
+                .then(|| Some((src.base.get(e.span.clone())?, short_name(&e.name))))?
+        })
+        .collect();
+    if lost.is_empty() {
+        return carriers;
+    }
+    let ours_changed = changed_units(changes, base, src.base, ours, src.ours, |c| c.ours.index);
+    let theirs_changed = changed_units(changes, base, src.base, theirs, src.theirs, |c| {
+        c.theirs.index
+    });
+    // Only an added unit can be the lost one renamed: a unit the side kept
+    // under its own name (with new leading blank lines, say) is not. It
+    // must also hold one of the lost unit's own lines, one no other base
+    // unit has: lines every function shares (`return x;`, the header's
+    // shape) say nothing about where code went, and a new function made of
+    // them is not the lost one renamed (bead yonk-h7fy).
+    let mut base_lines: HashMap<&str, usize> = HashMap::new();
+    for e in base {
+        for l in src.base.get(e.span.clone()).unwrap_or("").lines() {
+            if let Some(l) = code_line(l) {
+                *base_lines.entry(l).or_insert(0) += 1;
+            }
+        }
+    }
+    let carrying = |side: &[(usize, &str, &str, bool)], unit: &str, name: &str| -> Vec<usize> {
+        let own = own_lines(unit, name, &base_lines);
+        side.iter()
+            .filter(|(_, t, n, added)| {
+                carries(t, unit, name)
+                    || (*added
+                        && resembles(t, n, unit, name)
+                        && t.lines().filter_map(code_line).any(|l| own.contains(&l)))
+            })
+            .map(|&(i, ..)| i)
+            .collect()
+    };
+    for (unit, name) in lost {
+        let o = carrying(&ours_changed, unit, name);
+        let t = carrying(&theirs_changed, unit, name);
+        match (o.is_empty(), t.is_empty()) {
+            (false, true) => carriers.0.extend(o),
+            (true, false) => carriers.1.extend(t),
+            _ => {}
+        }
+    }
+    carriers
+}
+
+/// Units, by index on each side (ours, theirs), that carry code both sides
+/// cut out of a base unit they both kept: one side moved it into another
+/// unit, the other deleted it. The usual case is a loose statement folded
+/// into the unit before it (an anonymous `[...].forEach(...)` after
+/// `exports.a = ...`): a unit added in front of it on one side carries it
+/// from then on, so the kept unit reads as the same edit on both sides and
+/// the carrier as a plain addition, and the merge would silently bring back
+/// code the other side deleted (bead yonk-slg.40). The carrier must
+/// conflict; git's line merge still wins where it is clean.
+///
+/// The cut lines are the code lines of the base unit that both sides' copies
+/// hold fewer times than base. A side carries them when its other changed
+/// units together gained (over their base copies) at least 60% of them, and
+/// at least two: the same test as [`body_kept`]. When both sides carry them,
+/// both moved them: no conflict here.
+fn stranded<'a>(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources<'a>,
+) -> (HashSet<usize>, HashSet<usize>) {
+    let mut carriers = (HashSet::new(), HashSet::new());
+    let text = |v: usize, i: Option<usize>| -> Option<&'a str> {
+        let s = [src.base, src.ours, src.theirs][v];
+        s.get(units[v].get(i?)?.span.clone())
+    };
+    // How often each code line occurs in `src`.
+    let counts = |src: &'a str| -> HashMap<&'a str, usize> {
+        let mut m = HashMap::new();
+        for l in src.lines().filter_map(code_line) {
+            *m.entry(l).or_insert(0) += 1;
+        }
+        m
+    };
+    let get = |m: &HashMap<&str, usize>, l: &str| m.get(l).copied().unwrap_or(0);
+    for c in changes {
+        let (Some(b), Some(o), Some(t)) = (
+            text(0, c.base),
+            text(1, c.ours.index),
+            text(2, c.theirs.index),
+        ) else {
+            continue;
+        };
+        if b == o || b == t {
+            continue;
+        }
+        // Each cut line with the number of copies both sides lost.
+        let (oc, tc) = (counts(o), counts(t));
+        let cut: HashMap<&str, usize> = counts(b)
+            .into_iter()
+            .filter_map(|(l, n)| {
+                let lost = n.saturating_sub(get(&oc, l).max(get(&tc, l)));
+                (lost > 0).then_some((l, lost))
+            })
+            .collect();
+        let total: usize = cut.values().sum();
+        if total < 2 {
+            continue;
+        }
+        // The other changed units of a side that gained cut lines, if
+        // together they gained enough of them.
+        let carrying = |v: usize, side: fn(&EntityChange) -> Option<usize>| {
+            let mut gained: HashMap<&str, usize> = HashMap::new();
+            let mut by: Vec<usize> = Vec::new();
+            for a in changes.iter().filter(|a| !std::ptr::eq(*a, c)) {
+                let Some(i) = side(a) else { continue };
+                let Some(now) = text(v, Some(i)) else {
+                    continue;
+                };
+                let was = text(0, a.base).unwrap_or("");
+                if now == was {
+                    continue;
+                }
+                let (nc, wc) = (counts(now), counts(was));
+                let mut any = false;
+                for (&l, &n) in &nc {
+                    let more = n.saturating_sub(get(&wc, l));
+                    if more > 0 && cut.contains_key(l) {
+                        *gained.entry(l).or_insert(0) += more;
+                        any = true;
+                    }
+                }
+                if any {
+                    by.push(i);
+                }
+            }
+            let kept: usize = cut.iter().map(|(l, &n)| n.min(get(&gained, l))).sum();
+            (kept * 5 >= total * 3).then_some(by)
+        };
+        match (
+            carrying(1, |a| a.ours.index),
+            carrying(2, |a| a.theirs.index),
+        ) {
+            (Some(o), None) => carriers.0.extend(o),
+            (None, Some(t)) => carriers.1.extend(t),
+            _ => {}
+        }
+    }
+    carriers
+}
+
+/// The code lines of `unit` after the line defining `name` that no other
+/// base unit holds: `base_lines` counts each code line over all base units.
+fn own_lines<'a>(unit: &'a str, name: &str, base_lines: &HashMap<&str, usize>) -> Vec<&'a str> {
+    let code: Vec<&str> = unit.lines().filter_map(code_line).collect();
+    let start = code
+        .iter()
+        .position(|l| defines(l, name))
+        .map_or(0, |i| i + 1);
+    let body = &code[start.min(code.len())..];
+    body.iter()
+        .copied()
+        .filter(|l| {
+            let here = code.iter().filter(|x| *x == l).count();
+            base_lines.get(l).copied().unwrap_or(0) <= here
+        })
+        .collect()
+}
+
+/// A side's units whose text differs from base, by index on that side,
+/// with their text, short name and whether base lacks them (added): only
+/// those can carry code that moved.
+fn changed_units<'a>(
+    changes: &[EntityChange],
+    base: &[Entity],
+    base_src: &str,
+    units: &'a [Entity],
+    text: &'a str,
+    side: fn(&EntityChange) -> Option<usize>,
+) -> Vec<(usize, &'a str, &'a str, bool)> {
+    changes
+        .iter()
+        .filter_map(|c| {
+            let i = side(c)?;
+            let u = units.get(i)?;
+            let t = text.get(u.span.clone())?;
+            let b = c
+                .base
+                .and_then(|bi| base_src.get(base.get(bi)?.span.clone()));
+            (b != Some(t)).then_some((i, t, short_name(&u.name), c.base.is_none()))
+        })
+        .collect()
+}
+
+/// Whether `line` defines `name`: holds it as a whole word right before
+/// `(` (a function or method header) or `=` (a closure bound to it).
+fn defines(line: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    line.match_indices(name).any(|(i, _)| {
+        let before = line[..i].chars().next_back();
+        let after = line[i + name.len()..].trim_start();
+        !before.is_some_and(word)
+            && (after.starts_with('(') || (after.starts_with('=') && !after.starts_with("==")))
+    })
+}
+
+/// A trimmed line that holds code: not blank, not only brackets and
+/// punctuation.
+fn code_line(s: &str) -> Option<&str> {
+    let l = s.trim();
+    (!l.is_empty() && !l.bytes().all(|b| b"{}()[];,".contains(&b))).then_some(l)
+}
+
+/// The last identifier in an entity name (`C.m` gives `m`, `f#2` gives
+/// `f`): what its definition's header names.
+fn short_name(name: &str) -> &str {
+    family(name)
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
+/// Whether `line` holds `name` as a whole identifier.
+fn mentions(line: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    line.match_indices(name).any(|(i, _)| {
+        !line[..i].chars().next_back().is_some_and(ident)
+            && !line[i + name.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// Whether `text` holds at least 60% of `unit`'s code lines (trimmed, so
+/// re-indenting doesn't hide them; lines of only brackets and punctuation
+/// don't count), and its first code line (the definition's header), up to a
+/// dropped or added prefix such as `export ` (a function moved into a block
+/// can't be exported), or any line defining the same `name` (a method that
+/// became a function, a function that became a closure or a method). Code
+/// lines before the one defining `name` (a block's opener) don't count.
+fn carries(text: &str, unit: &str, name: &str) -> bool {
+    let mut have: HashMap<&str, usize> = HashMap::new();
+    for l in text.lines().filter_map(code_line) {
+        *have.entry(l).or_insert(0) += 1;
+    }
+    // The header is the line defining `name`: a block's opener (`if X {`)
+    // folded in front of it is not the function's code.
+    let all: Vec<&str> = unit.lines().filter_map(code_line).collect();
+    let start = all.iter().position(|l| defines(l, name)).unwrap_or(0);
+    let mut lines = all.into_iter().skip(start);
+    let Some(header) = lines.next() else {
+        return false;
+    };
+    let same_header = |l: &str| {
+        let (short, long) = if l.len() < header.len() {
+            (l, header)
+        } else {
+            (header, l)
+        };
+        (long.ends_with(short) && short.len() * 2 >= long.len())
+            || (defines(header, name) && defines(l, name))
+    };
+    let Some(h) = have.keys().copied().find(|l| same_header(l)) else {
+        return false;
+    };
+    if let Some(n) = have.get_mut(h) {
+        *n -= 1;
+    }
+    let (mut total, mut found) = (1usize, 1usize);
+    for l in lines {
+        total += 1;
+        if let Some(n) = have.get_mut(l).filter(|n| **n > 0) {
+            *n -= 1;
+            found += 1;
+        }
+    }
+    found * 5 >= total * 3
+}
+
+/// `line` with every whole-word `name` replaced by a NUL placeholder.
+fn replace_word(line: &str, name: &str) -> String {
+    if name.is_empty() {
+        return line.to_owned();
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::with_capacity(line.len());
+    let mut last = 0;
+    for (i, _) in line.match_indices(name) {
+        let end = i + name.len();
+        if i < last
+            || line[..i].chars().next_back().is_some_and(word)
+            || line[end..].chars().next().is_some_and(word)
+        {
+            continue;
+        }
+        out.push_str(&line[last..i]);
+        out.push('\0');
+        last = end;
+    }
+    out.push_str(&line[last..]);
+    out
+}
+
+/// Whether `text`, a unit named `text_name`, is `unit` (named `name`)
+/// renamed and edited: with each name replaced by a placeholder, the code
+/// lines are at least 60% alike (`2 * LCS / (a + b)`), and so are the body
+/// lines after the header on their own, and `unit` has at least three code
+/// lines, so a short body that many functions share does not count. The
+/// matcher pairs renames from 80% up.
+///
+/// The header alone is no evidence of a rename: with the name replaced, it
+/// is the signature's shape, which many functions share. Counted in, it lets
+/// a new one-statement function that ends like the lost one (`return x`)
+/// pass for it renamed (2 of 3 lines), so a deletion on both sides next to
+/// an unrelated addition conflicted (bead yonk-tg5t).
+fn resembles(text: &str, text_name: &str, unit: &str, name: &str) -> bool {
+    // From the line defining the name on: statements folded in front of a
+    // definition are not its code, and a side that deleted the definition
+    // keeps them. Both must be definitions: a unit with no line defining its
+    // name (a run of loose statements) is not a renamed one.
+    let norm = |src: &str, name: &str| -> Option<Vec<String>> {
+        let code: Vec<&str> = src.lines().filter_map(code_line).collect();
+        let start = code.iter().position(|l| defines(l, name))?;
+        Some(
+            code[start..]
+                .iter()
+                .map(|l| replace_word(l, name))
+                .collect(),
+        )
+    };
+    let Some(a) = norm(unit, name).filter(|a| a.len() >= 3) else {
+        return false;
+    };
+    let Some(b) = norm(text, text_name) else {
+        return false;
+    };
+    let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+    // 2 * LCS <= 2 * short: too different in length to reach 60%.
+    if short * 10 < (short + long) * 3 {
+        return false;
+    }
+    // At least 60% alike: `2 * LCS >= 0.6 * (a + b)`, LCS by dynamic
+    // programming over one row.
+    let alike = |a: &[String], b: &[String]| {
+        let mut row = vec![0usize; b.len() + 1];
+        for x in a {
+            let mut diag = 0;
+            for (j, y) in b.iter().enumerate() {
+                let up = row[j + 1];
+                row[j + 1] = if x == y { diag + 1 } else { up.max(row[j]) };
+                diag = up;
+            }
+        }
+        row[b.len()] * 20 >= (a.len() + b.len()) * 6
+    };
+    // Both start with their header (`norm` starts at the defining line).
+    alike(&a, &b) && alike(&a[1..], b.get(1..).unwrap_or(&[]))
+}
+
+/// Whether a unit kept base's text, apart from its leading blank lines.
+/// Blank lines go to the unit after them, so a unit added, deleted or moved
+/// just before this one changes them although this unit's code is the same.
+/// Nor does adding or dropping the file's final newline change the code: a
+/// delete wins over an edit that did only that (bead yonk-yb2d, express
+/// db4448dda88f `examples/big-view/index.js`). Any other edit, even to
+/// whitespace, still counts.
+fn same_code(side: &str, base: &str) -> bool {
+    if side == base {
+        return true;
+    }
+    let (s, b) = (split_blank_prefix(side).1, split_blank_prefix(base).1);
+    s == b || final_newline_only(s, b) || final_newline_only(b, s)
+}
+
+/// Whether `long` is `short` plus one final line ending (`\n` or `\r\n`),
+/// where `short` has none: only the file's final newline differs.
+fn final_newline_only(long: &str, short: &str) -> bool {
+    !short.ends_with('\n')
+        && long
+            .strip_suffix('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .is_some_and(|l| l == short)
+}
+
+/// The text of unit `idx` in `src`; `Some(None)` if the version lacks it,
+/// `None` if the span is out of range.
+fn slice<'a>(src: &'a str, units: &[Entity], idx: Option<usize>) -> Option<Option<&'a str>> {
+    match idx {
+        None => Some(None),
+        Some(i) => src.get(units.get(i)?.span.clone()).map(Some),
+    }
+}
+
+/// Order to emit `changes` in: the matcher's layout, except that a run
+/// of units ours lacks (theirs' additions) moves past the ours-only
+/// additions right after it, so at a shared anchor ours' additions come
+/// first and theirs' second. A unit never moves past one of another scope.
+fn insertion_order(changes: &[EntityChange], nested: bool) -> Vec<usize> {
+    let ours_only = |c: &EntityChange| c.base.is_none() && c.theirs.index.is_none();
+    let mut order = Vec::with_capacity(changes.len());
+    let mut pending: Vec<usize> = Vec::new();
+    for (i, c) in changes.iter().enumerate() {
+        if c.ours.index.is_none() {
+            pending.push(i);
+        } else if ours_only(c)
+            && (pending
+                .iter()
+                .all(|&p| within(scope(c, nested), scope(&changes[p], nested)))
+                || continues(changes, i, order.last().copied(), &pending, nested))
+        {
+            // Only within one scope, or one nested in it (an arm of a
+            // method, before a method theirs added after that one, which
+            // closes it): never carry a member out of its class.
+            order.push(i);
+        } else {
+            order.append(&mut pending);
+            order.push(i);
+        }
+    }
+    order.append(&mut pending);
+    order
+}
+
+/// Whether ours-only member `c` continues the scope that `last` (the unit
+/// emitted before theirs' `pending` additions) is in or opens, so it goes
+/// before them: theirs added a definition after the class (`interface Env`
+/// after `Window` in a `declare global` block), whose unit carries the
+/// class's closer, while ours added a member at the class's end. Only past
+/// pure additions: a unit ours deleted keeps its place.
+fn continues(
+    changes: &[EntityChange],
+    c: usize,
+    last: Option<usize>,
+    pending: &[usize],
+    nested: bool,
+) -> bool {
+    let (c, Some(last)) = (&changes[c], last.map(|l| &changes[l])) else {
+        return false;
+    };
+    let s = scope(c, nested);
+    !s.is_empty()
+        && pending.iter().all(|&p| changes[p].base.is_none())
+        && ((is_container(last.kind) && family(&last.name) == s) || within(scope(last, nested), s))
+}
+
+/// Whether scope `inner` is `outer` or nested in it (`C.f` in `C`). The
+/// top level ("") holds no other scope here: a class member never moves
+/// before a top-level unit.
+fn within(inner: &str, outer: &str) -> bool {
+    inner == outer
+        || (!outer.is_empty()
+            && inner
+                .strip_prefix(outer)
+                .is_some_and(|rest| rest.starts_with('.')))
+}
+
+/// The length of `span`'s first line (its newline included) when `span`
+/// starts right after the unit ending at `prev_end`, in the middle of that
+/// unit's last line, and the rest of the line is comments and blanks only
+/// (`  # index`, `  // note`, `  /* note */`, `  /* a */ // b`): a trailing
+/// comment of that line. `None` otherwise, a block comment that runs on past
+/// the line too.
+fn trailing_comment(bytes: &[u8], prev_end: usize, span: std::ops::Range<usize>) -> Option<usize> {
+    if span.start != prev_end || span.start == 0 || bytes.get(span.start - 1) == Some(&b'\n') {
+        return None;
+    }
+    let text = bytes.get(span)?;
+    let len = text
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(text.len(), |n| n + 1);
+    let mut line = text[..len].trim_ascii();
+    // One-line block comments, then (or else) a line comment: `/* a */ // b`.
+    let mut comments = 0;
+    while let Some(rest) = line.strip_prefix(b"/*") {
+        let at = rest.windows(2).position(|w| w == b"*/")?;
+        line = rest[at + 2..].trim_ascii();
+        comments += 1;
+    }
+    let comment = (comments > 0 && line.is_empty())
+        || line.starts_with(b"//")
+        || (line.starts_with(b"#") && !line.starts_with(b"#[") && !line.starts_with(b"#!"));
+    comment.then_some(len)
+}
+
+/// Whether a unit of `units` (which tile `src`) starts in the middle of a
+/// line: [`push`] would put it on a line of its own, splitting that line.
+fn starts_mid_line(units: &[Entity], src: &str) -> bool {
+    let bytes = src.as_bytes();
+    units.iter().any(|u| {
+        !u.span.is_empty() && u.span.start > 0 && bytes.get(u.span.start - 1) != Some(&b'\n')
+    })
+}
+
+/// Append `piece`, keeping units on separate lines.
+fn push(out: &mut String, piece: &str) {
+    if !piece.is_empty() && !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(piece);
+}
+
+/// Append a conflict block between two units, in `opts`' style and marker
+/// size, narrowed to the lines that differ when the sides share some (see
+/// [`narrow`]); else between the whole units. Either way, taking one side
+/// in every block gives that side's whole unit back.
+fn conflict(out: &mut Merged, opts: &line::MergeOptions, base: &str, ours: &str, theirs: &str) {
+    match narrow::narrow(opts, base, ours, theirs) {
+        Some(m) => {
+            push(&mut out.text, &m.text);
+            out.conflicts += m.conflicts;
+        }
+        None => {
+            whole_conflict(&mut out.text, opts, base, ours, theirs);
+            out.conflicts += 1;
+        }
+    }
+}
+
+/// Append one conflict block between whole texts, in `opts`' style and
+/// marker size. The `|||||||` section (diff3 and zdiff3) holds the base
+/// text, empty when the unit is new.
+fn whole_conflict(
+    text: &mut String,
+    opts: &line::MergeOptions,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+) {
+    let labels = Labels::default();
+    // As `line`'s renderer: 0 means the default, huge sizes are capped.
+    let size = match opts.marker_size {
+        0 => line::DEFAULT_MARKER_SIZE,
+        n => n.min(line::MAX_MARKER_SIZE),
+    };
+    let marker = |text: &mut String, ch: char, label: &str| {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        (0..size).for_each(|_| text.push(ch));
+        if !label.is_empty() {
+            text.push(' ');
+            text.push_str(label);
+        }
+        text.push('\n');
+    };
+    marker(text, '<', &labels.ours);
+    text.push_str(ours);
+    if opts.style != line::ConflictStyle::Merge {
+        marker(text, '|', &labels.base);
+        text.push_str(base);
+    }
+    marker(text, '=', "");
+    text.push_str(theirs);
+    marker(text, '>', &labels.theirs);
+}
+
+mod header;
+
+mod comments;
+mod decorators;
+mod deleted_parent; // bead yonk-89pk
+mod groups;
+mod list_append; // bead yonk-slg.24
+mod moved;
+mod narrow; // bead yonk-h5zr
+mod object_keys; // bead yonk-slg.23
+mod reindent;
+mod same_statement; // bead yonk-ba6r
+mod statements; // bead yonk-he0h
+mod unbound;
+mod version; // bead yonk-slg.64
+mod version_parts; // bead yonk-d95h
+mod whitespace; // bead yonk-4h9e
+
+#[cfg(test)]
+mod delete_vs_change;
+#[cfg(test)]
+mod delete_vs_change_tests;
+#[cfg(test)]
+mod final_newline_tests; // bead yonk-yb2d
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(base: &str, ours: &str, theirs: &str) -> Result<MergeOutcome, MergeError> {
+        merge_files(
+            Path::new("f.py"),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+    }
+
+    fn run(path: &str, base: &str, ours: &str, theirs: &str) -> MergeReport {
+        merge_files_report(
+            Path::new(path),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+        .expect("merge_files_report never errors")
+    }
+
+    fn line_only(base: &str, ours: &str, theirs: &str) -> line::LineMerge {
+        line::merge_lines(base, ours, theirs, &Labels::default())
+    }
+
+    /// Bead yonk-9ke3: one side inserts a unit right before another and
+    /// changes its blank lines, the other edits that unit's first line. Both
+    /// directions merge cleanly to the inserting side's layout and the
+    /// editing side's code; a clash in the code still conflicts.
+    #[test]
+    fn blank_lines_before_an_edited_unit_merge_apart() {
+        let dir = crate::test_support::manifest_dir().join("../../tests/fixtures");
+        let read = |case: &str, file: &str| {
+            std::fs::read_to_string(dir.join(case).join(file)).expect("fixture")
+        };
+        for (case, ext) in [
+            ("js_insert_before_edited_function_blank_lines", "js"),
+            ("py_insert_before_edited_function_blank_lines", "py"),
+            ("go_insert_before_edited_function_blank_lines", "go"),
+            ("js_insert_before_function_both_edit", "js"),
+        ] {
+            let [base, ours, theirs] =
+                ["base", "ours", "theirs"].map(|v| read(case, &format!("{v}.{ext}")));
+            let expected = std::fs::read_to_string(dir.join(case).join(format!("expected.{ext}")));
+            let path = format!("f.{ext}");
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let r = run(&path, &base, o, t);
+                match &expected {
+                    Ok(exp) => {
+                        assert_eq!(r.outcome, MergeOutcome::Clean(exp.clone()), "{case}");
+                        assert_eq!(r.strategy, MergeStrategy::Entity, "{case}");
+                    }
+                    Err(_) => assert!(r.outcome.conflicts() > 0, "{case}: {r:?}"),
+                }
+            }
+        }
+        let cases = [
+            // (base, ours, theirs, expected)
+            ("\nf(1)\n", "\nf(2)\n", "f(1)\n", Some(("", "f(2)\n"))),
+            (
+                "\nf(1)\n",
+                "\n\nf(1)\n",
+                "\nf(2)\n",
+                Some(("\n\n", "f(2)\n")),
+            ),
+            ("\nf(1)\n", "f(2)\n", "f(1)\n", Some(("", "f(2)\n"))),
+            // Both changed the code, or the blank lines differently.
+            ("\nf(1)\n", "\nf(2)\n", "f(3)\n", None),
+            ("\nf(1)\n", "\n\nf(2)\n", "f(1)\n", None),
+        ];
+        for (b, o, t, want) in cases {
+            assert_eq!(blank_lines_only(b, o, t), want, "{b:?} {o:?} {t:?}");
+        }
+    }
+
+    #[test]
+    fn one_side_unchanged_takes_other() {
+        assert_eq!(m("a", "a", "b").unwrap(), MergeOutcome::Clean("b".into()));
+        assert_eq!(m("a", "b", "a").unwrap(), MergeOutcome::Clean("b".into()));
+        assert_eq!(run("f.py", "a", "a", "b").strategy, MergeStrategy::Trivial);
+    }
+
+    #[test]
+    fn identical_changes_merge() {
+        assert_eq!(m("a", "b", "b").unwrap(), MergeOutcome::Clean("b".into()));
+    }
+
+    #[test]
+    fn divergent_changes_use_line_merge() {
+        assert_eq!(
+            m("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n").unwrap(),
+            MergeOutcome::Clean("A\nb\nC\n".into())
+        );
+        assert_eq!(
+            m("a\n", "b\n", "c\n").unwrap(),
+            MergeOutcome::Conflict {
+                merged: "<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\n".into(),
+                conflicts: 1
+            }
+        );
+    }
+
+    /// The canonical false conflict: both sides add a different function at
+    /// the same spot. Git conflicts; Yonk takes ours' addition, then theirs'.
+    struct AddCase {
+        path: &'static str,
+        base: &'static str,
+        ours: &'static str,
+        theirs: &'static str,
+        want: &'static str,
+    }
+
+    const ADD_CASES: &[AddCase] = &[
+        AddCase {
+            path: "a.ts",
+            base: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n",
+            ours: "export function f(): number {\n  return 1;\n}\n\nexport function a(): number {\n  return 10;\n}\n\nexport function g(): number {\n  return 2;\n}\n",
+            theirs: "export function f(): number {\n  return 1;\n}\n\nexport function b(): number {\n  return 20;\n}\n\nexport function g(): number {\n  return 2;\n}\n",
+            want: "export function f(): number {\n  return 1;\n}\n\nexport function a(): number {\n  return 10;\n}\n\nexport function b(): number {\n  return 20;\n}\n\nexport function g(): number {\n  return 2;\n}\n",
+        },
+        AddCase {
+            path: "a.py",
+            base: "import os\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 2\n",
+            ours: "import os\n\n\ndef f():\n    return 1\n\n\ndef a():\n    return 10\n\n\ndef g():\n    return 2\n",
+            theirs: "import os\n\n\ndef f():\n    return 1\n\n\ndef b():\n    return 20\n\n\ndef g():\n    return 2\n",
+            want: "import os\n\n\ndef f():\n    return 1\n\n\ndef a():\n    return 10\n\n\ndef b():\n    return 20\n\n\ndef g():\n    return 2\n",
+        },
+        AddCase {
+            path: "a.go",
+            base: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+            ours: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc A() int {\n\treturn 10\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+            theirs: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc B() int {\n\treturn 20\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+            want: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc A() int {\n\treturn 10\n}\n\nfunc B() int {\n\treturn 20\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+        },
+        // Both append at the end of the file.
+        AddCase {
+            path: "a.py",
+            base: "def f():\n    return 1\n",
+            ours: "def f():\n    return 1\n\n\ndef a():\n    return 10\n",
+            theirs: "def f():\n    return 1\n\n\ndef b():\n    return 20\n",
+            want: "def f():\n    return 1\n\n\ndef a():\n    return 10\n\n\ndef b():\n    return 20\n",
+        },
+        // Two new methods in the same class.
+        AddCase {
+            path: "a.ts",
+            base: "class C {\n  x = 1;\n\n  f() {\n    return 1;\n  }\n}\n",
+            ours: "class C {\n  x = 1;\n\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n}\n",
+            theirs: "class C {\n  x = 1;\n\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 20;\n  }\n}\n",
+            want: "class C {\n  x = 1;\n\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n\n  b() {\n    return 20;\n  }\n}\n",
+        },
+    ];
+
+    #[test]
+    fn canonical_false_conflict_merges_cleanly() {
+        for c in ADD_CASES {
+            assert!(
+                !line_only(c.base, c.ours, c.theirs).is_clean(),
+                "{}: git would not conflict",
+                c.path
+            );
+            let r = run(c.path, c.base, c.ours, c.theirs);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{}", c.path);
+            assert_eq!(r.outcome, MergeOutcome::Clean(c.want.into()), "{}", c.path);
+        }
+    }
+
+    const PY_BASE: &str = "\
+def f(x):
+    a = x + 1
+    b = a * 2
+    c = b - 3
+    d = c / 4
+    return d
+
+
+def g(y):
+    return y
+";
+
+    #[test]
+    fn same_function_non_overlapping_lines_merge_cleanly() {
+        let ours = PY_BASE.replace("a = x + 1", "a = x + 100");
+        let theirs = PY_BASE.replace("d = c / 4", "d = c / 400");
+        let r = run("f.py", PY_BASE, &ours, &theirs);
+        let want = PY_BASE
+            .replace("a = x + 1", "a = x + 100")
+            .replace("d = c / 4", "d = c / 400");
+        assert_eq!(r.outcome, MergeOutcome::Clean(want));
+        // Nothing structural changed and git's merge is clean: git's answer.
+        assert_eq!(r.strategy, MergeStrategy::GitIdentical);
+    }
+
+    #[test]
+    fn same_function_overlapping_lines_conflict_in_that_function() {
+        // Both sides change line `b`; theirs also adds a function, so the
+        // merge is structural and not just git's answer.
+        let ours = PY_BASE.replace("b = a * 2", "b = a * 20");
+        let theirs = PY_BASE.replace("b = a * 2", "b = a * 30") + "\n\ndef h():\n    return 3\n";
+        let r = run("f.py", PY_BASE, &ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        let MergeOutcome::Conflict { merged, conflicts } = r.outcome else {
+            panic!("expected a conflict: {:?}", r.outcome);
+        };
+        assert_eq!(conflicts, 1);
+        let want = PY_BASE.replace(
+            "    b = a * 2\n",
+            "<<<<<<< ours\n    b = a * 20\n=======\n    b = a * 30\n>>>>>>> theirs\n",
+        ) + "\n\ndef h():\n    return 3\n";
+        assert_eq!(merged, want);
+        // The conflict sits inside f: g and h are outside the markers.
+        let end = merged.find(">>>>>>>").unwrap();
+        assert!(merged.find("def g").unwrap() > end);
+        assert!(merged[..merged.find("<<<<<<<").unwrap()].contains("def f"));
+    }
+
+    #[test]
+    fn edits_to_adjacent_functions_merge_cleanly() {
+        // Git conflicts because the hunks touch; the functions are distinct.
+        let base = "def f():\n    return 1\ndef g(x):\n    return 2\n";
+        let ours = "def f():\n    return 10\ndef g(x):\n    return 2\n";
+        let theirs = "def f():\n    return 1\ndef g(y):\n    return 2\n";
+        assert!(!line_only(base, ours, theirs).is_clean());
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("def f():\n    return 10\ndef g(y):\n    return 2\n".into())
+        );
+    }
+
+    /// When neither side added, deleted, moved or renamed an entity, the
+    /// output matches git byte for byte (`line::merge_lines` is git's
+    /// algorithm; also checked against `git merge-file` when git exists).
+    #[test]
+    fn non_structural_merges_match_git() {
+        let cases: &[(&str, String, String)] = &[
+            (
+                "f.py",
+                PY_BASE.replace("a = x + 1", "a = x + 9"),
+                PY_BASE.replace("return y", "return -y"),
+            ),
+            (
+                "f.py",
+                PY_BASE.replace("a = x + 1", "a = x + 9"),
+                PY_BASE.replace("d = c / 4", "d = c // 4"),
+            ),
+            (
+                "f.py",
+                PY_BASE.replace("def g(y):", "# comment\ndef g(y):"),
+                PY_BASE.replace("return d", "return d  # done"),
+            ),
+            (
+                "f.go",
+                "package p\n\nfunc F() int {\n\treturn 7\n}\n".into(),
+                "package p\n\n// F returns.\nfunc F() int {\n\treturn 1\n}\n".into(),
+            ),
+        ];
+        for (path, ours, theirs) in cases {
+            let base = if path.ends_with(".go") {
+                "package p\n\nfunc F() int {\n\treturn 1\n}\n"
+            } else {
+                PY_BASE
+            };
+            let r = run(path, base, ours, theirs);
+            let lm = line_only(base, ours, theirs);
+            assert!(lm.is_clean(), "{path}: {ours}");
+            assert_eq!(r.outcome, MergeOutcome::Clean(lm.text.clone()), "{path}");
+            assert_eq!(r.strategy, MergeStrategy::GitIdentical, "{path}");
+            if let Some(git) = git_merge_file(base, ours, theirs) {
+                assert_eq!(r.outcome.text(), git, "{path}: differs from git");
+            }
+        }
+    }
+
+    /// The git-identical shortcut is reported only when it was taken: a
+    /// non-structural merge that conflicts in git goes through the entity
+    /// merge, and so does any structural change, clean or not.
+    #[test]
+    fn git_identical_strategy_only_for_the_shortcut() {
+        let cases: &[(&str, &str, String, String, MergeStrategy)] = &[
+            // Non-structural, git clean: shortcut, in each MVP language.
+            (
+                "f.py",
+                PY_BASE,
+                PY_BASE.replace("a = x + 1", "a = x + 9"),
+                PY_BASE.replace("return y", "return -y"),
+                MergeStrategy::GitIdentical,
+            ),
+            (
+                "f.ts",
+                "function f() {\n  return 1;\n}\n\nfunction g() {\n  return 2;\n}\n",
+                "function f() {\n  return 10;\n}\n\nfunction g() {\n  return 2;\n}\n".into(),
+                "function f() {\n  return 1;\n}\n\nfunction g() {\n  return 20;\n}\n".into(),
+                MergeStrategy::GitIdentical,
+            ),
+            (
+                "f.go",
+                "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+                "package p\n\nfunc F() int {\n\treturn 10\n}\n\nfunc G() int {\n\treturn 2\n}\n"
+                    .into(),
+                "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc G() int {\n\treturn 20\n}\n"
+                    .into(),
+                MergeStrategy::GitIdentical,
+            ),
+            // Non-structural but git conflicts: the entity merge runs.
+            (
+                "f.py",
+                PY_BASE,
+                PY_BASE.replace("b = a * 2", "b = a * 20"),
+                PY_BASE.replace("b = a * 2", "b = a * 30"),
+                MergeStrategy::Entity,
+            ),
+            // Structural (both sides add a function): the entity merge runs.
+            (
+                "f.py",
+                PY_BASE,
+                format!("{PY_BASE}\n\ndef h():\n    return 3\n"),
+                format!("{PY_BASE}\n\ndef k():\n    return 4\n"),
+                MergeStrategy::Entity,
+            ),
+        ];
+        for (path, base, ours, theirs, want) in cases {
+            let r = run(path, base, ours, theirs);
+            assert_eq!(r.strategy, *want, "{path}: {ours}");
+            if *want == MergeStrategy::GitIdentical {
+                let lm = line_only(base, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(lm.text), "{path}");
+            }
+        }
+    }
+
+    /// `git merge-file -p` output, or `None` if git can't be run.
+    fn git_merge_file(base: &str, ours: &str, theirs: &str) -> Option<String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "yonk-merge-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).ok()?;
+        for (name, text) in [("b", base), ("o", ours), ("t", theirs)] {
+            std::fs::write(dir.join(name), text).ok()?;
+        }
+        let out = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args([
+                "merge-file",
+                "-p",
+                "-L",
+                "ours",
+                "-L",
+                "base",
+                "-L",
+                "theirs",
+            ])
+            .args(["o", "b", "t"])
+            .output();
+        std::fs::remove_dir_all(&dir).ok();
+        String::from_utf8(out.ok()?.stdout).ok()
+    }
+
+    #[test]
+    fn added_on_both_sides_with_different_bodies_conflicts() {
+        let base = "def f():\n    return 1\n";
+        let ours = "def f():\n    return 1\n\n\ndef a():\n    return 10\n";
+        let theirs = "def f():\n    return 1\n\n\ndef a():\n    return 20\n";
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Conflict {
+                // Narrowed to the line that differs, as git shows it.
+                merged: "def f():\n    return 1\n\n\ndef a():\n<<<<<<< ours\n    return 10\n=======\n    return 20\n>>>>>>> theirs\n".into(),
+                conflicts: 1,
+            }
+        );
+        // Identical additions merge to one copy.
+        let r = run("f.py", base, ours, ours);
+        assert_eq!(r.outcome, MergeOutcome::Clean(ours.into()));
+    }
+
+    #[test]
+    fn same_name_added_at_different_spots_conflicts() {
+        // Git merges this cleanly into a duplicate definition.
+        let base = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let ours =
+            "def a():\n    return 10\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let theirs =
+            "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef a():\n    return 20\n";
+        assert!(line_only(base, ours, theirs).is_clean());
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
+    }
+
+    /// `absorbed`: the deleting side carries the other side's edit only when
+    /// it wrote each inserted hunk's code itself (more often than base has
+    /// it). Prometheus e752e733e12b, minimised.
+    #[test]
+    fn absorbed_needs_every_inserted_hunk_written_by_the_deleter() {
+        let core = "func f() {\n\ta := 1\n\treturn a\n}\n";
+        let edited = "func f() {\n\ta := 1\n\tstale := a > 0\n\treturn a\n}\n";
+        let base = format!("package p\n\n{core}");
+        let carried = "package p\n\nfunc g() {\n\ta := 1\n\tstale := a > 0\n\treturn a\n}\n";
+        let dropped = "package p\n\nfunc g() {\n\ta := 1\n\treturn a\n}\n";
+        let two_hunks = "func f() {\n\tb := 0\n\ta := 1\n\tstale := a > 0\n\treturn a\n}\n";
+        let common = "func f() {\n\ta := 1\n\treturn a\n\treturn a\n}\n";
+        let deleted_line = "func f() {\n\treturn a\n}\n";
+        let elsewhere = "package p\n\nfunc g() {\n\tb := 2\n\tstale := a > 0\n\treturn a\n}\n";
+        let whole = "x := 1\n";
+        let whole_deleter = "package p\n\nx := 1\n";
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("deleter wrote the edit", edited, carried, true),
+            ("deleter lacks the edit", edited, dropped, false),
+            ("deleter wrote one of two hunks", two_hunks, carried, false),
+            ("inserted code already in base", common, carried, false),
+            ("edit only deletes lines", deleted_line, carried, false),
+            ("no edit at all", core, carried, false),
+            // The edited line alone is in the deleter, but in another
+            // function, after another line: an unrelated edit (fuzz).
+            ("edit line without its context", edited, elsewhere, false),
+            // The whole definition changed: no context line to anchor it.
+            ("hunk without context", whole, whole_deleter, false),
+        ];
+        for &(label, edited, deleter, want) in cases {
+            assert_eq!(absorbed(core, edited, deleter, &base), want, "{label}");
+        }
+    }
+
+    /// Fuzz (delete_vs_change, CI run 49003968437), the case that got #422
+    /// reverted: ours deletes an if-wrapped `f0` and edits `f1`'s last line
+    /// to `return c * 2;`; theirs moves `f0` below `f1` and makes that same
+    /// line edit to it. The deleting side holds the edited line, but not
+    /// theirs' edit to `f0`: it must conflict, both ways round.
+    #[test]
+    fn delete_versus_move_and_edit_matching_an_unrelated_edit_conflicts() {
+        let dir = crate::test_support::manifest_dir()
+            .join("../../tests/fixtures/ts_wrapped_delete_vs_move_edit");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let (base, ours, theirs) = (read("base.ts"), read("ours.ts"), read("theirs.ts"));
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let r = run("m.ts", &base, o, t);
+            assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+        }
+    }
+
+    /// Prometheus e752e733e12b: ours split `commitSamples` into
+    /// `commitFloats` (and others), carrying theirs' edit to it. Git's line
+    /// merge is clean (it equals ours) and so is Yonk's, both ways round.
+    #[test]
+    fn delete_versus_change_already_carried_by_the_deleter_merges_like_git() {
+        let dir =
+            crate::test_support::manifest_dir().join("../../tests/fixtures/go_split_carries_edit");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let (base, ours, theirs) = (read("base.go"), read("ours.go"), read("theirs.go"));
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let r = run("head.go", &base, o, t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(ours.clone()));
+        }
+    }
+
+    #[test]
+    fn delete_versus_modify_conflicts() {
+        let base = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let deleted = "def f():\n    return 1\n";
+        let modified = "def f():\n    return 1\n\n\ndef g():\n    return 3\n";
+        let r = run("f.py", base, deleted, modified);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Conflict {
+                merged: "def f():\n    return 1\n<<<<<<< ours\n=======\n\n\ndef g():\n    return 3\n>>>>>>> theirs\n".into(),
+                conflicts: 1,
+            }
+        );
+        let r = run("f.py", base, modified, deleted);
+        assert_eq!(r.outcome.conflicts(), 1);
+        assert!(r
+            .outcome
+            .text()
+            .contains("<<<<<<< ours\n\n\ndef g():\n    return 3\n=======\n>>>>>>> theirs\n"));
+    }
+
+    #[test]
+    fn delete_next_to_an_addition_merges() {
+        // Ours adds `h` before `g`, so `g`'s leading blank line is new in
+        // ours; theirs deletes `g`. Not delete-versus-modify (bead yonk-wpj).
+        let base = "function f() {\n  return 1;\n}\nfunction g() {\n  return 2;\n}\n";
+        let ours = "function f() {\n  return 1;\n}\nfunction h() {\n  return 3;\n}\n\nfunction g() {\n  return 2;\n}\n";
+        let theirs = "function f() {\n  return 1;\n}\n";
+        let want = "function f() {\n  return 1;\n}\nfunction h() {\n  return 3;\n}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.ts", base, o, t);
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.into()));
+        }
+        // Ours deletes `f`'s neighbour `g`, theirs deletes `k` after it.
+        let base = "package p\n\nfunc f() {}\nfunc g() {}\n\nfunc k() {}\n\nfunc z() {}\n";
+        let ours = "package p\n\nfunc f() {}\n\nfunc k() {}\n\nfunc z() {}\n";
+        let theirs = "package p\n\nfunc f() {}\nfunc g() {}\n\nfunc z() {}\n";
+        let want = "package p\n\nfunc f() {}\n\nfunc z() {}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.go", base, o, t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.into()));
+        }
+        // A code change on top of the blank-line change still conflicts.
+        let ours = "function f() {\n  return 1;\n}\nfunction h() {\n  return 3;\n}\n\nfunction g() {\n  return 9;\n}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.ts", base_ts(), o, t);
+            assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
+        }
+        // So does a comment added in the blank-line prefix.
+        let ours = "function f() {\n  return 1;\n}\n// keep g\nfunction g() {\n  return 2;\n}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.ts", base_ts(), o, t);
+            assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+        }
+    }
+
+    fn base_ts() -> &'static str {
+        "function f() {\n  return 1;\n}\nfunction g() {\n  return 2;\n}\n"
+    }
+
+    #[test]
+    fn delete_versus_unrelated_change_merges() {
+        let base = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let ours = "def f():\n    return 1\n";
+        let theirs = "def f():\n    return 100\n\n\ndef g():\n    return 2\n";
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("def f():\n    return 100\n".into())
+        );
+    }
+
+    #[test]
+    fn rename_and_modify_merge() {
+        let base = "function f(x) {\n  const a = x + 1;\n  const b = a * 2;\n  const c = b - 3;\n  return c;\n}\n\nfunction g() {\n  return 0;\n}\n";
+        let ours = base.replace("function f(", "function h(");
+        let theirs =
+            base.replace("return c;", "return c + 1;") + "\nfunction k() {\n  return 9;\n}\n";
+        let r = run("f.js", base, &ours, &theirs);
+        let want = base
+            .replace("function f(", "function h(")
+            .replace("return c;", "return c + 1;")
+            + "\nfunction k() {\n  return 9;\n}\n";
+        assert_eq!(r.outcome, MergeOutcome::Clean(want));
+    }
+
+    /// Bead yonk-3qpz: a cancelled parse is its own fallback reason, and it
+    /// wins over a syntax error in another version (the cancelled one might
+    /// have parsed, so "parse error" would be a guess).
+    #[test]
+    fn cancelled_parse_is_its_own_fallback_reason() {
+        let ok: Result<(), ParseError> = Ok(());
+        let syntax = Err(ParseError::Syntax {
+            lang: Language::Python,
+            offset: 3,
+        });
+        let cancelled = Err(ParseError::Cancelled(Language::Python));
+        let no_tree = Err(ParseError::NoTree(Language::Python));
+        let skipped = Err(ParseError::Skipped(Language::Python));
+        let table = [
+            (
+                [ok.clone(), ok.clone(), syntax.clone()],
+                FallbackReason::ParseError,
+            ),
+            (
+                [no_tree.clone(), ok.clone(), ok.clone()],
+                FallbackReason::ParseError,
+            ),
+            (
+                [ok.clone(), cancelled.clone(), ok.clone()],
+                FallbackReason::ParseCancelled,
+            ),
+            (
+                [syntax.clone(), ok.clone(), cancelled.clone()],
+                FallbackReason::ParseCancelled,
+            ),
+            (
+                [cancelled.clone(), cancelled.clone(), cancelled.clone()],
+                FallbackReason::ParseCancelled,
+            ),
+            // Bead yonk-hnf5: versions skipped after another failed add
+            // nothing; the failure that stopped them decides.
+            (
+                [syntax.clone(), skipped.clone(), skipped.clone()],
+                FallbackReason::ParseError,
+            ),
+            (
+                [ok.clone(), cancelled.clone(), skipped.clone()],
+                FallbackReason::ParseCancelled,
+            ),
+        ];
+        for (results, want) in table {
+            assert_eq!(parse_failure_reason(&results), want, "{results:?}");
+        }
+    }
+
+    #[test]
+    fn falls_back_to_line_merge() {
+        let (b, o, t) = ("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n");
+        let r = run("notes.md", b, o, t);
+        assert_eq!(
+            r.strategy,
+            MergeStrategy::Line(FallbackReason::UnsupportedLanguage)
+        );
+        assert_eq!(r.outcome, MergeOutcome::Clean("A\nb\nC\n".into()));
+
+        let small = MergeOptions {
+            max_file_bytes: 4,
+            ..MergeOptions::default()
+        };
+        let r = merge_files_report(Path::new("f.py"), b, o, t, &small).unwrap();
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::TooLarge));
+        assert_eq!(r.outcome, MergeOutcome::Clean("A\nb\nC\n".into()));
+
+        // A syntax error on one side: the canonical case would merge, but
+        // entity boundaries can't be trusted, so git's answer stands.
+        let c = &ADD_CASES[1];
+        let broken = c.theirs.replace("def b():", "def b(:");
+        let r = run(c.path, c.base, c.ours, &broken);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::ParseError));
+        assert_eq!(r.outcome.text(), line_only(c.base, c.ours, &broken).text);
+    }
+
+    #[test]
+    fn missing_trailing_newline_keeps_units_on_their_own_lines() {
+        let base = "def f():\n    return 1";
+        let ours = "def f():\n    return 1\n\n\ndef a():\n    return 10";
+        let theirs = "def f():\n    return 1\n\n\ndef b():\n    return 20";
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        let text = r.outcome.text().to_owned();
+        assert_eq!(r.outcome.conflicts(), 0, "{text}");
+        assert!(text.contains("return 10\n"), "{text}");
+        assert!(parse_entities(Language::Python, &text).is_ok(), "{text}");
+    }
+
+    #[test]
+    fn new_method_stays_in_its_class() {
+        // Python: ours adds a top-level function after the class, theirs a
+        // method at the end of the class.
+        let base = "class C:\n    def f(self):\n        return 1\n\n\ndef g():\n    return 2\n";
+        let ours = "class C:\n    def f(self):\n        return 1\n\n\ndef a():\n    return 10\n\n\ndef g():\n    return 2\n";
+        let theirs = "class C:\n    def f(self):\n        return 1\n\n    def b(self):\n        return 20\n\n\ndef g():\n    return 2\n";
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("class C:\n    def f(self):\n        return 1\n\n    def b(self):\n        return 20\n\n\ndef a():\n    return 10\n\n\ndef g():\n    return 2\n".into())
+        );
+        // TS: ours adds a class after C, theirs a method to C.
+        let base = "class C {\n  f() {\n    return 1;\n  }\n}\n";
+        let ours = "class C {\n  f() {\n    return 1;\n  }\n}\n\nclass D {\n  m() {\n    return 5;\n  }\n}\n";
+        let theirs = "class C {\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n";
+        let r = run("f.ts", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("class C {\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n\nclass D {\n  m() {\n    return 5;\n  }\n}\n".into())
+        );
+    }
+
+    /// Both sides add a different method at the end of a class that a
+    /// top-level statement follows.
+    struct ClassEndCase {
+        path: &'static str,
+        base: &'static str,
+        ours: &'static str,
+        theirs: &'static str,
+        want: &'static str,
+    }
+
+    const CLASS_END_CASES: &[ClassEndCase] = &[
+        ClassEndCase {
+            path: "c.ts",
+            base: "class C {\n  f() {\n    return 1;\n  }\n}\n\nmain();\n",
+            ours: "class C {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n}\n\nmain();\n",
+            theirs: "class C {\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 20;\n  }\n}\n\nmain();\n",
+            want: "class C {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n\n  b() {\n    return 20;\n  }\n}\n\nmain();\n",
+        },
+        // A statement, then a function, after the class.
+        ClassEndCase {
+            path: "c.js",
+            base: "class C {\n  f() {\n    return 1;\n  }\n}\n\nregister(C);\n\nfunction g() {}\n",
+            ours: "class C {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n}\n\nregister(C);\n\nfunction g() {}\n",
+            theirs: "class C {\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 20;\n  }\n}\n\nregister(C);\n\nfunction g() {}\n",
+            want: "class C {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n\n  b() {\n    return 20;\n  }\n}\n\nregister(C);\n\nfunction g() {}\n",
+        },
+        ClassEndCase {
+            path: "c.py",
+            base: "class C:\n    def f(self):\n        return 1\n\n\nmain()\n",
+            ours: "class C:\n    def f(self):\n        return 1\n\n    def a(self):\n        return 10\n\n\nmain()\n",
+            theirs: "class C:\n    def f(self):\n        return 1\n\n    def b(self):\n        return 20\n\n\nmain()\n",
+            want: "class C:\n    def f(self):\n        return 1\n\n    def a(self):\n        return 10\n\n    def b(self):\n        return 20\n\n\nmain()\n",
+        },
+        // Python: a statement, then a function, after the class.
+        ClassEndCase {
+            path: "c.py",
+            base: "class C:\n    def f(self):\n        return 1\n\n\nx = C()\n\n\ndef g():\n    return 2\n",
+            ours: "class C:\n    def f(self):\n        return 1\n\n    def a(self):\n        return 10\n\n\nx = C()\n\n\ndef g():\n    return 2\n",
+            theirs: "class C:\n    def f(self):\n        return 1\n\n    def b(self):\n        return 20\n\n\nx = C()\n\n\ndef g():\n    return 2\n",
+            want: "class C:\n    def f(self):\n        return 1\n\n    def a(self):\n        return 10\n\n    def b(self):\n        return 20\n\n\nx = C()\n\n\ndef g():\n    return 2\n",
+        },
+    ];
+
+    #[test]
+    fn methods_added_on_both_sides_before_a_top_level_statement() {
+        for c in CLASS_END_CASES {
+            let r = run(c.path, c.base, c.ours, c.theirs);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{}", c.path);
+            assert_eq!(r.outcome, MergeOutcome::Clean(c.want.into()), "{}", c.path);
+            let lang = Language::from_path(Path::new(c.path)).unwrap();
+            let ents = parse_entities(lang, c.want).unwrap();
+            let names: Vec<&str> = ents.iter().map(|e| e.name.as_str()).collect();
+            for m in ["C.a", "C.b"] {
+                assert!(names.contains(&m), "{m} not in class C: {names:?}");
+            }
+            // Mirror image: theirs' method first, still inside the class.
+            let r = run(c.path, c.base, c.theirs, c.ours);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{} (mirrored)", c.path);
+            let text = r.outcome.text();
+            assert_eq!(r.outcome.conflicts(), 0, "{text}");
+            let names: Vec<String> = parse_entities(lang, text)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.name)
+                .collect();
+            assert!(names.iter().any(|n| n == "C.a") && names.iter().any(|n| n == "C.b"));
+        }
+    }
+
+    #[test]
+    fn class_end_unit_with_other_changes() {
+        // Ours deletes the statement, both add a method: the statement goes,
+        // both methods stay in the class.
+        let base = "class C {\n  f() {\n    return 1;\n  }\n}\n\nmain();\n";
+        let ours = "class C {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 10;\n  }\n}\n";
+        let theirs = "class C {\n  f() {\n    return 1;\n  }\n\n  b() {\n    return 20;\n  }\n}\n\nmain();\n";
+        let r = run("c.ts", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        let text = r.outcome.text();
+        assert_eq!(r.outcome.conflicts(), 0, "{text}");
+        assert!(!text.contains("main()"), "{text}");
+        let names: Vec<String> = parse_entities(Language::TypeScript, text)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert!(names.contains(&"C.a".into()) && names.contains(&"C.b".into()));
+        // Both edit the statement differently: a conflict, never a clean
+        // merge, and both methods are kept.
+        let ours2 = ours.to_owned() + "\nmain(1);\n";
+        let theirs2 = theirs.replace("main();", "main(2);");
+        let r = run("c.ts", base, &ours2, &theirs2);
+        assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+        assert!(r.outcome.text().contains("a() {") && r.outcome.text().contains("b() {"));
+    }
+
+    #[test]
+    fn member_after_class_end_unit_falls_back() {
+        // Ours adds a statement after class C, so C's closer and the
+        // statement form ours' new class-end unit, anchored after `b`;
+        // theirs moved `b` above `a`. In theirs' layout `a` would land
+        // after the class: fall back rather than merge it outside.
+        let base = "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n";
+        let ours =
+            "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n\nmain();\n";
+        let theirs = "class C {\n  b() {\n    return 2;\n  }\n\n  a() {\n    return 1;\n  }\n}\n";
+        let r = run("m.ts", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert_eq!(r.outcome.text(), line_only(base, ours, theirs).text);
+    }
+
+    #[test]
+    fn class_end_unit_is_named_by_class() {
+        let src = "class C {\n  f() {}\n}\n\nmain();\n\nclass C {\n  g() {}\n}\nrun();\n";
+        let u = units(
+            parse_entities(Language::TypeScript, src).unwrap(),
+            src,
+            true,
+            None,
+            &HashSet::new(),
+        );
+        let names: Vec<&str> = u.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"$end:C"), "{names:?}");
+        assert!(names.contains(&"$end:C#2"), "{names:?}");
+        // The units still tile the file.
+        let joined: String = u.iter().map(|e| &src[e.span.clone()]).collect();
+        assert_eq!(joined, src);
+        // Not in Go, and not between two members of the same class.
+        let py = "class C:\n    def f(self):\n        pass\n\n    x = 1\n\n    def g(self):\n        pass\n";
+        let u = units(
+            parse_entities(Language::Python, py).unwrap(),
+            py,
+            true,
+            None,
+            &HashSet::new(),
+        );
+        assert!(u.iter().all(|e| !e.name.starts_with(CLASS_END)));
+    }
+
+    #[test]
+    fn empty_class_closer_splits_only_a_bare_closer() {
+        let cases: &[(&str, Option<usize>)] = &[
+            ("class C {\n}\n", Some(10)),
+            ("class C {\n}", Some(10)),
+            ("class C {\n\n};\n", Some(10)),
+            ("class C extends mix(\n  A,\n) {\n}\n", Some(30)),
+            // One line, a comment in the body, or no closer: kept whole.
+            ("class C {}\n", None),
+            ("class C {\n  // todo\n}\n", None),
+            ("class C {\n", None),
+            ("class C:\n    pass\n", None),
+            ("}\n", None),
+            ("", None),
+        ];
+        for &(text, want) in cases {
+            assert_eq!(empty_class_closer(text.as_bytes()), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn method_added_next_to_a_method_the_other_side_deleted() {
+        // Theirs empties the class, ours adds a method after the deleted one:
+        // the new method stays inside the class (bead yonk-74b).
+        let base = "// h\n\nclass Box {\n  f() {\n    return 1;\n  }\n}\n\nrun();\n";
+        let ours = "// h\n\nclass Box {\n  f() {\n    return 1;\n  }\n\n  a() {\n    return 2;\n  }\n}\n\nrun();\n";
+        let theirs = "// h\n\nclass Box {\n}\n\nrun();\n";
+        // `a` now opens the class: no blank line before it (bead yonk-bpqq).
+        let want = "// h\n\nclass Box {\n  a() {\n    return 2;\n  }\n}\n\nrun();\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.ts", base, o, t);
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.into()));
+        }
+        // Base's class is empty: both sides add a member, ours also adds a
+        // function after the class.
+        let base = "class Box {\n}\n";
+        let ours = "class Box {\n  a() {}\n}\n\nfunction g() {}\n";
+        let theirs = "class Box {\n  b() {}\n}\n";
+        let r = run("f.ts", base, ours, theirs);
+        let text = r.outcome.text();
+        assert_eq!(r.outcome.conflicts(), 0, "{text}");
+        assert!(parse_entities(Language::TypeScript, text).is_ok(), "{text}");
+        assert_eq!(text.matches('}').count(), 4, "{text}");
+        assert!(text.ends_with("}\n}\n\nfunction g() {}\n"), "{text}");
+        // Emptying the class while the other side edits the method still
+        // conflicts.
+        let edited = "// h\n\nclass Box {\n  f() {\n    return 9;\n  }\n}\n\nrun();\n";
+        let base = "// h\n\nclass Box {\n  f() {\n    return 1;\n  }\n}\n\nrun();\n";
+        for (o, t) in [(edited, theirs), (theirs, edited)] {
+            let r = run("f.ts", base, o, t);
+            assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+        }
+        // The units still tile an empty class.
+        let src = "class Box {\n}\n\nclass Pad {\n  x = 1;\n}\n";
+        let u = units(
+            parse_entities(Language::TypeScript, src).unwrap(),
+            src,
+            true,
+            None,
+            &HashSet::new(),
+        );
+        let joined: String = u.iter().map(|e| &src[e.span.clone()]).collect();
+        assert_eq!(joined, src);
+        assert_eq!(&src[u[0].span.clone()], "class Box {\n");
+    }
+
+    /// Each side deletes a different one of a class's two methods: the
+    /// emptied class merges clean (bead yonk-jy6). Validation counts the
+    /// closer of a member-less class as loose, as it does with members.
+    #[test]
+    fn each_side_deletes_one_of_two_methods() {
+        let base =
+            "// h\n\nclass Box {\n  f() {\n    return 1;\n  }\n\n  g() {\n    return 2;\n  }\n}\n";
+        let ours = "// h\n\nclass Box {\n  f() {\n    return 1;\n  }\n}\n";
+        let theirs = "// h\n\nclass Box {\n  g() {\n    return 2;\n  }\n}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.ts", base, o, t);
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean("// h\n\nclass Box {\n}\n".into())
+            );
+        }
+        // One side edits the method the other deleted: still a conflict.
+        let edited = ours.replace("return 1;", "return 9;");
+        let r = run("f.ts", base, &edited, theirs);
+        assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+    }
+
+    /// Both sides deleted `f`; a function theirs kept under its own name is
+    /// not `f` renamed, however alike their code (bead yonk-jy6), while one
+    /// theirs added still is (the relocation guard).
+    #[test]
+    fn a_kept_unit_is_not_a_lost_one_renamed() {
+        let f =
+            "  f(x) {\n    const a = 1;\n    const b = 2;\n    x = x + 1;\n    return x;\n  }\n";
+        let g = "  g(x) {\n    x = x + 1;\n    return x;\n  }\n";
+        let h = "  h(x) {\n    return x;\n  }\n";
+        let class = |members: &[&str]| format!("class Box {{\n{}}}\n", members.join("\n"));
+        let base = class(&[f, g, h]);
+        let ours = class(&[h]);
+        let theirs = class(&[g, h]);
+        let r = run("f.ts", &base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(ours.clone()));
+        // Theirs adds `k`, `f` renamed with one line edited: ours deleted
+        // `f`, so that conflicts.
+        let k = f
+            .replace("f(x)", "k(x)")
+            .replace("const b = 2;", "const b = 3;");
+        let theirs = class(&[&k, h]);
+        let r = run("f.ts", &base, &class(&[g, h]), &theirs);
+        assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+        // Both delete `f`, theirs adds `n`, as alike but only in lines
+        // other members have too (bead yonk-h7fy): a new function, clean.
+        let n = "  n(x) {\n    const c = 3;\n    x = x + 1;\n    return x;\n  }\n";
+        let theirs = class(&[n, g, h]);
+        let r = run("f.ts", &base, &class(&[g, h]), &theirs);
+        let MergeOutcome::Clean(text) = &r.outcome else {
+            panic!("{r:?}");
+        };
+        assert_eq!(text.replace("\n\n", "\n"), theirs.replace("\n\n", "\n"));
+    }
+
+    /// One side deletes the only function of an `if (X) {` block, the other
+    /// adds one there: the new function stays in the block (bead yonk-jy6).
+    #[test]
+    fn function_added_to_a_block_the_other_side_emptied() {
+        let f = "    function f() {\n      return 1;\n    }\n";
+        let a = "    function a() {\n      return 2;\n    }\n";
+        let base = format!("// h\n\nif (FLAG) {{\n{f}}}\n");
+        let emptied = "// h\n\nif (FLAG) {\n}\n";
+        let added = format!("// h\n\nif (FLAG) {{\n{a}\n{f}}}\n");
+        let want = format!("// h\n\nif (FLAG) {{\n{a}}}\n");
+        for (o, t) in [(emptied, added.as_str()), (added.as_str(), emptied)] {
+            let r = run("f.ts", &base, o, t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()));
+        }
+        // The units of a file without named entities still tile it.
+        for src in [emptied, "x = 1\n\n", "x = 1", ""] {
+            let ents = parse_entities(Language::TypeScript, src).unwrap();
+            let u = units(ents, src, true, None, &HashSet::new());
+            let joined: String = u.iter().map(|e| &src[e.span.clone()]).collect();
+            assert_eq!(joined, src);
+        }
+        // Emptying the block while the other side edits its function
+        // still conflicts.
+        let edited = base.replace("return 1;", "return 9;");
+        let r = run("f.ts", &base, emptied, &edited);
+        assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+    }
+
+    #[test]
+    fn method_added_to_deleted_class_conflicts() {
+        let base = "def x():\n    return 0\n\n\nclass C:\n    def f(self):\n        return 1\n\n\ndef g():\n    return 2\n";
+        let ours = "def x():\n    return 0\n\n\ndef g():\n    return 2\n";
+        let theirs = "def x():\n    return 0\n\n\nclass C:\n    def f(self):\n        return 1\n\n    def b(self):\n        return 20\n\n\ndef g():\n    return 2\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("f.py", base, o, t);
+            assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+            assert!(r.outcome.text().contains("def b(self)"));
+        }
+    }
+
+    /// Bead yonk-enh0: an ambiguous match falls back to git's line merge,
+    /// which is clean here but drops an import the merged code still uses
+    /// (ours removed `strings` with its only use; theirs added a new use far
+    /// from the import block). Never a clean merge: the file conflicts,
+    /// and the lost binding is counted. Without the import removal, the
+    /// fallback is git's clean merge as before.
+    #[test]
+    fn ambiguous_fallback_that_drops_a_used_import_conflicts() {
+        let base = "package p\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n\nfunc Up(s string) string {\n\treturn strings.ToUpper(s)\n}\n\nfunc Hi() {\n\tfmt.Println(\"hi\")\n}\n";
+        // A second `init` above the first: `#n` keys shift (Ambiguous).
+        let dup = "func init() {\n\ta()\n\tb()\n\tc()\n\tz()\n}\n\n";
+        let ours = base
+            .replace("\t\"strings\"\n", "")
+            .replace("return strings.ToUpper(s)", "return s")
+            .replace("func init()", &format!("{dup}func init()"));
+        let theirs =
+            format!("{base}\nfunc Low(s string) string {{\n\treturn strings.ToLower(s)\n}}\n");
+        let git = line_only(base, &ours, &theirs);
+        assert!(git.is_clean(), "git's merge is clean:\n{}", git.text);
+        assert!(git.text.contains("strings.ToLower") && !git.text.contains("\"strings\""));
+        let r = run("f.go", base, &ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+        assert_eq!(r.line_conflicts, Some(0));
+        assert!(r.breaks >= 1);
+        // Both sides' versions are in the conflict.
+        assert!(r.outcome.text().contains("strings.ToLower"));
+        assert!(r.outcome.text().contains("return s\n"));
+
+        // Ours keeps the import: git's clean merge stands.
+        let kept = base.replace("func init()", &format!("{dup}func init()"));
+        let r = run("f.go", base, &kept, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert_eq!(r.outcome.text(), line_only(base, &kept, &theirs).text);
+        assert_eq!(r.outcome.conflicts(), 0);
+    }
+
+    /// Bead yonk-enh0, the `passed` fallback: theirs deletes `a`, ours
+    /// swapped it with `b` (git's line merge decides). Theirs also removed
+    /// `import json` with its use in `load`; ours added `dump`, which uses
+    /// it. Git's merge is clean and leaves `json` unbound: the file
+    /// conflicts instead.
+    #[test]
+    fn passed_fallback_that_drops_a_used_import_conflicts() {
+        let base = "import json\n\n\ndef first():\n    return 9\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n\n\ndef load(s):\n    x = 1\n    return json.loads(s)\n\n\ndef end():\n    return 0\n";
+        let swapped = base.replace(
+            "def a():\n    return 1\n\n\ndef b():\n    return 2\n",
+            "def b():\n    return 2\n\n\ndef a():\n    return 1\n",
+        );
+        let ours = format!("{swapped}\n\ndef dump(x):\n    return json.dumps(x)\n");
+        let theirs = base
+            .replace("import json\n\n\n", "")
+            .replace("def a():\n    return 1\n\n\n", "")
+            .replace("return json.loads(s)", "return s");
+        let git = line_only(base, &ours, &theirs);
+        assert!(
+            git.is_clean() && !git.text.contains("import json"),
+            "{}",
+            git.text
+        );
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let r = run("f.py", base, o, t);
+            assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+            assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+            assert_eq!(r.line_conflicts, Some(0));
+            assert!(r.breaks >= 1);
+        }
+        // Without the new use, git's clean merge stands.
+        let r = run("f.py", base, &swapped, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert_eq!(r.outcome.text(), line_only(base, &swapped, &theirs).text);
+        assert_eq!(r.outcome.conflicts(), 0);
+    }
+
+    #[test]
+    fn duplicate_names_that_move_fall_back() {
+        // Ours adds a second `init` above the first, so `#n` keys shift and
+        // the matcher would pair theirs' edit with the wrong function.
+        let base = "package p\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n";
+        let ours = "package p\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\tz()\n}\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n";
+        let theirs = base.replace("\ta()", "\ta2()");
+        let r = run("f.go", base, ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert_eq!(r.outcome.text(), line_only(base, ours, &theirs).text);
+    }
+
+    #[test]
+    fn rename_onto_a_name_the_other_side_added_conflicts() {
+        let base = "def f():\n    x = 1\n    y = 2\n    return x + y\n\n\ndef g():\n    return 0\n";
+        let ours = base.replace("def f():", "def h():");
+        let theirs = format!("{base}\n\ndef h():\n    return 9\n");
+        let r = run("f.py", base, &ours, &theirs);
+        assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
+    }
+
+    #[test]
+    fn fixtures_merge_additions_without_fallback() {
+        let cases = [
+            (
+                "sample.py",
+                include_str!("parse/fixtures/sample.py"),
+                "\n\ndef added_ours():\n    return 1\n",
+                "\n\ndef added_theirs():\n    return 2\n",
+            ),
+            (
+                "sample.ts",
+                include_str!("parse/fixtures/sample.ts"),
+                "\nexport function addedOurs() {\n  return 1;\n}\n",
+                "\nexport function addedTheirs() {\n  return 2;\n}\n",
+            ),
+            (
+                "sample.js",
+                include_str!("parse/fixtures/sample.js"),
+                "\nfunction addedOurs() {\n  return 1;\n}\n",
+                "\nfunction addedTheirs() {\n  return 2;\n}\n",
+            ),
+            (
+                "sample.go",
+                include_str!("parse/fixtures/sample.go"),
+                "\nfunc AddedOurs() int {\n\treturn 1\n}\n",
+                "\nfunc AddedTheirs() int {\n\treturn 2\n}\n",
+            ),
+        ];
+        for (path, base, o, t) in cases {
+            let (ours, theirs) = (format!("{base}{o}"), format!("{base}{t}"));
+            let r = run(path, base, &ours, &theirs);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(format!("{base}{o}{t}")),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn top_level_statement_is_never_duplicated() {
+        // Both sides add a function right after a top-level statement.
+        let base = "function f() {}\n\nregister(f);\n\nfunction g() {}\n";
+        let ours = "function f() {}\n\nregister(f);\n\nfunction a() {}\n\nfunction g() {}\n";
+        let theirs = "function f() {}\n\nregister(f);\n\nfunction b() {}\n\nfunction g() {}\n";
+        let r = run("f.js", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("function f() {}\n\nregister(f);\n\nfunction a() {}\n\nfunction b() {}\n\nfunction g() {}\n".into())
+        );
+        // Theirs inserts before the statement, ours after it.
+        let theirs = "function f() {}\n\nfunction b() {}\n\nregister(f);\n\nfunction g() {}\n";
+        let r = run("f.js", base, ours, theirs);
+        assert_eq!(
+            r.outcome.text().matches("register(f);").count(),
+            1,
+            "{}",
+            r.outcome.text()
+        );
+        assert!(
+            r.outcome.text().contains("function a()") && r.outcome.text().contains("function b()")
+        );
+    }
+
+    #[test]
+    fn file_header_is_its_own_unit() {
+        // Both sides add a different function before the first one: the
+        // header is emitted once, ours' addition first.
+        let cases = [
+            (
+                "f.ts",
+                "// gen\n\nfunction f() {}\n",
+                "// gen\n\nfunction a() {}\n\nfunction f() {}\n",
+                "// gen\n\nfunction b() {}\n\nfunction f() {}\n",
+                "// gen\n\nfunction a() {}\n\nfunction b() {}\n\nfunction f() {}\n",
+            ),
+            (
+                "f.py",
+                "# gen\n\n\ndef f():\n    pass\n",
+                "# gen\n\n\ndef a():\n    pass\n\n\ndef f():\n    pass\n",
+                "# gen\n\n\ndef b():\n    pass\n\n\ndef f():\n    pass\n",
+                "# gen\n\n\ndef a():\n    pass\n\n\ndef b():\n    pass\n\n\ndef f():\n    pass\n",
+            ),
+            (
+                "f.go",
+                "package p\n\nfunc F() {}\n",
+                "package p\n\nfunc A() {}\n\nfunc F() {}\n",
+                "package p\n\nfunc B() {}\n\nfunc F() {}\n",
+                "package p\n\nfunc A() {}\n\nfunc B() {}\n\nfunc F() {}\n",
+            ),
+        ];
+        for (path, base, ours, theirs, want) in cases {
+            let r = run(path, base, ours, theirs);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.into()), "{path}");
+        }
+        // Both sides change the header differently: still a conflict.
+        let base = "// gen\n\nfunction f() {}\n";
+        let ours = "// ours\n\nfunction a() {}\n\nfunction f() {}\n";
+        let theirs = "// theirs\n\nfunction f() {}\n";
+        assert!(run("f.ts", base, ours, theirs).outcome.conflicts() > 0);
+        // One side drops the header, the other edits it: a conflict.
+        let ours = "function a() {}\n\nfunction f() {}\n";
+        assert!(run("f.ts", base, ours, theirs).outcome.conflicts() > 0);
+    }
+
+    #[test]
+    fn loose_line_guard() {
+        let m = |pairs: &[(&'static str, i64)]| pairs.iter().copied().collect::<HashMap<_, _>>();
+        let one = m(&[("main()", 1)]);
+        // Kept by both sides: exactly once.
+        assert!(loose_lines_conserved(&one, &one, &one, &one));
+        assert!(!loose_lines_conserved(
+            &one,
+            &one,
+            &one,
+            &m(&[("main()", 2)])
+        ));
+        assert!(!loose_lines_conserved(&one, &one, &one, &m(&[])));
+        // Deleted by one side: may go.
+        assert!(loose_lines_conserved(&one, &m(&[]), &one, &m(&[])));
+        // Both sides add a closing brace: two more.
+        let b = m(&[("}", 1)]);
+        let two = m(&[("}", 2)]);
+        assert!(loose_lines_conserved(&b, &two, &two, &m(&[("}", 3)])));
+        assert!(!loose_lines_conserved(&b, &two, &two, &m(&[("}", 4)])));
+    }
+
+    #[test]
+    fn insertion_order_puts_ours_additions_first() {
+        use crate::matching::{Change, Side};
+        let ec = |base: Option<usize>, o: Option<usize>, t: Option<usize>| EntityChange {
+            kind: EntityKind::Function,
+            name: String::new(),
+            base,
+            ours: Side {
+                index: o,
+                change: Change::Unchanged,
+            },
+            theirs: Side {
+                index: t,
+                change: Change::Unchanged,
+            },
+        };
+        // f, theirs-added b, ours-added a, g  ->  f, a, b, g
+        let changes = [
+            ec(Some(0), Some(0), Some(0)),
+            ec(None, None, Some(1)),
+            ec(None, Some(1), None),
+            ec(Some(1), Some(2), Some(2)),
+        ];
+        assert_eq!(insertion_order(&changes, true), vec![0, 2, 1, 3]);
+    }
+
+    /// A move made only by theirs (`g` moved above `f`) while ours edits a
+    /// function: the output follows theirs' layout and keeps ours' edit.
+    struct MoveCase {
+        path: &'static str,
+        base: &'static str,
+        ours: &'static str,
+        theirs: &'static str,
+        want: &'static str,
+    }
+
+    const THEIRS_MOVE_CASES: &[MoveCase] = &[
+        MoveCase {
+            path: "m.py",
+            base: "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n",
+            ours: "def f():\n    return 10\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n",
+            theirs: "def g():\n    return 2\n\n\ndef f():\n    return 1\n\n\ndef h():\n    return 3\n",
+            want: "def g():\n    return 2\n\n\ndef f():\n    return 10\n\n\ndef h():\n    return 3\n",
+        },
+        MoveCase {
+            path: "m.ts",
+            base: "export function f() {\n  return 1;\n}\n\nexport function g() {\n  return 2;\n}\n\nexport function h() {\n  return 3;\n}\n",
+            ours: "export function f() {\n  return 1;\n}\n\nexport function g() {\n  return 2;\n}\n\nexport function h() {\n  return 30;\n}\n",
+            theirs: "export function g() {\n  return 2;\n}\n\nexport function f() {\n  return 1;\n}\n\nexport function h() {\n  return 3;\n}\n",
+            want: "export function g() {\n  return 2;\n}\n\nexport function f() {\n  return 1;\n}\n\nexport function h() {\n  return 30;\n}\n",
+        },
+        MoveCase {
+            path: "m.go",
+            base: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc G() int {\n\treturn 2\n}\n\nfunc H() int {\n\treturn 3\n}\n",
+            ours: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc G() int {\n\treturn 20\n}\n\nfunc H() int {\n\treturn 3\n}\n",
+            theirs: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc H() int {\n\treturn 3\n}\n\nfunc G() int {\n\treturn 2\n}\n",
+            want: "package p\n\nfunc F() int {\n\treturn 1\n}\n\nfunc H() int {\n\treturn 3\n}\n\nfunc G() int {\n\treturn 20\n}\n",
+        },
+        // A method moved within its class by theirs; ours edits the other.
+        MoveCase {
+            path: "m.ts",
+            base: "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n",
+            ours: "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 20;\n  }\n}\n",
+            theirs: "class C {\n  b() {\n    return 2;\n  }\n\n  a() {\n    return 1;\n  }\n}\n",
+            want: "class C {\n  b() {\n    return 20;\n  }\n\n  a() {\n    return 1;\n  }\n}\n",
+        },
+    ];
+
+    #[test]
+    fn move_by_theirs_only_is_kept() {
+        for c in THEIRS_MOVE_CASES {
+            let r = run(c.path, c.base, c.ours, c.theirs);
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{}", c.path);
+            assert_eq!(r.outcome, MergeOutcome::Clean(c.want.into()), "{}", c.path);
+            // Mirror image: the same move made by ours is kept too.
+            let r = run(c.path, c.base, c.theirs, c.ours);
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(c.want.into()),
+                "{} (mirrored)",
+                c.path
+            );
+        }
+    }
+
+    #[test]
+    fn move_by_theirs_with_additions_on_both_sides() {
+        // Theirs moves g above f and adds b after f; ours adds a after f.
+        // At the shared anchor ours' addition still comes first.
+        let base = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let ours =
+            "def f():\n    return 1\n\n\ndef a():\n    return 10\n\n\ndef g():\n    return 2\n";
+        let theirs =
+            "def g():\n    return 2\n\n\ndef f():\n    return 1\n\n\ndef b():\n    return 20\n";
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("def g():\n    return 2\n\n\ndef f():\n    return 1\n\n\ndef a():\n    return 10\n\n\ndef b():\n    return 20\n".into())
+        );
+    }
+
+    #[test]
+    fn move_by_theirs_that_strands_an_ours_addition_falls_back() {
+        // Ours appends a function after class C, so C's closing brace sits
+        // in ours' new unit, anchored after `b`; theirs moved `b` above `a`.
+        // In theirs' layout that unit would land inside the class: fall
+        // back to the line merge rather than risk a wrong merge.
+        let base = "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n";
+        let ours = "class C {\n  a() {\n    return 1;\n  }\n\n  b() {\n    return 2;\n  }\n}\n\nfunction z() {\n  return 0;\n}\n";
+        let theirs = "class C {\n  b() {\n    return 2;\n  }\n\n  a() {\n    return 1;\n  }\n}\n";
+        let r = run("m.ts", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        assert_eq!(r.outcome.text(), line_only(base, ours, theirs).text);
+    }
+
+    #[test]
+    fn reorder_with_duplicate_names_falls_back() {
+        let base =
+            "package p\n\nfunc init() {\n\ta()\n}\n\nfunc F() {\n}\n\nfunc init() {\n\tb()\n}\n";
+        let ours = base.replace("\ta()", "\ta2()");
+        let theirs =
+            "package p\n\nfunc F() {\n}\n\nfunc init() {\n\ta()\n}\n\nfunc init() {\n\tb()\n}\n";
+        let r = run("f.go", base, &ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+    }
+
+    #[test]
+    fn moves_on_both_sides_keep_ours_layout_and_all_code() {
+        let base =
+            "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n";
+        // Ours moves h to the top, theirs moves f to the bottom.
+        let ours =
+            "def h():\n    return 3\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let theirs =
+            "def g():\n    return 2\n\n\ndef h():\n    return 3\n\n\ndef f():\n    return 1\n";
+        let r = run("f.py", base, ours, theirs);
+        let text = r.outcome.text();
+        for name in ["def f", "def g", "def h"] {
+            assert_eq!(text.matches(name).count(), 1, "{text}");
+        }
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.outcome, MergeOutcome::Clean(ours.into()));
+    }
+
+    #[test]
+    fn swap_sides_renames_from_ours() {
+        // Theirs moves f below g; ours renames g to k. The unit is named
+        // with ours' name and the result is clean, in theirs' layout.
+        let base = "def f():\n    return 1\n\n\ndef g():\n    x = 1\n    y = 2\n    return x + y\n";
+        let ours = base.replace("def g():", "def k():");
+        let theirs =
+            "def g():\n    x = 1\n    y = 2\n    return x + y\n\n\ndef f():\n    return 1\n";
+        let r = run("f.py", base, &ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(theirs.replace("def g():", "def k():"))
+        );
+    }
+
+    /// Base for the nested-class merge tests: `Outer.Inner` with two
+    /// methods, then a sibling method of `Outer`, then top-level code.
+    const NESTED: &str = "\
+class Outer:
+    class Inner:
+        def a(self):
+            return 1
+
+        def b(self):
+            return 2
+
+    def y(self):
+        return 3
+
+
+main()
+";
+
+    /// Append `extra` right after `anchor` (which must occur once).
+    fn after(src: &str, anchor: &str, extra: &str) -> String {
+        assert_eq!(src.matches(anchor).count(), 1, "{anchor}");
+        src.replacen(anchor, &format!("{anchor}{extra}"), 1)
+    }
+
+    #[test]
+    fn nested_class_members_merge_as_entities() {
+        let end_of_inner = "            return 2\n";
+        let inner_k = "\n        def k(self):\n            return 10\n";
+        let inner_j = "\n        def j(self):\n            return 20\n";
+        let outer_z = "\n    def z(self):\n        return 30\n";
+        let end_of_outer = "        return 3\n";
+        // (ours, theirs, expected clean result)
+        let cases: Vec<(String, String, String)> = vec![
+            // Both sides append a different method to the end of the nested
+            // class: before, `Outer.Inner` was one unit and this conflicted.
+            (
+                after(NESTED, end_of_inner, inner_k),
+                after(NESTED, end_of_inner, inner_j),
+                after(NESTED, end_of_inner, &format!("{inner_k}{inner_j}")),
+            ),
+            // One side edits each nested method.
+            (
+                NESTED.replace("return 1", "return 11"),
+                NESTED.replace("return 2", "return 22"),
+                NESTED
+                    .replace("return 1", "return 11")
+                    .replace("return 2", "return 22"),
+            ),
+            // Ours adds to the nested class, theirs to the outer one.
+            (
+                after(NESTED, end_of_inner, inner_k),
+                after(NESTED, end_of_outer, outer_z),
+                after(&after(NESTED, end_of_inner, inner_k), end_of_outer, outer_z),
+            ),
+        ];
+        for (ours, theirs, want) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let r = run("f.py", NESTED, o, t);
+                // Edits only (no unit added or moved) may short-cut to
+                // git's identical line merge.
+                assert!(
+                    matches!(
+                        r.strategy,
+                        MergeStrategy::Entity | MergeStrategy::GitIdentical
+                    ),
+                    "{r:?}"
+                );
+                let text = r.outcome.text();
+                assert!((r.outcome.conflicts() == 0), "{text}");
+                if o == ours {
+                    assert_eq!(text, want.as_str());
+                } else {
+                    // Sides swapped: the same entities, each exactly once
+                    // and in its own class (theirs' additions come second
+                    // at a shared anchor, so the order may differ).
+                    let names = |src: &str| {
+                        let mut n: Vec<String> = parse_entities(Language::Python, src)
+                            .unwrap()
+                            .into_iter()
+                            .filter(|e| e.kind != EntityKind::Interstitial)
+                            .map(|e| e.name)
+                            .collect();
+                        n.sort();
+                        n
+                    };
+                    assert_eq!(names(text), names(want), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn member_added_to_deleted_nested_class_conflicts() {
+        let inner_k = "\n        def k(self):\n            return 10\n";
+        let theirs = after(NESTED, "            return 2\n", inner_k);
+        // Ours deletes the nested class, or the class around it.
+        let no_inner = "class Outer:\n    def y(self):\n        return 3\n\n\nmain()\n";
+        let no_outer = "main()\n";
+        for ours in [no_inner, no_outer] {
+            for (o, t) in [(ours, theirs.as_str()), (theirs.as_str(), ours)] {
+                let r = run("f.py", NESTED, o, t);
+                assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+                assert!(r.outcome.text().contains("def k(self)"));
+            }
+        }
+    }
+
+    #[test]
+    fn code_between_nested_and_outer_members_closes_the_nested_scope() {
+        // A class-level statement after the nested class's last member and
+        // before the next outer member closes the nested scope: it is that
+        // scope's class-end unit (as for a Rust method's match arms), and
+        // edits on both sides still merge around it.
+        let base = NESTED.replace(
+            "            return 2\n",
+            "            return 2\n    print(\"inner done\")\n",
+        );
+        let u = units(
+            parse_entities(Language::Python, &base).unwrap(),
+            &base,
+            true,
+            comments::openers(Language::Python),
+            &HashSet::new(),
+        );
+        let ends: Vec<&str> = u
+            .iter()
+            .filter(|e| e.name.starts_with(CLASS_END))
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(ends, ["$end:Outer.Inner", "$end:Outer"], "{u:?}");
+        let outer_z = "\n    def z(self):\n        return 30\n";
+        let ours = base.replace("return 1", "return 11");
+        let theirs = after(&base, "        return 3\n", outer_z);
+        let r = run("f.py", &base, &ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(after(&ours, "        return 3\n", outer_z))
+        );
+    }
+
+    #[test]
+    fn nested_scopes_are_checked_by_path() {
+        let cases: &[(&str, &str, bool)] = &[
+            ("A", "A", true),
+            ("A.B", "A", true),
+            ("A.B.m", "A.B", true),
+            ("A.B.m", "A", true),
+            ("A", "A.B", false),
+            ("AB", "A", false),
+            ("A.Bx", "A.B", false),
+            ("A.k", "A.B", false),
+            ("", "A", false),
+        ];
+        for &(inner, outer, want) in cases {
+            assert_eq!(within(inner, outer), want, "within({inner:?}, {outer:?})");
+        }
+    }
+
+    #[test]
+    fn nested_member_follows_its_class_when_the_other_side_moves_it() {
+        // Theirs moves `y` above the nested class; ours appends `k` to the
+        // nested class. `k` must land inside `Inner`, in theirs' layout.
+        let inner_k = "\n        def k(self):\n            return 10\n";
+        let ours = after(NESTED, "            return 2\n", inner_k);
+        let theirs = "\
+class Outer:
+    def y(self):
+        return 3
+
+    class Inner:
+        def a(self):
+            return 1
+
+        def b(self):
+            return 2
+
+
+main()
+";
+        let want = after(theirs, "            return 2\n", inner_k);
+        for (o, t) in [(ours.as_str(), theirs), (theirs, ours.as_str())] {
+            let r = run("f.py", NESTED, o, t);
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()));
+        }
+    }
+
+    #[test]
+    fn nested_member_after_class_end_unit_falls_back() {
+        // The nested analogue of `member_after_class_end_unit_falls_back`:
+        // ours adds a statement after the classes, theirs moves `b` above
+        // `a`. Never merge a nested member outside its class.
+        let base = "class Outer:\n    class Inner:\n        def a(self):\n            return 1\n\n        def b(self):\n            return 2\n";
+        let ours = format!("{base}\n\nmain()\n");
+        let theirs = "class Outer:\n    class Inner:\n        def b(self):\n            return 2\n\n        def a(self):\n            return 1\n";
+        for (o, t) in [(ours.as_str(), theirs), (theirs, ours.as_str())] {
+            let r = run("f.py", base, o, t);
+            assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+            assert_eq!(r.outcome.text(), line_only(base, o, t).text);
+        }
+    }
+
+    #[test]
+    fn conflict_style_and_marker_size_reach_every_conflict() {
+        use line::ConflictStyle::{Diff3, Merge, Zdiff3};
+        let opts = |style, marker_size| MergeOptions {
+            line: line::MergeOptions {
+                style,
+                marker_size,
+                ..line::MergeOptions::default()
+            },
+            ..MergeOptions::default()
+        };
+        let in_f = PY_BASE.replace("b = a * 2", "b = a * 20");
+        let in_f_too = PY_BASE.replace("b = a * 2", "b = a * 30") + "\n\ndef h():\n    return 3\n";
+        let gone = "def f():\n    return 1\n";
+        let g_base = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+        let g_mod = "def f():\n    return 1\n\n\ndef g():\n    return 3\n";
+        let added = |n| format!("def f():\n    return 1\n\n\ndef a():\n    return {n}\n");
+        let (add10, add20) = (added(10), added(20));
+        // (what, path, base, ours, theirs, style, size, strategy, want).
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            &'a str,
+            &'a str,
+            &'a str,
+            line::ConflictStyle,
+            usize,
+            MergeStrategy,
+            String,
+        );
+        let cases: [Case; 7] = [
+            (
+                "whole-file line fallback, diff3, size 10",
+                "notes.txt",
+                "a\n",
+                "b\n",
+                "c\n",
+                Diff3,
+                10,
+                MergeStrategy::Line(FallbackReason::UnsupportedLanguage),
+                "<<<<<<<<<< ours\nb\n|||||||||| base\na\n==========\nc\n>>>>>>>>>> theirs\n"
+                    .into(),
+            ),
+            (
+                "line merge inside a unit, zdiff3",
+                "f.py",
+                PY_BASE,
+                &in_f,
+                &in_f_too,
+                Zdiff3,
+                7,
+                MergeStrategy::Entity,
+                PY_BASE.replace(
+                    "    b = a * 2\n",
+                    "<<<<<<< ours\n    b = a * 20\n||||||| base\n    b = a * 2\n=======\n    b = a * 30\n>>>>>>> theirs\n",
+                ) + "\n\ndef h():\n    return 3\n",
+            ),
+            (
+                "line merge inside a unit, size 3",
+                "f.py",
+                PY_BASE,
+                &in_f,
+                &in_f_too,
+                Merge,
+                3,
+                MergeStrategy::Entity,
+                PY_BASE.replace(
+                    "    b = a * 2\n",
+                    "<<< ours\n    b = a * 20\n===\n    b = a * 30\n>>> theirs\n",
+                ) + "\n\ndef h():\n    return 3\n",
+            ),
+            (
+                "delete vs modify, diff3 shows the base unit",
+                "f.py",
+                g_base,
+                gone,
+                g_mod,
+                Diff3,
+                7,
+                MergeStrategy::Entity,
+                "def f():\n    return 1\n<<<<<<< ours\n||||||| base\n\n\ndef g():\n    return 2\n=======\n\n\ndef g():\n    return 3\n>>>>>>> theirs\n".into(),
+            ),
+            (
+                "modify vs delete, zdiff3, size 9",
+                "f.py",
+                g_base,
+                g_mod,
+                gone,
+                Zdiff3,
+                9,
+                MergeStrategy::Entity,
+                "def f():\n    return 1\n<<<<<<<<< ours\n\n\ndef g():\n    return 3\n||||||||| base\n\n\ndef g():\n    return 2\n=========\n>>>>>>>>> theirs\n".into(),
+            ),
+            (
+                "added on both sides, diff3 has an empty base, shared lines out",
+                "f.py",
+                gone,
+                &add10,
+                &add20,
+                Diff3,
+                8,
+                MergeStrategy::Entity,
+                "def f():\n    return 1\n\n\ndef a():\n<<<<<<<< ours\n    return 10\n|||||||| base\n========\n    return 20\n>>>>>>>> theirs\n".into(),
+            ),
+            (
+                "size 0 means the default",
+                "f.py",
+                gone,
+                &add10,
+                &add20,
+                Merge,
+                0,
+                MergeStrategy::Entity,
+                "def f():\n    return 1\n\n\ndef a():\n<<<<<<< ours\n    return 10\n=======\n    return 20\n>>>>>>> theirs\n".into(),
+            ),
+        ];
+        for (what, path, base, ours, theirs, style, size, strategy, want) in cases {
+            let r = merge_files_report(Path::new(path), base, ours, theirs, &opts(style, size))
+                .expect("merge_files_report never errors");
+            assert_eq!(r.strategy, strategy, "{what}");
+            assert_eq!(r.outcome.conflicts(), 1, "{what}");
+            assert_eq!(r.outcome.text(), want, "{what}");
+        }
+    }
+
+    #[test]
+    fn conflict_style_never_changes_a_clean_merge() {
+        use line::ConflictStyle::{Diff3, Merge, Zdiff3};
+        // GitIdentical, entity and line-fallback clean merges.
+        let ours = PY_BASE.replace("a = x + 1", "a = x + 100");
+        let theirs = PY_BASE.replace("d = c / 4", "d = c / 400");
+        let add = |n| format!("{PY_BASE}\n\ndef h{n}():\n    return {n}\n");
+        let cases = [
+            ("f.py", PY_BASE.to_string(), ours, theirs),
+            (
+                "f.py",
+                PY_BASE.to_string(),
+                add(1),
+                PY_BASE.replace("return y", "return -y"),
+            ),
+            (
+                "n.txt",
+                "a\nb\nc\n".into(),
+                "A\nb\nc\n".into(),
+                "a\nb\nC\n".into(),
+            ),
+        ];
+        for (path, base, ours, theirs) in &cases {
+            let want = run(path, base, ours, theirs);
+            assert!(matches!(want.outcome, MergeOutcome::Clean(_)), "{path}");
+            for style in [Merge, Diff3, Zdiff3] {
+                let opts = MergeOptions {
+                    line: line::MergeOptions {
+                        style,
+                        marker_size: 12,
+                        ..line::MergeOptions::default()
+                    },
+                    ..MergeOptions::default()
+                };
+                let got = merge_files_report(Path::new(path), base, ours, theirs, &opts).unwrap();
+                assert_eq!(got, want, "{path} {style:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn report_counts_entities_and_known_line_conflicts() {
+        let counts = |total, ours, theirs, both, conflicted| {
+            Some(EntityCounts {
+                total,
+                ours,
+                theirs,
+                both,
+                conflicted,
+            })
+        };
+        // f and g sit next to each other: git's hunks touch, so it conflicts
+        // even though each side edited a different function.
+        let py = "def f():\n    return 1\ndef g():\n    return 2\n";
+        let go =
+            "package main\n\nfunc a() int {\n\treturn 1\n}\n\n\n\nfunc z() int {\n\treturn 26\n}\n";
+        struct Case {
+            name: &'static str,
+            path: &'static str,
+            base: String,
+            ours: String,
+            theirs: String,
+            strategy: MergeStrategy,
+            entities: Option<EntityCounts>,
+            /// Whether the report knows git's line-merge conflicts.
+            line_known: bool,
+        }
+        let cases = [
+            Case {
+                name: "trivial",
+                path: "f.py",
+                base: py.into(),
+                ours: py.into(),
+                theirs: py.replace("2", "3"),
+                strategy: MergeStrategy::Trivial,
+                entities: None,
+                line_known: true,
+            },
+            Case {
+                name: "line fallback",
+                path: "f.txt",
+                base: "a\nb\n".into(),
+                ours: "x\nb\n".into(),
+                theirs: "y\nb\n".into(),
+                strategy: MergeStrategy::Line(FallbackReason::UnsupportedLanguage),
+                entities: None,
+                line_known: true,
+            },
+            Case {
+                name: "git-identical: different functions, far apart",
+                path: "f.go",
+                base: go.into(),
+                ours: go.replace("return 1", "return 11"),
+                theirs: go.replace("return 26", "return 27"),
+                strategy: MergeStrategy::GitIdentical,
+                entities: counts(2, 1, 1, 0, 0),
+                line_known: true,
+            },
+            Case {
+                name: "entity: different functions, adjacent (git conflicts)",
+                path: "f.py",
+                base: py.into(),
+                ours: py.replace("return 1", "return 11"),
+                theirs: py.replace("def g():", "def g(x=0):"),
+                strategy: MergeStrategy::Entity,
+                entities: counts(2, 1, 1, 0, 0),
+                line_known: true,
+            },
+            Case {
+                name: "entity: both append a function (structural)",
+                path: "f.go",
+                base: go.into(),
+                ours: format!("{go}\nfunc b() int {{\n\treturn 2\n}}\n"),
+                theirs: format!("{go}\nfunc c() int {{\n\treturn 3\n}}\n"),
+                strategy: MergeStrategy::Entity,
+                entities: counts(4, 1, 1, 0, 0),
+                line_known: false,
+            },
+            Case {
+                name: "entity: both edit one function differently",
+                path: "f.go",
+                base: go.into(),
+                ours: format!(
+                    "{}\nfunc b() int {{\n\treturn 2\n}}\n",
+                    go.replace("return 1", "return 11")
+                ),
+                theirs: go.replace("return 1", "return 12"),
+                strategy: MergeStrategy::Entity,
+                entities: counts(3, 1, 0, 1, 1),
+                // An entity conflict always checks git's line merge.
+                line_known: true,
+            },
+        ];
+        for c in cases {
+            let r = run(c.path, &c.base, &c.ours, &c.theirs);
+            assert_eq!(r.strategy, c.strategy, "{}", c.name);
+            assert_eq!(r.entities, c.entities, "{}", c.name);
+            assert_eq!(r.line_conflicts.is_some(), c.line_known, "{}", c.name);
+            // When the report knows it, it is exactly what git's merge gives.
+            if let Some(n) = r.line_conflicts {
+                assert_eq!(
+                    n,
+                    line_only(&c.base, &c.ours, &c.theirs).conflicts,
+                    "{}",
+                    c.name
+                );
+            }
+            if let Some(e) = r.entities {
+                assert_eq!(e.conflicted > 0, r.outcome.conflicts() > 0, "{}", c.name);
+            }
+        }
+        // The adjacent case is the one the stats call a saved merge: clean
+        // for yonk, a conflict for git, known without a second merge.
+        let r = run(
+            "f.py",
+            py,
+            &py.replace("return 1", "return 11"),
+            &py.replace("def g():", "def g(x=0):"),
+        );
+        assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{r:?}");
+        assert!(r.line_conflicts.unwrap_or(0) > 0, "{r:?}");
+    }
+
+    /// Benchmark shape (express `test/res.set.js`, 82689d6): theirs rewrites
+    /// the `var` statement the top-level `describe(...)` call is folded into,
+    /// ours edits inside that call. Git merges it cleanly; so must Yonk. The
+    /// call has no string first argument, so it has no key of its own and
+    /// stays folded (with `describe('res', ...)` it is its own unit; see
+    /// `keyed_top_level_statements_merge_as_their_own_units`).
+    const DESCRIBE_BASE: &str = "var express = require('../')
+  , request = require('supertest')
+  , res = express.response;
+
+describe(suite, function(){
+  it('sets', function(){
+    res.set('A', '1');
+  })
+
+  it('gets', function(){
+    res.get('A');
+  })
+})
+";
+
+    /// A helper that theirs replaces with a different one (delete + add, not
+    /// a rename), with an unkeyed top-level `describe(...)` folded into its
+    /// unit.
+    const HELPER_BASE: &str = "function helper() {
+  return 1;
+}
+
+describe(suite, function(){
+  it('a', function(){
+    helper();
+  })
+
+  it('b', function(){
+    other();
+  })
+})
+";
+    const HELPER_THEIRS: &str = "function assist(n) {
+  const factor = compute(n);
+  return factor * 2;
+}
+
+describe(suite, function(){
+  it('a', function(){
+    assist();
+  })
+
+  it('b', function(){
+    other();
+  })
+})
+";
+
+    /// Express lib/request.js (cd6df76 and 4aa2801), minimised: ours
+    /// rewrites `req.__defineGetter__('x', ...)` as `defineGetter(req, 'x',
+    /// ...)`, which changes the statement's key, so it looks deleted.
+    const GETTER_BASE: &str = "var req = exports = module.exports = {};
+
+req.__defineGetter__('protocol', function(){
+  var trust = this.app.get('trust proxy fn');
+  if (!trust(this.connection.remoteAddress)) {
+    return 'http';
+  }
+  return 'https';
+});
+
+req.__defineGetter__('secure', function(){
+  return this.protocol == 'https';
+});
+";
+    const GETTER_OURS: &str = "var req = exports = module.exports = {};
+
+defineGetter(req, 'protocol', function protocol(){
+  var trust = this.app.get('trust proxy fn');
+  if (!trust(this.connection.remoteAddress)) {
+    return 'http';
+  }
+  return 'https';
+});
+
+defineGetter(req, 'secure', function secure(){
+  return this.protocol == 'https';
+});
+
+function defineGetter(obj, name, getter) {
+  Object.defineProperty(obj, name, { get: getter });
+}
+";
+
+    #[test]
+    fn deleted_keyed_statement_versus_an_edit_still_conflicts() {
+        // Ours really deletes the `protocol` getter (its body is gone from
+        // the file), or keeps only another copy of its body: a delete.
+        let theirs = GETTER_BASE.replace("remoteAddress)", "remoteAddress, 0)");
+        let getter = &GETTER_BASE[GETTER_BASE.find("req.__defineGetter__('protocol'").unwrap()
+            ..GETTER_BASE.find("req.__defineGetter__('secure'").unwrap()];
+        let deleted = GETTER_BASE.replace(getter, "");
+        let copied = format!("{GETTER_BASE}\n{}", getter.replace("protocol", "proto"));
+        let copied_base = copied.clone();
+        let copied_ours = copied.replace(getter, "");
+        let copied_theirs = copied.replace(
+            getter,
+            &getter.replace("remoteAddress)", "remoteAddress, 0)"),
+        );
+        for (name, base, ours, theirs) in [
+            ("deleted", GETTER_BASE, deleted.as_str(), theirs.as_str()),
+            (
+                "deleted, sides swapped",
+                GETTER_BASE,
+                theirs.as_str(),
+                deleted.as_str(),
+            ),
+            (
+                "deleted, a copy stays",
+                copied_base.as_str(),
+                copied_ours.as_str(),
+                copied_theirs.as_str(),
+            ),
+        ] {
+            let r = run("t.js", base, ours, theirs);
+            assert!(r.outcome.conflicts() > 0, "{name}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn body_kept_counts_each_copy() {
+        let body = "  a();\n  b();\n  c();\n});\n";
+        assert!(body_kept(body, "x\n", &format!("x\n{body}")));
+        assert!(!body_kept(body, "", "x\n"));
+        // The unit held a copy before and still holds only one: nothing
+        // was added to it.
+        assert!(!body_kept(body, body, body));
+        // Lines every unit has, added one here and one there, are not the
+        // body: the unit gained only one of the two (bead yonk-h7fy).
+        let common = "  x = x + 1\n  return x;\n});\n";
+        assert!(!body_kept(
+            common,
+            "  return x;\n",
+            "  x = x + 1\n  return x;\n"
+        ));
+        // Fewer than two code lines: never enough to tell.
+        assert!(!body_kept("  a();\n});\n", "", "  a();\n"));
+    }
+
+    #[test]
+    fn entity_conflict_where_git_is_clean_returns_git_result() {
+        let describe_theirs = DESCRIBE_BASE.replace(
+            "var express = require('../')\n  , request = require('supertest')\n  , res = express.response;",
+            "var express = require('..');\nvar request = require('supertest');",
+        );
+        let describe_ours = DESCRIBE_BASE.replace("res.get('A');", "res.get('a');");
+        let helper_ours = HELPER_BASE.replace("other();", "other(2);");
+        let getter_theirs = GETTER_BASE.replace("remoteAddress)", "remoteAddress, 0)");
+        // (name, base, ours, theirs)
+        let cases = [
+            (
+                "describe",
+                DESCRIBE_BASE,
+                describe_ours.as_str(),
+                describe_theirs.as_str(),
+            ),
+            (
+                "replaced helper",
+                HELPER_BASE,
+                helper_ours.as_str(),
+                HELPER_THEIRS,
+            ),
+            (
+                "rewritten keyed statement",
+                GETTER_BASE,
+                GETTER_OURS,
+                getter_theirs.as_str(),
+            ),
+            (
+                "rewritten keyed statement, sides swapped",
+                GETTER_BASE,
+                getter_theirs.as_str(),
+                GETTER_OURS,
+            ),
+        ];
+        // `describe(suite, ...)` is its own unit (`describe(…)#1`, bead
+        // yonk-uqmq), so the entity merge itself is clean. Chained, it has
+        // no key and folds into the unit before it, which conflicts. The
+        // rewritten statements (`defineGetter(…)` on one side only) form a
+        // group whose size changes, so it folds back as before.
+        let chained = |s: &str| format!("{}}}).timeout(0)\n", &s[..s.len() - 3]);
+        for (name, base, ours, theirs) in cases {
+            let (base, ours, theirs) = if name.starts_with("rewritten") {
+                (base.to_owned(), ours.to_owned(), theirs.to_owned())
+            } else {
+                let git = line_only(base, ours, theirs);
+                assert!(git.is_clean(), "{name}: git must merge it cleanly");
+                let r = run("t.js", base, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{name}");
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{name}");
+                (chained(base), chained(ours), chained(theirs))
+            };
+            let git = line_only(&base, &ours, &theirs);
+            assert!(git.is_clean(), "{name}: git must merge it cleanly");
+            let r = run("t.js", &base, &ours, &theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{name}");
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::EntityConflict),
+                "{name}"
+            );
+            assert_eq!(r.line_conflicts, Some(0), "{name}");
+            assert_eq!(r.entities, None, "{name}");
+        }
+    }
+
+    /// Flask b78b5a2, minimised: ours deletes `__getattr__` and the import
+    /// it needs, theirs wraps it in `if not t.TYPE_CHECKING:`. The matcher
+    /// sees both sides lose the function; taking theirs' wrapper kept a
+    /// function that names the deleted `t` (NameError at import).
+    const WRAP_BASE: &str = "import typing as t\n\nfrom .app import Flask\n\n\ndef __getattr__(name: str) -> t.Any:\n    if name == \"v\":\n        return 1\n\n    raise AttributeError(name)\n";
+    const WRAP_DELETED: &str = "from .app import Flask\n";
+    const WRAP_WRAPPED: &str = "import typing as t\n\nfrom .app import Flask\n\nif not t.TYPE_CHECKING:\n\n    def __getattr__(name: str) -> t.Any:\n        if name == \"v\":\n            return 1\n\n        raise AttributeError(name)\n";
+
+    #[test]
+    fn wrap_versus_delete_conflicts_like_git() {
+        for (ours, theirs) in [(WRAP_DELETED, WRAP_WRAPPED), (WRAP_WRAPPED, WRAP_DELETED)] {
+            let git = line_only(WRAP_BASE, ours, theirs);
+            assert!(!git.is_clean());
+            let r = run("m.py", WRAP_BASE, ours, theirs);
+            assert_eq!(r.outcome.text(), git.text, "{r:?}");
+            assert_eq!(r.outcome.conflicts(), git.conflicts);
+        }
+    }
+
+    #[test]
+    fn entity_conflict_stands_when_git_result_breaks_a_reference() {
+        // Ours adds a call to `helper`; theirs deletes `helper`. Git's clean
+        // line merge calls a function that no longer exists: keep the
+        // conflict instead of returning git's silent break.
+        let ours = HELPER_BASE.replace(
+            "    other();\n  })\n",
+            "    other();\n  })\n\n  it('c', function(){\n    helper();\n  })\n",
+        );
+        let git = line_only(HELPER_BASE, &ours, HELPER_THEIRS);
+        assert!(git.is_clean());
+        assert!(git.text.contains("helper();") && !git.text.contains("function helper"));
+        let r = run("t.js", HELPER_BASE, &ours, HELPER_THEIRS);
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.line_conflicts, Some(0));
+        // The break is counted, so stats can report it as caught.
+        assert_eq!(r.breaks, 1, "{r:?}");
+        assert!(!r.refused_clean, "{r:?}");
+    }
+
+    #[test]
+    fn entity_conflict_where_git_conflicts_too_stays_an_entity_conflict() {
+        // Both sides change the same line inside the folded describe(...):
+        // git conflicts as well, so the entity conflict is reported.
+        let ours = HELPER_BASE.replace("other();", "other(1);");
+        let theirs = HELPER_THEIRS.replace("other();", "other(2);");
+        let git = line_only(HELPER_BASE, &ours, &theirs);
+        assert!(!git.is_clean());
+        let r = run("t.js", HELPER_BASE, &ours, &theirs);
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.line_conflicts, Some(git.conflicts));
+        // Git conflicts too: nothing was caught that git would have let by.
+        assert_eq!(r.breaks, 0);
+        assert!(!r.refused_clean);
+    }
+
+    #[test]
+    fn move_far_versus_delete_is_a_refused_clean_merge() {
+        // Theirs moves `h` to the end, ours deletes it: git's line merge is
+        // clean and keeps the moved `h`; the entity merge conflicts
+        // (`relocated`). No check finds a break: refused, not a break.
+        let base = "def h(s):\n    t = s.strip()\n    return t.lower()\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n";
+        let deleted = "def a():\n    return 1\n\n\ndef b():\n    return 2\n";
+        let moved = "def a():\n    return 1\n\n\ndef b():\n    return 2\n\n\ndef h(s):\n    t = s.strip()\n    return t.lower()\n";
+        for (o, t) in [(deleted, moved), (moved, deleted)] {
+            assert!(line_only(base, o, t).is_clean());
+            let r = run("m.py", base, o, t);
+            assert_eq!(r.outcome.conflicts(), 1, "{r:?}");
+            assert_eq!((r.breaks, r.refused_clean), (0, true), "{r:?}");
+            assert_eq!(r.line_conflicts, Some(0), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn literal_key_clash_counts_as_a_break_caught() {
+        // Both sides add `login` with different values in different places:
+        // git's clean line merge holds the key twice (bead yonk-k4fz: a
+        // clashing definition, so a break caught, not a refused clean).
+        let base = "export const routes = {\n  home: \"/\",\n  about: \"/about\",\n};\n";
+        let ours =
+            "export const routes = {\n  login: \"/a\",\n  home: \"/\",\n  about: \"/about\",\n};\n";
+        let theirs =
+            "export const routes = {\n  home: \"/\",\n  about: \"/about\",\n  login: \"/b\",\n};\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let git = line_only(base, o, t);
+            assert!(git.is_clean() && git.text.matches("login").count() == 2);
+            let r = run("routes.ts", base, o, t);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+            assert_eq!(r.breaks, 1, "{r:?}");
+            assert!(!r.refused_clean, "{r:?}");
+        }
+        // One side only: no clash, nothing caught.
+        let r = run("routes.ts", base, ours, base);
+        assert_eq!((r.outcome.conflicts(), r.breaks), (0, 0));
+        assert!(!r.refused_clean);
+    }
+
+    #[test]
+    fn move_into_a_block_versus_delete_conflicts_where_git_is_clean() {
+        // Theirs wraps `f` in an `if` and moves it past `g` and `h`; ours
+        // deletes `f`. Git's line merge is clean and keeps the moved `f`.
+        let base =
+            "def f():\n    return t1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n";
+        let deleted = "def g():\n    return 2\n\n\ndef h():\n    return 3\n";
+        let moved = "def g():\n    return 2\n\n\ndef h():\n    return 3\n\n\nif FLAG:\n\n    def f():\n        return t1\n";
+        for (ours, theirs) in [(deleted, moved), (moved, deleted)] {
+            assert!(line_only(base, ours, theirs).is_clean());
+            let r = run("m.py", base, ours, theirs);
+            assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+            assert!(r
+                .outcome
+                .text()
+                .contains("    def f():\n        return t1\n"));
+            // Git is clean and no check finds a break: a refused clean merge.
+            assert_eq!(r.breaks, 0, "{r:?}");
+            assert!(r.refused_clean, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_wrap_versus_delete_conflicts() {
+        let base = "import { x } from \"./x\";\n\nexport function f(): number {\n  const a = x();\n  return a + 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n";
+        let deleted = "export function g(): number {\n  return 2;\n}\n";
+        let wrapped = "import { x } from \"./x\";\n\nexport function g(): number {\n  return 2;\n}\n\nif (process.env.DEBUG) {\n  function f(): number {\n    const a = x();\n    return a + 1;\n  }\n}\n";
+        for (ours, theirs) in [(deleted, wrapped), (wrapped, deleted)] {
+            let r = run("m.ts", base, ours, theirs);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn short_typescript_wrap_that_drops_export_merges_with_an_edit() {
+        // Bead yonk-47h7: a three-line exported function wrapped in a block
+        // (losing `export`) against an edit of its body: matched as a
+        // rename, merged by the indentation-aware unit merge.
+        let base = "import { a } from \"./a\";\n\nexport function f(x: number): number {\n  return a(x) + 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n";
+        let wrapped = "import { a } from \"./a\";\n\nif (process.env.DEBUG) {\n  function f(x: number): number {\n    return a(x) + 1;\n  }\n}\n\nexport function g(): number {\n  return 2;\n}\n";
+        let edited = base.replace("+ 1;", "+ 2;");
+        let want = wrapped.replace("+ 1;", "+ 2;");
+        for (ours, theirs) in [(wrapped, edited.as_str()), (edited.as_str(), wrapped)] {
+            let r = run("m.ts", base, ours, theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+        }
+        // Unwrapped (regaining `export`) against an edit inside the block.
+        let edited_in_block = wrapped.replace("+ 1;", "+ 3;");
+        let want = base.replace("+ 1;", "+ 3;");
+        for (ours, theirs) in [
+            (base, edited_in_block.as_str()),
+            (edited_in_block.as_str(), base),
+        ] {
+            let r = run("m.ts", wrapped, ours, theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+        }
+        // Never clean: the same line edited, the export changed too, the
+        // function deleted, or `export` dropped without the wrap.
+        let same_line = wrapped.replace("+ 1;", "+ 5;");
+        let defaulted = edited.replace("export function f", "export default function f");
+        let deleted = base.replace(
+            "export function f(x: number): number {\n  return a(x) + 1;\n}\n\n",
+            "",
+        );
+        let unexported = edited.replace("export function f", "function f");
+        for (wrap, other) in [
+            (same_line.as_str(), edited.as_str()),
+            (wrapped, defaulted.as_str()),
+            (wrapped, deleted.as_str()),
+            (wrapped, unexported.as_str()),
+        ] {
+            for (ours, theirs) in [(wrap, other), (other, wrap)] {
+                let r = run("m.ts", base, ours, theirs);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn same_wrap_on_both_sides_merges() {
+        let ours = format!("import os\n{WRAP_WRAPPED}");
+        let r = run("m.py", WRAP_BASE, &ours, WRAP_WRAPPED);
+        assert_eq!(r.outcome, MergeOutcome::Clean(ours.clone()), "{r:?}");
+    }
+
+    #[test]
+    fn delete_on_both_sides_with_an_unrelated_block_merges() {
+        // Both delete `f`; theirs adds a block that shares no code with it.
+        let base = "import os\n\n\ndef f():\n    return os.getcwd()\n\n\ndef g():\n    return 2\n";
+        let ours = "def g():\n    return 2\n";
+        let theirs = "import os\n\n\ndef g():\n    return 2\n\n\nif DEBUG:\n    X = 1\n";
+        let r = run("m.py", base, ours, theirs);
+        assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{r:?}");
+    }
+
+    #[test]
+    fn clean_merge_that_drops_a_used_import_is_rejected() {
+        // Ours deletes `f` and the `import os` only it used; theirs adds a
+        // block that uses `os`. Entity by entity this merges cleanly into a
+        // file that uses `os` without importing it: validation must reject
+        // it and return git's line merge (here a conflict) instead.
+        let base = "import os\n\n\ndef f():\n    return os.getcwd()\n\n\ndef g():\n    return 2\n";
+        let ours = "def g():\n    return 2\n";
+        let theirs =
+            "import os\n\n\ndef g():\n    return 2\n\n\nif os.name == \"nt\":\n    X = 1\n";
+        let r = run("m.py", base, ours, theirs);
+        assert_eq!(
+            r.strategy,
+            MergeStrategy::Line(FallbackReason::InvalidResult(Rejection::UnresolvedName))
+        );
+        let lm = line_only(base, ours, theirs);
+        assert!(!lm.is_clean());
+        assert_eq!(r.outcome.text(), lm.text);
+        assert_eq!(r.outcome.conflicts(), lm.conflicts);
+    }
+
+    #[test]
+    fn clean_merge_that_calls_a_renamed_function_conflicts() {
+        // Ours renames `foo` to `bar`; theirs adds a call to `foo`. Both the
+        // entity merge and git's line merge are clean, and both call a name
+        // nothing defines. The entity result is not trusted, and git's is
+        // not returned either (bead yonk-pxp6; it used to be, for `yonk
+        // check` to flag): the renamed definition conflicts, the call stays.
+        let base = "def foo():\n    return 1\n\n\ndef main():\n    return 0\n";
+        let ours = "def bar():\n    return 1\n\n\ndef main():\n    return 0\n";
+        let theirs = "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n";
+        assert!(line_only(base, ours, theirs).is_clean());
+        let r = run("m.py", base, ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome.text(),
+            "<<<<<<< ours\ndef bar():\n=======\ndef foo():\n>>>>>>> theirs\n    return 1\n\
+             \n\ndef main():\n    return foo()\n"
+        );
+        assert_eq!(r.outcome.conflicts(), 1);
+    }
+
+    #[test]
+    fn rename_of_a_required_binding_vs_new_calls_is_rejected() {
+        // Bead yonk-slg.13, from express c319fe260ade lib/application.js:
+        // theirs renames the `setPrototyeOf` binding (its `require` and every
+        // call); ours adds two calls to the old name. The entity merge alone
+        // is clean, with calls to an undefined name. Validation must reject
+        // it, in either direction, and return git's conflicted line merge.
+        let base = include_str!("../../../tests/fixtures/js_rename_vs_new_calls/base.js");
+        let ours = include_str!("../../../tests/fixtures/js_rename_vs_new_calls/ours.js");
+        let theirs = include_str!("../../../tests/fixtures/js_rename_vs_new_calls/theirs.js");
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = run("lib/application.js", base, o, t);
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::InvalidResult(Rejection::UnresolvedName))
+            );
+            let lm = line_only(base, o, t);
+            assert!(!lm.is_clean());
+            assert_eq!(r.outcome.text(), lm.text);
+            assert_eq!(r.outcome.conflicts(), lm.conflicts);
+        }
+    }
+
+    #[test]
+    fn carries_needs_the_header_and_most_lines() {
+        let unit = "\n\ndef f(a):\n    x = a + 1\n    y = x * 2\n    return y\n";
+        assert!(carries(
+            "if C:\n    def f(a):\n        x = a + 1\n        y = x * 2\n        return y\n",
+            unit,
+            "f"
+        ));
+        // Header and 2 of 4 code lines: not enough.
+        assert!(!carries(
+            "def f(a):\n    x = a + 1\n    return z\n",
+            unit,
+            "f"
+        ));
+        // Body without the header (another function): no.
+        assert!(!carries(
+            "def k(a):\n    x = a + 1\n    y = x * 2\n    return y\n",
+            unit,
+            "f"
+        ));
+        assert!(!carries("anything\n", "\n\n}\n", ""));
+        // A dropped `export ` still counts as the same header.
+        let ts = "export function f(): number {\n  return g(1);\n}\n";
+        assert!(carries(
+            "if (C) {\n  function f(): number {\n    return g(1);\n  }\n}\n",
+            ts,
+            "f"
+        ));
+        // A header that defines the same name: a method that became a
+        // function, a JS function that became a method, a Go closure.
+        let method = "    def f(self, a):\n        x = a + 1\n        return x\n";
+        assert!(carries(
+            "def f(a):\n    x = a + 1\n    return x\n",
+            method,
+            "f"
+        ));
+        let js = "export function f(a) {\n  return g(a);\n}\n";
+        assert!(carries(
+            "class H {\n  f(a) {\n    return g(a);\n  }\n}\n",
+            js,
+            "f"
+        ));
+        let go = "func f(a int) int {\n\treturn g(a)\n}\n";
+        assert!(carries(
+            "var f = func(a int) int {\n\treturn g(a)\n}\n",
+            go,
+            "f"
+        ));
+        // A call to `f` is not its header: `f(` with a body that differs.
+        assert!(!carries("def k():\n    return f(1)\n", unit, "f"));
+    }
+
+    #[test]
+    fn defines_finds_headers_and_bindings() {
+        assert!(defines("def f(a):", "f"));
+        assert_eq!(replace_word("def f(a): ff(f)", "f"), "def \0(a): ff(\0)");
+        assert!(defines("var f = func(a int) int {", "f"));
+        assert!(defines("func (x *Box) f(a int) int {", "f"));
+        assert!(!defines("def ff(a):", "f"));
+        assert!(!defines("if f == 1:", "f"));
+        assert!(!defines("def g(a):", ""));
+    }
+
+    #[test]
+    fn resembles_needs_most_lines_and_a_real_body() {
+        let unit = "def f(a):\n    b = dep(a, 0)\n    c = b + 4\n    return c\n";
+        // Renamed, one line edited: 3 of 4 lines alike.
+        let renamed = "def g(a):\n    b = dep(a, 0)\n    c = b + 4\n    return c * 2\n";
+        assert!(resembles(renamed, "g", unit, "f"));
+        // Two lines edited: 50%.
+        let other = "def g(a):\n    b = dep(a, 1)\n    c = b + 4\n    return c * 2\n";
+        assert!(!resembles(other, "g", unit, "f"));
+        // Too short to tell.
+        assert!(!resembles(
+            "def g():\n    return 1\n",
+            "g",
+            "def f():\n    return 1\n",
+            "f"
+        ));
+        // Lengths too far apart.
+        let long = format!("{unit}{}", "    x = 1\n".repeat(20));
+        assert!(!resembles(&long, "f", unit, "f"));
+        // Alike only in the header's shape and a `return` every function
+        // has: 2 of 3 lines, but 1 of 2 body lines (bead yonk-tg5t).
+        assert!(!resembles(
+            "def g(x):\n    v2 = 2\n    return x\n",
+            "g",
+            "def f(x):\n    v1 = 1\n    return x\n",
+            "f"
+        ));
+        // A renamed function whose body is unchanged still is one.
+        assert!(resembles(
+            "def g(x):\n    v1 = 1\n    return x\n",
+            "g",
+            "def f(x):\n    v1 = 1\n    return x\n",
+            "f"
+        ));
+    }
+
+    /// Ours swaps two `app.use(...)` calls and edits both, theirs edits the
+    /// first one at the line ours edited too. Paired by order, theirs' edit
+    /// went into the other call (`f4`) and the merge was clean: a false
+    /// clean merge (bead yonk-tg5t, found by the property tests). The
+    /// group now folds back into plain code, which conflicts.
+    #[test]
+    fn swapped_and_edited_repeated_calls_never_pair_by_order() {
+        let call = |name: &str, body: &[&str]| {
+            let mut s = format!("app.use(function {name}(x: number): number {{\n");
+            for l in body {
+                s.push_str(&format!("  {l}\n"));
+            }
+            s.push_str("  return x;\n});\n");
+            s
+        };
+        let file = |calls: &[String]| format!("// generated\n\n{}", calls.join("\n"));
+        let (inc, v4, v5) = ("x = x + 1", "const v4 = 4;", "const v5 = 5;");
+        let base = file(&[call("f3", &[inc, inc, v4]), call("f4", &[v5])]);
+        let ours = file(&[
+            call("f4", &[inc, v5]),
+            call("f3", &["const v7 = 7;", inc, inc, v4]),
+        ]);
+        let theirs = file(&[
+            call("f3", &["const v8 = 8;", inc, inc, v4]),
+            call("f4", &[v5]),
+        ]);
+        let r = run("gen.ts", &base, &ours, &theirs);
+        assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+    }
+
+    /// Both sides delete the file's only function, one adds a new one with a
+    /// body alike only in its `return` line: a new function, not the lost
+    /// one renamed, so the merge is clean in every language (bead
+    /// yonk-tg5t, found by the property tests), with theirs' blank lines
+    /// before it (bead yonk-n2qt).
+    #[test]
+    fn only_function_deleted_on_both_sides_next_to_an_addition_merges_clean() {
+        let cases = [
+            (
+                "f.go",
+                "package gen\n\n",
+                "func f0(x int) int {\n  v1 := 1\n  return x\n}\n",
+                "func b0(x int) int {\n  v2 := 2\n  return x\n}\n",
+            ),
+            (
+                "f.ts",
+                "// generated\n\n",
+                "function f0(x: number): number {\n  const v1 = 1;\n  return x;\n}\n",
+                "function b0(x: number): number {\n  const v2 = 2;\n  return x;\n}\n",
+            ),
+            (
+                "f.py",
+                "# generated\n\n\n",
+                "def f0(x):\n    v1 = 1\n    return x\n",
+                "def b0(x):\n    v2 = 2\n    return x\n",
+            ),
+        ];
+        for (path, head, f, b) in cases {
+            let base = format!("{head}{f}");
+            let theirs = format!("{head}{b}");
+            let r = run(path, &base, head, &theirs);
+            let MergeOutcome::Clean(text) = &r.outcome else {
+                panic!("{path}: {r:?}");
+            };
+            // Theirs' layout exactly: no doubled blank lines before the
+            // new function (bead yonk-n2qt).
+            assert_eq!(text, &theirs, "{path}");
+            let r = run(path, &base, &theirs, head);
+            assert_eq!(r.outcome, MergeOutcome::Clean(theirs.clone()), "{path}");
+        }
+    }
+
+    #[test]
+    fn carries_finds_the_header_past_code_folded_in_front() {
+        // Code before the first definition is folded into its unit; a side
+        // that deleted the definition keeps that code, and must not count
+        // as carrying the definition.
+        let unit = "register(\"a\", [\n    \"x0\",\n    \"x1\",\n    \"x2\",\n])\n\n\ndef f():\n    y0\n    y1\n";
+        let kept_prefix =
+            "register(\"a\", [\n    \"x0\",\n    \"x1\",\n    \"x2\",\n])\n\n\ndef g():\n    z\n";
+        assert!(!carries(kept_prefix, unit, "f"));
+        let wrapped = "register(\"a\", [\n    \"x0\",\n    \"x1\",\n    \"x2\",\n])\n\nif C:\n    def f():\n        y0\n        y1\n";
+        assert!(carries(wrapped, unit, "f"));
+        assert!(mentions("def f():", "f") && !mentions("from foo import f_", "f"));
+    }
+
+    #[test]
+    fn both_sides_delete_with_code_before_it_merges_like_git() {
+        // Found by `never_worse_than_git`: both delete `u1`, whose unit
+        // also holds the `register(...)` call before it; theirs edits the
+        // next call. Git is clean; the relocation rule must not fire.
+        let base = "register(\"u0\", [\n    \"v0x0\",\n    \"v0x1\",\n    \"v0x2\",\n])\n\n\ndef u1():\n    v1x0\n    v1x1\n    v1x2\n\n\nregister(\"u2\", [\n    \"v2x0\",\n    \"v2x1\",\n    \"v2x2\",\n])\n\n\ndef u3():\n    v3x0\n    v3x1\n    v3x2\n";
+        let ours = base.replace("def u1():\n    v1x0\n    v1x1\n    v1x2\n\n\n", "");
+        let theirs = ours.replace("\"v2x0\"", "\"v2x0_t0\"");
+        let git = line_only(base, &ours, &theirs);
+        assert!(git.is_clean());
+        let r = run("m.py", base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(theirs.clone()), "{r:?}");
+    }
+
+    #[test]
+    fn both_sides_delete_before_a_folded_trailer_merges_like_git() {
+        // Found by `never_worse_than_git`: both delete `u1`, whose unit
+        // also carries the file's trailing `describe(...)` call; theirs edits
+        // that call. Git is clean, and so must Yonk be.
+        let u0 = "function u0() {\n  v0x0;\n  v0x1;\n  v0x2;\n}\n\n";
+        let u1 = "function u1() {\n  v1x0;\n  v1x1;\n  v1x2;\n}\n\n";
+        let d = "describe('u2', function(){\n  it('t', function(){\n    v2x0;\n    v2x1;\n    v2x2;\n  })\n})\n";
+        let base = format!("{u0}{u1}{d}");
+        let ours = format!("{u0}{d}");
+        let theirs = ours.replace("v2x0;", "v2x0_t0;");
+        let git = line_only(&base, &ours, &theirs);
+        assert!(git.is_clean());
+        let r = run("m.js", &base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(theirs.clone()), "{r:?}");
+    }
+
+    #[test]
+    fn rename_next_to_a_deleted_function_holding_the_trailer_merges_like_git() {
+        // Found by `never_worse_than_git`: ours renames `u0` and deletes
+        // `u1`, so the trailing statements (u1's unit in base) fold into
+        // `u0_o`'s unit and it scored as a rename of `u1`; theirs edits
+        // `u0`, which then looked deleted by ours. Git is clean, and so
+        // must Yonk be. Keyed calls (`describe('u2')`) are units of their
+        // own now; unkeyed ones (`app.use(m0)`) still fold.
+        let f = |n: &str, x: &str| format!("function {n}() {{\n  {x}0;\n  {x}1;\n  {x}2;\n}}\n\n");
+        let d = |n: &str| {
+            format!(
+                "describe('{n}', function(){{\n  it('t', function(){{\n    {n}x0;\n  }})\n}})\n"
+            )
+        };
+        let unkeyed: String = (0..12).map(|i| format!("app.use(m{i});\n")).collect();
+        for trailer in [format!("{}\n{}", d("u2"), d("u3")), unkeyed] {
+            let base = format!("{}{}{trailer}", f("u0", "v0x"), f("u1", "v1x"));
+            let ours = format!("{}{trailer}", f("u0_o", "v0x"));
+            let theirs = base.replace("v0x1;", "v0x1_t;");
+            let git = line_only(&base, &ours, &theirs);
+            assert!(git.is_clean());
+            assert!(git.text.contains("function u0_o()") && git.text.contains("v0x1_t;"));
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let r = run("m.js", &base, o, t);
+                let git = line_only(&base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{trailer}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn both_delete_a_trailer_and_each_add_a_statement_merges_like_git_merge() {
+        // Found by `never_worse_than_git`: both delete `u3` and the trailing
+        // `describe('u4')` its unit holds, and each adds a different
+        // `describe(...)`. Git merge-file conflicts there, and `git merge`
+        // (histogram) is clean: Yonk must be too. (Before top-level calls
+        // became units of their own, loose-line counts read the entity
+        // result as a duplicated statement and fell back to Myers.)
+        let d = |n: &str| {
+            format!("describe('{n}', function(){{\n  it('t', function(){{\n    {n}x;\n  }})\n}})\n")
+        };
+        let f = |n: &str| format!("function {n}() {{\n  {n}x;\n}}\n");
+        let base = [d("u0"), f("u1"), d("u2"), f("u3"), d("u4")].join("\n");
+        let ours = [d("u0"), d("new_o"), f("u1"), d("u2")].join("\n");
+        let theirs = [d("u0"), f("u1"), d("new_t"), d("u2")].join("\n");
+        assert!(!line_only(&base, &ours, &theirs).is_clean());
+        let hist = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+        assert!(hist.is_clean());
+        let r = run("m.js", &base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(hist.text), "{r:?}");
+    }
+
+    mod wrap_versus_delete {
+        //! Property: one side deletes a function (and, sometimes, the import
+        //! only it uses), the other wraps it in a block, re-indents it, and
+        //! maybe moves it to the end of the file; unrelated functions get
+        //! edited on either side. The merge is never clean.
+        use super::*;
+        use proptest::prelude::*;
+
+        #[derive(Debug, Clone, Copy)]
+        enum Lang {
+            Py,
+            Ts,
+        }
+
+        fn func(lang: Lang, i: usize, tag: &str, indent: &str) -> String {
+            // A function moved into a block loses its `export`.
+            let export = if indent.is_empty() { "export " } else { "" };
+            match lang {
+                Lang::Py => format!(
+                    "{indent}def f{i}(a):\n{indent}    b = dep{i}(a, {tag})\n{indent}    c = b + {i}\n{indent}    return c\n"
+                ),
+                Lang::Ts => format!(
+                    "{indent}{export}function f{i}(a: number): number {{\n{indent}  const b = dep{i}(a, {tag});\n{indent}  const c = b + {i};\n{indent}  return c;\n{indent}}}\n"
+                ),
+            }
+        }
+
+        fn import(lang: Lang, i: usize) -> String {
+            match lang {
+                Lang::Py => format!("from .m{i} import dep{i}\n"),
+                Lang::Ts => format!("import {{ dep{i} }} from \"./m{i}\";\n"),
+            }
+        }
+
+        fn wrap(lang: Lang, body: &str) -> String {
+            match lang {
+                Lang::Py => format!("if not TYPE_CHECKING:\n\n{body}"),
+                Lang::Ts => format!("if (process.env.DEBUG) {{\n{body}}}\n"),
+            }
+        }
+
+        /// `n` functions; `skip` is left out, `wrapped` goes in its place or
+        /// at the end; `tags[i]` edits function `i`'s body; `imports`
+        /// lists the imports kept.
+        fn file(
+            lang: Lang,
+            n: usize,
+            imports: &[usize],
+            tags: &[&str],
+            skip: Option<usize>,
+            wrapped: Option<(usize, bool)>,
+        ) -> String {
+            let indent = match lang {
+                Lang::Py => "    ",
+                Lang::Ts => "  ",
+            };
+            let sep = match lang {
+                Lang::Py => "\n\n",
+                Lang::Ts => "\n",
+            };
+            let mut parts = vec![imports.iter().map(|&i| import(lang, i)).collect::<String>()];
+            let block = |i: usize| wrap(lang, &func(lang, i, tags[i], indent));
+            for (i, tag) in tags.iter().enumerate().take(n) {
+                if skip == Some(i) {
+                    if let Some((w, false)) = wrapped {
+                        parts.push(block(w));
+                    }
+                    continue;
+                }
+                parts.push(func(lang, i, tag, ""));
+            }
+            if let Some((w, true)) = wrapped {
+                parts.push(block(w));
+            }
+            parts.retain(|p| !p.is_empty());
+            parts.join(sep)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+            #[test]
+            fn never_clean(
+                ts in any::<bool>(),
+                n in 2usize..6,
+                pick in 0usize..6,
+                drop_import in any::<bool>(),
+                to_end in any::<bool>(),
+                swap in any::<bool>(),
+                edit_ours in proptest::option::of(0usize..6),
+                edit_theirs in proptest::option::of(0usize..6),
+            ) {
+                let lang = if ts { Lang::Ts } else { Lang::Py };
+                let k = pick % n;
+                let all: Vec<usize> = (0..n).collect();
+                let base_tags = vec!["0"; n];
+                let tags = |edit: Option<usize>| {
+                    let mut t = base_tags.clone();
+                    // Edit another function, never the one in question.
+                    if let Some(e) = edit.map(|e| e % n).filter(|&e| e != k) {
+                        t[e] = "7";
+                    }
+                    t
+                };
+                let base = file(lang, n, &all, &base_tags, None, None);
+                let kept: Vec<usize> = all.iter().copied().filter(|&i| !drop_import || i != k).collect();
+                let deleted = file(lang, n, &kept, &tags(edit_ours), Some(k), None);
+                let wrapped = file(lang, n, &all, &tags(edit_theirs), Some(k), Some((k, to_end)));
+                let (o, t) = if swap { (&wrapped, &deleted) } else { (&deleted, &wrapped) };
+                let path = match lang { Lang::Py => "m.py", Lang::Ts => "m.ts" };
+                let r = run(path, &base, o, t);
+                prop_assert!(
+                    r.outcome.conflicts() > 0,
+                    "false clean merge ({:?})\n--- base\n{base}--- ours\n{o}--- theirs\n{t}--- merged\n{}",
+                    r.strategy,
+                    r.outcome.text()
+                );
+            }
+
+            #[test]
+            fn identical_wraps_merge_clean(
+                ts in any::<bool>(),
+                n in 2usize..6,
+                pick in 0usize..6,
+                to_end in any::<bool>(),
+            ) {
+                let lang = if ts { Lang::Ts } else { Lang::Py };
+                let k = pick % n;
+                let all: Vec<usize> = (0..n).collect();
+                let tags = vec!["0"; n];
+                let base = file(lang, n, &all, &tags, None, None);
+                let wrapped = file(lang, n, &all, &tags, Some(k), Some((k, to_end)));
+                let mut ours_tags = tags.clone();
+                let other = (k + 1) % n;
+                ours_tags[other] = "7";
+                let ours = file(lang, n, &all, &ours_tags, Some(k), Some((k, to_end)));
+                let path = match lang { Lang::Py => "m.py", Lang::Ts => "m.ts" };
+                let r = run(path, &base, &ours, &wrapped);
+                prop_assert_eq!(r.outcome, MergeOutcome::Clean(ours.clone()));
+            }
+
+            /// One side wraps function `k`, the other edits other functions
+            /// and maybe `k`. A clean merge is exactly the wrapped file with
+            /// those edits; an in-place wrap next to edits elsewhere is clean.
+            #[test]
+            fn wrap_versus_edits_is_clean_only_when_right(
+                ts in any::<bool>(),
+                n in 2usize..6,
+                pick in 0usize..6,
+                to_end in any::<bool>(),
+                swap in any::<bool>(),
+                edits in proptest::collection::vec(0usize..6, 0..3),
+            ) {
+                let lang = if ts { Lang::Ts } else { Lang::Py };
+                let k = pick % n;
+                let all: Vec<usize> = (0..n).collect();
+                let base_tags = vec!["0"; n];
+                let mut tags = base_tags.clone();
+                for e in &edits {
+                    tags[e % n] = "7";
+                }
+                let base = file(lang, n, &all, &base_tags, None, None);
+                let wrapped = file(lang, n, &all, &base_tags, Some(k), Some((k, to_end)));
+                let edited = file(lang, n, &all, &tags, None, None);
+                let want = file(lang, n, &all, &tags, Some(k), Some((k, to_end)));
+                let (o, t) = if swap { (&edited, &wrapped) } else { (&wrapped, &edited) };
+                let path = match lang { Lang::Py => "m.py", Lang::Ts => "m.ts" };
+                let r = run(path, &base, o, t);
+                let ctx = format!(
+                    "({:?})\n--- base\n{base}--- ours\n{o}--- theirs\n{t}--- merged\n{}",
+                    r.strategy,
+                    r.outcome.text()
+                );
+                if let MergeOutcome::Clean(text) = &r.outcome {
+                    prop_assert_eq!(text, &want, "wrong clean merge {}", ctx);
+                }
+                // An in-place wrap merges clean next to edits elsewhere, and
+                // in Python (where the wrap is matched as a rename) next to
+                // an edit of the wrapped function itself.
+                if !to_end && (tags[k] == "0" || matches!(lang, Lang::Py)) {
+                    prop_assert!(r.outcome.conflicts() == 0, "false conflict {}", ctx);
+                }
+            }
+        }
+    }
+
+    /// Definitions nested in top-level blocks: a wrap is a rename of the same
+    /// function, and a unit spliced into the wrong block never merges clean.
+    mod nested_blocks {
+        use super::*;
+
+        const PY_BASE: &str =
+            "import os\n\n\ndef f(a):\n    x = a + 1\n    return x\n\n\ndef g():\n    return 2\n";
+        const PY_WRAPPED: &str = "import os\n\n\nif not TYPE_CHECKING:\n\n    def f(a):\n        x = a + 1\n        return x\n\n\ndef g():\n    return 2\n";
+
+        #[test]
+        fn wrap_is_matched_as_a_rename_of_the_same_function() {
+            let parse = |s| parse_entities(Language::Python, s).unwrap();
+            let (b, w) = (parse(PY_BASE), parse(PY_WRAPPED));
+            let src = Sources {
+                base: PY_BASE,
+                ours: PY_WRAPPED,
+                theirs: PY_BASE,
+            };
+            let changes = crate::matching::match_entities(&b, &w, &b, src);
+            let f = changes
+                .iter()
+                .find(|c| c.base.is_some_and(|i| b[i].name == "f"))
+                .unwrap();
+            assert_eq!(
+                f.ours.index.map(|i| w[i].name.as_str()),
+                Some("if not TYPE_CHECKING/f")
+            );
+            assert!(matches!(
+                f.ours.change,
+                crate::matching::Change::Renamed { .. }
+            ));
+        }
+
+        #[test]
+        fn wrap_and_an_unrelated_edit_merge_clean() {
+            let edited = PY_BASE.replace("return 2", "return 22");
+            let want = PY_WRAPPED.replace("return 2", "return 22");
+            for (ours, theirs) in [(PY_WRAPPED, edited.as_str()), (edited.as_str(), PY_WRAPPED)] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+        }
+
+        #[test]
+        fn wrap_versus_an_edit_of_the_wrapped_function_merges_clean() {
+            // The indentation-aware unit merge re-indents the edit into the
+            // block.
+            let edited = PY_BASE.replace("x = a + 1", "x = a + 2");
+            let want = PY_WRAPPED.replace("x = a + 1", "x = a + 2");
+            for (ours, theirs) in [(PY_WRAPPED, edited.as_str()), (edited.as_str(), PY_WRAPPED)] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{r:?}");
+            }
+        }
+
+        #[test]
+        fn unwrap_versus_an_edit_inside_the_block_merges_clean() {
+            let edited = PY_WRAPPED.replace("return x", "return x * 3");
+            let want = PY_BASE.replace("return x", "return x * 3");
+            for (ours, theirs) in [(PY_BASE, edited.as_str()), (edited.as_str(), PY_BASE)] {
+                let r = run("m.py", PY_WRAPPED, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+        }
+
+        #[test]
+        fn typescript_wrap_versus_an_edit_of_the_wrapped_function_merges_clean() {
+            let base = "import { a } from \"./a\";\n\nexport function f(x: number): number {\n  const y = a(x);\n  const z = y + 1;\n  const w = z + y;\n  const v = w * z;\n  return z + v;\n}\n\nexport function g(): number {\n  return 2;\n}\n";
+            let wrapped = "import { a } from \"./a\";\n\nif (process.env.DEBUG) {\n  function f(x: number): number {\n    const y = a(x);\n    const z = y + 1;\n    const w = z + y;\n    const v = w * z;\n    return z + v;\n  }\n}\n\nexport function g(): number {\n  return 2;\n}\n";
+            let edited = base.replace("return z + v;", "return z * v;");
+            let want = wrapped.replace("return z + v;", "return z * v;");
+            for (ours, theirs) in [(wrapped, edited.as_str()), (edited.as_str(), wrapped)] {
+                let r = run("m.ts", base, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+        }
+
+        #[test]
+        fn wrap_versus_an_edit_of_the_same_line_conflicts() {
+            let wrapped = PY_WRAPPED.replace("x = a + 1", "x = a + 5");
+            let edited = PY_BASE.replace("x = a + 1", "x = a + 2");
+            for (ours, theirs) in [
+                (wrapped.as_str(), edited.as_str()),
+                (edited.as_str(), wrapped.as_str()),
+            ] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
+            }
+        }
+
+        #[test]
+        fn wrap_versus_a_statement_added_after_the_function_never_nests_it() {
+            // Theirs edits `f` and adds a top-level call right after it (folded
+            // into `f`'s unit). Re-indenting the merged unit would put the
+            // call under the `if`: it must stay at top level, or conflict.
+            let edited = PY_BASE.replace("    return x\n", "    return x - 1\n\n\nprint(f(1))\n");
+            for (ours, theirs) in [(PY_WRAPPED, edited.as_str()), (edited.as_str(), PY_WRAPPED)] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                if let MergeOutcome::Clean(text) = &r.outcome {
+                    assert!(text.contains("\nprint(f(1))\n"), "{text}");
+                    assert!(text.contains("        return x - 1\n"), "{text}");
+                }
+            }
+        }
+
+        #[test]
+        fn wrap_versus_delete_is_an_entity_conflict_with_the_header_inside() {
+            // The `if` header goes with the function it opens, so the
+            // conflict holds it and taking ours leaves no empty block.
+            for (ours, theirs) in [(WRAP_DELETED, WRAP_WRAPPED), (WRAP_WRAPPED, WRAP_DELETED)] {
+                let r = run("m.py", WRAP_BASE, ours, theirs);
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{r:?}");
+                let text = r.outcome.text();
+                let start = text.find("<<<<<<<").unwrap();
+                assert!(text[start..].contains("if not t.TYPE_CHECKING:"), "{text}");
+            }
+        }
+
+        #[test]
+        fn edits_inside_one_block_merge_clean() {
+            // Ours adds a function to the block, theirs edits another one.
+            let base = "if (FLAG) {\n  function a(): number {\n    return 1;\n  }\n\n  function b(): number {\n    return 2;\n  }\n}\n";
+            let ours = "if (FLAG) {\n  function a(): number {\n    return 1;\n  }\n\n  function n(): number {\n    return 9;\n  }\n\n  function b(): number {\n    return 2;\n  }\n}\n";
+            let theirs = base.replace("return 2", "return 22");
+            let want = ours.replace("return 2;", "return 22;");
+            for (o, t) in [(ours, theirs.as_str()), (theirs.as_str(), ours)] {
+                let r = run("m.ts", base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+        }
+
+        /// Ours adds `d` at the end of the block; theirs adds `e` at top
+        /// level right after the block. Spliced in theirs' order, `d` would
+        /// follow `e` and nest in it (Python) or leave the block (TS): both
+        /// parse. The block guard sends those to the line merge.
+        #[test]
+        fn a_definition_spliced_out_of_its_block_is_never_clean() {
+            let cases = [
+                (
+                    "m.py",
+                    "if X:\n\n    def a():\n        return 1\n\n\ndef c():\n    return 3\n",
+                    "if X:\n\n    def a():\n        return 1\n\n    def d():\n        return 4\n\n\ndef c():\n    return 3\n",
+                    "if X:\n\n    def a():\n        return 1\n\n\ndef e():\n    return 5\n\n\ndef c():\n    return 3\n",
+                    "    def d():\n",
+                ),
+                (
+                    "m.ts",
+                    "if (X) {\n  function a() {\n    return 1;\n  }\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "if (X) {\n  function a() {\n    return 1;\n  }\n\n  function d() {\n    return 4;\n  }\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "if (X) {\n  function a() {\n    return 1;\n  }\n}\n\nfunction e() {\n  return 5;\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "  function d() {\n",
+                ),
+                (
+                    "m.py",
+                    "for n in NS:\n\n    def a():\n        return 1\n\n\ndef c():\n    return 3\n",
+                    "for n in NS:\n\n    def a():\n        return 1\n\n    def d():\n        return 4\n\n\ndef c():\n    return 3\n",
+                    "for n in NS:\n\n    def a():\n        return 1\n\n\ndef e():\n    return 5\n\n\ndef c():\n    return 3\n",
+                    "for n in NS/d",
+                ),
+                (
+                    "m.ts",
+                    "{\n  function a() {\n    return 1;\n  }\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "{\n  function a() {\n    return 1;\n  }\n\n  function d() {\n    return 4;\n  }\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "{\n  function a() {\n    return 1;\n  }\n}\n\nfunction e() {\n  return 5;\n}\n\nfunction c() {\n  return 3;\n}\n",
+                    "{}/d",
+                ),
+                (
+                    "m.ts",
+                    "declare global {\n  interface a {\n    x: 1;\n  }\n}\n\ninterface c {\n  z: 3;\n}\n",
+                    "declare global {\n  interface a {\n    x: 1;\n  }\n\n  interface d {\n    w: 4;\n  }\n}\n\ninterface c {\n  z: 3;\n}\n",
+                    "declare global {\n  interface a {\n    x: 1;\n  }\n}\n\ninterface e {\n  v: 5;\n}\n\ninterface c {\n  z: 3;\n}\n",
+                    "declare global/d",
+                ),
+            ];
+            for (path, base, with_d, with_e, d) in cases {
+                for (ours, theirs) in [(with_d, with_e), (with_e, with_d)] {
+                    let r = run(path, base, ours, theirs);
+                    if let MergeOutcome::Clean(text) = &r.outcome {
+                        // Clean only if `d` is still in the block.
+                        let lang = Language::from_path(Path::new(path)).unwrap();
+                        let names: Vec<String> = parse_entities(lang, text)
+                            .unwrap()
+                            .into_iter()
+                            .map(|e| e.name)
+                            .collect();
+                        let d = match d {
+                            "    def d():\n" => "if X/d",
+                            "  function d() {\n" => "if (X)/d",
+                            d => d,
+                        };
+                        assert!(names.iter().any(|n| n == d), "{text}");
+                        assert!(names.iter().any(|n| n == "e"), "{text}");
+                    }
+                }
+            }
+        }
+
+        /// Loops (Python), bare blocks and `declare global` (TS) are
+        /// blocks too: wrapping is a rename, and edits to different
+        /// definitions inside one merge clean.
+        #[test]
+        fn loops_bare_blocks_and_declare_global_are_blocks() {
+            // Wrapping `f` in a `for` loop is a rename: clean with an
+            // unrelated edit or an edit of `f` (re-indented into the loop),
+            // a conflict when both sides change the same line of `f`.
+            let looped = PY_BASE.replace(
+                "def f(a):\n    x = a + 1\n    return x\n",
+                "for _ in range(2):\n\n    def f(a):\n        x = a + 1\n        return x\n",
+            );
+            assert_ne!(looped, PY_BASE);
+            let w = parse_entities(Language::Python, &looped).unwrap();
+            assert!(w.iter().any(|e| e.name == "for _ in range(2)/f"), "{w:?}");
+            let edited = PY_BASE.replace("return 2", "return 22");
+            let want = looped.replace("return 2", "return 22");
+            let in_f = PY_BASE.replace("x = a + 1", "x = a + 2");
+            let want_f = looped.replace("x = a + 1", "x = a + 2");
+            for (ours, theirs, want) in [
+                (looped.as_str(), edited.as_str(), &want),
+                (edited.as_str(), looped.as_str(), &want),
+                (looped.as_str(), in_f.as_str(), &want_f),
+                (in_f.as_str(), looped.as_str(), &want_f),
+            ] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+            let looped_edit = looped.replace("x = a + 1", "x = a + 5");
+            let clash = in_f;
+            for (ours, theirs) in [
+                (looped_edit.as_str(), clash.as_str()),
+                (clash.as_str(), looped_edit.as_str()),
+            ] {
+                let r = run("m.py", PY_BASE, ours, theirs);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
+            }
+
+            // `declare global`: ours adds an interface, theirs edits another.
+            // One-line interfaces stay whole `Type` entities (a multi-line
+            // one splits into members, see `parse::ecma`).
+            let base = "declare global {\n  interface Window { app: App }\n}\n\nexport {};\n";
+            let ours = "declare global {\n  interface Window { app: App }\n\n  interface Env { debug: boolean }\n}\n\nexport {};\n";
+            let theirs = base.replace("app: App", "app: App; store: Store");
+            let want = ours.replace("app: App", "app: App; store: Store");
+            for (o, t) in [(ours, theirs.as_str()), (theirs.as_str(), ours)] {
+                let r = run("m.ts", base, o, t);
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{r:?}");
+                assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            }
+            // Both edit `Window`: a conflict.
+            let other = base.replace("app: App", "app: App; bus: Bus");
+            let r = run("m.ts", base, &theirs, &other);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+
+            // A bare block: edits to two functions in it merge clean.
+            let base = "{\n  function a() {\n    return 1;\n  }\n\n  function b() {\n    return 2;\n  }\n}\n";
+            let ours = base.replace("return 1", "return 11");
+            let theirs = base.replace("return 2", "return 22");
+            let want = ours.replace("return 2", "return 22");
+            let r = run("m.ts", base, &ours, &theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want), "{r:?}");
+        }
+
+        /// A multi-line interface in a `declare global` block splits into
+        /// members (`declare global/Window.app`). A definition one side adds
+        /// after it, whose unit carries the interface's closer, merges at
+        /// the entity level with a member the other side adds at the
+        /// interface's end, in both directions (bead yonk-egdw). The same
+        /// holds at top level.
+        #[test]
+        fn definition_added_after_split_interface_merges_by_entity() {
+            let in_block =
+                "declare global {\n  interface Window {\n    app: App;\n  }\n}\n\nexport {};\n";
+            let top = "interface Window {\n  app: App;\n}\n\nexport {};\n";
+            let cases = [
+                (
+                    in_block,
+                    "  }\n}\n",
+                    "  }\n\n  interface Env {\n    debug: boolean;\n  }\n}\n",
+                    "    ",
+                ),
+                (
+                    in_block,
+                    "  }\n}\n",
+                    "  }\n\n  interface Env { debug: boolean }\n}\n",
+                    "    ",
+                ),
+                (
+                    in_block,
+                    "  }\n}\n",
+                    "  }\n\n  class Env {\n    debug = false;\n  }\n}\n",
+                    "    ",
+                ),
+                (
+                    in_block,
+                    "  }\n}\n",
+                    "  }\n\n  function env(): void;\n}\n",
+                    "    ",
+                ),
+                (
+                    top,
+                    "}\n\nexport",
+                    "}\n\ninterface Env {\n  debug: boolean;\n}\n\nexport",
+                    "  ",
+                ),
+                (
+                    top,
+                    "}\n\nexport",
+                    "}\n\nclass Env {\n  debug = false;\n}\n\nexport",
+                    "  ",
+                ),
+            ];
+            for (base, at, with_add, indent) in cases {
+                let added = base.replacen(at, with_add, 1);
+                assert_ne!(added, base);
+                let member = |src: &str, m: &str| {
+                    src.replacen("app: App;", &format!("app: App;\n{indent}{m}"), 1)
+                };
+                let edited = member(base, "store: Store;");
+                let want = member(&added, "store: Store;");
+                for (o, t) in [
+                    (added.as_str(), edited.as_str()),
+                    (edited.as_str(), added.as_str()),
+                ] {
+                    let r = run("m.ts", base, o, t);
+                    assert_eq!(r.strategy, MergeStrategy::Entity, "{with_add:?} {r:?}");
+                    assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+                }
+                // Both sides add a member with one name: still a conflict.
+                let mine = member(&added, "store: Mine;");
+                for (o, t) in [
+                    (mine.as_str(), edited.as_str()),
+                    (edited.as_str(), mine.as_str()),
+                ] {
+                    let r = run("m.ts", base, o, t);
+                    assert!(r.outcome.conflicts() > 0, "{with_add:?} {r:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn nested_types_are_blocks_but_quoted_modules_are_not() {
+            let ent = |name: &str| Entity {
+                kind: EntityKind::Type,
+                name: name.to_string(),
+                span: 0..0,
+            };
+            assert_eq!(
+                block_of(&ent("declare global/Window")),
+                Some("declare global")
+            );
+            assert_eq!(block_of(&ent("'a/b'")), None);
+            assert_eq!(block_of(&ent("Window")), None);
+        }
+
+        #[test]
+        fn blocks_kept_compares_block_scoped_names() {
+            let ent = |kind, name: &str| Entity {
+                kind,
+                name: name.to_string(),
+                span: 0..0,
+            };
+            let result = vec![
+                ent(EntityKind::Function, "e"),
+                ent(EntityKind::Function, "if X/d"),
+                ent(EntityKind::Interstitial, "a|b/c"),
+            ];
+            let s = |n: &str| Some(n.to_string());
+            assert!(blocks_kept(&[[s("if X/d"), None]], &result));
+            assert!(blocks_kept(&[[None, s("if X/d")]], &result));
+            // Renamed block on one side: either name will do.
+            assert!(blocks_kept(&[[s("if Y/d"), s("if X/d")]], &result));
+            // `d` lost its block, or a top-level unit gained one.
+            assert!(!blocks_kept(&[[s("if X/f"), None]], &result));
+            assert!(!blocks_kept(
+                &[[s("if X/d"), None], [s("if X/f"), None]],
+                &result
+            ));
+            assert!(!blocks_kept(&[], &result));
+            assert!(blocks_kept(&[], &result[..1]));
+            // Duplicates count.
+            let twice = vec![
+                ent(EntityKind::Function, "if X/d"),
+                ent(EntityKind::Function, "if X/d#2"),
+            ];
+            assert!(!blocks_kept(&[[s("if X/d"), None]], &twice));
+        }
+
+        #[test]
+        fn top_level_modules_with_a_slash_are_not_blocks() {
+            let e = Entity {
+                kind: EntityKind::Type,
+                name: "\"a/b\"".to_string(),
+                span: 0..0,
+            };
+            assert_eq!(block_of(&e), None);
+        }
+    }
+
+    /// Flask 3a9d54f / Chart.js 148c66f shape: both sides rewrite a comment
+    /// identically and ours also adds a line far above it. `git merge`
+    /// (merge-ort, histogram diff) merges this cleanly, `git merge-file`
+    /// (Myers) conflicts. Theirs also replaces the helper the top-level
+    /// `describe(...)` is folded into, so the entity merge conflicts.
+    fn histogram_case() -> (String, String, String) {
+        let doc_old = "/*\n    Old one.\n    Old two.\n\n    Example::\n\n        code()\n*/\n";
+        let doc_new = "/*\n    New one.\n\n    .. warning::\n\n        Careful.\n\n    In order.\n\n    .. code-block:: python\n\n        code()\n*/\n";
+        let base = format!("var a0 = 0;\nvar a1 = 1;\n{doc_old}{HELPER_BASE}");
+        let theirs = format!("var a0 = 0;\nvar a1 = 1;\n{doc_new}{HELPER_THEIRS}");
+        let ours = format!(
+            "\n{}",
+            base.replace(doc_old, doc_new)
+                .replace("other();", "other(2);")
+        );
+        (base, ours, theirs)
+    }
+
+    fn histogram(opts: &line::MergeOptions) -> line::MergeOptions {
+        line::MergeOptions {
+            diff_algorithm: line::DiffAlgorithm::Histogram,
+            ..*opts
+        }
+    }
+
+    #[test]
+    fn entity_conflict_where_only_git_merge_is_clean_returns_its_result() {
+        let (base, ours, theirs) = histogram_case();
+        let myers = line_only(&base, &ours, &theirs);
+        assert!(!myers.is_clean(), "git merge-file conflicts here");
+        let git_merge = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+        assert!(git_merge.is_clean(), "git merge (histogram) is clean here");
+        // Whichever diff the caller asked for, git merge's clean result wins
+        // over the entity conflict.
+        for diff_algorithm in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            let opts = MergeOptions {
+                line: line::MergeOptions {
+                    diff_algorithm,
+                    ..line::MergeOptions::default()
+                },
+                ..MergeOptions::default()
+            };
+            let r = merge_files_report(Path::new("t.js"), &base, &ours, &theirs, &opts).unwrap();
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(git_merge.text.clone()),
+                "{diff_algorithm:?}"
+            );
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::EntityConflict),
+                "{diff_algorithm:?}"
+            );
+            assert_eq!(r.line_conflicts, Some(0), "{diff_algorithm:?}");
+        }
+    }
+
+    #[test]
+    fn histogram_clean_result_with_a_semantic_break_keeps_the_conflict() {
+        // As above, but ours also adds a call to `helper`, which theirs
+        // deletes: git merge's clean result calls a missing function.
+        let (base, ours, theirs) = histogram_case();
+        let ours = ours.replace(
+            "    other(2);\n  })\n",
+            "    other(2);\n  })\n\n  it('c', function(){\n    helper();\n  })\n",
+        );
+        let git_merge = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+        assert!(git_merge.is_clean());
+        let r = run("t.js", &base, &ours, &theirs);
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+    }
+
+    /// Merge with the given line diff (default style and marker size).
+    fn run_with(
+        path: &str,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+        diff: line::DiffAlgorithm,
+    ) -> MergeReport {
+        let opts = MergeOptions {
+            line: line::MergeOptions {
+                diff_algorithm: diff,
+                ..line::MergeOptions::default()
+            },
+            ..MergeOptions::default()
+        };
+        merge_files_report(Path::new(path), base, ours, theirs, &opts).unwrap()
+    }
+
+    /// Git merge-file (Myers) conflicts on these, git merge (histogram) is
+    /// clean; checked here so the tests below test what they claim.
+    fn assert_histogram_only_clean(base: &str, ours: &str, theirs: &str) -> line::LineMerge {
+        assert!(
+            !line_only(base, ours, theirs).is_clean(),
+            "git merge-file conflicts here"
+        );
+        let h = line_merge(base, ours, theirs, &histogram(&Default::default()));
+        assert!(h.is_clean(), "git merge (histogram) is clean here");
+        h
+    }
+
+    #[test]
+    fn parse_error_fallback_takes_git_merge_clean_result() {
+        // The histogram case with a syntax error in theirs' helper.
+        let (base, ours, theirs) = histogram_case();
+        let theirs = theirs.replace("function assist(n) {", "function assist(n {");
+        assert!(parse_entities(Language::TypeScript, &theirs).is_err());
+        let git_merge = assert_histogram_only_clean(&base, &ours, &theirs);
+        for diff in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            let r = run_with("t.js", &base, &ours, &theirs, diff);
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::ParseError),
+                "{diff:?}"
+            );
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(git_merge.text.clone()),
+                "{diff:?}"
+            );
+            assert_eq!(r.line_conflicts, Some(0), "{diff:?}");
+            assert_eq!(r.entities, None, "{diff:?}");
+        }
+    }
+
+    /// Go, with the histogram-only doc rewrite on top and a second `init`
+    /// added by ours above the first (duplicate names that move: ambiguous).
+    /// `extra` goes into ours' new `init`.
+    fn ambiguous_histogram_case(extra: &str) -> (String, String, String) {
+        let doc_old = "/*\n    Old one.\n    Old two.\n\n    Example::\n\n        code()\n*/\n";
+        let doc_new = "/*\n    New one.\n\n    .. warning::\n\n        Careful.\n\n    In order.\n\n    .. code-block:: python\n\n        code()\n*/\n";
+        let init = "func init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n";
+        let helper = "\nfunc helper() int {\n\treturn 1\n}\n";
+        let base = format!("package p\n\nvar a0 = 0\nvar a1 = 1\n{doc_old}{init}{helper}");
+        let ours = format!(
+            "\npackage p\n\nvar a0 = 0\nvar a1 = 1\n{doc_new}func init() {{\n\tz(){extra}\n}}\n\n{init}{helper}"
+        );
+        let theirs = format!("package p\n\nvar a0 = 0\nvar a1 = 1\n{doc_new}{init}");
+        (base, ours, theirs)
+    }
+
+    #[test]
+    fn ambiguous_fallback_takes_git_merge_clean_result() {
+        let (base, ours, theirs) = ambiguous_histogram_case("");
+        let git_merge = assert_histogram_only_clean(&base, &ours, &theirs);
+        for diff in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            let r = run_with("f.go", &base, &ours, &theirs, diff);
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::Ambiguous),
+                "{diff:?}"
+            );
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(git_merge.text.clone()),
+                "{diff:?}"
+            );
+            assert_eq!(r.line_conflicts, Some(0), "{diff:?}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_fallback_keeps_the_conflict_when_git_merge_breaks_a_reference() {
+        // As above, but ours' new `init` calls `helper`, which theirs
+        // deletes: git merge's clean result calls a missing function, so
+        // git merge-file's conflict stands.
+        let (base, ours, theirs) = ambiguous_histogram_case("\n\thelper()");
+        let git_merge = assert_histogram_only_clean(&base, &ours, &theirs);
+        assert!(breaks(Language::Go, &base, &ours, &theirs, &git_merge.text));
+        let r = run_with("f.go", &base, &ours, &theirs, line::DiffAlgorithm::Myers);
+        assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+        let myers = line_only(&base, &ours, &theirs);
+        assert_eq!(r.outcome.text(), myers.text);
+        assert_eq!(r.outcome.conflicts(), myers.conflicts);
+        assert!(r.outcome.conflicts() > 0);
+    }
+
+    #[test]
+    fn unparsed_fallbacks_keep_git_merge_file_result_for_myers_callers() {
+        // yonk-q3r5: UnsupportedLanguage and TooLarge fallbacks do not take
+        // `git merge`'s histogram result when `git merge-file` conflicts.
+        // Neither can run a semantic check, and a histogram-only clean
+        // result can be a false clean merge no check catches: in this
+        // fixture ours deletes an if-wrapped `f0`, theirs moves and edits
+        // it. Histogram merges it cleanly although one side deleted the
+        // function the other edited; the semantic checks see nothing, and
+        // only the entity merge knows it must conflict.
+        let dir = "../../tests/fixtures/ts_wrapped_delete_vs_move_edit";
+        let read = |f: &str| {
+            std::fs::read_to_string(crate::test_support::manifest_dir().join(dir).join(f)).unwrap()
+        };
+        let (base, ours, theirs) = (read("base.ts"), read("ours.ts"), read("theirs.ts"));
+        let git_merge = assert_histogram_only_clean(&base, &ours, &theirs);
+        assert!(!breaks(
+            Language::TypeScript,
+            &base,
+            &ours,
+            &theirs,
+            &git_merge.text
+        ));
+        let entity = run_with("f.ts", &base, &ours, &theirs, line::DiffAlgorithm::Myers);
+        assert!(entity.outcome.conflicts() > 0, "{entity:?}");
+
+        // The same text with no parser for its language, or over the size
+        // limit: git merge-file's conflict stands for a Myers caller...
+        let myers = line_only(&base, &ours, &theirs);
+        let unsupported = run_with("f.txt", &base, &ours, &theirs, line::DiffAlgorithm::Myers);
+        assert_eq!(
+            unsupported.strategy,
+            MergeStrategy::Line(FallbackReason::UnsupportedLanguage)
+        );
+        let small = MergeOptions {
+            max_file_bytes: 16,
+            ..MergeOptions::default()
+        };
+        let too_large =
+            merge_files_report(Path::new("f.ts"), &base, &ours, &theirs, &small).unwrap();
+        assert_eq!(
+            too_large.strategy,
+            MergeStrategy::Line(FallbackReason::TooLarge)
+        );
+        for r in [&unsupported, &too_large] {
+            assert_eq!(r.outcome.text(), myers.text);
+            assert!(r.outcome.conflicts() > 0);
+        }
+        // ...while a caller that merges like `git merge` (histogram, as the
+        // merge driver does) gets exactly git merge's result.
+        let driver = run_with(
+            "f.txt",
+            &base,
+            &ours,
+            &theirs,
+            line::DiffAlgorithm::Histogram,
+        );
+        assert_eq!(driver.outcome, MergeOutcome::Clean(git_merge.text));
+    }
+
+    #[test]
+    fn move_versus_delete_conflicts_whichever_diff_git_uses() {
+        // bench-falseclean's relocation rule outranks "never worse than
+        // git": when one side moved a unit the other deleted, git's clean
+        // result (Myers or histogram) is not trusted.
+        let base =
+            "def f():\n    return t1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n";
+        let deleted = "def g():\n    return 2\n\n\ndef h():\n    return 3\n";
+        let moved = "def g():\n    return 2\n\n\ndef h():\n    return 3\n\n\nif FLAG:\n\n    def f():\n        return t1\n";
+        for diff_algorithm in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            let line = line::MergeOptions {
+                diff_algorithm,
+                ..line::MergeOptions::default()
+            };
+            let opts = MergeOptions {
+                line,
+                ..MergeOptions::default()
+            };
+            for (ours, theirs) in [(deleted, moved), (moved, deleted)] {
+                assert!(line_merge(base, ours, theirs, &line).is_clean());
+                assert!(line_merge(base, ours, theirs, &histogram(&line)).is_clean());
+                let r = merge_files_report(Path::new("m.py"), base, ours, theirs, &opts).unwrap();
+                assert_eq!(r.outcome.conflicts(), 1, "{diff_algorithm:?}");
+                assert_eq!(r.strategy, MergeStrategy::Entity);
+            }
+        }
+    }
+
+    #[test]
+    fn git_false_clean_merges_the_entity_merge_catches_stay_conflicts() {
+        // (name, base, ours, theirs): git's whole-file line merge (Myers,
+        // or histogram as `git merge` runs it) is clean on each, but wrong.
+        // Found by the yonk-ifd.2 property tests.
+        let cases = [
+            (
+                // Theirs deletes `f2` (and adds a line to `f1` that `f2`
+                // also has), ours adds a line to `f2`; git grafts ours' line
+                // onto `f1`.
+                "delete versus edit",
+                "# generated\n\n\ndef f0(x):\n    v1 = 1\n    return x\n\n\ndef f1(x):\n    v2 = 2\n    return x\n\n\ndef f2(x):\n    x = x + 1\n    return x\n",
+                "# generated\n\n\ndef f0(x):\n    v1 = 1\n    return x\n\n\ndef f1(x):\n    v2 = 2\n    return x\n\n\ndef f2(x):\n    x = x + 1\n    v3 = 3\n    return x\n",
+                "# generated\n\n\ndef f0(x):\n    v1 = 1\n    return x\n\n\ndef f1(x):\n    v2 = 2\n    x = x + 1\n    return x\n",
+            ),
+            (
+                // Both edit `f1`; merged alone, its edits conflict. The
+                // whole-file histogram merge lines them up differently
+                // (theirs' edit to `f0` shifts the alignment) and comes out
+                // clean.
+                "overlapping edits",
+                "# generated\n\n\ndef f0(x):\n    v1 = 1\n    return x\n\n\ndef f1(x):\n    v2 = 2\n    x = x + 1\n    x = x + 1\n    x = x + 1\n    return x\n",
+                "# generated\n\n\ndef f0(x):\n    v1 = 1\n    return x\n\n\ndef f1(x):\n    v2 = 2\n    v4 = 4\n    x = x + 1\n    x = x + 1\n    return x\n",
+                "# generated\n\n\ndef f0(x):\n    v3 = 3\n    return x\n\n\ndef f1(x):\n    x = x + 1\n    v2 = 2\n    x = x + 1\n    x = x + 1\n    return x\n",
+            ),
+        ];
+        for (name, base, ours, theirs) in cases {
+            let git_merge = line_merge(base, ours, theirs, &histogram(&Default::default()));
+            assert!(
+                line_only(base, ours, theirs).is_clean() || git_merge.is_clean(),
+                "{name}"
+            );
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let r = run("m.py", base, o, t);
+                assert!(r.outcome.conflicts() > 0, "{name}: {r:?}");
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{name}");
+                // Caught on structure, not by a semantic check: counted as
+                // a refused clean merge, not a break (bead yonk-k4fz).
+                assert_eq!(r.breaks, 0, "{name}: {r:?}");
+                assert!(r.refused_clean, "{name}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rename_the_matcher_missed_versus_edit_takes_git_result() {
+        // Found by `never_worse_than_git`: theirs renames `u2` (and adds a
+        // function before it, so the `describe` calls folded into its unit
+        // move), ours edits `u2`'s body. Git merges the edit into the
+        // renamed function; so does Yonk.
+        let describes = "describe('u0', function(){\n  it('t', function(){\n    v0;\n  })\n})\n\n";
+        let base = format!("{describes}function u2() {{\n  v2x0;\n  v2x1;\n  v2x2;\n}}\n");
+        let ours = base.replace("v2x2;", "v2x2_o;");
+        let theirs = format!(
+            "{describes}function added() {{\n  n;\n}}\n\nfunction u2_t() {{\n  v2x0;\n  v2x1;\n  v2x2;\n}}\n"
+        );
+        let git = line_only(&base, &ours, &theirs);
+        assert!(git.is_clean());
+        let r = run("m.js", &base, &ours, &theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{r:?}");
+    }
+
+    mod never_worse_than_git {
+        //! Property: for random 3-way inputs (functions and repeated
+        //! top-level statements in JS, Python and Go; each side keeps,
+        //! edits, deletes, renames or adds units), if `git merge-file` is
+        //! clean, Yonk is clean, and likewise for `git merge`'s histogram
+        //! line merge. The exceptions are real breaks git merges silently:
+        //! its clean result fails a semantic check, one side deleted a
+        //! function whose code the other edited, or (histogram only) both
+        //! edited one function and its edits conflict when merged alone. Uses the real `git
+        //! merge-file` when git is installed, and Yonk's line merge (which
+        //! matches it) as well.
+        use super::*;
+        use proptest::prelude::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Lang {
+            Js,
+            Py,
+            Go,
+        }
+
+        /// One unit: a function (`func`) or a top-level statement, with its
+        /// name and body lines.
+        #[derive(Debug, Clone)]
+        struct Unit {
+            func: bool,
+            name: String,
+            body: Vec<String>,
+        }
+
+        fn render(lang: Lang, units: &[Unit]) -> String {
+            let mut parts = Vec::new();
+            if lang == Lang::Go {
+                parts.push("package p\n".to_owned());
+            }
+            for u in units {
+                let mut s = String::new();
+                match (lang, u.func) {
+                    (Lang::Js, true) => {
+                        s += &format!("function {}() {{\n", u.name);
+                        for l in &u.body {
+                            s += &format!("  {l};\n");
+                        }
+                        s += "}\n";
+                    }
+                    (Lang::Js, false) => {
+                        s += &format!(
+                            "describe('{}', function(){{\n  it('t', function(){{\n",
+                            u.name
+                        );
+                        for l in &u.body {
+                            s += &format!("    {l};\n");
+                        }
+                        s += "  })\n})\n";
+                    }
+                    (Lang::Py, true) => {
+                        s += &format!("def {}():\n", u.name);
+                        for l in &u.body {
+                            s += &format!("    {l}\n");
+                        }
+                    }
+                    (Lang::Py, false) => {
+                        s += &format!("register(\"{}\", [\n", u.name);
+                        for l in &u.body {
+                            s += &format!("    \"{l}\",\n");
+                        }
+                        s += "])\n";
+                    }
+                    (Lang::Go, true) => {
+                        s += &format!("func {}() {{\n", u.name);
+                        for l in &u.body {
+                            s += &format!("\t_ = \"{l}\"\n");
+                        }
+                        s += "}\n";
+                    }
+                    (Lang::Go, false) => {
+                        s += &format!("var {} = []string{{\n", u.name);
+                        for l in &u.body {
+                            s += &format!("\t\"{l}\",\n");
+                        }
+                        s += "}\n";
+                    }
+                }
+                parts.push(s);
+            }
+            parts.join(if lang == Lang::Py { "\n\n" } else { "\n" })
+        }
+
+        /// Apply one side's ops: per unit, 0-3 keep, 4 edit a line, 5 edit
+        /// the last line, 6 delete, 7 rename, 8 add a unit after it.
+        fn edit(units: &[Unit], ops: &[(u8, u8)], side: &str) -> Vec<Unit> {
+            let mut out = Vec::new();
+            for (i, u) in units.iter().enumerate() {
+                let (op, arg) = ops.get(i).copied().unwrap_or((0, 0));
+                let mut u = u.clone();
+                match op {
+                    4 | 5 => {
+                        let j = if op == 5 {
+                            u.body.len() - 1
+                        } else {
+                            arg as usize % u.body.len()
+                        };
+                        u.body[j] = format!("{}_{side}{arg}", u.body[j]);
+                    }
+                    6 => continue,
+                    7 => u.name = format!("{}_{side}", u.name),
+                    _ => {}
+                }
+                out.push(u);
+                if op == 8 {
+                    out.push(Unit {
+                        func: arg % 2 == 0,
+                        name: format!("new_{side}{i}"),
+                        body: vec![format!("n_{side}{i}"), format!("m_{side}{i}")],
+                    });
+                }
+            }
+            out
+        }
+
+        /// The real `git merge-file`'s verdict, or `None` without git.
+        fn git_merge_file_clean(base: &str, ours: &str, theirs: &str) -> Option<bool> {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "yonk-never-worse-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).ok()?;
+            let files = [("o", ours), ("b", base), ("t", theirs)];
+            for (f, text) in files {
+                std::fs::write(dir.join(f), text).ok()?;
+            }
+            let status = std::process::Command::new("git")
+                .current_dir(&dir)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.join("none"))
+                .args(["merge-file", "-q", "-p", "o", "b", "t"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let _ = std::fs::remove_dir_all(&dir);
+            // 0: clean, 1..=127: conflicts, anything else: git failed.
+            match status.ok()?.code()? {
+                0 => Some(true),
+                1..=127 => Some(false),
+                _ => None,
+            }
+        }
+
+        fn ops() -> impl Strategy<Value = Vec<(u8, u8)>> {
+            proptest::collection::vec((0u8..9, any::<u8>()), 6)
+        }
+
+        #[test]
+        fn js_describe_it_blocks_merge_like_git() {
+            // yonk-g7fs: a random run once failed on a JS input with
+            // `describe(...)`/`it(...)` blocks (seed cc 75779444..., never
+            // saved). It does not reproduce on main since yonk-slg.27; an
+            // exhaustive sweep of JS inputs with up to 3 units (and 3M
+            // random ones with 4 to 6) found no failure. This pins the
+            // family: describe-only and function-then-describe files,
+            // each side doing nothing or one op (edit, edit last line,
+            // delete, rename, add a function or a describe after) to one
+            // unit, checked against git merge-file and `git merge`.
+            let one_op = [(4, 1), (5, 0), (6, 0), (7, 0), (8, 0), (8, 1)];
+            let mut sides = vec![vec![]];
+            for unit in 0..3 {
+                for op in one_op {
+                    let mut ops = vec![(0, 0); 3];
+                    ops[unit] = op;
+                    sides.push(ops);
+                }
+            }
+            for kinds in [[false, false, false], [true, false, false]] {
+                for o in &sides {
+                    for t in &sides {
+                        let r = check(Lang::Js, &kinds, o, t);
+                        assert!(r.is_ok(), "Js {kinds:?} {o:?} {t:?}: {r:?}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn both_delete_a_function_and_ours_deletes_a_describe_block() {
+            // yonk-azan (and duplicate yonk-hxat): JS, kinds = [func, func,
+            // describe, describe]; both delete `u1`, ours also deletes the
+            // `describe('u3')` block. Once a whole-file conflict where git
+            // was clean. Ours may also keep or edit `u0` and `u2`; theirs
+            // does anything to `u0`, `u2` and `u3`. Whenever either git line
+            // merge is clean and passes the semantic checks, Yonk is clean.
+            let units: Vec<Unit> = [true, true, false, false]
+                .iter()
+                .enumerate()
+                .map(|(i, &func)| Unit {
+                    func,
+                    name: format!("u{i}"),
+                    body: (0..3).map(|j| format!("v{i}x{j}")).collect(),
+                })
+                .collect();
+            let base = render(Lang::Js, &units);
+            let language = Language::from_path(Path::new("m.js")).unwrap();
+            // keep, edit a line, edit the last line, delete, rename, add a
+            // function after, add a describe block after.
+            let any_op = [(0, 0), (4, 1), (5, 0), (6, 0), (7, 0), (8, 0), (8, 1)];
+            let mut checked = 0;
+            for o0 in [(0, 0), (4, 0)] {
+                for o2 in [(0, 0), (4, 2)] {
+                    let ours = render(Lang::Js, &edit(&units, &[o0, (6, 0), o2, (6, 0)], "o"));
+                    for t0 in any_op {
+                        for t2 in any_op {
+                            for t3 in any_op {
+                                let theirs_ops = [t0, (6, 0), t2, t3];
+                                let theirs = render(Lang::Js, &edit(&units, &theirs_ops, "t"));
+                                let myers = line_only(&base, &ours, &theirs);
+                                let hist = line_merge(
+                                    &base,
+                                    &ours,
+                                    &theirs,
+                                    &histogram(&Default::default()),
+                                );
+                                let git_clean = [&myers, &hist].iter().any(|g| {
+                                    g.is_clean()
+                                        && !breaks(language, &base, &ours, &theirs, &g.text)
+                                });
+                                if !git_clean {
+                                    continue;
+                                }
+                                checked += 1;
+                                let r = run("m.js", &base, &ours, &theirs);
+                                assert_eq!(
+                                    r.outcome.conflicts(),
+                                    0,
+                                    "ours {:?}, theirs {theirs_ops:?}\n--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
+                                    [o0, (6, 0), o2, (6, 0)],
+                                    r.outcome.text()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(checked >= 30, "only {checked} inputs were clean for git");
+
+            // The plainest instance: theirs only deletes `u1`. Git's result
+            // is ours; so is Yonk's.
+            let ours = render(
+                Lang::Js,
+                &edit(&units, &[(0, 0), (6, 0), (0, 0), (6, 0)], "o"),
+            );
+            let theirs = render(Lang::Js, &edit(&units, &[(0, 0), (6, 0)], "t"));
+            let git = line_only(&base, &ours, &theirs);
+            assert_eq!(git.text, ours);
+            let r = run("m.js", &base, &ours, &theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(ours), "{r:?}");
+        }
+
+        #[test]
+        fn both_delete_a_python_function_and_theirs_edits_a_later_call() {
+            // yonk-o8cr: the shrunk case of seed `cc c348764a...` (found
+            // while building yonk-07a). Python, kinds = [func, call, func,
+            // call, call]; both delete `u2`, theirs edits the first line of
+            // `register("u4", ...)`. Git merge-file is clean; so is Yonk.
+            // Run in every language, as `known_shapes_merge_like_git` does.
+            let kinds = [true, false, true, false, false];
+            let ours = [(0, 0), (0, 0), (6, 0), (0, 0), (0, 0), (0, 0)];
+            let theirs = [(0, 0), (0, 0), (6, 0), (0, 0), (4, 0), (0, 0)];
+            for lang in [Lang::Py, Lang::Js, Lang::Go] {
+                let r = check(lang, &kinds, &ours, &theirs);
+                assert!(r.is_ok(), "{lang:?}: {r:?}");
+            }
+            // The Python input itself: git's line merge is clean, and Yonk
+            // gives git's result (both deletions, theirs' edit).
+            let units: Vec<Unit> = kinds
+                .iter()
+                .enumerate()
+                .map(|(i, &func)| Unit {
+                    func,
+                    name: format!("u{i}"),
+                    body: (0..3).map(|j| format!("v{i}x{j}")).collect(),
+                })
+                .collect();
+            let base = render(Lang::Py, &units);
+            let o = render(Lang::Py, &edit(&units, &ours, "o"));
+            let t = render(Lang::Py, &edit(&units, &theirs, "t"));
+            let git = line_only(&base, &o, &t);
+            assert!(git.is_clean(), "{}", git.text);
+            let r = run("m.py", &base, &o, &t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{r:?}");
+        }
+
+        #[test]
+        fn both_delete_u1_and_ours_adds_a_function_after_a_describe() {
+            // yonk-kjk3: a random seed once failed with JS, kinds = [func,
+            // func, describe, describe], ours_ops = [keep, delete, (8, 44),
+            // ..], theirs_ops = [keep, delete, ..]: both delete `u1`, ours
+            // adds a function after `describe('u2')`; Yonk added a conflict
+            // over `git merge-file`. The report cut off the rest of the ops,
+            // so this pins every op for ours' `u3` and theirs' `u2`, `u3`,
+            // both ways round, in JS (the reported case: every language).
+            use Lang::{Go, Js, Py};
+            const K: (u8, u8) = (0, 0);
+            const DEL: (u8, u8) = (6, 0);
+            let kinds = [true, true, false, false];
+            let any_op = [
+                K,
+                (4, 0),
+                (4, 1),
+                (4, 2),
+                (5, 0),
+                DEL,
+                (7, 0),
+                (8, 0),
+                (8, 1),
+            ];
+            // The reported case itself, the rest of its ops kept.
+            for lang in [Js, Py, Go] {
+                let r = check(lang, &kinds, &[K, DEL, (8, 44)], &[K, DEL]);
+                assert!(r.is_ok(), "{lang:?}: {r:?}");
+            }
+            let lang = Js;
+            for o3 in any_op {
+                let ours = [K, DEL, (8, 44), o3];
+                for t2 in any_op {
+                    for t3 in any_op {
+                        let theirs = [K, DEL, t2, t3];
+                        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                            let r = check(lang, &kinds, o, t);
+                            assert!(r.is_ok(), "{lang:?} ours {o:?} theirs {t:?}: {r:?}");
+                        }
+                    }
+                }
+            }
+        }
+
+        type Case = (Lang, Vec<bool>, Vec<(u8, u8)>, Vec<(u8, u8)>);
+
+        fn cases() -> impl Strategy<Value = Case> {
+            (
+                prop_oneof![Just(Lang::Js), Just(Lang::Py), Just(Lang::Go)],
+                proptest::collection::vec(any::<bool>(), 2..7),
+                ops(),
+                ops(),
+            )
+        }
+
+        /// The property for one input: `kinds` says which base units are
+        /// functions, each side's ops are applied to them by `edit`.
+        fn check(
+            lang: Lang,
+            kinds: &[bool],
+            ours_ops: &[(u8, u8)],
+            theirs_ops: &[(u8, u8)],
+        ) -> Result<(), TestCaseError> {
+            let units: Vec<Unit> = kinds
+                .iter()
+                .enumerate()
+                .map(|(i, &func)| Unit {
+                    func,
+                    name: format!("u{i}"),
+                    body: (0..3).map(|j| format!("v{i}x{j}")).collect(),
+                })
+                .collect();
+            let base = render(lang, &units);
+            let ours = render(lang, &edit(&units, ours_ops, "o"));
+            let theirs = render(lang, &edit(&units, theirs_ops, "t"));
+            let path = match lang {
+                Lang::Js => "m.js",
+                Lang::Py => "m.py",
+                Lang::Go => "m.go",
+            };
+            let myers = line_only(&base, &ours, &theirs);
+            let real = git_merge_file_clean(&base, &ours, &theirs);
+            if let Some(real) = real {
+                // Yonk's line merge is git merge-file's.
+                prop_assert_eq!(real, myers.is_clean());
+            }
+            let r = run(path, &base, &ours, &theirs);
+            // A function one side deleted and the other edited: git's
+            // line merge may graft the edit onto a neighbour, a false
+            // clean merge; the conflict is right.
+            let op = |ops: &[(u8, u8)], i: usize| ops.get(i).map_or(0, |o| o.0);
+            let delete_vs_edit = units.iter().enumerate().any(|(i, u)| {
+                let (o, t) = (op(ours_ops, i), op(theirs_ops, i));
+                u.func && ((o == 6 && matches!(t, 4 | 5)) || (t == 6 && matches!(o, 4 | 5)))
+            });
+            // Both edited one function: `git merge` (histogram) may line
+            // up edits that conflict when merging that function alone.
+            let both_edit = units.iter().enumerate().any(|(i, u)| {
+                u.func && matches!(op(ours_ops, i), 4 | 5) && matches!(op(theirs_ops, i), 4 | 5)
+            });
+            let language = Language::from_path(Path::new(path)).unwrap();
+            if myers.is_clean() && r.outcome.conflicts() > 0 && !delete_vs_edit {
+                prop_assert!(
+                    breaks(language, &base, &ours, &theirs, &myers.text),
+                    "added a conflict over git merge-file ({:?})\n--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
+                    r.strategy,
+                    r.outcome.text()
+                );
+            }
+            // The same against `git merge`'s histogram line merge.
+            let hist = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+            if hist.is_clean() && r.outcome.conflicts() > 0 && !delete_vs_edit && !both_edit {
+                prop_assert!(
+                    breaks(language, &base, &ours, &theirs, &hist.text),
+                    "added a conflict over git merge ({:?})\n--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
+                    r.strategy,
+                    r.outcome.text()
+                );
+            }
+            Ok(())
+        }
+
+        /// The seeds CI runs on every change, so a PR only fails for what
+        /// it broke. `PROPTEST_RNG_SEED=<n>` runs that one seed instead, and
+        /// `YONK_PROPTEST_RANDOM=1` one fresh random seed (named in the
+        /// failure): the non-blocking `Proptest (random seeds)` workflow
+        /// does, to find new shapes.
+        const SEEDS: [u64; 4] = [0x5eed_0001, 0x5eed_0002, 0x6a7e_c0de, 0x0bad_5eed];
+
+        fn seeds() -> Vec<proptest::test_runner::RngSeed> {
+            use proptest::test_runner::RngSeed;
+            let base = ProptestConfig::default();
+            if matches!(base.rng_seed, RngSeed::Fixed(_)) {
+                vec![base.rng_seed]
+            } else if std::env::var_os("YONK_PROPTEST_RANDOM").is_some() {
+                // A fresh seed, printed on failure: replay it with
+                // `PROPTEST_RNG_SEED=<seed>`.
+                use std::hash::{BuildHasher, Hasher};
+                let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+                h.write_u128(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos()),
+                );
+                vec![RngSeed::Fixed(h.finish())]
+            } else {
+                SEEDS.iter().map(|&s| RngSeed::Fixed(s)).collect()
+            }
+        }
+
+        #[test]
+        fn clean_for_git_merge_file_is_clean_for_yonk() {
+            use proptest::test_runner::TestRunner;
+            for seed in seeds() {
+                // 256 cases per seed unless PROPTEST_CASES says otherwise.
+                let config = ProptestConfig {
+                    rng_seed: seed,
+                    // Replays merge.txt's saved cases first.
+                    source_file: Some(file!()),
+                    ..ProptestConfig::default()
+                };
+                let mut runner = TestRunner::new(config);
+                if let Err(e) =
+                    runner.run(&cases(), |(lang, kinds, o, t)| check(lang, &kinds, &o, &t))
+                {
+                    panic!("PROPTEST_RNG_SEED={seed}: {e}");
+                }
+            }
+        }
+
+        /// Nested test suites (bead yonk-slg.63): `describe` blocks whose
+        /// `it` cases and nested `describe` merge case by case. Cases are
+        /// (suite path, name, body); `render_suites` lays them out under
+        /// `describe('s0')` (with a nested `describe('inner')`) and
+        /// `describe('s1')`.
+        type Cases = Vec<(&'static str, String, Vec<String>)>;
+
+        fn render_suites(cases: &Cases) -> String {
+            let block = |path: &str, indent: &str| {
+                let mut s = String::new();
+                for (p, name, body) in cases.iter().filter(|c| c.0 == path) {
+                    let _ = p;
+                    s += &format!("\n{indent}it('{name}', function(){{\n");
+                    for l in body {
+                        s += &format!("{indent}  {l};\n");
+                    }
+                    s += &format!("{indent}}})\n");
+                }
+                s
+            };
+            format!(
+                "'use strict';\n\ndescribe('s0', function(){{\n  before(setup);\n{}\n  describe('inner', function(){{{}  }})\n}})\n\ndescribe('s1', function(){{{}}})\n",
+                block("s0", "  "),
+                block("inner", "    "),
+                block("s1", "  "),
+            )
+        }
+
+        fn base_cases() -> Cases {
+            let mut out = Cases::new();
+            for (path, n) in [("s0", 3), ("inner", 2), ("s1", 2)] {
+                for i in 0..n {
+                    let name = format!("{path} c{i}");
+                    let body = (0..3).map(|j| format!("{path}_c{i}_x{j}")).collect();
+                    out.push((path, name, body));
+                }
+            }
+            out
+        }
+
+        /// One side's ops on the cases: 0-3 keep, 4 edit a line, 5 edit the
+        /// last line, 6 delete, 7 rename, 8 add a case after it.
+        fn edit_cases(cases: &Cases, ops: &[(u8, u8)], side: &str) -> Cases {
+            let mut out = Cases::new();
+            for (i, c) in cases.iter().enumerate() {
+                let (op, arg) = ops.get(i).copied().unwrap_or((0, 0));
+                let mut c = c.clone();
+                match op {
+                    4 | 5 => {
+                        let j = if op == 5 {
+                            c.2.len() - 1
+                        } else {
+                            arg as usize % c.2.len()
+                        };
+                        c.2[j] = format!("{}_{side}{arg}", c.2[j]);
+                    }
+                    6 => continue,
+                    7 => c.1 = format!("{} {side}", c.1),
+                    _ => {}
+                }
+                let path = c.0;
+                out.push(c);
+                if op == 8 {
+                    let body = vec![format!("n_{side}{i}"), format!("m_{side}{i}")];
+                    out.push((path, format!("new {side}{i}"), body));
+                }
+            }
+            out
+        }
+
+        fn check_suites(
+            ours_ops: &[(u8, u8)],
+            theirs_ops: &[(u8, u8)],
+        ) -> Result<(), TestCaseError> {
+            let cases = base_cases();
+            let base = render_suites(&cases);
+            let ours = render_suites(&edit_cases(&cases, ours_ops, "o"));
+            let theirs = render_suites(&edit_cases(&cases, theirs_ops, "t"));
+            let myers = line_only(&base, &ours, &theirs);
+            if let Some(real) = git_merge_file_clean(&base, &ours, &theirs) {
+                prop_assert_eq!(real, myers.is_clean());
+            }
+            let r = run("t.js", &base, &ours, &theirs);
+            let op = |ops: &[(u8, u8)], i: usize| ops.get(i).map_or(0, |o| o.0);
+            let n = cases.len();
+            let delete_vs_edit = (0..n).any(|i| {
+                let (o, t) = (op(ours_ops, i), op(theirs_ops, i));
+                (o == 6 && matches!(t, 4 | 5)) || (t == 6 && matches!(o, 4 | 5))
+            });
+            let both_edit = (0..n)
+                .any(|i| matches!(op(ours_ops, i), 4 | 5) && matches!(op(theirs_ops, i), 4 | 5));
+            let show = || {
+                format!(
+                    "--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
+                    r.outcome.text()
+                )
+            };
+            // Never worse than either git line merge.
+            let hist = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+            let language = Language::JavaScript;
+            if myers.is_clean() && r.outcome.conflicts() > 0 && !delete_vs_edit {
+                prop_assert!(
+                    breaks(language, &base, &ours, &theirs, &myers.text),
+                    "added a conflict over git merge-file ({:?})\n{}",
+                    r.strategy,
+                    show()
+                );
+            }
+            if hist.is_clean() && r.outcome.conflicts() > 0 && !delete_vs_edit && !both_edit {
+                prop_assert!(
+                    breaks(language, &base, &ours, &theirs, &hist.text),
+                    "added a conflict over git merge ({:?})\n{}",
+                    r.strategy,
+                    show()
+                );
+            }
+            // Never a false clean merge: a clean result parses, holds every
+            // line either side changed or added, and never takes a delete
+            // over an edit.
+            if let MergeOutcome::Clean(text) = &r.outcome {
+                prop_assert!(
+                    !delete_vs_edit,
+                    "clean over a delete against an edit\n{}",
+                    show()
+                );
+                for side in [&ours, &theirs] {
+                    for line in side.lines().filter(|l| {
+                        l.contains("_o")
+                            || l.contains("_t")
+                            || l.contains("new ")
+                            || l.contains(" o'")
+                            || l.contains(" t'")
+                    }) {
+                        prop_assert!(text.contains(line), "lost {line:?}\n{}", show());
+                    }
+                }
+                let parsed = crate::parse::parse_entities(language, text);
+                prop_assert!(parsed.is_ok(), "unparsable\n{}", show());
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn nested_describe_it_cases_merge_like_git() {
+            // Each side does nothing or one op to one case, exhaustively.
+            let n = base_cases().len();
+            let mut sides = vec![vec![]];
+            for case in 0..n {
+                for op in [(4, 1), (5, 0), (6, 0), (7, 0), (8, 0)] {
+                    let mut ops = vec![(0, 0); n];
+                    ops[case] = op;
+                    sides.push(ops);
+                }
+            }
+            for o in &sides {
+                for t in &sides {
+                    let r = check_suites(o, t);
+                    assert!(r.is_ok(), "{o:?} {t:?}: {r:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn nested_describe_it_cases_random() {
+            use proptest::test_runner::TestRunner;
+            let n = base_cases().len();
+            let ops = || proptest::collection::vec((0u8..9, any::<u8>()), n);
+            for seed in seeds() {
+                let config = ProptestConfig {
+                    rng_seed: seed,
+                    cases: 64,
+                    failure_persistence: None,
+                    ..ProptestConfig::default()
+                };
+                let mut runner = TestRunner::new(config);
+                if let Err(e) = runner.run(&(ops(), ops()), |(o, t)| check_suites(&o, &t)) {
+                    panic!("PROPTEST_RNG_SEED={seed}: {e}");
+                }
+            }
+        }
+
+        /// Every shape the random runs have failed on, kept as
+        /// deterministic cases: (lang, kinds, ours ops, theirs ops).
+        #[test]
+        fn known_shapes_merge_like_git() {
+            use Lang::{Go, Js, Py};
+            const K: (u8, u8) = (0, 0);
+            const DEL: (u8, u8) = (6, 0);
+            const EDIT: (u8, u8) = (4, 0);
+            let (t, f) = (true, false);
+            let table: Vec<Case> = vec![
+                // Both delete a function folded with the trailing call,
+                // theirs edits that call (yonk-slg.6).
+                (Js, vec![t, t, f], vec![K, DEL], vec![K, DEL, EDIT]),
+                (Js, vec![t, t, f], vec![K, DEL, EDIT], vec![K, DEL]),
+                (
+                    Py,
+                    vec![t, t, f],
+                    vec![K, DEL, (8, 162)],
+                    vec![K, DEL, EDIT],
+                ),
+                // Both delete u1, ours also deletes `describe('u3')`.
+                (Js, vec![t, t, f, f], vec![K, DEL, K, DEL], vec![K, DEL]),
+                (Py, vec![t, t, f, f], vec![K, DEL, K, DEL], vec![K, DEL]),
+                (Go, vec![t, t, f, f], vec![K, DEL, K, DEL], vec![K, DEL]),
+                // Both delete a function between statements, one side
+                // edits or adds next to the statement after it.
+                (Js, vec![f, t, f, f, f], vec![K, DEL, (8, 44)], vec![K, DEL]),
+                (
+                    Js,
+                    vec![f, t, t, f, f],
+                    vec![K, K, DEL],
+                    vec![K, K, DEL, (8, 62)],
+                ),
+                (Js, vec![f, t, t, f], vec![K, K, DEL, EDIT], vec![K, K, DEL]),
+                (
+                    Js,
+                    vec![f, f, f, t, t, f],
+                    vec![K, K, K, K, DEL, EDIT],
+                    vec![K, K, K, K, DEL],
+                ),
+                (
+                    Py,
+                    vec![f, t, f, t, f, f],
+                    vec![K, K, K, DEL, K, EDIT],
+                    vec![K, K, K, DEL],
+                ),
+                // Ours renames u0 and deletes u1, so the trailing calls
+                // fold into u0_o; theirs edits u0. u0_o must not pair with
+                // u1 (whose unit held those calls) as a rename.
+                (Js, vec![t, t, f, f], vec![(7, 0), DEL], vec![(4, 1)]),
+                (Js, vec![t, t, f, f], vec![(4, 1)], vec![(7, 0), DEL]),
+                // Both delete u3 and the trailing `describe('u4')` its unit
+                // holds; each adds a different `describe(...)`. Loose-line
+                // counts can't tell that from a duplicated statement.
+                (
+                    Js,
+                    vec![f, t, f, t, f],
+                    vec![(8, 49), K, K, DEL, DEL],
+                    vec![K, (8, 5), K, DEL, DEL],
+                ),
+            ];
+            // Each shape in every language, not only the one it failed in.
+            for (_, kinds, o, t) in table {
+                for lang in [Js, Py, Go] {
+                    let r = check(lang, &kinds, &o, &t);
+                    assert!(r.is_ok(), "{lang:?} {kinds:?} {o:?} {t:?}: {r:?}");
+                }
+            }
+        }
+
+        /// Bead yonk-jpoo: the random runs of yonk-xpq.7 failed (Js, Py)
+        /// with both sides deleting the same entity and one side editing a
+        /// neighbour (`cc 7981dc79…`, `cc 743039ac…`, `cc c348764a…`; only
+        /// those hash prefixes were recorded, so the cases can't be
+        /// replayed). Sweep that whole family: every kind layout of 2 to 4
+        /// units, both delete unit `d`, one side edits (any line, or the
+        /// last) or adds after the unit before or after it, in every
+        /// language and with the sides swapped. Passed on main once
+        /// yonk-slg.27 landed (#770); kept as the regression.
+        #[test]
+        fn both_delete_one_unit_and_one_side_touches_a_neighbour() {
+            const K: (u8, u8) = (0, 0);
+            const DEL: (u8, u8) = (6, 0);
+            let touches = [(4, 0), (4, 2), (5, 0), (8, 0), (8, 1)];
+            let mut checked = 0;
+            for n in 2..=4usize {
+                for mask in 0..(1u32 << n) {
+                    let kinds: Vec<bool> = (0..n).map(|i| mask & (1 << i) != 0).collect();
+                    for d in 0..n {
+                        let mut both = vec![K; n];
+                        both[d] = DEL;
+                        for j in [d.wrapping_sub(1), d + 1] {
+                            if j >= n {
+                                continue;
+                            }
+                            for touch in touches {
+                                let mut one = both.clone();
+                                one[j] = touch;
+                                for lang in [Lang::Js, Lang::Py, Lang::Go] {
+                                    for (o, t) in [(&both, &one), (&one, &both)] {
+                                        let r = check(lang, &kinds, o, t);
+                                        assert!(r.is_ok(), "{lang:?} {kinds:?} {o:?} {t:?}: {r:?}");
+                                        checked += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(checked > 3000, "{checked}");
+        }
+    }
+
+    #[test]
+    fn keyed_top_level_statements_merge_as_their_own_units() {
+        // Express 04ce039 shape: ours bumps `exports.version`, theirs deletes
+        // the function right above it. Git conflicts on the adjacent hunks;
+        // folded into the function's unit it was delete-versus-modify. As its
+        // own unit it merges clean.
+        let base = "function legacy() {\n  return 1;\n}\nexports.version = '1.0.0';\n\nfunction keep() {}\n";
+        let ours = base.replace("'1.0.0'", "'1.1.0'");
+        let theirs = "exports.version = '1.0.0';\n\nfunction keep() {}\n";
+        assert!(!line_only(base, &ours, theirs).is_clean());
+        let r = run("index.js", base, &ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("exports.version = '1.1.0';\n\nfunction keep() {}\n".into())
+        );
+
+        // Python: theirs deletes the function above `if __name__ == ...`,
+        // ours edits the block.
+        let base = "def old():\n    return 1\nif __name__ == '__main__':\n    main()\n";
+        let ours = base.replace("    main()", "    main(sys.argv)");
+        let theirs = "if __name__ == '__main__':\n    main()\n";
+        let r = run("cli.py", base, &ours, theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("if __name__ == '__main__':\n    main(sys.argv)\n".into())
+        );
+
+        // The describe shape with a keyed `describe('res', ...)`: an entity
+        // merge now, with git's result.
+        let keyed = |s: &str| s.replace("describe(suite,", "describe('res',");
+        let base = keyed(DESCRIBE_BASE);
+        let theirs = base.replace(
+            "var express = require('../')\n  , request = require('supertest')\n  , res = express.response;",
+            "var express = require('..');\nvar request = require('supertest');",
+        );
+        let ours = base.replace("res.get('A');", "res.get('a');");
+        let git = line_only(&base, &ours, &theirs);
+        let r = run("t.js", &base, &ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text));
+
+        // A helper replaced by theirs (delete + add) while ours edits the
+        // keyed describe after it: clean, where the folded unit conflicted.
+        let base = keyed(HELPER_BASE);
+        let theirs = keyed(HELPER_THEIRS);
+        let ours = base.replace("other();", "other(2);");
+        let r = run("t.js", &base, &ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(theirs.replace("other();", "other(2);"))
+        );
+        // Ours adds a call to the deleted helper: git's line merge is clean
+        // and keeps the call (the checks flag it), so the deleted helper
+        // conflicts instead (bead yonk-pxp6), and the new call stays.
+        let ours = base.replace(
+            "    other();\n  })\n",
+            "    other();\n  })\n\n  it('c', function(){\n    helper();\n  })\n",
+        );
+        let git = line_only(&base, &ours, &theirs);
+        assert!(git.is_clean());
+        assert!(breaks(
+            Language::JavaScript,
+            &base,
+            &ours,
+            &theirs,
+            &git.text
+        ));
+        let r = run("t.js", &base, &ours, &theirs);
+        let merged = r.outcome.text();
+        assert_eq!(r.outcome.conflicts(), 1, "{merged}");
+        let start = merged.find("<<<<<<<").unwrap();
+        let end = merged.find(">>>>>>>").unwrap();
+        assert!(merged[start..end].contains("function helper()"), "{merged}");
+        assert!(merged[end..].contains("    helper();\n"), "{merged}");
+    }
+
+    #[test]
+    fn keyed_top_level_statements_still_conflict_when_they_should() {
+        let base = "function f() {}\n\nexports.version = '1.0.0';\n";
+        // Both sides change the same statement differently.
+        let r = run(
+            "index.js",
+            base,
+            &base.replace("1.0.0", "1.1.0"),
+            &base.replace("1.0.0", "2.0.0"),
+        );
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        // One side deletes it, the other changes it.
+        let r = run(
+            "index.js",
+            base,
+            &base.replace("1.0.0", "1.1.0"),
+            "function f() {}\n",
+        );
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        // Both sides add the same key with different values.
+        let r = run(
+            "index.js",
+            base,
+            &format!("{base}exports.name = 'a';\n"),
+            &format!("{base}exports.name = 'b';\n"),
+        );
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        // Found by the property tests: both add the same key with different
+        // code at different places, so git's line merge is clean but keeps
+        // both. That is a false clean merge: the entity conflict stands.
+        let base = "function f() {}\n\nfunction g() {}\n";
+        let ours = format!("{base}\nexports.name = 'a';\n");
+        let theirs = "function f() {}\n\nexports.name = 'b';\n\nfunction g() {}\n";
+        assert!(line_only(base, &ours, theirs).is_clean());
+        let r = run("index.js", base, &ours, theirs);
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        // Both sides add the same statement: kept once.
+        let add = format!("{base}app.get('/x', h);\n");
+        let r = run("index.js", base, &add, &add);
+        assert_eq!(r.outcome, MergeOutcome::Clean(add.clone()));
+        let r = run(
+            "index.js",
+            base,
+            &format!("{add}function a() {{}}\n"),
+            &format!("{add}function b() {{}}\n"),
+        );
+        assert_eq!(
+            r.outcome.text().matches("app.get('/x', h);").count(),
+            1,
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn python_if_statement_that_gains_a_definition() {
+        // An `if` block with no definitions is a keyed statement; once one
+        // side defines a function in it, it parses as a block-scoped
+        // function instead. The other side's edit to the same block must
+        // still conflict, and an untouched block takes the new one.
+        let base = "def f():\n    return 1\n\n\nif __name__ == \"__main__\":\n    main()\n";
+        let gains = base.replace("    main()\n", "    def g():\n        pass\n\n    main()\n");
+        let edits = base.replace("main()", "main(argv)");
+        for (o, t) in [(&gains, &edits), (&edits, &gains)] {
+            let r = run("m.py", base, o, t);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+        }
+        let other = base.replace("return 1", "return 2");
+        let r = run("m.py", base, &gains, &other);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(gains.replace("return 1", "return 2")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn repeated_statement_keys_merge_by_order() {
+        // `app.get('/a', ...)` twice: keyed `app.get('/a')#1` and `#2`, so
+        // an edit to one of them merges clean against theirs' deletion of
+        // `f`, the unit they used to fold into.
+        let base = "function f() {\n  return 1;\n}\napp.get('/a', one);\napp.get('/a', two);\n\nfunction g() {}\n";
+        let ours = base.replace("one", "uno");
+        let theirs = base.replace("function f() {\n  return 1;\n}\n", "");
+        assert!(!line_only(base, &ours, &theirs).is_clean());
+        let r = run("app.js", base, &ours, &theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(
+                "app.get('/a', uno);\napp.get('/a', two);\n\nfunction g() {}\n".into()
+            ),
+            "{r:?}"
+        );
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        // With one `app.get('/a', ...)` it has a plain key and merges clean.
+        let base = base.replace("app.get('/a', two);\n", "");
+        let ours = base.replace("one", "uno");
+        let theirs = base.replace("function f() {\n  return 1;\n}\n", "");
+        let r = run("app.js", &base, &ours, &theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean("app.get('/a', uno);\n\nfunction g() {}\n".into())
+        );
+    }
+
+    /// Bead yonk-omos: which lines open a block, and where an emptied
+    /// block's opener unit ends (before a braced block's closer).
+    #[test]
+    fn block_openers() {
+        for (line, label, want) in [
+            ("if FLAG:", "if FLAG", true),
+            ("  if  FLAG :", "if FLAG", true),
+            ("if (FLAG) {", "if (FLAG)", true),
+            ("if (FLAG){", "if (FLAG)", true),
+            ("if FLAG and X:", "if FLAG", false),
+            ("elif FLAG:", "if FLAG", false),
+            ("if FLAG: x = 1", "if FLAG", false),
+            ("try:", "try", true),
+        ] {
+            assert_eq!(opener_line(line, label), want, "{line}");
+        }
+        let emptied: HashSet<String> = ["if FLAG".to_owned(), "if (FLAG)".to_owned()].into();
+        let cases = [
+            // Python: the block's body stays in the opener unit.
+            (
+                "\n\nif FLAG:\n    flag = 0\n\n",
+                Some("\n\nif FLAG:\n    flag = 0\n"),
+            ),
+            // TS: the closer goes forward.
+            (
+                "\n\nif (FLAG) {\n  const a = 1;\n}\n",
+                Some("\n\nif (FLAG) {\n  const a = 1;\n"),
+            ),
+            ("\n\nif (FLAG) {\n}\n", Some("\n\nif (FLAG) {\n")),
+            // Code after the block, or an `else`: not split.
+            ("\nif FLAG:\n    a = 1\nmain()\n", None),
+            ("\nif (FLAG) {\n} else {\n  a();\n}\n", None),
+            ("\nrun()\n", None),
+        ];
+        for (text, want) in cases {
+            let got = block_opener(text, None, None, &emptied).map(|(_, end)| &text[..end]);
+            assert_eq!(got, want, "{text:?}");
+        }
+    }
+
+    /// Bead yonk-uxc9: a Python block left with no functions is a keyed
+    /// statement; it turns back into plain code only when another version
+    /// holds functions in that same block.
+    #[test]
+    fn emptied_blocks_are_unkeyed_only_against_their_own_block() {
+        let py = |src: &str| parse_entities(Language::Python, src).unwrap();
+        let empty = py("if FLAG:\n    flag = 0\n\nif __name__ == '__main__':\n    run()\n");
+        let full = py("if FLAG:\n    flag = 0\n\n    def f(x):\n        return x\n");
+        let keys = emptied_blocks(&[&empty, &full]);
+        assert_eq!(keys, HashSet::from(["if FLAG".to_owned()]));
+        let mut v = empty.clone();
+        unkey(&mut v, &keys);
+        let named: Vec<&str> = v
+            .iter()
+            .filter(|e| e.kind != EntityKind::Interstitial)
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(named, ["if __name__ == '__main__'"]);
+        // No version holds functions in the block: nothing changes.
+        assert!(emptied_blocks(&[&empty, &empty]).is_empty());
+    }
+
+    /// Bead yonk-slg.69: parsing base, ours and theirs on helper threads
+    /// gives the very same report as parsing them one after another, on
+    /// every three-version case of the fixture corpus (`bench-wins` and the
+    /// `bench_regress_*` cases are the public benchmark's), both ways round.
+    #[test]
+    fn parallel_parse_matches_serial_on_the_fixture_corpus() {
+        use crate::parse::{with_parse_threads, ParseThreads};
+        fn cases(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    cases(&p, out);
+                } else if p.file_stem().is_some_and(|s| s == "base") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = crate::test_support::manifest_dir().join("../../tests/fixtures");
+        let mut bases = Vec::new();
+        cases(&root, &mut bases);
+        bases.sort();
+        let mut checked = 0;
+        for base_path in &bases {
+            let dir = base_path.parent().expect("a fixture file has a parent");
+            let ext = base_path.extension().and_then(|e| e.to_str());
+            let file = |v: &str| match ext {
+                Some(ext) => dir.join(format!("{v}.{ext}")),
+                None => dir.join(v),
+            };
+            let read = |v: &str| std::fs::read_to_string(file(v)).ok();
+            let (Some(base), Some(ours), Some(theirs)) =
+                (read("base"), read("ours"), read("theirs"))
+            else {
+                continue;
+            };
+            let path = std::fs::read_to_string(dir.join("path"))
+                .ok()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| format!("f.{}", ext.unwrap_or("txt")));
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let go = |mode| {
+                    crate::parse::without_parse_clock(|| {
+                        with_parse_threads(mode, || run(&path, &base, o, t))
+                    })
+                };
+                let serial = go(ParseThreads::Serial);
+                assert_eq!(go(ParseThreads::Always), serial, "{}", dir.display());
+                assert_eq!(go(ParseThreads::Auto), serial, "{}", dir.display());
+            }
+            checked += 1;
+        }
+        assert!(checked > 300, "only {checked} fixture cases found");
+    }
+
+    /// Bead yonk-slg.69: a large file (well above
+    /// [`crate::parse::PARALLEL_MIN_BYTES`], so the default mode threads)
+    /// merges to the same report serial and parallel, clean or conflicting,
+    /// and a parse error in any one version falls back the same way.
+    #[test]
+    fn parallel_parse_matches_serial_on_large_files() {
+        use crate::parse::{with_parse_threads, ParseThreads, PARALLEL_MIN_BYTES};
+        let ts = |n: usize, edit: &str| -> String {
+            (0..n)
+                .map(|i| {
+                    let body = if i == 0 {
+                        edit.to_string()
+                    } else {
+                        format!("{i}")
+                    };
+                    format!(
+                        "export function f{i}(x: number): number {{\n  return x + {body};\n}}\n\n"
+                    )
+                })
+                .collect()
+        };
+        let base = ts(400, "0");
+        assert!(base.len() > PARALLEL_MIN_BYTES);
+        let mut appended = ts(400, "0");
+        appended.push_str("export function g(): number {\n  return 1;\n}\n");
+        let broken = format!("{base}export function (((\n");
+        let cases = [
+            (ts(400, "1"), appended.clone(), Some(true)),
+            (ts(400, "1"), ts(400, "2"), Some(false)),
+            (broken.clone(), appended.clone(), None),
+            (appended, broken, None),
+        ];
+        for (ours, theirs, clean) in cases {
+            let go = |mode| {
+                crate::parse::without_parse_clock(|| {
+                    with_parse_threads(mode, || run("big.ts", &base, &ours, &theirs))
+                })
+            };
+            let serial = go(ParseThreads::Serial);
+            assert_eq!(go(ParseThreads::Auto), serial);
+            assert_eq!(go(ParseThreads::Always), serial);
+            match clean {
+                Some(true) => {
+                    assert_eq!(serial.strategy, MergeStrategy::Entity);
+                    assert_eq!(serial.outcome.conflicts(), 0, "{serial:?}");
+                }
+                Some(false) => assert!(serial.outcome.conflicts() > 0),
+                None => assert_eq!(
+                    serial.strategy,
+                    MergeStrategy::Line(FallbackReason::ParseError)
+                ),
+            }
+        }
+    }
+
+    /// Bead yonk-2py3: the comment that ends a unit's last line, found as
+    /// the start of the interstitial after it.
+    #[test]
+    fn trailing_comment_ends_the_previous_units_line() {
+        // (source, previous unit's end, interstitial start, want)
+        let cases: &[(&str, usize, usize, Option<usize>)] = &[
+            ("x: int  # c\n\n", 6, 6, Some(6)),
+            ("x = 1; // c\n}\n", 6, 6, Some(6)),
+            ("x = 1; /* c */\n}\n", 6, 6, Some(9)),
+            ("x: int  # c", 6, 6, Some(5)),
+            // Not mid-line: the interstitial starts its own line.
+            ("x: int\n# c\n", 7, 7, None),
+            // Not right after the previous unit.
+            ("x: int  # c\n", 5, 6, None),
+            // Code, not a comment, after the unit on its line.
+            ("x = 1; y = 2\n", 6, 6, None),
+            ("x = 1; }\n", 6, 6, None),
+            // A block comment that runs on past the line.
+            ("x = 1; /* c\n d */\n", 6, 6, None),
+            ("x = 1; /* a */ y\n", 6, 6, None),
+            // Rust attributes and shebangs are not comments.
+            ("x  #[attr]\n", 1, 1, None),
+            ("x  #!foo\n", 1, 1, None),
+            // At the start of the file.
+            ("# c\n", 0, 0, None),
+        ];
+        for &(src, prev_end, start, want) in cases {
+            let got = trailing_comment(src.as_bytes(), prev_end, start..src.len());
+            assert_eq!(got, want, "{src:?}");
+        }
+    }
+
+    /// Bead yonk-2py3: a class member's trailing comment stays on its line
+    /// when the unit after the class changes, and the merge still goes
+    /// entity by entity (not only through validation's fallback).
+    #[test]
+    fn trailing_comment_of_a_class_member_stays_on_its_line() {
+        for (path, base, ours, theirs, want) in [
+            (
+                "f.py",
+                "class Block:\n    end: int  # comment\n\n\ndef f():\n    return 1\n",
+                "class Block:\n    end: int  # comment\n\n\ndef f():\n    return 2\n",
+                "class Block:\n    end: int  # comment\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 3\n",
+                "class Block:\n    end: int  # comment\n\n\ndef f():\n    return 2\n\n\ndef g():\n    return 3\n",
+            ),
+            (
+                "f.ts",
+                "class A {\n  x = 1; // c\n}\n\nfunction f() {\n  return 1;\n}\n",
+                "class A {\n  x = 1; // c\n}\n\nfunction f() {\n  return 2;\n}\n",
+                "class A {\n  x = 1; // c\n}\n\nfunction f() {\n  return 1;\n}\n\nfunction g() {\n  return 3;\n}\n",
+                "class A {\n  x = 1; // c\n}\n\nfunction f() {\n  return 2;\n}\n\nfunction g() {\n  return 3;\n}\n",
+            ),
+        ] {
+            let r = run(path, base, ours, theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.into()), "{path}");
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+        }
+    }
+
+    /// Bead yonk-l7ev: two definitions on one line (`x = 1; y = 2`), each
+    /// changed by one side. Emitting the second as a unit of its own split
+    /// the line, a false clean merge (Python's `y = 3` lost its indentation:
+    /// an IndentationError). The line merge decides now: the line conflicts.
+    #[test]
+    fn units_that_share_a_line_fall_back_to_the_line_merge() {
+        let cases = [
+            (
+                "f.py",
+                "class A:\n    x: int = 1; y = 2\n\n\ndef g():\n    return 2\n",
+                "class A:\n    x: int = 1; y = 3\n\n\ndef g():\n    return 2\n",
+                "class A:\n    x: int = 5; y = 2\n\n\ndef g():\n    return 2\n",
+            ),
+            (
+                "f.ts",
+                "class A {\n  x = 1; y = 2;\n}\n",
+                "class A {\n  x = 1; y = 3;\n}\n",
+                "class A {\n  x = 5; y = 2;\n}\n",
+            ),
+            (
+                "f.ts",
+                "function f() { return 1; } function g() { return 2; }\n",
+                "function f() { return 1; } function g() { return 3; }\n",
+                "function f() { return 5; } function g() { return 2; }\n",
+            ),
+            (
+                "f.go",
+                "package main\n\nfunc f() int { return 1 }; func g() int { return 2 }\n",
+                "package main\n\nfunc f() int { return 1 }; func g() int { return 3 }\n",
+                "package main\n\nfunc f() int { return 5 }; func g() int { return 2 }\n",
+            ),
+        ];
+        for (path, base, ours, theirs) in cases {
+            let r = run(path, base, ours, theirs);
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::Ambiguous),
+                "{path}: {base:?}"
+            );
+            assert!(r.outcome.conflicts() > 0, "{path}: {:?}", r.outcome);
+            // Every line of the result is a whole line of some input.
+            let text = r.outcome.text();
+            for line in text
+                .lines()
+                .filter(|l| !l.starts_with(['<', '=', '>', '|']))
+            {
+                assert!(
+                    [base, ours, theirs]
+                        .iter()
+                        .any(|v| v.lines().any(|l| l == line)),
+                    "{path}: split line {line:?} in {text:?}"
+                );
+            }
+        }
+    }
+
+    /// Bead yonk-l7ev: a member's line that ends in several comments (`/* a
+    /// */ // b`) keeps them with the member, so the class's closer starts
+    /// its own line and members both sides add at the end of the class
+    /// still merge entity by entity.
+    #[test]
+    fn a_run_of_trailing_comments_stays_with_its_member() {
+        let base = "class A {\n  x = 1; /* a */ // b\n}\n\nfunction f() {\n  return 1;\n}\n";
+        let ours =
+            "class A {\n  x = 1; /* a */ // b\n  z = 3;\n}\n\nfunction f() {\n  return 2;\n}\n";
+        let theirs =
+            "class A {\n  x = 1; /* a */ // b\n  y = 2;\n}\n\nfunction f() {\n  return 1;\n}\n";
+        let want = "class A {\n  x = 1; /* a */ // b\n  z = 3;\n  y = 2;\n}\n\nfunction f() {\n  return 2;\n}\n";
+        let r = run("f.ts", base, ours, theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(want.into()));
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        for (src, end, want) in [
+            ("x = 1; /* a */ // b\n}\n", 6, Some(14)),
+            ("x = 1; /* a */ /* b */\n}\n", 6, Some(17)),
+            ("x = 1; /* a */ y\n}\n", 6, None),
+            ("x = 1; /* a\n b */\n}\n", 6, None),
+        ] {
+            assert_eq!(
+                trailing_comment(src.as_bytes(), end, end..src.len()),
+                want,
+                "{src:?}"
+            );
+        }
+    }
+
+    /// Bead yonk-l7ev audit: `units` never starts a unit in the middle of a
+    /// line on its own, whichever branch builds it: the closers-only branch
+    /// (`};`, `})` after a unit, trailing blanks), the section-comment
+    /// paragraphs of `comments::paragraphs` (also after a trailing comment
+    /// or a `;`), the class's closer and the header. Only two definitions
+    /// sharing a line do, which the merge sends to the line merge (see
+    /// `units_that_share_a_line_fall_back_to_the_line_merge`). Every
+    /// fixture of the corpus is checked too.
+    #[test]
+    fn units_start_at_the_start_of_a_line() {
+        let cases: &[(Language, &str)] = &[
+            // Closers-only: the `;` ends the previous unit's line.
+            (Language::TypeScript, "function f() {\n  return 1;\n};\n\nfunction g() {\n  return 2;\n}\n"),
+            (Language::TypeScript, "const a = {\n  x: 1,\n};\n\nfunction g() {\n  return 2;\n}\n"),
+            (Language::TypeScript, "describe('a', () => {\n  it('b', () => {\n    run();\n  });\n});\n"),
+            (Language::TypeScript, "class A {\n  m() {\n    return 1;\n  }\n}\n;\n\nfunction f() {\n  return 1;\n}\n"),
+            // Trailing blanks after a unit and a closer.
+            (Language::TypeScript, "class A {\n  m() {\n    return 1;\n  }  \n}  \n\nfunction f() {\n  return 1;\n}\n"),
+            (Language::Python, "def f():\n    return 1   \n\n\n# ---- section\n\n\ndef g():\n    return 2\n"),
+            // Section comments after a unit whose line ends in a comment.
+            (Language::TypeScript, "function f() {\n  return 1;\n} // end f\n\n// ---- section\n\nfunction g() {\n  return 2;\n}\n"),
+            (Language::TypeScript, "function f() {\n  return 1;\n}; // end f\n\n// ---- a\n\n// ---- b\n\nfunction g() {\n  return 2;\n}\n"),
+            (Language::Go, "package main\n\nfunc f() int {\n\treturn 1\n} // end f\n\n// ---- section\n\nfunc g() int {\n\treturn 2\n}\n"),
+            (Language::Python, "class A:\n    def m(self):\n        return 1  # one\n\n\n# ---- section\n\n\ndef g():\n    return 2\n"),
+            (Language::Python, "def f():\n    pass  # x\n# trailing section\n\n\ndef g():\n    return 2\n"),
+            // The class's closer after a member's trailing comments.
+            (Language::TypeScript, "class A {\n  m() {\n    return 1;\n  } // end m\n}\n\nfunction f() {\n  return 1;\n}\n"),
+            (Language::TypeScript, "class A {\n  x = 1; /* a */ // b\n}\n\nfunction f() {\n  return 1;\n}\n"),
+            (Language::Python, "class A:\n    x = (1)  # c\n    y = 2  # d\n\n\ndef g():\n    return 2\n"),
+        ];
+        let check = |lang: Language, src: &str, what: &str| {
+            let Ok(ents) = parse_entities(lang, src) else {
+                return;
+            };
+            let u = units(
+                ents,
+                src,
+                lang.nests_members(),
+                comments::openers(lang),
+                &HashSet::new(),
+            );
+            let joined: String = u.iter().map(|e| &src[e.span.clone()]).collect();
+            assert_eq!(joined, src, "{what}: units must tile the file");
+            assert!(!starts_mid_line(&u, src), "{what}: {u:?}");
+        };
+        for &(lang, src) in cases {
+            check(lang, src, src);
+        }
+        // Two definitions on one line: the one case that does.
+        let shared = "class A:\n    x: int = 1; y = 2\n";
+        let u = units(
+            parse_entities(Language::Python, shared).unwrap(),
+            shared,
+            true,
+            comments::openers(Language::Python),
+            &HashSet::new(),
+        );
+        assert!(starts_mid_line(&u, shared), "{u:?}");
+        // The fixture corpus.
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &crate::test_support::manifest_dir().join("../../tests/fixtures"),
+            &mut files,
+        );
+        assert!(files.len() > 100, "fixture corpus not found");
+        for path in files {
+            let (Some(lang), Ok(src)) =
+                (Language::from_path(&path), std::fs::read_to_string(&path))
+            else {
+                continue;
+            };
+            check(lang, &src, &path.display().to_string());
+        }
+    }
+}

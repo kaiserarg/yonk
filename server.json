@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kaiserarg/yonk",
+  "title": "Yonk",
+  "description": "Claim board for parallel AI coding agents: claim functions before editing, see who edits what.",
+  "repository": {
+    "url": "https://github.com/kaiserarg/yonk",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/kaiserarg/yonk",
+  "version": "0.0.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "yonk-cli",
+      "version": "0.0.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

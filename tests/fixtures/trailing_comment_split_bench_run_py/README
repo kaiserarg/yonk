@@ -1,0 +1,1 @@
+bench/e2e/run.py at base 81c05c6f, ours c915150f, theirs 603dab6f, full files: the false clean merge of bead yonk-2py3, found dogfooding the merge driver (bead yonk-5ml7). Yonk merged cleanly with `end: int  # line index of \`>>>>>>>\`` in `@dataclass class Block` split onto two lines. expected.py is git's clean merge-file result.

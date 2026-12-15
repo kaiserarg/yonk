@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "path": "src/ts_delete_vs_edit.ts",
+  "language": "typescript",
+  "marker_size": 7,
+  "intent": {
+    "ours": "ours: subject",
+    "theirs": "theirs: subject"
+  },
+  "conflicts": [
+    {
+      "entity": "sub",
+      "kind": "function",
+      "lines": [
+        4
+      ],
+      "base": "export function sub(a: number, b: number): number {\n  return a - b;\n}\n",
+      "ours": null,
+      "theirs": "export function sub(a: number, b: number): number {\n  return a - b + 0;\n}\n",
+      "callers": [],
+      "findings": []
+    }
+  ],
+  "findings": [],
+  "trimmed": {
+    "callers": 0,
+    "findings": 0
+  }
+}

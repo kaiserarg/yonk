@@ -1,0 +1,78 @@
+# Fresh random seeds for the `never_worse_than_git` property test, to find
+# new "Yonk conflicts where git is clean" shapes.
+#
+# CI (ci.yml) runs that test on a fixed seed set, so a PR only goes red for
+# what it broke. This workflow is the non-blocking random half: it never
+# runs on pull requests or agent branches (the Swarm merge workflow requires
+# every check run on a PR's head commit to be green), only after a push to
+# main, nightly, and by hand. A failure names its seed:
+#
+#   PROPTEST_RNG_SEED=<seed> cargo test -p yonk-core --lib never_worse_than_git
+#
+# replays it. Turn each find into a case in `known_shapes_merge_like_git`
+# (crates/yonk-core/src/merge.rs) and fix it.
+name: Proptest (random seeds)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/yonk-core/**"
+      - ".github/workflows/proptest-random.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Random seeds to try
+        default: "5"
+      cases:
+        description: Cases per seed
+        default: "2000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proptest-random-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  never-worse-than-git:
+    name: never_worse_than_git (random seeds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: proptest-random
+      - name: Build the tests
+        run: cargo test --locked -p yonk-core --lib --no-run
+      - name: Random seeds
+        env:
+          RUNS: ${{ inputs.runs || '5' }}
+          PROPTEST_CASES: ${{ inputs.cases || '2000' }}
+          YONK_PROPTEST_RANDOM: "1"
+        run: |
+          set -uo pipefail
+          failed=0
+          for i in $(seq 1 "$RUNS"); do
+            echo "::group::run $i of $RUNS"
+            if ! cargo test --locked -p yonk-core --lib -- --exact \
+                merge::tests::never_worse_than_git::clean_for_git_merge_file_is_clean_for_yonk \
+                2>&1 | tee "$RUNNER_TEMP/run.txt"; then
+              failed=$((failed + 1))
+              grep -m1 -o 'PROPTEST_RNG_SEED=[0-9]*' "$RUNNER_TEMP/run.txt" \
+                | sed 's/^/Failing seed: /' >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+            # Zero tests run (a rename) must not pass silently.
+            grep -q "test result: .* 1 passed\|1 failed" "$RUNNER_TEMP/run.txt" || failed=$((failed + 1))
+            echo "::endgroup::"
+          done
+          echo "$failed of $RUNS runs failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$failed" -eq 0 ]

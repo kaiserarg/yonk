@@ -1,0 +1,604 @@
+//! TypeScript / JavaScript: Vitest and Jest test discovery, ES module and
+//! CommonJS imports, relative specifier resolution.
+
+use super::ecma_config::{self, Rules};
+use super::scan::{unquote, Import, ImportScan};
+use super::{Framework, LangSupport, Repo};
+use crate::parse::{field_text, named_children, text};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tree_sitter::Node;
+
+pub(super) struct Ecma;
+
+/// Extensions tried, in order, for an extensionless relative specifier.
+const EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+impl LangSupport for Ecma {
+    /// Vitest's and Jest's default patterns: `*.test.*`, `*.spec.*`, and
+    /// anything under `__tests__/`.
+    fn is_test(&self, path: &str) -> bool {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let parts: Vec<&str> = file.split('.').collect();
+        let has_marker = parts.len() >= 3
+            && parts[1..parts.len() - 1]
+                .iter()
+                .any(|p| *p == "test" || *p == "spec");
+        has_marker || parent(path).split('/').any(|d| d == "__tests__")
+    }
+
+    /// Vitest typecheck files (`*.test-d.ts`, its default typecheck
+    /// pattern) and other `*.test-<x>.*` / `*.spec-<x>.*` files a runner
+    /// config between the file and the repo root selects: a Vitest
+    /// project's `include` or `typecheck.include`, or Jest's `testMatch`,
+    /// matched exactly as globs (`ecma_config`). A config that can't be
+    /// read statically falls back to a text match ([`names_marker`]), so
+    /// an unreadable config never drops a test. Without a selecting config
+    /// the runner wouldn't run the file, so it stays a source file (a
+    /// test helper).
+    ///
+    /// A file without any test marker (`test/sum.ts`) is a test when a
+    /// statically read config's globs name it (`include: ["test/**/*.ts"]`,
+    /// `testMatch: ["**/checks/**/*.js"]`), minus that project's `exclude`.
+    /// There is no text fallback for these: an unreadable config leaves
+    /// plain files as source files, as before.
+    fn config_test(&self, path: &str, repo: &Repo) -> bool {
+        match custom_marker(path) {
+            Some(suffix) => marker_config_test(path, suffix, repo),
+            None => plain_config_test(path, repo),
+        }
+    }
+
+    fn framework(&self, path: &str, repo: &Repo) -> Framework {
+        // The nearest package.json that names a runner decides.
+        let mut dir = parent(path);
+        loop {
+            let pkg = join(dir, "package.json");
+            if let Some(text) = repo.read(&pkg) {
+                if text.contains("\"vitest\"") {
+                    return Framework::Vitest;
+                }
+                if text.contains("\"jest\"") {
+                    return Framework::Jest;
+                }
+            }
+            if dir.is_empty() {
+                return Framework::Jest;
+            }
+            dir = parent(dir);
+        }
+    }
+
+    /// `obj["run"]`, `jest.spyOn(obj, "run")`: a string names a member
+    /// (see `ecma_classes.rs`).
+    fn string_mentions(&self) -> bool {
+        true
+    }
+
+    fn scan_imports(&self, root: Node, src: &str, out: &mut ImportScan) {
+        super::ecma_classes::scan(root, src, out);
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            match node.kind() {
+                "import_statement" => {
+                    out.ranges.push(node.byte_range());
+                    import_statement(node, src, out);
+                    continue;
+                }
+                "export_statement" => {
+                    if export_statement(node, src, out) {
+                        out.ranges.push(node.byte_range());
+                        continue;
+                    }
+                }
+                "variable_declarator" => {
+                    if require_declarator(node, src, out) {
+                        out.ranges.push(node.byte_range());
+                        continue;
+                    }
+                }
+                "call_expression" => {
+                    // A bare `require('x')` or dynamic `import('x')`: the
+                    // module is loaded and its value used opaquely.
+                    if let Some(spec) = required_spec(node, src) {
+                        out.imports.push(Import::Opaque { spec });
+                    }
+                }
+                _ => {}
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+    }
+
+    fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
+        if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
+            // Bare specifiers are packages (tsconfig `paths` are a follow-up).
+            return Vec::new();
+        }
+        let Some(base) = normalize(&join(parent(from), spec)) else {
+            return Vec::new();
+        };
+        let mut candidates: Vec<String> = vec![base.clone()];
+        // TypeScript ESM imports name the emitted `.js` file.
+        for (js, ts) in [
+            (".js", ".ts"),
+            (".jsx", ".tsx"),
+            (".mjs", ".mts"),
+            (".cjs", ".cts"),
+        ] {
+            if let Some(stem) = base.strip_suffix(js) {
+                candidates.push(format!("{stem}{ts}"));
+                if js == ".js" {
+                    candidates.push(format!("{stem}.tsx"));
+                }
+            }
+        }
+        candidates.extend(EXTS.iter().map(|e| format!("{base}.{e}")));
+        candidates.extend(EXTS.iter().map(|e| join(&base, &format!("index.{e}"))));
+        candidates
+            .into_iter()
+            .find(|c| repo.has_file(c))
+            .into_iter()
+            .collect()
+    }
+}
+
+/// [`Ecma::config_test`] for a `*.test-<suffix>.*` file.
+fn marker_config_test(path: &str, suffix: &str, repo: &Repo) -> bool {
+    let mut dir = parent(path);
+    loop {
+        let rel = relative(path, dir);
+        for name in RUNNER_CONFIGS {
+            let config = join(dir, name);
+            // JS/TS configs are indexed; JSON ones are read only if present.
+            let indexed = !name.ends_with(".json");
+            if indexed && !repo.has_file(&config) {
+                continue;
+            }
+            let Some(text) = repo.read(&config) else {
+                continue;
+            };
+            let read_ref = |r: &str| repo.read(&join(dir, r));
+            if config_selects(name, &text, rel, suffix, &read_ref) {
+                return true;
+            }
+        }
+        if dir.is_empty() {
+            return false;
+        }
+        dir = parent(dir);
+    }
+}
+
+/// [`Ecma::config_test`] for a file without a test marker: whether a
+/// statically read config at or above it names it.
+fn plain_config_test(path: &str, repo: &Repo) -> bool {
+    let mut dir = parent(path);
+    loop {
+        let rel = relative(path, dir);
+        if dir_configs(dir, repo).iter().any(|r| r.names(rel)) {
+            return true;
+        }
+        if dir.is_empty() {
+            return false;
+        }
+        dir = parent(dir);
+    }
+}
+
+/// The runner configs of each directory, read once per map build: every
+/// plain JS/TS file asks for the configs of all its ancestors.
+pub(super) type ConfigCache = Mutex<HashMap<String, Arc<[Arc<Rules>]>>>;
+
+/// The statically read configs directly in `dir` that name any files.
+fn dir_configs(dir: &str, repo: &Repo) -> Arc<[Arc<Rules>]> {
+    if let Some(hit) = repo
+        .ecma_configs
+        .lock()
+        .ok()
+        .and_then(|c| c.get(dir).cloned())
+    {
+        return hit;
+    }
+    let mut found: Vec<Arc<Rules>> = Vec::new();
+    for name in RUNNER_CONFIGS {
+        let config = join(dir, name);
+        if !name.ends_with(".json") && !repo.has_file(&config) {
+            continue;
+        }
+        let Some(text) = repo.read(&config) else {
+            continue;
+        };
+        let rules = ecma_config::rules(name, &text);
+        if matches!(&*rules, Rules::Known { projects, .. } if !projects.is_empty()) {
+            found.push(rules);
+        }
+    }
+    let found: Arc<[Arc<Rules>]> = found.into();
+    if let Ok(mut cache) = repo.ecma_configs.lock() {
+        cache.insert(dir.to_string(), found.clone());
+    }
+    found
+}
+
+/// `path` relative to its ancestor directory `dir` (`""` is the root).
+fn relative<'a>(path: &'a str, dir: &str) -> &'a str {
+    if dir.is_empty() {
+        path
+    } else {
+        path.get(dir.len() + 1..).unwrap_or(path)
+    }
+}
+
+/// Whether the runner config `name` (with contents `text`) surely runs the
+/// file at `rel` (relative to the config's directory) that has no test
+/// marker: only globs read statically count.
+#[cfg(test)]
+pub(super) fn config_names_plain(name: &str, text: &str, rel: &str) -> bool {
+    ecma_config::rules(name, text).names(rel)
+}
+
+/// Files whose text can name a Vitest or Jest test pattern, per directory.
+const RUNNER_CONFIGS: &[&str] = &[
+    "vitest.config.ts",
+    "vitest.config.mts",
+    "vitest.config.cts",
+    "vitest.config.js",
+    "vitest.config.mjs",
+    "vitest.config.cjs",
+    "vite.config.ts",
+    "vite.config.mts",
+    "vite.config.cts",
+    "vite.config.js",
+    "vite.config.mjs",
+    "vite.config.cjs",
+    "vitest.workspace.ts",
+    "vitest.workspace.mts",
+    "vitest.workspace.js",
+    "vitest.workspace.mjs",
+    "vitest.workspace.json",
+    "jest.config.ts",
+    "jest.config.mts",
+    "jest.config.js",
+    "jest.config.mjs",
+    "jest.config.cjs",
+    "jest.config.json",
+    "package.json",
+];
+
+/// Whether the runner config `name` (with contents `text`) runs the file
+/// at `rel` (relative to the config's directory) whose marker is
+/// `test-<suffix>` / `spec-<suffix>`. `read_ref` reads a file by its path
+/// relative to the config's directory: the Vitest project configs with
+/// non-standard names (`vitest.unit.config.ts`) that it lists.
+pub(super) fn config_selects(
+    name: &str,
+    text: &str,
+    rel: &str,
+    suffix: &str,
+    read_ref: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    selects(name, text, rel, suffix, read_ref, MAX_REF_DEPTH)
+}
+
+/// How deep project configs listing project configs are followed.
+const MAX_REF_DEPTH: usize = 4;
+
+fn selects(
+    name: &str,
+    text: &str,
+    rel: &str,
+    suffix: &str,
+    read_ref: &dyn Fn(&str) -> Option<String>,
+    depth: usize,
+) -> bool {
+    let rules = ecma_config::rules(name, text);
+    let Rules::Known {
+        projects,
+        cli,
+        refs,
+    } = &*rules
+    else {
+        return names_marker(name, text, suffix);
+    };
+    if projects.iter().any(|p| p.matches(rel)) || names_marker(name, cli, suffix) {
+        return true;
+    }
+    refs.iter().any(|r| {
+        // A config that can't be followed (missing, too deep): the text
+        // match over the list that names it, as before.
+        let Some(ref_text) = read_ref(r).filter(|_| depth > 0) else {
+            return names_marker(name, text, suffix);
+        };
+        let ref_dir = parent(r);
+        let sub = if ref_dir.is_empty() {
+            Some(rel)
+        } else {
+            rel.strip_prefix(ref_dir).and_then(|s| s.strip_prefix('/'))
+        };
+        // Any file name: Vitest reads it as a Vitest config.
+        const AS: &str = "vitest.config.ts";
+        match sub {
+            Some(sub) => {
+                let read_sub = |p: &str| read_ref(&join(ref_dir, p));
+                selects(AS, &ref_text, sub, suffix, &read_sub, depth - 1)
+            }
+            // Outside the project's directory its globs can't match, but
+            // one we can't read (or that lists further configs) may move
+            // its root: the text match.
+            None => {
+                let follow = match &*ecma_config::rules(AS, &ref_text) {
+                    Rules::Known { refs, .. } => !refs.is_empty(),
+                    Rules::Unknown => true,
+                };
+                follow && names_marker(AS, &ref_text, suffix)
+            }
+        }
+    })
+}
+
+/// The text match for configs we can't read: `text` mentions `test-<x>`,
+/// `spec-<x>` or `}-<x>` (`{test,spec}-d`), or, for `-d`, is a Vitest
+/// config that mentions `typecheck`.
+fn names_marker(name: &str, text: &str, suffix: &str) -> bool {
+    ["test-", "spec-", "}-"].iter().any(|p| {
+        text.match_indices(p)
+            .any(|(i, _)| text[i + p.len()..].starts_with(suffix))
+    }) || (suffix == "d" && name.starts_with("vite") && text.contains("typecheck"))
+}
+
+/// `x` when the file name of `path` is `<name>.test-x.<ext>` or
+/// `<name>.spec-x.<ext>` (`x` a word: letters, digits, `_`).
+pub(super) fn custom_marker(path: &str) -> Option<&str> {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let parts: Vec<&str> = file.split('.').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    parts[1..parts.len() - 1].iter().find_map(|p| {
+        let x = p
+            .strip_prefix("test-")
+            .or_else(|| p.strip_prefix("spec-"))?;
+        (!x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(x)
+    })
+}
+
+fn import_statement(node: Node, src: &str, out: &mut ImportScan) {
+    let Some(spec) = node
+        .child_by_field_name("source")
+        .map(|s| unquote(text(s, src)))
+    else {
+        // `import x = require('y')`.
+        for child in named_children(node) {
+            if child.kind() == "import_require_clause" {
+                let local = named_children(child)
+                    .into_iter()
+                    .find(|n| n.kind() == "identifier");
+                let source = child.child_by_field_name("source");
+                if let (Some(local), Some(source)) = (local, source) {
+                    out.imports.push(Import::Namespace {
+                        local: text(local, src).to_string(),
+                        spec: unquote(text(source, src)),
+                    });
+                }
+            }
+        }
+        return;
+    };
+    let Some(clause) = named_children(node)
+        .into_iter()
+        .find(|n| n.kind() == "import_clause")
+    else {
+        out.imports.push(Import::SideEffect { spec });
+        return;
+    };
+    for part in named_children(clause) {
+        match part.kind() {
+            "identifier" => out.imports.push(Import::Named {
+                local: text(part, src).to_string(),
+                spec: spec.clone(),
+                name: "default".to_string(),
+            }),
+            "namespace_import" => {
+                if let Some(id) = named_children(part)
+                    .into_iter()
+                    .find(|n| n.kind() == "identifier")
+                {
+                    out.imports.push(Import::Namespace {
+                        local: text(id, src).to_string(),
+                        spec: spec.clone(),
+                    });
+                }
+            }
+            "named_imports" => {
+                for spec_node in named_children(part) {
+                    if spec_node.kind() != "import_specifier" {
+                        continue;
+                    }
+                    let Some(name) = field_text(spec_node, "name", src) else {
+                        continue;
+                    };
+                    let local = field_text(spec_node, "alias", src).unwrap_or(name);
+                    out.imports.push(Import::Named {
+                        local: local.to_string(),
+                        spec: spec.clone(),
+                        name: unquote(name),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Record re-exports and export aliases. Returns whether `node` is only an
+/// export list (`export { a }`, `export ... from`), whose identifiers are
+/// not uses.
+fn export_statement(node: Node, src: &str, out: &mut ImportScan) -> bool {
+    let source = node
+        .child_by_field_name("source")
+        .map(|s| unquote(text(s, src)));
+    let clause = named_children(node)
+        .into_iter()
+        .find(|n| n.kind() == "export_clause");
+    let mut cursor = node.walk();
+    let is_default = node.children(&mut cursor).any(|c| c.kind() == "default");
+
+    if let Some(spec) = source {
+        match clause {
+            Some(clause) => {
+                for (name, exported) in export_specifiers(clause, src) {
+                    out.imports.push(Import::ReExport {
+                        exported,
+                        spec: spec.clone(),
+                        name,
+                    });
+                }
+            }
+            None => {
+                let ns = named_children(node)
+                    .into_iter()
+                    .find(|n| n.kind() == "namespace_export");
+                match ns.and_then(|ns| named_children(ns).into_iter().next()) {
+                    // `export * as ns from 'x'`: a namespace bound and exported.
+                    Some(id) => out.imports.push(Import::Namespace {
+                        local: unquote(text(id, src)),
+                        spec,
+                    }),
+                    None => out.imports.push(Import::ReExportAll { spec }),
+                }
+            }
+        }
+        return true;
+    }
+    if let Some(clause) = clause {
+        for (local, exported) in export_specifiers(clause, src) {
+            out.imports.push(Import::Alias { exported, local });
+        }
+        // `export { a }` names what is exported; it doesn't use `a`.
+        return true;
+    } else if is_default {
+        // `export default foo` / `export default function foo() {}`.
+        let target = node
+            .child_by_field_name("declaration")
+            .or_else(|| node.child_by_field_name("value"));
+        let local = target.and_then(|t| match t.kind() {
+            "identifier" => Some(text(t, src)),
+            _ => field_text(t, "name", src),
+        });
+        if let Some(local) = local {
+            out.imports.push(Import::Alias {
+                exported: "default".to_string(),
+                local: local.to_string(),
+            });
+        }
+    }
+    false
+}
+
+/// `(name, exported)` pairs of an `export { a as b }` clause.
+fn export_specifiers(clause: Node, src: &str) -> Vec<(String, String)> {
+    named_children(clause)
+        .into_iter()
+        .filter(|n| n.kind() == "export_specifier")
+        .filter_map(|n| {
+            let name = unquote(field_text(n, "name", src)?);
+            let exported = field_text(n, "alias", src).map_or_else(|| name.clone(), unquote);
+            Some((name, exported))
+        })
+        .collect()
+}
+
+/// `const x = require('y')` and `const { a, b: c } = require('y')`.
+fn require_declarator(node: Node, src: &str, out: &mut ImportScan) -> bool {
+    let Some(spec) = node
+        .child_by_field_name("value")
+        .and_then(|v| required_spec(v, src))
+    else {
+        return false;
+    };
+    let Some(name) = node.child_by_field_name("name") else {
+        return false;
+    };
+    match name.kind() {
+        "identifier" => out.imports.push(Import::Namespace {
+            local: text(name, src).to_string(),
+            spec,
+        }),
+        "object_pattern" => {
+            for prop in named_children(name) {
+                match prop.kind() {
+                    "shorthand_property_identifier_pattern" => out.imports.push(Import::Named {
+                        local: text(prop, src).to_string(),
+                        spec: spec.clone(),
+                        name: text(prop, src).to_string(),
+                    }),
+                    "pair_pattern" => {
+                        let key = field_text(prop, "key", src);
+                        let value = prop
+                            .child_by_field_name("value")
+                            .filter(|v| v.kind() == "identifier");
+                        if let (Some(key), Some(value)) = (key, value) {
+                            out.imports.push(Import::Named {
+                                local: text(value, src).to_string(),
+                                spec: spec.clone(),
+                                name: unquote(key),
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => out.imports.push(Import::Opaque { spec }),
+    }
+    true
+}
+
+/// The specifier of `require('x')` or `import('x')` with a literal argument.
+fn required_spec(call: Node, src: &str) -> Option<String> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let func = call.child_by_field_name("function")?;
+    let is_loader = match func.kind() {
+        "import" => true,
+        "identifier" => text(func, src) == "require",
+        _ => false,
+    };
+    if !is_loader {
+        return None;
+    }
+    let args = call.child_by_field_name("arguments")?;
+    let arg = args.named_child(0)?;
+    (arg.kind() == "string").then(|| unquote(text(arg, src)))
+}
+
+/// The directory part of a repo-relative path (`""` at the root).
+pub(super) fn parent(path: &str) -> &str {
+    path.rfind('/').map_or("", |i| &path[..i])
+}
+
+pub(super) fn join(dir: &str, rel: &str) -> String {
+    if dir.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{dir}/{rel}")
+    }
+}
+
+/// Collapse `.` and `..` components; `None` if the path escapes the root.
+pub(super) fn normalize(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}

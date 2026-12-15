@@ -1,0 +1,67 @@
+{
+  "id": "py-dict-entries",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: two agents each add an entry to the same dict literal and a handler function",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "put",
+      "prompt": "Add a handler handle_put(x) to handlers.py, register it under \"put\" in HANDLERS, and test it in test_put.py.",
+      "edits": [
+        {
+          "file": "handlers.py",
+          "replace": "\n\nHANDLERS = {",
+          "with": "\n\ndef handle_put(x):\n    return (\"put\", x)\n\n\nHANDLERS = {"
+        },
+        {
+          "file": "handlers.py",
+          "replace": "    \"get\": handle_get,\n",
+          "with": "    \"get\": handle_get,\n    \"put\": handle_put,\n"
+        },
+        {
+          "file": "test_put.py",
+          "write": "import unittest\n\nimport handlers\n\n\nclass Put(unittest.TestCase):\n    def test_put(self):\n        self.assertEqual(handlers.HANDLERS[\"put\"](1), (\"put\", 1))\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "delete",
+      "prompt": "Add a handler handle_delete(x) to handlers.py, register it under \"delete\" in HANDLERS, and test it in test_delete.py.",
+      "edits": [
+        {
+          "file": "handlers.py",
+          "replace": "\n\nHANDLERS = {",
+          "with": "\n\ndef handle_delete(x):\n    return (\"delete\", x)\n\n\nHANDLERS = {"
+        },
+        {
+          "file": "handlers.py",
+          "replace": "    \"get\": handle_get,\n",
+          "with": "    \"get\": handle_get,\n    \"delete\": handle_delete,\n"
+        },
+        {
+          "file": "test_delete.py",
+          "write": "import unittest\n\nimport handlers\n\n\nclass Delete(unittest.TestCase):\n    def test_delete(self):\n        self.assertEqual(handlers.HANDLERS[\"delete\"](1), (\"delete\", 1))\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

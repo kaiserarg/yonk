@@ -1,0 +1,1 @@
+Bead yonk-o35y: one side removes an import with its uses; the other side adds a new use of it away from the import block. Git's line merge is clean and leaves the name unbound; Yonk conflicts on the import block.

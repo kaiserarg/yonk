@@ -1,0 +1,12 @@
+nestjs/nest merge 5d1b19b (https://github.com/nestjs/nest/commit/5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d), file packages/core/test/router/sse-stream.spec.ts (MIT): a false clean merge found by the TS/JS bench rerun after #847 (bead yonk-8vtl), fixed by bead yonk-js91. Yonk must conflict. expected.ts is git's conflicted merge-file result.
+expect: conflict
+
+Ours (v12, vitest) drops `import { expect } from 'chai'` and rewrites every
+`expect(x).to.equal(y)` to vitest's global `expect(x).toBe(y)`. Theirs
+(master) adds four tests that still call chai's `.to.equal`. Git conflicts
+(the new tests sit next to ours' rewritten ones). The nested test-block merge
+(#847) took each test case on its own and merged cleanly: the new tests ran
+against vitest's `expect`, which has no `.to`. The dropped-import check
+skipped `expect` because ours still uses it as a runner global; since
+yonk-js91 a name the other side added bare uses of still counts, so the
+entity merge is rejected and git's conflict stands.

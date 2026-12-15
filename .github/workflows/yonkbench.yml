@@ -1,0 +1,80 @@
+# Runs the YonkBench harness self-tests (bench/yonkbench/test_yonkbench.py):
+# the shipped task pairs replayed with scripted fake agents, in git mode and
+# in yonk mode, so no model API key or network is needed. swarm/verify.sh runs
+# the same tests locally.
+#
+# The yonk-mode tests need a yonk binary and the task pairs need Python, Go and
+# Node >= 22 (TypeScript via --experimental-strip-types); a missing tool makes
+# the tests skip, so this workflow installs all of them and fails if any test
+# was skipped.
+#
+# Kept as its own workflow (not a job in ci.yml), like npm.yml and vscode.yml,
+# so it doesn't collide with other edits to ci.yml and stays out of
+# queue-merge's needs. Swarm PRs get no pull_request run, so the push to
+# `agent/**` runs it; the result is a check run on the head commit, which the
+# merge workflow requires to be green.
+name: yonkbench
+
+on:
+  pull_request:
+    paths:
+      - "bench/yonkbench/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/yonkbench.yml"
+  push:
+    branches: [main, "agent/**"]
+    paths:
+      - "bench/yonkbench/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/yonkbench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yonkbench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  selftest:
+    name: yonkbench self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: yonkbench
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build yonk
+        run: cargo build --locked -p yonk
+      - name: python3 -m unittest discover -s bench/yonkbench
+        env:
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s bench/yonkbench -v 2>&1 | tee "$RUNNER_TEMP/out.txt"
+          # A skip means a tool or the yonk binary went missing: fail instead
+          # of passing with fewer tests.
+          if grep -q "skipped" "$RUNNER_TEMP/out.txt"; then
+            echo "::error::yonkbench self-tests skipped tests (missing yonk, go or node >= 22?)"
+            exit 1
+          fi

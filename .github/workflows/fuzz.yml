@@ -1,0 +1,87 @@
+name: fuzz
+
+# Keeps the fuzz target (fuzz/, its own Cargo workspace) building, and runs it
+# for a short while on stable from the committed seeds. The main workspace
+# never builds it (`cargo test --workspace` must not need libFuzzer), so
+# without this job a core API change could break the target unnoticed.
+# CI (ci.yml) calls this workflow as its `fuzz` job, so it runs on every push,
+# pull request and dispatched run (swarm PRs) and gates merges. It can also be
+# started on its own from the Actions tab, with a longer run time.
+# Recipes and background: fuzz/README.md.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long to fuzz, in seconds
+        required: false
+        default: "60"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: build and smoke run
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: fuzz
+    env:
+      # workflow_call has no inputs, so a CI run fuzzes for 60 s.
+      FUZZ_SECONDS: ${{ inputs.seconds || '60' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Plain build
+        run: cargo build --locked
+      # Coverage instrumentation as codegen flags (no nightly, no sanitizers);
+      # `--target` keeps the flags off build scripts. Same recipe as the
+      # "On stable" section of fuzz/README.md.
+      - name: Instrumented build
+        env:
+          RUSTFLAGS: >-
+            -Cpasses=sancov-module
+            -Cllvm-args=-sanitizer-coverage-level=4
+            -Cllvm-args=-sanitizer-coverage-inline-8bit-counters
+            -Cllvm-args=-sanitizer-coverage-pc-table
+            -Cllvm-args=-sanitizer-coverage-trace-compares
+            -Cdebug-assertions
+            -Coverflow-checks
+        run: cargo build --locked --release --target x86_64-unknown-linux-gnu
+      - name: Fuzz both targets from the seeds
+        run: |
+          case "$FUZZ_SECONDS" in
+            ''|*[!0-9]*) echo "::error::seconds must be a whole number"; exit 1 ;;
+          esac
+          # Each target fuzzes for FUZZ_SECONDS from its own seeds, with the
+          # -max_len fuzz/README.md gives it.
+          for spec in merge_files:4096 delete_vs_change:64; do
+            target=${spec%%:*}
+            mkdir -p "corpus/$target" "artifacts/$target"
+            cp "seeds/$target"/* "corpus/$target/"
+            "./target/x86_64-unknown-linux-gnu/release/$target" "corpus/$target" \
+              -max_total_time="$FUZZ_SECONDS" -max_len="${spec##*:}" \
+              -artifact_prefix="artifacts/$target/" -print_final_stats=1
+          done
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

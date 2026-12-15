@@ -1,0 +1,90 @@
+# Windows checks, run against a Windows build of `yonk`:
+# - the PowerShell worktree hook of the orchestrator kit
+#   (integrations/orchestrators/yonk-worktree.ps1), through the pwsh tests in
+#   crates/yonk/tests/orchestrator_kit.rs. YONK_TEST_PWSH_REQUIRED=1 turns
+#   their "pwsh not found" skip into a failure.
+# - the Windows installer (install.ps1), through install_ps1_smoke in
+#   crates/yonk/tests/packaging_windows.rs. YONK_REQUIRE_PWSH=1 does the same.
+#
+# Kept as its own workflow (not a job in ci.yml) so it stays out of
+# queue-merge's needs and doesn't collide with other edits to ci.yml. Windows
+# minutes bill at 2x, so it only runs when the scripts, their tests, the
+# Scoop or winget manifests or `yonk setup` change.
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+name: Windows
+
+on:
+  pull_request:
+    paths:
+      - "integrations/orchestrators/**"
+      - "crates/yonk/src/setup.rs"
+      - "crates/yonk/tests/orchestrator_kit.rs"
+      - "install.ps1"
+      - "packaging/scoop/**"
+      - "packaging/winget/**"
+      - "crates/yonk/tests/packaging_windows.rs"
+      - ".github/workflows/windows.yml"
+  push:
+    branches: [main]
+    paths:
+      - "integrations/orchestrators/**"
+      - "crates/yonk/src/setup.rs"
+      - "crates/yonk/tests/orchestrator_kit.rs"
+      - "install.ps1"
+      - "packaging/scoop/**"
+      - "packaging/winget/**"
+      - "crates/yonk/tests/packaging_windows.rs"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  worktree-ps1:
+    name: PowerShell scripts (windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-worktree-ps1
+      # Only the pwsh tests: the sh twin is covered by the Linux CI job.
+      - name: cargo test (orchestrator kit, PowerShell)
+        shell: pwsh
+        env:
+          YONK_TEST_PWSH_REQUIRED: "1"
+        run: |
+          cargo test -p yonk --locked --test orchestrator_kit -- orchestrator_ps1 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\out.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Fails if the tests are renamed (zero tests run would otherwise pass).
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\out.txt" -Pattern 'test result: ok\. 2 passed' -Quiet)) {
+            Write-Error 'expected 2 orchestrator_ps1 tests to pass'
+            exit 1
+          }
+      # install.ps1 against a local release zip of this build: install,
+      # `yonk --version`, and refusal of a bad or missing checksum.
+      # Runs even if the step above failed, so both results show.
+      - name: cargo test (install.ps1 smoke)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          YONK_REQUIRE_PWSH: "1"
+        run: |
+          cargo test -p yonk --locked --test packaging_windows -- --exact install_ps1_smoke 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\install-ps1.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Fails if the test is renamed (zero tests run would otherwise pass).
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\install-ps1.txt" -Pattern 'test result: ok\. 1 passed' -Quiet)) {
+            Write-Error 'expected install_ps1_smoke to pass'
+            exit 1
+          }

@@ -1,0 +1,19 @@
+# Template: packaging/winget/render-manifests.sh fills @VERSION@.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: kaiserarg.yonk
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: kaiserarg
+PublisherUrl: https://github.com/kaiserarg
+PackageName: yonk
+PackageUrl: https://github.com/kaiserarg/yonk
+License: Apache-2.0
+LicenseUrl: https://github.com/kaiserarg/yonk/blob/main/LICENSE
+ShortDescription: Semantic merge driver for Git that merges code function by function for parallel AI agents.
+Tags:
+  - git
+  - merge
+  - ai-agents
+ReleaseNotesUrl: https://github.com/kaiserarg/yonk/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -1,0 +1,82 @@
+name: False clean merge
+description: Yonk said a merge was clean, but the result is wrong (lost an edit, broke code, mixed two changes). Attach the bundle `yonk report` makes.
+title: "false clean merge: "
+labels: ["bug", "false-clean-merge"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A merge that Yonk reports as clean but gets wrong is the worst bug Yonk
+        can have, because nothing stops it from landing. We fix these first.
+
+        One command collects the three merge inputs, Yonk's and Git's results,
+        and the versions in use:
+
+        ```sh
+        yonk report path/to/file.ts --merge <merge-commit>   # writes yonk-report.tar.gz
+        ```
+
+        Without `--merge` it reports the merge in progress, or `HEAD`.
+        Redaction is on by default: identifiers, strings and comments become
+        placeholders such as `id1`, so private code can be shared. Look inside
+        the bundle before you attach it. If `report.json` says the redacted
+        files no longer merge the same way, and the code can be public, rerun
+        with `--no-redact`.
+  - type: input
+    id: version
+    attributes:
+      label: Yonk version
+      description: Output of `yonk --version` (the bundle's `report.json` has it too), or the commit you built from.
+      placeholder: yonk 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      description: The language of the file that merged wrong.
+      options:
+        - TypeScript / JavaScript
+        - Python
+        - Go
+        - Other (line-level fallback)
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Repro bundle
+      description: Drag `yonk-report.tar.gz` here (GitHub accepts .gz attachments), or paste the files of the bundle directory.
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong in the merged result?
+      description: For example "theirs' edit to parse() is gone" or "the import ours added is duplicated".
+    validations:
+      required: true
+  - type: dropdown
+    id: noticed
+    attributes:
+      label: How did you notice?
+      options:
+        - It did not compile or type-check
+        - Tests failed
+        - Code review
+        - It broke at runtime
+        - Something else
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction
+      options:
+        - label: I looked inside the bundle and it contains nothing I can't share.
+          required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: How the merge was run (git merge driver, jj, `yonk merge` by hand, an agent tool), the OS, anything unusual.

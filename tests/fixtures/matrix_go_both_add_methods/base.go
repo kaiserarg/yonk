@@ -1,0 +1,13 @@
+package calc
+
+type Counter struct {
+	n int
+}
+
+func (c *Counter) Increment() {
+	c.n++
+}
+
+func (c *Counter) Get() int {
+	return c.n
+}

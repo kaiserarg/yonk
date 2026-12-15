@@ -1,0 +1,1050 @@
+//! `yonk why [<path>...]`: after a merge stops with conflicts, say per file
+//! why Yonk could not merge it and what to do next (bead yonk-dff.23).
+//!
+//! For each unmerged path in the index (or only the given paths and the
+//! unmerged files under given directories), the three versions are read from
+//! the index stages and handed to the `yonk bench --why` classifier
+//! ([`crate::bench::why::classify_stages`]), so the reasons are the bench's:
+//! `delete_vs_change`, `unsupported_file`, `parse_error`,
+//! `same_entity_both_sides`, `toplevel_region`, `structured_clash`, `other`.
+//! A file the repository does not route to the yonk driver (its `merge`
+//! attribute is not `yonk`) is `unsupported_file` with `routed: false`,
+//! unless Yonk's attribute lines would route it but the repo's own
+//! `merge=<driver>` (union or a custom driver, which `yonk setup` keeps)
+//! decides it: that is `repo_attribute`, with the setting as its detail,
+//! since running `yonk setup` would not change it (bead yonk-cw70). So is
+//! a file one of git's built-in settings (`-merge`, `merge`, `merge=text`,
+//! `merge=binary`) keeps from yonk when that setting comes from a file read
+//! after Yonk's root lines (a `.gitattributes` below the root, or
+//! `info/attributes`): `yonk setup` cannot override it either, and the next
+//! step names that file (bead yonk-uczi). The same goes for `!merge`, which
+//! leaves the attribute unspecified there (bead yonk-dwlt).
+//!
+//! One line per file: `<path>  <reason>  <entity or key or ->  next: <step>`.
+//! Paths are relative to the current directory. `--json` prints one
+//! `yonk/why` document (`schemas/why.schema.json`). With no conflicted file
+//! it prints nothing (with `--json`, an empty `files` list) and exits 0.
+//! When `yonk merge` wrote a conflict packet for the file, the next step
+//! points to `yonk conflicts <path>`, which shows each conflicted block's
+//! ours, base and theirs (bead yonk-7btj). So does the step of a file yonk
+//! merged by lines because it has no entity merge for its kind (routed
+//! `unsupported_file`, `other`) and of a non-lockfile `structured_clash`
+//! (bead yonk-3whs); a lockfile's step stays `yonk lock fix`.
+//! Only an open packet counts: once the file has no conflict markers left
+//! (or is gone), a leftover packet is stale and the step is the usual one
+//! (bead yonk-onhw).
+//!
+//! Read-only: it changes nothing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use anyhow::{bail, Context, Result};
+use clap::Args;
+use serde_json::{json, Value};
+use yonk_core::structured;
+use yonk_core::Language;
+
+use crate::bench::why::{self, FileWhy, Reason, StageSource, Stages};
+use crate::gitread;
+use crate::json_out;
+
+#[derive(Args, Debug)]
+pub struct WhyArgs {
+    /// Conflicted files, or directories holding them (default: every unmerged path).
+    pub paths: Vec<String>,
+    /// Print one `yonk/why` JSON document instead of text (see `schemas/why.schema.json`).
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// One conflicted file, explained.
+#[derive(Debug, PartialEq, Eq)]
+struct Explained {
+    /// Relative to the current directory.
+    path: String,
+    why: FileWhy,
+    /// Whether the file's `merge` attribute routes it to yonk.
+    routed: bool,
+    /// The named entity a conflict block lies in (`same_entity_both_sides`).
+    entity: Option<String>,
+    next: String,
+}
+
+pub fn run(args: WhyArgs) -> Result<ExitCode> {
+    let cwd = std::env::current_dir().context("reading the current directory")?;
+    let top = gitread::git(&cwd, &["rev-parse", "--show-toplevel"])
+        .context("not inside a git repository")?;
+    let top = PathBuf::from(top.trim());
+    let prefix = gitread::git(&cwd, &["rev-parse", "--show-prefix"])?
+        .trim()
+        .to_string();
+    let explained = explain(&top, &prefix, &args.paths)?;
+    if args.json {
+        let files: Vec<Value> = explained.iter().map(to_json).collect();
+        json_out::print(&json_out::stamp("why", json!({ "files": files })));
+    } else {
+        for e in &explained {
+            let subject = e
+                .entity
+                .as_deref()
+                .or(e.why.detail.as_deref())
+                .unwrap_or("-");
+            println!(
+                "{}  {}  {subject}  next: {}",
+                e.path,
+                e.why.reason.key(),
+                e.next
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn to_json(e: &Explained) -> Value {
+    json!({
+        "path": e.path,
+        "reason": e.why.reason.key(),
+        "detail": e.why.detail,
+        "entity": e.entity,
+        "routed": e.routed,
+        "next": e.next,
+    })
+}
+
+/// Classify every unmerged path under `wanted` (repo-relative after
+/// `prefix`, the current directory inside the repository).
+fn explain(top: &Path, prefix: &str, wanted: &[String]) -> Result<Vec<Explained>> {
+    let out = git_bytes(top, &["ls-files", "--unmerged", "-z"])?;
+    let stages = why::parse_stages(&out);
+    let wanted: Vec<String> = wanted.iter().map(|p| repo_path(prefix, p)).collect();
+    let mut paths: Vec<&String> = stages
+        .keys()
+        .filter(|p| wanted.is_empty() || wanted.iter().any(|w| covers(w, p)))
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let attrs = merge_attrs(top, &paths)?;
+    let deciders = overriding_files(top, &attrs, &paths);
+    // Where `yonk merge` keeps conflict packets; without it, no packet hints.
+    let git_dir = git_bytes(top, &["rev-parse", "--absolute-git-dir"])
+        .ok()
+        .and_then(|out| String::from_utf8(out).ok())
+        .map(|s| PathBuf::from(s.trim_end_matches(['\n', '\r'])));
+    let none = Stages::default();
+    Ok(paths
+        .into_iter()
+        .map(|path| {
+            let attr = attrs.get(path.as_str()).map(String::as_str);
+            let is_routed = attr == Some("yonk");
+            let decider = deciders.get(path.as_str()).map(|f| {
+                if Path::new(f).is_absolute() {
+                    f.clone()
+                } else {
+                    relative(prefix, f)
+                }
+            });
+            let setting = kept_repo_driver(path, attr)
+                .or_else(|| decider.as_ref().and(attr).and_then(builtin_setting));
+            let why = match setting {
+                Some(setting) => FileWhy {
+                    path: path.clone(),
+                    reason: Reason::RepoAttribute,
+                    detail: Some(setting),
+                    keys: Vec::new(),
+                },
+                None => {
+                    let source = StageSource {
+                        routed: is_routed,
+                        blob: &|oid| git_bytes(top, &["cat-file", "blob", oid]),
+                        result: &|| std::fs::read(top.join(path)).ok(),
+                    };
+                    why::classify_stages(path, stages.get(path).unwrap_or(&none), &source)
+                }
+            };
+            let entity = match why.reason {
+                Reason::SameEntityBothSides | Reason::DeleteVsEdit => conflicted_entity(top, path),
+                _ => None,
+            };
+            let shown = relative(prefix, path);
+            let packet = git_dir
+                .as_deref()
+                .is_some_and(|g| crate::conflicts_cmd::has_packet(g, top, path));
+            let next = next_step(
+                &shown,
+                &why,
+                is_routed,
+                entity.as_deref(),
+                decider.as_deref(),
+                packet,
+            );
+            Explained {
+                path: shown,
+                why,
+                routed: is_routed,
+                entity,
+                next,
+            }
+        })
+        .collect())
+}
+
+/// The first named entity a conflict block of the worktree file lies in.
+fn conflicted_entity(top: &Path, path: &str) -> Option<String> {
+    let lang = Language::from_path(Path::new(path))?;
+    let text = std::fs::read_to_string(top.join(path)).ok()?;
+    why::conflicted_entity(lang, &text).flatten()
+}
+
+/// What to do about one file, as a short imperative with the command to
+/// run. `path` is relative to the current directory; `decider` is the
+/// attributes file a `repo_attribute` setting comes from when `yonk setup`
+/// cannot override it there (see [`overriding_files`]). `packet` says a
+/// conflict packet exists for the file: then a step that ends in editing
+/// the conflict blocks by hand first points to `yonk conflicts <path>`.
+fn next_step(
+    path: &str,
+    why: &FileWhy,
+    routed: bool,
+    entity: Option<&str>,
+    decider: Option<&str>,
+    packet: bool,
+) -> String {
+    let q = shell_quote(path);
+    if packet {
+        let read = format!("read the blocks with `yonk conflicts {q}`, then edit by hand");
+        let keep =
+            format!("read the blocks with `yonk conflicts {q}`, then keep or drop them by hand");
+        match why.reason {
+            Reason::SameEntityBothSides if why.detail.as_deref() == Some(why::NESTED_INSERT) => {
+                return format!("{}: {read}", nested_insert(entity));
+            }
+            Reason::SameEntityBothSides => {
+                return match entity {
+                    Some(e) => format!("both sides changed {e}: {read}"),
+                    None => format!("both sides changed the same function: {read}"),
+                }
+            }
+            Reason::DeleteVsEdit => {
+                return match entity {
+                    Some(e) => {
+                        format!("one side deleted lines of {e} that the other side edited: {keep}")
+                    }
+                    None => format!("one side deleted lines the other side edited: {keep}"),
+                }
+            }
+            Reason::CaughtBreak => {
+                return format!("yonk refused a clean merge that would break the code: {read}")
+            }
+            Reason::ToplevelRegion => {
+                return format!("both sides changed top-level code (imports, statements): {read}")
+            }
+            Reason::ParseError => {
+                return format!("a side does not parse, so yonk merged lines: {read}")
+            }
+            // Routed to yonk but no entity or structured merge for its kind:
+            // yonk merged it by lines and wrote the packet (bead yonk-3whs).
+            Reason::UnsupportedFile if routed => {
+                return format!(
+                    "yonk has no entity merge for {} files, so it merged lines: {read}",
+                    why.detail.as_deref().unwrap_or("these")
+                )
+            }
+            // A lockfile is regenerated, not edited: its step stays.
+            Reason::StructuredClash if !is_lockfile(path) => {
+                return match clash_key(why) {
+                    Some(k) => format!("both sides changed `{k}` differently: {read}"),
+                    None => read,
+                }
+            }
+            Reason::Other => {
+                return format!(
+                    "{read} ({})",
+                    why.detail.as_deref().unwrap_or("unclassified")
+                )
+            }
+            _ => {}
+        }
+    }
+    let supported = Language::from_path(Path::new(path)).is_some()
+        || structured::format_for(Path::new(path)).is_some();
+    match why.reason {
+        Reason::DeleteVsChange => format!(
+            "one side deleted it: keep it with `git add {q}` or drop it with `git rm {q}`"
+        ),
+        Reason::UnsupportedFile if !routed && supported => format!(
+            "not routed to the yonk driver: run `yonk setup`, then `git checkout -m -- {q}` to merge it again"
+        ),
+        Reason::UnsupportedFile => format!(
+            "yonk has no merge for {} files: edit by hand",
+            why.detail.as_deref().unwrap_or("these")
+        ),
+        Reason::RepoAttribute
+            if decider.is_none()
+                && matches!(why.detail.as_deref(), Some("-merge" | "merge=binary")) =>
+        {
+            let fix = if is_lockfile(path) {
+                format!("regenerate it: `yonk lock fix {q}`")
+            } else {
+                "edit by hand".to_owned()
+            };
+            format!(
+                "the repo's own `{}` asks git to always conflict on it, not merge it: {fix}",
+                why.detail.as_deref().unwrap_or("-merge")
+            )
+        }
+        Reason::RepoAttribute => match decider {
+            Some(file) => format!(
+                "the repo's own `{}` in `{file}` merges it, not yonk (that file wins over \
+                 the root .gitattributes): edit by hand",
+                why.detail.as_deref().unwrap_or("merge")
+            ),
+            None => format!(
+                "the repo's own `{}` merges it, not yonk: edit by hand",
+                why.detail.as_deref().unwrap_or("merge")
+            ),
+        },
+        Reason::OverriddenAttribute => format!(
+            "yonk overrode the repo's own `{}` for it: edit by hand",
+            why.detail.as_deref().unwrap_or("merge")
+        ),
+        Reason::ParseError => {
+            "a side does not parse, so yonk merged lines: edit by hand".to_string()
+        }
+        Reason::SameEntityBothSides if why.detail.as_deref() == Some(why::NESTED_INSERT) => {
+            format!("{}: edit by hand", nested_insert(entity))
+        }
+        Reason::SameEntityBothSides => match entity {
+            Some(e) => {
+                let target = shell_quote(&format!("{path}::{e}"));
+                format!(
+                    "both sides changed {e}: compare `yonk show {target} --rev :2` (ours) \
+                     with `--rev :3` (theirs), then edit by hand"
+                )
+            }
+            None => "both sides changed the same function: edit by hand".to_string(),
+        },
+        Reason::DeleteVsEdit => match entity {
+            Some(e) => format!(
+                "one side deleted lines of {e} that the other side edited: keep or drop them by hand"
+            ),
+            None => "one side deleted lines the other side edited: keep or drop them by hand"
+                .to_string(),
+        },
+        Reason::CaughtBreak => {
+            "yonk refused a clean merge that would break the code: edit by hand".to_string()
+        }
+        Reason::CrossfileKept => match why.detail.as_deref().and_then(|d| d.split_once("::")) {
+            Some((other, name)) => format!(
+                "its new code uses `{name}`, which conflicts in {other}: resolve {other} first, then edit by hand"
+            ),
+            None => "its new code uses an entity that conflicts in another file: resolve that \
+                     file first, then edit by hand"
+                .to_string(),
+        },
+        Reason::ToplevelRegion => {
+            "both sides changed top-level code (imports, statements): edit by hand".to_string()
+        }
+        Reason::StructuredClash if is_lockfile(path) => {
+            format!("regenerate it: `yonk lock fix {q}`")
+        }
+        Reason::StructuredClash => match clash_key(why) {
+            Some(k) => format!("both sides changed `{k}` differently: edit by hand"),
+            None => "edit by hand".to_string(),
+        },
+        Reason::Other => format!(
+            "edit by hand ({})",
+            why.detail.as_deref().unwrap_or("unclassified")
+        ),
+    }
+}
+
+/// The key a `structured_clash` names (`<format>:<key>`), unless it is
+/// unknown (`?`) or the clash fell back to a line merge.
+fn clash_key(why: &FileWhy) -> Option<&str> {
+    why.detail
+        .as_deref()
+        .and_then(|d| d.split_once(':'))
+        .map(|(_, k)| k)
+        .filter(|k| *k != "?" && *k != "line_merge")
+}
+
+/// The step's start for a `nested_insert` block (bead yonk-mkxc): both
+/// sides inserted the same lines, one inserted more. Usually a PR stacked on
+/// one already squash-merged, whose merge base predates both; the longer
+/// side is then most often right, but the shorter may have dropped lines on
+/// purpose, so a person decides.
+fn nested_insert(entity: Option<&str>) -> String {
+    format!(
+        "both sides inserted the same lines in {}, one side more (often a PR stacked on one \
+         already merged): keep the longer side unless the shorter one dropped lines on purpose",
+        entity.unwrap_or("the same function")
+    )
+}
+
+fn is_lockfile(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    crate::lock_cmd::is_lockfile(name)
+}
+
+/// Quote a path for a shell command line when it needs it.
+fn shell_quote(s: &str) -> String {
+    let plain = s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-:+@,=".contains(c));
+    if plain && !s.is_empty() {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// The `merge` attribute of each of `paths` as `git check-attr` resolves it
+/// (`yonk`, `union`, `unset`, `unspecified`, ...).
+fn merge_attrs(top: &Path, paths: &[&String]) -> Result<HashMap<String, String>> {
+    let mut args = vec!["check-attr", "-z", "merge", "--"];
+    args.extend(paths.iter().map(|p| p.as_str()));
+    Ok(parse_check_attrs(&git_bytes(top, &args)?))
+}
+
+/// `git check-attr -z` output (`<path>\0<attr>\0<value>\0` records): path ->
+/// value.
+fn parse_check_attrs(out: &[u8]) -> HashMap<String, String> {
+    let fields: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+    fields
+        .chunks(3)
+        .filter(|c| c.len() == 3)
+        .map(|c| {
+            (
+                String::from_utf8_lossy(c[0]).into_owned(),
+                String::from_utf8_lossy(c[2]).into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The repo's own setting when it, not yonk, decides a file Yonk's
+/// attribute lines would route to yonk: union or a custom driver, or
+/// `-merge` / `merge=binary` (always conflict, yonk-9m6a), the lines `yonk
+/// setup` keeps, so running it would not help. Git's line merge settings
+/// (`merge`, `merge=text`, `!merge`) are `None`: `yonk setup` overrides
+/// them.
+fn kept_repo_driver(path: &str, attr: Option<&str>) -> Option<String> {
+    let driver = attr?;
+    if matches!(driver, "yonk" | "unspecified" | "set" | "text" | "")
+        || !crate::bench::replay::routed_to_yonk(path)
+    {
+        return None;
+    }
+    why::repo_setting(driver)
+}
+
+/// How a built-in `merge` value that a deeper attributes file sets reads in
+/// that file: `!merge` for `unspecified`, else as [`why::repo_setting`].
+fn builtin_setting(value: &str) -> Option<String> {
+    match value {
+        "unspecified" => Some("!merge".to_owned()),
+        v => why::repo_setting(v),
+    }
+}
+
+/// The `merge` value [`isolated_attrs`] reports for a path no line of the
+/// files it reads sets `merge` for. It is not a real driver name, so it
+/// tells "not mentioned" apart from `!merge` (both are `unspecified` to a
+/// plain `git check-attr`).
+const PROBE: &str = "yonk-why-probe";
+
+/// For each of `paths` that one of git's built-in `merge` settings
+/// (`-merge`, `!merge`, `merge`, `merge=text`, `merge=binary`) keeps from yonk although
+/// Yonk's lines would route it: the attributes file that setting comes from,
+/// when `yonk setup` cannot override it there. Setup writes its lines at the
+/// end of the root `.gitattributes`, so they beat the repo's own root lines
+/// but not `info/attributes` or a `.gitattributes` in a subdirectory, which
+/// git reads after it. Repo-relative paths, `info/attributes` as git names
+/// it.
+///
+/// Git itself matches the patterns: `check-attr --cached` against an empty
+/// index reads no `.gitattributes` at all, only `info/attributes` and the
+/// file given as `core.attributesFile`, and a subdirectory's file is checked
+/// with paths relative to that directory, as git reads it. Diagnosis only:
+/// on any doubt or git error the file is left out (the old advice stands).
+fn overriding_files(
+    top: &Path,
+    attrs: &HashMap<String, String>,
+    paths: &[&String],
+) -> HashMap<String, String> {
+    let wanted: Vec<(&str, &str)> = paths
+        .iter()
+        .filter_map(|p| {
+            let attr = attrs.get(p.as_str())?;
+            (matches!(
+                attr.as_str(),
+                "unset" | "unspecified" | "set" | "text" | "binary"
+            ) && crate::bench::replay::routed_to_yonk(p))
+            .then_some((p.as_str(), attr.as_str()))
+        })
+        .collect();
+    let mut found = HashMap::new();
+    if wanted.is_empty() {
+        return found;
+    }
+    // Each path below every directory holding a `.gitattributes`, deepest
+    // first: (path, directory, path relative to it).
+    let mut nested: Vec<(&str, String, String)> = Vec::new();
+    for (path, _) in &wanted {
+        let mut dir = path.rsplit_once('/').map(|(d, _)| d);
+        while let Some(d) = dir {
+            if top.join(d).join(".gitattributes").is_file() {
+                nested.push((path, d.to_owned(), path[d.len() + 1..].to_owned()));
+            }
+            dir = d.rsplit_once('/').map(|(d, _)| d);
+        }
+    }
+    // `info/attributes` alone, for the real paths and the relative ones (a
+    // relative path it matches would blur a subdirectory's answer).
+    let mut queried: Vec<&str> = wanted.iter().map(|(p, _)| *p).collect();
+    queried.extend(nested.iter().map(|(_, _, rel)| rel.as_str()));
+    let Ok(info) = isolated_attrs(top, b"", &queried) else {
+        return found;
+    };
+    // Whether `info/attributes` leaves `merge` alone for a path.
+    let info_silent = |p: &str| info.get(p).map(String::as_str) == Some(PROBE);
+    let mut info_file = None;
+    for (path, attr) in &wanted {
+        if info.get(*path).map(String::as_str) == Some(*attr) {
+            let file = info_file.get_or_insert_with(|| {
+                git_bytes(top, &["rev-parse", "--git-path", "info/attributes"])
+                    .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                    .unwrap_or_else(|_| ".git/info/attributes".to_owned())
+            });
+            found.insert((*path).to_owned(), file.clone());
+        }
+    }
+    let mut dirs: Vec<&str> = nested.iter().map(|(_, d, _)| d.as_str()).collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    let mut by_dir: HashMap<&str, HashMap<String, String>> = HashMap::new();
+    for d in dirs {
+        let rels: Vec<&str> = nested
+            .iter()
+            .filter(|(_, nd, _)| nd == d)
+            .map(|(_, _, rel)| rel.as_str())
+            .collect();
+        let Ok(lines) = std::fs::read(top.join(d).join(".gitattributes")) else {
+            continue;
+        };
+        if let Ok(m) = isolated_attrs(top, &lines, &rels) {
+            by_dir.insert(d, m);
+        }
+    }
+    for (path, attr) in &wanted {
+        if found.contains_key(*path) || !info_silent(path) {
+            continue;
+        }
+        // The deepest file that sets `merge` for it decides.
+        let decider = nested
+            .iter()
+            .filter(|(p, _, _)| p == path)
+            .find_map(|(_, d, rel)| {
+                let value = by_dir.get(d.as_str())?.get(rel.as_str())?;
+                (value != PROBE).then_some((d, rel, value))
+            });
+        if let Some((d, rel, value)) = decider {
+            if value == attr && info_silent(rel) {
+                found.insert((*path).to_owned(), format!("{d}/.gitattributes"));
+            }
+        }
+    }
+    found
+}
+
+/// The `merge` attribute of `paths` from `info/attributes` and the attribute
+/// `lines` alone (no `.gitattributes`: an index that does not exist; no
+/// system file). The lines are read as `core.attributesFile`, after a first
+/// line `* merge=<PROBE>`, so a path neither sets `merge` for is [`PROBE`]
+/// and a path they set `!merge` for is `unspecified`. They go through a
+/// temporary file, removed again before this returns.
+fn isolated_attrs(top: &Path, lines: &[u8], paths: &[&str]) -> Result<HashMap<String, String>> {
+    let mut contents = format!("* merge={PROBE}\n").into_bytes();
+    contents.extend_from_slice(lines);
+    let file = TempFile::write(&contents).context("writing a temporary attributes file")?;
+    let no_index = top.join(".yonk-why-no-such-index");
+    let mut config = std::ffi::OsString::from("core.attributesFile=");
+    config.push(&file.0);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .arg("-c")
+        .arg(config)
+        .args(["check-attr", "--cached", "-z", "merge", "--"])
+        .args(paths)
+        .env("GIT_INDEX_FILE", &no_index)
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .stdin(Stdio::null())
+        .output()
+        .context("running git (is it installed?)")?;
+    if !out.status.success() {
+        bail!("git check-attr failed");
+    }
+    Ok(parse_check_attrs(&out.stdout))
+}
+
+/// A new file in the temporary directory, unique to this process and call
+/// (never an existing path or link), removed when dropped.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn write(contents: &[u8]) -> std::io::Result<Self> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("yonk-why-attrs-{}-{nanos}-{n}", std::process::id()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        // From here on the file is ours: drop removes it even if writing fails.
+        let file = TempFile(path);
+        f.write_all(contents)?;
+        Ok(file)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A user path (relative to the current directory) as a repo-relative path
+/// without `./` or a trailing `/`; `.` is the current directory.
+fn repo_path(prefix: &str, path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let mut parts: Vec<&str> = prefix.split('/').filter(|s| !s.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
+}
+
+/// Whether the wanted path `w` (repo-relative; empty for the root) is
+/// `path` or a directory holding it.
+fn covers(w: &str, path: &str) -> bool {
+    w.is_empty() || path == w || path.strip_prefix(w).is_some_and(|r| r.starts_with('/'))
+}
+
+/// A repo-relative path as seen from the directory `prefix`.
+fn relative(prefix: &str, path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(prefix) {
+        return rest.to_string();
+    }
+    let depth = prefix.split('/').filter(|s| !s.is_empty()).count();
+    format!("{}{path}", "../".repeat(depth))
+}
+
+/// `git -C top args`, stdout as bytes; an error unless it exits 0.
+fn git_bytes(top: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .context("running git (is it installed?)")?;
+    if !out.status.success() {
+        bail!(
+            "git {} failed: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(out.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_resolve_against_the_current_directory() {
+        assert_eq!(repo_path("", "./src/a.py"), "src/a.py");
+        assert_eq!(repo_path("src/", "a.py"), "src/a.py");
+        assert_eq!(repo_path("src/", "../b.py"), "b.py");
+        assert_eq!(repo_path("src/", "."), "src");
+        assert!(covers("src", "src/a.py"));
+        assert!(covers("", "src/a.py"));
+        assert!(!covers("sr", "src/a.py"));
+        assert_eq!(relative("src/", "src/a.py"), "a.py");
+        assert_eq!(relative("src/", "lib/b.py"), "../lib/b.py");
+        assert_eq!(relative("", "lib/b.py"), "lib/b.py");
+    }
+
+    #[test]
+    fn next_steps_name_a_command_or_say_by_hand() {
+        let w = |reason, detail: Option<&str>| FileWhy {
+            path: String::new(),
+            reason,
+            detail: detail.map(str::to_owned),
+            keys: Vec::new(),
+        };
+        let same_why = w(Reason::SameEntityBothSides, None);
+        let same = next_step("a b.py", &same_why, true, Some("f"), None, false);
+        assert!(same.contains("yonk show 'a b.py::f' --rev :2"), "{same}");
+        // Bead yonk-mkxc: a nested insertion says which side to look at.
+        let nested_why = w(Reason::SameEntityBothSides, Some(why::NESTED_INSERT));
+        for packet in [false, true] {
+            let nested = next_step("t.ts", &nested_why, true, Some("build"), None, packet);
+            assert!(
+                nested.contains("inserted the same lines in build"),
+                "{nested}"
+            );
+            assert!(nested.contains("keep the longer side"), "{nested}");
+            assert_eq!(nested.contains("yonk conflicts t.ts"), packet, "{nested}");
+        }
+        let lock = next_step(
+            "web/package-lock.json",
+            &w(Reason::StructuredClash, Some("package_lock:a")),
+            true,
+            None,
+            None,
+            false,
+        );
+        assert!(
+            lock.contains("yonk lock fix web/package-lock.json"),
+            "{lock}"
+        );
+        let unrouted = next_step(
+            "a.py",
+            &w(Reason::UnsupportedFile, Some(".py")),
+            false,
+            None,
+            None,
+            false,
+        );
+        assert!(unrouted.contains("yonk setup"), "{unrouted}");
+        let txt = next_step(
+            "n.txt",
+            &w(Reason::UnsupportedFile, Some(".txt")),
+            false,
+            None,
+            None,
+            false,
+        );
+        assert!(txt.contains("edit by hand"), "{txt}");
+        let dve = next_step(
+            "a.py",
+            &w(Reason::DeleteVsEdit, None),
+            true,
+            Some("f"),
+            None,
+            false,
+        );
+        assert!(dve.contains("deleted lines of f"), "{dve}");
+        let caught = next_step(
+            "a.py",
+            &w(Reason::CaughtBreak, None),
+            true,
+            None,
+            None,
+            false,
+        );
+        assert!(caught.contains("edit by hand"), "{caught}");
+        let kept = next_step(
+            "a_test.go",
+            &w(Reason::CrossfileKept, Some("a.go::run")),
+            true,
+            None,
+            None,
+            false,
+        );
+        assert!(
+            kept.contains("uses `run`, which conflicts in a.go: resolve a.go first"),
+            "{kept}"
+        );
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+    }
+
+    /// Bead yonk-7btj: with a conflict packet, the steps that end in editing
+    /// the blocks by hand point to `yonk conflicts <path>`; the others don't.
+    #[test]
+    fn packets_point_to_yonk_conflicts() {
+        let w = |reason| FileWhy {
+            path: String::new(),
+            reason,
+            detail: None,
+            keys: Vec::new(),
+        };
+        for (reason, entity) in [
+            (Reason::SameEntityBothSides, Some("f")),
+            (Reason::SameEntityBothSides, None),
+            (Reason::DeleteVsEdit, Some("f")),
+            (Reason::DeleteVsEdit, None),
+            (Reason::CaughtBreak, None),
+            (Reason::ToplevelRegion, None),
+            (Reason::ParseError, None),
+        ] {
+            let why = w(reason);
+            let with = next_step("a b.py", &why, true, entity, None, true);
+            assert!(with.contains("`yonk conflicts 'a b.py'`"), "{with}");
+            assert!(with.ends_with("by hand"), "{with}");
+            if let Some(e) = entity {
+                assert!(with.contains(e), "{with}");
+            }
+            let without = next_step("a b.py", &why, true, entity, None, false);
+            assert!(!without.contains("yonk conflicts"), "{without}");
+        }
+        let same = next_step(
+            "a.py",
+            &w(Reason::SameEntityBothSides),
+            true,
+            Some("f"),
+            None,
+            true,
+        );
+        assert!(same.starts_with("both sides changed f: "), "{same}");
+        for reason in [
+            Reason::DeleteVsChange,
+            Reason::UnsupportedFile,
+            Reason::RepoAttribute,
+        ] {
+            let step = next_step("a.py", &w(reason), false, None, None, true);
+            assert!(!step.contains("yonk conflicts"), "{step}");
+        }
+        let lock = next_step(
+            "package-lock.json",
+            &w(Reason::StructuredClash),
+            true,
+            None,
+            None,
+            true,
+        );
+        assert!(lock.contains("yonk lock fix"), "{lock}");
+        assert!(!lock.contains("yonk conflicts"), "{lock}");
+        // yonk-9m6a: a kept `-merge` is the repo's request for a conflict.
+        let mut kept = w(Reason::RepoAttribute);
+        kept.detail = Some("-merge".to_owned());
+        let lock = next_step("package-lock.json", &kept, false, None, None, false);
+        assert!(
+            lock.contains("`-merge` asks git to always conflict"),
+            "{lock}"
+        );
+        assert!(lock.contains("yonk lock fix package-lock.json"), "{lock}");
+        let code = next_step("a.py", &kept, false, None, None, false);
+        assert!(code.ends_with("edit by hand"), "{code}");
+        assert!(!code.contains("yonk setup"), "{code}");
+    }
+
+    /// Bead yonk-3whs: a file yonk merged by lines (routed, no entity merge
+    /// for its kind) and a non-lockfile structured clash also get packets,
+    /// so their steps point to `yonk conflicts <path>` too; without a packet
+    /// or for a lockfile, the old steps stand.
+    #[test]
+    fn line_merged_and_structured_packets_point_to_yonk_conflicts() {
+        let w = |reason, detail: Option<&str>| FileWhy {
+            path: String::new(),
+            reason,
+            detail: detail.map(str::to_owned),
+            keys: Vec::new(),
+        };
+        // (path, why, routed, step with a packet, step without one)
+        let cases = [
+            (
+                "notes.txt",
+                w(Reason::UnsupportedFile, Some(".txt")),
+                true,
+                "yonk has no entity merge for .txt files, so it merged lines: \
+                 read the blocks with `yonk conflicts notes.txt`, then edit by hand",
+                "yonk has no merge for .txt files: edit by hand",
+            ),
+            (
+                "my notes.txt",
+                w(Reason::UnsupportedFile, None),
+                true,
+                "yonk has no entity merge for these files, so it merged lines: \
+                 read the blocks with `yonk conflicts 'my notes.txt'`, then edit by hand",
+                "yonk has no merge for these files: edit by hand",
+            ),
+            (
+                "conf/app.json",
+                w(Reason::StructuredClash, Some("json:name")),
+                true,
+                "both sides changed `name` differently: \
+                 read the blocks with `yonk conflicts conf/app.json`, then edit by hand",
+                "both sides changed `name` differently: edit by hand",
+            ),
+            (
+                "app.toml",
+                w(Reason::StructuredClash, Some("toml:line_merge")),
+                true,
+                "read the blocks with `yonk conflicts app.toml`, then edit by hand",
+                "edit by hand",
+            ),
+            (
+                "big.py",
+                w(Reason::Other, Some("too_large")),
+                true,
+                "read the blocks with `yonk conflicts big.py`, then edit by hand (too_large)",
+                "edit by hand (too_large)",
+            ),
+            // Not routed: a packet would be stale; `yonk setup` comes first.
+            (
+                "a.py",
+                w(Reason::UnsupportedFile, Some(".py")),
+                false,
+                "not routed to the yonk driver: run `yonk setup`, then \
+                 `git checkout -m -- a.py` to merge it again",
+                "not routed to the yonk driver: run `yonk setup`, then \
+                 `git checkout -m -- a.py` to merge it again",
+            ),
+            (
+                "n.txt",
+                w(Reason::UnsupportedFile, Some(".txt")),
+                false,
+                "yonk has no merge for .txt files: edit by hand",
+                "yonk has no merge for .txt files: edit by hand",
+            ),
+            // A lockfile is regenerated whether or not it has a packet.
+            (
+                "Cargo.lock",
+                w(Reason::StructuredClash, Some("cargo_lock:serde")),
+                true,
+                "regenerate it: `yonk lock fix Cargo.lock`",
+                "regenerate it: `yonk lock fix Cargo.lock`",
+            ),
+        ];
+        for (path, why, routed, with, without) in &cases {
+            assert_eq!(next_step(path, why, *routed, None, None, true), *with);
+            assert_eq!(next_step(path, why, *routed, None, None, false), *without);
+        }
+    }
+
+    #[test]
+    fn kept_repo_drivers_are_repo_attribute_not_setup() {
+        // (path, merge attribute, setting reported as repo_attribute)
+        let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+            ("a.py", Some("mydriver"), Some("merge=mydriver")),
+            ("CHANGES.md", Some("union"), Some("merge=union")),
+            (
+                "web/package-lock.json",
+                Some("npm-merge"),
+                Some("merge=npm-merge"),
+            ),
+            // yonk-9m6a: the repo asked for a conflict; setup keeps it.
+            ("a.py", Some("unset"), Some("-merge")),
+            ("package-lock.json", Some("binary"), Some("merge=binary")),
+            // yonk setup overrides git's line merge settings, or yonk has it.
+            ("a.py", Some("set"), None),
+            ("a.py", Some("text"), None),
+            ("a.py", Some("unspecified"), None),
+            ("a.py", Some("yonk"), None),
+            ("a.py", None, None),
+            // Yonk's lines would not route it anyway: unsupported_file.
+            ("notes.txt", Some("union"), None),
+        ];
+        for (path, attr, want) in cases {
+            assert_eq!(
+                kept_repo_driver(path, *attr).as_deref(),
+                *want,
+                "{path} {attr:?}"
+            );
+        }
+        let attrs = parse_check_attrs(b"a.py\0merge\0yonk\0b c.py\0merge\0union\0");
+        assert_eq!(attrs.get("a.py").map(String::as_str), Some("yonk"));
+        assert_eq!(attrs.get("b c.py").map(String::as_str), Some("union"));
+        let why = FileWhy {
+            path: String::new(),
+            reason: Reason::RepoAttribute,
+            detail: Some("merge=mydriver".to_owned()),
+            keys: Vec::new(),
+        };
+        let next = next_step("a.py", &why, false, None, None, false);
+        assert!(next.contains("`merge=mydriver`"), "{next}");
+        assert!(!next.contains("yonk setup"), "{next}");
+        // Bead yonk-uczi: a built-in setting from a file read after Yonk's
+        // root lines names that file.
+        let unset = FileWhy {
+            detail: Some("-merge".to_owned()),
+            ..why
+        };
+        let next = next_step(
+            "a.py",
+            &unset,
+            false,
+            None,
+            Some("vendor/.gitattributes"),
+            false,
+        );
+        assert!(
+            next.contains("`-merge` in `vendor/.gitattributes`"),
+            "{next}"
+        );
+        assert!(!next.contains("yonk setup"), "{next}");
+    }
+
+    /// Bead yonk-dwlt: a deeper `!merge` reads as itself; the other values
+    /// as the repo's own settings do.
+    #[test]
+    fn builtin_settings_read_as_written() {
+        for (value, want) in [
+            ("unspecified", Some("!merge")),
+            ("unset", Some("-merge")),
+            ("set", Some("merge")),
+            ("binary", Some("merge=binary")),
+            ("text", Some("merge=text")),
+            ("yonk", None),
+        ] {
+            assert_eq!(builtin_setting(value).as_deref(), want, "{value}");
+        }
+    }
+
+    /// The probe line tells a path the lines leave alone from one they set
+    /// `!merge` for, and the temporary file is gone afterwards.
+    #[test]
+    fn isolated_attrs_tell_unmentioned_from_unspecified() {
+        let dir = std::env::temp_dir().join(format!("yonk-why-iso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "git init");
+        let got = isolated_attrs(
+            &dir,
+            b"a.py !merge\nb.py -merge\nd.py merge=union\n",
+            &["a.py", "b.py", "c.py", "d.py"],
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let get = |p: &str| got.get(p).map(String::as_str);
+        assert_eq!(get("a.py"), Some("unspecified"));
+        assert_eq!(get("b.py"), Some("unset"));
+        assert_eq!(get("c.py"), Some(PROBE));
+        assert_eq!(get("d.py"), Some("union"));
+        let left = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("yonk-why-attrs-{}-", std::process::id()))
+            });
+        assert!(!left, "the temporary attributes file was left behind");
+    }
+}

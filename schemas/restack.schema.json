@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk restack --json",
+  "description": "One JSON document on stdout after `yonk restack --json`: each branch of the stack (bottom first) with what was done to it, and the first real conflict, if any, with its files, entities and the commands that resume. Nothing is ever pushed.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "version",
+    "status",
+    "dry_run",
+    "onto",
+    "branches",
+    "conflict",
+    "pushed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/restack"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "version": {
+      "const": 1
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "conflict"
+      ],
+      "description": "Exit 0 for ok, 1 for conflict."
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "true with --dry-run: branches are `would-rebase` or `up-to-date` and nothing moved."
+    },
+    "onto": {
+      "type": "object",
+      "required": [
+        "ref",
+        "commit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "The new base of the bottom branch (--onto, default main)."
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "branches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/branch"
+      }
+    },
+    "conflict": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/conflict"
+        }
+      ]
+    },
+    "pushed": {
+      "const": false,
+      "description": "Restack never pushes."
+    }
+  },
+  "$defs": {
+    "branch": {
+      "type": "object",
+      "required": [
+        "branch",
+        "action",
+        "old_tip",
+        "new_tip",
+        "base",
+        "upstream",
+        "upstream_source",
+        "commits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "rebased",
+            "up-to-date",
+            "would-rebase",
+            "squash-restacked",
+            "would-squash-restack",
+            "absorbed",
+            "conflict",
+            "pending"
+          ],
+          "description": "`pending`: above a conflict, left at its old tip. `squash-restacked`: restacked as one 3-way merge over `squash_parent`. `absorbed`: the branch's own tip is already in the base (squash-merged); left unchanged."
+        },
+        "old_tip": {
+          "type": "string"
+        },
+        "new_tip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit it was (or would be) rebased onto, once known."
+        },
+        "upstream": {
+          "type": "string",
+          "description": "The commit the branch's own commits start after (exclusive)."
+        },
+        "upstream_source": {
+          "enum": [
+            "onto",
+            "previous-tip",
+            "fork-point",
+            "merge-base"
+          ]
+        },
+        "commits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "squash_parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The tip of a squash-merged parent that the base absorbs, when one was found: the merge base of the one 3-way merge that restacks the branch."
+        }
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "required": [
+        "branch",
+        "commit",
+        "subject",
+        "files",
+        "resume"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "entities"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "resume": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Commands that resolve the conflict by hand; then run the same restack again."
+        }
+      }
+    }
+  }
+}

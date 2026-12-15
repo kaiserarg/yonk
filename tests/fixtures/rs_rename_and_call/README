@@ -1,0 +1,1 @@
+Ours renames `load` to `read_config` (and its call); theirs adds a call to `load`. Git's line merge is clean and calls a name nothing defines (resolved.rs, flagged by the checks); Yonk conflicts on the renamed definition (bead yonk-pxp6).

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk stats --json",
+  "description": "One line of JSON on stdout after `yonk stats --json`: local merge totals (no telemetry).",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "merges", "clean", "conflicted", "merges_saved", "conflicts_avoided", "conflicts_left", "skipped_lines", "by_language", "by_strategy"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/stats" },
+    "schema_version": { "const": 1 },
+    "merges": { "type": "integer", "minimum": 0 },
+    "clean": { "type": "integer", "minimum": 0 },
+    "conflicted": { "type": "integer", "minimum": 0 },
+    "merges_saved": { "type": "integer", "minimum": 0 },
+    "conflicts_avoided": { "type": "integer", "minimum": 0 },
+    "conflicts_left": { "type": "integer", "minimum": 0 },
+    "skipped_lines": { "type": "integer", "minimum": 0 },
+    "breaks_caught": { "type": "integer", "minimum": 0, "description": "Breaks in git's clean line merge that Yonk refused: semantic check findings and literal keys both sides added differently. Absent before yonk-k4fz." },
+    "clean_merges_refused": { "type": "integer", "minimum": 0, "description": "Merges git would have merged cleanly where Yonk kept a conflict on structure alone, with no semantic finding; not counted in breaks_caught. Absent before yonk-k4fz." },
+    "views": { "type": "integer", "minimum": 0, "description": "Agent-mode views recorded (`yonk diff` in agent or JSON output). Absent before yonk-5ns.9." },
+    "view_bytes": { "type": "integer", "minimum": 0, "description": "Bytes those views printed. Absent before yonk-5ns.9." },
+    "view_git_bytes": { "type": "integer", "minimum": 0, "description": "Estimated bytes the equivalent git output would have printed. Absent before yonk-5ns.9." },
+    "tokens_saved": { "type": "integer", "minimum": 0, "description": "(view_git_bytes - view_bytes) / 4, never negative: an estimate at the 1 token ~ 4 bytes ratio --budget uses. Absent before yonk-5ns.9." },
+    "by_language": { "$ref": "#/$defs/buckets" },
+    "by_strategy": { "$ref": "#/$defs/buckets" }
+  },
+  "$defs": {
+    "buckets": {
+      "type": "object",
+      "description": "Keyed by language name, or by strategy name (`entity`, `line:parse-error`, ...).",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["merges", "conflicts_avoided"],
+        "additionalProperties": false,
+        "properties": {
+          "merges": { "type": "integer", "minimum": 0 },
+          "conflicts_avoided": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

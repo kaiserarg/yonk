@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk bench --json",
+  "description": "Pretty-printed JSON on stdout after `yonk bench --json`: a replay of the repo's past merges with plain git and with Yonk. Field meanings: crates/yonk/src/bench/report.rs. `why` (top level and per merge) appears only with --why.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "summary", "merges", "false_clean_suspects", "human"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/bench" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1, "description": "Deprecated: the same as `schema_version`, kept for consumers of the pre-envelope document." },
+    "summary": {
+      "type": "object",
+      "required": [
+        "merges", "skipped", "git_conflicted_merges", "yonk_conflicted_merges", "git_conflicts", "yonk_conflicts",
+        "conflicts_removed", "conflicts_removed_percent", "conflicts_added", "caught_breaks", "clean_merges_refused", "clean_diffs",
+        "clean_diffs_git_matches_human", "clean_diffs_yonk_matches_human", "matches_human", "differs_from_human",
+        "validation_rejected", "removed_match_human", "removed_differ_human", "by_kind", "by_file",
+        "git_hunks", "yonk_hunks", "git_conflict_lines", "yonk_conflict_lines", "removed_flagged"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "merges": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" },
+        "git_conflicted_merges": { "$ref": "#/$defs/count" },
+        "yonk_conflicted_merges": { "$ref": "#/$defs/count" },
+        "git_conflicts": { "$ref": "#/$defs/count" },
+        "yonk_conflicts": { "$ref": "#/$defs/count" },
+        "conflicts_removed": { "$ref": "#/$defs/count" },
+        "conflicts_removed_percent": { "type": ["number", "null"], "minimum": 0, "description": "Null when git had no conflicts." },
+        "conflicts_added": { "$ref": "#/$defs/count", "description": "Files Yonk conflicted on that git merged cleanly, minus caught_breaks." },
+        "caught_breaks": { "$ref": "#/$defs/count", "description": "Files Yonk conflicted on that git merged cleanly where git's result has a broken reference." },
+        "clean_merges_refused": { "$ref": "#/$defs/count", "description": "Of conflicts_added, files where the merge driver kept the conflict on structure alone and no check finds git's clean result broken." },
+        "clean_diffs": { "$ref": "#/$defs/count" },
+        "clean_diffs_git_matches_human": { "$ref": "#/$defs/count" },
+        "clean_diffs_yonk_matches_human": { "$ref": "#/$defs/count" },
+        "matches_human": { "$ref": "#/$defs/count" },
+        "differs_from_human": { "$ref": "#/$defs/count" },
+        "validation_rejected": { "$ref": "#/$defs/count" },
+        "removed_match_human": { "$ref": "#/$defs/count" },
+        "removed_differ_human": { "$ref": "#/$defs/count" },
+        "by_kind": {
+          "type": "object",
+          "required": ["code", "lockfile", "changelog", "config", "docs", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "$ref": "#/$defs/kind_counts" },
+            "lockfile": { "$ref": "#/$defs/kind_counts" },
+            "changelog": { "$ref": "#/$defs/kind_counts" },
+            "config": { "$ref": "#/$defs/kind_counts" },
+            "docs": { "$ref": "#/$defs/kind_counts" },
+            "other": { "$ref": "#/$defs/kind_counts" }
+          }
+        },
+        "by_file": {
+          "type": "object",
+          "description": "Per kind, the conflicted files by name (every GitHub Actions workflow counts as `.github/workflows/*`), most git conflicts first; each kind's entries sum to its by_kind counts.",
+          "required": ["code", "lockfile", "changelog", "config", "docs", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "$ref": "#/$defs/file_counts" },
+            "lockfile": { "$ref": "#/$defs/file_counts" },
+            "changelog": { "$ref": "#/$defs/file_counts" },
+            "config": { "$ref": "#/$defs/file_counts" },
+            "docs": { "$ref": "#/$defs/file_counts" },
+            "other": { "$ref": "#/$defs/file_counts" }
+          }
+        },
+        "git_hunks": { "$ref": "#/$defs/count" },
+        "yonk_hunks": { "$ref": "#/$defs/count" },
+        "git_conflict_lines": { "$ref": "#/$defs/count" },
+        "yonk_conflict_lines": { "$ref": "#/$defs/count" },
+        "yonk_hunks_git_markerless": { "$ref": "#/$defs/count", "description": "Yonk's hunks in files git conflicted without markers (binary or -merge, such as a lockfile); not in yonk_hunks." },
+        "yonk_conflict_lines_git_markerless": { "$ref": "#/$defs/count", "description": "Lines of yonk_hunks_git_markerless; not in yonk_conflict_lines." },
+        "removed_flagged": { "$ref": "#/$defs/count" },
+        "removed_by_bump": { "$ref": "#/$defs/count", "description": "Of conflicts_removed, files removed only because the version-bump rule (merge.yonk.bumps=higher) took the higher version; re-merged with the rule off, they conflict." },
+        "crossfile_caught": { "$ref": "#/$defs/count", "description": "Files where the driver kept git's conflict because their new code uses an entity that conflicts in another file of the merge (bead yonk-slg.61); neither removed nor added." },
+        "crossfile_flagged": { "$ref": "#/$defs/count", "description": "Of conflicts_removed, files linked to a conflict in a file git merged later (reported, not conflicted)." },
+        "crossfile_findings": { "$ref": "#/$defs/count", "description": "Files clean with both git and Yonk whose new code uses an entity that conflicts in another file." }
+      }
+    },
+    "merges": { "type": "array", "description": "One entry per replayed merge, newest first.", "items": { "$ref": "#/$defs/merge" } },
+    "false_clean_suspects": {
+      "type": "array",
+      "description": "Semantic-check findings in files where Yonk removed a conflict.",
+      "items": {
+        "type": "object",
+        "required": ["commit", "path", "kind", "symbol", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "commit": { "type": "string" },
+          "path": { "type": "string" },
+          "kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] },
+          "symbol": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "human": {
+      "type": "object",
+      "description": "Conflicts Yonk removed (files), compared with the file in the merge commit: byte-identical, equal ignoring whitespace, or different (crates/yonk/src/bench/human.rs). The three counts sum to files_compared. Every file that is not byte-identical also gets one class (differences, and class on each candidate).",
+      "required": ["files_compared", "matches_human", "matches_human_ws", "differs_from_human", "differences", "false_clean_candidates"],
+      "additionalProperties": false,
+      "properties": {
+        "files_compared": { "$ref": "#/$defs/count" },
+        "matches_human": { "$ref": "#/$defs/count" },
+        "matches_human_ws": { "$ref": "#/$defs/count" },
+        "differs_from_human": { "$ref": "#/$defs/count" },
+        "differences": {
+          "type": "object",
+          "description": "Files per difference class: whitespace_only equals matches_human_ws; order_only (same non-blank lines, another order), human_only_edit (every differing line is the human's own) and content sum to differs_from_human.",
+          "required": ["whitespace_only", "order_only", "human_only_edit", "content"],
+          "additionalProperties": false,
+          "properties": {
+            "whitespace_only": { "$ref": "#/$defs/count" },
+            "order_only": { "$ref": "#/$defs/count" },
+            "human_only_edit": { "$ref": "#/$defs/count" },
+            "content": { "$ref": "#/$defs/count" }
+          }
+        },
+        "false_clean_candidates": {
+          "type": "array",
+          "description": "Up to 20 files whose clean Yonk result differs from the human resolution, in replay order.",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["commit", "path", "class"],
+            "additionalProperties": false,
+            "properties": {
+              "commit": { "type": "string" },
+              "path": { "type": "string" },
+              "class": { "enum": ["order_only", "human_only_edit", "content"] }
+            }
+          }
+        }
+      }
+    },
+    "why": {
+      "type": "object",
+      "description": "Only with --why: why Yonk left files conflicted.",
+      "required": ["files", "counts", "unsupported_files", "structured_clashes", "package_json", "examples"],
+      "additionalProperties": false,
+      "properties": {
+        "files": { "$ref": "#/$defs/count" },
+        "counts": {
+          "type": "object",
+          "required": ["unsupported_file", "repo_attribute", "overridden_attribute", "parse_error", "same_entity_both_sides", "delete_vs_edit", "toplevel_region", "delete_vs_change", "structured_clash", "crossfile_kept", "caught_break", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "unsupported_file": { "$ref": "#/$defs/count" },
+            "repo_attribute": { "$ref": "#/$defs/count" },
+            "overridden_attribute": { "$ref": "#/$defs/count" },
+            "parse_error": { "$ref": "#/$defs/count" },
+            "same_entity_both_sides": { "$ref": "#/$defs/count" },
+            "delete_vs_edit": { "$ref": "#/$defs/count" },
+            "toplevel_region": { "$ref": "#/$defs/count" },
+            "delete_vs_change": { "$ref": "#/$defs/count" },
+            "structured_clash": { "$ref": "#/$defs/count" },
+            "crossfile_kept": { "$ref": "#/$defs/count" },
+            "caught_break": { "$ref": "#/$defs/count" },
+            "other": { "$ref": "#/$defs/count" }
+          }
+        },
+        "unsupported_files": {
+          "type": "object",
+          "description": "Unsupported files by extension, the most common first.",
+          "additionalProperties": { "$ref": "#/$defs/count" }
+        },
+        "structured_clashes": {
+          "type": "object",
+          "description": "Structured clashes by <format>:<key path> (package_json:dependencies.typescript), the most common first.",
+          "additionalProperties": { "$ref": "#/$defs/count" }
+        },
+        "package_json": {
+          "type": "object",
+          "description": "package.json structured clashes: files by kind (version, dependencies, version+dependencies, other, line_merge, unnamed) and by unsettled key (version, dependencies.*, scripts, ...), the most common first.",
+          "required": ["classes", "keys"],
+          "additionalProperties": false,
+          "properties": {
+            "classes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/count" } },
+            "keys": { "type": "object", "additionalProperties": { "$ref": "#/$defs/count" } }
+          }
+        },
+        "examples": {
+          "type": "object",
+          "required": ["unsupported_file", "repo_attribute", "overridden_attribute", "parse_error", "same_entity_both_sides", "delete_vs_edit", "toplevel_region", "delete_vs_change", "structured_clash", "crossfile_kept", "caught_break", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "unsupported_file": { "$ref": "#/$defs/examples" },
+            "repo_attribute": { "$ref": "#/$defs/examples" },
+            "overridden_attribute": { "$ref": "#/$defs/examples" },
+            "parse_error": { "$ref": "#/$defs/examples" },
+            "same_entity_both_sides": { "$ref": "#/$defs/examples" },
+            "delete_vs_edit": { "$ref": "#/$defs/examples" },
+            "toplevel_region": { "$ref": "#/$defs/examples" },
+            "delete_vs_change": { "$ref": "#/$defs/examples" },
+            "structured_clash": { "$ref": "#/$defs/examples" },
+            "crossfile_kept": { "$ref": "#/$defs/examples" },
+            "caught_break": { "$ref": "#/$defs/examples" },
+            "other": { "$ref": "#/$defs/examples" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "file_counts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "git_conflicts", "removed", "added"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string" },
+          "git_conflicts": { "$ref": "#/$defs/count" },
+          "removed": { "$ref": "#/$defs/count" },
+          "added": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "kind_counts": {
+      "type": "object",
+      "required": ["git_conflicts", "removed", "added"],
+      "additionalProperties": false,
+      "properties": {
+        "git_conflicts": { "$ref": "#/$defs/count" },
+        "removed": { "$ref": "#/$defs/count" },
+        "added": { "$ref": "#/$defs/count" },
+        "removed_by_bump": { "$ref": "#/$defs/count", "description": "Of removed, the files removed only by the version-bump rule." }
+      }
+    },
+    "examples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["commit", "path"],
+        "additionalProperties": false,
+        "properties": {
+          "commit": { "type": "string" },
+          "path": { "type": "string" }
+        }
+      }
+    },
+    "merge": {
+      "type": "object",
+      "required": [
+        "commit", "git_conflicted_files", "yonk_conflicted_files", "conflicts_removed", "conflicts_added",
+        "caught_breaks", "caught_break_files", "clean_merges_refused", "refused_clean_files",
+        "yonk_matches_human", "validation_rejected", "removed_vs_human", "clean_diffs",
+        "git_hunks", "yonk_hunks", "git_conflict_lines", "yonk_conflict_lines", "removed_flagged"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "commit": { "type": "string", "description": "Full hash of the merge commit." },
+        "git_conflicted_files": { "type": "array", "items": { "type": "string" } },
+        "yonk_conflicted_files": { "type": "array", "items": { "type": "string" } },
+        "conflicts_removed": { "$ref": "#/$defs/count" },
+        "conflicts_added": { "$ref": "#/$defs/count" },
+        "caught_breaks": { "$ref": "#/$defs/count" },
+        "caught_break_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted." },
+        "clean_merges_refused": { "$ref": "#/$defs/count" },
+        "refused_clean_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted: the conflicts added that are refused clean merges." },
+        "yonk_matches_human": { "type": ["boolean", "null"], "description": "Null when there was nothing to compare." },
+        "validation_rejected": { "$ref": "#/$defs/count" },
+        "removed_vs_human": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "matches_human"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "matches_human": { "type": "boolean" }
+            }
+          }
+        },
+        "clean_diffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "git_matches_human", "yonk_matches_human"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "git_matches_human": { "type": "boolean" },
+              "yonk_matches_human": { "type": "boolean" }
+            }
+          }
+        },
+        "git_hunks": { "$ref": "#/$defs/count" },
+        "yonk_hunks": { "$ref": "#/$defs/count" },
+        "git_conflict_lines": { "$ref": "#/$defs/count" },
+        "yonk_conflict_lines": { "$ref": "#/$defs/count" },
+        "yonk_hunks_git_markerless": { "$ref": "#/$defs/count", "description": "Yonk's hunks in files git conflicted without markers (binary or -merge, such as a lockfile); not in yonk_hunks." },
+        "yonk_conflict_lines_git_markerless": { "$ref": "#/$defs/count", "description": "Lines of yonk_hunks_git_markerless; not in yonk_conflict_lines." },
+        "removed_flagged": { "$ref": "#/$defs/count" },
+        "removed_by_bump": { "$ref": "#/$defs/count" },
+        "removed_by_bump_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted: the conflicts removed only by the version-bump rule." },
+        "crossfile_caught": { "$ref": "#/$defs/count" },
+        "crossfile_caught_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted: see summary.crossfile_caught." },
+        "crossfile_flagged": { "$ref": "#/$defs/count" },
+        "crossfile_flagged_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted: see summary.crossfile_flagged." },
+        "crossfile_findings": { "$ref": "#/$defs/count" },
+        "crossfile_links": {
+          "type": "array",
+          "description": "Each cross-file link the merge driver reported: file's new code uses name, which conflicts in other.",
+          "items": {
+            "type": "object",
+            "required": ["file", "name", "other", "kind"],
+            "additionalProperties": false,
+            "properties": {
+              "file": { "type": "string" },
+              "name": { "type": "string" },
+              "other": { "type": "string" },
+              "kind": { "enum": ["kept", "late", "as_git"] }
+            }
+          }
+        },
+        "why": {
+          "type": "array",
+          "description": "Only with --why: one entry per file Yonk left conflicted.",
+          "items": {
+            "type": "object",
+            "required": ["path", "reason", "detail"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "reason": { "enum": ["unsupported_file", "repo_attribute", "overridden_attribute", "parse_error", "same_entity_both_sides", "delete_vs_edit", "toplevel_region", "delete_vs_change", "structured_clash", "crossfile_kept", "caught_break", "other"] },
+              "detail": { "type": ["string", "null"] },
+              "keys": { "type": "array", "items": { "type": "string" }, "description": "package.json structured clash only: every key both sides changed differently that the bump rule does not settle." }
+            }
+          }
+        }
+      }
+    }
+  }
+}

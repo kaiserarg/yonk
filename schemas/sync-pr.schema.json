@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk sync-pr --json",
+  "description": "One line of JSON on stdout after `yonk sync-pr <branch> --json`: whether the base merged cleanly into the PR branch with the yonk driver, passed `yonk check`, and was pushed (never forced); on a conflict, the conflicted paths and each one's conflict packet summary.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "branch",
+    "base",
+    "remote",
+    "outcome",
+    "head",
+    "base_head",
+    "merge",
+    "pushed",
+    "conflicts",
+    "packets",
+    "findings",
+    "message",
+    "next_step"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/sync-pr"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "branch": {
+      "type": "string"
+    },
+    "base": {
+      "type": "string"
+    },
+    "remote": {
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "up-to-date",
+        "merged",
+        "conflict",
+        "breaks",
+        "error"
+      ]
+    },
+    "head": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "base_head": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "merge": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "parent_tip": {
+      "description": "When the base holds a squash of the PR's stacked parent: the parent's tip (a commit of the PR branch whose changes the base already has), which the merge was made over instead of the recorded merge base. Null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pushed": {
+      "type": "boolean"
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "packets": {
+      "description": "On a conflict, per conflicted file with a conflict packet: the entities left in conflict (kind, name, how each side changed them) and both sides' intents. Empty otherwise.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "intent",
+          "entities"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "intent": {
+            "type": "object",
+            "required": [
+              "ours",
+              "theirs"
+            ],
+            "properties": {
+              "ours": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "theirs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "name",
+                "ours",
+                "theirs"
+              ],
+              "properties": {
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ours": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "theirs": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "message": {
+      "type": "string"
+    },
+    "next_step": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

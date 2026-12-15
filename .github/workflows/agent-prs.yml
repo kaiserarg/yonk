@@ -1,0 +1,44 @@
+# Runs the offline unit tests of the agent-PR benchmark corpus tooling
+# (bench/agent-prs/test_collect.py: collect.py and corpus.toml), with
+# `python3 -m unittest discover -s bench/agent-prs`. Pure Python and local git
+# repos, no network and no Rust build, so it takes seconds. swarm/verify.sh
+# runs the same tests locally.
+#
+# Kept as its own workflow (not a job in ci.yml), like npm.yml and vscode.yml,
+# so it doesn't collide with other edits to ci.yml and stays out of
+# queue-merge's needs. Swarm PRs get no pull_request run, so the push to
+# `agent/**` runs it; the result is a check run on the head commit, which the
+# merge workflow requires to be green.
+name: agent-prs
+
+on:
+  pull_request:
+    paths:
+      - "bench/agent-prs/**"
+      - ".github/workflows/agent-prs.yml"
+  push:
+    branches: [main, "agent/**"]
+    paths:
+      - "bench/agent-prs/**"
+      - ".github/workflows/agent-prs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-prs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unittest:
+    name: agent-prs unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # collect.py reads TOML with tomllib (Python 3.11+).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s bench/agent-prs -v

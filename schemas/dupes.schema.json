@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk dupes --json",
+  "description": "Pretty-printed JSON on stdout after `yonk dupes --json` (drift radar): groups of structurally duplicate functions across this worktree and other local worktrees and branches; with `--similar-to <path>::<name>`, a `target` and its `matches`; with `--code`, one entry per function of the given code. Exit code 0, or 2 with `--check` when a duplicate spans this worktree and another source.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "threshold", "min_tokens", "checked", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/dupes" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1 },
+    "threshold": { "type": "number", "minimum": 0 },
+    "min_tokens": { "type": "integer", "minimum": 0 },
+    "checked": {
+      "type": "object",
+      "required": ["worktrees", "branches", "files", "functions"],
+      "additionalProperties": false,
+      "properties": {
+        "worktrees": { "type": "integer", "minimum": 0 },
+        "branches": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "functions": { "type": "integer", "minimum": 0 },
+        "excluded": { "type": "integer", "minimum": 0, "description": "Files skipped as test fixtures, vendored code, `.yonkignore` or `--exclude` matches." }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "description": "Default mode: duplicate groups.",
+      "items": {
+        "type": "object",
+        "required": ["cross_source", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "cross_source": { "type": "boolean", "description": "True when members come from more than one worktree or branch." },
+          "fails_check": { "type": "boolean", "description": "With `--check` only: true when this group fails the check (a member here that `added_here` and a member in another worktree or branch)." },
+          "members": { "type": "array", "items": { "$ref": "#/$defs/member" } }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "description": "`--similar-to` mode: the function looked up.",
+      "required": ["path", "name", "kind", "start_line", "end_line"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "enum": ["function", "method"] },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "matches": { "type": "array", "description": "`--similar-to` mode.", "items": { "$ref": "#/$defs/member" } },
+    "functions": {
+      "type": "array",
+      "description": "`--code` mode: each function of the given code and its matches.",
+      "items": {
+        "type": "object",
+        "required": ["name", "kind", "start_line", "end_line", "matches"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "kind": { "enum": ["function", "method"] },
+          "start_line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 },
+          "matches": { "type": "array", "items": { "$ref": "#/$defs/member" } }
+        }
+      }
+    },
+    "warnings": { "type": "array", "description": "Sources that could not be checked.", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "member": {
+      "type": "object",
+      "required": ["origin", "branch", "worktree", "path", "name", "kind", "start_line", "end_line", "similarity"],
+      "additionalProperties": false,
+      "properties": {
+        "origin": { "enum": ["here", "worktree", "branch"] },
+        "branch": { "type": "string", "description": "Short branch name, or `(detached)`." },
+        "worktree": { "type": ["string", "null"], "description": "Absolute worktree path, for worktree sources and this worktree." },
+        "path": { "type": "string", "description": "Repo-relative path." },
+        "name": { "type": "string", "description": "Entity name (`Class.method` for methods)." },
+        "kind": { "enum": ["function", "method"] },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "similarity": { "type": "number", "minimum": 0, "description": "Similarity to the group's first member (or to the target)." },
+        "added_here": { "type": "boolean", "description": "With `--check`, on members here in a group that spans another source: whether this branch added or changed the function since its merge base with the main line (every function counts without a base ref)." }
+      }
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "name": "yonk-vscode",
+  "displayName": "Yonk: agent claims and radar",
+  "description": "Shows which coding agent or branch holds or changed each function, from `yonk who` and `yonk radar`. Local only, no network.",
+  "version": "0.0.1",
+  "publisher": "kaiserarg",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kaiserarg/yonk.git",
+    "directory": "integrations/vscode"
+  },
+  "homepage": "https://github.com/kaiserarg/yonk/tree/main/integrations/vscode",
+  "bugs": {
+    "url": "https://github.com/kaiserarg/yonk/issues"
+  },
+  "keywords": ["merge", "git", "ai agents", "claims", "worktree"],
+  "categories": ["SCM Providers", "Other"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./out/src/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Yonk runs the yonk binary on files of the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "yonk.refresh",
+        "title": "Yonk: Refresh claims and radar"
+      }
+    ],
+    "configuration": {
+      "title": "Yonk",
+      "properties": {
+        "yonk.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Yonk claims and radar warnings in the editor."
+        },
+        "yonk.path": {
+          "type": "string",
+          "default": "yonk",
+          "scope": "machine",
+          "description": "Path to the yonk binary. The default finds `yonk` on PATH."
+        },
+        "yonk.radar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also run `yonk radar --json` to flag functions another worktree or branch changed."
+        },
+        "yonk.timeoutMs": {
+          "type": "number",
+          "default": 10000,
+          "minimum": 500,
+          "description": "Kill a yonk run that takes longer than this many milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "test": "tsc -p . && node --test out/test/claims.test.js",
+    "package": "vsce package --out yonk-vscode.vsix",
+    "vscode:prepublish": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "~5.6.3"
+  }
+}

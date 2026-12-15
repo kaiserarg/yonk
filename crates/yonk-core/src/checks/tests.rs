@@ -1,0 +1,1163 @@
+use super::*;
+
+/// One merge of one file and the finding it must (or must not) produce.
+struct Case {
+    name: &'static str,
+    base: &'static str,
+    ours: &'static str,
+    theirs: &'static str,
+    merged: &'static str,
+    kind: FindingKind,
+    /// `Some(symbol)`: a finding of `kind` for `symbol` is expected.
+    /// `None`: no finding of `kind` at all.
+    expect: Option<&'static str>,
+}
+
+fn run_cases(lang: Language, cases: &[Case]) {
+    for c in cases {
+        let findings = check(lang, c.base, c.ours, c.theirs, c.merged);
+        let of_kind: Vec<&Finding> = findings.iter().filter(|f| f.kind == c.kind).collect();
+        match c.expect {
+            Some(sym) => assert!(
+                of_kind.iter().any(|f| f.symbol == sym),
+                "{lang:?} {}: expected {:?} for `{sym}`, got {findings:#?}",
+                c.name,
+                c.kind
+            ),
+            None => assert!(
+                of_kind.is_empty(),
+                "{lang:?} {}: expected no {:?}, got {findings:#?}",
+                c.name,
+                c.kind
+            ),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Python
+
+const PY: &[Case] = &[
+    Case {
+        name: "rename vs new call",
+        base: "def foo():\n    return 1\n\n\ndef main():\n    return 0\n",
+        ours: "def bar():\n    return 1\n\n\ndef main():\n    return 0\n",
+        theirs: "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n",
+        merged: "def bar():\n    return 1\n\n\ndef main():\n    return foo()\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("foo"),
+    },
+    Case {
+        name: "rename with callers updated",
+        base: "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n",
+        ours: "def bar():\n    return 1\n\n\ndef main():\n    return bar()\n",
+        theirs: "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n\n\ndef other():\n    return 2\n",
+        merged: "def bar():\n    return 1\n\n\ndef main():\n    return bar()\n\n\ndef other():\n    return 2\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    Case {
+        name: "function and constant with one name",
+        base: "def main():\n    return 0\n",
+        ours: "def main():\n    return 0\n\n\ndef helper():\n    return 1\n",
+        theirs: "def main():\n    return 0\n\n\nhelper = 2\n",
+        merged: "def main():\n    return 0\n\n\ndef helper():\n    return 1\n\n\nhelper = 2\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: Some("helper"),
+    },
+    Case {
+        name: "identical addition",
+        base: "def main():\n    return 0\n",
+        ours: "def main():\n    return 0\n\n\ndef helper():\n    return 1\n",
+        theirs: "def main():\n    return 0\n\n\ndef helper():\n    return 1\n",
+        merged: "def main():\n    return 0\n\n\ndef helper():\n    return 1\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: None,
+    },
+    Case {
+        name: "same function edited on both sides",
+        base: "def f(x):\n    a = x\n    b = 2\n    c = 3\n    return a + b + c\n",
+        ours: "def f(x):\n    a = x + 1\n    b = 2\n    c = 3\n    return a + b + c\n",
+        theirs: "def f(x):\n    a = x\n    b = 2\n    c = 4\n    return a + b + c\n",
+        merged: "def f(x):\n    a = x + 1\n    b = 2\n    c = 4\n    return a + b + c\n",
+        kind: FindingKind::BothEdited,
+        expect: Some("f"),
+    },
+    Case {
+        name: "different functions edited",
+        base: "def f():\n    return 1\n\n\ndef g():\n    return 2\n",
+        ours: "def f():\n    return 10\n\n\ndef g():\n    return 2\n",
+        theirs: "def f():\n    return 1\n\n\ndef g():\n    return 20\n",
+        merged: "def f():\n    return 10\n\n\ndef g():\n    return 20\n",
+        kind: FindingKind::BothEdited,
+        expect: None,
+    },
+    Case {
+        name: "wrap in a block vs new call",
+        base: "def foo():\n    return 1\n\n\ndef main():\n    return 0\n",
+        ours: "if FLAG:\n\n    def foo():\n        return 1\n\n\ndef main():\n    return 0\n",
+        theirs: "def foo():\n    return 1\n\n\ndef main():\n    return foo()\n",
+        merged: "if FLAG:\n\n    def foo():\n        return 1\n\n\ndef main():\n    return foo()\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    Case {
+        // Flask b78b5a2: ours drops `__getattr__` and `import typing as t`,
+        // theirs wraps `__getattr__` in `if not t.TYPE_CHECKING:`; a merge
+        // that keeps the block and drops the import raises NameError.
+        name: "removed import vs wrap that uses it",
+        base: "import typing as t\n\nfrom .app import Flask\n\n\ndef __getattr__(name: str) -> t.Any:\n    raise AttributeError(name)\n",
+        ours: "from .app import Flask\n",
+        theirs: "import typing as t\n\nfrom .app import Flask\n\nif not t.TYPE_CHECKING:\n\n    def __getattr__(name: str) -> t.Any:\n        raise AttributeError(name)\n",
+        merged: "from .app import Flask\n\nif not t.TYPE_CHECKING:\n\n    def __getattr__(name: str) -> t.Any:\n        raise AttributeError(name)\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("t"),
+    },
+    Case {
+        name: "removed from-import vs new use",
+        base: "from os import path, sep\n\n\ndef f():\n    return sep\n",
+        ours: "from os import sep\n\n\ndef f():\n    return sep\n",
+        theirs: "from os import path, sep\n\n\ndef f():\n    return path.join(sep)\n",
+        merged: "from os import sep\n\n\ndef f():\n    return path.join(sep)\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("path"),
+    },
+    Case {
+        name: "removed unused import, no new use",
+        base: "import os\nimport sys\n\n\ndef f():\n    return sys.argv\n",
+        ours: "import sys\n\n\ndef f():\n    return sys.argv\n",
+        theirs: "import os\nimport sys\n\n\ndef f():\n    return sys.argv[1:]\n",
+        merged: "import sys\n\n\ndef f():\n    return sys.argv[1:]\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    Case {
+        name: "import re-added under the same name",
+        base: "import typing as t\n\n\ndef f() -> t.Any:\n    return 1\n",
+        ours: "import typing_extensions as t\n\n\ndef f() -> t.Any:\n    return 1\n",
+        theirs: "import typing as t\n\n\ndef f() -> t.Any:\n    return 1\n\n\ndef g() -> t.Any:\n    return 2\n",
+        merged: "import typing_extensions as t\n\n\ndef f() -> t.Any:\n    return 1\n\n\ndef g() -> t.Any:\n    return 2\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    // Bead yonk-emxk: a name the import-removing side still uses unbound
+    // (a builtin or injected global) is not reported.
+    Case {
+        name: "removed import, removing side still uses the name unbound",
+        base: "from helpers import approx\n\n\ndef test_a():\n    assert approx(1)\n",
+        ours: "def test_a():\n    assert approx(1)\n",
+        theirs: "from helpers import approx\n\n\ndef test_a():\n    assert approx(1)\n\n\ndef test_b():\n    assert approx(2)\n",
+        merged: "def test_a():\n    assert approx(1)\n\n\ndef test_b():\n    assert approx(2)\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    // Bead yonk-mvsb: the removing side spells the name only as an
+    // attribute or keyword argument, never bare: the import is lost.
+    Case {
+        name: "removed import, removing side keeps only members of that name",
+        base: "from helpers import approx\n\n\ndef test_a():\n    assert approx(1)\n",
+        ours: "def test_a():\n    assert m.approx(1, approx=2)\n",
+        theirs: "from helpers import approx\n\n\ndef test_a():\n    assert approx(1)\n\n\ndef test_b():\n    assert approx(2)\n",
+        merged: "def test_a():\n    assert m.approx(1, approx=2)\n\n\ndef test_b():\n    assert approx(2)\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("approx"),
+    },
+];
+
+#[test]
+fn python_checks() {
+    run_cases(Language::Python, PY);
+}
+
+// ------------------------------------------------- JavaScript / TypeScript
+
+const ECMA: &[Case] = &[
+    Case {
+        name: "delete vs new call",
+        base: "function foo() {\n  return 1;\n}\n\nfunction main() {\n  return 0;\n}\n",
+        ours: "function main() {\n  return 0;\n}\n",
+        theirs: "function foo() {\n  return 1;\n}\n\nfunction main() {\n  return foo();\n}\n",
+        merged: "function main() {\n  return foo();\n}\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("foo"),
+    },
+    Case {
+        name: "delete without new uses",
+        base: "function foo() {\n  return 1;\n}\n\nfunction main() {\n  return 0;\n}\n",
+        ours: "function main() {\n  return 0;\n}\n",
+        theirs: "function foo() {\n  return 1;\n}\n\nfunction main() {\n  return 5;\n}\n",
+        merged: "function main() {\n  return 5;\n}\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    Case {
+        name: "function and const with one name",
+        base: "function main() {\n  return 0;\n}\n",
+        ours: "function main() {\n  return 0;\n}\n\nfunction helper() {\n  return 1;\n}\n",
+        theirs: "function main() {\n  return 0;\n}\n\nconst helper = 2;\n",
+        merged: "function main() {\n  return 0;\n}\n\nfunction helper() {\n  return 1;\n}\n\nconst helper = 2;\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: Some("helper"),
+    },
+    Case {
+        name: "different names added",
+        base: "function main() {\n  return 0;\n}\n",
+        ours: "function main() {\n  return 0;\n}\n\nfunction one() {\n  return 1;\n}\n",
+        theirs: "function main() {\n  return 0;\n}\n\nfunction two() {\n  return 2;\n}\n",
+        merged: "function main() {\n  return 0;\n}\n\nfunction one() {\n  return 1;\n}\n\nfunction two() {\n  return 2;\n}\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: None,
+    },
+    Case {
+        name: "same method edited on both sides",
+        base: "class A {\n  run(x) {\n    const a = x;\n    const b = 2;\n    const c = 3;\n    return a + b + c;\n  }\n}\n",
+        ours: "class A {\n  run(x) {\n    const a = x + 1;\n    const b = 2;\n    const c = 3;\n    return a + b + c;\n  }\n}\n",
+        theirs: "class A {\n  run(x) {\n    const a = x;\n    const b = 2;\n    const c = 4;\n    return a + b + c;\n  }\n}\n",
+        merged: "class A {\n  run(x) {\n    const a = x + 1;\n    const b = 2;\n    const c = 4;\n    return a + b + c;\n  }\n}\n",
+        kind: FindingKind::BothEdited,
+        expect: Some("A.run"),
+    },
+    Case {
+        name: "only one side edited",
+        base: "function f() {\n  return 1;\n}\n",
+        ours: "function f() {\n  return 2;\n}\n",
+        theirs: "function f() {\n  return 1;\n}\n",
+        merged: "function f() {\n  return 2;\n}\n",
+        kind: FindingKind::BothEdited,
+        expect: None,
+    },
+    // Bead yonk-emxk (nest f0c95c8): ours drops chai's `expect` import and
+    // keeps calling `expect` (jest's global); theirs adds a test that calls
+    // it too. The name is ambient on ours, not lost: no broken reference.
+    Case {
+        name: "removed import, removing side still uses the name unbound",
+        base: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n",
+        ours: "it('a', () => {\n  expect(1).toBe(1);\n});\n",
+        theirs: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        merged: "it('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    // Control: the removing side dropped every use with the import, so the
+    // other side's new use is a real break.
+    Case {
+        name: "removed import with all its uses vs new use",
+        base: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n",
+        ours: "it('a', () => {\n  return 1;\n});\n",
+        theirs: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        merged: "it('a', () => {\n  return 1;\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("expect"),
+    },
+    // Bead yonk-mvsb: a property `obj.expect` or a key `expect: 1` on the
+    // removing side is not a use of the name `expect`: still a break.
+    Case {
+        name: "removed import, removing side keeps only properties of that name",
+        base: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n",
+        ours: "it('a', () => {\n  const o = { expect: 1 };\n  return o.expect;\n});\n",
+        theirs: "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        merged: "it('a', () => {\n  const o = { expect: 1 };\n  return o.expect;\n});\n\nit('b', () => {\n  expect(2).toBe(2);\n});\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("expect"),
+    },
+];
+
+#[test]
+fn javascript_checks() {
+    run_cases(Language::JavaScript, ECMA);
+}
+
+#[test]
+fn typescript_checks() {
+    run_cases(Language::TypeScript, ECMA);
+    run_cases(
+        Language::TypeScript,
+        &[
+            Case {
+                name: "renamed interface vs new use",
+                base: "interface Opts {\n  a: number;\n}\n\nexport function f(): number {\n  return 1;\n}\n",
+                ours: "interface Options {\n  a: number;\n}\n\nexport function f(): number {\n  return 1;\n}\n",
+                theirs: "interface Opts {\n  a: number;\n}\n\nexport function f(o: Opts): number {\n  return o.a;\n}\n",
+                merged: "interface Options {\n  a: number;\n}\n\nexport function f(o: Opts): number {\n  return o.a;\n}\n",
+                kind: FindingKind::BrokenReference,
+                expect: Some("Opts"),
+            },
+            Case {
+                name: "removed named import vs new use",
+                base: "import { a, b } from \"./m\";\n\nexport function f(): number {\n  return a();\n}\n",
+                ours: "import { a } from \"./m\";\n\nexport function f(): number {\n  return a();\n}\n",
+                theirs: "import { a, b } from \"./m\";\n\nexport function f(): number {\n  return a() + b();\n}\n",
+                merged: "import { a } from \"./m\";\n\nexport function f(): number {\n  return a() + b();\n}\n",
+                kind: FindingKind::BrokenReference,
+                expect: Some("b"),
+            },
+            Case {
+                name: "removed namespace import vs wrap that uses it",
+                base: "import * as env from \"./env\";\n\nexport function f(): number {\n  return 1;\n}\n",
+                ours: "export function g(): number {\n  return 2;\n}\n",
+                theirs: "import * as env from \"./env\";\n\nif (env.DEBUG) {\n  function f(): number {\n    return 1;\n  }\n}\n",
+                merged: "export function g(): number {\n  return 2;\n}\n\nif (env.DEBUG) {\n  function f(): number {\n    return 1;\n  }\n}\n",
+                kind: FindingKind::BrokenReference,
+                expect: Some("env"),
+            },
+            Case {
+                name: "same typed function added identically",
+                base: "export const x: number = 1;\n",
+                ours: "export const x: number = 1;\n\nexport function g(): string {\n  return \"g\";\n}\n",
+                theirs: "export const x: number = 1;\n\nexport function g(): string {\n  return \"g\";\n}\n",
+                merged: "export const x: number = 1;\n\nexport function g(): string {\n  return \"g\";\n}\n",
+                kind: FindingKind::DuplicateDefinition,
+                expect: None,
+            },
+        ],
+    );
+}
+
+// -------------------------------------------------------------------- Go
+
+const GO: &[Case] = &[
+    Case {
+        name: "delete vs new call",
+        base: "package p\n\nfunc Foo() int { return 1 }\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n",
+        theirs: "package p\n\nfunc Foo() int { return 1 }\n\nfunc Main() int { return Foo() }\n",
+        merged: "package p\n\nfunc Main() int { return Foo() }\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("Foo"),
+    },
+    Case {
+        name: "renamed method with callers updated",
+        base: "package p\n\ntype T struct{}\n\nfunc (t T) Run() int { return 1 }\n\nfunc Main(t T) int { return t.Run() }\n",
+        ours: "package p\n\ntype T struct{}\n\nfunc (t T) Start() int { return 1 }\n\nfunc Main(t T) int { return t.Start() }\n",
+        theirs: "package p\n\ntype T struct{}\n\nfunc (t T) Run() int { return 1 }\n\nfunc Main(t T) int { return t.Run() }\n\nfunc Other() int { return 2 }\n",
+        merged: "package p\n\ntype T struct{}\n\nfunc (t T) Start() int { return 1 }\n\nfunc Main(t T) int { return t.Start() }\n\nfunc Other() int { return 2 }\n",
+        kind: FindingKind::BrokenReference,
+        expect: None,
+    },
+    Case {
+        name: "func and var with one name",
+        base: "package p\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        theirs: "package p\n\nfunc Main() int { return 0 }\n\nvar Helper = 2\n",
+        merged: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n\nvar Helper = 2\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: Some("Helper"),
+    },
+    Case {
+        name: "identical addition",
+        base: "package p\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        theirs: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        merged: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: None,
+    },
+    // Prometheus f6beddd492fd: both sides added a different
+    // `labelNameRequiresQuoting`, the human merge kept one. Nothing is
+    // defined twice, so no duplicate (it used to block the merge), only a
+    // review hint.
+    Case {
+        name: "different additions resolved to one",
+        base: "package p\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper(x int) int { return x }\n",
+        theirs: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        merged: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: None,
+    },
+    Case {
+        name: "different additions resolved to one, review hint",
+        base: "package p\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper(x int) int { return x }\n",
+        theirs: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        merged: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        kind: FindingKind::BothEdited,
+        expect: Some("Helper"),
+    },
+    Case {
+        name: "different additions both kept",
+        base: "package p\n\nfunc Main() int { return 0 }\n",
+        ours: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper(x int) int { return x }\n",
+        theirs: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper() int { return 1 }\n",
+        merged: "package p\n\nfunc Main() int { return 0 }\n\nfunc Helper(x int) int { return x }\n\nfunc Helper() int { return 1 }\n",
+        kind: FindingKind::DuplicateDefinition,
+        expect: Some("Helper"),
+    },
+    Case {
+        name: "same function edited on both sides",
+        base: "package p\n\nfunc F(x int) int {\n\ta := x\n\tb := 2\n\tc := 3\n\treturn a + b + c\n}\n",
+        ours: "package p\n\nfunc F(x int) int {\n\ta := x + 1\n\tb := 2\n\tc := 3\n\treturn a + b + c\n}\n",
+        theirs: "package p\n\nfunc F(x int) int {\n\ta := x\n\tb := 2\n\tc := 4\n\treturn a + b + c\n}\n",
+        merged: "package p\n\nfunc F(x int) int {\n\ta := x + 1\n\tb := 2\n\tc := 4\n\treturn a + b + c\n}\n",
+        kind: FindingKind::BothEdited,
+        expect: Some("F"),
+    },
+    Case {
+        name: "both made the same edit",
+        base: "package p\n\nfunc F() int { return 1 }\n",
+        ours: "package p\n\nfunc F() int { return 2 }\n",
+        theirs: "package p\n\nfunc F() int { return 2 }\n",
+        merged: "package p\n\nfunc F() int { return 2 }\n",
+        kind: FindingKind::BothEdited,
+        expect: None,
+    },
+    Case {
+        name: "removed import vs new use",
+        base: "package p\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc F() string { return strings.ToUpper(\"a\") }\n",
+        ours: "package p\n\nimport (\n\t\"strings\"\n)\n\nfunc F() string { return strings.ToUpper(\"a\") }\n",
+        theirs: "package p\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc F() string { return fmt.Sprint(strings.ToUpper(\"a\")) }\n",
+        merged: "package p\n\nimport (\n\t\"strings\"\n)\n\nfunc F() string { return fmt.Sprint(strings.ToUpper(\"a\")) }\n",
+        kind: FindingKind::BrokenReference,
+        expect: Some("fmt"),
+    },
+];
+
+#[test]
+fn go_checks() {
+    run_cases(Language::Go, GO);
+    // `init` and `_` may be defined many times in one package.
+    run_cases(
+        Language::Go,
+        &[
+            Case {
+                name: "init added on both sides",
+                base: "package p\n",
+                ours: "package p\n\nfunc init() { a() }\n",
+                theirs: "package p\n\nfunc init() { b() }\n",
+                merged: "package p\n\nfunc init() { a() }\n\nfunc init() { b() }\n",
+                kind: FindingKind::DuplicateDefinition,
+                expect: None,
+            },
+            Case {
+                name: "blank var added on both sides",
+                base: "package p\n",
+                ours: "package p\n\nvar _ I = (*T)(nil)\n",
+                theirs: "package p\n\nvar _ J = (*T)(nil)\n",
+                merged: "package p\n\nvar _ I = (*T)(nil)\n\nvar _ J = (*T)(nil)\n",
+                kind: FindingKind::DuplicateDefinition,
+                expect: None,
+            },
+        ],
+    );
+}
+
+// ------------------------------------------------------------ cross-file
+
+#[test]
+fn cross_file_use_of_deleted_python_function() {
+    let files = [
+        FileVersions {
+            path: "pkg/a.py",
+            base: "def helper():\n    return 1\n\n\ndef keep():\n    return 0\n",
+            ours: "def keep():\n    return 0\n",
+            theirs: "def helper():\n    return 1\n\n\ndef keep():\n    return 0\n",
+            merged: "def keep():\n    return 0\n",
+        },
+        FileVersions {
+            path: "pkg/b.py",
+            base: "def main():\n    return 0\n",
+            ours: "def main():\n    return 0\n",
+            theirs: "from pkg.a import helper\n\n\ndef main():\n    return helper()\n",
+            merged: "from pkg.a import helper\n\n\ndef main():\n    return helper()\n",
+        },
+    ];
+    let findings = check_merge(&files);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    let f = &findings[0];
+    assert_eq!(f.kind, FindingKind::BrokenReference);
+    assert_eq!(f.path.as_deref(), Some("pkg/b.py"));
+    assert_eq!(f.symbol, "helper");
+    assert_eq!(f.side, Some(MergeSide::Ours));
+    assert!(f.to_string().starts_with("pkg/b.py: broken-reference: "));
+}
+
+#[test]
+fn cross_file_move_is_not_a_break() {
+    // Ours moved `helper` from a.py to c.py; theirs added a use in b.py.
+    let files = [
+        FileVersions {
+            path: "a.py",
+            base: "def helper():\n    return 1\n",
+            ours: "",
+            theirs: "def helper():\n    return 1\n",
+            merged: "",
+        },
+        FileVersions {
+            path: "c.py",
+            base: "",
+            ours: "def helper():\n    return 1\n",
+            theirs: "",
+            merged: "def helper():\n    return 1\n",
+        },
+        FileVersions {
+            path: "b.py",
+            base: "x = 1\n",
+            ours: "x = 1\n",
+            theirs: "x = helper()\n",
+            merged: "x = helper()\n",
+        },
+    ];
+    let findings = check_merge(&files);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
+#[test]
+fn unparseable_file_may_still_define_the_symbol() {
+    let files = [
+        FileVersions {
+            path: "a.go",
+            base: "package p\n\nfunc Foo() int { return 1 }\n",
+            ours: "package p\n",
+            theirs: "package p\n\nfunc Foo() int { return 1 }\n",
+            merged: "package p\n",
+        },
+        FileVersions {
+            path: "b.go",
+            base: "package p\n\nfunc Main() int { return 0 }\n",
+            ours: "package p\n\nfunc Main() int { return 0 }\n",
+            theirs: "package p\n\nfunc Main() int { return Foo() }\n",
+            merged: "package p\n\nfunc Main() int { return Foo() }\n",
+        },
+    ];
+    assert_eq!(check_merge(&files).len(), 1);
+    // A file Yonk can't parse that mentions `Foo` suppresses the finding.
+    let mut with_opaque = files.to_vec();
+    with_opaque.push(FileVersions {
+        path: "gen/foo.c",
+        base: "",
+        ours: "",
+        theirs: "",
+        merged: "int Foo(void) { return 1; }\n",
+    });
+    assert!(check_merge(&with_opaque).is_empty());
+
+    // Only whole-word mentions count: `Foobar` and `aFoo` don't suppress it.
+    let mut with_readme = files.to_vec();
+    with_readme.push(FileVersions {
+        path: "README.md",
+        base: "",
+        ours: "",
+        theirs: "",
+        merged: "Foobar and aFoo are unrelated.\n",
+    });
+    assert_eq!(check_merge(&with_readme).len(), 1);
+}
+
+#[test]
+fn go_duplicate_across_files_of_one_package() {
+    let file =
+        |path, ours: &'static str, theirs: &'static str, merged: &'static str| FileVersions {
+            path,
+            base: "package p\n",
+            ours,
+            theirs,
+            merged,
+        };
+    let def = "package p\n\nfunc Helper() int { return 1 }\n";
+    let other = "package p\n\nfunc Helper() int { return 2 }\n";
+    let same_dir = [
+        file("p/a.go", def, "package p\n", def),
+        file("p/b.go", "package p\n", other, other),
+    ];
+    let findings = check_merge(&same_dir);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].kind, FindingKind::DuplicateDefinition);
+    assert_eq!(findings[0].symbol, "Helper");
+
+    let other_dirs = [
+        file("p/a.go", def, "package p\n", def),
+        file("q/b.go", "package p\n", other, other),
+    ];
+    assert!(check_merge(&other_dirs).is_empty());
+
+    let ext_test = [
+        file("p/a.go", def, "package p\n", def),
+        file("p/a_test.go", "package p\n", other, other),
+    ];
+    assert!(check_merge(&ext_test).is_empty());
+
+    // Python modules are separate namespaces: no cross-file duplicate.
+    let py = [
+        FileVersions {
+            path: "a.py",
+            base: "",
+            ours: "def helper():\n    return 1\n",
+            theirs: "",
+            merged: "def helper():\n    return 1\n",
+        },
+        FileVersions {
+            path: "b.py",
+            base: "",
+            ours: "",
+            theirs: "def helper():\n    return 2\n",
+            merged: "def helper():\n    return 2\n",
+        },
+    ];
+    assert!(check_merge(&py).is_empty());
+}
+
+// ---------------------------------------------------------- robustness
+
+#[test]
+fn conflicted_or_broken_input_yields_no_findings() {
+    let base = "def f():\n    return 1\n";
+    let ours = "def f():\n    return 2\n";
+    let theirs = "def f():\n    return 3\n";
+    let merged = "def f():\n<<<<<<< ours\n    return 2\n=======\n    return 3\n>>>>>>> theirs\n";
+    assert!(check(Language::Python, base, ours, theirs, merged).is_empty());
+    assert!(check(Language::Go, "func (", ")", "", "\u{0}").is_empty());
+    assert!(check(Language::TypeScript, "", "", "", "").is_empty());
+}
+
+#[test]
+fn oversized_files_are_skipped() {
+    let big = format!("x = 1\n{}", "# pad\n".repeat(MAX_FILE_BYTES / 6 + 1));
+    assert!(check(Language::Python, "", &big, "", &big).is_empty());
+}
+
+#[test]
+fn deeply_nested_input_does_not_overflow() {
+    let deep = format!("x = {}1{}\n", "(".repeat(5000), ")".repeat(5000));
+    // Must return (findings or not) without a stack overflow.
+    let _ = check(Language::Python, "", &deep, "", &deep);
+}
+
+#[test]
+fn findings_are_sorted_and_serializable() {
+    let c = &PY[0];
+    let findings = check(Language::Python, c.base, c.ours, c.theirs, c.merged);
+    let mut sorted = findings.clone();
+    sorted.sort();
+    assert_eq!(findings, sorted);
+    let json = serde_json::to_string(&findings).expect("serializes");
+    assert!(json.contains("\"kind\":\"broken-reference\""), "{json}");
+    assert!(json.contains("\"side\":\"ours\""), "{json}");
+}
+
+#[test]
+fn name_helpers() {
+    assert_eq!(strip_dup_suffix("foo#2"), "foo");
+    assert_eq!(strip_dup_suffix("a#b"), "a#b");
+    assert_eq!(simple_name("A.run"), Some("run"));
+    assert_eq!(simple_name("A.get x"), Some("x"));
+    assert_eq!(simple_name("Buf.field len"), Some("len"));
+    assert_eq!(simple_name("if not t.TYPE_CHECKING/f"), Some("f"));
+    assert_eq!(simple_name("try/except E/C.m"), Some("m"));
+    assert_eq!(simple_name("default"), None);
+    assert_eq!(simple_name("\"mod\""), None);
+    assert!(mentions("x Foo y", "Foo"));
+    assert!(mentions("Foo", "Foo"));
+    assert!(!mentions("Foobar aFoo", "Foo"));
+    assert!(mentions("é Foo", "Foo"));
+}
+
+/// Every check case for every language, run once, with its findings.
+fn all_findings() -> Vec<Vec<Finding>> {
+    let langs: &[(Language, &[Case])] = &[
+        (Language::Python, PY),
+        (Language::TypeScript, ECMA),
+        (Language::Tsx, ECMA),
+        (Language::JavaScript, ECMA),
+        (Language::Go, GO),
+    ];
+    let mut out = Vec::new();
+    for (lang, cases) in langs {
+        for c in *cases {
+            out.push(check(*lang, c.base, c.ours, c.theirs, c.merged));
+        }
+    }
+    // A JSX file passed as TypeScript takes the TSX retry.
+    let jsx = "export function App() {\n  return <div>hi</div>;\n}\n";
+    out.push(check(Language::TypeScript, "", jsx, "", jsx));
+    out
+}
+
+#[test]
+fn checks_reuse_the_cached_parsers() {
+    let created = || crate::parse::PARSERS_CREATED.with(|n| n.get());
+    // Warm up: this thread creates at most one parser per grammar.
+    let before = created();
+    let first = all_findings();
+    assert!(created() - before <= 5, "created {}", created() - before);
+    // Later rounds create none and give the same findings.
+    let warm = created();
+    for round in 0..3 {
+        assert_eq!(all_findings(), first, "round {round}");
+    }
+    assert_eq!(created(), warm, "checks built new parsers");
+}
+
+#[test]
+fn identifier_scans_go_through_the_parser_cache() {
+    let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+    let c = &PY[0];
+    let before = parses();
+    check(Language::Python, c.base, c.ours, c.theirs, c.merged);
+    // Four entity parses. The identifier scans of the removing side (ours
+    // renamed `foo`) and of merged walk the trees kept from those parses.
+    assert_eq!(parses() - before, 4);
+}
+
+/// Parses `check` runs for one merge of one Python file.
+fn parses_for(base: &str, ours: &str, theirs: &str, merged: &str) -> usize {
+    let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+    let before = parses();
+    check(Language::Python, base, ours, theirs, merged);
+    parses() - before
+}
+
+#[test]
+fn each_version_is_parsed_once() {
+    // (name, base, ours, theirs, merged, parses)
+    let cases: &[(&str, &str, &str, &str, &str, usize)] = &[
+        (
+            "both edit different functions",
+            "def f():\n    return 1\n\n\ndef g():\n    return 1\n",
+            "def f():\n    return 2\n\n\ndef g():\n    return 1\n",
+            "def f():\n    return 1\n\n\ndef g():\n    return 2\n",
+            "def f():\n    return 2\n\n\ndef g():\n    return 2\n",
+            4,
+        ),
+        (
+            "both edit one function",
+            "def f():\n    return 1\n",
+            "def f():\n    return 2\n",
+            "def f():\n    return 3\n",
+            "def f():\n    return 4\n",
+            4,
+        ),
+        (
+            "both add a function",
+            "",
+            "def a():\n    return 1\n",
+            "def b():\n    return 1\n",
+            "def a():\n    return 1\n\n\ndef b():\n    return 1\n",
+            4,
+        ),
+        (
+            "rename everywhere: ours and merged scanned without reparsing",
+            "def foo():\n    return 1\n\n\ndef baz():\n    return 1\n",
+            "def bar():\n    return 1\n\n\ndef qux():\n    return 1\n",
+            "def foo():\n    return foo()\n\n\ndef baz():\n    return baz()\n",
+            "def bar():\n    return foo()\n\n\ndef qux():\n    return baz()\n",
+            4,
+        ),
+    ];
+    for (name, base, ours, theirs, merged, want) in cases {
+        assert_eq!(parses_for(base, ours, theirs, merged), *want, "{name}");
+    }
+    // The last case still reports both broken references.
+    let (_, base, ours, theirs, merged, _) = cases[3];
+    let found: Vec<String> = check(Language::Python, base, ours, theirs, merged)
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .map(|f| f.symbol)
+        .collect();
+    assert_eq!(found, ["baz", "foo"]);
+}
+
+#[test]
+fn a_failed_identifier_scan_reports_nothing() {
+    let c = &PY[0];
+    let lang = Language::Python;
+    let src = [c.base, c.ours, c.theirs, c.merged];
+    let analysis = || analyze(lang, None, src).expect("parses");
+    // Control: with working scans the break is found.
+    assert!(!run(&[analysis()], &[], &Default::default()).is_empty());
+    // A merged-text scan that fails must not turn into "no uses", nor into a
+    // finding: the name is skipped.
+    let failed = analysis();
+    failed.refs[MERGED].set(None).expect("not scanned yet");
+    let findings = run(&[failed], &[], &Default::default());
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.kind != FindingKind::BrokenReference),
+        "{findings:#?}"
+    );
+}
+
+#[test]
+fn identifier_scans_reuse_the_entity_parse_trees() {
+    // (name, lang, base, ours, theirs, merged): every case reaches the
+    // identifier scan (a symbol is removed) and must still parse each
+    // version exactly once, the TSX retry counting as its own parse.
+    let jsx_merged = "export function bar() {\n  return <div>{foo()}</div>;\n}\n";
+    let cases: &[(&str, Language, &str, &str, &str, &str, usize)] = &[
+        (
+            "python rename",
+            Language::Python,
+            PY[0].base,
+            PY[0].ours,
+            PY[0].theirs,
+            PY[0].merged,
+            4,
+        ),
+        (
+            "typescript rename",
+            Language::TypeScript,
+            "export function foo() {\n  return 1;\n}\n",
+            "export function bar() {\n  return 1;\n}\n",
+            "export function foo() {\n  return foo();\n}\n",
+            "export function bar() {\n  return foo();\n}\n",
+            4,
+        ),
+        (
+            // Ours and merged hold JSX in a .ts file: each fails as
+            // TypeScript and retries as TSX (two parses each).
+            "typescript rename with JSX takes the TSX retry",
+            Language::TypeScript,
+            "export function foo() {\n  return 1;\n}\n",
+            "export function bar() {\n  return <div />;\n}\n",
+            "export function foo() {\n  return foo();\n}\n",
+            jsx_merged,
+            6,
+        ),
+    ];
+    for (name, lang, base, ours, theirs, merged, want) in cases {
+        let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+        let before = parses();
+        let found: Vec<String> = check(*lang, base, ours, theirs, merged)
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::BrokenReference)
+            .map(|f| f.symbol)
+            .collect();
+        assert_eq!(parses() - before, *want, "{name}");
+        assert_eq!(found, ["foo"], "{name}");
+    }
+}
+
+#[test]
+fn a_missing_tree_reports_nothing() {
+    let c = &PY[0];
+    let src = [c.base, c.ours, c.theirs, c.merged];
+    let mut analysis = analyze(Language::Python, None, src).expect("parses");
+    // Base's tree is kept: the import and dropped-definition checks scan it.
+    assert!(analysis.trees[BASE].is_some());
+    assert!(analysis.trees[MERGED].is_some());
+    // Without merged's tree the name can't be counted: it must be skipped,
+    // not read as "no uses".
+    analysis.trees[MERGED] = None;
+    let findings = run(&[analysis], &[], &Default::default());
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.kind != FindingKind::BrokenReference),
+        "{findings:#?}"
+    );
+}
+
+#[test]
+fn imports_are_scanned_only_when_a_side_changed_them() {
+    // Unchanged imports: no extra scan (four entity parses).
+    let base = "import os\n\n\ndef f():\n    return 1\n";
+    let ours = "import os\n\n\ndef f():\n    return 2\n";
+    assert_eq!(parses_for(base, ours, base, ours), 4);
+    // Ours removed an import: base, ours, theirs and merged are scanned,
+    // walking the trees kept from the entity parses.
+    let ours = "def f():\n    return 1\n";
+    let theirs = "import os\n\n\ndef f():\n    return os.sep\n";
+    let merged = "def f():\n    return os.sep\n";
+    assert_eq!(parses_for(base, ours, theirs, merged), 4);
+    let found = check(Language::Python, base, ours, theirs, merged);
+    assert!(found.iter().any(|f| f.symbol == "os"), "{found:#?}");
+}
+
+#[test]
+fn identifier_offsets_skip_comments_and_strings() {
+    let src = "function add(a, b) { return a + b; }\n// add(1)\nconst s = \"add\";\nadd(1, 2);\nobj.add(3);\nadder(4);\n";
+    let got = identifier_offsets(Language::JavaScript, src, "add").unwrap();
+    let want: Vec<usize> = vec![
+        src.find("add(a").unwrap(),
+        src.find("add(1, 2)").unwrap(),
+        src.find("add(3)").unwrap(),
+    ];
+    assert_eq!(got, want);
+    assert_eq!(
+        identifier_offsets(Language::Python, "# add\nx = 'add'\n", "add"),
+        Some(vec![])
+    );
+    assert_eq!(
+        identifier_offsets(Language::Python, "add = 1\n", ""),
+        Some(vec![])
+    );
+    let big = "x".repeat(MAX_FILE_BYTES + 1);
+    assert_eq!(identifier_offsets(Language::Python, &big, "x"), None);
+}
+
+// ------------------------------------------- cross-file dropped definitions
+
+/// `tests/fixtures/go_crossfile_dropped_field`: prometheus f6beddd492fd. Read
+/// the test file from the case itself and its companions from `crossfile/`.
+fn prometheus_case() -> Vec<(String, [String; 4])> {
+    let dir =
+        crate::test_support::manifest_dir().join("../../tests/fixtures/go_crossfile_dropped_field");
+    let read = |p: std::path::PathBuf| {
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    };
+    let mut files = vec![(
+        "cmd/prometheus/features_test.go".to_string(),
+        ["base", "ours", "theirs", "expected"].map(|v| read(dir.join(format!("{v}.go")))),
+    )];
+    for path in ["cmd/prometheus/main.go", "promql/parser/parse.go"] {
+        files.push((
+            path.to_string(),
+            ["base", "ours", "theirs", "merged"]
+                .map(|v| read(dir.join("crossfile").join(v).join(path))),
+        ));
+    }
+    files
+}
+
+fn versions(files: &[(String, [String; 4])]) -> Vec<FileVersions<'_>> {
+    files
+        .iter()
+        .map(|(path, [base, ours, theirs, merged])| FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        })
+        .collect()
+}
+
+#[test]
+fn prometheus_resolution_dropped_a_field_the_kept_test_reads() {
+    let files = prometheus_case();
+    let findings = check_merge(&versions(&files));
+    let broken: Vec<&Finding> = findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .collect();
+    assert_eq!(broken.len(), 1, "{findings:#?}");
+    let f = broken[0];
+    assert_eq!(f.path.as_deref(), Some("cmd/prometheus/features_test.go"));
+    assert_eq!(f.symbol, "EnableUnquotedUTF8Names");
+    assert_eq!(f.side, None);
+    assert!(f.message.contains("defined by ours"), "{}", f.message);
+}
+
+#[test]
+fn prometheus_merge_that_keeps_the_field_is_not_a_break() {
+    // Git's own merge of parse.go keeps ours' field, and a resolution of
+    // main.go that keeps ours' case still sets it: nothing is dangling.
+    let mut files = prometheus_case();
+    for (_, v) in files.iter_mut().skip(1) {
+        v[3] = v[1].clone();
+    }
+    let findings = check_merge(&versions(&files));
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.kind != FindingKind::BrokenReference),
+        "{findings:#?}"
+    );
+}
+
+#[test]
+fn go_field_removed_in_another_file_is_a_break() {
+    let s = |fields: &str| format!("package p\n\ntype Opts struct {{\n{fields}}}\n");
+    let (with, without) = (s("\tA bool\n\tB bool\n"), s("\tA bool\n"));
+    let use_b = "package p\n\nfunc f(o Opts) bool { return o.B }\n";
+    let no_use = "package p\n\nfunc f(o Opts) bool { return o.A }\n";
+    let files = [
+        FileVersions {
+            path: "p/opts.go",
+            base: &with,
+            ours: &with,
+            theirs: &without,
+            merged: &without,
+        },
+        FileVersions {
+            path: "p/f.go",
+            base: no_use,
+            ours: use_b,
+            theirs: no_use,
+            merged: use_b,
+        },
+    ];
+    let findings = check_merge(&files);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].path.as_deref(), Some("p/f.go"));
+    assert_eq!(findings[0].symbol, "B");
+    assert_eq!(findings[0].side, Some(MergeSide::Theirs));
+
+    // The field moved to another struct in another file: still defined.
+    let moved = "package p\n\ntype More struct {\n\tB bool\n}\n";
+    let mut kept = files.to_vec();
+    kept.push(FileVersions {
+        path: "p/more.go",
+        base: "",
+        ours: "",
+        theirs: moved,
+        merged: moved,
+    });
+    assert!(check_merge(&kept).is_empty(), "{:#?}", check_merge(&kept));
+
+    // Theirs renamed the field and every use; ours added none: no break.
+    let renamed = s("\tA bool\n\tC bool\n");
+    let use_c = "package p\n\nfunc f(o Opts) bool { return o.C }\n";
+    let rename = [
+        FileVersions {
+            path: "p/opts.go",
+            base: &with,
+            ours: &with,
+            theirs: &renamed,
+            merged: &renamed,
+        },
+        FileVersions {
+            path: "p/f.go",
+            base: use_b,
+            ours: use_b,
+            theirs: use_c,
+            merged: use_c,
+        },
+    ];
+    assert!(
+        check_merge(&rename).is_empty(),
+        "{:#?}",
+        check_merge(&rename)
+    );
+}
+
+#[test]
+fn added_function_dropped_by_the_resolution_is_a_break() {
+    let files = [
+        FileVersions {
+            path: "a.py",
+            base: "def keep():\n    return 0\n",
+            ours: "def keep():\n    return 0\n\n\ndef helper():\n    return 1\n",
+            theirs: "def keep():\n    return 2\n",
+            merged: "def keep():\n    return 2\n",
+        },
+        FileVersions {
+            path: "b.py",
+            base: "x = 1\n",
+            ours: "from a import helper\n\nx = helper()\n",
+            theirs: "x = 1\n",
+            merged: "from a import helper\n\nx = helper()\n",
+        },
+    ];
+    let findings = check_merge(&files);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].path.as_deref(), Some("b.py"));
+    assert_eq!(findings[0].symbol, "helper");
+    assert_eq!(findings[0].side, None);
+
+    // The usual merge keeps the definition: no finding.
+    let mut kept = files.to_vec();
+    kept[0].merged = "def keep():\n    return 2\n\n\ndef helper():\n    return 1\n";
+    assert!(check_merge(&kept).is_empty(), "{:#?}", check_merge(&kept));
+}
+
+/// Bead yonk-mvsb: which identifiers are bare uses of a name in scope, and
+/// which only name a member or key of something else.
+#[test]
+fn bare_uses_skip_members_and_keys() {
+    let cases: &[(Language, &str, usize)] = &[
+        (
+            Language::TypeScript,
+            "b(1);\nconst x = { b };\nlet y: b;\n",
+            3,
+        ),
+        (
+            Language::TypeScript,
+            "o.b(1);\nconst x = { b: 1 };\nclass C { b() {} #b = 1; }\nlet y: ns.b;\n",
+            0,
+        ),
+        (Language::JavaScript, "o.b;\nf(b);\n", 1),
+        (Language::Python, "b(1)\nx = [b]\n", 2),
+        (Language::Python, "o.b(1)\nf(b=1)\n", 0),
+        (
+            Language::Go,
+            "package p\n\nvar x = b(1)\nvar y = T{B: b}\n",
+            2,
+        ),
+        (
+            Language::Go,
+            "package p\n\nvar x = o.b(1)\nvar y = T{b: 1}\n",
+            0,
+        ),
+    ];
+    for (lang, src, n) in cases {
+        let parsed = crate::parse::parse_with_tree(*lang, src).unwrap();
+        let uses = super::bare_uses(*lang, &parsed.tree, src, &["b"]).unwrap();
+        assert_eq!(uses.len(), *n, "{lang:?}: {src}");
+        for (name, at) in uses {
+            assert_eq!(&src[at..at + 1], name);
+        }
+    }
+}
+
+/// Bead yonk-6fm5: an import one side dropped while still using the name
+/// as a global, with new bare uses on the other side written for the
+/// import (chai's `.to.equal` under the runner's `expect`), is reported
+/// only by the strict rule that validates a clean entity merge. `yonk
+/// check` ([`check`]) keeps yonk-emxk's rule: the name is still bound, and
+/// vitest's global `expect` takes chai's API, so it is no broken reference.
+#[test]
+fn rebound_import_is_validation_only() {
+    let base = "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n";
+    let ours = "it('a', () => {\n  expect(1).toBe(1);\n});\n";
+    let theirs = "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).to.equal(2);\n});\n";
+    let merged = "it('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).to.equal(2);\n});\n";
+    let broken = |fs: Vec<Finding>| {
+        fs.into_iter()
+            .any(|f| f.kind == FindingKind::BrokenReference && f.symbol == "expect")
+    };
+    let src = [base, ours, theirs, merged];
+    for lang in [Language::TypeScript, Language::JavaScript] {
+        assert!(!broken(check(lang, base, ours, theirs, merged)), "{lang:?}");
+        assert!(
+            broken(check_parsed_strict(lang, src, [None; 4])),
+            "{lang:?}"
+        );
+    }
+}
+
+/// Bead yonk-c8zn: `yonk check`'s multi-file path ([`check_merge_in`])
+/// reports no finding at all for a rebound import, whichever runner the
+/// repository config names: not a break, and no advisory note either (see
+/// [`check_parsed_strict`]). Jest's global `expect` lacks chai's `.to`, but
+/// that fails loudly when the test runs, so it is no silent break.
+#[test]
+fn rebound_import_not_reported_by_check_merge() {
+    struct Config(&'static str, &'static str);
+    impl RepoFiles for Config {
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            paths
+                .iter()
+                .map(|p| (p == self.0).then(|| self.1.to_string()))
+                .collect()
+        }
+    }
+    let base = "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n";
+    let ours = "it('a', () => {\n  expect(1).toBe(1);\n});\n";
+    let theirs = "import { expect } from 'chai';\n\nit('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).to.equal(2);\n});\n";
+    let merged = "it('a', () => {\n  expect(1).toBe(1);\n});\n\nit('b', () => {\n  expect(2).to.equal(2);\n});\n";
+    let configs = [
+        Config("package.json", r#"{"devDependencies":{"jest":"^29.0.0"}}"#),
+        Config(
+            "jest.config.js",
+            "module.exports = { testEnvironment: 'node' };\n",
+        ),
+        Config(
+            "vitest.config.ts",
+            "export default { test: { globals: true } };\n",
+        ),
+    ];
+    for path in ["a.spec.ts", "a.test.js"] {
+        let files = [FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        }];
+        assert!(check_merge(&files).is_empty(), "{path}");
+        for c in &configs {
+            let found = check_merge_in(&files, c);
+            assert!(found.is_empty(), "{path} with {}: {found:?}", c.0);
+        }
+    }
+}

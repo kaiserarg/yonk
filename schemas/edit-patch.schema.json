@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk edit patch --json",
+  "description": "One line of JSON on stdout after `yonk edit patch <path>::<name> --json`: what was edited, its line range before and after, and the claims taken.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "path",
+    "op",
+    "name",
+    "kind",
+    "before",
+    "written",
+    "claimed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/edit-patch" },
+    "schema_version": { "const": 1 },
+    "path": {
+      "type": "string"
+    },
+    "op": {
+      "enum": [
+        "replaced",
+        "inserted after",
+        "inserted before",
+        "deleted",
+        "renamed",
+        "patched"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "description": "The entity's full name before the edit."
+    },
+    "kind": {
+      "enum": [
+        "fn",
+        "class",
+        "interface",
+        "enum",
+        "method",
+        "field",
+        "member",
+        "suite",
+        "case",
+        "type",
+        "const",
+        "import",
+        "stmt",
+        "other"
+      ]
+    },
+    "before": {
+      "$ref": "#/$defs/lines"
+    },
+    "after": {
+      "type": "object",
+      "description": "replace and rename: the entity after the edit.",
+      "required": [
+        "name",
+        "start",
+        "end"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "written": {
+      "type": "boolean",
+      "description": "False with --dry-run."
+    },
+    "claimed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "`path::name` targets claimed on the board (empty outside git, with --no-claim or --dry-run)."
+    },
+    "text": {
+      "type": "string",
+      "description": "Only with --dry-run: the whole edited file."
+    }
+  },
+  "$defs": {
+    "lines": {
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

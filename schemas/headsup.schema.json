@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk headsup --json",
+  "description": "One JSON document on stdout after `yonk headsup --json`: this agent's pending heads-up notes (marked delivered unless `--peek`/`--dry-run`), or, with `--impact <path>::<entity>`, the other worktrees and branches whose own code uses that function.",
+  "schema_version": 1,
+  "oneOf": [
+    { "$ref": "#/$defs/notes_doc" },
+    { "$ref": "#/$defs/impact_doc" }
+  ],
+  "$defs": {
+    "notes_doc": {
+      "type": "object",
+      "required": ["schema", "schema_version", "version", "agent", "delivered", "notes", "more"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/headsup" },
+        "schema_version": { "const": 1 },
+        "version": { "const": 1 },
+        "agent": { "type": "string", "description": "The agent whose queue was read." },
+        "delivered": { "type": "boolean", "description": "Whether the notes listed were marked delivered (false with --peek or --dry-run)." },
+        "notes": { "type": "array", "items": { "$ref": "#/$defs/note" } },
+        "more": { "type": "integer", "minimum": 0, "description": "Pending notes left out under --budget; they stay pending." }
+      }
+    },
+    "impact_doc": {
+      "type": "object",
+      "required": ["schema", "schema_version", "version", "entity", "targets", "warnings"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/headsup" },
+        "schema_version": { "const": 1 },
+        "version": { "const": 1 },
+        "entity": { "type": "string", "description": "The probed entity, as `path::name`." },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "branch", "worktree", "agent", "uses"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["worktree", "branch"] },
+              "branch": { "type": "string", "description": "Short branch name, or `(detached)`." },
+              "worktree": { "type": ["string", "null"], "description": "Absolute worktree path; null for a branch." },
+              "agent": { "type": "string", "description": "A live claim's agent on the branch, else the worktree's `yonk.agent`, else the worktree path or branch name." },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["entity", "line"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "entity": { "type": "string", "description": "The using entity, as `path::name` (`(top level)` outside entities)." },
+                    "line": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "warnings": { "type": "array", "description": "Targets that could not be checked.", "items": { "type": "string" } }
+      }
+    },
+    "note": {
+      "type": "object",
+      "required": ["id", "to_agent", "from_agent", "from_branch", "change", "target", "created", "delivered"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "Stable hash of the source branch, changed entity, change kind and target entity." },
+        "to_agent": { "type": "string" },
+        "from_agent": { "type": "string" },
+        "from_branch": { "type": "string" },
+        "change": {
+          "type": "object",
+          "required": ["entity", "kind", "before", "after"],
+          "additionalProperties": false,
+          "properties": {
+            "entity": { "type": "string", "description": "The changed entity, as `path::name`." },
+            "kind": { "type": "string", "description": "params, return_type, fields, renamed, removed or visibility." },
+            "before": { "type": ["string", "null"] },
+            "after": { "type": ["string", "null"] }
+          }
+        },
+        "target": {
+          "type": "object",
+          "required": ["entity", "line"],
+          "additionalProperties": false,
+          "properties": {
+            "entity": { "type": "string", "description": "The receiving agent's entity that uses the change, as `path::name`." },
+            "line": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        },
+        "created": { "type": "integer", "minimum": 0, "description": "Unix seconds." },
+        "delivered": { "type": ["integer", "null"], "minimum": 0, "description": "Unix seconds when first shown, or null." }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+Ours deletes the only function of an if FLAG: block (the block parses as one statement then); theirs adds a function to it. The addition lands inside the block (bead yonk-uxc9).

@@ -1,0 +1,75 @@
+# Bench smoke (bench/smoke/run.sh): replays the newest merges of a few small
+# repos pinned in bench/smoke/thresholds.toml with `yonk bench` and fails if
+# Yonk adds a conflict over git or a known false clean merge comes back.
+#
+# It clones those repos from GitHub, so it is not part of the per-PR ci.yml.
+# It runs nightly, and on changes to the merge engine (yonk-core, the bench
+# command, the lockfile that pins the tree-sitter grammars) or to the smoke
+# set itself.
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+# Kept as its own workflow so it stays out of ci.yml and queue-merge's needs.
+# The clones are cached between runs (keyed on thresholds.toml), so a run
+# usually only fetches when a pinned head moves.
+name: bench smoke
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  pull_request:
+    paths:
+      - "crates/yonk-core/**"
+      - "crates/yonk/src/bench/**"
+      - "Cargo.lock"
+      - "bench/smoke/**"
+      - ".github/workflows/bench-smoke.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/yonk-core/**"
+      - "crates/yonk/src/bench/**"
+      - "Cargo.lock"
+      - "bench/smoke/**"
+      - ".github/workflows/bench-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  smoke:
+    name: bench smoke (pinned merges)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # check.py reads thresholds.toml with tomllib (Python 3.11+).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: check.py unit tests
+        run: python3 -m unittest discover -s bench/smoke -v
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-smoke
+      - name: Build yonk (release)
+        run: cargo build --release --locked -p yonk
+      - name: Cache the pinned clones
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/yonk-bench-smoke
+          key: bench-smoke-clones-${{ hashFiles('bench/smoke/thresholds.toml') }}
+          restore-keys: bench-smoke-clones-
+      - name: bash bench/smoke/run.sh
+        env:
+          YONK: ${{ github.workspace }}/target/release/yonk
+          YONK_SMOKE_CACHE: ${{ runner.temp }}/yonk-bench-smoke
+        run: bash bench/smoke/run.sh

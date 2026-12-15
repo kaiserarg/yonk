@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk conflicts --json",
+  "description": "The open conflict packets, printed by `yonk conflicts [<path>...] --json`: one per file the yonk merge driver left with conflicts, read from `.git/yonk/conflicts/<path>.json`. Packets of files no longer holding conflict markers are removed first and counted in `removed`.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "packets", "removed"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/conflicts" },
+    "schema_version": { "const": 1 },
+    "packets": {
+      "type": "array",
+      "description": "Open packets, sorted by path.",
+      "items": { "$ref": "#/$defs/packet" }
+    },
+    "removed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Packets of resolved files removed by this run (with --dry-run: that would be removed)."
+    }
+  },
+  "$defs": {
+    "packet": {
+      "type": "object",
+      "required": ["version", "path", "marker_size", "intent", "entities", "hunks", "language", "conflicts", "findings", "trimmed", "packet_file"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": 2, "description": "Packet file format version. 2 added yonk-core's `language`, `conflicts`, `findings` and `trimmed`; version 1 packets on disk are listed in this shape, with no callers or findings." },
+        "language": { "type": ["string", "null"], "description": "Entity parser used (`python`), or null for a file merged line by line." },
+        "path": { "type": "string", "description": "The conflicted file, relative to the repository root." },
+        "marker_size": { "type": "integer", "minimum": 1, "description": "Length of the conflict markers in the file." },
+        "packet_file": { "type": "string", "description": "Where the packet is stored, relative to the current directory when under it." },
+        "ids": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Short ids (`c1`, `c2`, ...) of the conflicted entities, mapped to entity names, in the order of `conflicts`. `yonk resolve <path> c1=ours c2=@fix.py` takes them; they are renumbered after each resolve." },
+        "linked": {
+          "type": "array",
+          "description": "Other files of the same merge whose new code uses an entity that conflicts in this file, from the merge driver's cross-file record (`.git/yonk/merge-run`) when it belongs to the merge in progress; empty otherwise. A linked file may have merged cleanly, so review it when resolving this file.",
+          "items": {
+            "type": "object",
+            "required": ["path", "entity", "merged"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string", "description": "The linked file, relative to the repository root." },
+              "entity": { "type": "string", "description": "The entity conflicting in this file that the linked file's new code uses." },
+              "merged": { "enum": ["clean", "conflict"], "description": "`clean`: the linked file merged cleanly; `conflict`: it kept git's conflict for this link." }
+            }
+          }
+        },
+        "intent": {
+          "type": "object",
+          "description": "Both sides' commit subjects: the last commit on each side that touched the file.",
+          "required": ["ours", "theirs"],
+          "additionalProperties": false,
+          "properties": {
+            "ours": { "type": ["string", "null"] },
+            "theirs": { "type": ["string", "null"] }
+          }
+        },
+        "entities": {
+          "type": "array",
+          "description": "Entities left in conflict; empty when the file was merged line by line.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "ours", "theirs"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string" },
+              "name": { "type": "string" },
+              "ours": { "$ref": "#/$defs/change" },
+              "theirs": { "$ref": "#/$defs/change" }
+            }
+          }
+        },
+        "hunks": {
+          "type": "array",
+          "description": "Every conflict block in the file, in order.",
+          "items": {
+            "type": "object",
+            "required": ["line", "ours", "base", "theirs"],
+            "additionalProperties": false,
+            "properties": {
+              "line": { "type": "integer", "minimum": 1, "description": "1-based line of the opening marker." },
+              "ours": { "type": "string" },
+              "base": { "type": ["string", "null"], "description": "The base section; null when the conflict style has none." },
+              "theirs": { "type": "string" }
+            }
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "description": "yonk-core's entries, in file order: one per conflicted entity (or, with `entity` null, per block of loose lines), with its base, ours and theirs text, the entities in the file that call it, and the semantic-check findings about it.",
+          "items": { "$ref": "#/$defs/conflict" }
+        },
+        "findings": {
+          "type": "array",
+          "description": "Semantic-check findings not tied to any conflicted entity.",
+          "items": { "$ref": "#/$defs/finding" }
+        },
+        "trimmed": {
+          "type": "object",
+          "description": "How many callers and findings were left out to fit the size budget (the merge driver's default, or `--max-bytes`). Callers go first; the conflicting texts are never cut.",
+          "required": ["callers", "findings"],
+          "additionalProperties": false,
+          "properties": {
+            "callers": { "type": "integer", "minimum": 0 },
+            "findings": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "required": ["entity", "kind", "lines", "base", "ours", "theirs", "callers", "findings"],
+      "additionalProperties": false,
+      "properties": {
+        "entity": { "type": ["string", "null"], "description": "Entity name (`add`, `Class.method`); null for loose lines." },
+        "kind": { "type": "string", "description": "`function`, `class`, `method`, ..., or `lines` for loose lines." },
+        "lines": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "1-based lines of the merged file where this entry's conflict blocks open." },
+        "base": { "type": ["string", "null"], "description": "The entity's text in base; null when absent there." },
+        "ours": { "type": ["string", "null"] },
+        "theirs": { "type": ["string", "null"] },
+        "callers": {
+          "type": "array",
+          "description": "Entities in the file that use this entity's name.",
+          "items": {
+            "type": "object",
+            "required": ["name", "kind", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "kind": { "type": "string" },
+              "text": { "type": "string", "description": "Its text in ours (theirs, if only theirs' text uses the name)." }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "description": "Semantic-check findings about this entity.",
+          "items": { "$ref": "#/$defs/finding" }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["kind", "symbol", "side", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string" },
+        "symbol": { "type": "string" },
+        "side": { "enum": ["ours", "theirs", null] },
+        "message": { "type": "string" }
+      }
+    },
+    "change": {
+      "enum": ["unchanged", "modified", "added", "deleted", "moved", "renamed", "absent"]
+    }
+  }
+}

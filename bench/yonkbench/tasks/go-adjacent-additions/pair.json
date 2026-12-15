@@ -1,0 +1,47 @@
+{
+  "id": "go-adjacent-additions",
+  "kind": "cooperbench",
+  "language": "go",
+  "source": "synthetic mock pair: two agents each add a function at the end of the same Go file",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go vet ./...",
+  "agents": [
+    {
+      "id": "mul",
+      "prompt": "Add func Mul(a, b int) int to mathx.go.",
+      "edits": [
+        {
+          "file": "mathx.go",
+          "append": "\nfunc Mul(a, b int) int {\n\treturn a * b\n}\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "sub",
+      "prompt": "Add func Sub(a, b int) int to mathx.go.",
+      "edits": [
+        {
+          "file": "mathx.go",
+          "append": "\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

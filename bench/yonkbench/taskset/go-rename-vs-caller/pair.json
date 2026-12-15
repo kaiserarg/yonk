@@ -1,0 +1,22 @@
+{
+  "id": "go-rename-vs-caller",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "semantic-break",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: one agent renames an exported function, the other adds a caller of the old name in a new file of the package",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "rename",
+      "prompt": "Rename Parse in conf.go to ParseLines and update every caller.",
+      "fake": "agents/rename.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "lookup",
+      "prompt": "Add lookup.go with Lookup(s, key string) (string, bool) that parses s with Parse and returns the value of key. Add a test in lookup_test.go.",
+      "fake": "agents/lookup.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

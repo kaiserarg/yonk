@@ -1,0 +1,63 @@
+name: Harness request
+description: Ask for Yonk support in an agent harness, coding tool or orchestrator it doesn't cover yet.
+title: "harness: "
+labels: ["harness-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Yonk ships setup for Claude Code, Codex, Cursor, OpenCode, AGENTS.md
+        tools and some orchestrators (see `integrations/`). Tell us which
+        harness you run parallel agents in and how it gets work merged, so we
+        can wire Yonk in where the merges happen.
+  - type: input
+    id: harness
+    attributes:
+      label: Harness
+      description: Its name and a link to its site or repository.
+      placeholder: "ExampleAgent, https://example.com/agent"
+    validations:
+      required: true
+  - type: dropdown
+    id: vcs
+    attributes:
+      label: How do its agents' changes get merged?
+      options:
+        - Git branches or worktrees, merged with git
+        - Jujutsu (jj)
+        - Its own snapshots or patches, not a VCS merge
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: config
+    attributes:
+      label: How can it be configured?
+      description: Pick all that apply.
+      multiple: true
+      options:
+        - AGENTS.md or another instructions file
+        - Rules files
+        - MCP servers
+        - Plugins, skills or extensions
+        - Hooks around tool calls or commits
+        - Not sure
+  - type: textarea
+    id: want
+    attributes:
+      label: What should Yonk do there?
+      description: For example "register the merge driver in every worktree it creates" or "show claims before an agent edits a function".
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Yonk version
+      description: Output of `yonk --version`, if you have tried it already.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test a draft integration in this harness.
+        - label: I can send a pull request for it.

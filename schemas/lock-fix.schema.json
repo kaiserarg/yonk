@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk lock fix --json",
+  "description": "One line of JSON on stdout after `yonk lock fix --json`: each lockfile found and the command that regenerates it with its package manager. Nothing is run. Exit 1 (with an empty list) when no lockfile is found.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "lockfiles"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/lock-fix" },
+    "schema_version": { "const": 1 },
+    "lockfiles": {
+      "type": "array",
+      "description": "Sorted by path.",
+      "items": {
+        "type": "object",
+        "required": ["path", "manager", "command", "conflicted"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "description": "The lockfile, relative to the current directory." },
+          "manager": { "enum": ["npm", "pnpm", "yarn", "cargo", "uv", "poetry", "go", "bundler", "composer"] },
+          "command": { "type": "string", "description": "The shell command line that regenerates the lockfile, run from the current directory (the same line as the text output)." },
+          "conflicted": { "type": "boolean", "description": "Whether the lockfile still holds conflict markers; if so, the command first checks out our side." }
+        }
+      }
+    }
+  }
+}

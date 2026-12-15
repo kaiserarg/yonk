@@ -1,0 +1,123 @@
+# Bench refresh (bead yonk-xpq.19): once a month, and on demand, re-run the
+# public head-to-head (bench/run.sh over the repos pinned in bench/repos.toml),
+# upload bench/results.json as an artifact and open a PR that appends a dated
+# section to docs/BENCHMARK.md, so the published number never goes stale.
+#
+# The PR is the review step: nothing here pushes to main. A full run (no
+# `only` input) also commits bench/results.json and bench/results.md; a run
+# on a subset only adds the dated section, so it never shrinks the public
+# 20-repo numbers. The headline table (bench/latest.json, hand-reviewed) is
+# left alone.
+#
+# Least privilege: the token can push the results branch and open the PR,
+# nothing else. It never runs on forks (a fork has no business opening PRs
+# here, and its schedule would only burn its owner's minutes).
+name: bench refresh
+
+on:
+  schedule:
+    # 04:23 UTC on the 1st of every month.
+    - cron: "23 4 1 * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Comma-separated repo names from bench/repos.toml (empty: all repos)"
+        required: false
+        default: ""
+      limit:
+        description: "Newest merges replayed per repo"
+        required: false
+        default: "100"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bench-refresh
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  refresh:
+    name: refresh the public benchmark
+    if: github.repository == 'kaiserarg/yonk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      # bench/aggregate.py reads repos.toml with tomllib (Python 3.11+).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-refresh
+      - name: Build yonk (release)
+        run: cargo build --release --locked -p yonk
+      - name: bash bench/run.sh
+        env:
+          ONLY: ${{ inputs.only }}
+          LIMIT: ${{ inputs.limit || '100' }}
+        run: |
+          case "$LIMIT" in
+            ''|*[!0-9]*) echo "limit must be a whole number, got '$LIMIT'" >&2; exit 2 ;;
+          esac
+          args=(--limit "$LIMIT" --prune --yonk target/release/yonk --work "$RUNNER_TEMP/bench-work")
+          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          echo "bench/run.sh ${args[*]}" >"$RUNNER_TEMP/bench-command"
+          bash bench/run.sh "${args[@]}"
+      - name: Upload bench/results.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results-${{ github.run_id }}
+          path: |
+            bench/results.json
+            bench/results.md
+          if-no-files-found: error
+      - name: Append a dated section to docs/BENCHMARK.md
+        env:
+          ONLY: ${{ inputs.only }}
+          LIMIT: ${{ inputs.limit || '100' }}
+          TRIGGER: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          day="$(date -u +%F)"
+          sha="$(git rev-parse --short=7 HEAD)"
+          scope="all repos in bench/repos.toml"
+          if [ -n "$ONLY" ]; then scope="a subset ($ONLY)"; fi
+          {
+            echo
+            echo "## $day: monthly refresh, newest $LIMIT merges per repo, on main \`$sha\` (workflow bench-refresh)"
+            echo
+            echo "Run by \`.github/workflows/bench-refresh.yml\` ([run]($RUN_URL), trigger"
+            echo "\`$TRIGGER\`) over $scope. Yonk from \`main\` at \`$sha\`,"
+            echo "release build, on a GitHub-hosted \`ubuntu-latest\` runner:"
+            echo
+            echo '```bash'
+            cat "$RUNNER_TEMP/bench-command"
+            echo '```'
+            echo
+            cat bench/results.md
+          } >>docs/BENCHMARK.md
+          echo "BENCH_DAY=$day" >>"$GITHUB_ENV"
+      - name: Open the results PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.only }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="bench/refresh-$BENCH_DAY-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add docs/BENCHMARK.md
+          if [ -z "$ONLY" ]; then git add bench/results.json bench/results.md; fi
+          git commit -m "docs(bench): benchmark refresh $BENCH_DAY"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "docs(bench): benchmark refresh $BENCH_DAY" \
+            --body "Automated run of \`bench/run.sh\` by the bench-refresh workflow ([run]($RUN_URL)); \`bench/results.json\` is attached to the run as an artifact. Review the new dated section in \`docs/BENCHMARK.md\` before merging."

@@ -1,0 +1,908 @@
+//! `yonk headsup`: send and receive heads-up notes between the agents
+//! working in a repo's worktrees and branches (bead yonk-dff.28.4, epic
+//! yonk-dff.28). The work is in `yonk_core::headsup`; this module is the
+//! command line around it.
+//!
+//! - `yonk headsup scan [paths...]` runs the heads-up scan for this worktree
+//!   ([`scan::scan`]) and queues its notes ([`Queue::enqueue`]), then prints
+//!   one `N note(s) for <agent>` line per agent that got new notes.
+//! - `yonk headsup` prints this agent's pending notes, one line per change
+//!   with its first call site, then its other call sites, and marks them
+//!   delivered. `--peek` leaves them pending; `--json` prints a
+//!   `yonk/headsup` document. Nothing pending: no output, exit 0. Under the
+//!   global `--budget`, only whole changes that fit are printed and marked;
+//!   the rest stay pending for the next call (the generic pager would mark
+//!   every note delivered and print only a page of them).
+//! - `yonk headsup --impact <path>::<entity>`: before changing a contract,
+//!   the other worktrees and branches whose own code (what they added or
+//!   changed since the default branch) uses it. The reverse of the scan:
+//!   each target's changed files are probed with the same reference rules
+//!   `yonk refactor rename` uses ([`refactor::apply_to_file`]), so only
+//!   real references count (imports followed, local shadows ignored).
+//!   Top-level functions only.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Subcommand};
+use serde_json::{json, Value};
+use yonk_core::claims::{self, Board};
+use yonk_core::headsup::queue::{Note, Queue};
+use yonk_core::headsup::scan::{self, ScanOptions};
+use yonk_core::parse::parse_entities;
+use yonk_core::refactor::{self, Op};
+use yonk_core::{EntityKind, Language};
+
+use crate::gitread;
+
+/// Version of the `yonk/headsup` documents' own fields.
+const DOC_VERSION: u32 = 1;
+/// Placeholder name the impact probe renames the entity to.
+const PROBE: &str = "__yonk_headsup_probe__";
+/// Name of code outside any entity.
+const TOP_LEVEL: &str = "(top level)";
+/// Bytes kept free under `--budget` for the "more pending" line.
+const MORE_LINE_RESERVE: u64 = 80;
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct HeadsupArgs {
+    #[command(subcommand)]
+    pub cmd: Option<HeadsupCmd>,
+    /// Print the pending notes without marking them delivered.
+    #[arg(long, conflicts_with = "impact")]
+    pub peek: bool,
+    /// Before changing a contract: list the other worktrees and branches
+    /// whose own code uses `<path>::<function>`.
+    #[arg(long, value_name = "PATH::ENTITY")]
+    pub impact: Option<String>,
+    /// Print a `yonk/headsup` JSON document (with --impact, its impact shape).
+    #[arg(long)]
+    pub json: bool,
+    /// Agent id whose notes to print (default: $YONK_AGENT_ID, else
+    /// $YONK_AGENT, else the worktree's `yonk.agent` setting, else the
+    /// worktree path).
+    #[arg(long)]
+    pub agent: Option<String>,
+    /// Set by the global `--dry-run`: print like `--peek`.
+    #[arg(skip)]
+    pub(crate) dry_run: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HeadsupCmd {
+    /// Find the other worktrees and branches whose code uses a function this
+    /// worktree changed the contract of, and queue a note for each of their
+    /// agents; prints how many notes went to which agent.
+    Scan(ScanArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ScanArgs {
+    /// Only report changes in these files (default: every changed file).
+    pub paths: Vec<String>,
+    /// Print a `yonk/headsup-scan` JSON document.
+    #[arg(long)]
+    pub json: bool,
+    /// This agent's id, the sender of the notes (default as for `yonk
+    /// headsup`).
+    #[arg(long)]
+    pub agent: Option<String>,
+    /// The default branch (default: origin/HEAD's branch, else main, else
+    /// master).
+    #[arg(long, value_name = "BRANCH")]
+    pub default_branch: Option<String>,
+    /// Set by the global `--dry-run`: report, queue nothing.
+    #[arg(skip)]
+    pub(crate) dry_run: bool,
+}
+
+pub fn run(args: HeadsupArgs) -> Result<ExitCode> {
+    let cwd = std::env::current_dir().context("reading the current directory")?;
+    let repo = Repo::open(&cwd)?;
+    match args.cmd {
+        Some(HeadsupCmd::Scan(s)) => run_scan(&repo, &cwd, s),
+        None => match &args.impact {
+            Some(target) => run_impact(&repo, &cwd, target, args.json),
+            None => run_receive(&repo, &args),
+        },
+    }
+}
+
+/// The worktree the command runs in.
+struct Repo {
+    /// Absolute top-level directory.
+    top: PathBuf,
+    /// Absolute common git dir (shared by every worktree).
+    common: PathBuf,
+}
+
+impl Repo {
+    fn open(cwd: &Path) -> Result<Self> {
+        let top = gitread::git(cwd, &["rev-parse", "--show-toplevel"])
+            .context("not inside a git repository")?;
+        let top = PathBuf::from(top.trim());
+        let common = gitread::git(
+            &top,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .or_else(|_| gitread::git(&top, &["rev-parse", "--git-common-dir"]))?;
+        let common = top.join(common.trim());
+        Ok(Repo { top, common })
+    }
+
+    fn queue(&self) -> Queue {
+        Queue::for_git_dir(&self.common)
+    }
+
+    /// The agent id: `flag`, `$YONK_AGENT_ID`, `$YONK_AGENT` (each if
+    /// non-empty), this worktree's `yonk.agent` (as the scan reads it for
+    /// other worktrees), else the worktree path.
+    fn agent(&self, flag: Option<String>) -> String {
+        flag.filter(|a| !a.is_empty())
+            .or_else(crate::claim_board::env_agent)
+            .or_else(|| worktree_agent(&self.top))
+            .unwrap_or_else(|| self.top.to_string_lossy().into_owned())
+    }
+}
+
+/// `yonk.agent` from the worktree's own `config.worktree`, if set.
+fn worktree_agent(top: &Path) -> Option<String> {
+    let file = gitread::git(
+        top,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "config.worktree",
+        ],
+    )
+    .ok()?;
+    let file = top.join(file.trim());
+    if !file.is_file() {
+        return None;
+    }
+    let file = file.to_str()?;
+    let agent = gitread::git(top, &["config", "--file", file, "--get", "yonk.agent"]).ok()?;
+    let agent = agent.trim();
+    (!agent.is_empty()).then(|| agent.to_string())
+}
+
+fn now() -> u64 {
+    claims::now_secs()
+}
+
+// ---------------------------------------------------------------------------
+// `yonk headsup scan`
+
+fn run_scan(repo: &Repo, cwd: &Path, args: ScanArgs) -> Result<ExitCode> {
+    let agent = repo.agent(args.agent.clone());
+    let opts = ScanOptions {
+        repo: repo.top.clone(),
+        agent: agent.clone(),
+        now: now(),
+        default_branch: args.default_branch.clone(),
+    };
+    let report = scan::scan(&opts)?;
+    for w in &report.warnings {
+        eprintln!("warning: {w}");
+    }
+    let only: Vec<String> = args
+        .paths
+        .iter()
+        .map(|p| repo_relative(cwd, &repo.top, p))
+        .collect();
+    let keep = |n: &Note| only.is_empty() || only.iter().any(|p| in_path(&n.change.entity, p));
+    let mut by_agent: BTreeMap<&str, Vec<Note>> = BTreeMap::new();
+    for n in report
+        .notes
+        .iter()
+        .chain(&report.self_notes)
+        .filter(|n| keep(n))
+    {
+        by_agent.entry(&n.to_agent).or_default().push(n.clone());
+    }
+    let queue = repo.queue();
+    let mut sent: Vec<(String, usize, usize)> = Vec::new(); // (agent, added, found)
+    for (to, notes) in &by_agent {
+        let added = if args.dry_run {
+            let known: HashSet<String> = queue.notes(to)?.into_iter().map(|n| n.id).collect();
+            let fresh: HashSet<&str> = notes
+                .iter()
+                .map(|n| n.id.as_str())
+                .filter(|id| !known.contains(*id))
+                .collect();
+            fresh.len()
+        } else {
+            queue.enqueue(notes)?
+        };
+        sent.push((to.to_string(), added, notes.len()));
+    }
+    if args.json {
+        let doc = json!({
+            "version": DOC_VERSION,
+            "agent": agent,
+            "branch": report.branch,
+            "default_branch": report.default_branch,
+            "dry_run": args.dry_run,
+            "changes": report.changes.iter()
+                .filter(|c| only.is_empty() || only.iter().any(|p| path_matches(&c.path, p)))
+                .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
+                .collect::<Vec<_>>(),
+            "sent": sent.iter().map(|(a, added, found)| json!({
+                "agent": a, "added": added, "found": found, "you": *a == agent,
+            })).collect::<Vec<_>>(),
+            "warnings": report.warnings,
+        });
+        crate::json_out::print(&crate::json_out::stamp("headsup-scan", doc));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let verb = if args.dry_run { "would queue" } else { "" };
+    for (to, added, _) in sent.iter().filter(|(_, added, _)| *added > 0) {
+        let you = if *to == agent { " (you)" } else { "" };
+        let s = if *added == 1 { "" } else { "s" };
+        if verb.is_empty() {
+            println!("{added} note{s} for {to}{you}");
+        } else {
+            println!("{verb} {added} note{s} for {to}{you}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether the `path::entity` string `entity` is in the file or directory `p`.
+fn in_path(entity: &str, p: &str) -> bool {
+    entity
+        .split_once("::")
+        .is_some_and(|(path, _)| path_matches(path, p))
+}
+
+fn path_matches(path: &str, p: &str) -> bool {
+    let p = p.trim_end_matches('/');
+    p.is_empty()
+        || p == "."
+        || path == p
+        || path.strip_prefix(p).is_some_and(|r| r.starts_with('/'))
+}
+
+/// A path that exists relative to the current directory is made relative to
+/// the repo root; anything else is taken as repo-relative already.
+fn repo_relative(cwd: &Path, top: &Path, path: &str) -> String {
+    let abs = cwd.join(path);
+    if let (Ok(abs), Ok(top)) = (abs.canonicalize(), top.canonicalize()) {
+        if let Ok(rel) = abs.strip_prefix(&top) {
+            return rel.to_string_lossy().replace('\\', "/");
+        }
+    }
+    path.trim_start_matches("./").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// `yonk headsup`: print (and deliver) my notes
+
+/// Notes about one change, in queue order.
+struct Group<'a> {
+    notes: Vec<&'a Note>,
+}
+
+fn group(pending: &[Note]) -> Vec<Group<'_>> {
+    let mut index: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    let mut groups: Vec<Group> = Vec::new();
+    for n in pending {
+        let key = (
+            n.from_branch.as_str(),
+            n.change.entity.as_str(),
+            n.change.kind.as_str(),
+        );
+        match index.get(&key) {
+            Some(&i) => groups[i].notes.push(n),
+            None => {
+                index.insert(key, groups.len());
+                groups.push(Group { notes: vec![n] });
+            }
+        }
+    }
+    groups
+}
+
+/// The lines for one change: what changed and where, then the call sites.
+fn render(g: &Group) -> String {
+    let Some(first) = g.notes.first() else {
+        return String::new();
+    };
+    let c = &first.change;
+    let (path, name) = c.entity.split_once("::").unwrap_or(("", c.entity.as_str()));
+    let before = c.before.as_deref().unwrap_or(name);
+    let what = match c.kind.as_str() {
+        "removed" => format!("removed {before}"),
+        "renamed" => format!(
+            "renamed {before} -> {}",
+            c.after.as_deref().unwrap_or("a new name")
+        ),
+        _ => format!("changed {before} -> {}", c.after.as_deref().unwrap_or("?")),
+    };
+    let from = if first.from_branch.is_empty() {
+        first.from_agent.as_str()
+    } else {
+        first.from_branch.as_str()
+    };
+    let at = |n: &Note| match n.target.line {
+        Some(l) => format!("{}:{l}", n.target.entity),
+        None => n.target.entity.clone(),
+    };
+    let mut out = format!("{from} {what}");
+    if !path.is_empty() {
+        out.push_str(&format!(" in {path}"));
+    }
+    out.push_str(&format!("; you call it at {}\n", at(first)));
+    for n in &g.notes[1..] {
+        out.push_str(&format!("  also at {}\n", at(n)));
+    }
+    out
+}
+
+fn run_receive(repo: &Repo, args: &HeadsupArgs) -> Result<ExitCode> {
+    let agent = repo.agent(args.agent.clone());
+    let queue = repo.queue();
+    let pending = queue.pending(&agent)?;
+    let groups = group(&pending);
+    let budget = budget_from_args(std::env::args_os()).map(|t| t.saturating_mul(4));
+    let blocks: Vec<String> = if args.json {
+        groups
+            .iter()
+            .map(|g| {
+                g.notes
+                    .iter()
+                    .map(|n| serde_json::to_string(n).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect()
+    } else {
+        groups.iter().map(render).collect()
+    };
+    let shown = fit(&blocks, budget);
+    let delivered: Vec<&Note> = groups[..shown]
+        .iter()
+        .flat_map(|g| g.notes.iter().copied())
+        .collect();
+    let more = pending.len() - delivered.len();
+    if !(args.peek || args.dry_run) && !delivered.is_empty() {
+        let ids: Vec<&str> = delivered.iter().map(|n| n.id.as_str()).collect();
+        queue.mark_delivered(&agent, &ids, now())?;
+    }
+    if args.json {
+        let doc = json!({
+            "version": DOC_VERSION,
+            "agent": agent,
+            "delivered": !(args.peek || args.dry_run),
+            "notes": delivered.iter()
+                .map(|n| serde_json::to_value(n).unwrap_or(Value::Null))
+                .collect::<Vec<_>>(),
+            "more": more,
+        });
+        crate::json_out::print(&crate::json_out::stamp("headsup", doc));
+        return Ok(ExitCode::SUCCESS);
+    }
+    for b in &blocks[..shown] {
+        print!("{b}");
+    }
+    if more > 0 {
+        let s = if more == 1 { "" } else { "s" };
+        println!("... {more} more note{s} pending; run `yonk headsup` again");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// How many leading blocks fit in `budget` bytes (all without a budget).
+/// At least one block is always shown, so a small budget still makes
+/// progress.
+fn fit(blocks: &[String], budget: Option<u64>) -> usize {
+    let Some(budget) = budget else {
+        return blocks.len();
+    };
+    let room = budget.saturating_sub(MORE_LINE_RESERVE);
+    let mut used = 0u64;
+    let mut n = 0;
+    for b in blocks {
+        let len = b.len() as u64 + 1;
+        if n > 0 && used.saturating_add(len) > room {
+            break;
+        }
+        used = used.saturating_add(len);
+        n += 1;
+    }
+    n
+}
+
+/// The global `--budget <tokens>` from the raw command line. The paging
+/// parent hides it from the command, but passes the arguments through.
+fn budget_from_args(args: impl IntoIterator<Item = OsString>) -> Option<u64> {
+    let mut it = args.into_iter().skip(1);
+    let mut budget = None;
+    while let Some(a) = it.next() {
+        let Some(a) = a.to_str() else { continue };
+        if a == "--" {
+            break;
+        }
+        let v = match a.strip_prefix("--budget") {
+            Some("") => it.next().and_then(|v| v.into_string().ok()),
+            Some(rest) => rest.strip_prefix('=').map(str::to_string),
+            None => continue,
+        };
+        budget = v.and_then(|v| v.parse::<u64>().ok()).filter(|&t| t > 0);
+    }
+    budget
+}
+
+// ---------------------------------------------------------------------------
+// `yonk headsup --impact <path>::<entity>`
+
+/// One worktree or branch to look at.
+#[derive(Debug, Clone)]
+struct Target {
+    worktree: Option<PathBuf>,
+    /// Short branch name, or `(detached)`.
+    branch: String,
+    tip: String,
+}
+
+/// One use of the entity in a target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Use {
+    path: String,
+    entity: String,
+    line: u32,
+}
+
+fn run_impact(repo: &Repo, cwd: &Path, target: &str, json: bool) -> Result<ExitCode> {
+    let Some((path, entity)) = target.rsplit_once("::") else {
+        bail!("--impact takes <path>::<entity>, got `{target}`");
+    };
+    let path = repo_relative(cwd, &repo.top, path);
+    if path.is_empty() || entity.is_empty() {
+        bail!("--impact takes <path>::<entity>, got `{target}`");
+    }
+    if Language::from_path(Path::new(&path)).is_none() || !refactor::is_supported_path(&path) {
+        bail!("--impact: `{path}` is not in a language heads-ups follow");
+    }
+    let op = Op::Rename {
+        file: path.clone(),
+        symbol: entity.to_string(),
+        to: PROBE.to_string(),
+        via: Vec::new(),
+    };
+    op.validate()
+        .map_err(|e| anyhow::anyhow!("--impact follows top-level functions; `{entity}`: {e}"))?;
+
+    let (targets, default_tip) = targets(repo)?;
+    let board_claims = Board::for_git_dir(&repo.common)
+        .who(None, now())
+        .unwrap_or_default();
+    let results: Vec<(Target, Result<Vec<Use>>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = targets
+            .iter()
+            .map(|t| {
+                let op = &op;
+                let base_ref = default_tip.as_str();
+                let path = path.as_str();
+                s.spawn(move || target_uses(repo, t, base_ref, op, path, entity))
+            })
+            .collect();
+        targets
+            .iter()
+            .zip(handles)
+            .map(|(t, h)| {
+                let r = h
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("impact thread panicked")));
+                (t.clone(), r)
+            })
+            .collect()
+    });
+    let mut found: Vec<(Target, String, Vec<Use>)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    for (t, r) in results {
+        match r {
+            Ok(uses) if uses.is_empty() => {}
+            Ok(uses) => {
+                let agent = board_claims
+                    .iter()
+                    .find(|c| c.branch == t.branch)
+                    .map(|c| c.agent.clone())
+                    .or_else(|| t.worktree.as_deref().and_then(worktree_agent))
+                    .unwrap_or_else(|| match &t.worktree {
+                        Some(w) => w.display().to_string(),
+                        None => t.branch.clone(),
+                    });
+                found.push((t, agent, uses));
+            }
+            Err(e) => warnings.push(format!("{}: {e:#}", t.branch)),
+        }
+    }
+    for w in &warnings {
+        eprintln!("warning: {w}");
+    }
+    if json {
+        let doc = json!({
+            "version": DOC_VERSION,
+            "entity": format!("{path}::{entity}"),
+            "targets": found.iter().map(|(t, agent, uses)| json!({
+                "kind": if t.worktree.is_some() { "worktree" } else { "branch" },
+                "branch": t.branch,
+                "worktree": t.worktree.as_ref().map(|w| w.display().to_string()),
+                "agent": agent,
+                "uses": uses.iter().map(|u| json!({
+                    "entity": format!("{}::{}", u.path, u.entity),
+                    "line": u.line,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "warnings": warnings,
+        });
+        crate::json_out::print(&crate::json_out::stamp("headsup", doc));
+        return Ok(ExitCode::SUCCESS);
+    }
+    for (t, agent, uses) in &found {
+        let place = match &t.worktree {
+            Some(w) => format!("worktree {}", w.display()),
+            None => "branch".to_string(),
+        };
+        let at: Vec<String> = uses
+            .iter()
+            .map(|u| format!("{}::{}:{}", u.path, u.entity, u.line))
+            .collect();
+        println!(
+            "{} ({place}, agent {agent}) uses it at {}",
+            t.branch,
+            at.join(", ")
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The other worktrees and the local branches with their own commits, and
+/// the commit their changes are measured from (the default branch's tip,
+/// else this worktree's `HEAD`).
+fn targets(repo: &Repo) -> Result<(Vec<Target>, String)> {
+    let head = gitread::git(&repo.top, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string();
+    let (default_name, default_tip) = default_branch(&repo.top).unwrap_or_default();
+    let me = repo.top.canonicalize().unwrap_or_else(|_| repo.top.clone());
+    let list = gitread::git(&repo.top, &["worktree", "list", "--porcelain"])?;
+    let mut out = Vec::new();
+    let mut checked_out: HashSet<String> = HashSet::new();
+    for block in list.split("\n\n") {
+        let mut path = None;
+        let mut tip = None;
+        let mut branch = None;
+        let mut skip = false;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(p));
+            } else if let Some(h) = line.strip_prefix("HEAD ") {
+                tip = Some(h.to_string());
+            } else if let Some(b) = line.strip_prefix("branch ") {
+                branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
+            } else if line == "bare" || line.starts_with("prunable") {
+                skip = true;
+            }
+        }
+        if let Some(b) = &branch {
+            checked_out.insert(b.clone());
+        }
+        let (Some(path), Some(tip)) = (path, tip) else {
+            continue;
+        };
+        if skip || !path.is_dir() || path.canonicalize().unwrap_or_else(|_| path.clone()) == me {
+            continue;
+        }
+        out.push(Target {
+            worktree: Some(path),
+            branch: branch.unwrap_or_else(|| "(detached)".to_string()),
+            tip,
+        });
+    }
+    let refs = gitread::git(
+        &repo.top,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname:short)",
+            "refs/heads",
+        ],
+    )?;
+    for line in refs.lines() {
+        let Some((tip, name)) = line.split_once(' ') else {
+            continue;
+        };
+        if checked_out.contains(name) || name == default_name || tip == default_tip || tip == head {
+            continue;
+        }
+        out.push(Target {
+            worktree: None,
+            branch: name.to_string(),
+            tip: tip.to_string(),
+        });
+    }
+    let base = if default_tip.is_empty() {
+        head
+    } else {
+        default_tip
+    };
+    Ok((out, base))
+}
+
+/// The default branch's name and tip: origin/HEAD's branch, else `main`,
+/// else `master`; a local branch first, else its remote-tracking ref.
+fn default_branch(top: &Path) -> Option<(String, String)> {
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(r) = gitread::git(top, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]) {
+        if let Some(n) = r.trim().strip_prefix("refs/remotes/origin/") {
+            names.push(n.to_string());
+        }
+    }
+    names.extend(["main".to_string(), "master".to_string()]);
+    for n in names {
+        for r in [
+            format!("refs/heads/{n}"),
+            format!("refs/remotes/origin/{n}"),
+        ] {
+            let spec = format!("{r}^{{commit}}");
+            if let Ok(tip) = gitread::git(top, &["rev-parse", "--verify", "--quiet", &spec]) {
+                return Some((n, tip.trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// The uses of the probed entity in the code `t` added or changed since its
+/// merge base with `base_ref`.
+fn target_uses(
+    repo: &Repo,
+    t: &Target,
+    base_ref: &str,
+    op: &Op,
+    def_path: &str,
+    entity: &str,
+) -> Result<Vec<Use>> {
+    let base = gitread::git(&repo.top, &["merge-base", &t.tip, base_ref])?
+        .trim()
+        .to_string();
+    let changed = match &t.worktree {
+        Some(wt) => {
+            let mut s = gitread::git(
+                wt,
+                &["diff", "--name-only", "-z", "--no-renames", &base, "--"],
+            )?;
+            s.push('\0');
+            s.push_str(&gitread::git(
+                wt,
+                &["ls-files", "-z", "-o", "--exclude-standard"],
+            )?);
+            s
+        }
+        None if base == t.tip => String::new(),
+        None => gitread::git(
+            &repo.top,
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                &base,
+                &t.tip,
+                "--",
+            ],
+        )?,
+    };
+    let mut paths: Vec<&str> = changed
+        .split('\0')
+        .filter(|p| !p.is_empty() && !p.contains(['\n', '\r']))
+        .filter(|p| refactor::is_supported_path(p))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Tip versions (from disk for a worktree), then base versions.
+    let tip_names: Vec<String> = paths.iter().map(|p| format!("{}:{p}", t.tip)).collect();
+    let base_names: Vec<String> = paths.iter().map(|p| format!("{base}:{p}")).collect();
+    let mut wanted: Vec<&str> = base_names.iter().map(String::as_str).collect();
+    if t.worktree.is_none() {
+        wanted.extend(tip_names.iter().map(String::as_str));
+    }
+    let blobs = gitread::cat_blobs(&repo.top, &wanted)?;
+    let mut uses = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let tip_src = match &t.worktree {
+            Some(wt) => std::fs::read(wt.join(path))
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok()),
+            None => blobs.get(tip_names[i].as_str()).cloned().flatten(),
+        };
+        let Some(tip_src) = tip_src else { continue };
+        if !tip_src.contains(op.symbol()) {
+            continue;
+        }
+        let base_src = blobs.get(base_names[i].as_str()).cloned().flatten();
+        uses.extend(file_uses(
+            path,
+            &tip_src,
+            base_src.as_deref(),
+            op,
+            def_path,
+            entity,
+        ));
+    }
+    uses.sort();
+    Ok(uses)
+}
+
+/// Uses of the probed entity in `src` (the file at `path`), one per using
+/// entity at its first line, skipping entities unchanged since `base_src`
+/// and the definition itself.
+fn file_uses(
+    path: &str,
+    src: &str,
+    base_src: Option<&str>,
+    op: &Op,
+    def_path: &str,
+    entity: &str,
+) -> Vec<Use> {
+    let Ok(Some(probed)) = refactor::apply_to_file(op, path, src) else {
+        return Vec::new();
+    };
+    let Some(lang) = Language::from_path(Path::new(path)) else {
+        return Vec::new();
+    };
+    let Ok(entities) = parse_entities(lang, src) else {
+        return Vec::new();
+    };
+    let old = base_src.and_then(|b| Some((b, parse_entities(lang, b).ok()?)));
+    let old_texts: HashMap<&str, &str> = old
+        .as_ref()
+        .map(|(b, es)| {
+            es.iter()
+                .filter(|e| e.kind != EntityKind::Interstitial)
+                .filter_map(|e| Some((e.name.as_str(), b.get(e.span.clone())?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let old_lines: HashSet<&str> = base_src
+        .map(|b| b.lines().map(str::trim).collect())
+        .unwrap_or_default();
+    let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+    let mut offset = 0usize;
+    let mut new_lines = probed.split_inclusive('\n');
+    for (i, line) in src.split_inclusive('\n').enumerate() {
+        let start = offset;
+        offset += line.len();
+        let Some(new_line) = new_lines.next() else {
+            break;
+        };
+        if line == new_line {
+            continue;
+        }
+        let col = line
+            .bytes()
+            .zip(new_line.bytes())
+            .position(|(a, b)| a != b)
+            .unwrap_or(0);
+        let at = start + col;
+        let ent = entities
+            .iter()
+            .filter(|e| e.kind != EntityKind::Interstitial && e.span.contains(&at))
+            .min_by_key(|e| e.span.len());
+        let (name, text) = match ent {
+            Some(e) if e.kind == EntityKind::Import => continue,
+            Some(e) => (e.name.clone(), src.get(e.span.clone()).unwrap_or_default()),
+            None => {
+                if is_import_line(line) {
+                    continue;
+                }
+                (TOP_LEVEL.to_string(), line)
+            }
+        };
+        if path == def_path && covers(&name, entity) {
+            continue; // the definition itself
+        }
+        // Only code the target wrote: new or changed since its base.
+        let unchanged = if name == TOP_LEVEL {
+            old_lines.contains(text.trim())
+        } else {
+            old_texts.get(name.as_str()) == Some(&text)
+        };
+        if unchanged {
+            continue;
+        }
+        let line_no = u32::try_from(i + 1).unwrap_or(u32::MAX);
+        seen.entry(name).or_insert(line_no);
+    }
+    seen.into_iter()
+        .map(|(entity, line)| Use {
+            path: path.to_string(),
+            entity,
+            line,
+        })
+        .collect()
+}
+
+/// Whether entity `outer` is `inner` or holds it.
+fn covers(outer: &str, inner: &str) -> bool {
+    outer == inner
+        || inner
+            .strip_prefix(outer)
+            .is_some_and(|r| r.starts_with('.'))
+}
+
+/// An import or re-export line outside any entity (the probe renames the
+/// imported name there too; that is not a use).
+fn is_import_line(line: &str) -> bool {
+    let l = line.trim_start();
+    [
+        "import ", "import{", "from ", "export {", "export{", "export *",
+    ]
+    .iter()
+    .any(|p| l.starts_with(p))
+        || (l.starts_with("const ") && l.contains("require("))
+        || l.starts_with('"') // Go import block entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn budget_is_read_from_the_raw_command_line() {
+        let cases: &[(&[&str], Option<u64>)] = &[
+            (&["yonk", "headsup"], None),
+            (&["yonk", "headsup", "--budget", "50"], Some(50)),
+            (&["yonk", "--budget=9", "headsup"], Some(9)),
+            (&["yonk", "headsup", "--budget", "x"], None),
+            (&["yonk", "headsup", "--", "--budget", "5"], None),
+        ];
+        for (args, want) in cases {
+            assert_eq!(budget_from_args(os(args)), *want, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn fit_keeps_whole_blocks_and_at_least_one() {
+        let blocks: Vec<String> = vec!["a".repeat(100), "b".repeat(100), "c".repeat(100)];
+        assert_eq!(fit(&blocks, None), 3);
+        assert_eq!(fit(&blocks, Some(1)), 1);
+        assert_eq!(fit(&blocks, Some(MORE_LINE_RESERVE + 202)), 2);
+        assert_eq!(fit(&blocks, Some(10_000)), 3);
+    }
+
+    #[test]
+    fn path_filters() {
+        let cases = [
+            ("src/a.ts::f", "src/a.ts", true),
+            ("src/a.ts::f", "src", true),
+            ("src/a.ts::f", "src/", true),
+            ("src/ab.ts::f", "src/a", false),
+            ("lib/a.ts::f", "src", false),
+            ("src/a.ts::f", ".", true),
+        ];
+        for (entity, p, want) in cases {
+            assert_eq!(in_path(entity, p), want, "{entity} in {p}");
+        }
+    }
+
+    #[test]
+    fn covers_members() {
+        assert!(covers("Cart", "Cart.add"));
+        assert!(covers("f", "f"));
+        assert!(!covers("Car", "Cart.add"));
+    }
+}

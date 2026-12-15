@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [".opencode/yonk.md"],
+  "mcp": {
+    "yonk": {
+      "type": "local",
+      "command": ["yonk", "mcp"],
+      "enabled": true
+    }
+  }
+}

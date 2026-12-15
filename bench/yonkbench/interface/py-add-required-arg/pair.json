@@ -1,0 +1,73 @@
+{
+  "id": "py-add-required-arg",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "interface-change pair (add a required argument), modelled on Passes Alone, Fails Together: one agent gives price() a required rate argument and updates its callers; the other adds a new caller in a new file with the old arity",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "rate",
+      "prompt": "Give price() in pricing.py a required rate argument instead of the fixed 1.2, and update every caller to pass 1.2.",
+      "edits": [
+        {
+          "file": "pricing.py",
+          "replace": "def price(amount):\n    return round(amount * 1.2, 2)\n",
+          "with": "def price(amount, rate):\n    return round(amount * rate, 2)\n"
+        },
+        {
+          "file": "pricing.py",
+          "replace": "sum(price(i) for i in items)",
+          "with": "sum(price(i, 1.2) for i in items)"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "bulk",
+      "prompt": "Add bulk.py with bulk(items) that returns the list of price(i) for each item (price is in pricing.py), and a test in test_bulk.py.",
+      "edits": [
+        {
+          "file": "bulk.py",
+          "write": "from pricing import price\n\n\ndef bulk(items):\n    return [price(i) for i in items]\n"
+        },
+        {
+          "file": "test_bulk.py",
+          "write": "import unittest\n\nfrom bulk import bulk\n\n\nclass Bulk(unittest.TestCase):\n    def test_bulk(self):\n        self.assertEqual(bulk([10]), [12.0])\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "bulk.py",
+          "replace": "price(i) for i in items",
+          "with": "price(i, 1.2) for i in items"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 1
+    }
+  }
+}

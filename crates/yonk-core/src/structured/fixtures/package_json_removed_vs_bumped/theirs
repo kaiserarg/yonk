@@ -1,0 +1,13 @@
+{
+  "name": "express",
+  "version": "3.4.1",
+  "dependencies": {
+    "buffer-crc32": "0.2.1",
+    "connect": "2.9.1",
+    "cookie": "0.1.0",
+    "debug": "*"
+  },
+  "devDependencies": {
+    "mocha": "*"
+  }
+}

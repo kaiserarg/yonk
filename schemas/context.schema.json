@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk context --json",
+  "description": "One line of JSON on stdout after `yonk context <path>::<name> --json`: the entity's source, its callers and the tests that reach it.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "path", "name", "kind", "start", "end", "source", "callers", "tests"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/context" },
+    "schema_version": { "const": 1 },
+    "path": { "type": "string" },
+    "name": { "type": "string" },
+    "kind": { "enum": ["fn", "class", "interface", "enum", "method", "field", "member", "suite", "case", "type", "const", "import", "stmt", "other"] },
+    "start": { "type": "integer", "minimum": 1 },
+    "end": { "type": "integer", "minimum": 1 },
+    "source": { "type": "string" },
+    "callers": {
+      "type": "array",
+      "description": "Entities that use it, in its own file first, then in other files.",
+      "items": {
+        "type": "object",
+        "required": ["path", "entity", "line", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "entity": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string" }
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "description": "Test files the verify test map says reach it; empty when none do or the map is unavailable.",
+      "items": {
+        "type": "object",
+        "required": ["path", "framework"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "framework": { "type": "string" }
+        }
+      }
+    }
+  }
+}

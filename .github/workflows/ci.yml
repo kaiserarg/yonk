@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The Swarm PR workflow starts CI this way, because PRs it opens with
+  # GITHUB_TOKEN don't trigger pull_request runs.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    # Linux only on every PR to keep Actions minutes low (macOS minutes bill at
+    # 10x). Add macos-latest / windows-latest back before the first release.
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      # Node 22 so crates/yonk/tests/opencode_plugin.rs runs the OpenCode
+      # plugin's tests (end-to-end case included, against the yonk it just
+      # built) instead of skipping on the runner's older preinstalled node.
+      # YONK_REQUIRE_NODE_TESTS turns that skip into a failure here.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+        env:
+          YONK_REQUIRE_NODE_TESTS: "1"
+      # The project site's tests (site/test_site.py: offline, standard
+      # library), with the yonk binary cargo test just built for the hero's
+      # merge check. pages.yml runs them again, plus vnu and Lighthouse,
+      # before it deploys.
+      - name: site tests
+        env:
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+        run: python3 site/test_site.py
+      # yonk-core's docs build without warnings (no broken or private
+      # intra-doc links), so they stay that way.
+      - name: rustdoc (yonk-core)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc -p yonk-core --no-deps --locked
+
+  npm-wrapper:
+    name: npm wrapper tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The npm wrapper's tests take under a second, so every PR runs them
+      # (npm.yml only runs on npm/** changes, after landing).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test npm/test/*.test.mjs
+
+  opencode-plugin:
+    # The OpenCode radar plugins' (V1 and V2) Node tests on their own, with a stubbed
+    # yonk: a few seconds, no Rust build. Node 22 runs the .ts plugin through
+    # type stripping (22.18+ needs no flag; the flag keeps older 22.x working).
+    # The end-to-end case needs a built yonk and runs in the rust job above.
+    name: opencode plugin (node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --version
+      - run: node --experimental-strip-types --no-warnings --test integrations/opencode/plugin/yonk-radar.test.mjs integrations/opencode/plugin-v2/yonk-radar.test.mjs
+
+  fuzz:
+    # Builds the fuzz target (its own workspace) and fuzzes it for 60 s from
+    # the seeds; the job lives in fuzz.yml.
+    name: fuzz
+    uses: ./.github/workflows/fuzz.yml
+
+
+  deny:
+    # Licenses, RustSec advisories, bans and sources, per deny.toml.
+    # Same check locally: `cargo deny --all-features check`.
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # v2.1.5 (bundles cargo-deny 0.22.2), pinned by commit.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+        with:
+          command: check
+          arguments: --all-features
+
+  msrv:
+    # Proves the rust-version declared in the workspace Cargo.toml still builds.
+    # The committed Cargo.lock tracks the newest dependency versions, some of
+    # which need a newer Rust than our MSRV, so this job first re-resolves the
+    # lockfile with Cargo's MSRV-aware resolver (newest versions whose own
+    # rust-version fits ours) and then checks against it with --locked. The
+    # committed Cargo.lock is not changed.
+    name: msrv
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read rust-version from Cargo.toml
+        id: msrv
+        run: |
+          msrv=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          if [ -z "$msrv" ]; then
+            echo "::error::no rust-version in the workspace Cargo.toml"
+            exit 1
+          fi
+          echo "MSRV is $msrv"
+          echo "version=$msrv" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-${{ steps.msrv.outputs.version }}
+      - name: Resolve an MSRV-compatible lockfile
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+        run: cargo +stable generate-lockfile
+      - name: cargo check on the MSRV toolchain
+        run: cargo +${{ steps.msrv.outputs.version }} check --workspace --locked
+
+  shuffled-merge-release:
+    # Enforces the 1 s budget of line::tests::shuffled_20k_line_inputs_merge_fast,
+    # which debug builds skip (the timing only means something when optimized).
+    name: shuffled merge timing (release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tests
+      # Fails if the test is renamed (zero tests run would otherwise pass).
+      - name: cargo test --release (shuffled merge budget)
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p yonk-core --lib -- --exact \
+            line::tests::shuffled_20k_line_inputs_merge_fast | tee "$RUNNER_TEMP/out.txt"
+          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/out.txt"
+
+  histogram-fuzz:
+    # The ignored differential fuzzes of the histogram line diff and merge
+    # (line::histogram_tests::fuzz_*) against real git. The merge fuzz checks
+    # byte for byte against `git merge-file --diff-algorithm=histogram`,
+    # which needs git 2.44 or newer; YONK_REQUIRE_BYTE_EXACT makes it fail
+    # rather than skip that check on an older git. Yonk's histogram diff
+    # follows git 2.54 (it re-diffs shifted change groups, see `compact` in
+    # line.rs), so the job wants git 2.54 or newer: git 2.44 to 2.53 differ
+    # on purpose. The runner image usually ships a new enough git; if not,
+    # the git-core PPA provides one.
+    name: histogram fuzz vs git merge-file (git >= 2.54)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure git 2.54 or newer
+        run: |
+          set -euo pipefail
+          new_enough() {
+            v=$(git --version | sed -n 's/^git version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+            [ -n "$v" ] || return 1
+            read -r major minor <<<"$v"
+            [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 54 ]; }
+          }
+          if ! new_enough; then
+            echo "$(git --version) is too old; installing from the git-core PPA"
+            sudo add-apt-repository -y ppa:git-core/ppa
+            sudo apt-get update -q
+            sudo apt-get install -y -q git
+          fi
+          git --version
+          new_enough
+          help=$(git merge-file -h 2>&1 || true)
+          grep -q -- --diff-algorithm <<<"$help"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tests
+      # Fails if the tests are renamed (zero tests run would otherwise pass)
+      # or the byte-exact check did not run.
+      - name: cargo test --release (histogram fuzz)
+        timeout-minutes: 30
+        env:
+          YONK_REQUIRE_BYTE_EXACT: "1"
+          # The fuzz compares against git's own output, so no runner config
+          # (merge.conflictStyle, diff.* and the like) may change what git
+          # prints. Set on this step only: actions/checkout writes global config.
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          set -euo pipefail
+          git --version
+          cargo test --release --locked -p yonk-core --lib -- --ignored \
+            --nocapture line::histogram_tests::fuzz_ 2>&1 | tee "$RUNNER_TEMP/out.txt"
+          grep -q "test result: ok. 5 passed" "$RUNNER_TEMP/out.txt"
+          grep -q "byte-exact merge-file check: true" "$RUNNER_TEMP/out.txt"
+

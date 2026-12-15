@@ -1,0 +1,1415 @@
+//! Import blocks merged as a set. Owned by bead `yonk-mla`.
+//!
+//! The most common false conflict between agents: both sides add a different
+//! import at the end of the same import block. A line merge sees two
+//! insertions at the same spot and conflicts. [`merge_imports`] instead
+//! splits each version of the block into import statements, keys each one by
+//! what it imports (the module or package path), and merges the keys as a
+//! set:
+//!
+//! - added on one side, or on both sides with the same text: kept once;
+//! - changed on one side only: that side's text;
+//! - deleted on one side and unchanged on the other: dropped;
+//! - changed (or deleted) on both sides differently: not safe, `None`.
+//!
+//! The result follows ours' order; theirs' additions go right after the
+//! statement that precedes them in theirs (after ours' own additions there),
+//! or at the top of the block if nothing precedes them.
+//!
+//! Anything that is not clearly safe returns `None`, so the caller keeps the
+//! line merge: a statement edited on both sides, a multi-line statement that
+//! does not split cleanly, blank lines or comments between statements that
+//! differ between versions, code between statements, a Go `import (...)`
+//! group that was opened, closed or split differently, a block comment, a
+//! duplicate key, a changed `__future__` import, two statements in the
+//! result that bind the same name where neither side had that, or a name
+//! that one side still uses but the result no longer binds (one side removed
+//! `import * as sinon` while the other added a test calling `sinon.spy()`;
+//! see `still_used`). A false clean merge is the worst bug, so every doubt
+//! falls back.
+
+use crate::Language;
+use std::collections::{HashMap, HashSet};
+
+/// Merge three versions of one import block (the text of an
+/// [`EntityKind::Import`](crate::EntityKind::Import) unit, which may carry a
+/// prefix such as a file header and a suffix of trailing code). `base` may be
+/// empty when both sides added the block. `files` are the whole base, ours
+/// and theirs files the blocks come from: a name the result stops binding
+/// must not be used in the lines the side that kept it added there. Returns
+/// `None` when a set merge is not safe; the caller then keeps its line merge.
+pub fn merge_imports(
+    lang: Language,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    files: [&str; 3],
+) -> Option<String> {
+    let syn = Syntax::of(lang)?;
+    let mut b = Block::split(syn, base)?;
+    let mut o = Block::split(syn, ours)?;
+    let mut t = Block::split(syn, theirs)?;
+    if syn == Syntax::Python {
+        let mut repeated = repeated_from(&b.stmts);
+        repeated.extend(repeated_from(&o.stmts));
+        repeated.extend(repeated_from(&t.stmts));
+        for blk in [&mut b, &mut o, &mut t] {
+            refine_from(&mut blk.stmts, &repeated)?;
+        }
+    }
+    if o.stmts.is_empty() || t.stmts.is_empty() {
+        return None;
+    }
+    // The frame around the statements: merged trivially or not at all.
+    let prefix = trivial(b.prefix, o.prefix, t.prefix)?;
+    let suffix = trivial(b.suffix, o.suffix, t.suffix)?;
+    // Blank lines, comments and Go group delimiters between statements must
+    // be the same everywhere: ours' layout is kept as is.
+    if o.others() != t.others() || (!b.stmts.is_empty() && b.others() != o.others()) {
+        return None;
+    }
+    let (bk, ok, tk) = (b.keyed()?, o.keyed()?, t.keyed()?);
+    if b.futures() != o.futures() || b.futures() != t.futures() {
+        return None;
+    }
+
+    // Decide every key.
+    let keys: HashSet<&str> = bk
+        .keys()
+        .chain(ok.keys())
+        .chain(tk.keys())
+        .copied()
+        .collect();
+    let mut merged: HashMap<&str, Option<&str>> = HashMap::with_capacity(keys.len());
+    let (mut removed_both, mut added) = (false, false);
+    for k in keys {
+        let (bs, os, ts) = (text(&bk, k), text(&ok, k), text(&tk, k));
+        let pick = if os == ts {
+            os
+        } else if bs == os {
+            ts
+        } else if bs == ts {
+            os
+        } else {
+            // Changed or deleted on both sides, differently; or added on
+            // both sides with different text.
+            return None;
+        };
+        removed_both |= bs.is_some() && os.is_none() && ts.is_none();
+        added |= bs.is_none();
+        merged.insert(k, pick);
+    }
+    // A statement removed on both sides while something was added usually
+    // means both sides rewrote it (say, a new module path) differently.
+    if removed_both && added {
+        return None;
+    }
+
+    // Theirs' additions, grouped by the ours statement they follow.
+    let mut after: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    let mut anchor: Option<&str> = None;
+    for s in &t.stmts {
+        if ok.contains_key(s.key.as_str()) {
+            anchor = Some(s.key.as_str());
+        } else if !bk.contains_key(s.key.as_str()) {
+            after.entry(anchor).or_default().push(s.text);
+        }
+    }
+    let ours_added = |k: &str| !bk.contains_key(k) && !tk.contains_key(k);
+
+    let mut out = String::with_capacity(ours.len().max(theirs.len()) + 64);
+    out.push_str(prefix);
+    let mut pending = after.remove(&None).unwrap_or_default();
+    for item in &o.items {
+        match *item {
+            Item::Stmt(i) if ours_added(&o.stmts[i].key) => {
+                out.push_str(o.stmts[i].text);
+            }
+            Item::Stmt(i) => {
+                flush(&mut out, &mut pending);
+                let key = o.stmts[i].key.as_str();
+                if let Some(Some(text)) = merged.get(key) {
+                    out.push_str(text);
+                }
+                pending = after.remove(&Some(key)).unwrap_or_default();
+            }
+            Item::Other(line) => {
+                flush(&mut out, &mut pending);
+                out.push_str(line);
+            }
+        }
+    }
+    flush(&mut out, &mut pending);
+    out.push_str(suffix);
+    if !after.is_empty() {
+        // An anchor that was never emitted: should not happen, never guess.
+        return None;
+    }
+
+    // No name bound twice where neither side had it bound twice.
+    let mut result = Block::split(syn, &out)?;
+    if syn == Syntax::Python {
+        let repeated = repeated_from(&result.stmts);
+        refine_from(&mut result.stmts, &repeated)?;
+    }
+    result.keyed()?;
+    let (nr, no, nt) = (result.names(), o.names(), t.names());
+    for (name, &n) in &nr {
+        let most = no
+            .get(name)
+            .copied()
+            .unwrap_or(0)
+            .max(nt.get(name).copied().unwrap_or(0));
+        if n > 1 && n > most {
+            return None;
+        }
+    }
+    // Every statement of the result is accounted for exactly once.
+    let want = merged.values().filter(|v| v.is_some()).count();
+    if result.stmts.len() != want {
+        return None;
+    }
+    // A name one side binds and the result does not (the other side removed
+    // or changed its import) must not be used in code that side added.
+    for (side, file) in [(&o, files[1]), (&t, files[2])] {
+        let dropped: Vec<&str> = side
+            .stmts
+            .iter()
+            .flat_map(|s| s.names.iter())
+            .map(String::as_str)
+            .filter(|n| !nr.contains_key(n))
+            .collect();
+        if !dropped.is_empty() && still_used(syn, &dropped, side, files[0], file) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// Whether any of `names` occurs as an identifier in a line that `file` has
+/// more often than `base` (a line its side added, counted as a multiset so a
+/// copied line counts too), outside the block's own import statements.
+/// Strings and comments count as uses: a doubt falls back.
+fn still_used(syn: Syntax, names: &[&str], block: &Block, base: &str, file: &str) -> bool {
+    let own: HashSet<&str> = block.stmts.iter().flat_map(|s| s.text.lines()).collect();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for line in base.lines() {
+        *seen.entry(line).or_insert(0) += 1;
+    }
+    file.lines().any(|line| {
+        if let Some(n) = seen.get_mut(line).filter(|n| **n > 0) {
+            *n -= 1;
+            return false;
+        }
+        !own.contains(line) && names.iter().any(|n| uses(syn, line, n))
+    })
+}
+
+/// Whether `name` occurs in `line` as a whole identifier that is not a
+/// property (`x.name`).
+fn uses(syn: Syntax, line: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || (syn == Syntax::Ecma && c == '$');
+    line.match_indices(name).any(|(i, _)| {
+        let before = line[..i].chars().next_back();
+        let after = line[i + name.len()..].chars().next();
+        !before.is_some_and(|c| ident(c) || c == '.') && !after.is_some_and(ident)
+    })
+}
+
+fn text<'a>(m: &HashMap<&str, &Stmt<'a>>, k: &str) -> Option<&'a str> {
+    m.get(k).map(|s| s.text)
+}
+
+fn flush(out: &mut String, pending: &mut Vec<&str>) {
+    for s in pending.drain(..) {
+        out.push_str(s);
+    }
+}
+
+/// `o` and `t` merged when at most one side changed `b`.
+fn trivial<'a>(b: &'a str, o: &'a str, t: &'a str) -> Option<&'a str> {
+    if o == t || t == b {
+        Some(o)
+    } else if o == b {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Syntax {
+    Ecma,
+    Python,
+    Go,
+}
+
+impl Syntax {
+    fn of(lang: Language) -> Option<Self> {
+        if lang == Language::Python {
+            Some(Self::Python)
+        } else if lang == Language::Go {
+            Some(Self::Go)
+        } else if lang == Language::TypeScript
+            || lang == Language::Tsx
+            || lang == Language::JavaScript
+        {
+            Some(Self::Ecma)
+        } else {
+            None
+        }
+    }
+
+    fn line_comment(self) -> &'static str {
+        match self {
+            Self::Python => "#",
+            Self::Ecma | Self::Go => "//",
+        }
+    }
+}
+
+/// One import statement (one Go import spec): its exact text, newline
+/// included, and the identity it is merged by.
+#[derive(Debug)]
+struct Stmt<'a> {
+    text: &'a str,
+    key: String,
+    /// Names the statement binds in the file's scope.
+    names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item<'a> {
+    /// Index into [`Block::stmts`].
+    Stmt(usize),
+    /// A blank line, comment or Go group delimiter between statements.
+    Other(&'a str),
+}
+
+/// A block split into the lines before its first statement, the statements
+/// and what lies between them, and the lines after its last statement.
+#[derive(Debug)]
+struct Block<'a> {
+    prefix: &'a str,
+    items: Vec<Item<'a>>,
+    stmts: Vec<Stmt<'a>>,
+    suffix: &'a str,
+}
+
+impl<'a> Block<'a> {
+    fn split(syn: Syntax, src: &'a str) -> Option<Self> {
+        if !src.is_empty() && !src.ends_with('\n') {
+            return None;
+        }
+        let lines: Vec<&str> = src.split_inclusive('\n').collect();
+        // Pieces: (byte start, byte end, statement?).
+        let mut pieces: Vec<(usize, usize, bool)> = Vec::with_capacity(lines.len());
+        let mut multi = Multi::None;
+        let mut group = false;
+        let (mut i, mut pos) = (0, 0);
+        while i < lines.len() {
+            let line = lines[i];
+            let start = pos;
+            pos += line.len();
+            i += 1;
+            if multi != Multi::None {
+                multi = multi.after(syn, line);
+                pieces.push((start, pos, false));
+                continue;
+            }
+            let trimmed = line.trim();
+            let starts_import = match syn {
+                Syntax::Python => word(line, "import") || word(line, "from"),
+                Syntax::Ecma => word(line, "import") && !line[6..].trim_start().starts_with('('),
+                Syntax::Go => !group && word(line, "import"),
+            };
+            if syn == Syntax::Go && group {
+                if trimmed == ")" {
+                    group = false;
+                    pieces.push((start, pos, false));
+                } else if trimmed.is_empty() || trimmed.starts_with("//") {
+                    pieces.push((start, pos, false));
+                } else if trimmed.contains("/*") || word(trimmed, "import") {
+                    // A single-line import carried into a group: not Go.
+                    return None;
+                } else {
+                    pieces.push((start, pos, true));
+                }
+                continue;
+            }
+            if syn == Syntax::Go && starts_import && trimmed.starts_with("import (") {
+                if trimmed != "import (" {
+                    return None;
+                }
+                group = true;
+                pieces.push((start, pos, false));
+                continue;
+            }
+            if !starts_import {
+                multi = Multi::None.after(syn, line);
+                pieces.push((start, pos, false));
+                continue;
+            }
+            // A statement: extend while brackets are open or a line ends in
+            // a backslash.
+            let mut depth = 0i32;
+            let mut cur = line;
+            loop {
+                let (d, cont) = scan(syn, cur)?;
+                depth += d;
+                if depth < 0 {
+                    return None;
+                }
+                if depth == 0 && !cont {
+                    break;
+                }
+                cur = lines.get(i)?;
+                pos += cur.len();
+                i += 1;
+            }
+            pieces.push((start, pos, true));
+        }
+        if group || multi != Multi::None {
+            return None;
+        }
+        let first = pieces.iter().position(|p| p.2);
+        let last = pieces.iter().rposition(|p| p.2);
+        let (Some(first), Some(last)) = (first, last) else {
+            return Some(Self {
+                prefix: src,
+                items: Vec::new(),
+                stmts: Vec::new(),
+                suffix: "",
+            });
+        };
+        let mut items = Vec::with_capacity(last - first + 1);
+        let mut stmts = Vec::new();
+        for &(s, e, is_stmt) in &pieces[first..=last] {
+            let text = &src[s..e];
+            if is_stmt {
+                let (key, names) = identity(syn, text)?;
+                items.push(Item::Stmt(stmts.len()));
+                stmts.push(Stmt { text, key, names });
+            } else {
+                let tr = text.trim();
+                let allowed = tr.is_empty()
+                    || tr.starts_with(syn.line_comment())
+                    || (syn == Syntax::Go && (tr == "import (" || tr == ")"));
+                if !allowed {
+                    return None;
+                }
+                items.push(Item::Other(text));
+            }
+        }
+        Some(Self {
+            prefix: &src[..pieces[first].0],
+            items,
+            stmts,
+            suffix: &src[pieces[last].1..],
+        })
+    }
+
+    /// The non-statement lines between the statements, in order.
+    fn others(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Other(s) => Some(*s),
+                Item::Stmt(_) => None,
+            })
+            .collect()
+    }
+
+    /// Statements by key; `None` if a key repeats.
+    fn keyed(&self) -> Option<HashMap<&str, &Stmt<'a>>> {
+        let mut m = HashMap::with_capacity(self.stmts.len());
+        for s in &self.stmts {
+            if m.insert(s.key.as_str(), s).is_some() {
+                return None;
+            }
+        }
+        Some(m)
+    }
+
+    /// The `from __future__` statements' texts (Python).
+    fn futures(&self) -> Vec<&str> {
+        self.stmts
+            .iter()
+            .filter(|s| s.key == "from __future__" || s.key.starts_with("from __future__ import "))
+            .map(|s| s.text)
+            .collect()
+    }
+
+    /// How many statements bind each name.
+    fn names(&self) -> HashMap<&str, usize> {
+        let mut m = HashMap::new();
+        for s in &self.stmts {
+            for n in &s.names {
+                *m.entry(n.as_str()).or_insert(0) += 1;
+            }
+        }
+        m
+    }
+}
+
+/// An open multi-line construct outside a statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Multi {
+    None,
+    /// `/* ... */` (TS/JS, Go).
+    BlockComment,
+    /// A Python triple-quoted string, by its quote.
+    Triple(&'static str),
+    /// A JS template literal.
+    Template,
+}
+
+impl Multi {
+    /// The state after `line`, starting from `self`. Approximate, but only
+    /// used to keep a docstring or comment line from being read as an
+    /// import; statements themselves reject these constructs outright.
+    fn after(self, syn: Syntax, line: &str) -> Self {
+        let mut state = self;
+        let mut rest = line;
+        loop {
+            match state {
+                Multi::BlockComment => match rest.find("*/") {
+                    Some(i) => {
+                        rest = &rest[i + 2..];
+                        state = Multi::None;
+                    }
+                    None => return state,
+                },
+                Multi::Triple(q) => match rest.find(q) {
+                    Some(i) => {
+                        rest = &rest[i + 3..];
+                        state = Multi::None;
+                    }
+                    None => return state,
+                },
+                Multi::Template => match rest.find('`') {
+                    Some(i) => {
+                        rest = &rest[i + 1..];
+                        state = Multi::None;
+                    }
+                    None => return state,
+                },
+                Multi::None => {
+                    let opener = match syn {
+                        Syntax::Python => [rest.find("\"\"\""), rest.find("'''")]
+                            .into_iter()
+                            .flatten()
+                            .min()
+                            .map(|i| (i, 3, Multi::triple(&rest[i..i + 3] == "'''"))),
+                        Syntax::Ecma | Syntax::Go => {
+                            let c = rest.find("/*").map(|i| (i, 2, Multi::BlockComment));
+                            // JS template literals and Go raw strings.
+                            let t = rest.find('`').map(|i| (i, 1, Multi::Template));
+                            [c, t].into_iter().flatten().min_by_key(|x| x.0)
+                        }
+                    };
+                    // A line comment before the opener ends the line.
+                    let comment = rest.find(syn.line_comment());
+                    match opener {
+                        Some((i, n, s)) if comment.map_or(true, |c| c > i) => {
+                            rest = &rest[i + n..];
+                            state = s;
+                        }
+                        _ => return Multi::None,
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Multi {
+    fn triple(single: bool) -> Multi {
+        Multi::Triple(if single { "'''" } else { "\"\"\"" })
+    }
+}
+
+/// Whether `line` starts, at column 0, with keyword `kw` followed by a
+/// non-identifier character.
+fn word(line: &str, kw: &str) -> bool {
+    line.strip_prefix(kw).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_some_and(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
+    })
+}
+
+/// Bracket depth change over one statement line, and whether it ends in a
+/// Python line continuation. `None` for constructs a statement must not
+/// contain (block comments, triple quotes, template literals, unterminated
+/// strings).
+fn scan(syn: Syntax, line: &str) -> Option<(i32, bool)> {
+    let body = line.trim_end_matches(['\n', '\r']);
+    if body.contains("/*") || body.contains("\"\"\"") || body.contains("'''") {
+        return None;
+    }
+    let mut depth = 0;
+    let mut quote: Option<char> = None;
+    let mut chars = body.char_indices().peekable();
+    let mut code_end = body.len();
+    while let Some((i, c)) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '`' => return None,
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            '#' if syn == Syntax::Python => {
+                code_end = i;
+                break;
+            }
+            '/' if syn != Syntax::Python && body[i..].starts_with("//") => {
+                code_end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    let cont = syn == Syntax::Python && body[..code_end].trim_end().ends_with('\\');
+    Some((depth, cont))
+}
+
+/// Strip line comments, then collapse whitespace.
+fn normalize(syn: Syntax, text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let code = match comment_start(syn, line) {
+            Some(i) => &line[..i],
+            None => line,
+        };
+        for w in code.split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(w);
+        }
+    }
+    out
+}
+
+/// Byte offset of a line comment outside string literals.
+fn comment_start(syn: Syntax, line: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut chars = line.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '#' if syn == Syntax::Python => return Some(i),
+            '/' if syn != Syntax::Python && line[i..].starts_with("//") => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The key a statement is merged by, and the names it binds. `None` if the
+/// statement is not understood.
+fn identity(syn: Syntax, text: &str) -> Option<(String, Vec<String>)> {
+    let s = normalize(syn, text);
+    match syn {
+        Syntax::Python => python_identity(&s),
+        Syntax::Ecma => ecma_identity(&s),
+        Syntax::Go => go_identity(&s),
+    }
+}
+
+fn is_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn is_dotted(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(|p| p.is_empty() || is_ident(p))
+}
+
+/// `name` or `name as alias`: the bound name.
+fn bound(item: &str) -> Option<String> {
+    let item = item.trim();
+    let name = match item.split_once(" as ") {
+        Some((_, alias)) => alias.trim(),
+        None => item,
+    };
+    is_ident(name).then(|| name.to_owned())
+}
+
+/// A Python `from X import a, b as c` statement: the module and its import
+/// items (`a`, `b as c`), each with its whitespace collapsed.
+fn python_from(s: &str) -> Option<(&str, Vec<String>)> {
+    let rest = s.trim_end_matches(';').trim().strip_prefix("from ")?;
+    let (module, names) = rest.split_once(" import")?;
+    let module = module.trim();
+    if !is_dotted(module) {
+        return None;
+    }
+    let names = names.trim().replace('\\', " ");
+    let names = names.trim();
+    let names = match names.strip_prefix('(') {
+        Some(inner) => inner.strip_suffix(')')?,
+        None => names,
+    };
+    let items = names
+        .split(',')
+        .map(|i| i.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|i| !i.is_empty())
+        .collect();
+    Some((module, items))
+}
+
+/// The `from X` keys that more than one statement of a Python block has.
+/// Python allows `from X import a` and `from X import b` as two statements
+/// (ipython 79c9bc8 `test_magic.py`: two `from IPython.testing import`
+/// lines).
+fn repeated_from(stmts: &[Stmt<'_>]) -> HashSet<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    stmts
+        .iter()
+        .map(|s| s.key.as_str())
+        .filter(|k| k.starts_with("from ") && !seen.insert(k))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Key every statement whose key is in `keys` by its module and sorted
+/// import items too (`from X import a, b as c`), so the set merge can tell
+/// repeated `from X` statements apart. Done in all three versions alike, so
+/// a statement keeps one key across them; an edit of a refined statement
+/// then reads as a removal plus an addition, which the merge only accepts
+/// when the other side left that statement alone. Two statements that
+/// import the same items still share a key, and `Block::keyed` refuses
+/// them. `None` if a statement does not parse.
+fn refine_from(stmts: &mut [Stmt<'_>], keys: &HashSet<String>) -> Option<()> {
+    if keys.is_empty() {
+        return Some(());
+    }
+    for s in stmts.iter_mut().filter(|s| keys.contains(&s.key)) {
+        let norm = normalize(Syntax::Python, s.text);
+        let (module, mut items) = python_from(&norm)?;
+        items.sort_unstable();
+        s.key = format!("from {module} import {}", items.join(", "));
+    }
+    Some(())
+}
+
+fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
+    let s = s.trim_end_matches(';').trim();
+    if s.starts_with("from ") {
+        let (module, items) = python_from(s)?;
+        let mut bound_names = Vec::new();
+        for item in items {
+            if item == "*" {
+                continue;
+            }
+            bound_names.push(bound(&item)?);
+        }
+        return Some((format!("from {module}"), bound_names));
+    }
+    let rest = s.strip_prefix("import ")?.replace('\\', " ");
+    let mut first = None;
+    let mut names = Vec::new();
+    for item in rest.split(',').map(str::trim) {
+        let (module, alias) = match item.split_once(" as ") {
+            Some((m, a)) => (m.trim(), Some(a.trim())),
+            None => (item, None),
+        };
+        if !is_dotted(module) || module.is_empty() {
+            return None;
+        }
+        first.get_or_insert(module);
+        let name = match alias {
+            Some(a) => a,
+            // `import a.b` and `import a.c` both bind `a` to the same
+            // package: harmless, so not counted.
+            None if module.contains('.') => continue,
+            None => module,
+        };
+        if !is_ident(name) {
+            return None;
+        }
+        names.push(name.to_owned());
+    }
+    Some((format!("import {}", first?), names))
+}
+
+/// The string literal `s` starts with, quotes included, and what follows.
+fn literal(s: &str) -> Option<(&str, &str)> {
+    let q = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let end = s[1..].find(q)? + 1;
+    Some((&s[..=end], &s[end + 1..]))
+}
+
+fn ecma_identity(s: &str) -> Option<(String, Vec<String>)> {
+    let s = s.trim().trim_end_matches(';').trim_end();
+    let rest = s.strip_prefix("import")?.trim_start();
+    // `import 'side-effect';`
+    if let Some((lit, tail)) = literal(rest) {
+        return tail
+            .trim()
+            .is_empty()
+            .then(|| (format!("side {lit}"), Vec::new()));
+    }
+    let at = rest.rfind("from")?;
+    let (clause, src) = (rest[..at].trim(), rest[at + 4..].trim());
+    if !(rest[..at].ends_with(' ') || rest[..at].ends_with('}')) {
+        return None;
+    }
+    let (lit, tail) = literal(src)?;
+    if !tail.trim().is_empty() {
+        // Import attributes (`with { type: 'json' }`) and the like.
+        return None;
+    }
+    let (typed, clause) = match clause.strip_prefix("type ") {
+        Some(c) => (true, c.trim()),
+        None => (false, clause),
+    };
+    let (default, braces) = match clause.find('{') {
+        Some(i) => {
+            let inner = clause[i + 1..].trim_end().strip_suffix('}')?;
+            (clause[..i].trim().trim_end_matches(',').trim(), Some(inner))
+        }
+        None => (clause, None),
+    };
+    let mut names = Vec::new();
+    for item in default.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        let item = item.strip_prefix("* as ").unwrap_or(item);
+        names.push(bound(item)?);
+    }
+    for item in braces
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+    {
+        let item = item.strip_prefix("type ").unwrap_or(item);
+        names.push(bound(item)?);
+    }
+    if names.is_empty() && braces.is_none() {
+        return None;
+    }
+    let key = if typed {
+        format!("type {lit}")
+    } else {
+        lit.to_owned()
+    };
+    Some((key, names))
+}
+
+fn go_identity(s: &str) -> Option<(String, Vec<String>)> {
+    let s = s.trim();
+    let spec = s.strip_prefix("import ").unwrap_or(s).trim();
+    let (alias, path) = match spec.split_once(' ') {
+        Some((a, p)) => (Some(a), p.trim()),
+        None => (None, spec),
+    };
+    let body = path.strip_prefix('"')?.strip_suffix('"')?;
+    if body.is_empty() || body.contains('"') {
+        return None;
+    }
+    let names = match alias {
+        Some("_") | Some(".") => Vec::new(),
+        Some(a) if is_ident(a) => vec![a.to_owned()],
+        Some(_) => return None,
+        None => vec![body.rsplit('/').next()?.to_owned()],
+    };
+    Some((path.to_owned(), names))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::line::{merge_lines, Labels};
+    use crate::merge::{merge_files_report, MergeOptions, MergeOutcome, MergeStrategy};
+    use std::path::Path;
+
+    /// What a whole-file merge of (base, ours, theirs) must give.
+    #[derive(Debug)]
+    enum Want {
+        Clean(&'static str),
+        Conflict,
+    }
+
+    fn merge(path: &str, base: &str, ours: &str, theirs: &str) -> crate::merge::MergeReport {
+        merge_files_report(
+            Path::new(path),
+            base,
+            ours,
+            theirs,
+            &MergeOptions::default(),
+        )
+        .expect("merge_files_report never errors")
+    }
+
+    const TS_TAIL: &str = "\nexport function f() {\n  return 1;\n}\n";
+    const PY_TAIL: &str = "\n\ndef f():\n    return 1\n";
+    const GO_TAIL: &str = "\nfunc F() int {\n\treturn 1\n}\n";
+
+    /// (case, path, base, ours, theirs, want), each block followed by the
+    /// language's tail so the import block is one unit among others.
+    #[rustfmt::skip]
+    fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str, &'static str, Want)> {
+        use Want::*;
+        vec![
+            // Both sides append different imports: clean, both kept.
+            ("ts append", "a.ts",
+             "import { a } from \"./a\";\nimport b from \"./b\";\n",
+             "import { a } from \"./a\";\nimport b from \"./b\";\nimport c from \"./c\";\n",
+             "import { a } from \"./a\";\nimport b from \"./b\";\nimport { d } from \"./d\";\n",
+             Clean("import { a } from \"./a\";\nimport b from \"./b\";\nimport c from \"./c\";\nimport { d } from \"./d\";\n")),
+            ("js append", "a.js",
+             "import a from './a';\n",
+             "import a from './a';\nimport c from './c';\n",
+             "import a from './a';\nimport d from './d';\n",
+             Clean("import a from './a';\nimport c from './c';\nimport d from './d';\n")),
+            ("py append", "a.py",
+             "import os\nfrom pathlib import Path\n",
+             "import os\nfrom pathlib import Path\nimport json\n",
+             "import os\nfrom pathlib import Path\nfrom typing import Any\n",
+             Clean("import os\nfrom pathlib import Path\nimport json\nfrom typing import Any\n")),
+            ("go append", "a.go",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\tfp \"path/filepath\"\n)\n",
+             Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n\tfp \"path/filepath\"\n)\n")),
+            // Both sides add an import block to a file that had none.
+            ("py both add block", "a.py",
+             "",
+             "import os\nimport json\n",
+             "import os\nimport re\n",
+             Clean("import os\nimport json\nimport re\n")),
+            // Same import added on both sides: kept once.
+            ("ts same add", "a.ts",
+             "import { a } from \"./a\";\n",
+             "import { a } from \"./a\";\nimport c from \"./c\";\nimport x from \"./x\";\n",
+             "import { a } from \"./a\";\nimport c from \"./c\";\nimport y from \"./y\";\n",
+             Clean("import { a } from \"./a\";\nimport c from \"./c\";\nimport x from \"./x\";\nimport y from \"./y\";\n")),
+            ("py same add", "a.py",
+             "import os\n",
+             "import os\nimport json\nimport re\n",
+             "import os\nimport json\nimport sys\n",
+             Clean("import os\nimport json\nimport re\nimport sys\n")),
+            ("go same add", "a.go",
+             "package p\n\nimport (\n\t\"fmt\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"io\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)\n",
+             Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"io\"\n\t\"sort\"\n)\n")),
+            // One side removes an import the other leaves: removed.
+            ("ts remove", "a.ts",
+             "import a from \"./a\";\nimport b from \"./b\";\n",
+             "import b from \"./b\";\nimport c from \"./c\";\n",
+             "import a from \"./a\";\nimport b from \"./b\";\nimport d from \"./d\";\n",
+             Clean("import b from \"./b\";\nimport c from \"./c\";\nimport d from \"./d\";\n")),
+            ("py remove", "a.py",
+             "import os\nimport sys\n",
+             "import os\nimport json\n",
+             "import os\nimport sys\nimport re\n",
+             Clean("import os\nimport json\nimport re\n")),
+            ("go remove", "a.go",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)\n",
+             Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"sort\"\n)\n")),
+            // Both sides edit the same import differently: conflict.
+            ("ts edit both", "a.ts",
+             "import { a } from \"./a\";\nimport b from \"./b\";\n",
+             "import { a, x } from \"./a\";\nimport b from \"./b\";\n",
+             "import { a, y } from \"./a\";\nimport b from \"./b\";\n",
+             Conflict),
+            ("py edit both", "a.py",
+             "import os\nfrom typing import Any\n",
+             "import os\nfrom typing import Any, Dict\n",
+             "import os\nfrom typing import Any, List\n",
+             Conflict),
+            ("go edit both", "a.go",
+             "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\tx \"os\"\n)\n",
+             "package p\n\nimport (\n\t\"fmt\"\n\ty \"os\"\n)\n",
+             Conflict),
+            // Edited on one side, removed on the other: conflict.
+            ("py edit vs remove", "a.py",
+             "import os\nfrom typing import Any\n",
+             "import os\nfrom typing import Any, Dict\n",
+             "import os\n",
+             Conflict),
+            // Both sides rewrite the same import to different modules.
+            ("ts rekey both", "a.ts",
+             "import { a } from \"./a\";\nimport b from \"./b\";\n",
+             "import { a } from \"./x\";\nimport b from \"./b\";\n",
+             "import { a } from \"./y\";\nimport b from \"./b\";\n",
+             Conflict),
+            // The same name imported from two places: never clean.
+            ("ts same name", "a.ts",
+             "import b from \"./b\";\n",
+             "import b from \"./b\";\nimport { x } from \"./x\";\n",
+             "import b from \"./b\";\nimport { x } from \"./y\";\n",
+             Conflict),
+        ]
+    }
+
+    #[test]
+    fn import_blocks_merge_as_sets() {
+        for (name, path, base, ours, theirs, want) in cases() {
+            let tail = match Path::new(path).extension().and_then(|e| e.to_str()) {
+                Some("py") => PY_TAIL,
+                Some("go") => GO_TAIL,
+                _ => TS_TAIL,
+            };
+            let (b, o, t) = (
+                format!("{base}{tail}"),
+                format!("{ours}{tail}"),
+                format!("{theirs}{tail}"),
+            );
+            let r = merge(path, &b, &o, &t);
+            match want {
+                Want::Clean(text) => {
+                    assert_eq!(
+                        r.outcome,
+                        MergeOutcome::Clean(format!("{text}{tail}")),
+                        "{name}"
+                    );
+                    assert_eq!(r.strategy, MergeStrategy::Entity, "{name}");
+                    assert_eq!(r.import_sets, 1, "{name}");
+                }
+                Want::Conflict => {
+                    assert!(r.outcome.conflicts() > 0, "{name}: {:?}", r.outcome);
+                    assert_eq!(r.import_sets, 0, "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixtures_conflict_in_git_and_merge_cleanly() {
+        let cases = [
+            (
+                "ts",
+                include_str!("../../../tests/fixtures/imports_ts/base.ts"),
+                include_str!("../../../tests/fixtures/imports_ts/ours.ts"),
+                include_str!("../../../tests/fixtures/imports_ts/theirs.ts"),
+                include_str!("../../../tests/fixtures/imports_ts/expected.ts"),
+            ),
+            (
+                "py",
+                include_str!("../../../tests/fixtures/imports_py/base.py"),
+                include_str!("../../../tests/fixtures/imports_py/ours.py"),
+                include_str!("../../../tests/fixtures/imports_py/theirs.py"),
+                include_str!("../../../tests/fixtures/imports_py/expected.py"),
+            ),
+            (
+                "go",
+                include_str!("../../../tests/fixtures/imports_go/base.go"),
+                include_str!("../../../tests/fixtures/imports_go/ours.go"),
+                include_str!("../../../tests/fixtures/imports_go/theirs.go"),
+                include_str!("../../../tests/fixtures/imports_go/expected.go"),
+            ),
+        ];
+        for (ext, base, ours, theirs, want) in cases {
+            // `line::merge_lines` is git's line merge (`git merge-file`).
+            let git = merge_lines(base, ours, theirs, &Labels::default());
+            assert!(!git.is_clean(), "{ext}: git should conflict");
+            let r = merge(&format!("f.{ext}"), base, ours, theirs);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.to_owned()), "{ext}");
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{ext}");
+            assert_eq!(r.import_sets, 1, "{ext}");
+        }
+    }
+
+    /// The import-set merge runs inside the entity merge, so main's guards
+    /// still apply to the whole file: a delete-vs-change or a both-edited
+    /// definition elsewhere keeps the merge a conflict, even though the
+    /// import block alone merges cleanly as a set.
+    #[rustfmt::skip]
+    #[test]
+    fn import_sets_still_pass_the_merge_guards() {
+        let imports = (
+            "import os\n",
+            "import os\nimport json\n",
+            "import os\nimport re\n",
+        );
+        // (case, base code, ours code, theirs code)
+        let cases = [
+            ("delete vs change",
+             "\n\ndef f():\n    return 1\n\n\ndef g():\n    return 2\n",
+             "\n\ndef f():\n    return 1\n",
+             "\n\ndef f():\n    return 1\n\n\ndef g():\n    return 3\n"),
+            ("both edit one definition",
+             "\n\ndef f():\n    return 1\n",
+             "\n\ndef f():\n    return 2\n",
+             "\n\ndef f():\n    return 3\n"),
+        ];
+        for (name, bc, oc, tc) in cases {
+            let r = merge(
+                "a.py",
+                &format!("{}{bc}", imports.0),
+                &format!("{}{oc}", imports.1),
+                &format!("{}{tc}", imports.2),
+            );
+            assert!(r.outcome.conflicts() > 0, "{name}: {:?}", r.outcome);
+        }
+        // An import edited differently on both sides, next to clean code
+        // changes: a conflict, never a clean merge.
+        let r = merge(
+            "a.py",
+            "from typing import Any\n\n\ndef f():\n    return 1\n",
+            "from typing import Any, Dict\n\n\ndef f():\n    return 2\n",
+            "from typing import Any, List\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 3\n",
+        );
+        assert!(r.outcome.conflicts() > 0, "{:?}", r.outcome);
+        assert_eq!(r.import_sets, 0);
+    }
+
+    /// One side removed an import whose name the other side still uses in
+    /// code it added (nest 5d1b19bca65c, `server-redis.spec.ts`): the
+    /// import-set merge must not drop it. The whole-file merge conflicts,
+    /// the block alone (no added code) still merges as a set.
+    #[test]
+    fn removed_binding_still_used_conflicts() {
+        macro_rules! fixture {
+            ($dir:literal, $ext:literal) => {
+                (
+                    $ext,
+                    include_str!(concat!("../../../tests/fixtures/", $dir, "/base.", $ext)),
+                    include_str!(concat!("../../../tests/fixtures/", $dir, "/ours.", $ext)),
+                    include_str!(concat!("../../../tests/fixtures/", $dir, "/theirs.", $ext)),
+                )
+            };
+        }
+        let cases = [
+            fixture!("imports_removed_binding_still_used", "ts"),
+            fixture!("imports_removed_binding_still_used_py", "py"),
+            fixture!("imports_removed_binding_still_used_go", "go"),
+        ];
+        for (ext, base, ours, theirs) in cases {
+            let lang = Language::from_path(Path::new(&format!("f.{ext}"))).unwrap();
+            let r = merge(&format!("f.{ext}"), base, ours, theirs);
+            assert!(r.outcome.conflicts() > 0, "{ext}: {:?}", r.outcome);
+            assert_eq!(r.import_sets, 0, "{ext}");
+            // The import block alone: everything up to the first blank line
+            // after the imports (the package clause too, in Go).
+            let block = |s: &'static str| {
+                let end = s.find(if ext == "go" { ")\n" } else { "\n\n" }).unwrap();
+                &s[..end + 2]
+            };
+            let (b, o, t) = (block(base), block(ours), block(theirs));
+            assert!(merge_imports(lang, b, o, t, [b, o, t]).is_some(), "{ext}");
+            assert_eq!(
+                merge_imports(lang, b, o, t, [base, ours, theirs]),
+                None,
+                "{ext}"
+            );
+        }
+    }
+
+    /// A removed import whose uses went with it, next to the other side's
+    /// unrelated addition, still merges as a set.
+    #[test]
+    fn removed_binding_unused_still_merges() {
+        let base = "import { expect } from 'chai';\nimport * as sinon from 'sinon';\n\nexport function f() {\n  return sinon.spy();\n}\n";
+        let ours =
+            "import { expect } from 'chai';\n\nexport function f() {\n  return vi.fn();\n}\n";
+        let theirs = "import { expect } from 'chai';\nimport * as sinon from 'sinon';\nimport { x } from './x';\n\nexport function f() {\n  return sinon.spy();\n}\n\nexport function g() {\n  return x;\n}\n";
+        let r = merge("f.ts", base, ours, theirs);
+        assert_eq!(
+            r.outcome,
+            MergeOutcome::Clean(
+                "import { expect } from 'chai';\nimport { x } from './x';\n\nexport function f() {\n  return vi.fn();\n}\n\nexport function g() {\n  return x;\n}\n".to_owned()
+            )
+        );
+        assert_eq!(r.import_sets, 1);
+    }
+
+    #[test]
+    fn uses_matches_whole_identifiers() {
+        let s = Syntax::Ecma;
+        assert!(uses(s, "  const spy = sinon.spy();", "sinon"));
+        assert!(!uses(s, "  this.sinon = 1;", "sinon"));
+        assert!(!uses(s, "  const sinonx = $sinon;", "sinon"));
+        assert!(uses(Syntax::Python, "    q = queue.Queue()", "queue"));
+        assert!(!uses(Syntax::Python, "    q = myqueue.Queue()", "queue"));
+    }
+
+    mod prop {
+        use super::*;
+        use proptest::prelude::*;
+
+        const NAMES: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+
+        fn imports(names: &[&str]) -> String {
+            names
+                .iter()
+                .map(|n| format!("import {{ {n} }} from './{n}';\n"))
+                .collect()
+        }
+
+        fn body(fname: &str, names: &[&str]) -> String {
+            let calls: Vec<String> = names.iter().map(|n| format!("{n}()")).collect();
+            format!(
+                "\nexport function {fname}() {{\n  return [{}];\n}}\n",
+                calls.join(", ")
+            )
+        }
+
+        /// The names of `mask`'s bits.
+        fn names(mask: u8) -> Vec<&'static str> {
+            (0..4)
+                .filter(|i| mask & (1 << i) != 0)
+                .map(|i| NAMES[i])
+                .collect()
+        }
+
+        /// A base import mask with at least two names, and a proper,
+        /// non-empty part of it that ours removes. Generated directly, so
+        /// no case is rejected at any `PROPTEST_CASES`.
+        fn removal() -> impl Strategy<Value = (u8, u8)> {
+            proptest::sample::select(
+                (3u8..16)
+                    .filter(|m| m.count_ones() >= 2)
+                    .collect::<Vec<_>>(),
+            )
+            .prop_flat_map(|b| {
+                let parts: Vec<u8> = (1..b).filter(|r| r & !b == 0).collect();
+                (Just(b), proptest::sample::select(parts))
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            /// Base imports some names and uses them in `f`, and has a `g`
+            /// that calls nothing; ours removes some imports and their uses;
+            /// theirs may add an import `eps` anywhere in the block, and adds
+            /// calls to any of the names, in a new function `h` or in `g`.
+            /// Any clean merge binds every name its code calls, including
+            /// where git's own line merge is clean and drops an import (bead
+            /// yonk-o35y), and a merge whose new calls need no removed name
+            /// stays clean.
+            #[test]
+            fn merged_code_never_loses_an_import(
+                (b_mask, removed) in removal(),
+                called in proptest::collection::vec(any::<bool>(), 5),
+                eps_at in proptest::option::of(0usize..5),
+                in_g in any::<bool>(),
+            ) {
+                let b = names(b_mask);
+                let o = names(b_mask & !removed);
+                let mut t = b.clone();
+                if let Some(at) = eps_at {
+                    t.insert(at.min(t.len()), "eps");
+                }
+                let h: Vec<&str> = NAMES.iter().copied().chain(["eps"])
+                    .enumerate()
+                    .filter(|&(i, n)| called[i] && t.contains(&n))
+                    .map(|(_, n)| n)
+                    .collect();
+                let g = |calls: &[&str]| body("g", calls);
+                let base = format!("{}{}{}", imports(&b), body("f", &b), g(&[]));
+                let ours = format!("{}{}{}", imports(&o), body("f", &o), g(&[]));
+                let theirs = if in_g {
+                    format!("{}{}{}", imports(&t), body("f", &b), g(&h))
+                } else {
+                    format!("{}{}{}{}", imports(&t), body("f", &b), g(&[]), body("h", &h))
+                };
+                let r = merge("f.ts", &base, &ours, &theirs);
+                match &r.outcome {
+                    MergeOutcome::Clean(text) => {
+                        for n in NAMES.iter().chain(["eps"].iter()) {
+                            let bound = text.contains(&format!("import {{ {n} }}"));
+                            let called = text.contains(&format!("{n}()"));
+                            prop_assert!(bound || !called, "{n} called but not imported:\n{text}");
+                        }
+                    }
+                    MergeOutcome::Conflict { .. } => {
+                        let lost = h.iter().any(|n| !o.contains(n) && *n != "eps");
+                        prop_assert!(lost, "needless conflict: {:?}", r.outcome);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Direct calls: (case, lang, base, ours, theirs, expected).
+    #[rustfmt::skip]
+    #[test]
+    fn merge_imports_direct() {
+        let py = Language::Python;
+        let ts = Language::TypeScript;
+        let go = Language::Go;
+        type Case<'a> = (&'a str, Language, &'a str, &'a str, &'a str, Option<&'a str>);
+        let cases: &[Case] = &[
+            ("theirs addition follows its anchor", py,
+             "import a\nimport b\n", "import a\nimport x\nimport b\n", "import a\nimport y\nimport b\n",
+             Some("import a\nimport x\nimport y\nimport b\n")),
+            ("addition at the top", py,
+             "import b\n", "import b\nimport x\n", "import a\nimport b\n",
+             Some("import a\nimport b\nimport x\n")),
+            ("one side edits, other appends", py,
+             "from a import x\nimport b\n", "from a import x, y\nimport b\n", "from a import x\nimport b\nimport c\n",
+             Some("from a import x, y\nimport b\nimport c\n")),
+            ("dotted python imports share a package", py,
+             "import os\n", "import os\nimport a.b\n", "import os\nimport a.c\n",
+             Some("import os\nimport a.b\nimport a.c\n")),
+            ("python name bound twice", py,
+             "import os\n", "import os\nfrom x import f\n", "import os\nfrom y import f\n", None),
+            ("go removed on both sides while adding", go,
+             "import (\n\t\"a\"\n\t\"b\"\n)\n", "import (\n\t\"b\"\n\t\"x\"\n)\n", "import (\n\t\"b\"\n\t\"y\"\n)\n", None),
+            ("multi-line python statement", py,
+             "from a import (\n    x,\n)\n",
+             "from a import (\n    x,\n)\nimport b\n",
+             "from a import (\n    x,\n)\nimport c\n",
+             Some("from a import (\n    x,\n)\nimport b\nimport c\n")),
+            ("multi-line ts statement", ts,
+             "import {\n  a,\n} from \"./a\";\n",
+             "import {\n  a,\n} from \"./a\";\nimport b from \"./b\";\n",
+             "import {\n  a,\n} from \"./a\";\nimport c from \"./c\";\n",
+             Some("import {\n  a,\n} from \"./a\";\nimport b from \"./b\";\nimport c from \"./c\";\n")),
+            ("docstring prefix", py,
+             "\"\"\"Doc.\nimport fake\n\"\"\"\nimport a\n",
+             "\"\"\"Doc.\nimport fake\n\"\"\"\nimport a\nimport b\n",
+             "\"\"\"Doc.\nimport fake\n\"\"\"\nimport a\nimport c\n",
+             Some("\"\"\"Doc.\nimport fake\n\"\"\"\nimport a\nimport b\nimport c\n")),
+            ("prefix changed on both sides", py,
+             "# h\nimport a\n", "# o\nimport a\nimport b\n", "# t\nimport a\nimport c\n", None),
+            ("interior blank lines differ", py,
+             "import a\n\nimport b\n", "import a\nimport b\nimport x\n", "import a\n\nimport b\nimport y\n", None),
+            ("code between statements", py,
+             "import a\nsys.path.insert(0, 'x')\nimport b\n",
+             "import a\nsys.path.insert(0, 'x')\nimport b\nimport x\n",
+             "import a\nsys.path.insert(0, 'x')\nimport b\nimport y\n", None),
+            ("repeated from key, different items", py,
+             "import a\n", "import a\nfrom b import x\nfrom b import y\n", "import a\nimport c\n",
+             Some("import a\nfrom b import x\nfrom b import y\nimport c\n")),
+            ("duplicate statement", py,
+             "import a\n", "import a\nfrom b import x\nfrom b import x\n", "import a\nimport c\n", None),
+            ("duplicate import key", py,
+             "import a\n", "import a\nimport b\nimport b\n", "import a\nimport c\n", None),
+            ("future import changed", py,
+             "import a\n", "from __future__ import annotations\nimport a\n", "import a\nimport c\n", None),
+            ("go group opened on one side", go,
+             "import \"fmt\"\n", "import (\n\t\"fmt\"\n\t\"os\"\n)\n", "import \"fmt\"\nimport \"io\"\n", None),
+            ("go one-line group", go,
+             "import ( \"fmt\" )\n", "import ( \"fmt\"; \"os\" )\n", "import ( \"fmt\"; \"io\" )\n", None),
+            ("ts dynamic import is code", ts,
+             "import a from \"./a\";\nimport(\"./x\");\nimport b from \"./b\";\n",
+             "import a from \"./a\";\nimport(\"./x\");\nimport b from \"./b\";\nimport c from \"./c\";\n",
+             "import a from \"./a\";\nimport(\"./x\");\nimport b from \"./b\";\nimport d from \"./d\";\n", None),
+            ("ts import attributes", ts,
+             "import a from \"./a\";\n",
+             "import a from \"./a\";\nimport j from \"./j.json\" with { type: \"json\" };\n",
+             "import a from \"./a\";\nimport c from \"./c\";\n", None),
+            ("missing final newline", py,
+             "import a\n", "import a\nimport b", "import a\nimport c\n", None),
+            ("block comment", ts,
+             "import a from \"./a\";\n", "import a from \"./a\"; /* x */\nimport b from \"./b\";\n",
+             "import a from \"./a\";\nimport c from \"./c\";\n", None),
+            ("javascript without semicolons", Language::JavaScript,
+             "import a from './a'\n", "import a from './a'\nimport b from './b'\n", "import a from './a'\nimport c from './c'\n",
+             Some("import a from './a'\nimport b from './b'\nimport c from './c'\n")),
+        ];
+        for (name, lang, b, o, t, want) in cases {
+            assert_eq!(merge_imports(*lang, b, o, t, [b, o, t]).as_deref(), *want, "{name}");
+        }
+    }
+
+    /// A `from X import` key that repeats (Python allows it): merged as a
+    /// set when every statement is told apart by its items, a conflict
+    /// whenever a statement could be dropped or duplicated.
+    #[rustfmt::skip]
+    #[test]
+    fn repeated_python_from_keys() {
+        let py = Language::Python;
+        type Case<'a> = (&'a str, &'a str, &'a str, &'a str, Option<&'a str>);
+        let two = "from a import x\nfrom a import y\n";
+        let cases: &[Case] = &[
+            ("repeated in base, both sides append",
+             two, "from a import x\nfrom a import y\nimport b\n", "from a import x\nfrom a import y\nimport c\n",
+             Some("from a import x\nfrom a import y\nimport b\nimport c\n")),
+            ("each side adds its own repeat",
+             "from a import x\n", "from a import x\nfrom a import y\n", "from a import x\nfrom a import z\n",
+             Some("from a import x\nfrom a import y\nfrom a import z\n")),
+            ("both sides add the same repeat",
+             "from a import x\n", "from a import x\nfrom a import y\nimport b\n", "from a import x\nfrom a import y\nimport c\n",
+             Some("from a import x\nfrom a import y\nimport b\nimport c\n")),
+            ("item order does not matter for the key",
+             "from a import x, w\nfrom a import y\n", "from a import x, w\nfrom a import y\nimport b\n",
+             "from a import x, w\nfrom a import y\nimport c\n",
+             Some("from a import x, w\nfrom a import y\nimport b\nimport c\n")),
+            ("one repeat edited, other side appends",
+             two, "from a import x, w\nfrom a import y\n", "from a import x\nfrom a import y\nimport c\n",
+             Some("from a import x, w\nfrom a import y\nimport c\n")),
+            ("one repeat removed, other side appends",
+             two, "from a import x\n", "from a import x\nfrom a import y\nimport c\n",
+             Some("from a import x\nimport c\n")),
+            ("repeats joined on one side, other side appends",
+             two, "from a import x, y\n", "from a import x\nfrom a import y\nimport c\n",
+             Some("from a import x, y\nimport c\n")),
+            ("same repeat edited on both sides",
+             two, "from a import x, v\nfrom a import y\n", "from a import x, w\nfrom a import y\n", None),
+            ("same repeat edited and removed",
+             two, "from a import x, v\nfrom a import y\n", "from a import y\n", None),
+            ("repeats joined on one side, one edited on the other",
+             two, "from a import x, y\n", "from a import x, w\nfrom a import y\n", None),
+            ("edit and separate repeat bind one name twice",
+             "from a import x\n", "from a import x, y\n", "from a import x\nfrom a import y\n", None),
+            ("both sides add a repeat binding the same name",
+             "from a import x\n", "from a import x\nfrom a import y\n", "from a import x\nfrom a import y as z\nfrom b import y\n", None),
+            ("identical repeats",
+             two, "from a import x\nfrom a import x\nfrom a import y\n", "from a import x\nfrom a import y\nimport c\n", None),
+            ("repeated future imports",
+             "from __future__ import annotations\nfrom __future__ import division\nimport a\n",
+             "from __future__ import annotations\nfrom __future__ import division\nimport a\nimport b\n",
+             "from __future__ import annotations\nfrom __future__ import division\nimport a\nimport c\n",
+             Some("from __future__ import annotations\nfrom __future__ import division\nimport a\nimport b\nimport c\n")),
+            ("repeated future import added",
+             "from __future__ import annotations\nimport a\n",
+             "from __future__ import annotations\nfrom __future__ import division\nimport a\n",
+             "from __future__ import annotations\nimport a\nimport c\n", None),
+        ];
+        for (name, b, o, t, want) in cases {
+            assert_eq!(merge_imports(py, b, o, t, [b, o, t]).as_deref(), *want, "{name}");
+        }
+    }
+
+    /// ipython 79c9bc8 `IPython/core/tests/test_magic.py` (trimmed): base
+    /// has two `from IPython.testing import` lines, ours adds `time` and
+    /// `threading` imports, theirs adds those too (at another spot) plus
+    /// `signal` and `subprocess`. Git conflicts; the merge keeps each
+    /// import once.
+    #[test]
+    fn ipython_repeated_from_key_fixture() {
+        let base = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/base.py");
+        let ours = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/ours.py");
+        let theirs = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/theirs.py");
+        let want = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/expected.py");
+        assert!(!merge_lines(base, ours, theirs, &Labels::default()).is_clean());
+        let r = merge("IPython/core/tests/test_magic.py", base, ours, theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(want.to_owned()));
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.import_sets, 1);
+        for line in ["from time import sleep\n", "from threading import Thread\n"] {
+            assert_eq!(want.matches(line).count(), 1, "{line:?} kept once");
+        }
+    }
+}

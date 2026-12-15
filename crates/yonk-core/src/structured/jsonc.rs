@@ -1,0 +1,880 @@
+//! Key-level 3-way merge for JSONC config files: `tsconfig.json`,
+//! `jsconfig.json`, `.vscode/settings.json`, `.eslintrc.json` and friends
+//! written with `//` or `/* */` comments or trailing commas, which the
+//! strict JSON config merge ([`super::json::merge_config`]) leaves to the
+//! line merge. It runs on the shared `keyed` core, with the same rules as
+//! the TOML and YAML config merges.
+//!
+//! The document is the root object; each member of an object laid out one
+//! member per line (the `{` ends its line, apart from a comment, and the `}`
+//! starts its own) is an entry, and such an object merges key by key. Any
+//! other value (a scalar, an array, an object written another way) is a
+//! leaf, merged as lines when both sides changed it. Comments and blank
+//! lines belong to the member after them, so they travel with it; a comment
+//! after the last member stays before the `}`.
+//!
+//! Commas: before merging, the last member of each keyed object gets a
+//! comma if it has none, so a key appended after it does not make it look
+//! changed. The merged text then drops that comma again wherever the object
+//! had no trailing comma in ours (or, for an object only theirs has, in
+//! theirs), so a file without trailing commas stays without.
+//!
+//! Anything outside this subset (invalid JSONC, a root that is not an object
+//! laid out as above, a member that shares its line with another, a key
+//! with a backslash escape, duplicate keys) is [`Structured::Unsupported`],
+//! and the line merge runs instead. The merged text is parsed again; if it
+//! no longer parses, its top-level keys are not the merged ones, or a
+//! comment shows up more often than on either side, the merge is a
+//! [`Structured::Conflict`] (which the caller leaves to the line merge when
+//! that is clean).
+
+use super::keyed::{self, Body, Entry};
+use super::Structured;
+use std::collections::HashMap;
+
+/// Deepest nesting parsed; deeper input is left to the line merge.
+const MAX_DEPTH: usize = 128;
+
+/// Merge three versions of a JSONC config file. See the module docs.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
+    let (Some(b), Some(o), Some(t)) = (
+        Normalized::new(base),
+        Normalized::new(ours),
+        Normalized::new(theirs),
+    ) else {
+        return Structured::Unsupported;
+    };
+    let (Some(bb), Some(ob), Some(tb)) = (b.body(), o.body(), t.body()) else {
+        return Structured::Unsupported;
+    };
+    let (merged, keys) = match keyed::merge_body(Some(&bb), &ob, &tb, &fragment_ok) {
+        Ok(m) => m,
+        Err(keyed::Conflict) => return Structured::unnamed_conflict(),
+    };
+    let Some(text) = restore_commas(&merged, &[&o.trailing, &t.trailing, &b.trailing]) else {
+        return Structured::unnamed_conflict();
+    };
+    let reparsed = parse(&text).and_then(|root| {
+        let mut keys = Vec::with_capacity(root.members.len());
+        for m in &root.members {
+            keys.push(m.key);
+        }
+        (canonical(&text, &root) && no_duplicates(&root)).then_some(keys)
+    });
+    match reparsed {
+        Some(k) if k == keys && !comments_multiplied(base, &text, ours, theirs) => {
+            Structured::Clean(text)
+        }
+        _ => Structured::unnamed_conflict(),
+    }
+}
+
+/// A version with a comma after the last member of every keyed object, and
+/// which of those objects had one already, by key path. The version is
+/// parsed once: `root` is its parse tree with the offsets moved past the
+/// inserted commas, the tree a parse of `text` would give.
+struct Normalized<'a> {
+    text: String,
+    trailing: HashMap<Vec<String>, bool>,
+    root: Obj<'a>,
+}
+
+impl<'a> Normalized<'a> {
+    fn new(text: &'a str) -> Option<Normalized<'a>> {
+        let root = parse(text)?;
+        if !canonical(text, &root) || !no_duplicates(&root) {
+            return None;
+        }
+        let mut trailing = HashMap::new();
+        let mut inserts = Vec::new();
+        let mut path = Vec::new();
+        walk_keyed(text, &root, &mut path, &mut |path, obj| {
+            if let Some(last) = obj.members.last() {
+                trailing.insert(path.to_vec(), last.comma.is_some());
+                if last.comma.is_none() {
+                    inserts.push(last.value_end);
+                }
+            }
+        });
+        inserts.sort_unstable();
+        let mut out = String::with_capacity(text.len() + inserts.len());
+        let mut at = 0;
+        for &i in &inserts {
+            out.push_str(&text[at..i]);
+            out.push(',');
+            at = i;
+        }
+        out.push_str(&text[at..]);
+        let root = if inserts.is_empty() {
+            root
+        } else {
+            shift(root, &inserts)
+        };
+        debug_assert!(
+            parse(&out).as_ref() == Some(&root) && canonical(&out, &root),
+            "shifted tree differs from a parse of the normalized text"
+        );
+        Some(Normalized {
+            text: out,
+            trailing,
+            root,
+        })
+    }
+
+    /// The keyed entries of the normalized text. The inserted commas keep
+    /// every layout check as it was on the original (each sits at the end
+    /// of a value, before the trivia that follows it), so the original
+    /// passing `canonical` and `no_duplicates` is enough.
+    fn body(&self) -> Option<Body<'_>> {
+        body_of(&self.text, &self.root)
+    }
+}
+
+/// `obj`, parsed from a text, as it sits in that text with a comma inserted
+/// before each byte offset in `inserts` (sorted, distinct): every offset
+/// moves past the commas before it, and a member whose value ends at an
+/// insert gets that comma.
+fn shift<'a>(obj: Obj<'a>, inserts: &[usize]) -> Obj<'a> {
+    // A byte at `j` moves past every comma inserted at or before it; the
+    // end of a value at `j` (one past its last byte) only past those before.
+    let byte = |j: usize| j + inserts.partition_point(|&i| i <= j);
+    let end = |j: usize| j + inserts.partition_point(|&i| i < j);
+    Obj {
+        open: byte(obj.open),
+        close: byte(obj.close),
+        members: obj
+            .members
+            .into_iter()
+            .map(|m| {
+                let inserted = inserts.binary_search(&m.value_end).is_ok();
+                let value_end = end(m.value_end);
+                Member {
+                    key: m.key,
+                    start: byte(m.start),
+                    value_end,
+                    comma: match m.comma {
+                        Some(c) => Some(byte(c)),
+                        None if inserted => Some(value_end),
+                        None => None,
+                    },
+                    obj: m.obj.map(|o| shift(o, inserts)),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Drop the comma after the last member of each keyed object of `text`
+/// whose first known version (ours, theirs, base) had none there.
+fn restore_commas(text: &str, styles: &[&HashMap<Vec<String>, bool>]) -> Option<String> {
+    let root = parse(text)?;
+    if !canonical(text, &root) {
+        return None;
+    }
+    let mut drops = Vec::new();
+    let mut path = Vec::new();
+    walk_keyed(text, &root, &mut path, &mut |path, obj| {
+        let Some(comma) = obj.members.last().and_then(|m| m.comma) else {
+            return;
+        };
+        let keep = styles
+            .iter()
+            .find_map(|s| s.get(path).copied())
+            .unwrap_or(false);
+        if !keep {
+            drops.push(comma);
+        }
+    });
+    drops.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for d in drops {
+        out.push_str(&text[at..d]);
+        at = d + 1;
+    }
+    out.push_str(&text[at..]);
+    Some(out)
+}
+
+/// `text` (a line merge of entry `ours`) is still one member with its key,
+/// keyed (or not) as `ours` is.
+fn fragment_ok(text: &str, ours: &Entry<'_>) -> bool {
+    let wrapped = format!("{{\n{text}}}\n");
+    body(&wrapped).is_some_and(|b| {
+        b.members.len() == 1
+            && b.members[0].key == ours.key
+            && b.members[0].body.is_some() == ours.body.is_some()
+    })
+}
+
+/// Whether a comment line shows up in `merged` more often than in either
+/// side (a comment both sides' new keys carried would be written twice), or
+/// survives a side that removed it (a comment that ends an object in base
+/// travels with the key ours appends after it, out of reach of theirs'
+/// deletion).
+fn comments_multiplied(base: &str, merged: &str, ours: &str, theirs: &str) -> bool {
+    fn count(text: &str) -> HashMap<&str, usize> {
+        let mut m = HashMap::new();
+        for l in text.lines() {
+            let s = l.trim();
+            if s.starts_with("//") || s.starts_with("/*") || s.starts_with('*') {
+                *m.entry(l.trim_end_matches('\r')).or_default() += 1;
+            }
+        }
+        m
+    }
+    let (b, o, t) = (count(base), count(ours), count(theirs));
+    let get = |m: &HashMap<&str, usize>, l: &str| m.get(l).copied().unwrap_or(0);
+    count(merged).into_iter().any(|(l, n)| {
+        let (b, o, t) = (get(&b, l), get(&o, l), get(&t, l));
+        n > o.max(t) || ((o < b || t < b) && n > o.min(t))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Parsing
+
+/// An object, with byte offsets into the text it was parsed from.
+#[derive(Debug, PartialEq)]
+struct Obj<'a> {
+    /// The `{`.
+    open: usize,
+    /// The `}`.
+    close: usize,
+    members: Vec<Member<'a>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Member<'a> {
+    /// The key without its quotes.
+    key: &'a str,
+    /// The opening quote of the key.
+    start: usize,
+    /// One past the value's last byte.
+    value_end: usize,
+    /// The comma after the value, if any.
+    comma: Option<usize>,
+    /// The value, when it is an object.
+    obj: Option<Obj<'a>>,
+}
+
+impl Member<'_> {
+    /// One past the member, its comma included.
+    fn end(&self) -> usize {
+        self.comma.map_or(self.value_end, |c| c + 1)
+    }
+}
+
+/// Parse a JSONC document whose root is an object.
+fn parse(text: &str) -> Option<Obj<'_>> {
+    let mut p = Parser {
+        s: text,
+        b: text.as_bytes(),
+        i: 0,
+    };
+    p.trivia()?;
+    if p.b.get(p.i) != Some(&b'{') {
+        return None;
+    }
+    let root = p.value(0)?.1?;
+    p.trivia()?;
+    (p.i == p.b.len()).then_some(root)
+}
+
+struct Parser<'a> {
+    s: &'a str,
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Parser<'a> {
+    /// Skip whitespace and comments; `None` on an unterminated comment.
+    fn trivia(&mut self) -> Option<()> {
+        loop {
+            match self.b.get(self.i) {
+                Some(b' ' | b'\t' | b'\n' | b'\r') => self.i += 1,
+                Some(b'/') => match self.b.get(self.i + 1) {
+                    Some(b'/') => {
+                        while self.b.get(self.i).is_some_and(|c| *c != b'\n') {
+                            self.i += 1;
+                        }
+                    }
+                    Some(b'*') => {
+                        let rest = self.s.get(self.i + 2..)?;
+                        self.i += 2 + rest.find("*/")? + 2;
+                    }
+                    _ => return None,
+                },
+                _ => return Some(()),
+            }
+        }
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        if self.b.get(self.i) == Some(&c) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// A value at the cursor (no leading trivia): its end, and the object
+    /// it is, if it is one.
+    fn value(&mut self, depth: usize) -> Option<(usize, Option<Obj<'a>>)> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match *self.b.get(self.i)? {
+            b'{' => {
+                let open = self.i;
+                self.i += 1;
+                let mut members = Vec::new();
+                loop {
+                    self.trivia()?;
+                    if self.eat(b'}') {
+                        break;
+                    }
+                    let start = self.i;
+                    let key = self.string()?;
+                    let key = key.get(1..key.len() - 1)?;
+                    if key.contains('\\') {
+                        return None;
+                    }
+                    self.trivia()?;
+                    if !self.eat(b':') {
+                        return None;
+                    }
+                    self.trivia()?;
+                    let (value_end, obj) = self.value(depth + 1)?;
+                    self.trivia()?;
+                    let comma = (self.b.get(self.i) == Some(&b',')).then_some(self.i);
+                    members.push(Member {
+                        key,
+                        start,
+                        value_end,
+                        comma,
+                        obj,
+                    });
+                    if comma.is_some() {
+                        self.i += 1;
+                    } else {
+                        self.trivia()?;
+                        if !self.eat(b'}') {
+                            return None;
+                        }
+                        break;
+                    }
+                }
+                Some((
+                    self.i,
+                    Some(Obj {
+                        open,
+                        close: self.i - 1,
+                        members,
+                    }),
+                ))
+            }
+            b'[' => {
+                self.i += 1;
+                loop {
+                    self.trivia()?;
+                    if self.eat(b']') {
+                        break;
+                    }
+                    self.value(depth + 1)?;
+                    self.trivia()?;
+                    if !self.eat(b',') {
+                        if !self.eat(b']') {
+                            return None;
+                        }
+                        break;
+                    }
+                }
+                Some((self.i, None))
+            }
+            b'"' => {
+                self.string()?;
+                Some((self.i, None))
+            }
+            _ => {
+                self.literal()?;
+                Some((self.i, None))
+            }
+        }
+    }
+
+    /// A string token, quotes included.
+    fn string(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        if !self.eat(b'"') {
+            return None;
+        }
+        loop {
+            match *self.b.get(self.i)? {
+                b'"' => {
+                    self.i += 1;
+                    return self.s.get(start..self.i);
+                }
+                b'\\' => self.i += 2,
+                c if c < 0x20 => return None,
+                _ => self.i += 1,
+            }
+        }
+    }
+
+    /// A number, `true`, `false` or `null`.
+    fn literal(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        while self
+            .b
+            .get(self.i)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'+' | b'.'))
+        {
+            self.i += 1;
+        }
+        let tok = self.s.get(start..self.i)?;
+        let t = tok.strip_prefix('-').unwrap_or(tok);
+        let number = t.starts_with(|c: char| c.is_ascii_digit())
+            && t.bytes()
+                .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'));
+        (matches!(tok, "true" | "false" | "null") || number).then_some(tok)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+
+/// One past the `'\n'` that ends the line holding byte `i`.
+fn line_end(text: &str, i: usize) -> usize {
+    text.get(i..)
+        .and_then(|r| r.find('\n'))
+        .map_or(text.len(), |n| i + n + 1)
+}
+
+/// Whether only spaces and tabs come before byte `i` on its line.
+fn starts_line(text: &str, i: usize) -> bool {
+    text.get(..i).is_some_and(|before| {
+        before
+            .rsplit('\n')
+            .next()
+            .is_some_and(|l| l.bytes().all(|c| matches!(c, b' ' | b'\t')))
+    })
+}
+
+/// Whether the rest of the line from byte `i` holds only whitespace and
+/// comments that end on it.
+fn rest_is_trivia(text: &str, i: usize) -> bool {
+    let Some(mut s) = text.get(i..line_end(text, i)) else {
+        return false;
+    };
+    loop {
+        s = s.trim_start();
+        if s.is_empty() || s.starts_with("//") {
+            return true;
+        }
+        let Some(r) = s.strip_prefix("/*") else {
+            return false;
+        };
+        match r.find("*/") {
+            Some(n) if !r[..n].contains('\n') => s = &r[n + 2..],
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `obj` is laid out one member per line, so it merges key by key.
+fn keyed_layout(text: &str, obj: &Obj<'_>) -> bool {
+    rest_is_trivia(text, obj.open + 1)
+        && starts_line(text, obj.close)
+        && obj
+            .members
+            .iter()
+            .all(|m| starts_line(text, m.start) && rest_is_trivia(text, m.end()))
+}
+
+/// Whether the root is a keyed object and nothing follows its `}` on its
+/// line but trivia.
+fn canonical(text: &str, root: &Obj<'_>) -> bool {
+    keyed_layout(text, root) && rest_is_trivia(text, root.close + 1)
+}
+
+/// No object, at any depth, has two members with the same key.
+fn no_duplicates(obj: &Obj<'_>) -> bool {
+    let mut keys: Vec<&str> = obj.members.iter().map(|m| m.key).collect();
+    keys.sort_unstable();
+    keys.windows(2).all(|w| w[0] != w[1])
+        && obj
+            .members
+            .iter()
+            .filter_map(|m| m.obj.as_ref())
+            .all(no_duplicates)
+}
+
+/// Visit `obj` and every keyed object under it, with its key path.
+fn walk_keyed<'a>(
+    text: &str,
+    obj: &Obj<'a>,
+    path: &mut Vec<String>,
+    f: &mut dyn FnMut(&[String], &Obj<'a>),
+) {
+    f(path, obj);
+    for m in &obj.members {
+        if let Some(o) = m.obj.as_ref().filter(|o| keyed_layout(text, o)) {
+            path.push(m.key.to_owned());
+            walk_keyed(text, o, path, f);
+            path.pop();
+        }
+    }
+}
+
+/// Split a JSONC document into keyed entries; `None` outside the subset.
+fn body(text: &str) -> Option<Body<'_>> {
+    let root = parse(text)?;
+    if !canonical(text, &root) || !no_duplicates(&root) {
+        return None;
+    }
+    body_of(text, &root)
+}
+
+/// Split `text`, whose parse is `root` (checked `canonical` and
+/// `no_duplicates`), into keyed entries.
+fn body_of<'a>(text: &'a str, root: &Obj<'_>) -> Option<Body<'a>> {
+    let head_end = line_end(text, root.open);
+    let (members, last) = members(text, root, head_end)?;
+    Some(Body {
+        head: text.get(..head_end)?,
+        members,
+        tail: text.get(last..)?,
+    })
+}
+
+/// The entries of keyed object `obj`, the first starting at `from`, and
+/// where the last one ends.
+fn members<'a>(text: &'a str, obj: &Obj<'_>, from: usize) -> Option<(Vec<Entry<'a>>, usize)> {
+    let mut out = Vec::with_capacity(obj.members.len());
+    let mut at = from;
+    for m in &obj.members {
+        let end = line_end(text, m.end());
+        let sub = match &m.obj {
+            Some(o) if keyed_layout(text, o) => {
+                let head_end = line_end(text, o.open);
+                let (members, last) = members(text, o, head_end)?;
+                Some(Body {
+                    head: text.get(at..head_end)?,
+                    members,
+                    tail: text.get(last..end)?,
+                })
+            }
+            _ => None,
+        };
+        out.push(Entry {
+            key: m.key.to_owned(),
+            text: text.get(at..end)?,
+            body: sub,
+        });
+        at = end;
+    }
+    Some((out, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean(base: &str, ours: &str, theirs: &str) -> String {
+        match merge(base, ours, theirs) {
+            Structured::Clean(s) => s,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    const BASE: &str = "\
+{
+  // Shared settings.
+  \"compilerOptions\": {
+    \"target\": \"ES2022\", // keep in sync with Node
+    /* module system */
+    \"module\": \"NodeNext\",
+    \"strict\": true
+  },
+  \"include\": [\"src\"]
+}
+";
+
+    #[test]
+    fn comments_parallel_options_merge_clean() {
+        let ours = BASE.replace(
+            "    \"strict\": true\n",
+            "    \"strict\": true,\n    // Build output.\n    \"outDir\": \"dist\"\n",
+        );
+        let theirs = BASE
+            .replace(
+                "    \"strict\": true\n",
+                "    \"strict\": true,\n    \"declaration\": true\n",
+            )
+            .replace(
+                "  \"include\": [\"src\"]\n",
+                "  \"include\": [\"src\"],\n  \"exclude\": [\"node_modules\"]\n",
+            );
+        assert_eq!(
+            clean(BASE, &ours, &theirs),
+            "\
+{
+  // Shared settings.
+  \"compilerOptions\": {
+    \"target\": \"ES2022\", // keep in sync with Node
+    /* module system */
+    \"module\": \"NodeNext\",
+    \"strict\": true,
+    // Build output.
+    \"outDir\": \"dist\",
+    \"declaration\": true
+  },
+  \"include\": [\"src\"],
+  \"exclude\": [\"node_modules\"]
+}
+"
+        );
+    }
+
+    #[test]
+    fn trailing_commas_are_kept() {
+        let base = "{\n  \"a\": 1,\n  \"b\": {\n    \"x\": 1,\n  },\n}\n";
+        let ours = "{\n  \"a\": 2,\n  \"b\": {\n    \"x\": 1,\n    \"y\": 2,\n  },\n}\n";
+        let theirs =
+            "{\n  \"a\": 1,\n  \"b\": {\n    \"x\": 1,\n    \"z\": 3,\n  },\n  \"c\": 3,\n}\n";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "{\n  \"a\": 2,\n  \"b\": {\n    \"x\": 1,\n    \"y\": 2,\n    \"z\": 3,\n  },\n  \"c\": 3,\n}\n"
+        );
+    }
+
+    #[test]
+    fn same_key_changed_differently_conflicts() {
+        let ours = BASE.replace("ES2022", "ES2023");
+        let theirs = BASE.replace("ES2022", "ES2020");
+        assert!(merge(BASE, &ours, &theirs).is_conflict());
+        // Changed on one side, removed on the other.
+        let removed = BASE.replace("    \"module\": \"NodeNext\",\n", "");
+        let changed = BASE.replace("NodeNext", "ESNext");
+        assert!(merge(BASE, &removed, &changed).is_conflict());
+    }
+
+    #[test]
+    fn unsupported_inputs_fall_back() {
+        let ok = "{\n  \"a\": 1\n}\n";
+        for bad in [
+            "{\n  \"a\": 1,, \n}\n",           // double comma
+            "{\n  \"a\": 1 /* open\n}\n",      // unterminated comment
+            "{ \"a\": 1,\n  \"b\": 2\n}\n",    // member on the `{` line
+            "{\n  \"a\": 1, \"b\": 2\n}\n",    // two members on one line
+            "{\n  \"a\": 1,\n  \"a\": 2\n}\n", // duplicate key
+            "{\n  \"a\\u0041\": 1\n}\n",       // escaped key
+            "[1, 2]\n",                        // root is not an object
+            "{\n  \"a\": 1\n}\n}\n",           // trailing junk
+            "{\n  \"a\": undefined\n}\n",      // not JSON
+            "{\n  \"a\": 1 }\n",               // `}` not on its own line
+        ] {
+            assert_eq!(merge(ok, ok, bad), Structured::Unsupported, "{bad:?}");
+            assert_eq!(merge(bad, ok, ok), Structured::Unsupported, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn leaf_objects_and_arrays_merge_as_lines() {
+        let base = "{\n  \"paths\": { \"@a/*\": [\"a/*\"] },\n  \"lib\": [\n    \"dom\",\n    \"es2020\",\n    \"x\",\n  ],\n}\n";
+        let ours = base.replace("\"dom\"", "\"dom.iterable\"");
+        let theirs = base.replace("\"x\"", "\"y\"");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            base.replace("\"dom\"", "\"dom.iterable\"")
+                .replace("\"x\"", "\"y\"")
+        );
+        // An inline object changed on both sides is one value: a conflict.
+        let o = base.replace("\"a/*\"]", "\"b/*\"]");
+        let t = base.replace("\"a/*\"]", "\"c/*\"]");
+        assert!(merge(base, &o, &t).is_conflict());
+    }
+
+    #[test]
+    fn comment_carried_by_both_sides_is_not_doubled() {
+        let base = "{\n  \"a\": 1,\n  // end\n}\n";
+        let ours = "{\n  \"a\": 1,\n  // end\n  \"b\": 2\n}\n";
+        let theirs = "{\n  \"a\": 1,\n  // end\n  \"c\": 3\n}\n";
+        assert!(!matches!(merge(base, ours, theirs), Structured::Clean(_)));
+        // Theirs deletes the comment ours' new key now follows: not clean.
+        let theirs = "{\n  \"a\": 1\n}\n";
+        assert!(!matches!(merge(base, ours, theirs), Structured::Clean(_)));
+    }
+
+    #[test]
+    fn strict_json_with_odd_layout_stays_strict() {
+        // Plain JSON the strict merge would reprint differently: a nested
+        // object written `"a":{` with no space; no trailing commas added.
+        let base = "{\n    \"a\":{\n        \"x\": 1\n    }\n}\n";
+        let ours = "{\n    \"a\":{\n        \"x\": 1,\n        \"y\": 2\n    }\n}\n";
+        let theirs = "{\n    \"a\":{\n        \"x\": 1\n    },\n    \"b\": true\n}\n";
+        let merged = clean(base, ours, theirs);
+        assert_eq!(
+            merged,
+            "{\n    \"a\":{\n        \"x\": 1,\n        \"y\": 2\n    },\n    \"b\": true\n}\n"
+        );
+        assert!(serde_json::from_str::<serde_json::Value>(&merged).is_ok());
+    }
+
+    #[test]
+    fn crlf_and_no_final_newline() {
+        let base = "{\r\n  \"a\": 1 // one\r\n}";
+        let ours = "{\r\n  \"a\": 1, // one\r\n  \"b\": 2\r\n}";
+        let theirs = "{\r\n  \"a\": 1, // one\r\n  \"c\": 3\r\n}";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "{\r\n  \"a\": 1, // one\r\n  \"b\": 2,\r\n  \"c\": 3\r\n}"
+        );
+    }
+
+    /// The merge as it was before `Normalized` kept its parse tree: each
+    /// version normalized, then the normalized text parsed again by `body`.
+    fn merge_parsing_twice(base: &str, ours: &str, theirs: &str) -> Structured {
+        fn normalized(text: &str) -> Option<(String, HashMap<Vec<String>, bool>)> {
+            let n = Normalized::new(text)?;
+            Some((n.text, n.trailing))
+        }
+        let (Some(b), Some(o), Some(t)) = (normalized(base), normalized(ours), normalized(theirs))
+        else {
+            return Structured::Unsupported;
+        };
+        let (Some(bb), Some(ob), Some(tb)) = (body(&b.0), body(&o.0), body(&t.0)) else {
+            return Structured::Unsupported;
+        };
+        let (merged, keys) = match keyed::merge_body(Some(&bb), &ob, &tb, &fragment_ok) {
+            Ok(m) => m,
+            Err(keyed::Conflict) => return Structured::unnamed_conflict(),
+        };
+        let Some(text) = restore_commas(&merged, &[&o.1, &t.1, &b.1]) else {
+            return Structured::unnamed_conflict();
+        };
+        let reparsed = parse(&text).and_then(|root| {
+            let keys: Vec<&str> = root.members.iter().map(|m| m.key).collect();
+            (canonical(&text, &root) && no_duplicates(&root)).then_some(keys)
+        });
+        match reparsed {
+            Some(k) if k == keys && !comments_multiplied(base, &text, ours, theirs) => {
+                Structured::Clean(text)
+            }
+            _ => Structured::unnamed_conflict(),
+        }
+    }
+
+    /// Every fixture with three versions (the JSONC ones, and the JSON,
+    /// TOML, YAML and other ones, which must stay `Unsupported` or merge
+    /// alike), plus the inputs of the tests above.
+    fn three_way_inputs() -> Vec<(String, String, String, String)> {
+        let root = crate::test_support::manifest_dir().join("src/structured/fixtures");
+        let mut out = Vec::new();
+        let mut dirs: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+            if let (Some(b), Some(o), Some(t)) = (read("base"), read("ours"), read("theirs")) {
+                out.push((dir.display().to_string(), b, o, t));
+            }
+        }
+        let crlf = (
+            "{\r\n  \"a\": 1 // one\r\n}",
+            "{\r\n  \"a\": 1, // one\r\n  \"b\": 2\r\n}",
+            "{\r\n  \"a\": 1, // one\r\n  \"c\": 3\r\n}",
+        );
+        let commas = (
+            "{\n  \"a\": 1,\n  \"b\": {\n    \"x\": 1,\n  },\n}\n",
+            "{\n  \"a\": 2,\n  \"b\": {\n    \"x\": 1,\n    \"y\": 2,\n  },\n}\n",
+            "{\n  \"a\": 1,\n  \"b\": {\n    \"x\": 1,\n    \"z\": 3,\n  },\n  \"c\": 3,\n}\n",
+        );
+        let nested = (
+            "{\n  \"a\": {\n    \"b\": {\n      \"c\": 1 /* c */\n    } // b\n  }\n}\n",
+            "{\n  \"a\": {\n    \"b\": {\n      \"c\": 1, /* c */\n      \"d\": 2\n    } // b\n  }\n}\n",
+            "{\n  \"a\": {\n    \"b\": {\n      \"c\": 1 /* c */\n    }, // b\n    \"e\": [1]\n  },\n  \"f\": { \"g\": 1 }\n}\n",
+        );
+        for (name, (b, o, t)) in [("crlf", crlf), ("commas", commas), ("nested", nested)] {
+            out.push((name.into(), b.into(), o.into(), t.into()));
+        }
+        out
+    }
+
+    /// Parsing each version once gives byte-identical results to parsing
+    /// the normalized text again, on every fixture and in every role.
+    #[test]
+    fn single_parse_output_is_identical() {
+        let mut jsonc = 0;
+        for (name, b, o, t) in three_way_inputs() {
+            for (x, y, z) in [(&b, &o, &t), (&b, &t, &o), (&o, &b, &t)] {
+                let got = merge(x, y, z);
+                assert_eq!(got, merge_parsing_twice(x, y, z), "{name}");
+                if name.contains("jsonc") && matches!(got, Structured::Clean(_)) {
+                    jsonc += 1;
+                }
+            }
+        }
+        // The JSONC fixtures really merge here, not fall back.
+        assert!(jsonc > 0);
+        let dir = crate::test_support::manifest_dir()
+            .join("src/structured/fixtures/tsconfig_jsonc_parallel_options");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        assert_eq!(
+            merge(&read("base"), &read("ours"), &read("theirs")),
+            Structured::Clean(read("expected"))
+        );
+    }
+
+    /// The tree `Normalized` keeps is the tree a parse of its text gives,
+    /// and it splits into the same entries.
+    #[test]
+    fn shifted_tree_matches_reparse() {
+        for (name, b, o, t) in three_way_inputs() {
+            for v in [&b, &o, &t] {
+                let Some(n) = Normalized::new(v) else {
+                    continue;
+                };
+                assert_eq!(parse(&n.text).as_ref(), Some(&n.root), "{name}");
+                assert_eq!(
+                    format!("{:?}", n.body()),
+                    format!("{:?}", body(&n.text)),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    /// The fixture: a `tsconfig.json` with comments and trailing commas,
+    /// `target` changed differently on both sides, conflicts on that line
+    /// only; theirs' new key is merged.
+    #[test]
+    fn fixture_same_key_conflicts_on_that_key_only() {
+        let dir = crate::test_support::manifest_dir()
+            .join("src/structured/fixtures/tsconfig_jsonc_same_key_conflict");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let (base, ours, theirs) = (read("base"), read("ours"), read("theirs"));
+        assert!(merge(&base, &ours, &theirs).is_conflict());
+        let r = crate::merge::merge_files_report(
+            std::path::Path::new("tsconfig.json"),
+            &base,
+            &ours,
+            &theirs,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.outcome.conflicts(), 1, "{r:?}");
+        let text = r.outcome.text();
+        let hunk = &text[text.find("<<<<<<<").unwrap()..text.find(">>>>>>>").unwrap()];
+        assert!(hunk.contains("ES2023") && hunk.contains("ES2020"), "{text}");
+        assert!(!hunk.contains("exclude"), "{text}");
+        assert!(
+            text.contains("  \"exclude\": [\"node_modules\"],\n"),
+            "{text}"
+        );
+    }
+}

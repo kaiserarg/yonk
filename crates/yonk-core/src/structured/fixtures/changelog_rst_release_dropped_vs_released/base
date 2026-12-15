@@ -1,0 +1,23 @@
+Flask Changelog
+===============
+
+Version 0.13
+------------
+
+Major release, unreleased
+
+- Make `app.run()` into a noop on the command line.
+
+Version 0.12.3
+--------------
+
+Bugfix release, unreleased
+
+- Fix a ValueError caused by invalid Range requests in some cases
+
+Version 0.12.2
+--------------
+
+Released on May 16 2017
+
+- Fix a bug in `safe_join` on Windows.

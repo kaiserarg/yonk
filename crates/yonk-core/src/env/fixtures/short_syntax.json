@@ -1,0 +1,23 @@
+{
+  "services": {
+    "api": {
+      "image": "api",
+      "container_name": "api",
+      "ports": [
+        8000,
+        "9229",
+        "8080:80",
+        "127.0.0.1:5432:5432",
+        "[::1]:6000:6000",
+        "6060:6060/udp",
+        "9090-9091:8080-8081",
+        { "target": "3000", "published": 3000, "name": "web", "app_protocol": "http" }
+      ]
+    },
+    "proxy": {
+      "image": "proxy",
+      "network_mode": "host",
+      "ports": ["80:80"]
+    }
+  }
+}

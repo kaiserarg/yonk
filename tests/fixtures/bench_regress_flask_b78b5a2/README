@@ -1,0 +1,2 @@
+pallets/flask merge b78b5a2 (https://github.com/pallets/flask/commit/b78b5a210bde49e7e04b62a2a4f453ca10e0048c), file src/flask/__init__.py: the benchmark's false clean merge. Yonk must conflict. expected.py is git's conflicted merge (ort) result.
+expect: conflict

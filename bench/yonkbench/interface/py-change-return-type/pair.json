@@ -1,0 +1,72 @@
+{
+  "id": "py-change-return-type",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "interface-change pair (change a return type), modelled on Passes Alone, Fails Together: one agent makes split_name() return a (first, last) tuple instead of the first name; the other adds a new caller that concatenates its result as a string",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "tuple",
+      "prompt": "Make split_name() in names.py return a (first, last) tuple, annotated as tuple, and update its test.",
+      "edits": [
+        {
+          "file": "names.py",
+          "write": "def split_name(full: str) -> tuple:\n    first, _, last = full.partition(\" \")\n    return first, last\n"
+        },
+        {
+          "file": "test_names.py",
+          "replace": "self.assertEqual(split_name(\"Ada Lovelace\"), \"Ada\")",
+          "with": "self.assertEqual(split_name(\"Ada Lovelace\"), (\"Ada\", \"Lovelace\"))"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "greet",
+      "prompt": "Add greet.py with greeting(full) that returns \"Hi \" plus the first name from split_name(full) (in names.py), and a test in test_greet.py.",
+      "edits": [
+        {
+          "file": "greet.py",
+          "write": "from names import split_name\n\n\ndef greeting(full):\n    return \"Hi \" + split_name(full)\n"
+        },
+        {
+          "file": "test_greet.py",
+          "write": "import unittest\n\nfrom greet import greeting\n\n\nclass Greeting(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual(greeting(\"Ada Lovelace\"), \"Hi Ada\")\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "greet.py",
+          "replace": "split_name(full)\n",
+          "with": "split_name(full)[0]\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 1
+    }
+  }
+}

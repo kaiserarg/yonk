@@ -1,0 +1,4 @@
+expressjs/express merge 531f024 (https://github.com/expressjs/express/commit/531f024e486c13eb6d7e2bc0966ea95b1567197a), file test/res.send.js, reduced: theirs only changes whitespace on the line ours edits. Merging with whitespace ignored takes ours' line. Only safe outside indentation-sensitive languages (not Python) and outside string literals. Same class: Chart.js 924a5d0, express db4448d.
+class: formatting_whitespace
+today: clean
+target: clean

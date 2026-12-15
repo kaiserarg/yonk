@@ -1,0 +1,1 @@
+TypeScript twin of trailing_comment_split_class_end_py (bead yonk-2py3): a class field's trailing comment (`x = 1; // c`), unchanged on every side; ours edits `f`, theirs adds `g`. Yonk used to split the comment onto a line of its own and merge cleanly. expected.ts keeps the line intact (git's merge gives the same).

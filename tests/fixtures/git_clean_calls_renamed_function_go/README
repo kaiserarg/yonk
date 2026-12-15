@@ -1,0 +1,1 @@
+Ours renames `parseKey` to `keyOf` (and its call); theirs adds a call to `parseKey` far below. Git's line merge is clean and calls the old name (resolved.go); Yonk conflicts on the renamed definition (bead yonk-pxp6).

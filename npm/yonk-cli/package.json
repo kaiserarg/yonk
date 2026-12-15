@@ -1,0 +1,29 @@
+{
+  "name": "yonk-cli",
+  "version": "0.0.1",
+  "description": "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kaiserarg/yonk.git",
+    "directory": "npm/yonk-cli"
+  },
+  "homepage": "https://github.com/kaiserarg/yonk",
+  "mcpName": "io.github.kaiserarg/yonk",
+  "keywords": ["git", "merge", "ai-agents", "tree-sitter", "ci"],
+  "bin": {
+    "yonk": "bin/yonk.js"
+  },
+  "files": ["bin/yonk.js", "README.md"],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@yonk-cli/darwin-arm64": "0.0.1",
+    "@yonk-cli/darwin-x64": "0.0.1",
+    "@yonk-cli/linux-arm64": "0.0.1",
+    "@yonk-cli/linux-x64": "0.0.1",
+    "@yonk-cli/win32-x64": "0.0.1",
+    "@yonk-cli/win32-arm64": "0.0.1"
+  }
+}

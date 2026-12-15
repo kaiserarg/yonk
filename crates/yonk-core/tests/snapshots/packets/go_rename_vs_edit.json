@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "path": "src/go_rename_vs_edit.go",
+  "language": "go",
+  "marker_size": 7,
+  "intent": {
+    "ours": "ours: subject",
+    "theirs": "theirs: subject"
+  },
+  "conflicts": [
+    {
+      "entity": "MultiplyBy",
+      "kind": "function",
+      "lines": [
+        11
+      ],
+      "base": "func Scale(value, factor int) int {\n\tif factor == 0 {\n\t\treturn 0\n\t}\n\tresult := value * factor\n\tif result < 0 {\n\t\treturn -result\n\t}\n\treturn result\n}\n",
+      "ours": "func MultiplyBy(value, factor int) int {\n\tif factor == 0 {\n\t\treturn 0\n\t}\n\tresult := value * factor * 10\n\tif result < 0 {\n\t\treturn -result\n\t}\n\treturn result\n}\n",
+      "theirs": "func Scale(value, factor int) int {\n\tif factor == 0 {\n\t\treturn 0\n\t}\n\tresult := value * factor / 100\n\tif result < 0 {\n\t\treturn -result\n\t}\n\treturn result\n}\n",
+      "callers": [
+        {
+          "name": "Double",
+          "kind": "function",
+          "text": "func Double(v int) int {\n\treturn MultiplyBy(v, 2)\n}\n"
+        }
+      ],
+      "findings": [
+        {
+          "kind": "both-edited",
+          "symbol": "MultiplyBy",
+          "side": null,
+          "message": "both sides edited `MultiplyBy`; the combined change was never seen by either side, review it"
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "trimmed": {
+    "callers": 0,
+    "findings": 0
+  }
+}

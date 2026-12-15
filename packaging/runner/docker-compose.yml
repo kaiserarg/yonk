@@ -1,0 +1,27 @@
+# Self-hosted Yonk runner with Docker Compose. From the repo root:
+#
+#   YONK_REPO_PATH=/srv/git/checkouts/app docker compose -f packaging/runner/docker-compose.yml up -d
+#
+# network_mode "none": the runner cannot send anything off the machine.
+# Only give it a network if your `yonk ci` config must reach an internal host.
+name: yonk-runner
+services:
+  runner:
+    build:
+      context: ../..
+      dockerfile: packaging/runner/Dockerfile
+      target: runtime
+    image: yonk-runner:local
+    network_mode: "none"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    environment:
+      YONK_RUNNER_INTERVAL: "60"
+      YONK_CI_ARGS: ""
+    volumes:
+      - type: bind
+        source: ${YONK_REPO_PATH:?set YONK_REPO_PATH to the git checkout the runner works in}
+        target: /work

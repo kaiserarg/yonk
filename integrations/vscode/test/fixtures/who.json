@@ -1,0 +1,10 @@
+[
+  {
+    "agent": "alpha",
+    "branch": "main",
+    "path": "a.ts",
+    "symbol": "bar",
+    "created_at": 1797060494,
+    "ttl_secs": 7200
+  }
+]

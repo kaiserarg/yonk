@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk log --json",
+  "description": "One line of JSON on stdout after `yonk log --json`: one entry per commit, newest first, with its Bead and author kind; `files` with --entities, `entity` for `-- path::entity`.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "range", "paths", "entity", "commits"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/log" },
+    "schema_version": { "const": 1 },
+    "range": { "type": "string", "description": "The revision or range walked (default HEAD)." },
+    "paths": { "type": "array", "items": { "type": "string" }, "description": "The arguments after `--`." },
+    "entity": { "type": ["string", "null"], "description": "`path::entity` when following one entity." },
+    "commits": { "type": "array", "items": { "$ref": "#/$defs/commit" } }
+  },
+  "$defs": {
+    "change": {
+      "type": "object",
+      "required": ["name", "kind", "change", "from"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "type": ["string", "null"], "description": "function, class, method, ...; null in entity history." },
+        "change": { "enum": ["modified", "added", "deleted", "renamed", "changed", "merge"] },
+        "from": { "type": ["string", "null"], "description": "The old name, for `renamed`." },
+        "path": { "type": "string", "description": "Entity history only: the file's path at this commit." }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "from", "status", "entities"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "from": { "type": ["string", "null"], "description": "The old path of a renamed file." },
+        "status": { "enum": ["added", "deleted", "modified", "renamed"] },
+        "entities": { "type": "array", "items": { "$ref": "#/$defs/change" } }
+      }
+    },
+    "commit": {
+      "type": "object",
+      "required": ["sha", "short", "parents", "merge", "author", "author_kind", "subject", "bead", "files", "entity"],
+      "additionalProperties": false,
+      "properties": {
+        "sha": { "type": "string" },
+        "short": { "type": "string" },
+        "parents": { "type": "array", "items": { "type": "string" } },
+        "merge": { "type": "boolean" },
+        "author": { "type": "string" },
+        "author_kind": { "enum": ["agent", "person"] },
+        "subject": { "type": "string" },
+        "bead": { "type": ["string", "null"], "description": "From a `Bead:` trailer." },
+        "files": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/file" },
+          "description": "With --entities: what the commit changed against its first parent."
+        },
+        "entity": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/change" }],
+          "description": "With `-- path::entity`: how this commit changed it."
+        }
+      }
+    }
+  }
+}

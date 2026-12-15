@@ -1,0 +1,3740 @@
+//! Check 5, [`FindingKind::MissingField`]: one side changed the fields of a
+//! struct (added a required field, or removed one), the other side added a
+//! struct literal of that type written for the old fields, and the merge
+//! kept it. Git merges this cleanly, and so does an entity merge (the struct
+//! and the literal are different entities, often in different files), but
+//! the result does not compile: Rust `E0063` (missing field) or `E0560`
+//! (no such field), TypeScript `TS2741` / `TS2353`, Go "too few values" or
+//! "unknown field".
+//!
+//! # What counts
+//!
+//! A shape is the list of fields a type declares and the subset a literal
+//! must set:
+//!
+//! - **Rust**: a `struct` with named fields; every field is required. Tuple
+//!   and unit structs are skipped. A literal is `Name { .. }`,
+//!   `path::Name { .. }`, `Name::<T> { .. }` or `Self { .. }` inside an
+//!   `impl Name`.
+//! - **Go**: a `type Name struct { .. }`. A keyed literal (`T{A: 1}`) may
+//!   omit fields, so it only breaks when it names a field that is gone; an
+//!   unkeyed literal (`T{1, 2}`) must list every field, so it breaks when the
+//!   field count changes.
+//! - **TypeScript**: an `interface` (without `extends`) or a
+//!   `type Name = { .. }`; a property without `?` is required. Index, call
+//!   and construct signatures make the shape unknown. A literal is an object
+//!   checked against the type: `const x: Name = { .. }`,
+//!   `{ .. } satisfies Name`, `return { .. }` (or an arrow's `({ .. })`
+//!   body) in a function declared to return `Name` (or `Promise<Name>` when
+//!   async), and `f({ .. })` where `f` is a function of the same file
+//!   (a `function` or a `const f = (..) =>`) whose parameter at that
+//!   position is declared `Name`, or a function another TypeScript file of
+//!   the merge exports (`export function f`, `export const f = (..) =>`,
+//!   `export { f as g }`) and this file imports by name from a relative
+//!   module (`import { f } from './m'`, `'../m.js'`, `'./dir'` for its
+//!   `index.ts`). Default, namespace and package imports, re-exports, and
+//!   modules outside the merge are not followed. Where the type is `Name[]` or
+//!   `Array<Name>`, each object of an array literal counts. A type assertion
+//!   `as Name` does not check missing properties and is not counted; a
+//!   function declared more than once (overloads) or a call after a spread
+//!   argument is skipped.
+//!
+//! A literal with a rest or spread (`..base`, `...base`) or a computed key
+//! is never stale. Go and TypeScript literals are matched to types by the
+//! last segment of the type name only (`pkg.T` and `T` are the same name).
+//! Rust types are keyed by module path, from the file's path under `src/`
+//! (`src/a/b.rs` and `src/a/b/mod.rs` are `crate::a::b`) and any inline
+//! `mod`; a `#[path = "x.rs"] mod b;` moves `x.rs` (and the files it
+//! declares in turn) to the module `b` of the declaring file, and a
+//! `#[path = "x"] mod a { mod b; }` makes `x/b.rs` the module `a::b`. A Rust
+//! literal resolves to the one struct of its name when only one module
+//! declares it (`claims::Claim` and `Claim` are then the same name); where
+//! several do, it resolves through its own module, its `use` declarations
+//! and its written path (`crate::`, `self::`, `super::`, a child module,
+//! or a crate of the merge by name), and a literal that resolves to none
+//! or to more than one of them is never judged. Resolution follows `use`
+//! declarations of other modules too, in the same version: a `pub use`
+//! re-export (`crate::P` where `lib.rs` has `pub use a::P`), a private
+//! import a child module reaches, glob imports (`use a::*`,
+//! `use super::*`), and a `use` of a module read through the rest of a
+//! path (`pub use a as b;` makes `b::P` mean `a::P`), as is a module a
+//! glob brings in (`use a::*;` makes `b::P` mean `a::b::P`, unless the
+//! module has its own `b`). A module's own
+//! struct comes first, then its explicit `use` of the name (which shadows
+//! globs, even when it names a type from outside the merge), then what its
+//! globs bring in; two globs that bring in different structs leave the
+//! literal unresolved, as does a chain of imports longer than a fixed
+//! bound.
+//!
+//! A finding needs all of these, like the arity check: the shape is known in
+//! base, ours, theirs and the merged result, and every file of the merge
+//! that declares the name agrees on it; exactly one side changed it and the
+//! merged result kept that side's shape; every literal of the name in base
+//! and in the unchanged side fits the old shape, and every literal in the
+//! changing side fits the new one; and the merged file has more literals
+//! that fit the old shape but not the new one than the changing side had.
+//!
+//! # Cost
+//!
+//! Base, ours and theirs are walked once each, on the trees the checks
+//! already hold. The merged trees are only walked when some shape changed
+//! on exactly one side.
+
+use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use crate::Language;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use tree_sitter::{Node, Tree};
+
+/// Languages whose literals can reach each other's types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Family {
+    Rust,
+    Go,
+    Ts,
+}
+
+fn family(lang: Language) -> Option<Family> {
+    if lang == Language::TypeScript || lang == Language::Tsx {
+        Some(Family::Ts)
+    } else if lang == Language::Go {
+        Some(Family::Go)
+    } else if lang.name() == "rust" {
+        Some(Family::Rust)
+    } else {
+        None
+    }
+}
+
+/// The fields a type declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Shape<'a> {
+    Known {
+        /// Every field, in declaration order.
+        fields: Vec<&'a str>,
+        /// The fields a keyed literal must set.
+        required: BTreeSet<&'a str>,
+    },
+    /// Not readable, or declared more than once with different fields.
+    Unknown,
+}
+
+/// The keys of one struct or object literal.
+#[derive(Debug, Default)]
+struct Literal<'a> {
+    name: &'a str,
+    /// Rust: the inline `mod`s around the literal (`a::b`, or empty).
+    scope: String,
+    /// Rust: the path written before the name (`crate::a` in
+    /// `crate::a::P { .. }`), empty for a plain name.
+    path: Vec<&'a str>,
+    /// The module of the type the literal resolved to, set once every file
+    /// is read (always `Some("")` outside Rust); `None`: unresolved.
+    module: Option<String>,
+    keys: BTreeSet<&'a str>,
+    /// `Some(n)` for an unkeyed (positional) Go literal of `n` values.
+    positional: Option<usize>,
+    /// Has a rest, spread or computed key: never judged.
+    open: bool,
+}
+
+impl Literal<'_> {
+    /// Whether the literal resolved to type `name` of `module`.
+    fn is(&self, module: &str, name: &str) -> bool {
+        self.name == name && self.module.as_deref() == Some(module)
+    }
+
+    /// Whether the literal compiles against `shape`.
+    fn fits(&self, shape: &Shape) -> bool {
+        let Shape::Known { fields, required } = shape else {
+            return false;
+        };
+        if self.open {
+            return true;
+        }
+        if let Some(n) = self.positional {
+            return n == fields.len();
+        }
+        required.iter().all(|r| self.keys.contains(r))
+            && self.keys.iter().all(|k| fields.contains(k))
+    }
+}
+
+/// What one version of one file declares and writes.
+#[derive(Debug, Default)]
+struct Collected<'a> {
+    /// Shapes by (inline `mod` scope, name); the scope is empty outside Rust.
+    shapes: HashMap<(String, &'a str), Shape<'a>>,
+    /// Rust: the names `use` declarations bring in.
+    uses: Vec<Use<'a>>,
+    /// Rust: glob imports (`use a::*`) as (inline scope, path to the module).
+    globs: Vec<(String, Vec<&'a str>)>,
+    /// Rust: file modules declared (`mod name;`), with their `#[path]`.
+    mods: Vec<ModDecl<'a>>,
+    /// Rust: every module declared (`mod name;` or `mod name { .. }`), as
+    /// (inline scope, name).
+    children: Vec<(String, &'a str)>,
+    literals: Vec<Literal<'a>>,
+    /// TypeScript: each function's declared parameter types, by position;
+    /// `None` for a function declared more than once differently.
+    params: HashMap<&'a str, Option<Vec<Option<Ty<'a>>>>>,
+    /// TypeScript: literals passed to a function by name, typed once the
+    /// whole file is read (the function may be declared below the call).
+    args: Vec<Arg<'a>>,
+    /// TypeScript: what each name a top-level `import` binds comes from,
+    /// `(module specifier, exported name)` for a named import of a relative
+    /// module; `None` for any other import, or a name bound twice
+    /// differently.
+    imports: HashMap<&'a str, Option<(&'a str, &'a str)>>,
+    /// TypeScript: the local name each exported name stands for
+    /// (`export function f`, `export { f as g }`); `None` for a name
+    /// exported twice differently. Re-exports and default exports are left
+    /// out.
+    exports: HashMap<&'a str, Option<&'a str>>,
+    /// TypeScript: literals passed to an imported function, typed once
+    /// every file of the merge is read (see [`ts_link_imports`]).
+    pending: Vec<Arg<'a>>,
+}
+
+/// One Rust name a `use` declaration binds: `alias` in inline scope
+/// `scope` stands for `path` (`use crate::a::P as Q;` -> `Q`, `[crate, a, P]`).
+#[derive(Debug)]
+struct Use<'a> {
+    scope: String,
+    alias: &'a str,
+    path: Vec<&'a str>,
+}
+
+/// A Rust file module declaration, `#[path = "path"] mod name;` in inline
+/// scope `scope` (outermost first) of its file. `dirs[i]` is the
+/// `#[path = "dir"]` of inline module `scope[i]`, if it has one.
+#[derive(Debug)]
+struct ModDecl<'a> {
+    scope: Vec<&'a str>,
+    dirs: Vec<Option<&'a str>>,
+    name: &'a str,
+    path: Option<&'a str>,
+}
+
+/// A TypeScript type a literal is checked against: `Name`, or an array of
+/// `Name` (`Name[]`, `Array<Name>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ty<'a> {
+    One(&'a str),
+    Many(&'a str),
+}
+
+/// An object literal passed as argument `index` of a call to `callee`:
+/// directly, or (`in_array`) as an element of an array literal argument.
+/// Its `name` is filled in from the callee's parameter type.
+#[derive(Debug)]
+struct Arg<'a> {
+    callee: &'a str,
+    index: usize,
+    in_array: bool,
+    literal: Literal<'a>,
+}
+
+/// Record `value` for `key`; a second, different value makes it `None`.
+fn bind<K: std::hash::Hash + Eq, V: PartialEq>(map: &mut HashMap<K, Option<V>>, key: K, value: V) {
+    map.entry(key)
+        .and_modify(|v| {
+            if v.as_ref() != Some(&value) {
+                *v = None;
+            }
+        })
+        .or_insert(Some(value));
+}
+
+/// Record `shape` for `name`; a second, different shape makes it unknown.
+fn declare<'a, K: std::hash::Hash + Eq>(map: &mut HashMap<K, Shape<'a>>, key: K, shape: Shape<'a>) {
+    map.entry(key)
+        .and_modify(|s| {
+            if *s != shape {
+                *s = Shape::Unknown;
+            }
+        })
+        .or_insert(shape);
+}
+
+/// (family, module, name); the module is empty outside Rust.
+type Key<'a> = (Family, String, &'a str);
+
+/// Report struct literals the merge kept that are written for fields one
+/// side changed.
+pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    // (file, family, collected base / ours / theirs)
+    let mut scanned = Vec::new();
+    for f in files {
+        let Some(fam) = family(f.lang) else { continue };
+        let mut row: [Collected; 3] = Default::default();
+        for (v, slot) in [BASE, OURS, THEIRS].into_iter().zip(row.iter_mut()) {
+            let Some(c) = f.trees[v].as_ref().and_then(|t| collect(fam, t, f.src[v])) else {
+                return; // A version can't be read: report nothing.
+            };
+            *slot = c;
+        }
+        scanned.push((f, fam, row));
+    }
+    if scanned.is_empty() {
+        return;
+    }
+    // TypeScript files by path, to type the literals passed to functions
+    // imported from another file of the merge.
+    let ts_paths: Vec<Option<&str>> = scanned
+        .iter()
+        .map(|(f, fam, _)| if *fam == Family::Ts { f.path } else { None })
+        .collect();
+    for v in 0..3 {
+        ts_link_imports(&ts_paths, scanned.iter_mut().map(|s| &mut s.2[v]).collect());
+    }
+
+    // Rust: each file's crate and module, and every module that declares a
+    // struct of a name in any version.
+    let mut mods: Vec<RustFile> = scanned
+        .iter()
+        .map(|(f, fam, _)| match fam {
+            Family::Rust => rust_file(f.path),
+            _ => RustFile::default(),
+        })
+        .collect();
+    let decls: Vec<_> = scanned
+        .iter()
+        .map(|(f, fam, row)| match fam {
+            Family::Rust => (f.path, row.iter().flat_map(|c| &c.mods).collect()),
+            _ => (None, Vec::new()),
+        })
+        .collect();
+    follow_mod_paths(&decls, &mut mods);
+    let mut declared: HashMap<&str, BTreeSet<String>> = HashMap::new();
+    // Every module the merge shows to exist, in any version: each file's
+    // module and its parents, and each `mod` item.
+    let mut modules: HashSet<String> = HashSet::new();
+    for ((_, fam, row), m) in scanned.iter().zip(&mods) {
+        if *fam != Family::Rust {
+            continue;
+        }
+        for i in 0..=m.module.len() {
+            modules.insert(module_key(&m.krate, &m.module[..i]));
+        }
+        for c in row {
+            for (scope, name) in c.shapes.keys() {
+                declared.entry(name).or_default().insert(m.module(scope));
+            }
+            for (scope, name) in &c.children {
+                let mut segs = m.module.clone();
+                segs.extend(scope.split("::").filter(|s| !s.is_empty()));
+                segs.push(name);
+                modules.insert(module_key(&m.krate, &segs));
+            }
+        }
+    }
+    let crates: Vec<(&str, &str)> = mods
+        .iter()
+        .filter_map(|m| Some((m.name.as_deref()?, m.krate.as_str())))
+        .collect();
+    let resolver = Resolver {
+        declared: &declared,
+        modules: &modules,
+        crates: &crates,
+    };
+    for v in 0..3 {
+        let imports = imports(
+            scanned
+                .iter()
+                .zip(&mods)
+                .filter_map(|(s, m)| (s.1 == Family::Rust).then_some((m, &s.2[v]))),
+        );
+        for ((_, fam, row), m) in scanned.iter_mut().zip(&mods) {
+            resolver.resolve(*fam, m, &mut row[v], &imports);
+        }
+    }
+
+    // Shapes across all files of a family, per version.
+    let mut shapes: [HashMap<Key, Shape>; 3] = Default::default();
+    for ((_, fam, row), m) in scanned.iter().zip(&mods) {
+        for (v, c) in row.iter().enumerate() {
+            for ((scope, name), shape) in &c.shapes {
+                let key = (*fam, module_of(*fam, m, scope), *name);
+                declare(&mut shapes[v], key, shape.clone());
+            }
+        }
+    }
+    // Names whose shape changed on exactly one side:
+    // (family, name) -> (changing side, old, new).
+    let mut changed: BTreeMap<Key, (MergeSide, Shape, Shape)> = BTreeMap::new();
+    for (key, base) in &shapes[0] {
+        let (Some(ours), Some(theirs)) = (shapes[1].get(key), shapes[2].get(key)) else {
+            continue;
+        };
+        if [base, ours, theirs].contains(&&Shape::Unknown) {
+            continue;
+        }
+        let entry = match (ours != base, theirs != base) {
+            (true, false) => (MergeSide::Ours, base.clone(), ours.clone()),
+            (false, true) => (MergeSide::Theirs, base.clone(), theirs.clone()),
+            _ => continue,
+        };
+        changed.insert(key.clone(), entry);
+    }
+    if changed.is_empty() {
+        return;
+    }
+
+    // The merged result must have kept the changing side's shape.
+    let mut merged = Vec::with_capacity(scanned.len());
+    for (f, fam, _) in &scanned {
+        let Some(c) = f.trees[MERGED]
+            .as_ref()
+            .and_then(|t| collect(*fam, t, f.src[MERGED]))
+        else {
+            return;
+        };
+        merged.push(c);
+    }
+    ts_link_imports(&ts_paths, merged.iter_mut().collect());
+    let imports = imports(
+        scanned
+            .iter()
+            .zip(&mods)
+            .zip(&merged)
+            .filter_map(|((s, m), c)| (s.1 == Family::Rust).then_some((m, c))),
+    );
+    for (((_, fam, _), m), c) in scanned.iter().zip(&mods).zip(merged.iter_mut()) {
+        resolver.resolve(*fam, m, c, &imports);
+    }
+    let mut merged_shapes: HashMap<Key, Shape> = HashMap::new();
+    for (((_, fam, _), c), m) in scanned.iter().zip(&merged).zip(&mods) {
+        for ((scope, name), shape) in &c.shapes {
+            let key = (*fam, module_of(*fam, m, scope), *name);
+            declare(&mut merged_shapes, key, shape.clone());
+        }
+    }
+    changed.retain(|key, (_, _, new)| merged_shapes.get(key) == Some(&*new));
+
+    // Every existing literal must fit the shape its author saw; otherwise
+    // the name also means something else and the check stays quiet.
+    let row_index = |side: MergeSide| match side {
+        MergeSide::Ours => 1,
+        MergeSide::Theirs => 2,
+    };
+    changed.retain(|(fam, module, name), (side, old, new)| {
+        let x = row_index(*side);
+        let y = row_index(side.other());
+        scanned.iter().filter(|s| s.1 == *fam).all(|(_, _, row)| {
+            let fits = |c: &Collected, shape: &Shape| {
+                c.literals
+                    .iter()
+                    .filter(|l| l.is(module, name))
+                    .all(|l| l.fits(shape))
+            };
+            fits(&row[0], old) && fits(&row[y], old) && fits(&row[x], new)
+        })
+    });
+
+    for ((f, fam, row), m) in scanned.iter().zip(&merged) {
+        for ((cfam, module, name), (side, old, new)) in &changed {
+            let name = *name;
+            if cfam != fam {
+                continue;
+            }
+            let stale = |c: &'_ Collected<'_>| -> usize {
+                c.literals
+                    .iter()
+                    .filter(|l| l.is(module, name) && l.fits(old) && !l.fits(new))
+                    .count()
+            };
+            let kept = stale(m);
+            let own = stale(&row[row_index(*side)]);
+            if kept <= own {
+                continue;
+            }
+            let extra = kept - own;
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::MissingField,
+                symbol: name.to_string(),
+                side: Some(*side),
+                message: message(name, *side, old, new, extra),
+            });
+        }
+    }
+}
+
+fn message(name: &str, side: MergeSide, old: &Shape, new: &Shape, extra: usize) -> String {
+    let (Shape::Known { fields: of, .. }, Shape::Known { fields: nf, .. }) = (old, new) else {
+        return String::new(); // Unreachable: only known shapes change.
+    };
+    let list = |xs: Vec<&&str>| {
+        xs.iter()
+            .map(|x| format!("`{x}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let added: Vec<&&str> = nf.iter().filter(|f| !of.contains(f)).collect();
+    let removed: Vec<&&str> = of.iter().filter(|f| !nf.contains(f)).collect();
+    let mut change = Vec::new();
+    if !added.is_empty() {
+        change.push(format!(
+            "added field{} {}",
+            if added.len() == 1 { "" } else { "s" },
+            list(added)
+        ));
+    }
+    if !removed.is_empty() {
+        change.push(format!(
+            "removed field{} {}",
+            if removed.len() == 1 { "" } else { "s" },
+            list(removed)
+        ));
+    }
+    if change.is_empty() {
+        change.push("changed the fields".to_string());
+    }
+    format!(
+        "{} {} {} `{name}`, but {} added {extra} `{name}` literal{} written for the old fields \
+         that the merge kept",
+        side.name(),
+        change.join(" and "),
+        if added_only(of, nf) { "to" } else { "of" },
+        side.other().name(),
+        if extra == 1 { "" } else { "s" },
+    )
+}
+
+fn added_only(old: &[&str], new: &[&str]) -> bool {
+    old.iter().all(|f| new.contains(f)) && new.len() > old.len()
+}
+
+/// Walk `tree` (parsed from `src`) for type shapes and literals. `None` if
+/// the tree has a syntax error: its literals can't be trusted.
+fn collect<'a>(fam: Family, tree: &Tree, src: &'a str) -> Option<Collected<'a>> {
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let mut out = Collected::default();
+    // Iterative walk: deep trees must not overflow the stack.
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        match fam {
+            Family::Rust => rust_node(node, src, &mut out),
+            Family::Go => go_node(node, src, &mut out),
+            Family::Ts => ts_node(node, src, &mut out),
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                ts_resolve_args(&mut out);
+                return Some(out);
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    src.get(n.byte_range())
+}
+
+fn known<'a>(fields: Vec<&'a str>, required: BTreeSet<&'a str>) -> Shape<'a> {
+    Shape::Known { fields, required }
+}
+
+// ----------------------------------------------------------------- Rust
+
+fn rust_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    match node.kind() {
+        "struct_item" => {
+            let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+                return;
+            };
+            let key = (rust_scope(node, src), name);
+            let shape = match node.child_by_field_name("body") {
+                Some(body) if body.kind() == "field_declaration_list" => {
+                    let mut fields = Vec::new();
+                    let mut c = body.walk();
+                    for f in body.named_children(&mut c) {
+                        match f.kind() {
+                            "field_declaration" => {
+                                match f.child_by_field_name("name").and_then(|n| text(n, src)) {
+                                    Some(n) => fields.push(n),
+                                    None => return declare(&mut out.shapes, key, Shape::Unknown),
+                                }
+                            }
+                            // Attributes (`#[cfg(..)]` makes a field
+                            // conditional: unknown) and comments.
+                            "attribute_item"
+                                if text(f, src).is_some_and(|t| t.starts_with("#[cfg")) =>
+                            {
+                                return declare(&mut out.shapes, key, Shape::Unknown);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let required = fields.iter().copied().collect();
+                    known(fields, required)
+                }
+                _ => Shape::Unknown, // Tuple or unit struct.
+            };
+            declare(&mut out.shapes, key, shape);
+        }
+        "struct_expression" => {
+            let (Some(ty), Some(body)) = (
+                node.child_by_field_name("name"),
+                node.child_by_field_name("body"),
+            ) else {
+                return;
+            };
+            let Some((path, name)) = rust_type_name(node, ty, src) else {
+                return;
+            };
+            let mut keys = BTreeSet::new();
+            let mut open = false;
+            let mut c = body.walk();
+            for f in body.named_children(&mut c) {
+                match f.kind() {
+                    "field_initializer" => {
+                        match f.child_by_field_name("field").and_then(|n| text(n, src)) {
+                            Some(k) => {
+                                keys.insert(k);
+                            }
+                            None => open = true,
+                        }
+                    }
+                    "shorthand_field_initializer" => {
+                        let mut c = f.walk();
+                        let id = f.named_children(&mut c).find(|n| n.kind() == "identifier");
+                        match id.and_then(|n| text(n, src)) {
+                            Some(k) => {
+                                keys.insert(k);
+                            }
+                            None => open = true,
+                        }
+                    }
+                    "base_field_initializer" => open = true,
+                    _ => {}
+                }
+                // A conditional field initializer: can't judge.
+                let mut c = f.walk();
+                if f.named_children(&mut c)
+                    .any(|n| n.kind() == "attribute_item")
+                {
+                    open = true;
+                }
+            }
+            out.literals.push(Literal {
+                name,
+                scope: rust_scope(node, src),
+                path,
+                keys,
+                positional: None,
+                open,
+                module: None,
+            });
+        }
+        "mod_item" => {
+            let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+                return;
+            };
+            out.children.push((rust_scope(node, src), name));
+            if node.child_by_field_name("body").is_none() {
+                let (scope, dirs) = rust_inline_mods(node, src).into_iter().unzip();
+                out.mods.push(ModDecl {
+                    scope,
+                    dirs,
+                    name,
+                    path: rust_path_attr(node, src),
+                });
+            }
+        }
+        "use_declaration" => {
+            if let Some(arg) = node.child_by_field_name("argument") {
+                let scope = rust_scope(node, src);
+                rust_use(arg, src, &[], &scope, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The type of a struct literal as (written path, name): `a::B` ->
+/// (`[a]`, `B`), `B::<T>` -> (`[]`, `B`), `Self` -> the type of the
+/// enclosing `impl`.
+fn rust_type_name<'a>(literal: Node, ty: Node, src: &'a str) -> Option<(Vec<&'a str>, &'a str)> {
+    let scoped = |t: Node| -> Option<(Option<&'a str>, &'a str)> {
+        Some((
+            t.child_by_field_name("path").and_then(|p| text(p, src)),
+            text(t.child_by_field_name("name")?, src)?,
+        ))
+    };
+    let (path, name) = match ty.kind() {
+        "type_identifier" => (None, text(ty, src)?),
+        "scoped_type_identifier" => scoped(ty)?,
+        "generic_type_with_turbofish" => {
+            let t = ty.child_by_field_name("type")?;
+            match t.kind() {
+                "type_identifier" => (None, text(t, src)?),
+                "scoped_identifier" => scoped(t)?,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let path = match path {
+        Some(p) => rust_path(p),
+        None => Vec::new(),
+    };
+    if name != "Self" {
+        return Some((path, name));
+    }
+    let mut p = literal.parent();
+    while let Some(n) = p {
+        if n.kind() == "impl_item" {
+            let t = n.child_by_field_name("type")?;
+            let name = match t.kind() {
+                "type_identifier" => text(t, src),
+                "generic_type" => text(t.child_by_field_name("type")?, src),
+                _ => None,
+            };
+            return Some((Vec::new(), name?));
+        }
+        p = n.parent();
+    }
+    None
+}
+
+/// The segments of a written Rust path (`crate :: a::B` -> `[crate, a, B]`).
+/// A segment that is no plain name (`<T as X>`, or empty for a leading
+/// `::`) never names a module of the merge.
+fn rust_path(t: &str) -> Vec<&str> {
+    t.split("::").map(str::trim).collect()
+}
+
+/// The inline `mod`s around `node`, outermost first (`a::b`, or empty).
+fn rust_scope(node: Node, src: &str) -> String {
+    rust_scope_segs(node, src).join("::")
+}
+
+/// The inline `mod`s around `node`, outermost first.
+fn rust_scope_segs<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
+    rust_inline_mods(node, src)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The inline `mod`s around `node`, outermost first, each with its
+/// `#[path = "dir"]` attribute, if it has one.
+fn rust_inline_mods<'a>(node: Node, src: &'a str) -> Vec<(&'a str, Option<&'a str>)> {
+    let mut mods = Vec::new();
+    let mut p = node.parent();
+    while let Some(n) = p {
+        if n.kind() == "mod_item" {
+            if let Some(name) = n.child_by_field_name("name").and_then(|x| text(x, src)) {
+                mods.push((name, rust_path_attr(n, src)));
+            }
+        }
+        p = n.parent();
+    }
+    mods.reverse();
+    mods
+}
+
+/// The path of a `#[path = "file.rs"]` attribute on item `node`, if it has
+/// a plain one (no escapes, not a raw string).
+fn rust_path_attr<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let mut p = node.prev_named_sibling();
+    while let Some(n) = p {
+        match n.kind() {
+            "attribute_item" => {
+                let mut c = n.walk();
+                let attr = n.named_children(&mut c).find(|a| a.kind() == "attribute");
+                if let Some(attr) = attr {
+                    let mut c = attr.walk();
+                    let is_path = attr
+                        .named_children(&mut c)
+                        .next()
+                        .and_then(|i| text(i, src))
+                        .is_some_and(|t| t == "path");
+                    if is_path {
+                        let v = text(attr.child_by_field_name("value")?, src)?;
+                        let v = v.strip_prefix('"')?.strip_suffix('"')?;
+                        return (!v.contains('\\') && !v.is_empty()).then_some(v);
+                    }
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => return None,
+        }
+        p = n.prev_named_sibling();
+    }
+    None
+}
+
+/// Record the names one `use` tree binds, and its globs.
+fn rust_use<'a>(
+    node: Node,
+    src: &'a str,
+    prefix: &[&'a str],
+    scope: &str,
+    out: &mut Collected<'a>,
+) {
+    let joined = |p: &'a str| {
+        let mut path = prefix.to_vec();
+        path.extend(rust_path(p));
+        if path.last() == Some(&"self") {
+            path.pop(); // `use a::{self}` binds `a`.
+        }
+        path
+    };
+    match node.kind() {
+        "identifier" | "scoped_identifier" | "crate" | "self" | "super" => {
+            let Some(path) = text(node, src).map(joined) else {
+                return;
+            };
+            if let Some(&alias) = path.last() {
+                out.uses.push(Use {
+                    scope: scope.to_string(),
+                    alias,
+                    path,
+                });
+            }
+        }
+        "use_as_clause" => {
+            let (Some(path), Some(alias)) = (
+                node.child_by_field_name("path").and_then(|n| text(n, src)),
+                node.child_by_field_name("alias").and_then(|n| text(n, src)),
+            ) else {
+                return;
+            };
+            if alias != "_" {
+                out.uses.push(Use {
+                    scope: scope.to_string(),
+                    alias,
+                    path: joined(path),
+                });
+            }
+        }
+        "scoped_use_list" => {
+            let mut path = prefix.to_vec();
+            if let Some(p) = node.child_by_field_name("path").and_then(|n| text(n, src)) {
+                path.extend(rust_path(p));
+            }
+            if let Some(list) = node.child_by_field_name("list") {
+                rust_use(list, src, &path, scope, out);
+            }
+        }
+        "use_list" => {
+            let mut c = node.walk();
+            for item in node.named_children(&mut c) {
+                rust_use(item, src, prefix, scope, out);
+            }
+        }
+        "use_wildcard" => {
+            let mut path = prefix.to_vec();
+            let mut c = node.walk();
+            if let Some(p) = node.named_children(&mut c).next() {
+                match text(p, src) {
+                    Some(t) if p.kind() != "metavariable" => path.extend(rust_path(t)),
+                    _ => return,
+                }
+            }
+            if !path.is_empty() {
+                out.globs.push((scope.to_string(), path));
+            }
+        }
+        _ => {} // Comments.
+    }
+}
+
+/// Where a Rust file sits in its crate.
+#[derive(Debug, Default)]
+struct RustFile<'a> {
+    /// The crate: the path up to `src`, or the file itself for a crate root
+    /// outside `src/` (`tests/x.rs`, `build.rs`, `src/bin/x.rs`); empty for
+    /// a merge without paths.
+    krate: String,
+    /// The crate's name as other crates write it (`crates/yonk-core/src` ->
+    /// `yonk_core`), if the path shows one.
+    name: Option<String>,
+    /// The file's module path in its crate (`src/a/b.rs` -> `[a, b]`).
+    module: Vec<&'a str>,
+}
+
+impl RustFile<'_> {
+    /// The module key of inline scope `scope` of this file.
+    fn module(&self, scope: &str) -> String {
+        let mut segs = self.module.clone();
+        segs.extend(scope.split("::").filter(|s| !s.is_empty()));
+        module_key(&self.krate, &segs)
+    }
+}
+
+fn module_key(krate: &str, segs: &[&str]) -> String {
+    format!("{krate}#{}", segs.join("::"))
+}
+
+/// The module key of a type declared in inline scope `scope` of `file`:
+/// empty outside Rust, where types are matched by name alone.
+fn module_of(fam: Family, file: &RustFile, scope: &str) -> String {
+    match fam {
+        Family::Rust => file.module(scope),
+        _ => String::new(),
+    }
+}
+
+/// Where Rust file `path` sits (see [`RustFile`]).
+fn rust_file(path: Option<&str>) -> RustFile<'_> {
+    let Some(path) = path else {
+        return RustFile::default();
+    };
+    let comps: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    let own_crate = || RustFile {
+        krate: path.to_string(),
+        ..RustFile::default()
+    };
+    let Some(i) = comps
+        .iter()
+        .rposition(|c| *c == "src")
+        .filter(|&i| i + 1 < comps.len())
+    else {
+        return own_crate();
+    };
+    let mut module = comps[i + 1..].to_vec();
+    if module.len() > 1 && module[0] == "bin" {
+        return own_crate();
+    }
+    if let Some(last) = module.last_mut() {
+        *last = last.strip_suffix(".rs").unwrap_or(last);
+    }
+    match module.as_slice() {
+        [only] if *only == "lib" || *only == "main" => module.clear(),
+        [.., last] if *last == "mod" => {
+            module.pop();
+        }
+        _ => {}
+    }
+    RustFile {
+        krate: comps[..=i].join("/"),
+        name: i
+            .checked_sub(1)
+            .and_then(|p| comps.get(p))
+            .map(|n| n.replace('-', "_")),
+        module,
+    }
+}
+
+/// The parts of a relative file path, with `.` and `..` resolved; `None`
+/// if it is absolute or climbs out of the merge's root.
+fn path_parts<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    for c in parts {
+        match c {
+            "" | "." => {}
+            ".." => {
+                out.pop()?;
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// The parts of a `#[path]` value; `None` for an absolute path.
+fn rel_path(p: &str) -> Option<Vec<&str>> {
+    let absolute = p.starts_with(['/', '\\']) || p.contains(':');
+    (!absolute).then(|| p.split(['/', '\\']).collect())
+}
+
+impl ModDecl<'_> {
+    /// Whether the declaration or an inline module around it has a
+    /// `#[path]`.
+    fn has_path(&self) -> bool {
+        self.path.is_some() || self.dirs.iter().any(Option::is_some)
+    }
+}
+
+/// How many rounds [`follow_mod_paths`] runs: each round follows one more
+/// level of files moved by `#[path]`.
+const MAX_PATH_ROUNDS: usize = 8;
+
+/// Move Rust files that a `#[path = ".."] mod name;` loads to the module
+/// that declares them: `#[path = "x.rs"] mod b;` in `src/lib.rs` makes
+/// `src/x.rs` the module `crate::b`, not `crate::x`. `decls[i]` is file
+/// `i`'s path and its file module declarations in base, ours and theirs.
+/// A file loaded through `#[path]` is a "mod-rs" file: its own `mod c;`
+/// is `c.rs` (or `c/mod.rs`) beside it, so plain `mod` declarations of a
+/// moved file move their files too. A `#[path = "dir"]` on an inline
+/// module (`#[path = "x"] mod a { mod b; }`) is the directory its file
+/// modules sit in (`x/b.rs`, relative to the declaring file's directory).
+/// A file that two declarations place in different modules keeps the
+/// module its own path gives.
+fn follow_mod_paths<'a>(decls: &[(Option<&'a str>, Vec<&ModDecl<'a>>)], mods: &mut [RustFile<'a>]) {
+    if decls.iter().all(|(_, d)| d.iter().all(|d| !d.has_path())) {
+        return; // No `#[path]`: every file is where its path says.
+    }
+    let files: Vec<Option<Vec<&str>>> = decls
+        .iter()
+        .map(|(p, _)| p.and_then(|p| path_parts(p.split(['/', '\\']))))
+        .collect();
+    let mut index: HashMap<&[&str], usize> = HashMap::new();
+    for (i, f) in files.iter().enumerate() {
+        if let Some(f) = f {
+            index.insert(f, i);
+        }
+    }
+    // Per file: (moved, loaded through `#[path]`).
+    let mut state = vec![(false, false); mods.len()];
+    for _ in 0..MAX_PATH_ROUNDS {
+        // File -> (crate, crate name, module, through `#[path]`); `None`
+        // where declarations disagree.
+        type Place<'a> = Option<(String, Option<String>, Vec<&'a str>, bool)>;
+        let mut placed: HashMap<usize, Place> = HashMap::new();
+        for (i, ((_, ds), file)) in decls.iter().zip(&files).enumerate() {
+            let Some((stem, dir)) = file.as_ref().and_then(|f| f.split_last()) else {
+                continue;
+            };
+            let (moved, loaded) = state[i];
+            let mod_rs = loaded || matches!(*stem, "lib.rs" | "main.rs" | "mod.rs");
+            let stem = stem.strip_suffix(".rs").unwrap_or(stem);
+            for d in ds {
+                if !d.has_path() && !moved {
+                    continue; // Where its own path puts it already.
+                }
+                // The directory the declaration's file sits in, as rustc
+                // finds it: a non-mod-rs file's stem is a directory only
+                // below an inline module or for a plain `mod`; an inline
+                // module's `#[path]` is joined to the directory so far in
+                // place of its name, and drops a pending stem.
+                let mut base = dir.to_vec();
+                let mut stem = (!mod_rs).then_some(stem);
+                let mut lost = false;
+                for (name, path) in d.scope.iter().zip(&d.dirs) {
+                    match path {
+                        Some(p) => match rel_path(p) {
+                            Some(p) => {
+                                base.extend(p);
+                                stem = None;
+                            }
+                            None => lost = true,
+                        },
+                        None => {
+                            base.extend(stem.take());
+                            base.push(name);
+                        }
+                    }
+                }
+                if lost {
+                    continue; // An absolute directory: not in the merge.
+                }
+                // The files the declaration may load, as indexes of `files`.
+                let file = format!("{}.rs", d.name);
+                let tails: Vec<Vec<&str>> = match d.path {
+                    Some(p) => rel_path(p).into_iter().collect(),
+                    None => {
+                        base.extend(stem);
+                        vec![vec![file.as_str()], vec![d.name, "mod.rs"]]
+                    }
+                };
+                let targets: Vec<usize> = tails
+                    .into_iter()
+                    .filter_map(|tail| path_parts(base.iter().copied().chain(tail)))
+                    .filter_map(|t| index.get(t.as_slice()).copied())
+                    .collect();
+                let mut module = mods[i].module.clone();
+                module.extend(&d.scope);
+                module.push(d.name);
+                let place = (
+                    mods[i].krate.clone(),
+                    mods[i].name.clone(),
+                    module,
+                    d.path.is_some(),
+                );
+                for j in targets {
+                    placed
+                        .entry(j)
+                        .and_modify(|p| {
+                            if p.as_ref() != Some(&place) {
+                                *p = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(place.clone()));
+                }
+            }
+        }
+        let mut changed = false;
+        for (j, place) in placed {
+            let Some((krate, name, module, loaded)) = place else {
+                continue;
+            };
+            let m = &mut mods[j];
+            if m.krate != krate || m.module != module || state[j] != (true, loaded) {
+                *m = RustFile {
+                    krate,
+                    name,
+                    module,
+                };
+                state[j] = (true, loaded);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+    }
+}
+
+/// The `use` declarations of one Rust module (of one version), which other
+/// modules see through `pub use` re-exports and glob imports.
+#[derive(Debug, Default)]
+struct Imports<'a> {
+    /// (alias, path) of each name a `use` binds.
+    named: Vec<(&'a str, Vec<&'a str>)>,
+    /// The module path of each glob import.
+    globs: Vec<Vec<&'a str>>,
+}
+
+/// The imports of every Rust module of one version.
+#[derive(Debug, Default)]
+struct Imported<'a> {
+    /// By module key.
+    modules: HashMap<String, Imports<'a>>,
+    /// Aliases that rename (`use a::P as Q` -> `Q`): the only names no
+    /// struct has that may still lead to one.
+    renames: BTreeSet<&'a str>,
+}
+
+/// The imports of every Rust module of one version.
+fn imports<'a, 'c>(
+    files: impl Iterator<Item = (&'c RustFile<'c>, &'c Collected<'a>)>,
+) -> Imported<'a>
+where
+    'a: 'c,
+{
+    let mut out = Imported::default();
+    for (file, c) in files {
+        for u in &c.uses {
+            if u.path.last() != Some(&u.alias) {
+                out.renames.insert(u.alias);
+            }
+            let e = out.modules.entry(file.module(&u.scope)).or_default();
+            e.named.push((u.alias, u.path.clone()));
+        }
+        for (scope, path) in &c.globs {
+            let e = out.modules.entry(file.module(scope)).or_default();
+            e.globs.push(path.clone());
+        }
+    }
+    out
+}
+
+/// How many (module, name) steps one literal's resolution may take through
+/// re-exports and globs; past it the literal is left unresolved.
+const MAX_STEPS: usize = 64;
+
+/// Resolves literals to the module of their type (see the module docs).
+struct Resolver<'r> {
+    /// Rust struct name -> every module that declares one, in any version.
+    declared: &'r HashMap<&'r str, BTreeSet<String>>,
+    /// The key of every module the merge shows to exist (see
+    /// [`Resolver::through_alias`]).
+    modules: &'r HashSet<String>,
+    /// (name, crate) of each crate of the merge.
+    crates: &'r [(&'r str, &'r str)],
+}
+
+/// The state of one literal's resolution through imports.
+struct Search<'a> {
+    /// (module key, name) pairs already looked up.
+    seen: BTreeSet<(String, &'a str)>,
+    /// The (module key, name) of each struct the literal may mean.
+    hits: BTreeSet<(String, &'a str)>,
+    /// Ran past [`MAX_STEPS`]: the hits may be incomplete.
+    overflow: bool,
+}
+
+impl Resolver<'_> {
+    /// Set `module` (and, through a `use` alias, `name`) of each literal of
+    /// `c`, one version of `file`; `imports` are that version's imports of
+    /// every Rust module of the merge.
+    fn resolve<'a>(
+        &self,
+        fam: Family,
+        file: &RustFile<'a>,
+        c: &mut Collected<'a>,
+        imports: &Imported<'a>,
+    ) {
+        let Collected { literals, uses, .. } = c;
+        for l in literals.iter_mut() {
+            if fam != Family::Rust {
+                l.module = Some(String::new());
+                continue;
+            }
+            if let Some((module, name)) = self.rust(file, uses, imports, l) {
+                l.module = Some(module);
+                l.name = name;
+            }
+        }
+    }
+
+    fn rust<'a>(
+        &self,
+        file: &RustFile<'a>,
+        uses: &[Use<'a>],
+        imports: &Imported<'a>,
+        l: &Literal<'a>,
+    ) -> Option<(String, &'a str)> {
+        // A `use` alias at the front of the written path, or as the name.
+        let first = l.path.first().copied().unwrap_or(l.name);
+        let (segs, name) = match uses.iter().find(|u| u.scope == l.scope && u.alias == first) {
+            Some(u) if l.path.is_empty() => {
+                let (name, segs) = u.path.split_last()?;
+                (segs.to_vec(), *name)
+            }
+            Some(u) => {
+                let mut segs = u.path.clone();
+                segs.extend(&l.path[1..]);
+                (segs, l.name)
+            }
+            None => (l.path.clone(), l.name),
+        };
+        match self.declared.get(name) {
+            // One module declares the name: match by name, as Go and
+            // TypeScript do.
+            Some(found) if found.len() == 1 => return Some((found.first()?.clone(), name)),
+            // No struct of this name, and no import renames one to it.
+            None if !imports.renames.contains(name) => return None,
+            _ => {}
+        }
+        let mut cur = file.module.clone();
+        cur.extend(l.scope.split("::").filter(|s| !s.is_empty()));
+        let mut search = Search {
+            seen: BTreeSet::new(),
+            hits: BTreeSet::new(),
+            overflow: false,
+        };
+        for (krate, module) in self.targets(&file.krate, &cur, &segs)? {
+            self.lookup(&krate, &module, name, imports, &mut search);
+        }
+        if search.overflow || search.hits.len() != 1 {
+            return None;
+        }
+        search.hits.pop_first()
+    }
+
+    /// The modules a path `segs` written in module `cur` of crate `krate`
+    /// may name, as (crate, module path): the module itself for an empty
+    /// path; `crate::`, `self::` and `super::` paths; and for a plain first
+    /// segment a child module, another crate of the merge, or (2015 paths)
+    /// a module from the crate root. `None` past the crate root.
+    fn targets<'a>(
+        &self,
+        krate: &str,
+        cur: &[&'a str],
+        segs: &[&'a str],
+    ) -> Option<Vec<(String, Vec<&'a str>)>> {
+        let here = |m: Vec<&'a str>| (krate.to_string(), m);
+        Some(match segs.first().copied() {
+            None => vec![here(cur.to_vec())],
+            Some("crate") => vec![here(segs[1..].to_vec())],
+            Some("self") => vec![here([cur, &segs[1..]].concat())],
+            Some("super") => {
+                let ups = segs.iter().take_while(|s| **s == "super").count();
+                let keep = cur.len().checked_sub(ups)?;
+                vec![here([&cur[..keep], &segs[ups..]].concat())]
+            }
+            Some(first) => {
+                let mut out = vec![here([cur, segs].concat())];
+                for (n, k) in self.crates {
+                    if *n == first {
+                        out.push((k.to_string(), segs[1..].to_vec()));
+                    }
+                }
+                out.push(here(segs.to_vec()));
+                out
+            }
+        })
+    }
+
+    /// Add to `search` the structs that `name` means in module `module` of
+    /// crate `krate`: the module's own struct of that name; else what an
+    /// explicit `use` of that name (a `pub use` re-export, or a private one
+    /// a child module reaches) means; else what each glob import brings in.
+    /// An explicit `use` shadows globs, as in Rust; one that resolves
+    /// nowhere (another crate's type) adds nothing, so the literal stays
+    /// unresolved.
+    fn lookup<'a>(
+        &self,
+        krate: &str,
+        module: &[&str],
+        name: &'a str,
+        imports: &Imported<'a>,
+        search: &mut Search<'a>,
+    ) {
+        let key = module_key(krate, module);
+        if self.declared.get(name).is_some_and(|d| d.contains(&key)) {
+            search.hits.insert((key, name));
+            return;
+        }
+        if search.seen.len() >= MAX_STEPS {
+            search.overflow = true;
+            return;
+        }
+        if !search.seen.insert((key.clone(), name)) {
+            return; // A cycle of imports (`use super::*` both ways).
+        }
+        let Some(imp) = imports.modules.get(&key) else {
+            // No module of the merge has this path: it may run through a
+            // `use` of a module (`pub use a as b;` makes `b::P` mean `a::P`).
+            return self.through_alias(krate, module, name, imports, search);
+        };
+        let mut named = imp
+            .named
+            .iter()
+            .filter(|(alias, _)| *alias == name)
+            .peekable();
+        if named.peek().is_some() {
+            for (_, path) in named {
+                let Some((target, segs)) = path.split_last() else {
+                    continue;
+                };
+                // A `use` of a path past the crate root resolves nowhere.
+                for (k, m) in self.targets(krate, module, segs).unwrap_or_default() {
+                    self.lookup(&k, &m, target, imports, search);
+                }
+            }
+            return;
+        }
+        for path in &imp.globs {
+            for (k, m) in self.targets(krate, module, path).unwrap_or_default() {
+                self.lookup(&k, &m, name, imports, search);
+            }
+        }
+    }
+
+    /// Look `name` up in `module` read through a `use` of a module: the
+    /// deepest segment that its parent module binds with a `use`
+    /// (`pub use a as b;` or `use crate::a;` in the parent) is replaced by
+    /// the module that `use` names, and the rest of the path is kept
+    /// (`b::c::P` -> `a::c::P`). In valid Rust a module and a `use` of the
+    /// same name can't share a parent, so a module path that has imports of
+    /// its own never gets here. Where the parent binds no such `use`, the
+    /// segment may be a module its glob imports bring in (`use a::*;`
+    /// makes `b::P` mean `a::b::P`), unless the parent has a module of
+    /// that name of its own, which shadows globs: each glob is followed
+    /// (`a::b::c::P`), and two that lead to different structs leave the
+    /// literal unresolved.
+    fn through_alias<'a>(
+        &self,
+        krate: &str,
+        module: &[&str],
+        name: &'a str,
+        imports: &Imported<'a>,
+        search: &mut Search<'a>,
+    ) {
+        for j in (0..module.len()).rev() {
+            let Some(imp) = imports.modules.get(&module_key(krate, &module[..j])) else {
+                continue;
+            };
+            let mut bound = false;
+            for (_, path) in imp.named.iter().filter(|(alias, _)| *alias == module[j]) {
+                bound = true;
+                for (k, mut m) in self.targets(krate, &module[..j], path).unwrap_or_default() {
+                    m.extend_from_slice(&module[j + 1..]);
+                    self.lookup(&k, &m, name, imports, search);
+                }
+            }
+            if !bound && !self.modules.contains(&module_key(krate, &module[..=j])) {
+                for path in &imp.globs {
+                    // A glob read through the segment itself
+                    // (`use b::*;`) can't be what brings that segment in.
+                    if path.iter().find(|s| **s != "self") == Some(&module[j]) {
+                        continue;
+                    }
+                    bound = true;
+                    for (k, mut m) in self.targets(krate, &module[..j], path).unwrap_or_default() {
+                        m.extend_from_slice(&module[j..]);
+                        self.lookup(&k, &m, name, imports, search);
+                    }
+                }
+            }
+            if bound {
+                return;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- Go
+
+fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    match node.kind() {
+        "type_spec" => {
+            let (Some(name), Some(ty)) = (
+                node.child_by_field_name("name").and_then(|n| text(n, src)),
+                node.child_by_field_name("type"),
+            ) else {
+                return;
+            };
+            if ty.kind() != "struct_type" {
+                return;
+            }
+            let mut fields = Vec::new();
+            let mut c = ty.walk();
+            for list in ty.named_children(&mut c) {
+                if list.kind() != "field_declaration_list" {
+                    continue;
+                }
+                for f in go_struct_members(list, src) {
+                    match f.name {
+                        Some(n) => fields.push(n),
+                        None => {
+                            return declare(&mut out.shapes, (String::new(), name), Shape::Unknown)
+                        }
+                    }
+                }
+            }
+            // Keyed Go literals may omit any field: nothing is required.
+            declare(
+                &mut out.shapes,
+                (String::new(), name),
+                known(fields, BTreeSet::new()),
+            );
+        }
+        "composite_literal" => {
+            let (Some(ty), Some(body)) = (
+                node.child_by_field_name("type"),
+                node.child_by_field_name("body"),
+            ) else {
+                return;
+            };
+            let Some(name) = go_type_name(ty, src) else {
+                return;
+            };
+            let mut keys = BTreeSet::new();
+            let mut values = 0;
+            let mut open = false;
+            let mut c = body.walk();
+            for e in body.named_children(&mut c) {
+                match e.kind() {
+                    "keyed_element" => {
+                        let key = e
+                            .child_by_field_name("key")
+                            .or_else(|| e.named_child(0))
+                            .and_then(|k| text(k, src))
+                            .map(str::trim);
+                        match key {
+                            Some(k) if is_ident(k) => {
+                                keys.insert(k);
+                            }
+                            _ => open = true,
+                        }
+                    }
+                    "literal_element" => values += 1,
+                    "comment" => {}
+                    _ => open = true,
+                }
+            }
+            let positional = match (values, keys.is_empty()) {
+                (0, _) => None,
+                (n, true) => Some(n),
+                _ => {
+                    open = true; // Mixed: not valid Go.
+                    None
+                }
+            };
+            out.literals.push(Literal {
+                name,
+                keys,
+                positional,
+                open,
+                ..Literal::default()
+            });
+        }
+        _ => {}
+    }
+}
+
+/// One field of a Go struct, as [`go_struct_members`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GoField<'t, 's> {
+    /// The `field_declaration` (shared by every name it declares).
+    pub(crate) node: Node<'t>,
+    /// The field's name; an embedded field is named after its type
+    /// (`*pkg.T[X]` -> `T`). `None` if that type has no plain name.
+    pub(crate) name: Option<&'s str>,
+    /// Embedded (`pkg.T` without a field name).
+    pub(crate) embedded: bool,
+}
+
+/// The fields of a Go `field_declaration_list`, one entry per name (`A, B
+/// int` is two). The shared reader of the fields check and the heads-up
+/// contracts (`headsup::contract`).
+pub(crate) fn go_struct_members<'t, 's>(list: Node<'t>, src: &'s str) -> Vec<GoField<'t, 's>> {
+    let mut out = Vec::new();
+    let mut c = list.walk();
+    for f in list.named_children(&mut c) {
+        if f.kind() != "field_declaration" {
+            continue;
+        }
+        let before = out.len();
+        let mut c = f.walk();
+        out.extend(f.children_by_field_name("name", &mut c).map(|n| GoField {
+            node: f,
+            name: text(n, src),
+            embedded: false,
+        }));
+        if out.len() == before {
+            out.push(GoField {
+                node: f,
+                name: f
+                    .child_by_field_name("type")
+                    .and_then(|t| go_embedded_name(t, src)),
+                embedded: true,
+            });
+        }
+    }
+    out
+}
+
+fn go_type_name<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    match ty.kind() {
+        "type_identifier" => text(ty, src),
+        "qualified_type" => text(ty.child_by_field_name("name")?, src),
+        "generic_type" => go_type_name(ty.child_by_field_name("type")?, src),
+        _ => None,
+    }
+}
+
+/// `*pkg.T[X]` -> `T`.
+fn go_embedded_name<'a>(mut ty: Node, src: &'a str) -> Option<&'a str> {
+    while ty.kind() == "pointer_type" {
+        ty = ty.named_child(0)?;
+    }
+    go_type_name(ty, src)
+}
+
+fn is_ident(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+// ------------------------------------------------------------ TypeScript
+
+fn ts_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    match node.kind() {
+        "interface_declaration" => {
+            let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+                return;
+            };
+            let mut c = node.walk();
+            let extends = node
+                .children(&mut c)
+                .any(|ch| matches!(ch.kind(), "extends_type_clause" | "extends_clause"));
+            let shape = match node.child_by_field_name("body") {
+                Some(body) if !extends => ts_members(body, src),
+                _ => Shape::Unknown,
+            };
+            declare(&mut out.shapes, (String::new(), name), shape);
+        }
+        "type_alias_declaration" => {
+            let (Some(name), Some(value)) = (
+                node.child_by_field_name("name").and_then(|n| text(n, src)),
+                node.child_by_field_name("value"),
+            ) else {
+                return;
+            };
+            let shape = if value.kind() == "object_type" {
+                ts_members(value, src)
+            } else {
+                Shape::Unknown
+            };
+            declare(&mut out.shapes, (String::new(), name), shape);
+        }
+        "variable_declarator" => {
+            let Some(value) = node.child_by_field_name("value") else {
+                return;
+            };
+            if matches!(
+                value.kind(),
+                "arrow_function" | "function_expression" | "function"
+            ) {
+                if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
+                    ts_params(name, value, src, out);
+                }
+            }
+            let Some(ty) = node.child_by_field_name("type") else {
+                return;
+            };
+            if let Some(ty) = ty.named_child(0).and_then(|t| ts_ty(t, src)) {
+                ts_value(ty, value, src, out);
+            }
+        }
+        "satisfies_expression" => {
+            let (Some(value), Some(ty)) = (node.named_child(0), node.named_child(1)) else {
+                return;
+            };
+            if let Some(ty) = ts_ty(ty, src) {
+                ts_value(ty, value, src, out);
+            }
+        }
+        "function_declaration" | "function_signature" => {
+            if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
+                ts_params(name, node, src, out);
+            }
+        }
+        "return_statement" => {
+            let Some(value) = node.named_child(0) else {
+                return;
+            };
+            let mut f = node.parent();
+            while let Some(n) = f {
+                if FUNCTIONS.contains(&n.kind()) {
+                    break;
+                }
+                f = n.parent();
+            }
+            if let Some(ty) = f.and_then(|f| ts_return_ty(f, src)) {
+                ts_value(ty, value, src, out);
+            }
+        }
+        "arrow_function" => {
+            let Some(body) = node.child_by_field_name("body") else {
+                return;
+            };
+            if body.kind() == "statement_block" {
+                return; // Its `return`s are read on their own.
+            }
+            if let Some(ty) = ts_return_ty(node, src) {
+                ts_value(ty, body, src, out);
+            }
+        }
+        "call_expression" => ts_call(node, src, out),
+        "import_statement" => ts_import(node, src, out),
+        "export_statement" => ts_export(node, src, out),
+        _ => {}
+    }
+}
+
+/// The names an `import` binds. A named import of a relative module
+/// (`import { f, g as h } from './m'`) records where each comes from; any
+/// other binding (default, namespace, a package) records `None`, so a call
+/// through it is never typed.
+fn ts_import<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let spec = node
+        .child_by_field_name("source")
+        .and_then(|s| ts_key(s, src))
+        .filter(|s| s.starts_with("./") || s.starts_with("../"));
+    let mut c = node.walk();
+    for clause in node.named_children(&mut c) {
+        if clause.kind() != "import_clause" {
+            continue;
+        }
+        let mut c = clause.walk();
+        for child in clause.named_children(&mut c) {
+            match child.kind() {
+                "named_imports" => {
+                    let mut c = child.walk();
+                    for s in child.named_children(&mut c) {
+                        if s.kind() != "import_specifier" {
+                            continue;
+                        }
+                        let name = s.child_by_field_name("name").and_then(|n| text(n, src));
+                        let local = s
+                            .child_by_field_name("alias")
+                            .and_then(|n| text(n, src))
+                            .or(name);
+                        let Some(local) = local else { continue };
+                        match (spec, name) {
+                            (Some(spec), Some(name)) => bind(&mut out.imports, local, (spec, name)),
+                            _ => {
+                                out.imports.insert(local, None);
+                            }
+                        }
+                    }
+                }
+                "identifier" | "namespace_import" => {
+                    let id = if child.kind() == "identifier" {
+                        Some(child)
+                    } else {
+                        let mut c = child.walk();
+                        let id = child
+                            .named_children(&mut c)
+                            .find(|n| n.kind() == "identifier");
+                        id
+                    };
+                    if let Some(local) = id.and_then(|n| text(n, src)) {
+                        out.imports.insert(local, None);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The names an `export` exports from this file: a declared function or
+/// variable (`export function f`, `export const f = ..`) or an export list
+/// (`export { f, g as h }`). Re-exports (`.. from './m'`) and default
+/// exports are skipped.
+fn ts_export<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    if node.child_by_field_name("source").is_some() {
+        return;
+    }
+    let mut c = node.walk();
+    if node.children(&mut c).any(|ch| ch.kind() == "default") {
+        return;
+    }
+    if let Some(decl) = node.child_by_field_name("declaration") {
+        let decl = if decl.kind() == "ambient_declaration" {
+            match decl.named_child(0) {
+                Some(d) => d,
+                None => return,
+            }
+        } else {
+            decl
+        };
+        match decl.kind() {
+            "function_declaration" | "function_signature" => {
+                if let Some(name) = decl.child_by_field_name("name").and_then(|n| text(n, src)) {
+                    bind(&mut out.exports, name, name);
+                }
+            }
+            "lexical_declaration" | "variable_declaration" => {
+                let mut c = decl.walk();
+                for d in decl.named_children(&mut c) {
+                    if d.kind() != "variable_declarator" {
+                        continue;
+                    }
+                    let name = d.child_by_field_name("name");
+                    if let Some(name) = name.filter(|n| n.kind() == "identifier") {
+                        if let Some(name) = text(name, src) {
+                            bind(&mut out.exports, name, name);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    let mut c = node.walk();
+    for clause in node.named_children(&mut c) {
+        if clause.kind() != "export_clause" {
+            continue;
+        }
+        let mut c = clause.walk();
+        for s in clause.named_children(&mut c) {
+            if s.kind() != "export_specifier" {
+                continue;
+            }
+            let name = s.child_by_field_name("name").and_then(|n| text(n, src));
+            let exported = s
+                .child_by_field_name("alias")
+                .and_then(|n| ts_key(n, src).or_else(|| text(n, src)))
+                .or(name);
+            if let (Some(name), Some(exported)) = (name, exported) {
+                bind(&mut out.exports, exported, name);
+            }
+        }
+    }
+}
+
+/// Where a relative module specifier imported from file `from` points
+/// among the TypeScript files of the merge (`index` maps their paths to
+/// positions), in TypeScript's lookup order: the path as written, `.js`
+/// written for `.ts`, an added extension, then `index` in a directory.
+fn ts_module(from: &str, spec: &str, index: &HashMap<&str, usize>) -> Option<usize> {
+    let dir = from.rfind('/').map_or("", |i| &from[..i]);
+    let joined = if dir.is_empty() {
+        spec.to_string()
+    } else {
+        format!("{dir}/{spec}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    let base = parts.join("/");
+    let mut candidates = vec![base.clone()];
+    for (js, ts) in [
+        (".js", ".ts"),
+        (".js", ".tsx"),
+        (".jsx", ".tsx"),
+        (".mjs", ".mts"),
+        (".cjs", ".cts"),
+    ] {
+        if let Some(stem) = base.strip_suffix(js) {
+            candidates.push(format!("{stem}{ts}"));
+        }
+    }
+    for ext in ["ts", "tsx", "mts", "cts", "d.ts"] {
+        candidates.push(format!("{base}.{ext}"));
+    }
+    for ext in ["ts", "tsx", "d.ts"] {
+        candidates.push(format!("{base}/index.{ext}"));
+    }
+    candidates
+        .iter()
+        .find_map(|c| index.get(c.as_str()).copied())
+}
+
+/// Type the literals each TypeScript file passes to functions it imports
+/// from another file of the merge, by that file's declared parameter
+/// types; the rest are dropped. `cs` holds one version of every file,
+/// `paths` their paths (`None` for a file that is not TypeScript or has
+/// no path).
+fn ts_link_imports<'a>(paths: &[Option<&str>], mut cs: Vec<&mut Collected<'a>>) {
+    if cs.iter().all(|c| c.pending.is_empty()) {
+        return;
+    }
+    let index: HashMap<&str, usize> = paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Some(((*p)?, i)))
+        .collect();
+    let typed: Vec<Vec<Option<&'a str>>> = cs
+        .iter()
+        .zip(paths)
+        .map(|(c, from)| {
+            c.pending
+                .iter()
+                .map(|a| {
+                    let (spec, name) = (*c.imports.get(a.callee)?)?;
+                    let target = &cs[ts_module((*from)?, spec, &index)?];
+                    let local = (*target.exports.get(name)?)?;
+                    let types = target.params.get(local)?.as_ref()?;
+                    arg_type(types, a)
+                })
+                .collect()
+        })
+        .collect();
+    for (c, names) in cs.iter_mut().zip(typed) {
+        for (a, name) in std::mem::take(&mut c.pending).into_iter().zip(names) {
+            if let Some(name) = name {
+                c.literals.push(Literal { name, ..a.literal });
+            }
+        }
+    }
+}
+
+/// The nodes a `return` returns from.
+const FUNCTIONS: &[&str] = &[
+    "function_declaration",
+    "function_expression",
+    "function",
+    "arrow_function",
+    "method_definition",
+    "generator_function_declaration",
+    "generator_function",
+];
+
+/// `Name`, `Name[]` or `Array<Name>` (`ReadonlyArray` too).
+fn ts_ty<'a>(ty: Node, src: &'a str) -> Option<Ty<'a>> {
+    match ty.kind() {
+        "array_type" => ts_type_name(ty.named_child(0)?, src).map(Ty::Many),
+        "generic_type"
+            if matches!(
+                text(ty.child_by_field_name("name")?, src)?,
+                "Array" | "ReadonlyArray"
+            ) =>
+        {
+            let args = ty.child_by_field_name("type_arguments")?;
+            if args.named_child_count() != 1 {
+                return None;
+            }
+            ts_type_name(args.named_child(0)?, src).map(Ty::Many)
+        }
+        _ => ts_type_name(ty, src).map(Ty::One),
+    }
+}
+
+/// The type function `f` declares it returns; for an async function,
+/// `T` of a declared `Promise<T>`. Generators return no plain value.
+fn ts_return_ty<'a>(f: Node, src: &'a str) -> Option<Ty<'a>> {
+    if f.kind().contains("generator") {
+        return None;
+    }
+    let mut c = f.walk();
+    let (mut is_async, mut star) = (false, false);
+    for ch in f.children(&mut c) {
+        match ch.kind() {
+            "async" => is_async = true,
+            "*" => star = true,
+            _ => {}
+        }
+    }
+    if star {
+        return None;
+    }
+    let ty = f.child_by_field_name("return_type")?.named_child(0)?;
+    if is_async {
+        if ty.kind() != "generic_type" || text(ty.child_by_field_name("name")?, src)? != "Promise" {
+            return None;
+        }
+        let args = ty.child_by_field_name("type_arguments")?;
+        if args.named_child_count() != 1 {
+            return None;
+        }
+        return ts_ty(args.named_child(0)?, src);
+    }
+    ts_ty(ty, src)
+}
+
+/// `value` (parentheses unwrapped) checked against `ty`: an object literal,
+/// or for an array type each object of an array literal.
+fn ts_value<'a>(ty: Ty<'a>, value: Node, src: &'a str, out: &mut Collected<'a>) {
+    let value = unparen(value);
+    match ty {
+        Ty::One(name) => ts_literal(name, value, src, out),
+        Ty::Many(name) if value.kind() == "array" => {
+            let mut c = value.walk();
+            for el in value.named_children(&mut c) {
+                ts_literal(name, unparen(el), src, out);
+            }
+        }
+        Ty::Many(_) => {}
+    }
+}
+
+fn unparen(mut n: Node) -> Node {
+    while n.kind() == "parenthesized_expression" {
+        match n.named_child(0) {
+            Some(inner) => n = inner,
+            None => break,
+        }
+    }
+    n
+}
+
+/// Record the parameter types of function `name` (`f`, its declaration or
+/// the arrow or function expression bound to it).
+fn ts_params<'a>(name: &'a str, f: Node, src: &'a str, out: &mut Collected<'a>) {
+    let Some(params) = f.child_by_field_name("parameters") else {
+        return;
+    };
+    let mut types = Vec::new();
+    let mut c = params.walk();
+    for p in params.named_children(&mut c) {
+        match p.kind() {
+            "required_parameter" | "optional_parameter" => {
+                let pattern = p.child_by_field_name("pattern");
+                if pattern.is_some_and(|n| n.kind() == "rest_pattern") {
+                    break; // Later positions all go to the rest.
+                }
+                if pattern.and_then(|n| text(n, src)) == Some("this") {
+                    continue; // `this: T` takes no argument.
+                }
+                let ty = p
+                    .child_by_field_name("type")
+                    .and_then(|t| t.named_child(0))
+                    .and_then(|t| ts_ty(t, src));
+                types.push(ty);
+            }
+            "comment" => {}
+            _ => break,
+        }
+    }
+    out.params
+        .entry(name)
+        .and_modify(|known| {
+            if known.as_ref() != Some(&types) {
+                *known = None;
+            }
+        })
+        .or_insert(Some(types));
+}
+
+/// Object literals passed to a function called by its plain name.
+fn ts_call<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let (Some(callee), Some(args)) = (
+        node.child_by_field_name("function"),
+        node.child_by_field_name("arguments"),
+    ) else {
+        return;
+    };
+    if callee.kind() != "identifier" || args.kind() != "arguments" {
+        return; // A method, or a tagged template.
+    }
+    let Some(callee) = text(callee, src) else {
+        return;
+    };
+    let mut c = args.walk();
+    let mut index = 0;
+    for arg in args.named_children(&mut c) {
+        let arg = unparen(arg);
+        match arg.kind() {
+            "comment" => continue,
+            "spread_element" => return, // Later positions are unknown.
+            "object" => {
+                if let Some(literal) = ts_object("", arg, src) {
+                    out.args.push(Arg {
+                        callee,
+                        index,
+                        in_array: false,
+                        literal,
+                    });
+                }
+            }
+            "array" => {
+                let mut c = arg.walk();
+                for el in arg.named_children(&mut c) {
+                    if let Some(literal) = ts_object("", unparen(el), src) {
+                        out.args.push(Arg {
+                            callee,
+                            index,
+                            in_array: true,
+                            literal,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// Type the literals passed as arguments, now that every function of the
+/// file is known. Those passed to a function the file imports by name wait
+/// in `pending` for the other files of the merge; the rest are dropped.
+fn ts_resolve_args(out: &mut Collected) {
+    for a in std::mem::take(&mut out.args) {
+        let Some(known) = out.params.get(a.callee) else {
+            if matches!(out.imports.get(a.callee), Some(Some(_))) {
+                out.pending.push(a);
+            }
+            continue;
+        };
+        let Some(name) = known.as_ref().and_then(|types| arg_type(types, &a)) else {
+            continue;
+        };
+        out.literals.push(Literal { name, ..a.literal });
+    }
+}
+
+/// The type name `a`'s literal is checked against, given the callee's
+/// declared parameter types.
+fn arg_type<'a>(types: &[Option<Ty<'a>>], a: &Arg) -> Option<&'a str> {
+    match (types.get(a.index), a.in_array) {
+        (Some(Some(Ty::One(n))), false) | (Some(Some(Ty::Many(n))), true) => Some(*n),
+        _ => None,
+    }
+}
+
+fn ts_type_name<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    match ty.kind() {
+        "type_identifier" => text(ty, src),
+        "nested_type_identifier" => text(ty.child_by_field_name("name")?, src),
+        "generic_type" => ts_type_name(ty.child_by_field_name("name")?, src),
+        _ => None,
+    }
+}
+
+/// A property name: identifiers as written, string keys unquoted.
+fn ts_key<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    match n.kind() {
+        "property_identifier" | "private_property_identifier" | "number" => text(n, src),
+        "string" => {
+            let t = text(n, src)?;
+            t.get(1..t.len().checked_sub(1)?)
+        }
+        _ => None,
+    }
+}
+
+fn ts_members<'a>(body: Node, src: &'a str) -> Shape<'a> {
+    let mut fields = Vec::new();
+    let mut required = BTreeSet::new();
+    for m in ts_object_members(body, src) {
+        // Index, call and construct signatures, and computed keys, make
+        // the shape unknown.
+        let Some(key) = m.name else {
+            return Shape::Unknown;
+        };
+        fields.push(key);
+        if m.required {
+            required.insert(key);
+        }
+    }
+    known(fields, required)
+}
+
+/// One member of a TypeScript interface body or object type, as
+/// [`ts_object_members`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TsMember<'t, 's> {
+    pub(crate) node: Node<'t>,
+    /// The key of a property or method signature (string keys unquoted);
+    /// `None` for an index, call or construct signature or a computed key.
+    pub(crate) name: Option<&'s str>,
+    /// Written without `?`: a literal of the type must set it.
+    pub(crate) required: bool,
+}
+
+/// The members of an `interface_body` or `object_type`, comments dropped.
+/// The shared reader of the fields check and the heads-up contracts
+/// (`headsup::contract`).
+pub(crate) fn ts_object_members<'t, 's>(body: Node<'t>, src: &'s str) -> Vec<TsMember<'t, 's>> {
+    let mut out = Vec::new();
+    let mut c = body.walk();
+    for m in body.named_children(&mut c) {
+        if m.kind() == "comment" {
+            continue;
+        }
+        let name = match m.kind() {
+            "property_signature" | "method_signature" => {
+                m.child_by_field_name("name").and_then(|n| ts_key(n, src))
+            }
+            _ => None,
+        };
+        let mut c = m.walk();
+        let optional = m.children(&mut c).any(|ch| ch.kind() == "?");
+        out.push(TsMember {
+            node: m,
+            name,
+            required: !optional,
+        });
+    }
+    out
+}
+
+/// The field declarations of a TypeScript or JavaScript `class_body`
+/// (`x: T`, `x?: T`, `x = 1`, `#x`), comments and methods dropped. A
+/// field is named like a [`ts_object_members`] key (string keys
+/// unquoted); `name` is `None` for a computed key. It is required when
+/// written without `?` and without an initializer. The shared reader of
+/// the heads-up contracts (`headsup::contract`), kept beside the
+/// interface reader so both name a member alike.
+pub(crate) fn ts_class_fields<'t, 's>(body: Node<'t>, src: &'s str) -> Vec<TsMember<'t, 's>> {
+    let mut out = Vec::new();
+    let mut c = body.walk();
+    for m in body.named_children(&mut c) {
+        if !matches!(m.kind(), "public_field_definition" | "field_definition") {
+            continue;
+        }
+        let name = m
+            .child_by_field_name("name")
+            .or_else(|| m.child_by_field_name("property"))
+            .and_then(|n| ts_key(n, src));
+        let mut c = m.walk();
+        let optional = m.children(&mut c).any(|ch| ch.kind() == "?");
+        out.push(TsMember {
+            node: m,
+            name,
+            required: !optional && m.child_by_field_name("value").is_none(),
+        });
+    }
+    out
+}
+
+/// One class-level field of a Python class body, as [`py_class_fields`]
+/// reads it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PyField<'t, 's> {
+    /// The `assignment` (`x: int`, `x = 1`, `x: int = 1`).
+    pub(crate) node: Node<'t>,
+    pub(crate) name: &'s str,
+    /// The annotation, if any (`int` in `x: int = 1`).
+    pub(crate) annotation: Option<Node<'t>>,
+    /// Annotated without a value: a dataclass (or `NamedTuple`,
+    /// `TypedDict`) built from the class must set it.
+    pub(crate) required: bool,
+}
+
+/// The class-level fields of a Python class `block`: each statement that
+/// assigns or annotates one plain name (`x: int`, `x = 1`). Tuple and
+/// attribute targets, methods and nested classes are skipped. The shared
+/// reader of the heads-up contracts (`headsup::contract`).
+pub(crate) fn py_class_fields<'t, 's>(body: Node<'t>, src: &'s str) -> Vec<PyField<'t, 's>> {
+    let mut out = Vec::new();
+    let mut c = body.walk();
+    for s in body.named_children(&mut c) {
+        if s.kind() != "expression_statement" {
+            continue;
+        }
+        let Some(a) = s.named_child(0).filter(|a| a.kind() == "assignment") else {
+            continue;
+        };
+        let Some(name) = a
+            .child_by_field_name("left")
+            .filter(|l| l.kind() == "identifier")
+            .and_then(|l| text(l, src))
+        else {
+            continue;
+        };
+        let annotation = a.child_by_field_name("type");
+        out.push(PyField {
+            node: a,
+            name,
+            annotation,
+            required: annotation.is_some() && a.child_by_field_name("right").is_none(),
+        });
+    }
+    out
+}
+
+fn ts_literal<'a>(name: &'a str, value: Node, src: &'a str, out: &mut Collected<'a>) {
+    if let Some(literal) = ts_object(name, value, src) {
+        out.literals.push(literal);
+    }
+}
+
+/// `value` as a literal of `name`, if it is an object literal.
+fn ts_object<'a>(name: &'a str, value: Node, src: &'a str) -> Option<Literal<'a>> {
+    if value.kind() != "object" {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    let mut open = false;
+    let mut c = value.walk();
+    for p in value.named_children(&mut c) {
+        let key = match p.kind() {
+            "pair" | "method_definition" => p
+                .child_by_field_name("key")
+                .or_else(|| p.child_by_field_name("name")),
+            "shorthand_property_identifier" => Some(p),
+            "comment" => continue,
+            _ => None, // Spread, accessor or anything else: can't judge.
+        };
+        let key = key.and_then(|k| match k.kind() {
+            "shorthand_property_identifier" => text(k, src),
+            _ => ts_key(k, src),
+        });
+        match key {
+            Some(k) => {
+                keys.insert(k);
+            }
+            None => open = true,
+        }
+    }
+    Some(Literal {
+        name,
+        keys,
+        positional: None,
+        open,
+        ..Literal::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{check, check_merge, FileVersions};
+    use super::*;
+
+    fn rust() -> Language {
+        Language::from_name("rust").expect("the rust pack is registered")
+    }
+
+    /// One merge of one file. The changing side edits the type (`old` to
+    /// `new`), the other side adds `lit` after it; `merged` is `new` plus
+    /// `lit` unless the case says otherwise. `expect`: the symbol a
+    /// missing-field finding must name, `None` for no such finding.
+    struct Case {
+        name: &'static str,
+        lang: Language,
+        old: &'static str,
+        new: &'static str,
+        lit: &'static str,
+        expect: Option<&'static str>,
+    }
+
+    fn missing(findings: &[Finding]) -> Vec<&Finding> {
+        findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::MissingField)
+            .collect()
+    }
+
+    fn run(cases: &[Case]) {
+        for c in cases {
+            let head = if c.lang == Language::Go {
+                "package p\n\n"
+            } else {
+                ""
+            };
+            let base = format!("{head}{}\n", c.old);
+            let ours = format!("{head}{}\n", c.new);
+            let theirs = format!("{head}{}\n\n{}\n", c.old, c.lit);
+            let merged = format!("{head}{}\n\n{}\n", c.new, c.lit);
+            // Both directions: the changing side is ours, then theirs.
+            for (o, t, side) in [
+                (&ours, &theirs, MergeSide::Ours),
+                (&theirs, &ours, MergeSide::Theirs),
+            ] {
+                let findings = check(c.lang, &base, o, t, &merged);
+                let found = missing(&findings);
+                match c.expect {
+                    Some(sym) => {
+                        assert_eq!(found.len(), 1, "{} ({side:?}): {findings:#?}", c.name);
+                        assert_eq!(found[0].symbol, sym, "{}", c.name);
+                        assert_eq!(found[0].side, Some(side), "{}", c.name);
+                    }
+                    None => assert!(found.is_empty(), "{} ({side:?}): {findings:#?}", c.name),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literal_written_for_the_old_fields_is_reported() {
+        run(&[
+            Case {
+                name: "rust: added field, literal without it",
+                lang: rust(),
+                old: "pub struct Claim {\n    pub path: String,\n}",
+                new: "pub struct Claim {\n    pub path: String,\n    pub intent: String,\n}",
+                lit: "fn make() -> Claim {\n    Claim { path: String::new() }\n}",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "rust: path-qualified literal and shorthand field",
+                lang: rust(),
+                old: "pub struct Claim {\n    pub path: String,\n}",
+                new: "pub struct Claim {\n    pub path: String,\n    pub intent: String,\n}",
+                lit: "fn make(path: String) -> Claim {\n    crate::claims::Claim { path }\n}",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "rust: Self literal in the type's impl",
+                lang: rust(),
+                old: "pub struct Claim {\n    pub path: String,\n}",
+                new: "pub struct Claim {\n    pub path: String,\n    pub intent: String,\n}",
+                lit: "impl Claim {\n    fn new() -> Self {\n        Self { path: String::new() }\n    }\n}",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "rust: removed field, literal still sets it",
+                lang: rust(),
+                old: "struct P {\n    x: i32,\n    y: i32,\n}",
+                new: "struct P {\n    x: i32,\n}",
+                lit: "fn p() -> P {\n    P { x: 1, y: 2 }\n}",
+                expect: Some("P"),
+            },
+            Case {
+                name: "go: added field, unkeyed literal",
+                lang: Language::Go,
+                old: "type P struct {\n\tX int\n}",
+                new: "type P struct {\n\tX int\n\tY int\n}",
+                lit: "func Make() P {\n\treturn P{1}\n}",
+                expect: Some("P"),
+            },
+            Case {
+                name: "go: removed field, keyed literal still sets it",
+                lang: Language::Go,
+                old: "type P struct {\n\tX, Y int\n}",
+                new: "type P struct {\n\tX int\n}",
+                lit: "func Make() *P {\n\treturn &P{X: 1, Y: 2}\n}",
+                expect: Some("P"),
+            },
+            Case {
+                name: "ts: required property, annotated const",
+                lang: Language::TypeScript,
+                old: "export interface Claim {\n  path: string;\n}",
+                new: "export interface Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "export const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "ts: object type alias, satisfies",
+                lang: Language::TypeScript,
+                old: "type Claim = { path: string };",
+                new: "type Claim = { path: string; intent: string };",
+                lit: "export const c = { path: 'a' } satisfies Claim;",
+                expect: Some("Claim"),
+            },
+        ]);
+    }
+
+    /// Bead yonk-p99m: TypeScript literals checked against a type by
+    /// position, not by an annotated variable.
+    #[test]
+    fn ts_literals_passed_returned_or_in_arrays_are_reported() {
+        let case = |name, lit| Case {
+            name,
+            lang: Language::TypeScript,
+            old: "export interface Claim {\n  path: string;\n}",
+            new: "export interface Claim {\n  path: string;\n  intent: string;\n}",
+            lit,
+            expect: Some("Claim"),
+        };
+        run(&[
+            case(
+                "argument of a function declared in the file",
+                "function save(c: Claim): void {}\nsave({ path: 'a' });",
+            ),
+            case(
+                "second argument",
+                "function put(k: string, c?: Claim) {}\nput('k', { path: 'a' });",
+            ),
+            case(
+                "argument of an arrow declared below the call",
+                "export function run() {\n  save({ path: 'a' });\n}\nconst save = (c: Claim) => c;",
+            ),
+            case(
+                "parenthesized argument",
+                "function save(c: Claim): void {}\nsave(({ path: 'a' }));",
+            ),
+            case(
+                "objects of an array argument",
+                "function saveAll(cs: Claim[]): void {}\nsaveAll([{ path: 'a' }, { path: 'b' }]);",
+            ),
+            case(
+                "returned from a function declared to return the type",
+                "export function make(): Claim {\n  return { path: 'a' };\n}",
+            ),
+            case(
+                "an arrow's object body",
+                "export const make = (): Claim => ({ path: 'a' });",
+            ),
+            case(
+                "returned from an async function declared Promise<T>",
+                "export async function load(): Promise<Claim> {\n  return { path: 'a' };\n}",
+            ),
+            case(
+                "returned from a method",
+                "export class S {\n  make(): Claim {\n    return { path: 'a' };\n  }\n}",
+            ),
+            case(
+                "returned in an array",
+                "export function all(): Array<Claim> {\n  return [{ path: 'a' }];\n}",
+            ),
+            case(
+                "nested in an array, annotated const",
+                "export const cs: Claim[] = [{ path: 'a' }];",
+            ),
+            case(
+                "nested in an array, satisfies",
+                "export const cs = [{ path: 'a' }] satisfies ReadonlyArray<Claim>;",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn ts_literals_no_type_checks_are_not_reported() {
+        let case = |name, lit| Case {
+            name,
+            lang: Language::TypeScript,
+            old: "export interface Claim {\n  path: string;\n}",
+            new: "export interface Claim {\n  path: string;\n  intent: string;\n}",
+            lit,
+            expect: None,
+        };
+        run(&[
+            case(
+                "a method of the same name",
+                "function save(c: Claim): void {}\ndeclare const db: { save(x: object): void };\ndb.save({ path: 'a' });",
+            ),
+            case(
+                "an overloaded function",
+                "function save(c: Claim): void;\nfunction save(c: string): void;\nfunction save(c: unknown) {}\nsave({ path: 'a' });",
+            ),
+            case(
+                "an argument after a spread",
+                "function save(k: string, c: Claim) {}\ndeclare const ks: [string];\nsave(...ks, { path: 'a' });",
+            ),
+            case(
+                "a parameter of another type",
+                "function save(k: string, c: Claim) {}\nsave({ path: 'a' } as any, { path: 'b', intent: 'c' } as Claim);",
+            ),
+            case(
+                "a generic parameter",
+                "function save<T>(c: T) {}\nsave({ path: 'a' });",
+            ),
+            case(
+                "a function declared in another file",
+                "import { save } from './save';\nsave({ path: 'a' });",
+            ),
+            case(
+                "returned without a declared return type",
+                "export function make() {\n  return { path: 'a' };\n}",
+            ),
+            case(
+                "returned from an untyped arrow inside a typed function",
+                "declare const d: Claim;\nexport function make(): Claim {\n  const f = () => {\n    return { path: 'a' };\n  };\n  f();\n  return d;\n}",
+            ),
+            case(
+                "an async function without Promise<T>",
+                "export async function load(): Claim {\n  return { path: 'a' };\n}",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn literals_that_still_compile_are_not_reported() {
+        run(&[
+            Case {
+                name: "rust: struct update syntax",
+                lang: rust(),
+                old: "#[derive(Default)]\npub struct Claim {\n    pub path: String,\n}",
+                new: "#[derive(Default)]\npub struct Claim {\n    pub path: String,\n    pub intent: String,\n}",
+                lit: "fn make() -> Claim {\n    Claim { path: String::new(), ..Default::default() }\n}",
+                expect: None,
+            },
+            Case {
+                name: "rust: tuple struct",
+                lang: rust(),
+                old: "struct P(i32);",
+                new: "struct P(i32, i32);",
+                lit: "fn p() -> P {\n    P(1)\n}",
+                expect: None,
+            },
+            Case {
+                name: "go: keyed literal may omit the new field",
+                lang: Language::Go,
+                old: "type P struct {\n\tX int\n}",
+                new: "type P struct {\n\tX int\n\tY int\n}",
+                lit: "func Make() P {\n\treturn P{X: 1}\n}",
+                expect: None,
+            },
+            Case {
+                name: "ts: optional property",
+                lang: Language::TypeScript,
+                old: "interface Claim {\n  path: string;\n}",
+                new: "interface Claim {\n  path: string;\n  intent?: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "ts: spread",
+                lang: Language::TypeScript,
+                old: "interface Claim {\n  path: string;\n}",
+                new: "interface Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "declare const d: Claim;\nconst c: Claim = { ...d, path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "ts: a type assertion checks no missing property",
+                lang: Language::TypeScript,
+                old: "interface Claim {\n  path: string;\n}",
+                new: "interface Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "const c = { path: 'a' } as Claim;",
+                expect: None,
+            },
+            Case {
+                name: "ts: interface with extends has unknown fields",
+                lang: Language::TypeScript,
+                old: "interface Base {\n  id: string;\n}\ninterface Claim extends Base {\n  path: string;\n}",
+                new: "interface Base {\n  id: string;\n}\ninterface Claim extends Base {\n  path: string;\n  intent: string;\n}",
+                lit: "const c: Claim = { id: 'x', path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "python is not checked",
+                lang: Language::Python,
+                old: "class P:\n    x: int",
+                new: "class P:\n    x: int\n    y: int",
+                lit: "p = P(x=1)",
+                expect: None,
+            },
+        ]);
+    }
+
+    #[test]
+    fn guards_against_unrelated_names_and_resolutions() {
+        let r = rust();
+        let old = "struct P {\n    x: i32,\n}\n";
+        let new = "struct P {\n    x: i32,\n    y: i32,\n}\n";
+        let lit = "\nfn p() -> P {\n    P { x: 1 }\n}\n";
+        let with = |s: &str| format!("{s}{lit}");
+
+        // The merge kept the old struct (a resolution dropped the field).
+        let f = check(r, old, new, &with(old), &with(old));
+        assert!(missing(&f).is_empty(), "{f:#?}");
+
+        // Both sides added the same field: nobody's literal is stale.
+        let f = check(r, old, new, &with(new), &with(new));
+        assert!(missing(&f).is_empty(), "{f:#?}");
+
+        // Base already had a literal of `P` that doesn't fit `P` (another
+        // type with the same name): the name is ambiguous.
+        let odd = "\nfn q() -> P {\n    P { z: 0 }\n}\n";
+        let b = format!("{old}{odd}");
+        let o = format!("{new}{odd}");
+        let t = format!("{old}{odd}{lit}");
+        let m = format!("{new}{odd}{lit}");
+        let f = check(r, &b, &o, &t, &m);
+        assert!(missing(&f).is_empty(), "{f:#?}");
+
+        // The changing side kept a base literal that its own change left
+        // stale: its literals don't fit its own shape, so the name is
+        // ambiguous (or the side does not compile on its own).
+        let f = check(r, &with(old), &with(new), &with(old), &with(new));
+        assert!(missing(&f).is_empty(), "{f:#?}");
+
+        // Merged text with a syntax error: nothing is reported.
+        let f = check(r, old, new, &with(old), &format!("{new}{lit}fn ("));
+        assert!(missing(&f).is_empty(), "{f:#?}");
+    }
+
+    /// Bead yonk-rg6o: two modules declare a struct `P` (with different
+    /// fields), one side adds a field to `crate::a::P`, the other adds a
+    /// literal in `lit_path` written as `lit`. `expect`: whether the
+    /// literal resolves to `crate::a::P` and is reported.
+    fn two_ps(lit_path: &str, lit: &str, other: (&str, &str), expect: bool) {
+        ps(lit_path, lit, &[other], expect);
+    }
+
+    /// `src/a.rs` gains field `y` on ours; theirs adds `lit` at `lit_path`;
+    /// `fixed` files are the same in every version.
+    fn ps(lit_path: &str, lit: &str, fixed: &[(&str, &str)], expect: bool) {
+        ps_at("src/a.rs", lit_path, lit, fixed, expect);
+    }
+
+    /// [`ps`] with the changing `P` declared in file `p_path`.
+    fn ps_at(p_path: &str, lit_path: &str, lit: &str, fixed: &[(&str, &str)], expect: bool) {
+        let old = "pub struct P {\n    pub x: i32,\n}\n";
+        let new = "pub struct P {\n    pub x: i32,\n    pub y: i32,\n}\n";
+        let mut files = vec![
+            FileVersions {
+                path: p_path,
+                base: old,
+                ours: new,
+                theirs: old,
+                merged: new,
+            },
+            FileVersions {
+                path: lit_path,
+                base: "",
+                ours: "",
+                theirs: lit,
+                merged: lit,
+            },
+        ];
+        files.extend(fixed.iter().map(|&(path, src)| FileVersions {
+            path,
+            base: src,
+            ours: src,
+            theirs: src,
+            merged: src,
+        }));
+        let findings = check_merge(&files);
+        let found = missing(&findings);
+        if expect {
+            assert_eq!(found.len(), 1, "{lit_path}: {lit}\n{findings:#?}");
+            assert_eq!(found[0].path.as_deref(), Some(lit_path));
+            assert_eq!(found[0].symbol, "P");
+            assert_eq!(found[0].side, Some(MergeSide::Ours));
+        } else {
+            assert!(found.is_empty(), "{lit_path}: {lit}\n{findings:#?}");
+        }
+    }
+
+    const OTHER_P: (&str, &str) = ("src/b.rs", "pub struct P {\n    pub a: i32,\n}\n");
+
+    #[test]
+    fn same_name_in_two_modules_resolves_by_module_path() {
+        let cases = [
+            ("src/c.rs", "use crate::a::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n"),
+            ("src/c.rs", "fn p() -> crate::a::P {\n    crate::a::P { x: 1 }\n}\n"),
+            ("src/c.rs", "use crate::a;\n\nfn p() -> a::P {\n    a::P { x: 1 }\n}\n"),
+            ("src/c.rs", "use crate::a::P as Q;\n\nfn p() -> Q {\n    Q { x: 1 }\n}\n"),
+            ("src/c.rs", "use crate::{a::{self, P as Q}, b};\n\nfn p() -> Q {\n    Q { x: 1 }\n}\n"),
+            ("src/c.rs", "fn p() -> super::a::P {\n    super::a::P { x: 1 }\n}\n"),
+            ("src/c/d.rs", "use super::super::a::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n"),
+            ("src/lib.rs", "fn p() -> a::P {\n    a::P { x: 1 }\n}\n"),
+            ("src/lib.rs", "fn p() -> self::a::P {\n    self::a::P { x: 1 }\n}\n"),
+            (
+                "src/c.rs",
+                "mod inner {\n    use crate::a::P;\n\n    fn p() -> P {\n        P { x: 1 }\n    }\n}\n",
+            ),
+        ];
+        for (path, lit) in cases {
+            two_ps(path, lit, OTHER_P, true);
+        }
+    }
+
+    #[test]
+    fn same_name_literal_of_the_other_module_or_unresolved_is_skipped() {
+        let cases = [
+            // The other `P`, which did not change.
+            ("src/c.rs", "use crate::b::P;\n\nfn p() -> P {\n    P { a: 1 }\n}\n"),
+            ("src/c.rs", "fn p() -> crate::b::P {\n    crate::b::P { a: 1 }\n}\n"),
+            // Resolves nowhere: no import at all, a `use` in another
+            // module, or a path to a module without a `P`.
+            ("src/c.rs", "fn p() -> P {\n    P { x: 1 }\n}\n"),
+            (
+                "src/c.rs",
+                "use crate::a::P;\n\nmod inner {\n    fn p() -> P {\n        P { x: 1 }\n    }\n}\n",
+            ),
+            ("src/c.rs", "fn p() -> crate::c::P {\n    crate::c::P { x: 1 }\n}\n"),
+        ];
+        for (path, lit) in cases {
+            two_ps(path, lit, OTHER_P, false);
+        }
+        // A file that declares its own `P` means that one.
+        let own = "pub struct P {\n    pub x: i32,\n    pub z: i32,\n}\n";
+        let lit = format!("{own}\nfn p() -> P {{\n    P {{ x: 1, z: 2 }}\n}}\n");
+        two_ps("src/c.rs", &lit, OTHER_P, false);
+    }
+
+    #[test]
+    fn same_name_in_two_crates_or_inline_modules_resolves() {
+        let old = "pub struct P {\n    pub x: i32,\n}\n";
+        let new = "pub struct P {\n    pub x: i32,\n    pub y: i32,\n}\n";
+        let other = "pub struct P {\n    pub a: i32,\n}\n";
+        let lit = "use core_lib::shapes::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n";
+        let findings = check_merge(&[
+            FileVersions {
+                path: "crates/core-lib/src/shapes.rs",
+                base: old,
+                ours: old,
+                theirs: new,
+                merged: new,
+            },
+            FileVersions {
+                path: "crates/app/src/p.rs",
+                base: other,
+                ours: other,
+                theirs: other,
+                merged: other,
+            },
+            FileVersions {
+                path: "crates/app/src/main.rs",
+                base: "",
+                ours: lit,
+                theirs: "",
+                merged: lit,
+            },
+        ]);
+        let found = missing(&findings);
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        assert_eq!(found[0].path.as_deref(), Some("crates/app/src/main.rs"));
+        assert_eq!(found[0].side, Some(MergeSide::Theirs));
+
+        // Two inline modules of one file, each with its own `P`.
+        let wrap = |a: &str, lit: &str| format!("mod a {{\n{a}}}\n\nmod b {{\n{other}}}\n{lit}");
+        let lit = "\nfn p() -> a::P {\n    a::P { x: 1 }\n}\n";
+        let (b, o, t, m) = (wrap(old, ""), wrap(new, ""), wrap(old, lit), wrap(new, lit));
+        let f = check(rust(), &b, &o, &t, &m);
+        assert_eq!(missing(&f).len(), 1, "{f:#?}");
+        let lit = "\nfn p() -> b::P {\n    b::P { a: 1 }\n}\n";
+        let (b, o, t, m) = (wrap(old, ""), wrap(new, ""), wrap(old, lit), wrap(new, lit));
+        let f = check(rust(), &b, &o, &t, &m);
+        assert!(missing(&f).is_empty(), "{f:#?}");
+    }
+
+    #[test]
+    fn same_name_resolves_through_globs_and_re_exports() {
+        // (file of the literal, the literal, a fixed `src/lib.rs`)
+        let cases = [
+            // A glob import of `a`.
+            ("src/c.rs", "use crate::a::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n", ""),
+            (
+                "src/c.rs",
+                "use crate::{a::*, b};\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            // A test module's `use super::*` reaches the parent's import.
+            (
+                "src/c.rs",
+                "use crate::a::P;\n\nmod tests {\n    use super::*;\n\n    fn p() -> P {\n        P { x: 1 }\n    }\n}\n",
+                "",
+            ),
+            // `pub use` re-exports from the crate root.
+            ("src/c.rs", "use crate::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n", "pub use a::P;\n"),
+            ("src/c.rs", "fn p() -> crate::P {\n    crate::P { x: 1 }\n}\n", "pub use crate::a::P;\n"),
+            ("src/c.rs", "fn p() -> super::P {\n    super::P { x: 1 }\n}\n", "pub use self::a::P;\n"),
+            (
+                "src/c.rs",
+                "use crate::Point;\n\nfn p() -> Point {\n    Point { x: 1 }\n}\n",
+                "pub use a::P as Point;\n",
+            ),
+            ("src/c.rs", "fn p() -> crate::P {\n    crate::P { x: 1 }\n}\n", "pub use a::*;\n"),
+            // A prelude module that re-exports, imported by glob.
+            (
+                "src/c.rs",
+                "use crate::prelude::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "pub mod prelude {\n    pub use crate::a::P;\n}\n",
+            ),
+            // The root's own (private) import, seen from a child module.
+            ("src/c.rs", "fn p() -> crate::P {\n    crate::P { x: 1 }\n}\n", "use a::P;\n"),
+        ];
+        for (path, lit, lib) in cases {
+            ps(path, lit, &[OTHER_P, ("src/lib.rs", lib)], true);
+        }
+    }
+
+    #[test]
+    fn re_export_added_with_the_literal_resolves_in_that_version() {
+        // Theirs adds both the root's `pub use` and the literal that uses it;
+        // each version resolves through its own imports.
+        let old = "pub struct P {\n    pub x: i32,\n}\n";
+        let new = "pub struct P {\n    pub x: i32,\n    pub y: i32,\n}\n";
+        let lib = "pub use a::P;\n";
+        let lit = "use crate::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n";
+        let (b_path, b_src) = OTHER_P;
+        let findings = check_merge(&[
+            FileVersions {
+                path: "src/a.rs",
+                base: old,
+                ours: new,
+                theirs: old,
+                merged: new,
+            },
+            FileVersions {
+                path: b_path,
+                base: b_src,
+                ours: b_src,
+                theirs: b_src,
+                merged: b_src,
+            },
+            FileVersions {
+                path: "src/lib.rs",
+                base: "",
+                ours: "",
+                theirs: lib,
+                merged: lib,
+            },
+            FileVersions {
+                path: "src/c.rs",
+                base: "",
+                ours: "",
+                theirs: lit,
+                merged: lit,
+            },
+        ]);
+        let found = missing(&findings);
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        assert_eq!(found[0].path.as_deref(), Some("src/c.rs"));
+    }
+
+    #[test]
+    fn same_name_through_globs_and_re_exports_skips_the_unclear() {
+        let cases = [
+            // Two globs bring in a `P` each: ambiguous.
+            (
+                "src/c.rs",
+                "use crate::a::*;\nuse crate::b::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            // An explicit `use` shadows the glob: `b`'s `P`, or a `P` from
+            // outside the merge.
+            (
+                "src/c.rs",
+                "use crate::b::P;\nuse crate::a::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            (
+                "src/c.rs",
+                "use other::P;\nuse crate::a::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            // The glob is in another module than the literal.
+            (
+                "src/c.rs",
+                "use crate::a::*;\n\nmod inner {\n    fn p() -> P {\n        P { x: 1 }\n    }\n}\n",
+                "",
+            ),
+            // The root re-exports the other `P`.
+            ("src/c.rs", "use crate::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n", "pub use b::P;\n"),
+            // Re-exports of both: ambiguous.
+            (
+                "src/c.rs",
+                "fn p() -> crate::P {\n    crate::P { x: 1 }\n}\n",
+                "pub use a::*;\npub use b::*;\n",
+            ),
+            // A cycle of globs that never reaches a `P`.
+            (
+                "src/c.rs",
+                "mod m {\n    pub use super::*;\n}\nuse m::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            // A `use` that climbs past the crate root.
+            ("src/c.rs", "fn p() -> crate::P {\n    crate::P { x: 1 }\n}\n", "pub use super::a::P;\n"),
+        ];
+        for (path, lit, lib) in cases {
+            ps(path, lit, &[OTHER_P, ("src/lib.rs", lib)], false);
+        }
+    }
+
+    /// Bead yonk-ou0j: a `use` of a module (`pub use a as b;`) is followed
+    /// through the rest of a path (`b::P`).
+    #[test]
+    fn same_name_resolves_through_module_aliases() {
+        // (file of the literal, the literal, a fixed `src/lib.rs`)
+        let cases = [
+            (
+                "src/c.rs",
+                "fn p() -> crate::q::P {\n    crate::q::P { x: 1 }\n}\n",
+                "pub use a as q;\n",
+            ),
+            (
+                "src/c.rs",
+                "use crate::q;\n\nfn p() -> q::P {\n    q::P { x: 1 }\n}\n",
+                "pub use self::a as q;\n",
+            ),
+            (
+                "src/c.rs",
+                "use crate::q::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "pub use crate::a as q;\n",
+            ),
+            (
+                "src/c.rs",
+                "use crate::q::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "pub use a as q;\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub use a as q;\n\nfn p() -> q::P {\n    q::P { x: 1 }\n}\n",
+                "",
+            ),
+            // A private import of the module, reached from a child.
+            (
+                "src/c.rs",
+                "fn p() -> super::q::P {\n    super::q::P { x: 1 }\n}\n",
+                "use a as q;\n",
+            ),
+            // An alias of an alias, and an alias inside an inline module.
+            (
+                "src/c.rs",
+                "fn p() -> crate::d::P {\n    crate::d::P { x: 1 }\n}\n",
+                "pub use a as q;\npub use q as d;\n",
+            ),
+            (
+                "src/c.rs",
+                "fn p() -> crate::m::q::P {\n    crate::m::q::P { x: 1 }\n}\n",
+                "pub mod m {\n    pub use crate::a as q;\n}\n",
+            ),
+            // A module re-exported under its own name by a prelude.
+            (
+                "src/c.rs",
+                "use crate::prelude::a;\n\nfn p() -> a::P {\n    a::P { x: 1 }\n}\n",
+                "pub mod prelude {\n    pub use crate::a;\n}\n",
+            ),
+        ];
+        for (path, lit, lib) in cases {
+            ps(path, lit, &[OTHER_P, ("src/lib.rs", lib)], true);
+        }
+    }
+
+    #[test]
+    fn module_aliases_that_do_not_lead_to_the_changed_struct_are_skipped() {
+        let cases = [
+            // The alias names the other `P`'s module.
+            (
+                "src/c.rs",
+                "fn p() -> crate::b2::P {\n    crate::b2::P { x: 1 }\n}\n",
+                "pub use b as b2;\n",
+            ),
+            // A module from outside the merge.
+            (
+                "src/c.rs",
+                "fn p() -> crate::b2::P {\n    crate::b2::P { x: 1 }\n}\n",
+                "pub use serde as b2;\n",
+            ),
+            // Two aliases that name each other: a cycle, never a `P`.
+            (
+                "src/c.rs",
+                "fn p() -> crate::d::P {\n    crate::d::P { x: 1 }\n}\n",
+                "pub use self::e as d;\npub use self::d as e;\n",
+            ),
+            // The alias is in another module than the path reads it from.
+            (
+                "src/c.rs",
+                "fn p() -> crate::b2::P {\n    crate::b2::P { x: 1 }\n}\n",
+                "pub mod m {\n    pub use crate::a as b2;\n}\n",
+            ),
+        ];
+        for (path, lit, lib) in cases {
+            ps(path, lit, &[OTHER_P, ("src/lib.rs", lib)], false);
+        }
+    }
+
+    /// Bead yonk-ou0j: `#[path]` moves a file to the module that declares it.
+    #[test]
+    fn same_name_resolves_through_path_attributes() {
+        let lit = "use crate::a::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n";
+        // (file of the changing `P`, fixed files that place it at `crate::a`)
+        let cases: [(&str, &[(&str, &str)]); 7] = [
+            (
+                "src/shapes/point.rs",
+                &[("src/lib.rs", "#[path = \"shapes/point.rs\"]\npub mod a;\n")],
+            ),
+            (
+                "src/shapes/point.rs",
+                &[(
+                    "src/lib.rs",
+                    "#[path = \"./shapes/point.rs\"]\npub mod a;\n",
+                )],
+            ),
+            // Other attributes and comments between `#[path]` and `mod`.
+            (
+                "src/p.rs",
+                &[(
+                    "src/lib.rs",
+                    "#[path = \"p.rs\"]\n// The points.\n#[allow(dead_code)]\npub mod a;\n",
+                )],
+            ),
+            // Relative to the directory of the declaring file, even a
+            // non-mod-rs one, and with `..`.
+            (
+                "src/m/p.rs",
+                &[("src/lib.rs", "#[path = \"m/../m/p.rs\"]\npub mod a;\n")],
+            ),
+            // A child of a file loaded through `#[path]` sits beside it.
+            (
+                "src/x/a.rs",
+                &[
+                    (
+                        "src/lib.rs",
+                        "#[path = \"x/root.rs\"]\npub mod top;\npub use top::a;\n",
+                    ),
+                    ("src/x/root.rs", "pub mod a;\n"),
+                ],
+            ),
+            (
+                "src/x/a/mod.rs",
+                &[
+                    (
+                        "src/lib.rs",
+                        "#[path = \"x/root.rs\"]\npub mod top;\npub use top::a;\n",
+                    ),
+                    ("src/x/root.rs", "pub mod a;\n"),
+                ],
+            ),
+            // Two levels of `#[path]`.
+            (
+                "src/deep/p.rs",
+                &[
+                    (
+                        "src/lib.rs",
+                        "#[path = \"x/root.rs\"]\npub mod top;\npub use top::a;\n",
+                    ),
+                    ("src/x/root.rs", "#[path = \"../deep/p.rs\"]\npub mod a;\n"),
+                ],
+            ),
+        ];
+        for (p_path, fixed) in cases {
+            let mut fixed = fixed.to_vec();
+            fixed.push(OTHER_P);
+            ps_at(p_path, "src/c.rs", lit, &fixed, true);
+            // Without the `#[path]` files the `P` is somewhere else.
+            let plain: Vec<_> = fixed
+                .iter()
+                .map(|&(p, s)| (p, if p == "src/lib.rs" { "pub mod a;\n" } else { s }))
+                .collect();
+            ps_at(p_path, "src/c.rs", lit, &plain, false);
+        }
+    }
+
+    /// Bead yonk-cvcj: `#[path = "dir"]` on an inline module is the
+    /// directory of the file modules declared inside it.
+    #[test]
+    fn same_name_resolves_through_inline_path_attributes() {
+        // (file of the changing `P`, the literal's path to it, the file
+        // that declares the modules and its source)
+        let cases = [
+            (
+                "src/x/inner.rs",
+                "crate::a::inner",
+                "src/lib.rs",
+                "#[path = \"x\"]\npub mod a {\n    pub mod inner;\n}\n",
+            ),
+            (
+                "src/x/inner/mod.rs",
+                "crate::a::inner",
+                "src/lib.rs",
+                "#[path = \"x\"]\npub mod a {\n    pub mod inner;\n}\n",
+            ),
+            // In a non-mod-rs file: no directory of the file's stem.
+            (
+                "src/x/inner.rs",
+                "crate::m::a::inner",
+                "src/m.rs",
+                "#[path = \"x\"]\npub mod a {\n    pub mod inner;\n}\n",
+            ),
+            // Below a plain inline module, of a non-mod-rs file.
+            (
+                "src/m/o/y/inner.rs",
+                "crate::m::o::a::inner",
+                "src/m.rs",
+                "pub mod o {\n    #[path = \"y\"]\n    pub mod a {\n        pub mod inner;\n    }\n}\n",
+            ),
+            // A plain inline module below it, and a file `#[path]` in it.
+            (
+                "src/x/i/inner.rs",
+                "crate::a::i::inner",
+                "src/lib.rs",
+                "#[path = \"x\"]\npub mod a {\n    pub mod i {\n        pub mod inner;\n    }\n}\n",
+            ),
+            (
+                "src/x/q.rs",
+                "crate::a::inner",
+                "src/lib.rs",
+                "#[path = \"x\"]\npub mod a {\n    #[path = \"q.rs\"]\n    pub mod inner;\n}\n",
+            ),
+            (
+                "src/x/inner.rs",
+                "crate::a::inner",
+                "src/lib.rs",
+                "#[path = \"../src/./x\"]\npub mod a {\n    pub mod inner;\n}\n",
+            ),
+        ];
+        for (p_path, module, decl_path, decl) in cases {
+            let lit = format!("use {module}::P;\n\nfn p() -> P {{\n    P {{ x: 1 }}\n}}\n");
+            ps_at(
+                p_path,
+                "src/c.rs",
+                &lit,
+                &[OTHER_P, (decl_path, decl)],
+                true,
+            );
+            // Without the inline `#[path]` the file is another module.
+            let plain = decl.replace("#[path = \"", "#[doc = \"");
+            ps_at(
+                p_path,
+                "src/c.rs",
+                &lit,
+                &[OTHER_P, (decl_path, &plain)],
+                false,
+            );
+        }
+    }
+
+    /// Bead yonk-cvcj: a module a glob import brings in (`use a::*;` where
+    /// `a` has `pub mod b`) is followed through the rest of a path
+    /// (`b::P`).
+    #[test]
+    fn same_name_resolves_through_glob_imported_modules() {
+        let other = ("src/o.rs", "pub struct P {\n    pub a: i32,\n}\n");
+        // (file of the changing `P`, the literal in `src/c.rs`, a fixed
+        // `src/lib.rs`)
+        let cases = [
+            (
+                "src/a/b.rs",
+                "use crate::a::*;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+                "",
+            ),
+            (
+                "src/a/b/mod.rs",
+                "use super::a::*;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+                "",
+            ),
+            // Deeper below the glob-imported module.
+            (
+                "src/a/b/d.rs",
+                "use crate::a::*;\n\nfn p() -> b::d::P {\n    b::d::P { x: 1 }\n}\n",
+                "",
+            ),
+            // In an inline module, and through a `use` of the path.
+            (
+                "src/a/b.rs",
+                "mod inner {\n    use crate::a::*;\n\n    fn p() -> b::P {\n        b::P { x: 1 }\n    }\n}\n",
+                "",
+            ),
+            (
+                "src/a/b.rs",
+                "use crate::a::*;\nuse b::P;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "",
+            ),
+            // A glob re-export in the crate root.
+            (
+                "src/a/b.rs",
+                "fn p() -> crate::b::P {\n    crate::b::P { x: 1 }\n}\n",
+                "pub use a::*;\n",
+            ),
+            // A glob of a module brought in by another glob.
+            (
+                "src/a/b.rs",
+                "use crate::*;\nuse b::*;\n\nfn p() -> P {\n    P { x: 1 }\n}\n",
+                "pub use a::*;\n",
+            ),
+        ];
+        for (p_path, lit, lib) in cases {
+            ps_at(p_path, "src/c.rs", lit, &[other, ("src/lib.rs", lib)], true);
+        }
+    }
+
+    #[test]
+    fn glob_imported_modules_that_do_not_lead_to_the_changed_struct_are_skipped() {
+        let other = ("src/o/b.rs", "pub struct P {\n    pub a: i32,\n}\n");
+        let cases = [
+            // A module of the importing module's own shadows the glob.
+            "use crate::a::*;\n\nmod b {}\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            "use crate::a::*;\nmod b;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            // Two globs bring in a `b` each: ambiguous.
+            "use crate::a::*;\nuse crate::o::*;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            // An explicit `use` of `b` shadows the glob.
+            "use crate::a::*;\nuse crate::o::b;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            // The glob brings in the other `b`.
+            "use crate::o::*;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            // A glob of an inline module that does not reach `c`.
+            "mod inner {\n    use crate::a::*;\n}\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+            // A cycle of globs.
+            "mod m {\n    pub use super::*;\n}\nuse m::*;\n\nfn p() -> b::P {\n    b::P { x: 1 }\n}\n",
+        ];
+        for lit in cases {
+            ps_at("src/a/b.rs", "src/c.rs", lit, &[other], false);
+        }
+    }
+
+    #[test]
+    fn path_attributes_map_files_to_modules() {
+        let d = |scope: &'static [&'static str], name, path| ModDecl {
+            scope: scope.to_vec(),
+            dirs: vec![None; scope.len()],
+            name,
+            path,
+        };
+        // With a `#[path = "dir"]` on inline modules of the scope.
+        let di =
+            |scope: &'static [&'static str], dirs: &[Option<&'static str>], name, path| ModDecl {
+                scope: scope.to_vec(),
+                dirs: dirs.to_vec(),
+                name,
+                path,
+            };
+        // (declaring file, its declarations, other file, its module after)
+        type Row = (
+            &'static str,
+            Vec<ModDecl<'static>>,
+            &'static str,
+            &'static [&'static str],
+        );
+        let cases: Vec<Row> = vec![
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("x.rs"))],
+                "src/x.rs",
+                &["b"],
+            ),
+            (
+                "src/main.rs",
+                vec![d(&["o"], "b", Some("x.rs"))],
+                "src/o/x.rs",
+                &["o", "b"],
+            ),
+            (
+                "src/m.rs",
+                vec![d(&[], "b", Some("x.rs"))],
+                "src/x.rs",
+                &["m", "b"],
+            ),
+            (
+                "src/m.rs",
+                vec![d(&["i"], "b", Some("x.rs"))],
+                "src/m/i/x.rs",
+                &["m", "i", "b"],
+            ),
+            (
+                "src/m/mod.rs",
+                vec![d(&["i"], "b", Some("x.rs"))],
+                "src/m/i/x.rs",
+                &["m", "i", "b"],
+            ),
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("..\\src\\x.rs"))],
+                "src/x.rs",
+                &["b"],
+            ),
+            // Unchanged: plain `mod` of a file where its path says, a path
+            // past the root, or two declarations that disagree.
+            ("src/lib.rs", vec![d(&[], "x", None)], "src/x.rs", &["x"]),
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("../../../x.rs"))],
+                "src/x.rs",
+                &["x"],
+            ),
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("x.rs")), d(&[], "c", Some("x.rs"))],
+                "src/x.rs",
+                &["x"],
+            ),
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("/abs/x.rs"))],
+                "src/x.rs",
+                &["x"],
+            ),
+            (
+                "src/lib.rs",
+                vec![d(&[], "b", Some("/src/x.rs"))],
+                "src/x.rs",
+                &["x"],
+            ),
+            // Bead yonk-cvcj: `#[path = "dir"]` on inline modules. The
+            // directory is relative to the declaring file's directory,
+            // without a non-mod-rs file's stem.
+            (
+                "src/lib.rs",
+                vec![di(&["a"], &[Some("x")], "b", None)],
+                "src/x/b.rs",
+                &["a", "b"],
+            ),
+            (
+                "src/m.rs",
+                vec![di(&["a"], &[Some("x")], "b", None)],
+                "src/x/b/mod.rs",
+                &["m", "a", "b"],
+            ),
+            (
+                "src/m.rs",
+                vec![di(&["o", "a"], &[None, Some("y")], "b", None)],
+                "src/m/o/y/b.rs",
+                &["m", "o", "a", "b"],
+            ),
+            (
+                "src/lib.rs",
+                vec![di(&["a", "i"], &[Some("x"), None], "b", Some("q.rs"))],
+                "src/x/i/q.rs",
+                &["a", "i", "b"],
+            ),
+            (
+                "src/m/mod.rs",
+                vec![di(&["a"], &[Some("../x")], "b", None)],
+                "src/x/b.rs",
+                &["m", "a", "b"],
+            ),
+            // An absolute directory, or the plain directory of a module
+            // whose `#[path]` points elsewhere: unchanged.
+            (
+                "src/lib.rs",
+                vec![di(&["a"], &[Some("/src/x")], "b", None)],
+                "src/x/b.rs",
+                &["x", "b"],
+            ),
+            (
+                "src/lib.rs",
+                vec![di(&["a"], &[Some("y")], "b", None)],
+                "src/a/b.rs",
+                &["a", "b"],
+            ),
+        ];
+        for (decl_path, ds, path, module) in &cases {
+            let decls = vec![
+                (Some(*decl_path), ds.iter().collect()),
+                (Some(*path), Vec::new()),
+            ];
+            let mut mods = vec![rust_file(Some(decl_path)), rust_file(Some(path))];
+            follow_mod_paths(&decls, &mut mods);
+            assert_eq!(mods[1].module, *module, "{decl_path} {ds:?} {path}");
+            assert_eq!(mods[1].krate, "src", "{decl_path} {ds:?} {path}");
+        }
+        // A cycle of `#[path]` declarations ends.
+        let a = [d(&[], "b", Some("b.rs"))];
+        let b = [d(&[], "a", Some("a.rs"))];
+        let decls = vec![
+            (Some("src/a.rs"), a.iter().collect()),
+            (Some("src/b.rs"), b.iter().collect()),
+        ];
+        let mut mods = vec![rust_file(Some("src/a.rs")), rust_file(Some("src/b.rs"))];
+        follow_mod_paths(&decls, &mut mods);
+    }
+
+    #[test]
+    fn rust_files_map_to_modules() {
+        // (path, crate, crate name, module)
+        type Row = (
+            Option<&'static str>,
+            &'static str,
+            Option<&'static str>,
+            &'static [&'static str],
+        );
+        let cases: [Row; 9] = [
+            (None, "", None, &[]),
+            (Some("src/lib.rs"), "src", None, &[]),
+            (Some("src/main.rs"), "src", None, &[]),
+            (Some("src/a/b.rs"), "src", None, &["a", "b"]),
+            (Some("src/a/mod.rs"), "src", None, &["a"]),
+            (
+                Some("crates/yonk-core/src/checks/fields.rs"),
+                "crates/yonk-core/src",
+                Some("yonk_core"),
+                &["checks", "fields"],
+            ),
+            (Some("tests/it.rs"), "tests/it.rs", None, &[]),
+            (Some("src/bin/tool.rs"), "src/bin/tool.rs", None, &[]),
+            (Some("build.rs"), "build.rs", None, &[]),
+        ];
+        for (path, krate, name, module) in cases {
+            let f = rust_file(path);
+            assert_eq!(f.krate, krate, "{path:?}");
+            assert_eq!(f.name.as_deref(), name, "{path:?}");
+            assert_eq!(f.module, module, "{path:?}");
+        }
+    }
+
+    /// The dogfood case (#265): one side adds `intent` to `Claim`, the other
+    /// adds a new file with a `Claim { .. }` literal that lacks it.
+    #[test]
+    fn literal_in_a_new_file_on_the_other_side_is_reported_there() {
+        let claims_base = "#[derive(Debug, Clone)]\npub struct Claim {\n    pub agent: String,\n    pub paths: Vec<String>,\n}\n";
+        let claims_theirs = "#[derive(Debug, Clone)]\npub struct Claim {\n    pub agent: String,\n    pub paths: Vec<String>,\n    /// What the agent means to do.\n    pub intent: Option<String>,\n}\n";
+        let hook = "use yonk_core::claims::Claim;\n\npub fn claim(agent: &str) -> Claim {\n    Claim {\n        agent: agent.to_string(),\n        paths: Vec::new(),\n    }\n}\n";
+        let findings = check_merge(&[
+            FileVersions {
+                path: "crates/yonk-core/src/claims.rs",
+                base: claims_base,
+                ours: claims_base,
+                theirs: claims_theirs,
+                merged: claims_theirs,
+            },
+            FileVersions {
+                path: "crates/yonk/src/who_hook.rs",
+                base: "",
+                ours: hook,
+                theirs: "",
+                merged: hook,
+            },
+        ]);
+        let found = missing(&findings);
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        let f = found[0];
+        assert_eq!(f.path.as_deref(), Some("crates/yonk/src/who_hook.rs"));
+        assert_eq!(f.symbol, "Claim");
+        assert_eq!(f.side, Some(MergeSide::Theirs));
+        assert_eq!(f.kind.label(), "missing-field");
+        assert!(
+            f.message.contains("theirs added field `intent` to `Claim`")
+                && f.message.contains("ours added 1 `Claim` literal"),
+            "{}",
+            f.message
+        );
+    }
+
+    /// One cross-file TypeScript merge: the changing side adds `intent` to
+    /// `Claim` in `src/claims.ts` (which may also hold `extra`, unchanged);
+    /// `lib` is a file of the merge that no side changes (`None`: no such
+    /// file); the other side adds `importer` at `importer_path`.
+    struct CrossCase {
+        name: &'static str,
+        extra: &'static str,
+        lib: Option<(&'static str, &'static str)>,
+        importer_path: &'static str,
+        importer: &'static str,
+        expect: bool,
+    }
+
+    fn run_cross(cases: &[CrossCase]) {
+        for c in cases {
+            let old = format!(
+                "export interface Claim {{\n  path: string;\n}}\n{}",
+                c.extra
+            );
+            let new = format!(
+                "export interface Claim {{\n  path: string;\n  intent: string;\n}}\n{}",
+                c.extra
+            );
+            for side in [MergeSide::Ours, MergeSide::Theirs] {
+                let (claims_o, claims_t, imp_o, imp_t) = match side {
+                    MergeSide::Ours => (new.as_str(), old.as_str(), "", c.importer),
+                    MergeSide::Theirs => (old.as_str(), new.as_str(), c.importer, ""),
+                };
+                let mut files = vec![FileVersions {
+                    path: "src/claims.ts",
+                    base: &old,
+                    ours: claims_o,
+                    theirs: claims_t,
+                    merged: &new,
+                }];
+                if let Some((path, src)) = c.lib {
+                    files.push(FileVersions {
+                        path,
+                        base: src,
+                        ours: src,
+                        theirs: src,
+                        merged: src,
+                    });
+                }
+                files.push(FileVersions {
+                    path: c.importer_path,
+                    base: "",
+                    ours: imp_o,
+                    theirs: imp_t,
+                    merged: c.importer,
+                });
+                let findings = check_merge(&files);
+                let found = missing(&findings);
+                if c.expect {
+                    assert_eq!(found.len(), 1, "{} ({side:?}): {findings:#?}", c.name);
+                    assert_eq!(found[0].symbol, "Claim", "{}", c.name);
+                    assert_eq!(found[0].side, Some(side), "{}", c.name);
+                    assert_eq!(
+                        found[0].path.as_deref(),
+                        Some(c.importer_path),
+                        "{}",
+                        c.name
+                    );
+                } else {
+                    assert!(found.is_empty(), "{} ({side:?}): {findings:#?}", c.name);
+                }
+            }
+        }
+    }
+
+    /// Bead yonk-2yvx: a literal passed to a function imported from another
+    /// file of the merge is typed by that function's parameter.
+    #[test]
+    fn ts_arguments_of_functions_imported_from_another_file_are_reported() {
+        let save = "import { Claim } from './claims';\nexport function save(c: Claim): void {}\n";
+        let case = |name, lib, importer_path, importer| CrossCase {
+            name,
+            extra: "",
+            lib,
+            importer_path,
+            importer,
+            expect: true,
+        };
+        run_cross(&[
+            CrossCase {
+                name: "function declared next to the type",
+                extra: "export function save(c: Claim): void {}\n",
+                lib: None,
+                importer_path: "src/use.ts",
+                importer: "import { save } from './claims';\nsave({ path: 'a' });\n",
+                expect: true,
+            },
+            case(
+                "function in an unchanged file of the merge",
+                Some(("src/save.ts", save)),
+                "src/use.ts",
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "aliased import, `.js` specifier, parent directory",
+                Some(("src/save.ts", save)),
+                "src/app/use.ts",
+                "import { save as store } from '../save.js';\nexport function run() {\n  store({ path: 'a' });\n}\n",
+            ),
+            case(
+                "directory index, tsx importer",
+                Some(("src/save/index.ts", save)),
+                "src/use.tsx",
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "exported arrow, array parameter",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nexport const saveAll = (cs: Claim[]) => cs;\n",
+                )),
+                "src/use.ts",
+                "import { saveAll } from './save';\nsaveAll([{ path: 'a' }]);\n",
+            ),
+            case(
+                "export list with an alias, second argument",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nfunction put(k: string, c: Claim) {}\nexport { put as store };\n",
+                )),
+                "src/use.ts",
+                "import { store } from './save';\nstore('k', { path: 'a' });\n",
+            ),
+            case(
+                "declared function",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nexport declare function save(c: Claim): void;\n",
+                )),
+                "src/use.ts",
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn ts_arguments_of_functions_not_resolved_across_files_are_not_reported() {
+        let save = "import { Claim } from './claims';\nexport function save(c: Claim): void {}\n";
+        let case = |name, lib, importer| CrossCase {
+            name,
+            extra: "",
+            lib,
+            importer_path: "src/use.ts",
+            importer,
+            expect: false,
+        };
+        run_cross(&[
+            case(
+                "the module is not a file of the merge",
+                None,
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a package import",
+                Some(("src/save.ts", save)),
+                "import { save } from 'save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "the function is not exported",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nfunction save(c: Claim): void {}\n",
+                )),
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a re-export",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nfunction save(c: Claim): void {}\nexport { save } from './other';\n",
+                )),
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a default import",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nexport default function save(c: Claim): void {}\n",
+                )),
+                "import save from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a namespace import",
+                Some(("src/save.ts", save)),
+                "import * as s from './save';\ns.save({ path: 'a' });\n",
+            ),
+            case(
+                "an overloaded function",
+                Some((
+                    "src/save.ts",
+                    "import { Claim } from './claims';\nexport function save(c: Claim): void;\nexport function save(c: string): void;\nexport function save(c: unknown) {}\n",
+                )),
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a parameter of another type",
+                Some((
+                    "src/save.ts",
+                    "export function save(c: object): void {}\n",
+                )),
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "another function of the same name in the wrong directory",
+                Some(("lib/save.ts", save)),
+                "import { save } from './save';\nsave({ path: 'a' });\n",
+            ),
+            case(
+                "a name the file declares itself wins over the import",
+                Some(("src/save.ts", save)),
+                "import { save as s } from './save';\nfunction save(c: object) {}\nsave({ path: 'a' });\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn go_literal_in_another_file_of_the_package() {
+        let types_base = "package p\n\ntype P struct {\n\tX int\n}\n";
+        let types_ours = "package p\n\ntype P struct {\n\tX int\n\tY int\n}\n";
+        let use_base = "package p\n\nfunc Zero() int {\n\treturn 0\n}\n";
+        let use_theirs =
+            "package p\n\nfunc Zero() int {\n\treturn 0\n}\n\nfunc Make() P {\n\treturn P{1}\n}\n";
+        let findings = check_merge(&[
+            FileVersions {
+                path: "p/types.go",
+                base: types_base,
+                ours: types_ours,
+                theirs: types_base,
+                merged: types_ours,
+            },
+            FileVersions {
+                path: "p/use.go",
+                base: use_base,
+                ours: use_base,
+                theirs: use_theirs,
+                merged: use_theirs,
+            },
+        ]);
+        let found = missing(&findings);
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        assert_eq!(found[0].path.as_deref(), Some("p/use.go"));
+        assert_eq!(found[0].side, Some(MergeSide::Ours));
+    }
+
+    /// The first node of `kind` in `src`, parsed as `lang`, handed to `f`.
+    fn with_first<R>(lang: Language, src: &str, kind: &str, f: impl FnOnce(Node) -> R) -> R {
+        let parsed = crate::parse::parse_with_tree(lang, src).expect("parses");
+        let mut stack = vec![parsed.tree.root_node()];
+        while let Some(n) = stack.pop() {
+            if n.kind() == kind {
+                return f(n);
+            }
+            let mut c = n.walk();
+            let children: Vec<Node> = n.children(&mut c).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        panic!("no {kind} in {src:?}");
+    }
+
+    /// The shared member readers: names, required flags and embedded
+    /// fields, and the shape the check derives from them.
+    #[test]
+    fn member_readers_name_every_member() {
+        // TypeScript: (source, (name, required) per member, shape known)
+        type TsCase<'a> = (&'a str, &'a [(Option<&'a str>, bool)], bool);
+        let ts: &[TsCase] = &[
+            (
+                "interface U { id: number; /* c */ \"full-name\"?: string; go(): void }\n",
+                &[
+                    (Some("id"), true),
+                    (Some("full-name"), false),
+                    (Some("go"), true),
+                ],
+                true,
+            ),
+            (
+                "type U = { id: number; [k: string]: unknown }\n",
+                &[(Some("id"), true), (None, true)],
+                false,
+            ),
+            (
+                "interface U { (x: number): void }\n",
+                &[(None, true)],
+                false,
+            ),
+        ];
+        for (src, want, known) in ts {
+            let kind = if src.starts_with("type") {
+                "object_type"
+            } else {
+                "interface_body"
+            };
+            with_first(Language::TypeScript, src, kind, |body| {
+                let got: Vec<(Option<&str>, bool)> = ts_object_members(body, src)
+                    .iter()
+                    .map(|m| (m.name, m.required))
+                    .collect();
+                assert_eq!(&got, want, "{src}");
+                let shape = ts_members(body, src);
+                assert_eq!(matches!(shape, Shape::Known { .. }), *known, "{src}");
+            });
+        }
+        // Go: one entry per name; embedded fields named after their type.
+        let src = "package p\n\ntype S struct {\n\tA, B int\n\t*pkg.Base\n\tC string `json:\"c\"`\n\tGen[int]\n}\n";
+        with_first(Language::Go, src, "field_declaration_list", |list| {
+            let got: Vec<(Option<&str>, bool)> = go_struct_members(list, src)
+                .iter()
+                .map(|f| (f.name, f.embedded))
+                .collect();
+            assert_eq!(
+                got,
+                [
+                    (Some("A"), false),
+                    (Some("B"), false),
+                    (Some("Base"), true),
+                    (Some("C"), false),
+                    (Some("Gen"), true),
+                ]
+            );
+        });
+    }
+}

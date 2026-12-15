@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk audit --json",
+  "description": "One JSON object on stdout after `yonk audit --json`: under `records`, the stored audit records that match the filters, oldest first, hash chain fields included.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/audit" },
+    "schema_version": { "const": 1 },
+    "records": { "type": "array", "items": { "$ref": "#/$defs/record" } }
+  },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": ["seq", "prev", "hash", "kind", "time", "agent"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0, "description": "0-based position in the log." },
+        "prev": { "type": "string", "description": "SHA-256 (hex) of the previous record; all zeros for the first." },
+        "hash": { "type": "string", "description": "SHA-256 (hex) of this record without the hash field." },
+        "kind": { "enum": ["landing", "merge", "collision"] },
+        "time": { "type": "integer", "minimum": 0, "description": "Unix seconds." },
+        "agent": { "type": "string" },
+        "branch": { "type": "string" },
+        "target": { "type": "string" },
+        "commit": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/check" } },
+        "policies": { "type": "array", "items": { "type": "string" } },
+        "other_agent": { "type": "string" },
+        "outcome": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["name", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "enum": ["pass", "fail", "skipped"] },
+        "duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

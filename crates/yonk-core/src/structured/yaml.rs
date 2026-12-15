@@ -1,0 +1,1058 @@
+//! Key-level 3-way merge for YAML config files, on top of the shared keyed
+//! merge core (`structured/keyed.rs`).
+//! Its users are [`Format::GhaPins`](super::Format::GhaPins): GitHub Actions
+//! workflows (`.github/workflows/*.y{a,}ml`) and `action.y{a,}ml`, through
+//! [`merge_gha`], which composes it with the [`super::gha_pins`] rule; and
+//! [`Format::YamlConfig`](super::Format::YamlConfig): Docker Compose files
+//! ([`is_compose_name`]), through [`merge_config`], without the pin rule.
+//!
+//! The document must be a block mapping. Each key is an entry; a key whose
+//! value is a nested block mapping (`jobs:`, a job, `env:`) merges key by
+//! key, recursively, so two branches adding different jobs merge clean.
+//! Every other value (scalars, block scalars, sequences such as `steps:`,
+//! flow collections) is atomic and, when both sides changed it, merges as
+//! lines (in a workflow, a clash of `uses:` pins bumped on both sides then
+//! goes to the pin rule). Comments and blank lines belong to the key after them (comments
+//! before the first key and after the last stay put), so they are kept, and
+//! ours' formatting is kept byte for byte.
+//!
+//! Only plain block YAML is merged: tabs in indentation, anchors, aliases,
+//! merge keys (`<<`), complex keys (`?`), directives, more than one
+//! document, keep-chomping block scalars (`|+`), flow mappings at key level,
+//! duplicate keys, or a missing final newline give
+//! [`Structured::Unsupported`], and the line merge runs instead. The split
+//! is a slice of the input and must print back byte for byte. The merged
+//! text is parsed again; if it no longer parses the merge is a conflict.
+
+use super::keyed::{self, Body, Entry};
+use super::{bump, gha_pins, Structured};
+use crate::line;
+
+/// Whether `name` (a file name) is a Docker Compose file:
+/// `docker-compose.yml`, `compose.yaml`, or an override or variant of
+/// either (`docker-compose.override.yml`, `compose.prod.yaml`).
+pub fn is_compose_name(name: &str) -> bool {
+    let Some(stem) = name
+        .strip_suffix(".yml")
+        .or_else(|| name.strip_suffix(".yaml"))
+    else {
+        return false;
+    };
+    ["compose", "docker-compose"].iter().any(|c| {
+        stem.strip_prefix(c)
+            .is_some_and(|r| r.is_empty() || (r.len() > 1 && r.starts_with('.')))
+    })
+}
+
+/// Merge three versions of a GitHub Actions workflow or action file.
+///
+/// 1. The key-level merge ([`merge`], here with the pin step), in which an entry whose line merge
+///    conflicts only on `uses:` pins bumped on both sides (`steps:` of a
+///    job, a job's own `uses:`) is resolved by the pin rule
+///    ([`gha_pins::merge_with`] on that entry's text, higher version wins),
+///    so a pin bump and parallel job adds in one file merge clean; clean
+///    wins.
+/// 2. Otherwise the `uses:` pin rule ([`gha_pins::merge_with`]), which
+///    resolves the same action bumped on both sides; clean wins.
+/// 3. A key-level conflict is reported, on the clashing key
+///    (`jobs.build`), only where git's line merge conflicts too, so a
+///    workflow never gets a conflict git wouldn't have. Anything else
+///    (unreadable YAML, a clash git's line merge lines up) goes to the line
+///    merge, as before.
+pub fn merge_gha(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+) -> Structured {
+    merge_guarded(base, ours, theirs, diff_algorithm, true)
+}
+
+/// Merge three versions of a YAML config file that is not a workflow:
+/// Docker Compose files ([`is_compose_name`]). The same as [`merge_gha`]
+/// without its step 2: the `uses:` pin rule is GitHub Actions' own and
+/// never runs here, so a `uses:` value changed on both sides stays a
+/// conflict. A key-level conflict is reported only where git's line merge
+/// conflicts too; anything else goes to the line merge.
+pub fn merge_config(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+) -> Structured {
+    merge_guarded(base, ours, theirs, diff_algorithm, false)
+}
+
+/// [`merge`], then (with `pins`) the `uses:` pin rule, then the guard that
+/// keeps a key-level conflict only where git's line merge conflicts too.
+fn merge_guarded(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+    pins: bool,
+) -> Structured {
+    // Pins resolved inside a key-level merge that does not come out clean
+    // were never applied: forget them, so the pin rule below doesn't report
+    // them twice.
+    let recorded = || bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
+    let before = recorded();
+    let keyed = merge_keyed(base, ours, theirs, pins.then_some(diff_algorithm));
+    if matches!(keyed, Structured::Clean(_)) {
+        return keyed;
+    }
+    bump::SCOPE.with(|s| {
+        if let Some(v) = s.borrow_mut().resolved.as_mut() {
+            v.truncate(before);
+        }
+    });
+    if pins {
+        let pins = gha_pins::merge_with(base, ours, theirs, diff_algorithm);
+        if matches!(pins, Structured::Clean(_)) || !keyed.is_conflict() {
+            return pins;
+        }
+    } else if !keyed.is_conflict() {
+        return Structured::Unsupported;
+    }
+    let opts = line::MergeOptions {
+        diff_algorithm,
+        ..line::MergeOptions::default()
+    };
+    let lm = line::merge_lines_with_options(base, ours, theirs, &line::Labels::default(), &opts);
+    if lm.is_clean() {
+        Structured::Unsupported
+    } else {
+        keyed
+    }
+}
+
+/// Merge three versions of a YAML file. See the module docs.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
+    merge_keyed(base, ours, theirs, None)
+}
+
+/// [`merge`]; with `pins` (the diff algorithm), an entry whose line merge
+/// conflicts goes to the `uses:` pin rule ([`gha_pins::merge_with`]) on
+/// that entry's text before it is called a conflict.
+fn merge_keyed(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    pins: Option<line::DiffAlgorithm>,
+) -> Structured {
+    let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
+        return Structured::Unsupported;
+    };
+    // Members are joined from different sides: a map indented differently
+    // on two sides would turn one side's keys into the other's values.
+    let mut seen = std::collections::HashMap::new();
+    if ![&b, &o, &t].iter().all(|d| same_indents(d, "", &mut seen)) {
+        return Structured::Unsupported;
+    }
+    let resolve = |b: &str, o: &str, t: &str| match gha_pins::merge_with(b, o, t, pins?) {
+        Structured::Clean(text) => Some(text),
+        _ => None,
+    };
+    let (text, keys) = match keyed::merge_body_with(Some(&b), &o, &t, &fragment_ok, &resolve) {
+        Ok(m) => m,
+        Err(keyed::Conflict) => {
+            let mut path = Vec::new();
+            clash(Some(&b), &o, &t, &mut path);
+            return match path.is_empty() {
+                true => Structured::conflict_on("(root)"),
+                false => Structured::conflict_on(&path.join(".")),
+            };
+        }
+    };
+    match parse(&text) {
+        Some(m) if m.members.iter().map(|e| e.key.as_str()).eq(keys) => Structured::Clean(text),
+        _ => Structured::unnamed_conflict(),
+    }
+}
+
+/// The first key both sides changed differently, pushed onto `path` (the
+/// keys from the document down). Leaves `path` as it was when the clash is
+/// in this map's own head or tail.
+fn clash<'e, 'a>(
+    b: Option<&'e Body<'a>>,
+    o: &'e Body<'a>,
+    t: &'e Body<'a>,
+    path: &mut Vec<&'e str>,
+) {
+    let find = |m: Option<&'e Body<'a>>, k: &str| -> Option<&'e Entry<'a>> {
+        m?.members.iter().find(|e| e.key == k)
+    };
+    let t_only = t.members.iter().filter(|e| find(Some(o), &e.key).is_none());
+    for k in o.members.iter().chain(t_only).map(|e| e.key.as_str()) {
+        let (be, oe, te) = (find(b, k), find(Some(o), k), find(Some(t), k));
+        let text = |e: Option<&Entry<'a>>| e.map(|e| e.text);
+        let (bt, ot, tt) = (text(be), text(oe), text(te));
+        if ot == tt || tt == bt || ot == bt {
+            continue;
+        }
+        path.push(k);
+        let bodies = (
+            be.map(|e| e.body.as_ref()),
+            oe.and_then(|e| e.body.as_ref()),
+            te.and_then(|e| e.body.as_ref()),
+        );
+        match bodies {
+            (None, Some(ob), Some(tb)) => clash(None, ob, tb, path),
+            (Some(Some(bb)), Some(ob), Some(tb)) => clash(Some(bb), ob, tb, path),
+            _ => {}
+        }
+        return;
+    }
+}
+
+/// Record the member indent of every nested map under `body` (keyed by its
+/// key path, NUL-separated) in `seen`; `false` if a map already seen (in
+/// another version) has its members at a different indent.
+fn same_indents(
+    body: &Body<'_>,
+    path: &str,
+    seen: &mut std::collections::HashMap<String, usize>,
+) -> bool {
+    for e in &body.members {
+        let Some(inner) = &e.body else { continue };
+        let Some(first) = inner.members.first() else {
+            continue;
+        };
+        let Some(n) = keyed::lines(first.text)
+            .iter()
+            .find(|l| !is_trivia(l.1))
+            .map(|l| indent(l.1))
+        else {
+            return false;
+        };
+        let p = format!("{path}\0{}", e.key);
+        if *seen.entry(p.clone()).or_insert(n) != n || !same_indents(inner, &p, seen) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `text` (a line merge of entry `ours`) is still one entry with its key,
+/// at its indent.
+fn fragment_ok(text: &str, ours: &Entry<'_>) -> bool {
+    let Some(n) = keyed::lines(ours.text)
+        .iter()
+        .find(|l| !is_trivia(l.1))
+        .map(|l| indent(l.1))
+    else {
+        return false;
+    };
+    if !text.ends_with('\n') || !lines_ok(text) {
+        return false;
+    }
+    let ls = keyed::lines(text);
+    map(text, &ls, 0, ls.len(), n, false).is_some_and(|m| {
+        m.members.len() == 1
+            && m.members[0].key == ours.key
+            && m.members[0].body.is_some() == ours.body.is_some()
+    })
+}
+
+fn indent(l: &str) -> usize {
+    l.len() - l.trim_start_matches(' ').len()
+}
+
+fn is_trivia(l: &str) -> bool {
+    let s = l.trim();
+    s.is_empty() || s.starts_with('#')
+}
+
+/// A block sequence item at the start of `l` (after its indent).
+fn is_dash(l: &str) -> bool {
+    let s = &l[indent(l)..];
+    s == "-" || s.starts_with("- ")
+}
+
+/// Split a YAML document into entries; `None` outside the supported subset.
+fn parse(text: &str) -> Option<Body<'_>> {
+    if !(text.is_empty() || text.ends_with('\n')) || !lines_ok(text) {
+        return None;
+    }
+    let ls = keyed::lines(text);
+    let first = ls.iter().position(|l| !is_trivia(l.1));
+    // A leading `---` belongs to the head; any other is a second document.
+    let mut start = 0;
+    for (i, l) in ls.iter().enumerate() {
+        let s = l.1.trim_end();
+        if s == "---" || s.starts_with("--- ") {
+            if Some(i) != first || s != "---" {
+                return None;
+            }
+            start = i + 1;
+        }
+    }
+    let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
+    let mut doc = map(text, &ls, start, ls.len(), 0, true)?;
+    doc.head = &text[..at(start) + doc.head.len()];
+    (doc.render() == text).then_some(doc)
+}
+
+/// Line checks for constructs a key-wise merge can't handle safely.
+fn lines_ok(text: &str) -> bool {
+    keyed::lines(text).iter().all(|(_, l)| {
+        if l.trim_start_matches(' ').starts_with('\t') {
+            return false;
+        }
+        let mut s = l.trim();
+        if s == "..." || (indent(l) == 0 && s.starts_with('%')) {
+            return false;
+        }
+        while let Some(r) = s.strip_prefix("- ") {
+            s = r.trim_start();
+        }
+        let node = |v: &str| {
+            let sigil = |c: char| {
+                v.strip_prefix(c)
+                    .is_some_and(|r| r.starts_with(|x: char| !x.is_whitespace()))
+            };
+            let header = v.split(" #").next().unwrap_or(v);
+            // An anchor or alias inside a flow collection (`[*p]`,
+            // `{a: &p 1}`): rejected wherever it could be, since a merge
+            // could keep the alias and drop its anchor.
+            let flow_ref = (v.starts_with('[') || v.starts_with('{')) && flow_has_ref(v);
+            !(flow_ref
+                || sigil('&')
+                || sigil('*')
+                || ((v.starts_with('|') || v.starts_with('>')) && header.contains('+')))
+        };
+        if s == "?" || s.starts_with("? ") || s.starts_with("<<") || !node(s) {
+            return false;
+        }
+        match s.find(": ") {
+            Some(p) => node(s[p + 2..].trim_start()),
+            None => true,
+        }
+    })
+}
+
+/// A flow collection `v` holds an anchor or alias (`&x`, `*x`) outside
+/// quoted strings. Errs on the side of `true`.
+fn flow_has_ref(v: &str) -> bool {
+    let b = v.as_bytes();
+    let mut quote = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        match quote {
+            Some(b'"') if c == b'\\' => i += 1,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'"' || c == b'\'' => quote = Some(c),
+            None if c == b'#' && i > 0 && b[i - 1] == b' ' => return false,
+            None if (c == b'&' || c == b'*')
+                && b.get(i + 1).is_some_and(|n| !n.is_ascii_whitespace()) =>
+            {
+                return true
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The block mapping at indent `n` in lines `lo..hi`. At the document level
+/// (`doc`) comments before the first key are the head; in a nested map they
+/// belong to the first key, and the head is empty.
+fn map<'a>(
+    text: &'a str,
+    ls: &[(usize, &'a str)],
+    lo: usize,
+    hi: usize,
+    n: usize,
+    doc: bool,
+) -> Option<Body<'a>> {
+    let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
+    let mut keys = Vec::new();
+    for (i, l) in ls.iter().enumerate().take(hi).skip(lo) {
+        if is_trivia(l.1) {
+            continue;
+        }
+        let ind = indent(l.1);
+        if ind < n {
+            return None;
+        }
+        if ind == n && !is_dash(l.1) {
+            keys.push(i);
+        } else if keys.is_empty() {
+            return None; // content before the first key
+        }
+    }
+    let Some(&first) = keys.first() else {
+        return doc.then(|| Body {
+            head: &text[at(lo)..at(hi)],
+            members: Vec::new(),
+            tail: "",
+        });
+    };
+    // Each key runs to the next, less trailing blank lines and comments no
+    // deeper than the key (those go with the next key).
+    let mut ends = Vec::with_capacity(keys.len());
+    for (j, &k) in keys.iter().enumerate() {
+        let mut e = keys.get(j + 1).copied().unwrap_or(hi);
+        while e > k + 1 {
+            let l = ls[e - 1].1;
+            if l.trim().is_empty() || (l.trim_start().starts_with('#') && indent(l) <= n) {
+                e -= 1;
+            } else {
+                break;
+            }
+        }
+        ends.push(e);
+    }
+    let head_end = if doc { first } else { lo };
+    let mut members = Vec::with_capacity(keys.len());
+    for (j, &k) in keys.iter().enumerate() {
+        let from = if j == 0 { head_end } else { ends[j - 1] };
+        members.push(entry(text, ls, from, k, ends[j], n)?);
+    }
+    let last = ends[ends.len() - 1];
+    let body = Body {
+        head: &text[at(lo)..at(head_end)],
+        members,
+        tail: &text[at(last)..at(hi)],
+    };
+    (!body.has_duplicate_keys()).then_some(body)
+}
+
+/// The entry whose key is on line `k` (indent `n`), spanning lines
+/// `from..end`.
+fn entry<'a>(
+    text: &'a str,
+    ls: &[(usize, &'a str)],
+    from: usize,
+    k: usize,
+    end: usize,
+    n: usize,
+) -> Option<Entry<'a>> {
+    let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
+    let (key, value) = key_of(ls[k].1.get(n..)?)?;
+    let value = value.trim();
+    let mut body = None;
+    if value.is_empty() || value.starts_with('#') {
+        let next = (k + 1..end).find(|&i| !is_trivia(ls[i].1));
+        if let Some(f) = next {
+            let m = indent(ls[f].1);
+            if m > n && !is_dash(ls[f].1) {
+                let inner = map(text, ls, k + 1, end, m, false)?;
+                body = Some(Body {
+                    head: &text[at(from)..at(k + 1)],
+                    members: inner.members,
+                    tail: inner.tail,
+                });
+            }
+        }
+    }
+    Some(Entry {
+        key,
+        text: &text[at(from)..at(end)],
+        body,
+    })
+}
+
+/// The key of a `key: value` line (quotes removed) and what follows the
+/// colon.
+fn key_of(s: &str) -> Option<(String, &str)> {
+    let (key, rest) = match s.as_bytes().first()? {
+        q @ (b'"' | b'\'') => {
+            let q = *q as char;
+            let end = s[1..].find(q)?;
+            let k = &s[1..1 + end];
+            let rest = &s[2 + end..];
+            if k.contains('\\') || rest.starts_with(q) {
+                return None;
+            }
+            (k, rest)
+        }
+        _ => {
+            let b = s.as_bytes();
+            let p = (0..b.len())
+                .find(|&i| b[i] == b':' && matches!(b.get(i + 1), None | Some(b' ')))?;
+            let k = &s[..p];
+            if k.is_empty()
+                || k.ends_with(' ')
+                || k.contains(" #")
+                || k.starts_with(|c: char| "-?:,[]{}#&*!|>'\"%@`".contains(c))
+            {
+                return None;
+            }
+            (k, &s[p..])
+        }
+    };
+    let rest = rest.strip_prefix(':')?;
+    if !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    Some((key.to_owned(), rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean(base: &str, ours: &str, theirs: &str) -> String {
+        match merge(base, ours, theirs) {
+            Structured::Clean(s) => s,
+            other => panic!("expected clean, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn round_trips_and_splits() {
+        let doc = "---\n# ci\nname: CI\n\"on\": [push]\n\njobs:\n  # the build\n  build:\n    runs-on: ubuntu-latest\n    steps:\n    - uses: a\n    - run: |\n        echo hi\n        # not a comment\n\n  test:\n    env:\n      A: 1\n# end\n";
+        let d = parse(doc).unwrap();
+        assert_eq!(d.render(), doc);
+        assert_eq!(d.head, "---\n# ci\n");
+        assert_eq!(d.tail, "# end\n");
+        let keys: Vec<_> = d.members.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["name", "on", "jobs"]);
+        let jobs = d.members[2].body.as_ref().unwrap();
+        assert_eq!(jobs.head, "\njobs:\n");
+        assert_eq!(jobs.members[0].key, "build");
+        assert!(jobs.members[0].text.starts_with("  # the build\n"));
+        assert!(jobs.members[0].text.ends_with("# not a comment\n"));
+        assert!(jobs.members[1].text.starts_with("\n  test:\n"));
+        let build = jobs.members[0].body.as_ref().unwrap();
+        assert!(build.members[1].body.is_none(), "steps is a sequence");
+    }
+
+    #[test]
+    fn unsupported_inputs() {
+        for bad in [
+            "a: 1",                   // no final newline
+            "a: 1\na: 2\n",           // duplicate key
+            "a: &x 1\nb: *x\n",       // anchors and aliases
+            "a:\n  <<: *x\n",         // merge key
+            "? a\n: 1\n",             // complex key
+            "a: 1\n---\nb: 2\n",      // two documents
+            "%YAML 1.2\n---\na: 1\n", // directive
+            "a: |+\n  x\n\n",         // keep chomping
+            "a:\n\tb: 1\n",           // tab indent
+            "- a\n- b\n",             // not a mapping
+            "{a: 1}\n",               // flow mapping
+            "a: 1\n  b: 2\nc\n",      // not a key
+            "a:\n    b: 1\n  c: 2\n", // ragged nested map
+            "a: 1\n...\n",            // document end
+        ] {
+            assert!(parse(bad).is_none(), "{bad}");
+            assert_eq!(
+                merge("a: 1\n", bad, "a: 1\n"),
+                Structured::Unsupported,
+                "{bad}"
+            );
+        }
+        assert!(parse("").is_some());
+        assert!(parse("# only a comment\n").is_some());
+        assert!(parse("run: a && b\nx: \"*.txt\"\n").is_some());
+    }
+
+    #[test]
+    fn same_key_different_values_conflicts() {
+        let base = "jobs:\n  build:\n    runs-on: ubuntu-22.04\n";
+        let cases = [
+            (
+                "jobs:\n  build:\n    runs-on: ubuntu-24.04\n",
+                "jobs:\n  build:\n    runs-on: macos-latest\n",
+            ),
+            // changed on one side, removed on the other
+            ("jobs:\n  build:\n    runs-on: ubuntu-24.04\n", "jobs: {}\n"),
+            // same new key with different values
+            (
+                "jobs:\n  build:\n    runs-on: ubuntu-22.04\n    timeout-minutes: 5\n",
+                "jobs:\n  build:\n    runs-on: ubuntu-22.04\n    timeout-minutes: 9\n",
+            ),
+        ];
+        for (ours, theirs) in cases {
+            assert!(merge(base, ours, theirs).is_conflict(), "{ours}");
+            assert!(merge(base, theirs, ours).is_conflict(), "{theirs}");
+        }
+    }
+
+    #[test]
+    fn nested_keys_merge_and_keep_comments() {
+        let base = "env:\n  A: 1\njobs:\n  build:\n    runs-on: x\n";
+        let ours = "env:\n  A: 1\n  # why B\n  B: 2\njobs:\n  build:\n    runs-on: x\n    timeout-minutes: 5\n";
+        let theirs =
+            "env:\n  A: 1\n  C: 3\njobs:\n  build:\n    runs-on: y\n  lint:\n    runs-on: x\n";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "env:\n  A: 1\n  # why B\n  B: 2\n  C: 3\njobs:\n  build:\n    runs-on: y\n    timeout-minutes: 5\n  lint:\n    runs-on: x\n"
+        );
+    }
+
+    #[test]
+    fn sequences_merge_as_lines() {
+        let base = "steps:\n  - a\n  - b\n  - c\n";
+        let ours = "steps:\n  - a0\n  - b\n  - c\n";
+        let theirs = "steps:\n  - a\n  - b\n  - c0\n";
+        assert_eq!(clean(base, ours, theirs), "steps:\n  - a0\n  - b\n  - c0\n");
+        let ours = "steps:\n  - a\n  - b\n  - c\n  - d\n";
+        let theirs = "steps:\n  - a\n  - b\n  - c\n  - e\n";
+        assert!(merge(base, ours, theirs).is_conflict());
+    }
+
+    /// The `fixtures/yaml/<case>` files and the full merge of each, as the
+    /// merge driver runs it on that case's path.
+    fn fixture(case: &str) -> ([String; 3], crate::merge::MergeReport) {
+        let dir = crate::test_support::manifest_dir()
+            .join("src/structured/fixtures/yaml")
+            .join(case);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let path = read("path");
+        let [b, o, t] = [read("base"), read("ours"), read("theirs")];
+        let r = crate::merge::merge_files_report(
+            std::path::Path::new(path.trim()),
+            &b,
+            &o,
+            &t,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        ([b, o, t], r)
+    }
+
+    fn git(b: &str, o: &str, t: &str) -> line::LineMerge {
+        line::merge_lines(b, o, t, &line::Labels::default())
+    }
+
+    fn gha(b: &str, o: &str, t: &str) -> Structured {
+        merge_gha(b, o, t, line::DiffAlgorithm::default())
+    }
+
+    /// yonk-slg.59: two branches each add a different job (and touch
+    /// different keys of the same job and of `on:`): clean, with ours'
+    /// comments and layout intact, where git's line merge conflicts.
+    #[test]
+    fn gha_parallel_jobs_merge_clean() {
+        let ([b, o, t], r) = fixture("gha_parallel_jobs");
+        assert!(!git(&b, &o, &t).is_clean());
+        let text = r.outcome.text();
+        assert_eq!(r.outcome.conflicts(), 0, "{text}");
+        assert!(text.contains("\n  # Unit tests, on every OS we ship.\n  test:\n"));
+        assert!(text.contains("# Keep the default token read-only.\n"));
+        assert!(text.contains("    timeout-minutes: 15\n"));
+        assert!(text.contains("  workflow_dispatch:\n"));
+        let at = |k: &str| text.find(k).unwrap();
+        assert!(at("  build:") < at("  test:") && at("  test:") < at("  lint:"));
+    }
+
+    /// The same job changed differently on both sides conflicts on that
+    /// job alone: the clash names it, and the rest (ours' new job, theirs'
+    /// new trigger) merges around the one hunk.
+    #[test]
+    fn gha_same_job_conflicts_on_that_job_only() {
+        let ([b, o, t], r) = fixture("gha_same_job_conflict");
+        assert_eq!(gha(&b, &o, &t).clash_key(), Some("jobs.build.steps"));
+        assert_eq!(r.outcome.conflicts(), 1, "{r:?}");
+        let text = r.outcome.text();
+        let hunk = &text[text.find("<<<<<<<").unwrap()..text.find(">>>>>>>").unwrap()];
+        assert!(hunk.contains("--release") && hunk.contains("--all-features"));
+        assert!(!hunk.contains("docs:") && !hunk.contains("workflow_dispatch"));
+        assert!(text.contains("  docs:\n") && text.contains("  workflow_dispatch:\n"));
+        assert!(r.outcome.conflicts() <= git(&b, &o, &t).conflicts);
+    }
+
+    /// The pin rule still runs: the same action bumped on both sides clashes
+    /// key-wise (one `steps:` line), and `gha_pins` takes the higher tag.
+    #[test]
+    fn gha_pin_bumps_still_resolve() {
+        let wf = |name: &str, pin: &str| {
+            format!("name: {name}\non: push\njobs:\n  b:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@{pin}\n      - run: make\n")
+        };
+        let (b, o, t) = (
+            wf("CI", "v4.1.0"),
+            wf("CI", "v4.1.1"),
+            wf("Build", "v4.2.0"),
+        );
+        assert!(merge(&b, &o, &t).is_conflict());
+        assert_eq!(gha(&b, &o, &t), Structured::Clean(wf("Build", "v4.2.0")));
+    }
+
+    /// A workflow with `jobs: {build}`, each side adding its own job after
+    /// `build`, with `build`'s steps as given.
+    fn wf_jobs(steps: &str, extra: &[&str]) -> String {
+        let mut s = format!("name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n{steps}      - run: make\n");
+        for j in extra {
+            s.push_str(&format!(
+                "  {j}:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make {j}\n"
+            ));
+        }
+        s
+    }
+
+    fn checkout(pin: &str) -> String {
+        format!("      - uses: actions/checkout@{pin}\n")
+    }
+
+    /// yonk-eqcm: ours adds job `a`, theirs adds job `b`, and both bump
+    /// `actions/checkout@v3` (to v4 and v4.1): clean, both jobs, @v4.1,
+    /// where neither the key merge alone nor the whole-file pin rule is.
+    #[test]
+    fn gha_pin_bump_and_parallel_jobs_merge_clean() {
+        let b = wf_jobs(&checkout("v3"), &[]);
+        let o = wf_jobs(&checkout("v4"), &["a"]);
+        let t = wf_jobs(&checkout("v4.1"), &["b"]);
+        let want = wf_jobs(&checkout("v4.1"), &["a", "b"]);
+        assert!(merge(&b, &o, &t).is_conflict());
+        assert!(!matches!(
+            gha_pins::merge_with(&b, &o, &t, line::DiffAlgorithm::default()),
+            Structured::Clean(_)
+        ));
+        assert_eq!(gha(&b, &o, &t), Structured::Clean(want.clone()));
+        // Either way round (job order follows ours), and the full driver.
+        let swapped = wf_jobs(&checkout("v4.1"), &["b", "a"]);
+        assert_eq!(gha(&b, &t, &o), Structured::Clean(swapped));
+        let r = crate::merge::merge_files_report(
+            std::path::Path::new(".github/workflows/ci.yml"),
+            &b,
+            &o,
+            &t,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.outcome, crate::merge::MergeOutcome::Clean(want));
+
+        // A job-level `uses:` (a reusable workflow) bumped on both sides.
+        let reuse = |pin: &str, extra: &str| {
+            format!("on: push\njobs:\n  call:\n    uses: org/repo/.github/workflows/w.yml@{pin}\n{extra}")
+        };
+        let (b, o, t) = (
+            reuse("v1", ""),
+            reuse("v1.1", "  a:\n    runs-on: x\n"),
+            reuse("v2", "  b:\n    runs-on: x\n"),
+        );
+        assert_eq!(
+            gha(&b, &o, &t),
+            Structured::Clean(reuse("v2", "  a:\n    runs-on: x\n  b:\n    runs-on: x\n"))
+        );
+    }
+
+    /// The pin resolved inside the key merge is reported once, as the bump
+    /// it is; under the `conflict` bump policy it stays a conflict.
+    #[test]
+    fn gha_pin_bump_inside_key_merge_is_reported_once() {
+        let b = wf_jobs(&checkout("v3"), &[]);
+        let o = wf_jobs(&checkout("v4"), &["a"]);
+        let t = wf_jobs(&checkout("v4.1"), &["b"]);
+        let run = |policy| {
+            super::super::merge_with_policy(
+                super::super::Format::GhaPins,
+                &b,
+                &o,
+                &t,
+                line::DiffAlgorithm::default(),
+                policy,
+            )
+        };
+        let (s, bumps) = run(bump::BumpPolicy::Higher);
+        assert!(matches!(s, Structured::Clean(_)));
+        assert_eq!(bumps.len(), 1, "{bumps:?}");
+        assert_eq!(bumps[0].key, "actions/checkout");
+        assert_eq!(bumps[0].taken_value(), "v4.1");
+        let (s, bumps) = run(bump::BumpPolicy::Conflict);
+        assert!(!matches!(s, Structured::Clean(_)));
+        assert!(bumps.is_empty());
+    }
+
+    /// Only a both-sides bump of the same action resolves: different
+    /// actions on the same line, a downgrade, or a non-pin edit clashing
+    /// with a bump still conflict on the job's steps.
+    #[test]
+    fn gha_other_clashes_next_to_parallel_jobs_still_conflict() {
+        let b = wf_jobs(&checkout("v3"), &[]);
+        let cases = [
+            // Different actions on the same line.
+            (
+                wf_jobs("      - uses: actions/setup-node@v4\n", &["a"]),
+                wf_jobs(&checkout("v4.1"), &["b"]),
+            ),
+            // A non-pin edit against a bump.
+            (
+                wf_jobs("      - run: echo hi\n", &["a"]),
+                wf_jobs(&checkout("v4.1"), &["b"]),
+            ),
+            // A `with:` added on the bumped step on one side.
+            (
+                wf_jobs(
+                    &format!("{}        with:\n          depth: 0\n", checkout("v4")),
+                    &["a"],
+                ),
+                wf_jobs(&checkout("v4.1"), &["b"]),
+            ),
+            // A downgrade on one side.
+            (
+                wf_jobs(&checkout("v2"), &["a"]),
+                wf_jobs(&checkout("v4.1"), &["b"]),
+            ),
+        ];
+        for (o, t) in &cases {
+            let s = gha(&b, o, t);
+            assert!(!matches!(s, Structured::Clean(_)), "{o}\n{t}\n{s:?}");
+            let r = crate::merge::merge_files_report(
+                std::path::Path::new(".github/workflows/ci.yml"),
+                &b,
+                o,
+                t,
+                &crate::merge::MergeOptions::default(),
+            )
+            .unwrap();
+            assert!(r.outcome.conflicts() >= 1, "{o}\n{t}\n{r:?}");
+        }
+        // Compose files never use the pin rule, even inside the key merge.
+        let (o, t) = (
+            wf_jobs(&checkout("v4"), &["a"]),
+            wf_jobs(&checkout("v4.1"), &["b"]),
+        );
+        assert!(merge_config(&b, &o, &t, line::DiffAlgorithm::default()).is_conflict());
+    }
+
+    /// YAML outside the supported subset goes to the pin rule and then the
+    /// line merge, as before; a key-level clash that git's line merge lines
+    /// up is left to git, so a workflow never gets more conflicts than git.
+    #[test]
+    fn gha_falls_back_and_never_conflicts_more_than_git() {
+        let ([b, o, t], _) = fixture("gha_parallel_jobs");
+        let anchored = o.replace("runs-on: ${{ matrix.os }}", "runs-on: &os ubuntu-latest");
+        assert_eq!(gha(&b, &anchored, &t), Structured::Unsupported);
+        assert_eq!(gha(&b, "a: 1", &t), Structured::Unsupported);
+
+        // Ours re-indents a map that theirs adds to: never joined.
+        let b = "jobs:\n    build:\n        runs-on: x\n";
+        let o = "jobs:\n  build:\n    runs-on: x\n";
+        let t = "jobs:\n    build:\n        runs-on: x\n        timeout-minutes: 5\n";
+        assert_eq!(merge(b, o, t), Structured::Unsupported);
+        assert_eq!(gha(b, o, t), Structured::Unsupported);
+        let t = "jobs:\n    build:\n        env:\n            A: 1\n        runs-on: x\n";
+        assert_eq!(gha(b, o, t), Structured::Unsupported);
+
+        // The same key added on both sides at places git keeps apart.
+        let (b, o, t) = (
+            "a: 1\nm: 1\nz: 1\n",
+            "x: 1\na: 1\nm: 1\nz: 1\n",
+            "a: 1\nm: 1\nz: 1\nx: 2\n",
+        );
+        assert!(merge(b, o, t).is_conflict());
+        assert!(git(b, o, t).is_clean());
+        assert_eq!(gha(b, o, t), Structured::Unsupported);
+    }
+
+    /// The bead's fixtures (`tests/fixtures/data/github_workflow_*`): the
+    /// files and the full merge of each, on that case's path.
+    fn data_fixture(case: &str) -> ([String; 3], crate::merge::MergeReport) {
+        let dir = crate::test_support::manifest_dir()
+            .join("tests/fixtures/data")
+            .join(case);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let path = read("path");
+        let [b, o, t] = [read("base"), read("ours"), read("theirs")];
+        let r = crate::merge::merge_files_report(
+            std::path::Path::new(path.trim()),
+            &b,
+            &o,
+            &t,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        ([b, o, t], r)
+    }
+
+    /// yonk-slg.6.3: two branches add different jobs (and change different
+    /// keys of `on:`, `env:` and the shared job): clean, byte for byte,
+    /// where git's line merge conflicts.
+    #[test]
+    fn github_workflow_parallel_jobs_merge_clean() {
+        let case = "github_workflow_parallel_jobs";
+        let ([b, o, t], r) = data_fixture(case);
+        assert!(!git(&b, &o, &t).is_clean(), "git conflicts here");
+        let want = std::fs::read_to_string(
+            crate::test_support::manifest_dir()
+                .join("tests/fixtures/data")
+                .join(case)
+                .join("expected"),
+        )
+        .unwrap();
+        assert_eq!(
+            r.outcome,
+            crate::merge::MergeOutcome::Clean(want.clone()),
+            "{r:?}"
+        );
+        assert_eq!(merge(&b, &o, &t), Structured::Clean(want.clone()));
+        // Symmetric: theirs' job first when the sides swap.
+        let swapped = gha(&b, &t, &o);
+        assert!(matches!(swapped, Structured::Clean(_)), "{swapped:?}");
+    }
+
+    /// yonk-slg.6.3: the same key (`jobs.test.timeout-minutes`) set to two
+    /// values is a conflict on that key, never a clean merge; the rest
+    /// (ours' new `docs` job) stays outside the hunk.
+    #[test]
+    fn github_workflow_same_key_conflicts() {
+        let ([b, o, t], r) = data_fixture("github_workflow_same_key_conflict");
+        assert_eq!(
+            merge(&b, &o, &t).clash_key(),
+            Some("jobs.test.timeout-minutes")
+        );
+        assert!(gha(&b, &o, &t).is_conflict());
+        assert!(gha(&b, &t, &o).is_conflict());
+        assert_eq!(r.outcome.conflicts(), 1, "{r:?}");
+        let text = r.outcome.text();
+        let hunk = &text[text.find("<<<<<<<").unwrap()..text.find(">>>>>>>").unwrap()];
+        assert!(hunk.contains("timeout-minutes: 20") && hunk.contains("timeout-minutes: 45"));
+        assert!(!hunk.contains("docs:"));
+        assert!(r.outcome.conflicts() <= git(&b, &o, &t).conflicts);
+    }
+
+    /// Anchors, aliases, tabs and top-level flow mappings are outside the
+    /// subset: the key merge declines and the line merge runs.
+    #[test]
+    fn unsupported_constructs_fall_back_to_lines() {
+        let base = "services:\n  web:\n    image: a\n";
+        let ours = "services:\n  web:\n    image: a\n  db:\n    image: pg\n";
+        for bad in [
+            "x-common: &common\n  restart: always\nservices:\n  web:\n    <<: *common\n    image: a\n",
+            "services:\n  web: &w\n    image: a\n",
+            "services:\n  web:\n    image: a\n  api: *w\n",
+            "services:\n\tweb:\n    image: a\n",
+            "{services: {web: {image: a}}}\n",
+            "services:\n  web:\n    image: a\n    ports: [*p]\n",
+            "services:\n  web:\n    image: a\n    x: {a: &p 80}\n",
+            "services:\n  web:\n    image: a\n    x:\n      - [1, *p]\n",
+        ] {
+            assert_eq!(merge(base, ours, bad), Structured::Unsupported, "{bad}");
+            assert_eq!(merge(base, bad, ours), Structured::Unsupported, "{bad}");
+        }
+        // A flow mapping as one key's value is atomic: one side's change
+        // merges, both sides changing it is a conflict, never a join.
+        let flow = "services:\n  web:\n    image: a\n    labels: {a: b}\n";
+        assert!(matches!(merge(base, ours, flow), Structured::Clean(_)));
+        let flow_all = "services: {web: {image: b}}\n";
+        assert!(merge(base, ours, flow_all).is_conflict());
+    }
+
+    #[test]
+    fn compose_names() {
+        for (name, want) in [
+            ("docker-compose.yml", true),
+            ("docker-compose.yaml", true),
+            ("compose.yml", true),
+            ("compose.yaml", true),
+            ("docker-compose.override.yml", true),
+            ("compose.prod.yaml", true),
+            ("compose..yml", false),
+            ("compose.", false),
+            ("compose.json", false),
+            ("composer.yml", false),
+            ("docker-compose-dev.yml", false),
+            ("my-compose.yml", false),
+            ("compose.yml.bak", false),
+            (".yml", false),
+        ] {
+            assert_eq!(is_compose_name(name), want, "{name}");
+        }
+    }
+
+    /// yonk-7v72: Compose files have their own format, which skips the
+    /// GitHub Actions `uses:` pin rule: a `uses:`-shaped value bumped to two
+    /// refs takes the higher one in a workflow but stays a conflict (on its
+    /// key) in a Compose file, through the merge driver too.
+    #[test]
+    fn compose_skips_the_uses_pin_rule() {
+        use super::super::{format_for, Format};
+        let doc = |pin: &str| {
+            format!("services:\n  ci:\n    image: x\n    uses: actions/checkout@{pin}\n")
+        };
+        let (base, ours, theirs) = (doc("v3"), doc("v4"), doc("v5"));
+        assert!(!git(&base, &ours, &theirs).is_clean());
+        assert_eq!(gha(&base, &ours, &theirs), Structured::Clean(doc("v5")));
+        let compose = std::path::Path::new("docker-compose.yml");
+        assert_eq!(format_for(compose), Some(Format::YamlConfig));
+        let r = super::super::merge(Format::YamlConfig, &base, &ours, &theirs);
+        assert_eq!(r.clash_key(), Some("services.ci.uses"), "{r:?}");
+        let r = crate::merge::merge_files_report(
+            compose,
+            &base,
+            &ours,
+            &theirs,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+        // The same file as a workflow takes the higher pin.
+        let r = crate::merge::merge_files_report(
+            std::path::Path::new(".github/workflows/ci.yml"),
+            &base,
+            &ours,
+            &theirs,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.outcome, crate::merge::MergeOutcome::Clean(doc("v5")));
+    }
+
+    /// A Compose clash that git's line merge lines up, or Compose YAML the
+    /// key merge cannot read, goes to the line merge (never a conflict git
+    /// wouldn't have).
+    #[test]
+    fn compose_config_defers_to_the_line_merge() {
+        let cfg = |b: &str, o: &str, t: &str| merge_config(b, o, t, line::DiffAlgorithm::default());
+        // Anchors: unsupported.
+        let base = "x-env: &env\n  A: 1\nservices:\n  web:\n    environment: *env\n";
+        let ours = "x-env: &env\n  A: 2\nservices:\n  web:\n    environment: *env\n";
+        assert_eq!(cfg(base, ours, base), Structured::Unsupported);
+        // The same key changed on both sides in lines git keeps apart.
+        let base = "services:\n  web:\n    command:\n      - a\n      - b\n      - c\n      - d\n";
+        let ours = "services:\n  web:\n    command:\n      - A\n      - b\n      - c\n      - d\n";
+        let theirs =
+            "services:\n  web:\n    command:\n      - a\n      - b\n      - c\n      - D\n";
+        assert!(git(base, ours, theirs).is_clean());
+        assert!(!matches!(cfg(base, ours, theirs), Structured::Conflict(_)));
+    }
+
+    /// docker-compose.yml: two branches add different services (and
+    /// different keys of the same service) and merge clean through the
+    /// merge driver, where git's line merge conflicts; the same key set to
+    /// two values conflicts, on that service.
+    #[test]
+    fn compose_services_merge_by_key() {
+        let base = "services:\n  web:\n    image: nginx:1.25\n    ports:\n      - \"80:80\"\n";
+        let ours = "services:\n  web:\n    image: nginx:1.25\n    ports:\n      - \"80:80\"\n    restart: always\n  db:\n    image: postgres:16\n";
+        let theirs = "services:\n  web:\n    image: nginx:1.27\n    ports:\n      - \"80:80\"\n  cache:\n    image: redis:7\n";
+        assert!(!git(base, ours, theirs).is_clean());
+        let path = std::path::Path::new("deploy/docker-compose.yml");
+        let r = crate::merge::merge_files_report(
+            path,
+            base,
+            ours,
+            theirs,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            r.outcome,
+            crate::merge::MergeOutcome::Clean(
+                "services:\n  web:\n    image: nginx:1.27\n    ports:\n      - \"80:80\"\n    restart: always\n  db:\n    image: postgres:16\n  cache:\n    image: redis:7\n".into()
+            )
+        );
+        let theirs = "services:\n  web:\n    image: nginx:1.25\n    ports:\n      - \"80:80\"\n    restart: unless-stopped\n";
+        let ours = "services:\n  web:\n    image: nginx:1.25\n    ports:\n      - \"80:80\"\n    restart: always\n";
+        assert_eq!(
+            merge_config(base, ours, theirs, line::DiffAlgorithm::default()).clash_key(),
+            Some("services.web.restart")
+        );
+        let r = crate::merge::merge_files_report(
+            path,
+            base,
+            ours,
+            theirs,
+            &crate::merge::MergeOptions::default(),
+        )
+        .unwrap();
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
+    }
+}

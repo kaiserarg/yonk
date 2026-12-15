@@ -1,0 +1,24 @@
+{
+  "hookEventName": "pre_tool_use",
+  "sessionId": "grok-1",
+  "cwd": "@CWD@",
+  "workspaceRoot": "@CWD@",
+  "timestamp": "2026-12-13T10:00:00+00:00",
+  "permissionMode": "default",
+  "toolName": "write",
+  "toolUseId": "call-6",
+  "toolInput": {
+    "content": "export function foo() {\n  return 5;\n}\n",
+    "file_path": "@FILE@"
+  },
+  "toolInputTruncated": false,
+  "session_id": "grok-1",
+  "permission_mode": "default",
+  "tool_name": "write",
+  "tool_input": {
+    "content": "export function foo() {\n  return 5;\n}\n",
+    "file_path": "@FILE@"
+  },
+  "tool_use_id": "call-6",
+  "hook_event_name": "PreToolUse"
+}

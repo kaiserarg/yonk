@@ -1,0 +1,55 @@
+{
+  "id": "py-class-methods",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: two agents each add a method to the same class",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "perimeter",
+      "prompt": "Add a method perimeter(self) to Rect in shapes.py that returns 2 * (w + h), and a test in test_perimeter.py.",
+      "edits": [
+        {
+          "file": "shapes.py",
+          "append": "\n    def perimeter(self):\n        return 2 * (self.w + self.h)\n"
+        },
+        {
+          "file": "test_perimeter.py",
+          "write": "import unittest\n\nimport shapes\n\n\nclass Perimeter(unittest.TestCase):\n    def test_perimeter(self):\n        self.assertEqual(shapes.Rect(2, 3).perimeter(), 10)\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "scaled",
+      "prompt": "Add a method scaled(self, k) to Rect in shapes.py that returns a new Rect with both sides times k, and a test in test_scaled.py.",
+      "edits": [
+        {
+          "file": "shapes.py",
+          "append": "\n    def scaled(self, k):\n        return Rect(self.w * k, self.h * k)\n"
+        },
+        {
+          "file": "test_scaled.py",
+          "write": "import unittest\n\nimport shapes\n\n\nclass Scaled(unittest.TestCase):\n    def test_scaled(self):\n        self.assertEqual(shapes.Rect(2, 3).scaled(2).area(), 24)\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

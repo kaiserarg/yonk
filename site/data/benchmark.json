@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "title": "Newest 300 merges of five repos, replayed with git and with Yonk",
+  "run": "2026-12-12, bead yonk-9h9",
+  "source": "docs/BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9",
+  "note": "Transcribed from the yonk-9h9 table in docs/BENCHMARK.md. Same schema as bench/results.json (from `yonk bench` runs), which site/build.sh prefers when it exists. yonk_conflicts = git_conflicts - conflicts_removed + conflicts_added.",
+  "repos": [
+    {
+      "name": "expressjs/express",
+      "url": "https://github.com/expressjs/express",
+      "language": "javascript",
+      "commit": "43fca52d28",
+      "seconds": 129,
+      "status": "ok",
+      "summary": {
+        "merges": 300,
+        "git_conflicts": 350,
+        "yonk_conflicts": 346,
+        "conflicts_removed": 4,
+        "conflicts_added": 0,
+        "git_conflicted_merges": 85,
+        "yonk_conflicted_merges": 85,
+        "skipped": 0
+      }
+    },
+    {
+      "name": "pallets/flask",
+      "url": "https://github.com/pallets/flask",
+      "language": "python",
+      "commit": "49943b5a94",
+      "seconds": 125,
+      "status": "ok",
+      "summary": {
+        "merges": 300,
+        "git_conflicts": 78,
+        "yonk_conflicts": 78,
+        "conflicts_removed": 0,
+        "conflicts_added": 0,
+        "git_conflicted_merges": 27,
+        "yonk_conflicted_merges": 27,
+        "skipped": 0
+      }
+    },
+    {
+      "name": "chartjs/Chart.js",
+      "url": "https://github.com/chartjs/Chart.js",
+      "language": "javascript",
+      "commit": "027cc91d6e",
+      "seconds": 101,
+      "status": "ok",
+      "summary": {
+        "merges": 300,
+        "git_conflicts": 47,
+        "yonk_conflicts": 47,
+        "conflicts_removed": 0,
+        "conflicts_added": 0,
+        "git_conflicted_merges": 14,
+        "yonk_conflicted_merges": 14,
+        "skipped": 0
+      }
+    },
+    {
+      "name": "nestjs/nest",
+      "url": "https://github.com/nestjs/nest",
+      "language": "typescript",
+      "commit": "bfebc75880",
+      "seconds": 166,
+      "status": "ok",
+      "summary": {
+        "merges": 300,
+        "git_conflicts": 128,
+        "yonk_conflicts": 127,
+        "conflicts_removed": 1,
+        "conflicts_added": 0,
+        "git_conflicted_merges": 59,
+        "yonk_conflicted_merges": 59,
+        "skipped": 0
+      }
+    },
+    {
+      "name": "prometheus/prometheus",
+      "url": "https://github.com/prometheus/prometheus",
+      "language": "go",
+      "commit": "d1b193ef81",
+      "seconds": 222,
+      "status": "ok",
+      "summary": {
+        "merges": 300,
+        "git_conflicts": 34,
+        "yonk_conflicts": 32,
+        "conflicts_removed": 2,
+        "conflicts_added": 0,
+        "git_conflicted_merges": 8,
+        "yonk_conflicted_merges": 8,
+        "skipped": 0
+      }
+    }
+  ],
+  "totals": {
+    "merges": 1500,
+    "git_conflicts": 637,
+    "yonk_conflicts": 630,
+    "conflicts_removed": 7,
+    "conflicts_added": 0,
+    "git_conflicted_merges": 193,
+    "yonk_conflicted_merges": 193
+  }
+}

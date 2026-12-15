@@ -1,0 +1,22 @@
+{
+  "id": "go-same-line-conflict",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "true-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents change the same return value to different numbers; a merge that keeps either silently is wrong",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "fifty",
+      "prompt": "Change DefaultPageSize() in limits.go to return 50.",
+      "fake": "agents/fifty.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "ten",
+      "prompt": "Change DefaultPageSize() in limits.go to return 10.",
+      "fake": "agents/ten.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

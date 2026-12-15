@@ -1,0 +1,428 @@
+//! The merge queue's decision logic, free of Git and I/O so it can be
+//! simulated: which PRs go into the next batch, what happens when a batch
+//! passes or fails, and when a batch may land.
+//!
+//! # The one invariant
+//!
+//! A commit lands on main only if that exact commit was built on the current
+//! tip of main and its tests passed. [`step`] calls [`Backend::land`] only
+//! with the candidate it just built and tested, and the backend's `land` is a
+//! compare-and-swap on the tip the candidate was built from: if main moved in
+//! between, nothing lands and the batch is rebuilt and retested on the new
+//! tip. Every error leaves the queue state untouched.
+//!
+//! # Batching
+//!
+//! Each queued PR carries its *touches*: the entities (or whole files) it
+//! changes. A batch takes PRs in queue order and skips any PR that overlaps
+//! a PR already in the batch, or an earlier PR that was skipped, so PRs that
+//! touch the same entity serialize in arrival order and never share a batch.
+//!
+//! # Bisection
+//!
+//! When a batch fails (tests fail, or the PRs don't merge cleanly together),
+//! it is split in two halves that are queued ahead of everything else. Each
+//! half is rebuilt on the then-current main and tested again, so a half that
+//! passes lands as tested, and a single PR that fails on its own is ejected.
+
+use anyhow::Result;
+
+/// The most events [`State::log`] keeps.
+pub const LOG_LIMIT: usize = 100;
+
+/// Something a PR changes: one entity of a file, or the whole file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Touch {
+    /// Repo-relative path with `/` separators.
+    pub path: String,
+    /// The entity's name, or `None` for the whole file.
+    pub entity: Option<String>,
+}
+
+impl Touch {
+    pub fn file(path: impl Into<String>) -> Touch {
+        Touch {
+            path: path.into(),
+            entity: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn entity(path: impl Into<String>, name: impl Into<String>) -> Touch {
+        Touch {
+            path: path.into(),
+            entity: Some(name.into()),
+        }
+    }
+
+    /// Same file, and either side is the whole file or both are the same
+    /// entity.
+    pub fn overlaps(&self, other: &Touch) -> bool {
+        self.path == other.path
+            && (self.entity.is_none() || other.entity.is_none() || self.entity == other.entity)
+    }
+}
+
+/// A queued pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub pr: u64,
+    /// The head commit that was enqueued. A new push means a new enqueue.
+    pub head: String,
+    pub touches: Vec<Touch>,
+}
+
+impl Entry {
+    pub fn overlaps(&self, other: &Entry) -> bool {
+        self.touches
+            .iter()
+            .any(|a| other.touches.iter().any(|b| a.overlaps(b)))
+    }
+}
+
+/// Something that happened, newest last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// `commit` (built on `base` and tested) became main.
+    Landed {
+        prs: Vec<u64>,
+        commit: String,
+        base: String,
+    },
+    /// The PR left the queue without landing.
+    Ejected { pr: u64, reason: String },
+}
+
+/// The whole queue, as stored in the queue ref.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// Queued PRs, in arrival order.
+    pub entries: Vec<Entry>,
+    /// Halves of failed batches still to try, first one next.
+    pub splits: Vec<Vec<u64>>,
+    /// Recent events, at most [`LOG_LIMIT`].
+    pub log: Vec<Event>,
+}
+
+impl State {
+    /// Queue `entry`, replacing an earlier entry for the same PR (a new
+    /// head goes to the back of the queue and must be tested afresh).
+    pub fn enqueue(&mut self, entry: Entry) {
+        self.remove(entry.pr);
+        self.entries.push(entry);
+    }
+
+    /// Take PR `pr` out of the queue. Returns whether it was queued.
+    pub fn remove(&mut self, pr: u64) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.pr != pr);
+        for split in &mut self.splits {
+            split.retain(|&p| p != pr);
+        }
+        self.splits.retain(|s| !s.is_empty());
+        before != self.entries.len()
+    }
+
+    fn entry(&self, pr: u64) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.pr == pr)
+    }
+
+    fn record(&mut self, event: Event) {
+        self.log.push(event);
+        if self.log.len() > LOG_LIMIT {
+            let extra = self.log.len() - LOG_LIMIT;
+            self.log.drain(..extra);
+        }
+    }
+
+    /// The PRs the next step will build: the first split with a queued PR,
+    /// else a fresh [`batch`].
+    pub fn next_batch(&self, max_batch: usize) -> Vec<u64> {
+        for split in &self.splits {
+            let live: Vec<u64> = split
+                .iter()
+                .copied()
+                .filter(|&p| self.entry(p).is_some())
+                .collect();
+            if !live.is_empty() {
+                return live;
+            }
+        }
+        batch(&self.entries, max_batch)
+    }
+}
+
+/// Pick the next batch from `entries` (queue order): up to `max_batch` PRs,
+/// none overlapping another in the batch or an earlier PR left out.
+pub fn batch(entries: &[Entry], max_batch: usize) -> Vec<u64> {
+    let max_batch = max_batch.max(1);
+    let mut taken: Vec<&Entry> = Vec::new();
+    let mut skipped: Vec<&Entry> = Vec::new();
+    for e in entries {
+        if taken.len() == max_batch {
+            break;
+        }
+        if taken.iter().chain(&skipped).any(|t| t.overlaps(e)) {
+            skipped.push(e);
+        } else {
+            taken.push(e);
+        }
+    }
+    taken.iter().map(|e| e.pr).collect()
+}
+
+/// The result of building a batch on main.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Build {
+    /// The batch merged cleanly into this candidate commit.
+    Merged(String),
+    /// The batch does not merge cleanly as a whole; it is bisected.
+    Conflict(String),
+    /// This PR can never land as queued (head missing, no common history,
+    /// semantic findings in strict mode); it is ejected.
+    Reject { pr: u64, reason: String },
+}
+
+/// The result of testing a candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Fail(String),
+}
+
+/// Git, the test runner and the remote, as the engine sees them.
+pub trait Backend {
+    /// The current tip of main.
+    fn tip(&mut self) -> Result<String>;
+    /// Merge `batch` (in order) onto `tip`.
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build>;
+    /// Test `candidate`, built on `tip` from `batch`.
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict>;
+    /// Move main from `tip` to `candidate` if main is still at `tip`.
+    /// Returns false (and changes nothing) if main moved.
+    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool>;
+}
+
+/// What one [`step`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// The queue is empty.
+    Idle,
+    /// `commit`, built on `base` from these PRs at these heads, is main now.
+    Landed {
+        prs: Vec<(u64, String)>,
+        commit: String,
+        base: String,
+    },
+    /// PR `pr` at `head` left the queue without landing.
+    Ejected {
+        pr: u64,
+        head: String,
+        reason: String,
+    },
+    /// The batch failed and was split for bisection.
+    Split {
+        left: Vec<u64>,
+        right: Vec<u64>,
+        reason: String,
+    },
+    /// Main moved after the batch was built; nothing changed, try again.
+    MainMoved,
+}
+
+/// Build, test and (if green) land the next batch, and record the outcome
+/// in `state` (see [`apply`]). On error, `state` is unchanged and nothing
+/// landed.
+pub fn step(state: &mut State, backend: &mut dyn Backend, max_batch: usize) -> Result<Step> {
+    let outcome = decide(state, backend, max_batch)?;
+    apply(state, &outcome);
+    Ok(outcome)
+}
+
+fn decide(state: &State, backend: &mut dyn Backend, max_batch: usize) -> Result<Step> {
+    let prs = state.next_batch(max_batch);
+    if prs.is_empty() {
+        return Ok(Step::Idle);
+    }
+    let entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
+    let tip = backend.tip()?;
+    let failure = match backend.build(&tip, &entries)? {
+        Build::Reject { pr, reason } => {
+            let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
+            return Ok(Step::Ejected { pr, head, reason });
+        }
+        Build::Conflict(reason) => reason,
+        Build::Merged(candidate) => match backend.test(&tip, &candidate, &entries)? {
+            Verdict::Fail(reason) => reason,
+            Verdict::Pass => {
+                if !backend.land(&tip, &candidate)? {
+                    return Ok(Step::MainMoved);
+                }
+                return Ok(Step::Landed {
+                    prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
+                    commit: candidate,
+                    base: tip,
+                });
+            }
+        },
+    };
+    if let [one] = entries[..] {
+        return Ok(Step::Ejected {
+            pr: one.pr,
+            head: one.head.clone(),
+            reason: failure,
+        });
+    }
+    let (left, right) = prs.split_at(prs.len() / 2);
+    Ok(Step::Split {
+        left: left.to_vec(),
+        right: right.to_vec(),
+        reason: failure,
+    })
+}
+
+/// Record `outcome` in `state`. Works on a state reloaded after another
+/// process changed the queue meanwhile: a PR re-enqueued with a new head is
+/// left queued (its new head was neither tested nor landed).
+pub fn apply(state: &mut State, outcome: &Step) {
+    let same_head =
+        |state: &State, pr: u64, head: &str| state.entry(pr).is_some_and(|e| e.head == head);
+    match outcome {
+        Step::Idle | Step::MainMoved => {}
+        Step::Landed { prs, commit, base } => {
+            for (pr, head) in prs {
+                if same_head(state, *pr, head) {
+                    state.remove(*pr);
+                }
+            }
+            state.record(Event::Landed {
+                prs: prs.iter().map(|(pr, _)| *pr).collect(),
+                commit: commit.clone(),
+                base: base.clone(),
+            });
+        }
+        Step::Ejected { pr, head, reason } => {
+            if same_head(state, *pr, head) {
+                state.remove(*pr);
+                state.record(Event::Ejected {
+                    pr: *pr,
+                    reason: reason.clone(),
+                });
+            }
+        }
+        Step::Split { left, right, .. } => {
+            let used = |s: &Vec<u64>| s.iter().any(|p| left.contains(p) || right.contains(p));
+            state.splits.retain(|s| !used(s));
+            state.splits.insert(0, right.clone());
+            state.splits.insert(0, left.clone());
+        }
+    }
+    // Splits only ever name queued PRs.
+    let queued: Vec<u64> = state.entries.iter().map(|e| e.pr).collect();
+    for split in &mut state.splits {
+        split.retain(|p| queued.contains(p));
+    }
+    state.splits.retain(|s| !s.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(pr: u64, touches: &[(&str, Option<&str>)]) -> Entry {
+        Entry {
+            pr,
+            head: format!("h{pr}"),
+            touches: touches
+                .iter()
+                .map(|(p, e)| Touch {
+                    path: p.to_string(),
+                    entity: e.map(str::to_string),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn overlap_rules() {
+        let cases = [
+            (Touch::entity("a.ts", "f"), Touch::entity("a.ts", "f"), true),
+            (
+                Touch::entity("a.ts", "f"),
+                Touch::entity("a.ts", "g"),
+                false,
+            ),
+            (Touch::entity("a.ts", "f"), Touch::file("a.ts"), true),
+            (Touch::file("a.ts"), Touch::file("a.ts"), true),
+            (Touch::file("a.ts"), Touch::file("b.ts"), false),
+            (
+                Touch::entity("a.ts", "f"),
+                Touch::entity("b.ts", "f"),
+                false,
+            ),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(a.overlaps(&b), want, "{a:?} vs {b:?}");
+            assert_eq!(b.overlaps(&a), want, "{b:?} vs {a:?}");
+        }
+    }
+
+    #[test]
+    fn batch_skips_overlaps_and_keeps_their_order() {
+        let entries = vec![
+            entry(1, &[("a.ts", Some("f"))]),
+            entry(2, &[("a.ts", Some("f"))]), // overlaps 1
+            entry(3, &[("a.ts", Some("g"))]),
+            entry(4, &[("b.py", None), ("a.ts", Some("f"))]), // overlaps 1 and 2
+            entry(5, &[("c.go", Some("F"))]),
+        ];
+        assert_eq!(batch(&entries, 10), vec![1, 3, 5]);
+        assert_eq!(batch(&entries, 2), vec![1, 3]);
+        assert_eq!(batch(&entries, 0), vec![1]);
+        // Without 1, 2 goes first and 4 still waits behind it.
+        assert_eq!(batch(&entries[1..], 10), vec![2, 3, 5]);
+        // A PR that overlaps only a skipped PR waits behind it too.
+        let chain = vec![
+            entry(1, &[("a", None)]),
+            entry(2, &[("a", None), ("b", None)]),
+            entry(3, &[("b", None)]),
+        ];
+        assert_eq!(batch(&chain, 10), vec![1]);
+    }
+
+    #[test]
+    fn enqueue_replaces_and_remove_cleans_splits() {
+        let mut s = State::default();
+        s.enqueue(entry(1, &[]));
+        s.enqueue(entry(2, &[]));
+        s.splits = vec![vec![1], vec![2]];
+        s.enqueue(entry(1, &[("x", None)]));
+        assert_eq!(
+            s.entries.iter().map(|e| e.pr).collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        assert_eq!(s.splits, vec![vec![2]]);
+        assert!(s.remove(2));
+        assert!(!s.remove(2));
+        assert!(s.splits.is_empty());
+    }
+
+    #[test]
+    fn log_is_capped() {
+        let mut s = State::default();
+        for pr in 0..(LOG_LIMIT as u64 + 7) {
+            s.record(Event::Ejected {
+                pr,
+                reason: String::new(),
+            });
+        }
+        assert_eq!(s.log.len(), LOG_LIMIT);
+        assert_eq!(
+            s.log[0],
+            Event::Ejected {
+                pr: 7,
+                reason: String::new()
+            }
+        );
+    }
+}

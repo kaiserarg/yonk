@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk why --json",
+  "description": "One line of JSON on stdout after `yonk why --json [<path>...]`: per unmerged file in the index, why yonk left it conflicted (the `yonk bench --why` reasons) and the next step. An empty `files` list when nothing is conflicted.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/why" },
+    "schema_version": { "const": 1 },
+    "files": {
+      "type": "array",
+      "description": "Sorted by repository path.",
+      "items": {
+        "type": "object",
+        "required": ["path", "reason", "detail", "entity", "routed", "next"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "description": "The conflicted file, relative to the current directory." },
+          "reason": { "enum": ["repo_attribute", "unsupported_file", "parse_error", "same_entity_both_sides", "delete_vs_edit", "toplevel_region", "delete_vs_change", "structured_clash", "caught_break", "other"] },
+          "detail": { "type": ["string", "null"], "description": "repo_attribute: the repo's own setting that decides the file (`merge=union`, `merge=<driver>`, `-merge` or `merge=binary`, which `yonk setup` keeps, or `!merge`, `merge`, `merge=text` from a `.gitattributes` below the root or `info/attributes`, which `yonk setup` cannot override; `next` names that file); unsupported_file: the extension or file name; structured_clash: `<format>:<key path>`; same_entity_both_sides: `nested_insert` when every conflict block is two insertions at the same place and one side's lines start or end the other's (often a PR stacked on one already merged), `both_inserted` when every block is two different insertions, null otherwise; other: a short cause; null otherwise." },
+          "entity": { "type": ["string", "null"], "description": "same_entity_both_sides and delete_vs_edit: the entity a conflict block lies in; null otherwise." },
+          "routed": { "type": "boolean", "description": "Whether the file's `merge` attribute routes it to the yonk driver." },
+          "next": { "type": "string", "description": "The next step, with the command to run when there is one (the same text as the text output)." }
+        }
+      }
+    }
+  }
+}

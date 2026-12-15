@@ -1,0 +1,4 @@
+Bead yonk-bpqq. Both sides delete `drain`, the only member, and each adds
+a different one in its place. Both were first in their class, with no
+blank line before them; in the result `shift` follows `push`, and with no
+separator anywhere in the file to copy, it gets one blank line.

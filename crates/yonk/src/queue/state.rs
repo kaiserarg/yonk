@@ -1,0 +1,257 @@
+//! Queue state on disk: JSON in a commit on the ref [`QUEUE_REF`], so the
+//! queue needs no server. Each save is a new commit whose parent is the
+//! state it replaces, and the ref moves by compare-and-swap (`git
+//! update-ref <ref> <new> <old>` locally, a non-forced push remotely), so two
+//! writers can never silently overwrite each other.
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
+
+use super::engine::{Entry, Event, State, Touch};
+use super::git::Git;
+
+/// The ref that holds the queue.
+pub const QUEUE_REF: &str = "refs/yonk/queue";
+/// The file inside the state commit.
+const FILE: &str = "queue.json";
+const VERSION: u64 = 1;
+
+/// The queue state plus the commit it was read from (for compare-and-swap).
+pub struct Stored {
+    pub state: State,
+    pub commit: Option<String>,
+}
+
+/// Read the queue, from `remote` if given (its ref wins over the local one).
+pub fn load(git: &Git, remote: Option<&str>) -> Result<Stored> {
+    let commit = match remote {
+        Some(remote) => {
+            let listed = git.run(&["ls-remote", "--", remote, QUEUE_REF])?;
+            match listed.split_whitespace().next() {
+                None => None,
+                Some(id) => {
+                    let spec = format!("+{QUEUE_REF}:{QUEUE_REF}");
+                    git.run(&["fetch", "--quiet", "--no-tags", remote, &spec])?;
+                    Some(id.to_string())
+                }
+            }
+        }
+        None => git.rev_parse(QUEUE_REF)?,
+    };
+    let state = match &commit {
+        None => State::default(),
+        Some(c) => {
+            let text = git.run(&["cat-file", "blob", &format!("{c}:{FILE}")])?;
+            from_json(&text).with_context(|| format!("reading the queue state in {QUEUE_REF}"))?
+        }
+    };
+    Ok(Stored { state, commit })
+}
+
+/// Save `state` over `stored.commit`. Fails if the queue ref moved since it
+/// was loaded (another queue process wrote it): reload and retry.
+pub fn save(
+    git: &Git,
+    remote: Option<&str>,
+    old: Option<&str>,
+    state: &State,
+    why: &str,
+) -> Result<String> {
+    let text = serde_json::to_string_pretty(&to_json(state))? + "\n";
+    let blob = git.run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
+    let tree = git.run_stdin(
+        &["mktree"],
+        format!("100644 blob {}\t{FILE}\n", blob.trim()).as_bytes(),
+    )?;
+    let mut args = vec!["commit-tree", tree.trim(), "-m", why];
+    if let Some(old) = old {
+        args.extend(["-p", old]);
+    }
+    let commit = git.run(&args)?.trim().to_string();
+    match remote {
+        None => {
+            let ok = git.update_ref(QUEUE_REF, &commit, old)?;
+            if !ok {
+                bail!("the queue changed while this command ran; run it again");
+            }
+        }
+        Some(remote) => {
+            // A non-forced push only succeeds as a fast-forward of the state
+            // we read, so it is a compare-and-swap on the remote ref.
+            let spec = format!("{commit}:{QUEUE_REF}");
+            if git.run(&["push", "--quiet", remote, &spec]).is_err() {
+                bail!("the remote queue changed while this command ran; run it again");
+            }
+            git.run(&["update-ref", QUEUE_REF, &commit])?;
+        }
+    }
+    Ok(commit)
+}
+
+pub fn to_json(state: &State) -> Value {
+    let entries: Vec<Value> = state
+        .entries
+        .iter()
+        .map(|e| {
+            let touches: Vec<Value> = e
+                .touches
+                .iter()
+                .map(|t| json!({"path": t.path, "entity": t.entity}))
+                .collect();
+            json!({"pr": e.pr, "head": e.head, "touches": touches})
+        })
+        .collect();
+    let log: Vec<Value> = state
+        .log
+        .iter()
+        .map(|ev| match ev {
+            Event::Landed { prs, commit, base } => {
+                json!({"event": "landed", "prs": prs, "commit": commit, "base": base})
+            }
+            Event::Ejected { pr, reason } => {
+                json!({"event": "ejected", "pr": pr, "reason": reason})
+            }
+        })
+        .collect();
+    json!({
+        "version": VERSION,
+        "entries": entries,
+        "splits": state.splits,
+        "log": log,
+    })
+}
+
+pub fn from_json(text: &str) -> Result<State> {
+    let v: Value = serde_json::from_str(text).context("queue state is not JSON")?;
+    let obj = v.as_object().context("queue state is not an object")?;
+    let version = obj.get("version").and_then(Value::as_u64).unwrap_or(0);
+    if version != VERSION {
+        bail!("unsupported queue state version {version} (this yonk reads {VERSION})");
+    }
+    let mut state = State::default();
+    for e in array(obj, "entries")? {
+        let e = e.as_object().context("queue entry is not an object")?;
+        let mut touches = Vec::new();
+        for t in array(e, "touches")? {
+            let t = t.as_object().context("touch is not an object")?;
+            touches.push(Touch {
+                path: string(t, "path")?,
+                entity: match t.get("entity") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(v.as_str().context("touch entity is not a string")?.into()),
+                },
+            });
+        }
+        state.entries.push(Entry {
+            pr: number(e, "pr")?,
+            head: string(e, "head")?,
+            touches,
+        });
+    }
+    for s in array(obj, "splits")? {
+        let s = s.as_array().context("split is not an array")?;
+        let prs = s
+            .iter()
+            .map(|p| p.as_u64().context("split holds a non-number"))
+            .collect::<Result<Vec<u64>>>()?;
+        state.splits.push(prs);
+    }
+    for ev in array(obj, "log")? {
+        let ev = ev.as_object().context("log event is not an object")?;
+        state
+            .log
+            .push(match ev.get("event").and_then(Value::as_str) {
+                Some("landed") => Event::Landed {
+                    prs: array(ev, "prs")?
+                        .iter()
+                        .map(|p| p.as_u64().context("landed PR is not a number"))
+                        .collect::<Result<_>>()?,
+                    commit: string(ev, "commit")?,
+                    base: string(ev, "base")?,
+                },
+                Some("ejected") => Event::Ejected {
+                    pr: number(ev, "pr")?,
+                    reason: string(ev, "reason")?,
+                },
+                other => bail!("unknown queue event {other:?}"),
+            });
+    }
+    Ok(state)
+}
+
+fn array<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a [Value]> {
+    match obj.get(key) {
+        None => Ok(&[]),
+        Some(v) => Ok(v
+            .as_array()
+            .with_context(|| format!("`{key}` is not an array"))?),
+    }
+}
+
+fn string(obj: &Map<String, Value>, key: &str) -> Result<String> {
+    Ok(obj
+        .get(key)
+        .and_then(Value::as_str)
+        .with_context(|| format!("`{key}` is missing or not a string"))?
+        .to_string())
+}
+
+fn number(obj: &Map<String, Value>, key: &str) -> Result<u64> {
+    obj.get(key)
+        .and_then(Value::as_u64)
+        .with_context(|| format!("`{key}` is missing or not a number"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trip() {
+        let state = State {
+            entries: vec![
+                Entry {
+                    pr: 7,
+                    head: "abc".into(),
+                    touches: vec![Touch::entity("a.ts", "f"), Touch::file("b.txt")],
+                },
+                Entry {
+                    pr: 9,
+                    head: "def".into(),
+                    touches: vec![],
+                },
+            ],
+            splits: vec![vec![7], vec![9]],
+            log: vec![
+                Event::Landed {
+                    prs: vec![1, 2],
+                    commit: "c".into(),
+                    base: "b".into(),
+                },
+                Event::Ejected {
+                    pr: 3,
+                    reason: "tests failed".into(),
+                },
+            ],
+        };
+        let text = serde_json::to_string(&to_json(&state)).unwrap();
+        assert_eq!(from_json(&text).unwrap(), state);
+    }
+
+    #[test]
+    fn bad_state_is_an_error_not_a_panic() {
+        for text in [
+            "",
+            "[]",
+            "{}",
+            r#"{"version": 2}"#,
+            r#"{"version": 1, "entries": [{"pr": "x"}]}"#,
+            r#"{"version": 1, "entries": 3}"#,
+            r#"{"version": 1, "splits": [["a"]]}"#,
+            r#"{"version": 1, "log": [{"event": "exploded"}]}"#,
+        ] {
+            assert!(from_json(text).is_err(), "{text:?}");
+        }
+        assert_eq!(from_json(r#"{"version": 1}"#).unwrap(), State::default());
+    }
+}

@@ -1,0 +1,4 @@
+chartjs/Chart.js merge 1402106 (https://github.com/chartjs/Chart.js/commit/14021069c39814f0dba119acc1ca03f36700ff22), file src/controllers/controller.doughnut.js, reduced: ours deletes the setHoverStyle member of an object literal, theirs edits its body. A real delete-vs-edit conflict: it must keep conflicting once statements merge inside entities.
+class: delete_vs_edit
+today: conflict
+target: conflict

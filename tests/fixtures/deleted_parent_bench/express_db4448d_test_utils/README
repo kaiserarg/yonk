@@ -1,0 +1,1 @@
+expressjs/express merge db4448d (https://github.com/expressjs/express/commit/db4448dda88f23dccb6f4f6f19481dda0b39e31a), file test/utils.js (MIT). Ours deletes the utils.escape, parseParams, parseAccept and accepts suites; theirs adds a test to utils.accepts. Yonk must conflict, and each side of the conflict must parse (beads yonk-89pk, yonk-elx5).

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk who --json",
+  "description": "One line of JSON on stdout after `yonk who --json`: the live claims, optionally filtered by a target.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "claims"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/who" },
+    "schema_version": { "const": 1 },
+    "claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "required": ["agent", "branch", "path", "symbol", "intent", "created_at", "ttl_secs", "expires_at"],
+      "additionalProperties": false,
+      "properties": {
+        "agent": { "type": "string" },
+        "branch": { "type": "string" },
+        "path": { "type": "string" },
+        "symbol": { "type": ["string", "null"] },
+        "intent": { "enum": ["replace", "extend", "remove", "read"], "description": "What the claiming agent plans to do with the target." },
+        "created_at": { "type": "integer", "minimum": 0, "description": "Unix seconds." },
+        "ttl_secs": { "type": "integer", "minimum": 0 },
+        "expires_at": { "type": "integer", "minimum": 0, "description": "Unix seconds: created_at + ttl_secs." }
+      }
+    }
+  }
+}

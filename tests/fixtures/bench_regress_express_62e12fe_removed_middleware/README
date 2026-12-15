@@ -1,0 +1,11 @@
+expressjs/express merge 62e12fe (https://github.com/expressjs/express/commit/62e12fe7105b552e70f32a9b288dcaf695f04737), file lib/express.js, minimised (also merge 302a6152b4f6): the benchmark's false clean merge. Yonk must conflict. expected.js is git's conflicted merge-file result.
+expect: conflict
+
+Ours (5.x) deletes the anonymous top-level `[ 'b', ... ].forEach(...)`
+statement that makes removed names throw. Theirs edits it (drops `'b'`,
+writes `;[`) and adds `exports.b = require('b');` on the line above. The
+statement is folded into the unit before it, so on theirs it moves from the
+`exports.a` unit into the new `exports.b` one: Yonk read `exports.a` as the
+same edit on both sides and `exports.b` as a plain addition, and silently
+brought the deleted statement back (bead yonk-slg.40). Git conflicts
+(delete versus modify), and so must Yonk.

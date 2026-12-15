@@ -1,0 +1,30 @@
+export function render0(props: Props): string {
+  const name = props.name ?? 'item0';
+  return `<div class="r0">${name}</div>`;
+}
+
+export function render1(props: Props): string {
+  const name = props.name ?? 'item1';
+  return `<div class="r1">${name}</div>`;
+}
+
+export function render2(props: Props): string {
+  const name = props.name ?? 'item2';
+  return `<div class="r2">${name}</div>`;
+}
+
+export function render3(props: Props): string {
+  const name = props.name ?? 'item3';
+  return `<div class="r3">${name}</div>`;
+}
+
+export function render4(props: Props): string {
+  const name = props.name ?? 'item4';
+  return `<div class="r4">${name}</div>`;
+}
+
+export function render5(props: Props): string {
+  const name = props.name ?? 'item5';
+  return `<div class="r5">${name}</div>`;
+}
+

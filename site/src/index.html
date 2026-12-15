@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yonk: semantic merge for parallel AI coding agents</title>
+<meta name="description" content="Yonk is an open-source Git merge driver that merges code function by function, so parallel AI coding agents stop hitting false conflicts, and flags the semantic breaks Git merges silently.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#08090a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="#main" aria-label="Yonk home"><span class="ylogo"><span>yonk</span></span></a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#benchmark">Benchmark</a></li>
+        <li><a href="#quickstart">Quickstart</a></li>
+        <li><a href="#agents">Agents</a></li>
+      </ul>
+    </nav>
+    <div class="top-actions">
+      <a class="gh" href="{{REPO}}">GitHub</a>
+      <a class="button" href="#quickstart">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow"><b>pre-alpha</b>Open source, Apache-2.0</p>
+          <h1 id="hero-title">Merge code function by function, <em>not line by line.</em></h1>
+        </div>
+        <div>
+          <p class="lede">Yonk is a Git merge driver for parallel AI coding agents. Two agents that add or edit different functions of one file stop getting a false conflict, and Yonk flags the semantic breaks a plain Git merge lets through. TypeScript, JavaScript, Python and Go are merged entity by entity; every other file gets Git's normal line merge.</p>
+          <div class="cta">
+            <a class="button" href="#quickstart">Install in 30 seconds</a>
+            <code class="inst"><span aria-hidden="true">$</span>npm install -g yonk-cli</code>
+            <a class="button ghost" href="{{REPO}}">Source on GitHub</a>
+            <a class="button ghost" href="https://codespaces.new/kaiserarg/yonk?quickstart=1">Open in GitHub Codespaces</a>
+          </div>
+        </div>
+      </div>
+
+      <figure class="merge" aria-labelledby="merge-caption">
+        <figcaption id="merge-caption"><span>A three-way merge of <code>src/auth.ts</code>: two agents each add a function after <code>login</code>.</span><span class="status"><span class="pip"></span>Git conflicts, Yonk merges clean</span></figcaption>
+        <div class="merge-inputs">
+          <div class="pane">
+            <h2 class="pane-title"><span class="tag">base</span> common ancestor</h2>
+            <pre><code>{{HERO_BASE}}</code></pre>
+          </div>
+          <div class="pane">
+            <h2 class="pane-title"><span class="tag ours">ours</span> agent A adds <code>logout</code></h2>
+            <pre><code>{{HERO_OURS}}</code></pre>
+          </div>
+          <div class="pane">
+            <h2 class="pane-title"><span class="tag theirs">theirs</span> agent B adds <code>refresh</code></h2>
+            <pre><code>{{HERO_THEIRS}}</code></pre>
+          </div>
+        </div>
+        <div class="merge-results">
+          <div class="pane result bad">
+            <h2 class="pane-title"><span class="tag">git merge</span> conflict, merge stops</h2>
+            <pre><code>{{HERO_GIT}}</code></pre>
+          </div>
+          <div class="pane result good">
+            <h2 class="pane-title"><span class="tag">yonk</span> clean, both functions kept</h2>
+            <pre><code>{{HERO_YONK}}</code></pre>
+          </div>
+        </div>
+      </figure>
+      <p class="fineprint">Real output of <code>git merge-file</code> and <code>yonk merge</code> on these three files; <code>site/test_site.py</code> re-runs both.</p>
+
+      <ul class="metrics">
+        <li><strong>By function</strong><span>TypeScript, JavaScript, Python, Go</span></li>
+        <li><strong>Safe fallback</strong><span>Git&rsquo;s line merge whenever Yonk can&rsquo;t prove a result</span></li>
+        <li><strong>One binary</strong><span>Rust, no network, no telemetry</span></li>
+        <li><strong>Your number</strong><span><code>yonk bench</code> on your own history</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="sec">
+      <div class="intro">
+        <p class="kicker">Product</p>
+        <h2 id="how-title">How it works</h2>
+        <p>Git compares lines. Yonk parses every version into functions, classes and imports, and merges each one on its own.</p>
+        <p><a href="{{REPO}}/blob/main/docs/HOW_IT_WORKS.md">Every step, with diagrams, and every case where Yonk falls back to Git</a></p>
+      </div>
+      <ol class="cells">
+        <li><span class="n" aria-hidden="true">01</span><h3>Parse each version once</h3><p>Yonk parses base, ours and theirs with tree-sitter and splits each file into entities: functions, classes, methods, types, constants and import blocks.</p></li>
+        <li><span class="n" aria-hidden="true">02</span><h3>Match and merge entities</h3><p>Entities changed on one side are taken from that side; additions from both sides are both kept. Only an entity both sides changed goes through a line merge.</p></li>
+        <li><span class="n" aria-hidden="true">03</span><h3>Fall back when in doubt</h3><p>If any version fails to parse, or the merged result no longer parses, Yonk returns Git's own line merge. When no entity moved and the line merge is clean, the output is byte for byte what Git writes.</p></li>
+        <li><span class="n" aria-hidden="true">04</span><h3>Check the result</h3><p><code>yonk check</code> runs after a merge and flags breaks across files, such as a rename on one branch and a new call to the old name on the other.</p></li>
+      </ol>
+
+      <figure class="demo full">
+        <img src="demo.gif" width="{{DEMO_WIDTH}}" height="{{DEMO_HEIGHT}}" loading="lazy" decoding="async" alt="yonk demo: 8 agent branches merged into main with plain git (3 conflicts, 1 silent break), then with Yonk (0 conflicts, the break flagged)">
+        <figcaption><code>yonk demo</code>: eight scripted agent branches, merged with Git and then with Yonk. Runs offline on your machine.</figcaption>
+      </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="benchmark" aria-labelledby="bench-title">
+    <div class="wrap">
+      <div class="sec">
+      <div class="intro">
+        <p class="kicker">Benchmark</p>
+        <h2 id="bench-title">Git versus Yonk on real merges</h2>
+      </div>
+      <div>
+        <p class="lede">{{BENCH_HEADLINE}}</p>
+      </div>
+      <div class="full">
+      {{BENCH_TABLE}}
+      </div>
+      {{BENCH_BY_KIND}}
+      <div class="full">
+      <p>Each repository's past two-parent merges were replayed twice: once with Git's line merge and once with Yonk as the merge driver. Conflicts count files in every language, including files Yonk cannot parse (such as <code>.md</code> or <code>.json</code>). {{BENCH_RUN}}</p>
+      <p><strong>Not a clean sweep.</strong> In the five-repo run of 1,500 merges in docs/BENCHMARK.md (bead yonk-9h9), 2 of the conflicts Yonk removed were checked by hand and found to be false clean merges: a rename next to new callers of the old name (express), and a field removed in another file (prometheus). Both are written up, with what <code>yonk check</code> catches today, in <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>. weave and Mergiraf have not been measured on the same merges yet; see <a href="{{REPO}}/blob/main/docs/COMPARISON.md">how Yonk compares</a>.</p>
+      <p>Run it on your own history: <code>yonk bench</code> replays your repository's past merges and prints how many conflicts Yonk would have removed.</p>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="quickstart" aria-labelledby="quick-title">
+    <div class="wrap">
+      <div class="sec">
+      <div class="intro">
+        <p class="kicker">Quickstart</p>
+        <h2 id="quick-title">Quickstart, in 30 seconds</h2>
+        <p>Three commands: install, turn it on, watch it merge.</p>
+      </div>
+      <div>
+      <ol class="quick">
+        <li>
+          <h3>Install the binary</h3>
+          <pre class="shell"><code>npm install -g yonk-cli      # or: cargo install yonk
+# or: curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh</code></pre>
+        </li>
+        <li>
+          <h3>Turn it on in a repository</h3>
+          <pre class="shell"><code>cd your-repo
+yonk init        # merge driver, plus hooks, skill and MCP server for the agents it finds</code></pre>
+          <p><code>yonk init --dry-run</code> shows the plan first; <code>yonk init --undo</code> takes it all back. <code>yonk setup</code> registers only the merge driver.</p>
+        </li>
+        <li>
+          <h3>See it work</h3>
+          <pre class="shell"><code>yonk demo        # 8 scripted agent branches, merged with git and then with yonk (offline)
+yonk bench       # replay this repo's past merges: conflicts yonk would remove</code></pre>
+          <p>Nothing to install: <a href="https://codespaces.new/kaiserarg/yonk?quickstart=1">open Yonk in GitHub Codespaces</a>, which starts with <code>yonk</code> on the <code>PATH</code>, and run <code>yonk demo</code> there.</p>
+        </li>
+      </ol>
+      <p class="after">From then on Git calls <code>yonk merge</code> by itself on every merge, rebase and cherry-pick. Yonk makes no network calls and sends no telemetry.</p>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="agents" aria-labelledby="agents-title">
+    <div class="wrap">
+      <div class="sec">
+      <div class="intro">
+        <p class="kicker">Agents</p>
+        <h2 id="agents-title">Set it up for your agent</h2>
+        <p><code>yonk init --agent</code> detects the harnesses a repository uses and installs everything on the right. To do it by hand, pick yours.</p>
+      </div>
+      <div>
+      <div class="tabs" data-tabs>
+        <div class="tablist" role="tablist" aria-label="Agent harness" hidden>
+          <button type="button" role="tab" id="tab-claude" aria-controls="panel-claude" aria-selected="true">Claude Code</button>
+          <button type="button" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" tabindex="-1">Codex</button>
+          <button type="button" role="tab" id="tab-cursor" aria-controls="panel-cursor" aria-selected="false" tabindex="-1">Cursor</button>
+          <button type="button" role="tab" id="tab-opencode" aria-controls="panel-opencode" aria-selected="false" tabindex="-1">OpenCode</button>
+          <button type="button" role="tab" id="tab-agentsmd" aria-controls="panel-agentsmd" aria-selected="false" tabindex="-1">AGENTS.md</button>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" tabindex="0">
+          <h3 class="panel-title">Claude Code</h3>
+          <pre class="shell"><code>yonk setup
+mkdir -p .claude/skills/yonk
+cp integrations/claude-code/skills/yonk/SKILL.md .claude/skills/yonk/SKILL.md
+claude mcp add yonk -- yonk mcp</code></pre>
+          <p>Optional: the pre-edit hook runs <code>yonk radar</code> before every edit, so the agent hears about a collision even when it forgot to look.</p>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-codex" aria-labelledby="tab-codex" tabindex="0">
+          <h3 class="panel-title">Codex</h3>
+          <pre class="shell"><code>yonk setup
+cat integrations/codex/AGENTS.snippet.md &gt;&gt; AGENTS.md
+codex mcp add yonk -- yonk mcp</code></pre>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-cursor" aria-labelledby="tab-cursor" tabindex="0">
+          <h3 class="panel-title">Cursor</h3>
+          <pre class="shell"><code>yonk setup
+mkdir -p .cursor/rules
+cp integrations/cursor/rules/yonk.mdc .cursor/rules/yonk.mdc
+cp integrations/cursor/mcp.json .cursor/mcp.json</code></pre>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-opencode" aria-labelledby="tab-opencode" tabindex="0">
+          <h3 class="panel-title">OpenCode</h3>
+          <pre class="shell"><code>yonk setup
+mkdir -p .opencode
+cp integrations/opencode/yonk.md .opencode/yonk.md
+# then add ".opencode/yonk.md" to "instructions" in opencode.json,
+# and the "mcp" entry from integrations/opencode/opencode.json</code></pre>
+          <p>No <code>opencode.json</code> yet? Copy <code>integrations/opencode/opencode.json</code> as it is.</p>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-agentsmd" aria-labelledby="tab-agentsmd" tabindex="0">
+          <h3 class="panel-title">Any agent that reads AGENTS.md</h3>
+          <pre class="shell"><code>yonk setup
+cat integrations/agents-md/AGENTS.snippet.md &gt;&gt; AGENTS.md</code></pre>
+        </div>
+      </div>
+      <p>Paths are relative to a checkout of the Yonk repository. Details for each harness: <a href="{{REPO}}/blob/main/integrations/README.md">integrations/README.md</a>. For language models: <a href="llms.txt">llms.txt</a> and <a href="llms-full.txt">llms-full.txt</a>.</p>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="closing-title">
+    <div class="wrap">
+      <div class="closing">
+        <h2 id="closing-title">Stop resolving conflicts<br>your agents didn&rsquo;t cause.</h2>
+        <div class="cta">
+          <code class="inst"><span aria-hidden="true">$</span>npm install -g yonk-cli</code>
+          <a class="button" href="#quickstart">Get started</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-row">
+      <span class="ylogo" aria-hidden="true"><span>yonk</span></span>
+      <span><a href="{{REPO}}">GitHub</a> &middot; <a href="#benchmark">Benchmark</a> &middot; <a href="{{REPO}}/blob/main/SECURITY.md">Security</a> &middot; <a href="{{REPO}}/blob/main/CHANGELOG.md">Changelog</a> &middot; <a href="llms.txt">llms.txt</a></span>
+      <span>Apache-2.0</span>
+    </div>
+    <p>Yonk is open source under the Apache-2.0 license, at <a href="{{REPO}}">github.com/kaiserarg/yonk</a>. This page loads nothing from third parties: no trackers, no web fonts, no analytics.</p>
+  </div>
+</footer>
+<script src="tabs.js" defer></script>
+</body>
+</html>

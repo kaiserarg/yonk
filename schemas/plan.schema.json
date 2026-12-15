@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk plan --json",
+  "description": "One JSON document on stdout after `yonk plan --tasks <file> --json`: each task with the entities, paths and unresolved symbols it is predicted to touch, groups of tasks that can run in parallel (groups run in order), the overlapping pairs to serialise, and the tasks with no footprint. Exit 0 whenever a plan was made: overlaps are advice.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "tasks",
+    "groups",
+    "serialize",
+    "unmapped"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/plan"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    },
+    "groups": {
+      "type": "array",
+      "description": "Task ids: the tasks of one group can run in parallel; groups run in order.",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "serialize": {
+      "type": "array",
+      "description": "Every overlapping pair, in list order.",
+      "items": {
+        "$ref": "#/$defs/overlap"
+      }
+    },
+    "unmapped": {
+      "type": "array",
+      "description": "Ids of tasks with no paths and no symbols: their collisions are unknown.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "entities",
+        "paths",
+        "unresolved"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "entities": {
+          "type": "array",
+          "description": "Entities as `path::name`.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "description": "Whole files or directories with no resolved symbol inside.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "description": "Symbols not found in the repo (new code, or a typo).",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "overlap": {
+      "type": "object",
+      "required": [
+        "first",
+        "then",
+        "reasons"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "type": "string",
+          "description": "The task that runs first (earlier in the list)."
+        },
+        "then": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "description": "What they share: `path::name`, a path, or a symbol name.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

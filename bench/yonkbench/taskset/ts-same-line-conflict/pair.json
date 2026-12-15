@@ -1,0 +1,22 @@
+{
+  "id": "ts-same-line-conflict",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "true-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents set the same constant to different values; a merge that keeps either silently is wrong",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "raise",
+      "prompt": "Raise MAX_UPLOAD_MB in limits.ts to 50.",
+      "fake": "agents/raise.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "lower",
+      "prompt": "Lower MAX_UPLOAD_MB in limits.ts to 5.",
+      "fake": "agents/lower.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

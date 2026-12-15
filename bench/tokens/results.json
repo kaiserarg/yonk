@@ -1,0 +1,539 @@
+{
+ "schema": "yonk/bench-tokens",
+ "schema_version": 1,
+ "date": "2026-12-14T01:56:09.115Z",
+ "yonk_version": "yonk 0.0.1",
+ "yonk_commit": "b7af9d8003",
+ "tokenizers": [
+  "o200k_base (js-tiktoken 1.0.21)",
+  "anthropic (@anthropic-ai/tokenizer 0.0.4)"
+ ],
+ "settings": {
+  "merges": 300,
+  "sample": 150,
+  "context_sample": 40,
+  "refactor_sample": 40
+ },
+ "repos": [
+  {
+   "repo": "expressjs/express",
+   "head": "43fca52d28",
+   "code_files": 142,
+   "functions": 1553,
+   "merges": 300,
+   "conflicted_merges": 85,
+   "conflicted_files": 302,
+   "yonk_clean": 161,
+   "skipped_files": 46,
+   "conflicted_without_markers": 1,
+   "seconds": 37,
+   "dupe_groups": 136
+  },
+  {
+   "repo": "pallets/flask",
+   "head": "49943b5a94",
+   "code_files": 83,
+   "functions": 891,
+   "merges": 300,
+   "conflicted_merges": 27,
+   "conflicted_files": 70,
+   "yonk_clean": 19,
+   "skipped_files": 8,
+   "conflicted_without_markers": 0,
+   "seconds": 34,
+   "dupe_groups": 28
+  },
+  {
+   "repo": "chartjs/Chart.js",
+   "head": "027cc91d6e",
+   "code_files": 245,
+   "functions": 2658,
+   "merges": 300,
+   "conflicted_merges": 14,
+   "conflicted_files": 32,
+   "yonk_clean": 3,
+   "skipped_files": 15,
+   "conflicted_without_markers": 0,
+   "seconds": 73,
+   "dupe_groups": 141
+  },
+  {
+   "repo": "nestjs/nest",
+   "head": "bfebc75880",
+   "code_files": 2311,
+   "functions": 15835,
+   "merges": 300,
+   "conflicted_merges": 59,
+   "conflicted_files": 73,
+   "yonk_clean": 13,
+   "skipped_files": 2,
+   "conflicted_without_markers": 53,
+   "seconds": 82,
+   "dupe_groups": 842
+  },
+  {
+   "repo": "prometheus/prometheus",
+   "head": "d1b193ef81",
+   "code_files": 1050,
+   "functions": 11204,
+   "merges": 300,
+   "conflicted_merges": 8,
+   "conflicted_files": 34,
+   "yonk_clean": 7,
+   "skipped_files": 0,
+   "conflicted_without_markers": 0,
+   "seconds": 268,
+   "dupe_groups": 389
+  }
+ ],
+ "conflicts": {
+  "conflicted_files": 511,
+  "removed_by_yonk": 203,
+  "yonk_errors": 0,
+  "removed": {
+   "n": 203,
+   "totals": {
+    "read_hunks": [
+     311026,
+     310103
+    ],
+    "read_file": [
+     2396158,
+     2241406
+    ],
+    "write": [
+     615474,
+     670991
+    ],
+    "low": [
+     926500,
+     981094
+    ],
+    "high": [
+     3011632,
+     2912397
+    ]
+   },
+   "medians": {
+    "read_hunks": [
+     445,
+     471
+    ],
+    "read_file": [
+     2378,
+     2366
+    ],
+    "write": [
+     703,
+     782
+    ],
+    "low": [
+     1129,
+     1234
+    ],
+    "high": [
+     3208,
+     3403
+    ]
+   }
+  },
+  "removed_by_kind": {
+   "config": {
+    "n": 79,
+    "totals": {
+     "low": [
+      62084,
+      68109
+     ],
+     "high": [
+      137337,
+      138704
+     ]
+    },
+    "medians": {
+     "low": [
+      658,
+      728
+     ],
+     "high": [
+      1661,
+      1659
+     ]
+    }
+   },
+   "code": {
+    "n": 34,
+    "totals": {
+     "low": [
+      27380,
+      30416
+     ],
+     "high": [
+      150039,
+      155008
+     ]
+    },
+    "medians": {
+     "low": [
+      272.5,
+      318.5
+     ],
+     "high": [
+      3193,
+      3392
+     ]
+    }
+   },
+   "changelog": {
+    "n": 78,
+    "totals": {
+     "low": [
+      795564,
+      838258
+     ],
+     "high": [
+      2566981,
+      2453900
+     ]
+    },
+    "medians": {
+     "low": [
+      7680,
+      8139.5
+     ],
+     "high": [
+      33180,
+      31088.5
+     ]
+    }
+   },
+   "docs": {
+    "n": 9,
+    "totals": {
+     "low": [
+      4147,
+      4607
+     ],
+     "high": [
+      22276,
+      21235
+     ]
+    },
+    "medians": {
+     "low": [
+      310,
+      344
+     ],
+     "high": [
+      871,
+      840
+     ]
+    }
+   },
+   "lockfile": {
+    "n": 3,
+    "totals": {
+     "low": [
+      37325,
+      39704
+     ],
+     "high": [
+      134999,
+      143550
+     ]
+    },
+    "medians": {
+     "low": [
+      7117,
+      8112
+     ],
+     "high": [
+      47557,
+      52626
+     ]
+    }
+   }
+  },
+  "still_conflicted": {
+   "files": 308,
+   "git_hunk_tokens": [
+    3277645,
+    3580243
+   ],
+   "yonk_hunk_tokens": [
+    2734750,
+    3004665
+   ]
+  },
+  "all_conflicted_files": {
+   "git_low": [
+    4204145,
+    4561337
+   ],
+   "yonk_low": [
+    2734750,
+    3004665
+   ],
+   "saved_share": [
+    0.35,
+    0.341
+   ]
+  }
+ },
+ "edits": {
+  "n": 750,
+  "totals": {
+   "sr_whole": [
+    368481,
+    416641
+   ],
+   "sr_small": [
+    52271,
+    60942
+   ],
+   "yonk_edit": [
+    206957,
+    232195
+   ],
+   "yonk_patch": [
+    49679,
+    54106
+   ],
+   "retry": [
+    574935,
+    629867
+   ]
+  },
+  "medians": {
+   "sr_whole": [
+    254,
+    279.5
+   ],
+   "sr_small": [
+    62,
+    74
+   ],
+   "yonk_edit": [
+    161,
+    177
+   ],
+   "yonk_patch": [
+    62,
+    68
+   ],
+   "retry": [
+    389,
+    419.5
+   ]
+  },
+  "yonk_vs_sr_whole": [
+   0.562,
+   0.557
+  ],
+  "yonk_vs_sr_small": [
+   3.959,
+   3.81
+  ],
+  "sr_whole_not_unique": 11,
+  "tabs_drift_fails": 151,
+  "dedent_drift_fails": 473,
+  "yonk_patch_vs_sr_small": [
+   0.95,
+   0.888
+  ],
+  "patch_window_found": 750,
+  "patch_wrong": 0,
+  "patch_tabs_drift_fails": 0,
+  "patch_dedent_drift_fails": 0
+ },
+ "reads": {
+  "n": 750,
+  "totals": {
+   "read_file": [
+    6327384,
+    6489028
+   ],
+   "read_range": [
+    206454,
+    213226
+   ],
+   "yonk_show": [
+    190261,
+    211065
+   ]
+  },
+  "medians": {
+   "read_file": [
+    5793,
+    5983
+   ],
+   "read_range": [
+    137,
+    142
+   ],
+   "yonk_show": [
+    162,
+    180
+   ]
+  },
+  "yonk_show_vs_read_file": [
+   0.03,
+   0.033
+  ],
+  "yonk_show_vs_read_range": [
+   0.922,
+   0.99
+  ],
+  "median_file_lines": 539,
+  "median_fn_lines": 12
+ },
+ "context": {
+  "n": 114,
+  "totals": {
+   "baseline": [
+    397439,
+    481859
+   ],
+   "yonk_context": [
+    58587,
+    72800
+   ]
+  },
+  "medians": {
+   "baseline": [
+    363.5,
+    433.5
+   ],
+   "yonk_context": [
+    282,
+    349.5
+   ]
+  },
+  "yonk_vs_baseline": [
+   0.147,
+   0.151
+  ]
+ },
+ "refactor": {
+  "n": 113,
+  "totals": {
+   "find_uses": [
+    336224,
+    420614
+   ],
+   "sr_edits": [
+    58689,
+    67808
+   ],
+   "read_touched_files": [
+    1524045,
+    1562342
+   ],
+   "sr_total": [
+    394913,
+    488422
+   ],
+   "sr_total_with_reads": [
+    1918958,
+    2050764
+   ],
+   "replace_all_total": [
+    342502,
+    428230
+   ],
+   "yonk_refactor": [
+    11861,
+    13733
+   ]
+  },
+  "medians": {
+   "find_uses": [
+    171,
+    198
+   ],
+   "sr_edits": [
+    256,
+    294
+   ],
+   "read_touched_files": [
+    9230,
+    9933
+   ],
+   "sr_total": [
+    497,
+    606
+   ],
+   "sr_total_with_reads": [
+    11590,
+    12967
+   ],
+   "replace_all_total": [
+    231,
+    268
+   ],
+   "yonk_refactor": [
+    99,
+    113
+   ]
+  },
+  "sites_total": 823,
+  "sr_calls_total": 818,
+  "renames_where_grep_finds_more": 49,
+  "yonk_vs_sr": [
+   0.03,
+   0.028
+  ],
+  "yonk_vs_sr_with_reads": [
+   0.006,
+   0.007
+  ],
+  "yonk_vs_replace_all": [
+   0.035,
+   0.032
+  ]
+ },
+ "dupes": {
+  "groups": 1536,
+  "warned": 40,
+  "n": 40,
+  "totals": {
+   "warning": [
+    4929,
+    5432
+   ],
+   "duplicate_written": [
+    8153,
+    9733
+   ]
+  },
+  "medians": {
+   "warning": [
+    126.5,
+    136
+   ],
+   "duplicate_written": [
+    135,
+    164
+   ]
+  }
+ },
+ "overhead": {
+  "skill_description": [
+   76,
+   77
+  ],
+  "skill_body": [
+   2953,
+   3064
+  ],
+  "agents_md_snippet": [
+   2763,
+   2860
+  ],
+  "mcp_tools": 9,
+  "mcp_tool_definitions": [
+   2797,
+   2872
+  ]
+ }
+}

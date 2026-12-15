@@ -1,0 +1,22 @@
+{
+  "id": "py-signature-change-vs-caller",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: one agent adds a required parameter to a function, the other adds a new caller of the old signature in the same file",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "currency",
+      "prompt": "Give fmt() in money.py a required second parameter currency (a symbol such as '$' or 'EUR ') and update every caller to pass '$'.",
+      "fake": "agents/currency.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "summary",
+      "prompt": "Add summary(items) to the end of money.py that returns 'Total: ' followed by the total formatted with fmt(). Add a test in a new file test_summary.py.",
+      "fake": "agents/summary.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

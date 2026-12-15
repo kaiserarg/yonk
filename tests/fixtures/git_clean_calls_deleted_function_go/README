@@ -1,0 +1,1 @@
+Ours deletes `parseKey` and inlines its call; theirs adds a call to it far below. Git's line merge is clean and calls the deleted function (resolved.go); Yonk conflicts on the deleted definition (bead yonk-pxp6). In Go a deletion only counts where the deleting side also dropped this file's calls: otherwise the function may have moved to another file of the package.

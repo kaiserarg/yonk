@@ -1,0 +1,183 @@
+name: PyPI
+
+# Pushing a tag v<version> (the same tags release.yml runs on) builds the
+# yonk-core Python wheels (crates/yonk-py, maturin, one abi3 wheel per
+# platform for CPython 3.9+) and an sdist, installs each native wheel into a
+# clean Python and runs crates/yonk-py/tests/smoke_wheel.py, and, for a
+# stable tag only, publishes them to PyPI as `yonk-core`.
+#
+# Pre-release tags (v1.2.3-rc.1) build and smoke-test the wheels but publish
+# nothing: TestPyPI would need its own trusted publisher, and a PyPI
+# pre-release would be offered to `pip install --pre` users.
+#
+# Publishing uses PyPI trusted publishing (OIDC): no token is stored. Only the
+# `publish` job gets `id-token: write`, inside the `pypi` environment. One-time
+# setup, by a maintainer, before the first stable tag: on pypi.org, add a
+# (pending) trusted publisher for the project `yonk-core` with owner
+# `kaiserarg`, repository `yonk`, workflow `pypi.yml` and environment `pypi`;
+# and create the `pypi` environment in the repository settings (Settings >
+# Environments; add required reviewers there if wanted). Until then the
+# publish job fails and nothing is uploaded; the builds still run.
+#
+# This is its own workflow, not a job in release.yml, so it stays out of that
+# file's way. It does not wait for the GitHub Release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Never run two uploads of the same tag at once, and never cancel one midway.
+concurrency:
+  group: pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-version:
+    name: check tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compare tag and workspace version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          if [ -z "$version" ]; then
+            echo "::error::no version in [workspace.package] of Cargo.toml"
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match workspace version v$version"
+            exit 1
+          fi
+          case "$version" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  wheels:
+    name: wheel (${{ matrix.key }})
+    needs: check-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - key: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64
+            manylinux: auto
+            smoke: true
+          - key: linux-aarch64
+            os: ubuntu-latest
+            target: aarch64
+            manylinux: auto
+          - key: macos-x86_64
+            os: macos-14
+            target: x86_64
+          - key: macos-aarch64
+            os: macos-14
+            target: aarch64
+            smoke: true
+          - key: windows-x64
+            os: windows-latest
+            target: x64
+            smoke: true
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # v5.6.0, pinned by commit.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      # v1.51.0, pinned by commit.
+      - name: Build the wheel
+        uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --out dist -m crates/yonk-py/Cargo.toml
+      - name: Smoke-test the wheel
+        if: matrix.smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ -x "$RUNNER_TEMP/venv/Scripts/python.exe" ]; then
+            py="$RUNNER_TEMP/venv/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/venv/bin/python"
+          fi
+          "$py" -m pip install --no-index --find-links dist yonk-core
+          # Run from outside the checkout so `import yonk` is the wheel.
+          cd "$RUNNER_TEMP"
+          "$py" "$GITHUB_WORKSPACE/crates/yonk-py/tests/smoke_wheel.py"
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pypi-${{ matrix.key }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: sdist
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # v1.51.0, pinned by commit.
+      - name: Build the sdist
+        uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38
+        with:
+          command: sdist
+          args: --out dist -m crates/yonk-py/Cargo.toml
+      # v4.6.2, pinned by commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pypi-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: publish yonk-core to PyPI
+    needs: [check-version, wheels, sdist]
+    # Stable tags only.
+    if: needs.check-version.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/yonk-core/${{ needs.check-version.outputs.version }}/
+    permissions:
+      # Trusted publishing: the OIDC token PyPI exchanges for a short-lived
+      # upload token. Nothing else.
+      id-token: write
+    steps:
+      # v4.3.0, pinned by commit.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: pypi-*
+          path: dist
+          merge-multiple: true
+      - name: List what is uploaded
+        run: ls -l dist
+      # v1.14.3, pinned by commit. Trusted publishing: no password input.
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b
+        with:
+          packages-dir: dist/
+          # A re-run after a partial upload skips the files already there.
+          skip-existing: true

@@ -1,0 +1,36 @@
+# Dogfood: run the Yonk check action (./action) on this repo's own PRs, with a
+# yonk binary built from the PR itself. Findings show up as warning annotations
+# on the PR's diff; they never fail the run. On a PR that conflicts with main,
+# the action's conflict forecast also posts (and updates in place) one comment
+# saying whether Yonk would merge the conflict.
+name: Yonk check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yonk-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Only this job may write, and only PR comments (the conflict forecast).
+    # On a fork's PR the token stays read-only; the forecast then just logs.
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p yonk
+      - uses: ./action
+        with:
+          yonk-path: target/release/yonk
+          conflict-comment: true

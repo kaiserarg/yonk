@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk policy check --json",
+  "description": "Pretty-printed JSON on stdout after `yonk policy check --base B --json`: the policy decision for the changes --head made since it forked from --base. Exit code 1 on `deny`. With no policy found, a short document with `policy: null` and a `note` instead.",
+  "schema_version": 1,
+  "oneOf": [
+    { "$ref": "#/$defs/decision" },
+    { "$ref": "#/$defs/no_policy" }
+  ],
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "required": ["schema", "schema_version", "policy", "base", "head", "actor", "action", "changes", "verdict", "violations"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/policy-check" },
+        "schema_version": { "const": 1 },
+        "policy": { "type": "string", "description": "Where the policy came from: the --config file, or `<base>:.yonk/policy.json`." },
+        "base": { "type": "string", "description": "The --base commit." },
+        "head": { "type": "string", "description": "The --head commit." },
+        "actor": { "enum": ["human", "agent", "bot"] },
+        "action": { "enum": ["merge", "push", "claim"] },
+        "changes": { "type": "integer", "minimum": 0 },
+        "verdict": { "$ref": "#/$defs/effect" },
+        "violations": { "type": "array", "items": { "$ref": "#/$defs/violation" } }
+      }
+    },
+    "no_policy": {
+      "type": "object",
+      "required": ["schema", "schema_version", "policy", "note", "verdict", "violations"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/policy-check" },
+        "schema_version": { "const": 1 },
+        "policy": { "type": "null" },
+        "note": { "type": "string" },
+        "verdict": { "const": "allow" },
+        "violations": { "type": "array", "maxItems": 0 }
+      }
+    },
+    "violation": {
+      "type": "object",
+      "required": ["rule", "effect", "path", "entity", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": { "type": "string" },
+        "effect": { "$ref": "#/$defs/effect" },
+        "path": { "type": "string" },
+        "entity": { "type": ["string", "null"] },
+        "message": { "type": ["string", "null"] }
+      }
+    },
+    "effect": { "enum": ["allow", "review", "deny"] }
+  }
+}

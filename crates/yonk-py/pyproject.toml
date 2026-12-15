@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+# Not the `yonk` CLI wheel: this is the in-process library.
+name = "yonk-core"
+description = "In-process Python bindings for Yonk, the entity-level semantic merge engine."
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.maturin]
+module-name = "yonk"
+features = ["python", "pyo3/extension-module"]

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk preview --json",
+  "description": "Pretty-printed JSON on stdout after `yonk preview <rev> --json`: a dry-run merge, per file changed on both sides. Exit code 1 when not `clean`.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "rev", "into", "base", "files", "total", "clean"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/preview" },
+    "schema_version": { "const": 1 },
+    "rev": { "type": "string", "description": "The revision merged, as given." },
+    "into": { "type": "string", "description": "The revision merged into, as given." },
+    "base": { "type": "string", "description": "The merge base commit." },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "renamed_from", "outcome", "strategy", "conflicts", "entities", "git_would_conflict"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "renamed_from": { "type": ["string", "null"] },
+          "outcome": { "enum": ["clean", "conflict"] },
+          "strategy": { "enum": ["entity", "structured", "line", "trivial", "delete", "rename", "location", "binary"] },
+          "conflicts": { "type": "integer", "minimum": 0 },
+          "entities": { "type": "array", "description": "Top-level entities left in conflict (best effort).", "items": { "type": "string" } },
+          "git_would_conflict": { "type": "boolean" }
+        }
+      }
+    },
+    "total": {
+      "type": "object",
+      "required": ["changed", "both", "clean", "conflicted", "git_would_conflict"],
+      "additionalProperties": false,
+      "properties": {
+        "changed": { "type": "integer", "minimum": 0 },
+        "both": { "type": "integer", "minimum": 0 },
+        "clean": { "type": "integer", "minimum": 0 },
+        "conflicted": { "type": "integer", "minimum": 0 },
+        "git_would_conflict": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "clean": { "type": "boolean" }
+  }
+}

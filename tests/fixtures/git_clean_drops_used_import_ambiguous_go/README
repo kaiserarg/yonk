@@ -1,0 +1,1 @@
+Bead yonk-enh0: ours adds a second `init` above the first, so duplicate keys shift and the merge falls back to git's line merge (Ambiguous). Ours also removed the `strings` import with its only use; theirs added `Low`, which uses it. Git's merge is clean and leaves `strings` unbound; Yonk conflicts.

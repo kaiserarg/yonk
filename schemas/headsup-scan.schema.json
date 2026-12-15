@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk headsup scan --json",
+  "description": "One JSON document on stdout after `yonk headsup scan --json`: this worktree's contract changes and how many heads-up notes were queued for each agent.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "agent", "branch", "default_branch", "dry_run", "changes", "sent", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/headsup-scan" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1 },
+    "agent": { "type": "string", "description": "This agent, the sender." },
+    "branch": { "type": "string", "description": "This worktree's branch, or `(detached)`." },
+    "default_branch": { "type": "string" },
+    "dry_run": { "type": "boolean", "description": "True with --dry-run: nothing was queued; `added` counts what would be." },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "entity", "kind", "before", "after"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "entity": { "type": "string", "description": "The entity's base name (`parse`, `Cart.add`)." },
+          "kind": { "enum": ["params", "return_type", "fields", "renamed", "removed", "visibility"] },
+          "before": { "type": ["string", "null"] },
+          "after": { "type": ["string", "null"] },
+          "new_name": { "type": "string", "description": "The new name of a renamed entity." }
+        }
+      }
+    },
+    "sent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["agent", "added", "found", "you"],
+        "additionalProperties": false,
+        "properties": {
+          "agent": { "type": "string" },
+          "added": { "type": "integer", "minimum": 0, "description": "New notes queued (already-queued notes are not counted)." },
+          "found": { "type": "integer", "minimum": 0, "description": "Notes the scan found for this agent." },
+          "you": { "type": "boolean", "description": "The notes are for this agent itself: callers on the default branch it has not updated." }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

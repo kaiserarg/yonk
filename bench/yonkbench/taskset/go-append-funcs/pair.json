@@ -1,0 +1,22 @@
+{
+  "id": "go-append-funcs",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a function at the end of one file and a test at the end of one test file",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "max",
+      "prompt": "Add Max(a, b int) int to mathx.go and a test at the end of mathx_test.go.",
+      "fake": "agents/max.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "min",
+      "prompt": "Add Min(a, b int) int to mathx.go and a test at the end of mathx_test.go.",
+      "fake": "agents/min.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

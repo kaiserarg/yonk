@@ -1,0 +1,9 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /work/py
+plugins: anyio-4.15.1
+collected 43 items
+
+test_calc.py ..........................................s                 [100%]
+
+======================== 42 passed, 1 skipped in 0.03s =========================

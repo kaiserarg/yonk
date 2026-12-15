@@ -1,0 +1,5 @@
+Bead yonk-9ke3. Theirs inserts `handle` right before `init`, glued to it, so
+`init` loses the blank line in front of it; ours edits `init`'s only line.
+A line merge of the `init` unit saw the dropped blank line and the edited
+line as one clash. The blank lines come from theirs (which placed `handle`),
+the code from ours.

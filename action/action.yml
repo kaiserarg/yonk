@@ -1,0 +1,165 @@
+# Yonk check: flag silent semantic breaks in a pull request.
+#
+# Merges the PR onto its base in memory (entity by entity, like the yonk merge
+# driver) and posts the semantic findings (broken references to renamed or
+# deleted symbols, duplicate definitions, functions edited on both sides) as
+# warning annotations. Findings never fail the job unless `strict: true`.
+#
+# On a PR that conflicts with its base, it also runs the conflict forecast
+# (integrations/github-action/forecast.py): Yonk's merge driver on each file
+# Git leaves in conflict, and one PR comment, updated in place, saying whether
+# Yonk would merge it. Advice only: it never fails the job. Opt out with
+# `conflict-comment: false`.
+#
+#   permissions:
+#     contents: read
+#     pull-requests: write      # for the forecast comment
+#   steps:
+#     - uses: actions/checkout@v4
+#       with:
+#         fetch-depth: 0        # the check needs the merge base
+#     - uses: kaiserarg/yonk/action@main
+#
+name: Yonk check
+description: Semantic merge checks for pull requests (broken references, duplicate definitions, both-edited functions).
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  base:
+    description: Base commit or ref. Default is the pull request's base commit.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: Head commit or ref. Default is the pull request's head commit.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  version:
+    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    required: false
+    default: latest
+  yonk-path:
+    description: Use this yonk binary instead of installing a release (e.g. one built in the workflow).
+    required: false
+    default: ""
+  strict:
+    description: Fail the step when there are findings.
+    required: false
+    default: "false"
+  working-directory:
+    description: The repository to check.
+    required: false
+    default: "."
+  conflict-comment:
+    description: >-
+      On a PR that conflicts with its base, post (or update) one comment saying
+      whether Yonk would merge the conflict. Set to `false` to opt out; the
+      forecast then only prints to the job log.
+    required: false
+    default: "true"
+  github-token:
+    description: "Token for the forecast comment. Needs `pull-requests: write`."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  findings:
+    description: Number of findings.
+    value: ${{ steps.check.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_PATH: ${{ inputs.yonk-path }}
+        YONK_VERSION: ${{ inputs.version }}
+        INSTALL_SH: ${{ github.action_path }}/../install.sh
+      run: |
+        set -euo pipefail
+        if [ -n "$YONK_PATH" ]; then
+          bin=$(cd "$(dirname "$YONK_PATH")" && pwd)/$(basename "$YONK_PATH")
+        else
+          export YONK_INSTALL_DIR="$RUNNER_TEMP/yonk-bin"
+          sh "$INSTALL_SH"
+          bin="$YONK_INSTALL_DIR/yonk"
+        fi
+        "$bin" --version
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Fetch the commits to compare
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: |
+        set -euo pipefail
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+          echo "::error title=yonk::no base/head: run on pull_request or set the base and head inputs"
+          exit 1
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --quiet --no-tags --unshallow origin || true
+        fi
+        for rev in "$BASE" "$HEAD"; do
+          if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+            git fetch --quiet --no-tags origin "$rev" || true
+          fi
+        done
+
+    - name: yonk check
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        STRICT: ${{ inputs.strict }}
+      run: |
+        # GitHub runs bash steps with -e; exit 2 (findings) must not abort.
+        set +e -uo pipefail
+        out="$RUNNER_TEMP/yonk-check.txt"
+        # Exit codes: 0 clear, 2 findings (a possible break), 1 error.
+        "$YONK" check --base "$BASE" --head "$HEAD" --format github > "$out"
+        code=$?
+        cat "$out"
+        # A usage error also exits 2 but prints no summary line.
+        if { [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; } || ! grep -q '^yonk check: ' "$out"; then
+          echo "::error title=yonk::yonk check failed (exit $code)"
+          exit 1
+        fi
+        n=$(grep -c '^::warning ' "$out" || true)
+        echo "findings=$n" >> "$GITHUB_OUTPUT"
+        if [ "$STRICT" = true ] && [ "$n" -gt 0 ]; then
+          echo "::error title=yonk::$n semantic finding(s); failing because strict is on"
+          exit 1
+        fi
+
+    # The conflict forecast (integrations/github-action/forecast.py). It runs
+    # even when strict findings failed the check above, and never fails the job.
+    - name: Conflict forecast
+      if: ${{ always() && steps.install.outputs.bin != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        CONFLICT_COMMENT: ${{ inputs.conflict-comment }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        FORECAST_PY: ${{ github.action_path }}/../integrations/github-action/forecast.py
+      run: |
+        set -u
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then exit 0; fi
+        # `${extra[@]+...}`: an empty array is "unbound" under set -u in bash 3.
+        extra=()
+        if [ "$CONFLICT_COMMENT" = false ]; then extra+=(--no-comment); fi
+        python3 "$FORECAST_PY" --yonk "$YONK" --base "$BASE" --head "$HEAD" ${extra[@]+"${extra[@]}"} \
+          || echo "::warning title=yonk conflict forecast::forecast failed; see the log"

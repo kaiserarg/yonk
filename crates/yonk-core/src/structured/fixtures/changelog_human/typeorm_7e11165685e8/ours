@@ -1,0 +1,17 @@
+# Changelog
+
+TypeORM follows a semantic versioning and until `1.0.0` breaking changes may appear in `0.x.x` versions,
+however since API is already quite stable we don't expect too much breaking changes.
+If we missed a note on some change or you have a questions on migrating from old version,
+feel free to ask us and community.
+
+## 0.2.13 (unreleased)
+
+### Bug Fixes
+
+* fixed json/jsonb column data types comparison ([#3496](https://github.com/typeorm/typeorm/issues/3496))
+* fixed signatures of `update`/`insert` methods, some `find*` methods in repositories, entity managers, BaseEntity and QueryBuilders
+
+### Features
+
+## 0.2.12 (2019-01-20)

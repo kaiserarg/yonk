@@ -1,0 +1,1656 @@
+//! Entity matching across base/ours/theirs. Owned by `swarm/seed/030-entity-matching.md`.
+//!
+//! [`match_entities`] pairs up the entities of the three versions of a file
+//! and classifies, for each side, how the entity changed relative to base:
+//!
+//! 1. Entities are matched by key `(kind, name)`.
+//! 2. Named entities left over on one side are matched to leftover base
+//!    entities of the same kind by body similarity ([`MatchOptions::rename_threshold`]),
+//!    which detects renames. The old name is ignored when comparing bodies,
+//!    and so is whatever the language pack's body normaliser drops (e.g.
+//!    comment-only lines). Normalised text only scores rename candidates;
+//!    it never decides Unchanged vs Modified and never reaches merged output.
+//!    Each language pack may set its own options
+//!    ([`MatchOptions::for_language`]).
+//! 3. Entities added on both sides with the same key are matched to each other.
+//! 4. A matched entity whose text is unchanged but whose position relative to
+//!    the other matched entities changed is [`Change::Moved`].
+//!
+//! The output follows the "ours" layout. Entities that ours lacks (added or
+//! kept by theirs only, or deleted on both sides) follow their nearest
+//! preceding anchor: the closest earlier entity, in that version's order, that
+//! ours also has.
+
+use crate::{Entity, EntityKind, Language};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+/// The source text of the three versions, which entity spans index into.
+#[derive(Debug, Clone, Copy)]
+pub struct Sources<'a> {
+    pub base: &'a str,
+    pub ours: &'a str,
+    pub theirs: &'a str,
+}
+
+/// Tuning for [`match_entities_with`].
+#[derive(Debug, Clone, Copy)]
+pub struct MatchOptions {
+    /// Minimum body similarity, in `0.0..=1.0`, for an unmatched entity to
+    /// count as a rename of a base entity.
+    pub rename_threshold: f64,
+    /// The language whose pack's body normaliser (`LanguagePack::normalize_body`)
+    /// is applied to rename candidates before their similarity is scored.
+    /// `None` compares bodies as written. [`for_language`](Self::for_language)
+    /// sets it. It only affects which entities pair up as renames: change
+    /// classification and merged output always use the real text.
+    pub normalize_with: Option<Language>,
+}
+
+impl Default for MatchOptions {
+    fn default() -> Self {
+        Self {
+            rename_threshold: 0.8,
+            normalize_with: None,
+        }
+    }
+}
+
+impl MatchOptions {
+    /// The options `lang`'s pack asks for ([`crate::parse`]'s
+    /// `LanguagePack::match_options`), or the default if no pack is
+    /// registered. An out-of-range threshold from a pack is replaced by the
+    /// default, so a bad pack can't make every entity look like a rename.
+    pub fn for_language(lang: Language) -> Self {
+        let mut opts = lang
+            .pack()
+            .map(|p| p.match_options())
+            .unwrap_or_default()
+            .checked();
+        opts.normalize_with = Some(lang);
+        opts
+    }
+
+    /// `body` as the configured pack normalises it for rename scoring. A
+    /// normaliser that leaves nothing but whitespace is ignored, so two
+    /// bodies it empties can't score as identical.
+    pub(crate) fn normalize_body<'a>(&self, body: &'a str) -> Cow<'a, str> {
+        let Some(pack) = self.normalize_with.and_then(Language::pack) else {
+            return Cow::Borrowed(body);
+        };
+        let n = pack.normalize_body(body);
+        if n.trim().is_empty() {
+            Cow::Borrowed(body)
+        } else {
+            n
+        }
+    }
+
+    /// `self`, or the default if the threshold is outside `0.0 < t <= 1.0`
+    /// (NaN included).
+    fn checked(self) -> Self {
+        if self.rename_threshold > 0.0 && self.rename_threshold <= 1.0 {
+            self
+        } else {
+            Self::default()
+        }
+    }
+}
+
+/// How one side changed an entity relative to base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// Same text, same relative position.
+    Unchanged,
+    /// Text differs.
+    Modified,
+    /// Not in base; added on this side.
+    Added,
+    /// In base; removed on this side.
+    Deleted,
+    /// Same text, different position relative to the other entities.
+    Moved,
+    /// Matched by body similarity under a different name. The body may also
+    /// differ slightly; compare the texts to know.
+    Renamed { from: String },
+    /// Neither in base nor on this side (the other side added it).
+    Absent,
+}
+
+impl Change {
+    /// Whether this side touched the entity at all.
+    pub fn is_changed(&self) -> bool {
+        !matches!(self, Change::Unchanged | Change::Absent)
+    }
+}
+
+/// One side's view of a matched entity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Side {
+    /// Index into this side's entity slice, if the side has the entity.
+    pub index: Option<usize>,
+    pub change: Change,
+}
+
+/// One entity matched across the three versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityChange {
+    pub kind: EntityKind,
+    /// The entity's current name: ours if present, else theirs, else base.
+    pub name: String,
+    /// Index into the base entity slice, if base has the entity.
+    pub base: Option<usize>,
+    pub ours: Side,
+    pub theirs: Side,
+}
+
+/// Match entities with the default [`MatchOptions`].
+pub fn match_entities(
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    src: Sources,
+) -> Vec<EntityChange> {
+    match_entities_with(base, ours, theirs, src, &MatchOptions::default())
+}
+
+/// A matched entity before classification: indices into each version.
+#[derive(Debug, Clone, Copy, Default)]
+struct Group {
+    base: Option<usize>,
+    ours: Option<usize>,
+    theirs: Option<usize>,
+    ours_renamed: bool,
+    theirs_renamed: bool,
+}
+
+/// Match entities across the three versions and classify each side's change.
+pub fn match_entities_with(
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    src: Sources,
+    opts: &MatchOptions,
+) -> Vec<EntityChange> {
+    let mut groups: Vec<Group> = (0..base.len())
+        .map(|i| Group {
+            base: Some(i),
+            ..Group::default()
+        })
+        .collect();
+
+    let base_keys = key_index(base);
+    let mut ours_group = match_side(
+        &mut groups,
+        base,
+        ours,
+        &base_keys,
+        src.base,
+        src.ours,
+        opts,
+        SideSel::Ours,
+    );
+    let mut theirs_group = match_side(
+        &mut groups,
+        base,
+        theirs,
+        &base_keys,
+        src.base,
+        src.theirs,
+        opts,
+        SideSel::Theirs,
+    );
+
+    // A member renamed out of a container its side deleted, while the
+    // other side added to that container: not a rename (bead yonk-dnna).
+    unpair_out_of_deleted(
+        &mut groups,
+        base,
+        ours,
+        theirs,
+        &mut ours_group,
+        &mut theirs_group,
+    );
+
+    // Ours-only additions get their own group.
+    let ours_group: Vec<usize> = ours_group
+        .into_iter()
+        .map(|g| {
+            g.unwrap_or_else(|| {
+                groups.push(Group::default());
+                groups.len() - 1
+            })
+        })
+        .collect();
+    for (oi, &g) in ours_group.iter().enumerate() {
+        if groups[g].base.is_none() {
+            groups[g].ours = Some(oi);
+        }
+    }
+
+    // Theirs additions: pair with an identical-key ours addition, else new.
+    let added_ours: HashMap<(EntityKind, &str), usize> = ours_group
+        .iter()
+        .enumerate()
+        .filter(|(_, &g)| groups[g].base.is_none())
+        .map(|(oi, &g)| (ours[oi].key(), g))
+        .collect();
+    for (ti, slot) in theirs_group.iter_mut().enumerate() {
+        if slot.is_some() {
+            continue;
+        }
+        let g = match added_ours.get(&theirs[ti].key()) {
+            Some(&g) if groups[g].theirs.is_none() => g,
+            _ => {
+                groups.push(Group::default());
+                groups.len() - 1
+            }
+        };
+        groups[g].theirs = Some(ti);
+        *slot = Some(g);
+    }
+    // Every theirs entity now has exactly one group.
+    let theirs_group: Vec<usize> = theirs_group.into_iter().flatten().collect();
+
+    let ours_moved = moved_groups(&groups, &ours_group, base, ours, SideSel::Ours);
+    let theirs_moved = moved_groups(&groups, &theirs_group, base, theirs, SideSel::Theirs);
+
+    let order = layout(&groups, &ours_group, &theirs_group, base.len());
+
+    order
+        .into_iter()
+        .map(|g| {
+            let grp = &groups[g];
+            let (kind, name) = match (grp.ours, grp.theirs, grp.base) {
+                (Some(i), _, _) => (ours[i].kind, ours[i].name.as_str()),
+                (None, Some(i), _) => (theirs[i].kind, theirs[i].name.as_str()),
+                (None, None, Some(i)) => (base[i].kind, base[i].name.as_str()),
+                // Unreachable: every group holds at least one entity.
+                (None, None, None) => (EntityKind::Interstitial, ""),
+            };
+            EntityChange {
+                kind,
+                name: name.to_owned(),
+                base: grp.base,
+                ours: Side {
+                    index: grp.ours,
+                    change: classify(
+                        grp.base.map(|i| &base[i]),
+                        grp.ours.map(|i| &ours[i]),
+                        src.base,
+                        src.ours,
+                        grp.ours_renamed,
+                        ours_moved[g],
+                    ),
+                },
+                theirs: Side {
+                    index: grp.theirs,
+                    change: classify(
+                        grp.base.map(|i| &base[i]),
+                        grp.theirs.map(|i| &theirs[i]),
+                        src.base,
+                        src.theirs,
+                        grp.theirs_renamed,
+                        theirs_moved[g],
+                    ),
+                },
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SideSel {
+    Ours,
+    Theirs,
+}
+
+impl Group {
+    fn side(&self, s: SideSel) -> Option<usize> {
+        match s {
+            SideSel::Ours => self.ours,
+            SideSel::Theirs => self.theirs,
+        }
+    }
+
+    fn renamed(&self, s: SideSel) -> bool {
+        match s {
+            SideSel::Ours => self.ours_renamed,
+            SideSel::Theirs => self.theirs_renamed,
+        }
+    }
+
+    fn clear_side(&mut self, s: SideSel) {
+        match s {
+            SideSel::Ours => (self.ours, self.ours_renamed) = (None, false),
+            SideSel::Theirs => (self.theirs, self.theirs_renamed) = (None, false),
+        }
+    }
+
+    fn set_side(&mut self, s: SideSel, idx: usize, renamed: bool) {
+        match s {
+            SideSel::Ours => {
+                self.ours = Some(idx);
+                self.ours_renamed = renamed;
+            }
+            SideSel::Theirs => {
+                self.theirs = Some(idx);
+                self.theirs_renamed = renamed;
+            }
+        }
+    }
+}
+
+/// Undo the renames that took a member out of a container its side
+/// deleted (`describe('b').it('p')` paired with `describe('a').it('w')`
+/// on the side that lost `describe('b')`) when the other side added a
+/// member to that container.
+///
+/// The other side's new member then has to conflict with the delete, and
+/// the conflict reads right only with the whole container in one block
+/// (see `merge::deleted_parent`): its header, its members and the new
+/// member on the keeping side, nothing on the deleting side. A rename
+/// that took one of the container's members elsewhere splits that block,
+/// and the keeping side's new member lands next to the renamed member, in
+/// the other container (bead yonk-dnna). With short bodies (an empty
+/// `it`), similarity alone pairs any two members, so the rename is weak
+/// evidence anyway: the base member reads as deleted, the side's as added.
+/// The other side's new member conflicts with the delete either way, and
+/// a lost rename only errs toward a conflict (an edit the other side made
+/// to the member then meets a delete), never toward a false clean merge.
+fn unpair_out_of_deleted(
+    groups: &mut [Group],
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    ours_group: &mut [Option<usize>],
+    theirs_group: &mut [Option<usize>],
+) {
+    // Whether `name` lies under (`C.m`, `C.D.m`) a name in `set`.
+    fn under(name: &str, set: &HashSet<&str>) -> bool {
+        let mut s = name;
+        while let Some((outer, _)) = s.rsplit_once('.') {
+            if set.contains(outer) {
+                return true;
+            }
+            s = outer;
+        }
+        false
+    }
+    // Per side, the containers it lost that the other side added a member
+    // to, all found before any rename is undone.
+    let plans = [SideSel::Ours, SideSel::Theirs].map(|sel| {
+        let mut added_to: HashSet<&str> = HashSet::new();
+        // Cheap test first: a rename on this side.
+        if !groups.iter().any(|g| g.renamed(sel)) {
+            return added_to;
+        }
+        let (other, other_group) = match sel {
+            SideSel::Ours => (theirs, &*theirs_group),
+            SideSel::Theirs => (ours, &*ours_group),
+        };
+        // Named base entities this side lost.
+        let lost: HashSet<&str> = groups
+            .iter()
+            .filter(|g| g.side(sel).is_none())
+            .filter_map(|g| base.get(g.base?))
+            .filter(|e| is_named(e))
+            .map(|e| e.name.as_str())
+            .collect();
+        if lost.is_empty() {
+            return added_to;
+        }
+        let added = other
+            .iter()
+            .zip(other_group)
+            .filter(|(e, g)| g.is_none() && is_named(e));
+        for (e, _) in added {
+            let mut s = e.name.as_str();
+            while let Some((outer, _)) = s.rsplit_once('.') {
+                if lost.contains(outer) {
+                    added_to.insert(outer);
+                }
+                s = outer;
+            }
+        }
+        added_to
+    });
+    for (sel, added_to) in [SideSel::Ours, SideSel::Theirs].into_iter().zip(plans) {
+        if added_to.is_empty() {
+            continue;
+        }
+        let side_group = match sel {
+            SideSel::Ours => &mut *ours_group,
+            SideSel::Theirs => &mut *theirs_group,
+        };
+        for g in groups.iter_mut() {
+            let was = g.base.and_then(|bi| base.get(bi));
+            if !g.renamed(sel) || !was.is_some_and(|e| under(&e.name, &added_to)) {
+                continue;
+            }
+            if let Some(slot) = g.side(sel).and_then(|si| side_group.get_mut(si)) {
+                *slot = None;
+            }
+            g.clear_side(sel);
+        }
+    }
+}
+
+/// First index of each key. Parsed files have unique keys; with duplicates
+/// the later ones stay unmatched by key.
+fn key_index(entities: &[Entity]) -> HashMap<(EntityKind, &str), usize> {
+    let mut map = HashMap::with_capacity(entities.len());
+    for (i, e) in entities.iter().enumerate() {
+        map.entry(e.key()).or_insert(i);
+    }
+    map
+}
+
+/// Match one side's entities to base groups by key, then by rename
+/// similarity. Returns, per side entity, the base group it joined.
+#[allow(clippy::too_many_arguments)]
+fn match_side(
+    groups: &mut [Group],
+    base: &[Entity],
+    side: &[Entity],
+    base_keys: &HashMap<(EntityKind, &str), usize>,
+    base_src: &str,
+    side_src: &str,
+    opts: &MatchOptions,
+    sel: SideSel,
+) -> Vec<Option<usize>> {
+    let mut out = vec![None; side.len()];
+    for (si, e) in side.iter().enumerate() {
+        if let Some(&bi) = base_keys.get(&e.key()) {
+            if groups[bi].side(sel).is_none() {
+                groups[bi].set_side(sel, si, false);
+                out[si] = Some(bi);
+            }
+        }
+    }
+
+    // Rename candidates: named, unmatched entities of the same kind.
+    let free_base: Vec<usize> = (0..base.len())
+        .filter(|&bi| groups[bi].side(sel).is_none() && is_named(&base[bi]))
+        .collect();
+    let free_side: Vec<usize> = (0..side.len())
+        .filter(|&si| out[si].is_none() && is_named(&side[si]))
+        .collect();
+    if free_base.is_empty() || free_side.is_empty() {
+        return out;
+    }
+    let base_norm: Vec<String> = free_base
+        .iter()
+        .map(|&bi| {
+            let e = &base[bi];
+            let body = normalize(&opts.normalize_body(text(base_src, e)), &e.name);
+            match e.kind {
+                EntityKind::Class | EntityKind::Method => normalize_test_call(body, &e.name),
+                _ => body,
+            }
+        })
+        .collect();
+    let side_norm: Vec<String> = free_side
+        .iter()
+        .map(|&si| {
+            let e = &side[si];
+            let body = normalize(&opts.normalize_body(text(side_src, e)), &e.name);
+            match e.kind {
+                EntityKind::Class | EntityKind::Method => normalize_test_call(body, &e.name),
+                _ => body,
+            }
+        })
+        .collect();
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (a, &bi) in free_base.iter().enumerate() {
+        for (b, &si) in free_side.iter().enumerate() {
+            if base[bi].kind != side[si].kind {
+                continue;
+            }
+            let mut score = similarity(&base_norm[a], &side_norm[b], opts.rename_threshold);
+            if score < opts.rename_threshold && rescoped(&base[bi], &side[si]) {
+                score = similarity(
+                    &definition(&base_norm[a]),
+                    &definition(&side_norm[b]),
+                    opts.rename_threshold,
+                );
+            }
+            if score >= opts.rename_threshold {
+                pairs.push((score, bi, si));
+            }
+        }
+    }
+    // Best score first; ties in source order so the result is deterministic.
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    let mut renamed: Vec<(usize, usize)> = Vec::new();
+    for (_, bi, si) in pairs {
+        if groups[bi].side(sel).is_none() && out[si].is_none() {
+            groups[bi].set_side(sel, si, true);
+            out[si] = Some(bi);
+            // A class, or a member that may hold members (a nested suite).
+            if matches!(base[bi].kind, EntityKind::Class | EntityKind::Method) {
+                renamed.push((bi, si));
+            }
+        }
+    }
+    follow_renamed_classes(
+        groups, base, side, base_src, side_src, opts, &mut out, renamed, sel,
+    );
+    out
+}
+
+/// Members of a class (or test suite) matched as a rename: base
+/// `Old.member` and side `New.member` are the same member when their
+/// bodies still share most of their code, even below the rename threshold.
+/// Without this a suite renamed together with a heavily edited case reads
+/// as the old case deleted and a new one added, and the other side's
+/// changes to the old suite land next to nothing (express db4a061
+/// `test/app.js`: `describe('app.route')` became
+/// `describe('app.mountpath')` and its one case changed three of its
+/// lines).
+///
+/// A suite's header is one line, so any two suites score as a rename; the
+/// member's own code is the evidence. Its header line (the name, which the
+/// rename placeholder stands for) and its closer-only lines (`})`) are left
+/// out, and at least [`FOLLOW_THRESHOLD`] of what remains must match. A
+/// suite deleted while an unrelated one with a same-named case was added
+/// (`it('t')` in both) shares none of that and stays a delete plus an add.
+///
+/// Only entities still unmatched on both ends pair, by exact key once the
+/// class prefix is swapped, so a member the side kept or renamed elsewhere
+/// is never taken. Nested suites (members that hold members) follow too:
+/// every pair made here passes its own prefix on, and so does a member
+/// renamed by similarity, so a suite renamed inside a renamed suite still
+/// brings its cases.
+#[allow(clippy::too_many_arguments)]
+fn follow_renamed_classes(
+    groups: &mut [Group],
+    base: &[Entity],
+    side: &[Entity],
+    base_src: &str,
+    side_src: &str,
+    opts: &MatchOptions,
+    out: &mut [Option<usize>],
+    mut queue: Vec<(usize, usize)>,
+    sel: SideSel,
+) {
+    if queue.is_empty() {
+        return;
+    }
+    // First index of each key, as `key_index` keeps it.
+    let mut free_side: HashMap<(EntityKind, &str), usize> = HashMap::new();
+    for (si, e) in side.iter().enumerate() {
+        if out[si].is_none() && is_named(e) {
+            free_side.entry(e.key()).or_insert(si);
+        }
+    }
+    let threshold = FOLLOW_THRESHOLD.min(opts.rename_threshold);
+    while let Some((pb, ps)) = queue.pop() {
+        let (old, new) = (base[pb].name.as_str(), side[ps].name.as_str());
+        for (bi, e) in base.iter().enumerate() {
+            if groups[bi].side(sel).is_some() || !is_named(e) {
+                continue;
+            }
+            let Some(rest) = e.name.strip_prefix(old).filter(|r| r.starts_with('.')) else {
+                continue;
+            };
+            let name = format!("{new}{rest}");
+            let Some(&si) = free_side.get(&(e.kind, name.as_str())) else {
+                continue;
+            };
+            if out[si].is_some() {
+                continue;
+            }
+            let own = |src: &str, ent: &Entity| {
+                let body = normalize(&opts.normalize_body(text(src, ent)), &ent.name);
+                own_code(&normalize_test_call(body, &ent.name))
+            };
+            let (b, s) = (own(base_src, e), own(side_src, &side[si]));
+            // A member that is all header and closers carries no evidence.
+            if b.is_empty() || s.is_empty() {
+                continue;
+            }
+            if similarity(&b, &s, threshold) < threshold {
+                continue;
+            }
+            groups[bi].set_side(sel, si, true);
+            out[si] = Some(bi);
+            queue.push((bi, si));
+        }
+    }
+}
+
+/// Share of a renamed class's member's own code that must survive for the
+/// member to follow the class (see [`follow_renamed_classes`]).
+const FOLLOW_THRESHOLD: f64 = 0.5;
+
+/// A normalised body without the lines that say nothing about the code: the
+/// line holding the rename placeholder (the header) and lines of closing
+/// punctuation only (`})`, `});`, `}`).
+fn own_code(unit: &str) -> String {
+    let mut out = String::with_capacity(unit.len());
+    for line in unit.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.contains('\u{0}') || t.bytes().all(|b| b"})];,".contains(&b)) {
+            continue;
+        }
+        out.push_str(t);
+        out.push('\n');
+    }
+    out
+}
+
+/// Whether `side` may be `base` moved into or out of a top-level block
+/// (`if (DEBUG) {`, `if TYPE_CHECKING:`): a function, class or method with
+/// the same identifier in another block scope (`f` and `if (DEBUG)/f`).
+fn rescoped(base: &Entity, side: &Entity) -> bool {
+    let definition = |e: &Entity| {
+        matches!(
+            e.kind,
+            EntityKind::Function | EntityKind::Class | EntityKind::Method
+        )
+    };
+    fn scope(e: &Entity) -> Option<&str> {
+        e.name.rsplit_once(crate::parse::BLOCK_SEP).map(|(b, _)| b)
+    }
+    definition(base)
+        && definition(side)
+        && identifier(&base.name) == identifier(&side.name)
+        && scope(base) != scope(side)
+}
+
+/// A normalised unit (see [`normalize`]) from its header on (the first
+/// line naming the entity): the block opener folded in front of a wrapped
+/// definition is dropped, and so is an `export ` (or `export default `)
+/// prefix, which a TS function moved into a block must lose. Without this
+/// a short function scores below the rename threshold on those two lines
+/// alone, and its wrap reads as a delete and an add.
+fn definition(unit: &str) -> String {
+    let mut out = String::with_capacity(unit.len());
+    let mut seen = false;
+    for line in unit.lines() {
+        seen |= line.contains('\u{0}');
+        if !seen {
+            continue;
+        }
+        let code = line.trim_start();
+        let code = code
+            .strip_prefix("export default ")
+            .or_else(|| code.strip_prefix("export "))
+            .unwrap_or(code);
+        out.push_str(code);
+        out.push('\n');
+    }
+    out
+}
+
+fn is_named(e: &Entity) -> bool {
+    e.kind != EntityKind::Interstitial
+}
+
+/// The text of `e` in `src`, or "" if the span doesn't fit (mismatched input).
+fn text<'a>(src: &'a str, e: &Entity) -> &'a str {
+    src.get(e.span.clone()).unwrap_or("")
+}
+
+/// The bare identifier of an entity name: `Class.method#2` -> `method`.
+/// Only a trailing `#n` (digits) is the parser's duplicate-key suffix; a `#`
+/// that starts the last segment is a JS/TS private name and is kept:
+/// `C.#x#2` -> `#x`. A definition nested in a top-level block drops the
+/// block's label too: `if not t.TYPE_CHECKING/f` -> `f`.
+fn identifier(name: &str) -> &str {
+    let name = match name.rsplit_once('#') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => name,
+    };
+    name.rsplit(['.', '/']).next().unwrap_or(name)
+}
+
+/// `body` with the head of the test call a suite or case is keyed by (the
+/// ECMAScript pack's `describe('%2Esend()')`: `describe('.send()'`, in any
+/// quotes) replaced by the rename placeholder, as [`normalize`] does for an
+/// identifier: a suite's header is one line, and renaming the suite (its
+/// string) must not read as a delete and an add. Unchanged when the name is
+/// not such a key or the head is not in `body`.
+fn normalize_test_call(body: String, name: &str) -> String {
+    let ident = identifier(name);
+    let Some((callee, rest)) = ident.split_once("('") else {
+        return body;
+    };
+    let Some(lit) = rest.strip_suffix("')") else {
+        return body;
+    };
+    if callee.is_empty() || !callee.bytes().all(|b| is_ident_byte(b) || b == b'%') {
+        return body;
+    }
+    let callee = callee.replace("%2E", ".");
+    let lit = lit
+        .replace("%2E", ".")
+        .replace("%2F", "/")
+        .replace("%2523", "#")
+        .replace("%25", "%");
+    for q in ['\'', '"', '`'] {
+        let head = format!("{callee}({q}{lit}{q}");
+        if let Some(pos) = body.find(&head) {
+            let before_ok = body[..pos]
+                .bytes()
+                .next_back()
+                .map_or(true, |b| !is_ident_byte(b) && b != b'.');
+            if before_ok {
+                let mut out = String::with_capacity(body.len());
+                out.push_str(&body[..pos]);
+                out.push('\u{0}');
+                out.push_str(&body[pos + head.len()..]);
+                return out;
+            }
+        }
+    }
+    body
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// `body` with whole-word occurrences of the entity's identifier replaced by
+/// a placeholder, so a rename alone doesn't lower similarity.
+fn normalize(body: &str, name: &str) -> String {
+    let ident = identifier(name);
+    if ident.is_empty() {
+        return body.to_owned();
+    }
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    for (pos, _) in body.match_indices(ident) {
+        let end = pos + ident.len();
+        let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok && pos >= last {
+            out.push_str(&body[last..pos]);
+            out.push('\u{0}');
+            last = end;
+        }
+    }
+    out.push_str(&body[last..]);
+    out
+}
+
+/// Line-based similarity in `0.0..=1.0`: `2 * LCS / (lines_a + lines_b)`,
+/// ignoring leading/trailing whitespace and blank lines. Returns 0.0 early
+/// when the line counts alone rule out reaching `threshold`.
+fn similarity(a: &str, b: &str, threshold: f64) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let la: Vec<&str> = a.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lb: Vec<&str> = b.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let total = la.len() + lb.len();
+    if total == 0 {
+        return 1.0;
+    }
+    let best = 2.0 * la.len().min(lb.len()) as f64 / total as f64;
+    if best < threshold {
+        return 0.0;
+    }
+    2.0 * lcs_len(&la, &lb) as f64 / total as f64
+}
+
+/// Longest common subsequence length, O(n*m) time and O(m) memory.
+fn lcs_len(a: &[&str], b: &[&str]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    let mut cur = vec![0usize; b.len() + 1];
+    for x in a {
+        for (j, y) in b.iter().enumerate() {
+            cur[j + 1] = if x == y {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(cur[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+/// Per group: whether the side moved it. Among named entities present in
+/// both base and the side, those outside a longest increasing run of base
+/// positions (taken in side order) changed relative position.
+fn moved_groups(
+    groups: &[Group],
+    side_group: &[usize],
+    base: &[Entity],
+    side: &[Entity],
+    sel: SideSel,
+) -> Vec<bool> {
+    let mut moved = vec![false; groups.len()];
+    // (group, base index) in side order.
+    let seq: Vec<(usize, usize)> = side_group
+        .iter()
+        .enumerate()
+        .filter(|(si, _)| is_named(&side[*si]))
+        .filter_map(|(_, &g)| {
+            let bi = groups[g].base?;
+            (groups[g].side(sel).is_some() && is_named(&base[bi])).then_some((g, bi))
+        })
+        .collect();
+    let keep = longest_increasing(&seq.iter().map(|&(_, bi)| bi).collect::<Vec<_>>());
+    for (k, &(g, _)) in seq.iter().enumerate() {
+        if !keep[k] {
+            moved[g] = true;
+        }
+    }
+    moved
+}
+
+/// Marks the elements of one longest strictly increasing subsequence.
+/// Patience sorting, O(n log n).
+fn longest_increasing(xs: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // indices into xs
+    let mut parent: Vec<Option<usize>> = vec![None; xs.len()];
+    for (i, &x) in xs.iter().enumerate() {
+        let pos = tails.partition_point(|&t| xs[t] < x);
+        parent[i] = pos.checked_sub(1).map(|p| tails[p]);
+        if pos == tails.len() {
+            tails.push(i);
+        } else {
+            tails[pos] = i;
+        }
+    }
+    let mut keep = vec![false; xs.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        keep[i] = true;
+        cur = parent[i];
+    }
+    keep
+}
+
+/// Output order: the ours layout, with every group ours lacks inserted after
+/// its nearest preceding anchor (theirs order first, then base order).
+fn layout(
+    groups: &[Group],
+    ours_group: &[usize],
+    theirs_group: &[usize],
+    base_len: usize,
+) -> Vec<usize> {
+    // Position in ours of each group ours has.
+    let mut ours_pos: Vec<Option<usize>> = vec![None; groups.len()];
+    for (oi, &g) in ours_group.iter().enumerate() {
+        ours_pos[g] = Some(oi);
+    }
+    // after[0] holds groups placed before every ours entity; after[k + 1]
+    // holds groups placed after ours entity k.
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); ours_group.len() + 1];
+    let mut placed = vec![false; groups.len()];
+    let mut anchor = 0;
+    for &g in theirs_group {
+        match ours_pos[g] {
+            Some(p) => anchor = p + 1,
+            None => {
+                after[anchor].push(g);
+                placed[g] = true;
+            }
+        }
+    }
+    // Base groups that neither ours nor theirs placed: deleted on both
+    // sides, or deleted by ours with theirs not reaching here.
+    let mut anchor = 0;
+    for g in 0..base_len {
+        match ours_pos[g] {
+            Some(p) => anchor = p + 1,
+            None if !placed[g] => after[anchor].push(g),
+            None => {}
+        }
+    }
+    let mut order = Vec::with_capacity(groups.len());
+    order.append(&mut after[0]);
+    for (oi, &g) in ours_group.iter().enumerate() {
+        order.push(g);
+        order.append(&mut after[oi + 1]);
+    }
+    order
+}
+
+/// Classify one side's change to a matched entity.
+fn classify(
+    base: Option<&Entity>,
+    side: Option<&Entity>,
+    base_src: &str,
+    side_src: &str,
+    renamed: bool,
+    moved: bool,
+) -> Change {
+    match (base, side) {
+        (None, None) => Change::Absent,
+        (None, Some(_)) => Change::Added,
+        (Some(_), None) => Change::Deleted,
+        (Some(b), Some(_)) if renamed => Change::Renamed {
+            from: b.name.clone(),
+        },
+        (Some(b), Some(s)) => {
+            if text(base_src, b) != text(side_src, s) {
+                Change::Modified
+            } else if moved {
+                Change::Moved
+            } else {
+                Change::Unchanged
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_entities;
+    use crate::Language;
+
+    fn run(lang: Language, base: &str, ours: &str, theirs: &str) -> Vec<EntityChange> {
+        let parse = |s| parse_entities(lang, s).unwrap_or_else(|e| panic!("{lang:?}: {e}"));
+        let (b, o, t) = (parse(base), parse(ours), parse(theirs));
+        let out = match_entities(&b, &o, &t, Sources { base, ours, theirs });
+        // Every entity of every version appears exactly once.
+        for (len, pick) in [(b.len(), 0usize), (o.len(), 1usize), (t.len(), 2usize)] {
+            let mut seen: Vec<usize> = out
+                .iter()
+                .filter_map(|c| match pick {
+                    0 => c.base,
+                    1 => c.ours.index,
+                    _ => c.theirs.index,
+                })
+                .collect();
+            seen.sort_unstable();
+            assert_eq!(seen, (0..len).collect::<Vec<_>>(), "version {pick}");
+        }
+        out
+    }
+
+    #[test]
+    fn a_short_function_wrapped_in_a_block_is_a_rename() {
+        // `export` dropped by the wrap, and the block opener folded in front:
+        // on a three-line function those two lines alone used to score
+        // below the threshold (bead yonk-47h7).
+        let base =
+            "export function f(x: number): number {\n  return x + 1;\n}\n\nfunction g() {}\n";
+        let wrapped = "if (DEBUG) {\n  function f(x: number): number {\n    return x + 1;\n  }\n}\n\nfunction g() {}\n";
+        let defaulted = base.replace("export ", "export default ");
+        for (lang, base, side) in [
+            (Language::TypeScript, base, wrapped),
+            (Language::TypeScript, defaulted.as_str(), wrapped),
+            // Unwrapped, regaining `export`.
+            (Language::TypeScript, wrapped, base),
+        ] {
+            let out = match_entities_with(
+                &parse_entities(lang, base).unwrap(),
+                &parse_entities(lang, side).unwrap(),
+                &parse_entities(lang, base).unwrap(),
+                Sources {
+                    base,
+                    ours: side,
+                    theirs: base,
+                },
+                &MatchOptions::for_language(lang),
+            );
+            let f = out
+                .iter()
+                .find(|c| c.kind == EntityKind::Function && identifier(&c.name) == "f")
+                .expect("f");
+            assert!(
+                matches!(f.ours.change, Change::Renamed { .. }),
+                "{side}: {out:#?}"
+            );
+        }
+        // Not a rename: another identifier, or the same scope.
+        let e = |kind, name: &str| Entity {
+            kind,
+            name: name.into(),
+            span: 0..0,
+        };
+        assert!(rescoped(
+            &e(EntityKind::Function, "f"),
+            &e(EntityKind::Function, "if (DEBUG)/f")
+        ));
+        assert!(rescoped(
+            &e(EntityKind::Method, "if X/C.m"),
+            &e(EntityKind::Method, "C.m")
+        ));
+        assert!(!rescoped(
+            &e(EntityKind::Function, "f"),
+            &e(EntityKind::Function, "if (DEBUG)/g")
+        ));
+        assert!(!rescoped(
+            &e(EntityKind::Function, "if A/f"),
+            &e(EntityKind::Function, "if A/f")
+        ));
+        assert!(!rescoped(
+            &e(EntityKind::Constant, "f"),
+            &e(EntityKind::Constant, "if A/f")
+        ));
+        assert_eq!(
+            definition("if (X) {\n  export default function \u{0}() {\n    return 1;\n  }\n"),
+            "function \u{0}() {\nreturn 1;\n}\n"
+        );
+    }
+
+    /// Bead yonk-dnna: a member renamed out of a class its side deleted
+    /// stays a rename unless the other side added a member to that class;
+    /// then it is a delete and an add, so the class conflicts as one block.
+    #[test]
+    fn rename_out_of_a_deleted_class_is_undone_only_when_the_other_side_added_to_it() {
+        let base = "\
+class A:
+    def a(self):
+        return 0
+
+
+class C:
+    def f(self):
+        return compute(1, 2)
+";
+        let deleter = "\
+class A:
+    def a(self):
+        return 0
+
+    def g(self):
+        return compute(1, 2)
+";
+        let edited = base.replace("compute(1, 2)", "compute(1, 3)");
+        let added = format!("{base}\n    def h(self):\n        return 3\n");
+        for deleter_is_ours in [true, false] {
+            let pair = |keeper: &str| {
+                let out = if deleter_is_ours {
+                    run(Language::Python, base, deleter, keeper)
+                } else {
+                    run(Language::Python, base, keeper, deleter)
+                };
+                // Base's `C.f`: named `A.g` when ours renamed it.
+                let f = out
+                    .iter()
+                    .find(|c| c.base.is_some() && (c.name == "C.f" || c.name == "A.g"))
+                    .unwrap_or_else(|| panic!("no C.f in {out:#?}"));
+                let (gone, kept) = if deleter_is_ours {
+                    (&f.ours, &f.theirs)
+                } else {
+                    (&f.theirs, &f.ours)
+                };
+                assert!(kept.index.is_some(), "{out:#?}");
+                gone.index.is_some()
+            };
+            // The other side only edited the member: it follows the rename.
+            assert!(pair(&edited), "ours deletes: {deleter_is_ours}");
+            // The other side added to the class: no rename.
+            assert!(!pair(&added), "ours deletes: {deleter_is_ours}");
+        }
+    }
+
+    fn change_of<'a>(out: &'a [EntityChange], name: &str) -> &'a EntityChange {
+        out.iter()
+            .find(|c| c.kind != EntityKind::Interstitial && c.name == name)
+            .unwrap_or_else(|| panic!("no entity {name} in {out:#?}"))
+    }
+
+    fn named(out: &[EntityChange]) -> Vec<&str> {
+        out.iter()
+            .filter(|c| c.kind != EntityKind::Interstitial)
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    const PY_BASE: &str = "\
+def f(x):
+    return x + 1
+
+
+def g(y):
+    return y * 2
+
+
+def h(z):
+    return z - 3
+
+
+def i(w):
+    return w / 4
+";
+
+    const TS_BASE: &str = "\
+function f(x: number): number {
+  return x + 1;
+}
+
+function g(y: number): number {
+  return y * 2;
+}
+
+function h(z: number): number {
+  return z - 3;
+}
+
+function i(w: number): number {
+  return w / 4;
+}
+";
+
+    /// (lang, base, changed side, entity, expected change on that side).
+    fn cases() -> Vec<(Language, &'static str, String, &'static str, Change)> {
+        let py = Language::Python;
+        let ts = Language::TypeScript;
+        vec![
+            (py, PY_BASE, PY_BASE.to_string(), "g", Change::Unchanged),
+            (
+                py,
+                PY_BASE,
+                PY_BASE.replace("y * 2", "y * 20"),
+                "g",
+                Change::Modified,
+            ),
+            (
+                py,
+                PY_BASE,
+                format!("{PY_BASE}\n\ndef k(v):\n    return v\n"),
+                "k",
+                Change::Added,
+            ),
+            (
+                py,
+                PY_BASE,
+                PY_BASE.replace("def g(y):\n    return y * 2\n\n\n", ""),
+                "g",
+                Change::Deleted,
+            ),
+            (
+                py,
+                PY_BASE,
+                format!(
+                    "{}\n\ndef f(x):\n    return x + 1\n",
+                    PY_BASE.replace("def f(x):\n    return x + 1\n\n\n", "")
+                ),
+                "f",
+                Change::Moved,
+            ),
+            (
+                py,
+                PY_BASE,
+                PY_BASE.replace("def g(y)", "def double(y)"),
+                "double",
+                Change::Renamed {
+                    from: "g".to_string(),
+                },
+            ),
+            (ts, TS_BASE, TS_BASE.to_string(), "h", Change::Unchanged),
+            (
+                ts,
+                TS_BASE,
+                TS_BASE.replace("z - 3", "z - 30"),
+                "h",
+                Change::Modified,
+            ),
+            (
+                ts,
+                TS_BASE,
+                format!("{TS_BASE}\nfunction k(v: number): number {{\n  return v;\n}}\n"),
+                "k",
+                Change::Added,
+            ),
+            (
+                ts,
+                TS_BASE,
+                TS_BASE.replace(
+                    "function h(z: number): number {\n  return z - 3;\n}\n\n",
+                    "",
+                ),
+                "h",
+                Change::Deleted,
+            ),
+            (
+                ts,
+                TS_BASE,
+                format!(
+                    "{}\nfunction f(x: number): number {{\n  return x + 1;\n}}\n",
+                    TS_BASE.replace(
+                        "function f(x: number): number {\n  return x + 1;\n}\n\n",
+                        ""
+                    )
+                ),
+                "f",
+                Change::Moved,
+            ),
+            (
+                ts,
+                TS_BASE,
+                TS_BASE.replace("function h(", "function minusThree("),
+                "minusThree",
+                Change::Renamed {
+                    from: "h".to_string(),
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_change_type_on_ours() {
+        for (lang, base, side, name, want) in cases() {
+            let out = run(lang, base, &side, base);
+            let c = change_of(&out, name);
+            assert_eq!(c.ours.change, want, "{lang:?} ours {name}");
+            let theirs_want = if want == Change::Added {
+                Change::Absent
+            } else {
+                Change::Unchanged
+            };
+            assert_eq!(c.theirs.change, theirs_want, "{lang:?} theirs {name}");
+        }
+    }
+
+    #[test]
+    fn each_change_type_on_theirs() {
+        for (lang, base, side, name, want) in cases() {
+            let out = run(lang, base, base, &side);
+            // The reported name is ours's, which keeps the old name.
+            let lookup = match &want {
+                Change::Renamed { from } => from.as_str(),
+                _ => name,
+            };
+            let c = change_of(&out, lookup);
+            assert_eq!(c.theirs.change, want, "{lang:?} theirs {name}");
+            let ours_want = if want == Change::Added {
+                Change::Absent
+            } else {
+                Change::Unchanged
+            };
+            assert_eq!(c.ours.change, ours_want, "{lang:?} ours {name}");
+        }
+    }
+
+    #[test]
+    fn untouched_entities_stay_unchanged_around_a_move() {
+        let ours = format!(
+            "{}\n\ndef f(x):\n    return x + 1\n",
+            PY_BASE.replace("def f(x):\n    return x + 1\n\n\n", "")
+        );
+        let out = run(Language::Python, PY_BASE, &ours, PY_BASE);
+        for name in ["g", "h", "i"] {
+            assert_eq!(
+                change_of(&out, name).ours.change,
+                Change::Unchanged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn rename_with_unchanged_body_is_detected() {
+        let ours = TS_BASE.replace("function g(", "function twice(");
+        let out = run(Language::TypeScript, TS_BASE, &ours, TS_BASE);
+        let c = change_of(&out, "twice");
+        assert_eq!(
+            c.ours.change,
+            Change::Renamed {
+                from: "g".to_string()
+            }
+        );
+        assert!(c.base.is_some() && c.theirs.index.is_some());
+        assert_eq!(c.theirs.change, Change::Unchanged);
+        assert!(!named(&out).contains(&"g"), "{:?}", named(&out));
+    }
+
+    #[test]
+    fn private_member_rename_normalizes_its_own_name() {
+        // The body mentions the private name on every line, so without
+        // normalizing `#count` -> `#total` the similarity drops below the
+        // rename threshold.
+        let base = "\
+class C {
+  #count(n) {
+    if (n <= 0) return this.#count;
+    const a = this.#count(n - 1);
+    return a + this.#count(n - 2);
+  }
+}
+";
+        let ours = base.replace("#count", "#total");
+        let out = run(Language::JavaScript, base, &ours, base);
+        assert_eq!(
+            change_of(&out, "C.#total").ours.change,
+            Change::Renamed {
+                from: "C.#count".to_string()
+            }
+        );
+        assert!(!named(&out).contains(&"C.#count"), "{:?}", named(&out));
+    }
+
+    #[test]
+    fn recursive_rename_still_matches() {
+        let base = "def fact(n):\n    return 1 if n == 0 else n * fact(n - 1)\n";
+        let ours = "def factorial(n):\n    return 1 if n == 0 else n * factorial(n - 1)\n";
+        let out = run(Language::Python, base, ours, base);
+        assert_eq!(
+            change_of(&out, "factorial").ours.change,
+            Change::Renamed {
+                from: "fact".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn different_body_is_not_a_rename() {
+        let base = "def f(x):\n    a = x + 1\n    b = a * 2\n    return b\n";
+        let ours = "def k(x):\n    print(x)\n    log(x)\n    return None\n";
+        let out = run(Language::Python, base, ours, base);
+        assert_eq!(change_of(&out, "f").ours.change, Change::Deleted);
+        assert_eq!(change_of(&out, "k").ours.change, Change::Added);
+    }
+
+    #[test]
+    fn rename_threshold_is_configurable() {
+        let base =
+            "def f(x):\n    a = x + 1\n    b = a * 2\n    c = b - 1\n    d = c * c\n    return d\n";
+        let ours =
+            "def k(x):\n    a = x + 1\n    b = a * 3\n    c = b - 1\n    d = c * c\n    return d\n";
+        let parse = |s| parse_entities(Language::Python, s).unwrap();
+        let (b, o) = (parse(base), parse(ours));
+        let src = Sources {
+            base,
+            ours,
+            theirs: base,
+        };
+        let strict = MatchOptions {
+            rename_threshold: 0.99,
+            ..MatchOptions::default()
+        };
+        let out = match_entities_with(&b, &o, &b, src, &strict);
+        assert_eq!(change_of(&out, "k").ours.change, Change::Added);
+        let out = match_entities(&b, &o, &b, src);
+        assert!(matches!(
+            change_of(&out, "k").ours.change,
+            Change::Renamed { .. }
+        ));
+    }
+
+    #[test]
+    fn every_pack_has_a_valid_rename_threshold() {
+        for lang in Language::all() {
+            let t = lang
+                .pack()
+                .expect("registered")
+                .match_options()
+                .rename_threshold;
+            assert!(t > 0.0 && t <= 1.0, "{lang}: rename_threshold {t}");
+            assert_eq!(MatchOptions::for_language(lang).rename_threshold, t);
+        }
+    }
+
+    #[test]
+    fn built_in_packs_keep_the_default_options() {
+        let default = MatchOptions::default().rename_threshold;
+        for lang in [Language::Python, Language::TypeScript, Language::Go] {
+            assert_eq!(MatchOptions::for_language(lang).rename_threshold, default);
+        }
+    }
+
+    #[test]
+    fn out_of_range_threshold_falls_back_to_default() {
+        let default = MatchOptions::default().rename_threshold;
+        for bad in [0.0, -0.5, 1.5, f64::NAN, f64::INFINITY] {
+            let opts = MatchOptions {
+                rename_threshold: bad,
+                ..MatchOptions::default()
+            };
+            assert_eq!(opts.checked().rename_threshold, default, "{bad}");
+        }
+        for good in [0.01, 0.5, 1.0] {
+            let opts = MatchOptions {
+                rename_threshold: good,
+                ..MatchOptions::default()
+            };
+            assert_eq!(opts.checked().rename_threshold, good);
+        }
+    }
+
+    #[test]
+    fn same_addition_on_both_sides_is_one_entity() {
+        let added = format!("{PY_BASE}\n\ndef k(v):\n    return v\n");
+        let out = run(Language::Python, PY_BASE, &added, &added);
+        let ks: Vec<_> = out.iter().filter(|c| c.name == "k").collect();
+        assert_eq!(ks.len(), 1);
+        assert_eq!(ks[0].ours.change, Change::Added);
+        assert_eq!(ks[0].theirs.change, Change::Added);
+    }
+
+    #[test]
+    fn output_follows_ours_with_theirs_additions_after_anchor() {
+        let ours = PY_BASE.replace("def h(z)", "def ours_new():\n    pass\n\n\ndef h(z)");
+        let theirs = PY_BASE.replace("def i(w)", "def theirs_new():\n    pass\n\n\ndef i(w)");
+        let theirs = format!("def theirs_first():\n    pass\n\n\n{theirs}");
+        let out = run(Language::Python, PY_BASE, &ours, &theirs);
+        assert_eq!(
+            named(&out),
+            ["theirs_first", "f", "g", "ours_new", "h", "theirs_new", "i"]
+        );
+        assert_eq!(change_of(&out, "theirs_new").ours.change, Change::Absent);
+    }
+
+    #[test]
+    fn entity_deleted_by_ours_keeps_its_place_in_output() {
+        let ours = PY_BASE.replace("def g(y):\n    return y * 2\n\n\n", "");
+        let theirs = PY_BASE.replace("y * 2", "y * 22");
+        let out = run(Language::Python, PY_BASE, &ours, &theirs);
+        assert_eq!(named(&out), ["f", "g", "h", "i"]);
+        let g = change_of(&out, "g");
+        assert_eq!(g.ours.change, Change::Deleted);
+        assert_eq!(g.theirs.change, Change::Modified);
+
+        // Deleted on both sides: still reported, after its base anchor.
+        let out = run(Language::Python, PY_BASE, &ours, &ours);
+        assert_eq!(named(&out), ["f", "g", "h", "i"]);
+        let g = change_of(&out, "g");
+        assert_eq!((g.ours.index, g.theirs.index), (None, None));
+        assert_eq!(g.theirs.change, Change::Deleted);
+    }
+
+    /// A suite renamed together with a case edited past the rename
+    /// threshold: the case follows its suite instead of reading as deleted
+    /// and re-added (express db4a061 `test/app.js`), at any depth.
+    #[test]
+    fn members_follow_a_renamed_class_whatever_their_body_scores() {
+        const BASE: &str = "\
+describe('app', function(){
+  describe('route', function(){
+    it('returns the mounted path', function(){
+      var app = express();
+      var blog = express();
+      var admin = express();
+      app.use('/blog', blog);
+      blog.use('/admin', admin);
+      app.route.should.equal('/');
+      blog.route.should.equal('/blog');
+      admin.route.should.equal('/admin');
+    })
+  })
+})
+";
+        let ours = BASE
+            .replace("describe('app'", "describe('application'")
+            .replace("describe('route'", "describe('mountpath'")
+            .replace(".route.", ".mountpath.");
+        let out = run(Language::JavaScript, BASE, &ours, BASE);
+        let case = "describe('application').describe('mountpath').it('returns the mounted path')";
+        assert_eq!(
+            change_of(&out, case).ours.change,
+            Change::Renamed {
+                from: "describe('app').describe('route').it('returns the mounted path')".into()
+            },
+            "{out:#?}"
+        );
+        assert!(
+            out.iter()
+                .filter(|c| c.kind != EntityKind::Interstitial)
+                .all(|c| !matches!(c.ours.change, Change::Added | Change::Deleted)),
+            "no entity reads as added or deleted: {out:#?}"
+        );
+
+        // The same in a Python class: the method follows its class.
+        const PY: &str = "\
+class Route:
+    def mounted(self):
+        app = make()
+        blog = make()
+        app.use(blog)
+        assert app.route == '/'
+        assert blog.route == '/blog'
+";
+        let ours = PY
+            .replace("class Route", "class Mountpath")
+            .replace(".route", ".mountpath");
+        let out = run(Language::Python, PY, &ours, PY);
+        assert_eq!(
+            change_of(&out, "Mountpath.mounted").ours.change,
+            Change::Renamed {
+                from: "Route.mounted".into()
+            },
+            "{out:#?}"
+        );
+    }
+
+    /// Only members still unmatched on both ends follow: a member the side
+    /// dropped stays deleted, a new one stays added, and one renamed apart
+    /// from its class keeps the pairing similarity gave it.
+    #[test]
+    fn members_of_a_renamed_class_pair_only_by_their_own_name() {
+        const PY: &str = "\
+class Route:
+    def mounted(self):
+        a = 1
+        b = 2
+        return a + b
+
+    def other(self):
+        c = 3
+        d = 4
+        return c * d
+";
+        // `mounted` dropped, `fresh` added (with a body unlike it), and
+        // `other` renamed to `kept` with its body unchanged.
+        let ours = "\
+class Mountpath:
+    def fresh(self):
+        return None
+
+    def kept(self):
+        c = 3
+        d = 4
+        return c * d
+";
+        let out = run(Language::Python, PY, ours, PY);
+        assert_eq!(
+            change_of(&out, "Route.mounted").ours.change,
+            Change::Deleted,
+            "{out:#?}"
+        );
+        assert_eq!(
+            change_of(&out, "Mountpath.fresh").ours.change,
+            Change::Added
+        );
+        assert_eq!(
+            change_of(&out, "Mountpath.kept").ours.change,
+            Change::Renamed {
+                from: "Route.other".into()
+            }
+        );
+    }
+
+    /// Any two one-line suite headers score as a rename, so a suite deleted
+    /// while another with a same-named but unrelated case is added must not
+    /// pair their cases: the case's own code is the evidence.
+    #[test]
+    fn an_unrelated_case_does_not_follow_a_header_only_rename() {
+        const BASE: &str = "\
+describe('u4', function(){
+  it('t', function(){
+    v4x0;
+    v4x1;
+    v4x2;
+  })
+})
+";
+        let ours = "\
+describe('new_t1', function(){
+  it('t', function(){
+    n_t1;
+    m_t1;
+  })
+})
+";
+        let out = run(Language::JavaScript, BASE, ours, BASE);
+        assert_eq!(
+            change_of(&out, "describe('u4').it('t')").ours.change,
+            Change::Deleted,
+            "{out:#?}"
+        );
+        assert_eq!(
+            change_of(&out, "describe('new_t1').it('t')").ours.change,
+            Change::Added
+        );
+    }
+
+    #[test]
+    fn mismatched_sources_do_not_panic() {
+        let b = parse_entities(Language::Python, PY_BASE).unwrap();
+        let out = match_entities(
+            &b,
+            &b,
+            &b,
+            Sources {
+                base: "",
+                ours: "x",
+                theirs: "",
+            },
+        );
+        assert_eq!(out.len(), b.len());
+    }
+
+    #[test]
+    fn helpers() {
+        assert_eq!(identifier("Cls.method#2"), "method");
+        assert_eq!(identifier("f"), "f");
+        assert_eq!(identifier("C.#x"), "#x");
+        assert_eq!(identifier("C.#x#2"), "#x");
+        assert_eq!(identifier("Outer.Inner.#run"), "#run");
+        assert_eq!(
+            normalize("this.#x = x; #x in o", "C.#x"),
+            "this.\u{0} = x; \u{0} in o"
+        );
+        assert_eq!(normalize("f(f1, f) + if_f", "f"), "\u{0}(f1, \u{0}) + if_f");
+        assert_eq!(longest_increasing(&[1, 2, 3, 0]), [true, true, true, false]);
+        assert_eq!(similarity("a\nb\nc\n", "a\nx\nc\n", 0.5), 2.0 * 2.0 / 6.0);
+    }
+
+    #[test]
+    fn test_call_heads_normalize_like_identifiers() {
+        let n = |body: &str, name: &str| normalize_test_call(body.to_string(), name);
+        assert_eq!(
+            n(
+                "describe('app.route', function(){\n",
+                "describe('app%2Eroute')"
+            ),
+            "\u{0}, function(){\n"
+        );
+        assert_eq!(
+            n(
+                "  it.only(\"a/b\", () => {\n",
+                "describe('x').it%2Eonly('a%2Fb')"
+            ),
+            "  \u{0}, () => {\n"
+        );
+        // Not the head of that call, or not a test key: unchanged.
+        for (body, name) in [
+            ("xdescribe('a', f)\n", "describe('a')"),
+            ("describe('b', f)\n", "describe('a')"),
+            ("describe('a', f)\n", "C.m"),
+        ] {
+            assert_eq!(n(body, name), body, "{name}");
+        }
+    }
+}

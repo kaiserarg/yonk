@@ -1,0 +1,2 @@
+expressjs/express merge a180efe (https://github.com/expressjs/express/commit/a180efeca72d7a6d77cbd3814561c4737546c1bd), file lib/express/plugins/cookie.js: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.js is git's merge (ort) result.
+expect: clean

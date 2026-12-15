@@ -1,0 +1,49 @@
+{
+  "id": "py-edit-vs-delete",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: one agent fixes a function the other deletes as unused: a true conflict in both modes",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "fix",
+      "prompt": "old_total() in legacy.py ignores negative numbers wrongly; make it skip None values instead.",
+      "edits": [
+        {
+          "file": "legacy.py",
+          "replace": "    for x in xs:\n        t += x\n",
+          "with": "    for x in xs:\n        if x is not None:\n            t += x\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "remove",
+      "prompt": "Delete the unused function old_total() from legacy.py.",
+      "edits": [
+        {
+          "file": "legacy.py",
+          "sub": "(?s)^def old_total\\(.*?(?=^def )",
+          "with": ""
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

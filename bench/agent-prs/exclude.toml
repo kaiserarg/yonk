@@ -1,0 +1,8 @@
+# Corpus entries collect.py leaves out, whatever the heuristics say.
+# Each [[exclude]] names a PR by repo and number and says why.
+# collect.py --exclude PATH reads another list.
+
+[[exclude]]
+repo = "home-assistant/core"
+pr = 191783
+reason = "backport recorded as a squash merge: the squash tree is ours plus 3 files, while theirs is a dev branch 5,016 files ahead, so every clean merge differs from the recorded result"

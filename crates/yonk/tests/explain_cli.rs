@@ -1,0 +1,224 @@
+//! End to end: a real `git merge` with yonk as the merge driver and the
+//! provenance hooks installed writes a git note on the merge commit, and
+//! `yonk explain` prints it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const BASE: &str = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+
+fn isolate(cmd: &mut Command, dir: &Path) {
+    cmd.current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("YONK_PROVENANCE")
+        .env("YONK_STATS", "0")
+        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
+        .env("GIT_AUTHOR_NAME", "yonk-test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "yonk-test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+}
+
+fn git(dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new("git");
+    isolate(&mut cmd, dir);
+    cmd.args(args).output().expect("git runs")
+}
+
+fn yonk(dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_yonk"));
+    isolate(&mut cmd, dir);
+    cmd.args(args).output().expect("yonk runs")
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = git(dir, args);
+    assert!(out.status.success(), "git {args:?} failed:\n{}", text(&out));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+struct TempRepo(PathBuf);
+
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `main` (ours) and `feature` (theirs) diverged from one base `m.py`;
+/// yonk is the driver and, when `hooks`, its provenance hooks are installed.
+fn repo(name: &str, hooks: bool, ours: &str, theirs: &str) -> TempRepo {
+    let dir = std::env::temp_dir().join(format!("yonk-explain-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempRepo(dir);
+    let d = dir.0.as_path();
+    ok(d, &["init", "-q", "-b", "main"]);
+    let bin = env!("CARGO_BIN_EXE_yonk").replace('\\', "/");
+    ok(
+        d,
+        &[
+            "config",
+            "merge.yonk.driver",
+            &format!("\"{bin}\" merge %O %A %B %P"),
+        ],
+    );
+    std::fs::write(d.join(".gitattributes"), "*.py merge=yonk\n").unwrap();
+    if hooks {
+        let out = yonk(d, &["explain", "--install-hooks"]);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    std::fs::write(d.join("m.py"), BASE).unwrap();
+    ok(d, &["add", "-A"]);
+    ok(d, &["commit", "-q", "-m", "base"]);
+    ok(d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("m.py"), theirs).unwrap();
+    ok(d, &["commit", "-q", "-am", "theirs"]);
+    ok(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("m.py"), ours).unwrap();
+    ok(d, &["commit", "-q", "-am", "ours"]);
+    dir
+}
+
+const OURS_ADD: &str = "\n\ndef mul(a, b):\n    return a * b\n";
+const THEIRS_ADD: &str = "\n\ndef div(a, b):\n    return a / b\n";
+
+#[test]
+fn clean_merge_writes_a_note_and_explain_prints_it() {
+    let ours = format!("{}{OURS_ADD}", BASE.replace("return 1", "return 10"));
+    let theirs = format!("{BASE}{THEIRS_ADD}");
+    let dir = repo("clean", true, &ours, &theirs);
+    let d = dir.0.as_path();
+    ok(d, &["merge", "--no-edit", "feature"]);
+
+    let note = ok(d, &["notes", "--ref=refs/notes/yonk", "show", "HEAD"]);
+    assert!(note.contains("\"m.py\""), "{note}");
+
+    let out = yonk(d, &["explain", "HEAD"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.starts_with("m.py: combined (entity)"), "{shown}");
+    for want in [
+        "kept ours       function f",
+        "kept ours       function mul",
+        "kept theirs     function div",
+    ] {
+        assert!(shown.contains(want), "missing {want:?}:\n{shown}");
+    }
+    assert!(
+        !shown.contains("function g"),
+        "untouched g listed:\n{shown}"
+    );
+
+    // Default commit is HEAD; --json is the note.
+    let out = yonk(d, &["explain", "--json"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let file = &json["files"][0];
+    assert_eq!(file["path"], "m.py");
+    assert_eq!(file["decision"], "combined");
+    let names: Vec<(&str, &str)> = file["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["name"].as_str().unwrap(), e["decision"].as_str().unwrap()))
+        .collect();
+    for want in [("f", "ours"), ("mul", "ours"), ("div", "theirs")] {
+        assert!(names.contains(&want), "{names:?}");
+    }
+    // The pending file was consumed.
+    let common = ok(
+        d,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    assert!(!Path::new(common.trim())
+        .join("yonk/provenance-pending.jsonl")
+        .exists());
+}
+
+#[test]
+fn conflicted_merge_gets_its_note_on_the_resolving_commit() {
+    let ours = BASE.replace("return 2", "return 20");
+    let theirs = BASE.replace("return 2", "return 21");
+    let dir = repo("conflict", true, &ours, &theirs);
+    let d = dir.0.as_path();
+    let out = git(d, &["merge", "--no-edit", "feature"]);
+    assert!(!out.status.success(), "should conflict:\n{}", text(&out));
+    std::fs::write(d.join("m.py"), &ours).unwrap();
+    ok(d, &["commit", "-qam", "resolve"]);
+
+    let out = yonk(d, &["explain"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        shown.starts_with("m.py: conflict (entity, 1 conflict)"),
+        "{shown}"
+    );
+    assert!(shown.contains("conflict        function g"), "{shown}");
+}
+
+#[test]
+fn no_note_without_hooks_or_on_plain_commits() {
+    let dir = repo(
+        "nohooks",
+        false,
+        &format!("{BASE}{OURS_ADD}"),
+        &format!("{BASE}{THEIRS_ADD}"),
+    );
+    let d = dir.0.as_path();
+    ok(d, &["merge", "--no-edit", "feature"]);
+    let out = yonk(d, &["explain", "HEAD"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("no yonk provenance"), "{}", text(&out));
+    // Not opted in: the driver wrote no pending file.
+    let common = ok(
+        d,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    // Only the merge's cross-file conflict record (`merge-run`, bead
+    // yonk-slg.60) may be there: no provenance file of any kind.
+    let yonk_dir = Path::new(common.trim()).join("yonk");
+    let extra: Vec<_> = std::fs::read_dir(&yonk_dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "merge-run")
+        .collect();
+    assert!(extra.is_empty(), "{extra:?}");
+
+    let out = yonk(d, &["explain", "no-such-commit"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+}
+
+#[test]
+fn no_commit_merge_keeps_pending_until_the_commit() {
+    let dir = repo(
+        "nocommit",
+        true,
+        &format!("{BASE}{OURS_ADD}"),
+        &format!("{BASE}{THEIRS_ADD}"),
+    );
+    let d = dir.0.as_path();
+    ok(d, &["merge", "--no-commit", "--no-ff", "feature"]);
+    ok(d, &["commit", "-q", "--no-edit"]);
+    let out = yonk(d, &["explain"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.contains("kept theirs     function div"), "{shown}");
+}

@@ -1,0 +1,22 @@
+{
+  "hookEventName": "pre_tool_use",
+  "sessionId": "grok-1",
+  "cwd": "@CWD@",
+  "workspaceRoot": "@CWD@",
+  "timestamp": "2026-12-13T10:00:00+00:00",
+  "permissionMode": "default",
+  "toolName": "apply_patch",
+  "toolUseId": "call-8",
+  "toolInput": {
+    "patch": "*** Begin Patch\n*** Update File: @FILE@\n@@\n-  return 1;\n+  return 5;\n*** End Patch\n"
+  },
+  "toolInputTruncated": false,
+  "session_id": "grok-1",
+  "permission_mode": "default",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "patch": "*** Begin Patch\n*** Update File: @FILE@\n@@\n-  return 1;\n+  return 5;\n*** End Patch\n"
+  },
+  "tool_use_id": "call-8",
+  "hook_event_name": "PreToolUse"
+}

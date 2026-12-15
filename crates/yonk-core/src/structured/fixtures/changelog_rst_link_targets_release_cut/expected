@@ -1,0 +1,28 @@
+Changes
+=======
+
+Version 2.1.0
+-------------
+
+Released 2024-03-01
+
+-   Add ``--color``. :pr:`10`
+-   Fix typo. :pr:`11`
+
+Version 2.0.1
+-------------
+
+Released 2024-02-01
+
+-   Fix crash. :issue:`5`
+
+Version 2.0.0
+-------------
+
+Released 2024-01-01
+
+-   Drop Python 3.7.
+
+.. _2.1.0: https://github.com/acme/app/compare/2.0.1...2.1.0
+.. _2.0.1: https://github.com/acme/app/tree/2.0.1
+.. _2.0.0: https://github.com/acme/app/releases/tag/2.0.0

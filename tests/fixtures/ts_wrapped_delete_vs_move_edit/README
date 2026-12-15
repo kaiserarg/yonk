@@ -1,0 +1,1 @@
+Fuzz (delete_vs_change, CI run 49003968437): ours deletes an if-wrapped f0, theirs moves it below f1 and edits it. Must conflict; #422 merged it cleanly.

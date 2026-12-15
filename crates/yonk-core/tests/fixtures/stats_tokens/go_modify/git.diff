@@ -1,0 +1,23 @@
+diff --git a/pkg/cart.go b/pkg/cart.go
+index 8cab11f..831675b 100644
+--- a/pkg/cart.go
++++ b/pkg/cart.go
+@@ -37,6 +37,9 @@ func Fn3(items []int) int {
+ 	total := 0
+ 	for _, v := range items {
+ 		total += v * 3
++		if total > 100 {
++			break
++		}
+ 	}
+ 	fmt.Println("fn3", total)
+ 	return total
+@@ -98,7 +101,7 @@ func Fn9(items []int) int {
+ 	for _, v := range items {
+ 		total += v * 9
+ 	}
+-	fmt.Println("fn9", total)
++	fmt.Printf("fn9 %d\n", total)
+ 	return total
+ }
+ 

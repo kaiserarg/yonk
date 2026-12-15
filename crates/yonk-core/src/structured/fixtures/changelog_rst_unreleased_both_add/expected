@@ -1,0 +1,25 @@
+Changes
+=======
+
+Version 2.1.0
+-------------
+
+Unreleased
+
+-   Add ``--json``. :pr:`12`
+-   Speed up startup. :pr:`11`
+-   Add ``--color``. :pr:`10`
+
+Version 2.0.1
+-------------
+
+Released 2024-02-01
+
+-   Fix crash. :issue:`5`
+
+Version 2.0.0
+-------------
+
+Released 2024-01-01
+
+-   Drop Python 3.7.

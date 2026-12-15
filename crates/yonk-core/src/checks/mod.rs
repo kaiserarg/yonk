@@ -1,0 +1,1587 @@
+//! Semantic checks for silent merge breaks. Owned by `swarm/seed/070-semantic-checks.md`.
+//!
+//! A merge can be textually clean and still break the code. After a merge,
+//! [`check`] (one file) and [`check_merge`] (every file a merge changed, with a
+//! cross-file pass) look for the three most common silent breaks:
+//!
+//! 1. [`FindingKind::BrokenReference`]: one side renamed or deleted a symbol,
+//!    or removed the import that bound it, and the merged code still uses it,
+//!    more often than that side's own version did (so the other side added
+//!    the use).
+//!    Across files, also: a definition some input version has (an entity,
+//!    or a Go struct field or interface method) that no merged file has,
+//!    while a merged file uses it more often than every version without it,
+//!    as when a conflict resolution in one file drops a field that code kept
+//!    from the other side reads in another file.
+//!    Across a `package.json`, also: an import a side added of an npm
+//!    package that the merged `package.json` no longer declares, as when
+//!    the other side removed it (see the `npm_deps` module).
+//! 2. [`FindingKind::DuplicateDefinition`]: both sides added a definition with
+//!    the same name and the merged file defines it more often than either
+//!    side does. Across files this is only reported for Go, where every file
+//!    of a directory shares one package. Two different additions that the
+//!    merge resolved to one definition are a [`FindingKind::BothEdited`]
+//!    review warning instead.
+//! 3. [`FindingKind::BothEdited`]: both sides edited the same function, method
+//!    or other definition differently. The merge may be clean, but the
+//!    combined change was never seen by either author, so it needs review.
+//! 4. [`FindingKind::ArityMismatch`]: one side changed a function's
+//!    parameters, the other side added calls with the old argument count,
+//!    and the merge kept them (see the `arity` module).
+//! 5. [`FindingKind::MissingField`]: one side added a required field to a
+//!    struct (Rust struct, Go struct, TypeScript interface or object type)
+//!    or removed one, the other side added a struct literal written for the
+//!    old fields, and the merge kept it (see the `fields` module).
+//! 6. [`FindingKind::LockfileMismatch`]: a merged npm lockfile whose
+//!    `packages[""]` (or a workspace entry) no longer matches the merged
+//!    `package.json`, which `npm ci` rejects (see the `npm_lock` module).
+//!
+//! Findings are warnings: they never change a merge result. The merge driver
+//! does not run these checks; `yonk check` does, after a merge or on a PR, and
+//! exits 2 on a broken reference or duplicate definition (`--strict` adds
+//! [`FindingKind::BothEdited`]).
+//!
+//! # Heuristic, not a type checker
+//!
+//! References are tree-sitter identifier nodes (including property, field and
+//! type identifiers), compared by name only. The trade-offs:
+//!
+//! - **False positives.** A removed method `run` collides with any other
+//!   `x.run` the other side adds, and a removed name that is still imported
+//!   from elsewhere or shadowed by a local looks like a dangling use. To keep
+//!   these down, a name only counts as removed when no file of the merge still
+//!   defines it, and a use only counts when the merged file has more of them
+//!   than the removing side had.
+//! - **False negatives.** Uses through strings, reflection, `getattr`,
+//!   computed properties or files outside the merge are invisible. Symbols
+//!   defined only in a file that fails to parse (or is in an unsupported
+//!   language) are treated as possibly still defined, so their uses are not
+//!   reported.
+//! - Go's cross-file duplicate check treats a directory as one package. It
+//!   skips `_test.go` files and the repeatable names `init` and `_`, but
+//!   files split by build tags (`x_linux.go` / `x_windows.go`) can still
+//!   produce a false duplicate.
+//! - A file whose merged text does not parse (conflict markers, or a merge
+//!   that broke the syntax) gets no findings: the conflict already demands a
+//!   human, and the entities can't be trusted.
+//!
+//! Nothing here panics on user input; unparseable or oversized input yields no
+//! findings rather than an error.
+//!
+//! # Cost
+//!
+//! Each version of a file is parsed exactly once, into entities and the
+//! syntax tree they came from (`parse_with_tree`). Identifier counts,
+//! import bindings and Go members walk that same tree, never a fresh parse.
+//! Only the broken-reference checks use them, and only for a name that went
+//! missing (or when a side changed its imports or a Go type), so the walk is
+//! lazy, per file and version, the first time it is needed: a merge with no
+//! renamed or deleted symbol (the common case) walks no tree at all.
+
+use crate::matching::{match_entities_with, Change, MatchOptions, Sources};
+use crate::parse::{parse_with_tree, Parsed};
+use crate::{Entity, EntityKind, Language};
+use serde::Serialize;
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tree_sitter::{Node, Tree};
+
+pub(crate) mod arity;
+pub mod crossfile_conflicts;
+pub(crate) mod fields;
+mod imports;
+pub mod npm_deps;
+mod npm_lock;
+#[cfg(test)]
+mod tests;
+
+/// Files with any version larger than this are skipped, like the merge's own
+/// line-level fallback threshold.
+pub const MAX_FILE_BYTES: usize = 1024 * 1024;
+
+/// Which silent break a [`Finding`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingKind {
+    /// A use of a symbol that one side renamed or deleted.
+    BrokenReference,
+    /// The same name defined differently by both sides.
+    DuplicateDefinition,
+    /// Both sides edited the same definition.
+    BothEdited,
+    /// A call whose argument count a signature changed by the other side
+    /// no longer accepts.
+    ArityMismatch,
+    /// A struct literal that misses a field (or sets a removed one) after
+    /// the other side changed the struct's fields.
+    MissingField,
+    /// An npm lockfile whose recorded dependencies no longer match the
+    /// merged `package.json`.
+    LockfileMismatch,
+}
+
+impl FindingKind {
+    /// Short, stable label for warnings and JSON.
+    pub fn label(self) -> &'static str {
+        match self {
+            FindingKind::BrokenReference => "broken-reference",
+            FindingKind::DuplicateDefinition => "duplicate-definition",
+            FindingKind::BothEdited => "both-edited",
+            FindingKind::ArityMismatch => "arity-mismatch",
+            FindingKind::MissingField => "missing-field",
+            FindingKind::LockfileMismatch => "lockfile-mismatch",
+        }
+    }
+}
+
+/// One merge side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MergeSide {
+    Ours,
+    Theirs,
+}
+
+impl MergeSide {
+    fn name(self) -> &'static str {
+        match self {
+            MergeSide::Ours => "ours",
+            MergeSide::Theirs => "theirs",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            MergeSide::Ours => MergeSide::Theirs,
+            MergeSide::Theirs => MergeSide::Ours,
+        }
+    }
+
+    fn version(self) -> usize {
+        match self {
+            MergeSide::Ours => OURS,
+            MergeSide::Theirs => THEIRS,
+        }
+    }
+}
+
+/// A possible silent break found in a merge.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Finding {
+    /// The file the finding is in, when known ([`check_merge`] sets it).
+    pub path: Option<String>,
+    pub kind: FindingKind,
+    /// The symbol involved: a plain name for references, the entity name
+    /// (`Class.method`) for definitions.
+    pub symbol: String,
+    /// The side that caused it, for [`FindingKind::BrokenReference`] the side
+    /// that removed the symbol.
+    pub side: Option<MergeSide>,
+    /// Human-readable explanation.
+    pub message: String,
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(path) = &self.path {
+            write!(f, "{path}: ")?;
+        }
+        write!(f, "{}: {}", self.kind.label(), self.message)
+    }
+}
+
+/// The four versions of one file in a merge. Use an empty string for a
+/// version where the file does not exist.
+#[derive(Debug, Clone, Copy)]
+pub struct FileVersions<'a> {
+    /// Repository-relative path; its file name or extension picks the language.
+    pub path: &'a str,
+    pub base: &'a str,
+    pub ours: &'a str,
+    pub theirs: &'a str,
+    pub merged: &'a str,
+}
+
+/// Check one file. Findings carry no path.
+pub fn check(lang: Language, base: &str, ours: &str, theirs: &str, merged: &str) -> Vec<Finding> {
+    check_parsed(lang, [base, ours, theirs, merged], [None, None, None, None])
+}
+
+/// [`check`] for versions the caller already parsed (the merge driver,
+/// which parses base, ours and theirs for the entity merge and the result
+/// for validation): `parsed[v]`, when given, must be
+/// [`parse_with_tree`] of `src[v]`. Those versions are not parsed again;
+/// the others are parsed here, once.
+pub(crate) fn check_parsed(
+    lang: Language,
+    src: [&str; 4],
+    parsed: [Option<&Parsed>; 4],
+) -> Vec<Finding> {
+    check_parsed_with(lang, src, parsed, &Context::default())
+}
+
+/// [`check_parsed`] for validating a clean entity merge, which git's line
+/// merge replaces when it is rejected: it also reports a name rebound to a
+/// global (see [`broken_imports`], bead yonk-js91). Git's own clean result
+/// and `yonk check` keep [`check_parsed`]'s rule, so this never adds a
+/// conflict git does not have.
+///
+/// Bead yonk-6fm5 decided to keep that split. A rebound name is still
+/// bound, so it is no broken reference: whether the other side's new uses
+/// still work depends on the global's API, which a name-only check can't
+/// see (vitest's global `expect` takes chai's `.to.equal` and
+/// `.to.deep.eq`; jest's does not). Rejecting a clean entity merge for it
+/// costs nothing (git's line merge decides); making `merge::unbound`
+/// conflict where git is clean, or failing `yonk check` (exit 2), would
+/// for every vitest migration. Pinned by `rebound_import_is_validation_only`
+/// (checks tests) and `rebound_import_keeps_gits_clean_result`
+/// (`merge::unbound` tests).
+///
+/// Bead yonk-c8zn considered an advisory (non-failing) `yonk check` note
+/// for it when the repository config names jest, and decided against it.
+/// Under jest, chai-style uses of the runner's global (`expect(x).to`) fail
+/// loudly the first time the test runs (`to` is undefined), so the break is
+/// not silent, which is what `yonk check` exists to catch. Under vitest
+/// they work, and with no readable config (computed or absent, see
+/// `verify::ecma_config`) the note could not tell. A note also needs a new
+/// non-failing finding kind, which every `!= BothEdited` break filter
+/// (merge driver, `yonk check`, `yonk merge`, bench, wasm) would have to
+/// learn, or it would fail checks and turn clean merges into conflicts.
+/// Pinned by `rebound_import_not_reported_by_check_merge` (checks tests).
+pub(crate) fn check_parsed_strict(
+    lang: Language,
+    src: [&str; 4],
+    parsed: [Option<&Parsed>; 4],
+) -> Vec<Finding> {
+    let context = Context {
+        rebound_imports: true,
+        ..Context::default()
+    };
+    check_parsed_with(lang, src, parsed, &context)
+}
+
+fn check_parsed_with(
+    lang: Language,
+    src: [&str; 4],
+    parsed: [Option<&Parsed>; 4],
+    context: &Context,
+) -> Vec<Finding> {
+    let mut analyses = Vec::new();
+    let mut opaque = Vec::new();
+    match analyze_parsed(lang, None, src, parsed) {
+        Some(a) => analyses.push(a),
+        None => opaque.push(src[MERGED]),
+    }
+    run(&analyses, &opaque, context)
+}
+
+/// Check every file a merge changed, including cross-file uses of renamed or
+/// deleted symbols. Files in unsupported languages yield no findings but are
+/// still consulted, by plain text search, before a symbol counts as gone.
+pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
+    check_merge_with(files, None)
+}
+
+/// Read access to files of the repository that the merge did not change,
+/// for context the checks need beyond the merge's own files: the `go.mod`
+/// files that decide how Go import paths resolve (bead yonk-x9h4), and the
+/// Python modules imported decorators come from (bead yonk-hpd5), and
+/// the `package.json` or npm lockfile beside a changed one (bead yonk-g848).
+/// Such files are only consulted, never checked, and never count as a
+/// place a symbol is still used.
+pub trait RepoFiles {
+    /// The text of each repository-relative path, in order: `None` for a
+    /// path that does not exist or cannot be read as text.
+    fn read(&self, paths: &[String]) -> Vec<Option<String>>;
+}
+
+/// [`check_merge`], with `repo` for the unchanged files the checks need:
+/// each `go.mod` in the directory of a Go file of the merge or above it,
+/// which [`check_merge`] alone only sees when the merge changed it, and
+/// each Python module a bare `@name` decorator of the merge is imported
+/// from (`from .deco import logged`), so the arity check can tell a
+/// pass-through decorator there (bead yonk-hpd5), and, when a merged
+/// `package.json` lost a declaration, each unchanged `package.json` above a
+/// script of the merge (bead yonk-o8vv), and the unchanged `package.json`
+/// or npm lockfile beside a changed one (bead yonk-g848). At most two calls
+/// to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
+/// one for the lockfile check), and none when no such file is wanted.
+pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
+    check_merge_with(files, Some(repo))
+}
+
+/// [`check_merge`], or [`check_merge_in`] with a repository: without one,
+/// no file beyond the merge is looked for (no decorator walk either).
+fn check_merge_with(files: &[FileVersions], repo: Option<&dyn RepoFiles>) -> Vec<Finding> {
+    check_merge_threads(files, repo, analysis_threads(files))
+}
+
+/// [`check_merge_with`], analyzing the files on up to `threads` threads
+/// (1: all on the calling thread). The cross-file passes always run on the
+/// calling thread, over the analyses in input order, so the findings and
+/// their order do not depend on `threads` (bead yonk-slg.70).
+fn check_merge_threads(
+    files: &[FileVersions],
+    repo: Option<&dyn RepoFiles>,
+    threads: usize,
+) -> Vec<Finding> {
+    let mut analyses = Vec::with_capacity(files.len());
+    let mut opaque = Vec::new();
+    for (f, analysis) in files.iter().zip(analyze_files(files, threads)) {
+        match analysis {
+            Some(a) => analyses.push(a),
+            None => opaque.push(f.merged),
+        }
+    }
+    // Only when a merged package.json lost a declaration (bead yonk-o8vv).
+    let manifests = npm_deps::Manifests::of(files);
+    let (wanted, go_mods, py_end, read) = match repo {
+        None => (Vec::new(), 0, 0, Vec::new()),
+        Some(repo) => {
+            let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
+            let mut wanted = unchanged_go_mods(files);
+            let go_mods = wanted.len();
+            wanted.extend(
+                arity::py_decorator_modules(&analyses)
+                    .into_iter()
+                    .filter(|p| !in_merge.contains(p.as_str())),
+            );
+            let py_end = wanted.len();
+            if let Some(m) = &manifests {
+                wanted.extend(m.unchanged_wanted(files));
+            }
+            let read = if wanted.is_empty() {
+                Vec::new()
+            } else {
+                repo.read(&wanted)
+            };
+            (wanted, go_mods, py_end, read)
+        }
+    };
+    let npm_repo: Vec<(&str, Option<&str>)> = wanted
+        .iter()
+        .zip(&read)
+        .skip(py_end)
+        .map(|(path, text)| {
+            let text = text.as_deref().filter(|t| t.len() <= MAX_FILE_BYTES);
+            (path.as_str(), text)
+        })
+        .collect();
+    let mut known: Vec<FileVersions> = files.to_vec();
+    let mut py_repo: Vec<(&str, &str)> = Vec::new();
+    for (i, (path, text)) in wanted.iter().zip(&read).enumerate() {
+        let Some(text) = text.as_deref().filter(|t| t.len() <= MAX_FILE_BYTES) else {
+            continue;
+        };
+        if i >= py_end {
+            continue;
+        }
+        if i >= go_mods {
+            py_repo.push((path, text));
+            continue;
+        }
+        known.push(FileVersions {
+            path,
+            base: text,
+            ours: text,
+            theirs: text,
+            merged: text,
+        });
+    }
+    let modules = arity::go_modules(&known);
+    let context = Context {
+        go_modules: modules,
+        py_modules: &py_repo,
+        rebound_imports: false,
+    };
+    let mut out = run(&analyses, &opaque, &context);
+    if let Some(m) = &manifests {
+        npm_deps::missing_dependencies(m, &npm_repo, &analyses, &mut out);
+    }
+    npm_lock::lockfile_mismatches(files, repo, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Below this many bytes over all versions of all files in a supported
+/// language, [`check_merge`] analyzes on the calling thread: a thread start
+/// (and its own parser setup) costs about as much as parsing a few
+/// kilobytes.
+const PARALLEL_MIN_BYTES: usize = 16 * 1024;
+
+/// The most threads one [`check_merge`] analyzes files on.
+const MAX_THREADS: usize = 16;
+
+/// Stack size of the analysis threads: the usual main-thread size, so a
+/// deep syntax tree fares no worse there than on the calling thread.
+const THREAD_STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// How many threads [`check_merge`] should analyze `files` on: one per
+/// core, at most one per file in a supported language and
+/// [`MAX_THREADS`], and 1 for a small merge.
+fn analysis_threads(files: &[FileVersions]) -> usize {
+    let (mut parsed, mut bytes) = (0usize, 0usize);
+    for f in files {
+        if Language::from_path(Path::new(f.path)).is_some() {
+            parsed += 1;
+            bytes += [f.base, f.ours, f.theirs, f.merged]
+                .iter()
+                .map(|s| s.len())
+                .sum::<usize>();
+        }
+    }
+    if parsed < 2 || bytes < PARALLEL_MIN_BYTES {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(MAX_THREADS)
+        .min(parsed)
+}
+
+/// One file's analysis: `None` for an unsupported language, an oversized
+/// version or a version that does not parse.
+fn analyze_file<'a>(f: &FileVersions<'a>) -> Option<FileAnalysis<'a>> {
+    let lang = Language::from_path(Path::new(f.path))?;
+    analyze(lang, Some(f.path), [f.base, f.ours, f.theirs, f.merged])
+}
+
+/// One file's index in the merge and its [`analyze_file`].
+type Analyzed<'a> = (usize, Option<FileAnalysis<'a>>);
+
+/// [`analyze_file`] of each of `files`, in order, on up to `threads`
+/// threads. Threads take the next file from a shared counter, so one huge
+/// file does not hold up a fixed share of others; the calling thread works
+/// too. If a thread cannot start, the others (at least the calling thread)
+/// do its share; if one fails, every file is analyzed again on the calling
+/// thread, so the result is always that of the serial loop.
+fn analyze_files<'a>(files: &[FileVersions<'a>], threads: usize) -> Vec<Option<FileAnalysis<'a>>> {
+    let serial = || files.iter().map(analyze_file).collect::<Vec<_>>();
+    if threads <= 1 || files.len() < 2 {
+        return serial();
+    }
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(f) = files.get(i) else { break done };
+            done.push((i, analyze_file(f)));
+        }
+    };
+    let work = &work;
+    let parts: Option<Vec<Vec<Analyzed<'a>>>> = std::thread::scope(|s| {
+        let helpers: Vec<_> = (1..threads)
+            .filter_map(|_| {
+                std::thread::Builder::new()
+                    .name("yonk-check".into())
+                    .stack_size(THREAD_STACK_BYTES)
+                    .spawn_scoped(s, work)
+                    .ok()
+            })
+            .collect();
+        let mut parts = vec![Some(work())];
+        // Join every helper (none left for the scope to re-raise) before
+        // looking at the results.
+        parts.extend(helpers.into_iter().map(|h| h.join().ok()));
+        parts.into_iter().collect()
+    });
+    let Some(parts) = parts else {
+        return serial();
+    };
+    let mut out: Vec<Option<FileAnalysis<'a>>> = Vec::with_capacity(files.len());
+    out.resize_with(files.len(), || None);
+    for (i, a) in parts.into_iter().flatten() {
+        out[i] = a;
+    }
+    out
+}
+
+/// What the checks know beyond the merge's own files.
+#[derive(Default)]
+struct Context<'a> {
+    /// The Go modules whose `go.mod` is in the merge or the repository
+    /// (see [`arity::go_modules`]).
+    go_modules: arity::GoModules<'a>,
+    /// Unchanged Python modules read from the repository, by path, that
+    /// decorators of the merge are imported from.
+    py_modules: &'a [(&'a str, &'a str)],
+    /// Report a name rebound to a global ([`broken_imports`]).
+    rebound_imports: bool,
+}
+
+/// The `go.mod` paths that could hold the module of a Go file of the merge
+/// (its directory and every directory above it) and are not themselves
+/// files of the merge, sorted.
+fn unchanged_go_mods(files: &[FileVersions]) -> Vec<String> {
+    let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
+    for f in files.iter().filter(|f| f.path.ends_with(".go")) {
+        let mut at = f.path;
+        while let Some((dir, _)) = at.rsplit_once('/') {
+            if !dirs.insert(dir) {
+                break; // This directory and those above it are in already.
+            }
+            at = dir;
+        }
+        dirs.insert("");
+    }
+    dirs.into_iter()
+        .map(|d| match d {
+            "" => "go.mod".to_string(),
+            d => format!("{d}/go.mod"),
+        })
+        .filter(|p| !in_merge.contains(p.as_str()))
+        .collect()
+}
+
+const BASE: usize = 0;
+const OURS: usize = 1;
+const THEIRS: usize = 2;
+const MERGED: usize = 3;
+
+/// Everything the checks need from one file, parsed once per version.
+struct FileAnalysis<'a> {
+    path: Option<&'a str>,
+    lang: Language,
+    src: [&'a str; 4],
+    /// Each version's entities: the caller's when it parsed that version
+    /// (see [`check_parsed`]), else this analysis' own.
+    entities: [Cow<'a, [Entity]>; 4],
+    /// Definition count per entity name (without `#n`), per version.
+    defs: [HashMap<String, usize>; 4],
+    /// Plain names defined, per version (`Class.method` -> `method`).
+    simple: [HashSet<String>; 4],
+    /// Identifier counts, import bindings and Go members per version, filled
+    /// on first use by [`refs`](Self::refs), [`imported`](Self::imported) and
+    /// [`members`](Self::members) (`None` inside: no tree to scan).
+    refs: [OnceCell<Option<Scan<'a>>>; 4],
+    /// Syntax trees the entities were parsed from, kept for the scans.
+    trees: [Option<Cow<'a, Tree>>; 4],
+}
+
+/// One version's identifier scan.
+#[derive(Debug)]
+struct Scan<'a> {
+    /// Identifier counts by name.
+    counts: HashMap<&'a str, usize>,
+    /// Counts of bare uses only ([`bare_use`]): no member or key names.
+    bare: HashMap<&'a str, usize>,
+    /// Names its imports bind (file-scoped).
+    imported: HashSet<&'a str>,
+    /// Members it declares that are not entities: Go struct fields and
+    /// interface methods.
+    members: HashSet<&'a str>,
+}
+
+impl<'a> FileAnalysis<'a> {
+    /// How often version `v` uses the identifier `name`, scanning its syntax
+    /// tree on first call. `None` if the scan failed; the entity parse of the
+    /// same text already succeeded, so that should not happen, but callers
+    /// must then treat the file as unknown rather than as clean.
+    fn refs(&self, v: usize, name: &str) -> Option<usize> {
+        self.scan(v)
+            .map(|s| s.counts.get(name).copied().unwrap_or(0))
+    }
+
+    /// How often version `v` uses `name` as a bare identifier
+    /// ([`bare_use`]): `obj.name` or a key `name: 1` doesn't count. `None`
+    /// if the scan failed.
+    fn bare_refs(&self, v: usize, name: &str) -> Option<usize> {
+        self.scan(v).map(|s| s.bare.get(name).copied().unwrap_or(0))
+    }
+
+    /// The Go struct fields and interface methods version `v` declares;
+    /// `None` if the scan failed.
+    fn members(&self, v: usize) -> Option<&HashSet<&'a str>> {
+        self.scan(v).map(|s| &s.members)
+    }
+
+    /// Whether a Go type declaration (and so possibly a struct field or
+    /// interface method) differs between any two of the four versions.
+    fn types_changed(&self) -> bool {
+        if self.lang != Language::Go {
+            return false;
+        }
+        let texts = |v: usize| -> Vec<&'a str> {
+            let src = self.src[v];
+            let mut t: Vec<&str> = self.entities[v]
+                .iter()
+                .filter(|e| e.kind == EntityKind::Type)
+                .filter_map(|e| src.get(e.span.clone()))
+                .map(str::trim_end)
+                .collect();
+            t.sort_unstable();
+            t
+        };
+        let merged = texts(MERGED);
+        [BASE, OURS, THEIRS].into_iter().any(|v| texts(v) != merged)
+    }
+
+    /// The names version `v`'s imports bind; `None` if the scan failed.
+    fn imported(&self, v: usize) -> Option<&HashSet<&'a str>> {
+        self.scan(v).map(|s| &s.imported)
+    }
+
+    fn scan(&self, v: usize) -> Option<&Scan<'a>> {
+        self.refs[v]
+            .get_or_init(|| identifiers(self.lang, self.trees[v].as_deref()?, self.src[v]))
+            .as_ref()
+    }
+
+    /// Version `v`'s import statements, trimmed, in order: comparing them
+    /// is a cheap test for "this side changed no import".
+    fn import_texts(&self, v: usize) -> Vec<&'a str> {
+        let src = self.src[v];
+        self.entities[v]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Import)
+            .filter_map(|e| src.get(e.span.clone()))
+            .map(str::trim)
+            .collect()
+    }
+}
+
+fn analyze<'a>(
+    lang: Language,
+    path: Option<&'a str>,
+    src: [&'a str; 4],
+) -> Option<FileAnalysis<'a>> {
+    analyze_parsed(lang, path, src, [None, None, None, None])
+}
+
+/// [`analyze`], parsing only the versions `parsed` lacks.
+fn analyze_parsed<'a>(
+    lang: Language,
+    path: Option<&'a str>,
+    src: [&'a str; 4],
+    parsed: [Option<&'a Parsed>; 4],
+) -> Option<FileAnalysis<'a>> {
+    if src.iter().any(|s| s.len() > MAX_FILE_BYTES) {
+        return None;
+    }
+    let mut entities: [Cow<'a, [Entity]>; 4] = Default::default();
+    let mut trees: [Option<Cow<'a, Tree>>; 4] = Default::default();
+    for (v, s) in src.iter().enumerate() {
+        match parsed[v] {
+            Some(p) => {
+                entities[v] = Cow::Borrowed(&p.entities);
+                trees[v] = Some(Cow::Borrowed(&p.tree));
+            }
+            None => {
+                let p = parse_with_tree(lang, s).ok()?;
+                entities[v] = Cow::Owned(p.entities);
+                trees[v] = Some(Cow::Owned(p.tree));
+            }
+        }
+    }
+    let mut defs: [HashMap<String, usize>; 4] = Default::default();
+    let mut simple: [HashSet<String>; 4] = Default::default();
+    for v in 0..4 {
+        for e in entities[v].iter().filter(|e| is_definition(e)) {
+            let name = strip_dup_suffix(&e.name);
+            *defs[v].entry(name.to_string()).or_insert(0) += 1;
+            if let Some(s) = simple_name(name) {
+                simple[v].insert(s.to_string());
+            }
+        }
+    }
+    Some(FileAnalysis {
+        path,
+        lang,
+        src,
+        entities,
+        defs,
+        simple,
+        refs: Default::default(),
+        trees,
+    })
+}
+
+fn is_definition(e: &Entity) -> bool {
+    // A keyed statement (`exports.x = ...`, `describe('x', ...)`) defines no
+    // symbol of its own.
+    !matches!(
+        e.kind,
+        EntityKind::Interstitial | EntityKind::Import | EntityKind::Statement
+    )
+}
+
+/// `foo#2` -> `foo` (the parser's suffix for repeated keys).
+fn strip_dup_suffix(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => name,
+    }
+}
+
+/// The plain identifier an entity name binds: `Class.method` -> `method`,
+/// `Class.get x` -> `x`, `Struct.field x` -> `x` (a Rust struct field),
+/// `if TYPE_CHECKING/f` -> `f` (a definition nested in a top-level block).
+/// `None` for names that are not identifiers.
+fn simple_name(name: &str) -> Option<&str> {
+    let last = name.rsplit(['.', '/']).next().unwrap_or(name);
+    let last = last
+        .strip_prefix("get ")
+        .or_else(|| last.strip_prefix("set "))
+        .or_else(|| last.strip_prefix("field "))
+        .unwrap_or(last);
+    let ident = !last.is_empty()
+        && last != "default"
+        && !last.starts_with(|c: char| c.is_ascii_digit())
+        && last
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    ident.then_some(last)
+}
+
+/// Walk `tree` (parsed from `src`): count its identifier nodes by name and
+/// list the names its imports bind and the Go members it declares. `None` if
+/// no pack is registered for `lang`.
+fn identifiers<'a>(lang: Language, tree: &Tree, src: &'a str) -> Option<Scan<'a>> {
+    let pack = lang.pack()?;
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut bare: HashMap<&str, usize> = HashMap::new();
+    let mut imported = Vec::new();
+    let mut members = HashSet::new();
+    walk(tree, |node| {
+        if pack.is_identifier(node.kind()) {
+            if let Some(name) = src.get(node.byte_range()) {
+                *counts.entry(name).or_insert(0) += 1;
+                if bare_use(node) {
+                    *bare.entry(name).or_insert(0) += 1;
+                }
+            }
+        }
+        imports::bindings(lang, node, src, &mut imported);
+        if lang == Language::Go
+            && matches!(
+                node.kind(),
+                "field_declaration" | "method_elem" | "method_spec"
+            )
+        {
+            let mut c = node.walk();
+            for name in node.children_by_field_name("name", &mut c) {
+                if let Some(n) = src.get(name.byte_range()) {
+                    members.insert(n);
+                }
+            }
+        }
+    });
+    Some(Scan {
+        counts,
+        bare,
+        imported: imported.into_iter().collect(),
+        members,
+    })
+}
+
+/// Whether identifier `node` names something in scope (a bare use such as
+/// `expect(..)`, `x: T`, a shorthand `{ b }`), rather than a member or key
+/// of something else: a property or field name (`obj.b`, `{ b: 1 }`, a
+/// method `b() {}`, Go's `x.B`), Python's attribute `obj.b` or keyword
+/// argument `f(b=1)`, a Go literal key `T{B: 1}`, or a type inside a
+/// namespace (`ns.B`).
+fn bare_use(node: Node) -> bool {
+    if matches!(
+        node.kind(),
+        "property_identifier" | "field_identifier" | "private_property_identifier"
+    ) {
+        return false;
+    }
+    let Some(parent) = node.parent() else {
+        return true;
+    };
+    let field = |name: &str| parent.child_by_field_name(name) == Some(node);
+    match parent.kind() {
+        "attribute" => !field("attribute"),
+        "keyword_argument" => !field("name"),
+        "nested_type_identifier" => !field("name"),
+        // Go's keyed composite literal `T{B: 1}`: a field name.
+        "literal_element" => !parent.parent().is_some_and(|k| {
+            k.kind() == "keyed_element" && k.child_by_field_name("key") == Some(parent)
+        }),
+        _ => true,
+    }
+}
+
+/// Byte offsets of the bare uses ([`bare_use`]) in `tree` (parsed from
+/// `src`) of each of `names`, with the name. `None` if no pack is
+/// registered for `lang`.
+pub(crate) fn bare_uses<'n>(
+    lang: Language,
+    tree: &Tree,
+    src: &str,
+    names: &[&'n str],
+) -> Option<Vec<(&'n str, usize)>> {
+    let pack = lang.pack()?;
+    let mut out = Vec::new();
+    walk(tree, |node| {
+        if !pack.is_identifier(node.kind()) {
+            return;
+        }
+        let Some(text) = src.get(node.byte_range()) else {
+            return;
+        };
+        if let Some(n) = names.iter().find(|n| **n == text) {
+            if bare_use(node) {
+                out.push((*n, node.start_byte()));
+            }
+        }
+    });
+    Some(out)
+}
+
+/// Visit every node of `tree`, depth first. Iterative: deep trees must not
+/// overflow the stack.
+fn walk<'t>(tree: &'t Tree, mut visit: impl FnMut(Node<'t>)) {
+    let mut cursor = tree.walk();
+    loop {
+        visit(cursor.node());
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                return;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+/// Byte offsets, in order, of every identifier node in `src` spelled `name`:
+/// the same scan the broken-reference check counts with (plain, property,
+/// field and type identifiers), so mentions inside comments and strings
+/// don't count. `None` when `lang` has no tree-sitter grammar, `src` is over
+/// [`MAX_FILE_BYTES`] or doesn't parse: callers fall back to a text scan.
+pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<usize>> {
+    if src.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let pack = lang.pack()?;
+    let parsed = parse_with_tree(lang, src).ok()?;
+    let mut out = Vec::new();
+    if name.is_empty() {
+        return Some(out);
+    }
+    walk(&parsed.tree, |node| {
+        if pack.is_identifier(node.kind()) && src.get(node.byte_range()) == Some(name) {
+            out.push(node.start_byte());
+        }
+    });
+    Some(out)
+}
+
+/// Run every check over the analyzed files. `opaque` holds the merged text
+/// of files that could not be analyzed; `context` what the checks may read
+/// beyond the merge (see [`Context`]).
+fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
+    let mut out = Vec::new();
+    broken_references(files, opaque, &mut out);
+    dropped_definitions(files, opaque, &mut out);
+    for f in files {
+        broken_imports(f, context.rebound_imports, &mut out);
+        duplicate_definitions(f, &mut out);
+        both_edited(f, &mut out);
+    }
+    go_cross_file_duplicates(files, &mut out);
+    arity::arity_mismatches(files, &context.go_modules, context.py_modules, &mut out);
+    fields::missing_fields(files, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Check 1: uses of a symbol that one side renamed or deleted.
+fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let defined = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
+    let base_names: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|f| f.simple[BASE].iter().map(String::as_str))
+        .collect();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        for &name in &base_names {
+            let gone = !defined(x, name) && defined(y, name) && !defined(MERGED, name);
+            if !gone || opaque.iter().any(|text| mentions(text, name)) {
+                continue;
+            }
+            // Identifier scans happen here, lazily. A file whose scan fails
+            // is treated like an opaque one: its uses are unknown, so the
+            // name is not reported anywhere rather than reported wrongly.
+            let mut uses = Vec::with_capacity(files.len());
+            for f in files {
+                match (f.refs(MERGED, name), f.refs(x, name)) {
+                    (Some(merged), Some(removing)) => uses.push((f, merged, removing)),
+                    _ => {
+                        uses.clear();
+                        break;
+                    }
+                }
+            }
+            for (f, merged, removing) in uses {
+                if merged > removing {
+                    let extra = merged - removing;
+                    out.push(Finding {
+                        path: f.path.map(str::to_string),
+                        kind: FindingKind::BrokenReference,
+                        symbol: name.to_string(),
+                        side: Some(side),
+                        message: format!(
+                            "`{name}` was renamed or deleted by {}, but {} added {extra} \
+                             use{} of it that the merge kept",
+                            side.name(),
+                            side.other().name(),
+                            if extra == 1 { "" } else { "s" },
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Check 1, for definitions [`broken_references`] does not cover: a name that
+/// some input version defines and no merged file does, where the name is
+/// either a definition a side added (not in base), or a Go struct field or
+/// interface method (members are not entities). A file whose merged text uses
+/// the name more often than every version that lacks the definition is
+/// reported. This catches a use kept from one side whose definition the other
+/// side deleted from a struct in another file, and a use kept from one side
+/// whose definition a conflict resolution dropped in another file (the merge
+/// of each file was clean, the combined result does not compile).
+///
+/// Go members are only scanned when some Go type declaration changed between
+/// versions; otherwise no field can have gone missing. Any failed scan makes
+/// the name unknown, and it is not reported.
+fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let entity_in = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
+    let scan_members = files.iter().any(FileAnalysis::types_changed);
+    // Members per file and version; a file whose types never changed has the
+    // same members in every version, so its merged scan stands in for all.
+    let mut members: Vec<[Option<&HashSet<&str>>; 4]> = Vec::new();
+    if scan_members {
+        for f in files.iter().filter(|f| f.lang == Language::Go) {
+            let changed = f.types_changed();
+            let mut row = [None; 4];
+            for (v, slot) in row.iter_mut().enumerate() {
+                let Some(m) = f.members(if changed { v } else { MERGED }) else {
+                    return; // A scan failed: members are unknown.
+                };
+                *slot = Some(m);
+            }
+            members.push(row);
+        }
+    }
+    let member_in = |v: usize, name: &str| {
+        members
+            .iter()
+            .any(|row| row[v].is_some_and(|m| m.contains(name)))
+    };
+    let defined = |v: usize, name: &str| entity_in(v, name) || member_in(v, name);
+
+    let mut candidates: BTreeSet<&str> = BTreeSet::new();
+    for f in files {
+        for v in [OURS, THEIRS] {
+            candidates.extend(
+                f.simple[v]
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| !entity_in(BASE, n)),
+            );
+        }
+    }
+    for row in &members {
+        for m in row[..MERGED].iter().flatten() {
+            candidates.extend(m.iter().copied());
+        }
+    }
+
+    for name in candidates {
+        if defined(MERGED, name) || opaque.iter().any(|text| mentions(text, name)) {
+            continue;
+        }
+        let lacking: Vec<usize> = [BASE, OURS, THEIRS]
+            .into_iter()
+            .filter(|&v| !defined(v, name))
+            .collect();
+        if lacking.is_empty() {
+            continue; // Every input defined it: no version to compare uses with.
+        }
+        // The existing rule already reports a base entity one side removed.
+        let removed_by = match lacking[..] {
+            [v] if v != BASE => Some(if v == OURS {
+                MergeSide::Ours
+            } else {
+                MergeSide::Theirs
+            }),
+            _ => None,
+        };
+        let mut found = Vec::new();
+        for f in files {
+            let Some(merged) = f.refs(MERGED, name) else {
+                found.clear();
+                break;
+            };
+            let mut baseline = Some(0);
+            for &v in &lacking {
+                baseline = baseline.zip(f.refs(v, name)).map(|(a, b)| a.max(b));
+            }
+            let Some(baseline) = baseline else {
+                found.clear();
+                break;
+            };
+            if merged > baseline {
+                found.push((f, merged - baseline));
+            }
+        }
+        for (f, extra) in found {
+            let uses = if extra == 1 { "use" } else { "uses" };
+            let message = match removed_by {
+                Some(side) => format!(
+                    "`{name}` was renamed or deleted by {}, but {} added {extra} {uses} of it \
+                     that the merge kept",
+                    side.name(),
+                    side.other().name(),
+                ),
+                None => {
+                    let by = match (defined(OURS, name), defined(THEIRS, name)) {
+                        (true, true) => "both sides",
+                        (true, false) => "ours",
+                        (false, true) => "theirs",
+                        (false, false) => "base",
+                    };
+                    format!(
+                        "`{name}` is defined by {by} but by no file of the merged result, \
+                         which still has {extra} more {uses} of it; the resolution dropped \
+                         its definition"
+                    )
+                }
+            };
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: name.to_string(),
+                side: removed_by,
+                message,
+            });
+        }
+    }
+}
+
+/// Check 1, for imports: uses of a name whose import one side removed.
+/// Imports bind names per file, so this looks at one file at a time: the
+/// name was imported in base and by the other side, the merged file neither
+/// imports nor defines it, and it uses it more often than the removing side.
+/// A name the removing side still uses unbound (a test runner global) is
+/// ambient there, not lost, and is not reported. Only a side whose import
+/// statements differ from base's is scanned.
+///
+/// With `rebound` (bead yonk-js91, nest 5d1b19b sse-stream.spec.ts), it is
+/// reported when the other side added bare uses of the name: those were
+/// written against the import (chai's `expect(x).to.equal(y)`), and the
+/// merge rebinds them to the global (vitest's `expect`, no `.to`).
+fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
+    let base_imports = f.import_texts(BASE);
+    if base_imports.is_empty() {
+        return;
+    }
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        if f.import_texts(x) == base_imports {
+            continue;
+        }
+        let (Some(base), Some(removing), Some(other), Some(merged)) = (
+            f.imported(BASE),
+            f.imported(x),
+            f.imported(y),
+            f.imported(MERGED),
+        ) else {
+            continue; // A scan failed: unknown, report nothing.
+        };
+        let mut names: Vec<&str> = base
+            .iter()
+            .copied()
+            .filter(|n| {
+                !removing.contains(n)
+                    && other.contains(n)
+                    && !merged.contains(n)
+                    && !f.simple[MERGED].contains(*n)
+                    && !f.simple[x].contains(*n)
+            })
+            .collect();
+        names.sort_unstable();
+        for name in names {
+            let (Some(uses), Some(own), Some(own_bare)) =
+                (f.refs(MERGED, name), f.refs(x, name), f.bare_refs(x, name))
+            else {
+                continue;
+            };
+            // The removing side still uses the name without importing or
+            // defining it: it gets the name some other way (a test runner
+            // global like jest's `expect` after dropping chai's, an ambient
+            // type), so the merged uses are not broken by the removal. This
+            // matches the merge's own filter (`merge::unbound::lost`). Only
+            // bare uses count (bead yonk-mvsb): a property `obj.expect` or a
+            // key `expect: 1` doesn't use the name.
+            if own_bare > 0 && !(rebound && added_bare(f, y, name)) {
+                continue;
+            }
+            if uses > own {
+                let extra = uses - own;
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: format!(
+                        "{} removed the import of `{name}`, but {} added {extra} use{} of it \
+                         that the merge kept",
+                        side.name(),
+                        side.other().name(),
+                        if extra == 1 { "" } else { "s" },
+                    ),
+                });
+            }
+        }
+    }
+}
+
+/// Whether version `v` uses `name` bare more often than base does. A failed
+/// scan counts as yes: unknown is never trusted clean.
+fn added_bare(f: &FileAnalysis, v: usize, name: &str) -> bool {
+    match (f.bare_refs(BASE, name), f.bare_refs(v, name)) {
+        (Some(base), Some(side)) => side > base,
+        _ => true,
+    }
+}
+
+/// Whether `text` contains `name` as a whole word (not inside a longer
+/// identifier).
+fn mentions(text: &str, name: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + name.len()..].chars().next();
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    })
+}
+
+/// Names a language lets a scope define more than once (its pack's
+/// `may_repeat`): Go's `init` and the blank identifier `_`.
+fn may_repeat(lang: Language, name: &str) -> bool {
+    lang.may_repeat(name)
+}
+
+/// The texts of every definition named `name` in version `v`, sorted, with
+/// trailing whitespace trimmed.
+fn def_texts<'a>(f: &FileAnalysis<'a>, v: usize, name: &str) -> Vec<&'a str> {
+    let src = f.src[v];
+    let mut texts: Vec<&str> = f.entities[v]
+        .iter()
+        .filter(|e| is_definition(e) && strip_dup_suffix(&e.name) == name)
+        .filter_map(|e| src.get(e.span.clone()))
+        .map(str::trim_end)
+        .collect();
+    texts.sort_unstable();
+    texts
+}
+
+fn count(map: &HashMap<String, usize>, name: &str) -> usize {
+    map.get(name).copied().unwrap_or(0)
+}
+
+/// Check 2, within one file: a name both sides added, differently.
+fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    for (name, &merged) in &f.defs[MERGED] {
+        let base = count(&f.defs[BASE], name);
+        let ours = count(&f.defs[OURS], name);
+        let theirs = count(&f.defs[THEIRS], name);
+        if merged == 0 || ours <= base || theirs <= base || may_repeat(f.lang, name) {
+            continue;
+        }
+        let duplicated = merged > ours.max(theirs);
+        if !duplicated && def_texts(f, OURS, name) == def_texts(f, THEIRS, name) {
+            continue; // Both sides added the very same definition.
+        }
+        // Two different additions merged into no more definitions than one
+        // side has: nothing is defined twice (a person, or the merge,
+        // resolved it to one), so it is not a duplicate. The kept definition
+        // was still never seen by both authors: report it like an edit by
+        // both sides, a review warning that fails nothing unless asked.
+        let (kind, message) = if duplicated {
+            (
+                FindingKind::DuplicateDefinition,
+                format!("both sides added `{name}`; the merged file defines it {merged} times"),
+            )
+        } else {
+            (
+                FindingKind::BothEdited,
+                format!(
+                    "both sides added a different `{name}`; the merge keeps {}, review it",
+                    if merged == 1 { "one" } else { "them" }
+                ),
+            )
+        };
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind,
+            symbol: name.clone(),
+            side: None,
+            message,
+        });
+    }
+}
+
+/// Check 2, across files: in Go every file of a directory is one package, so
+/// a name added by ours in one file and by theirs in another collides.
+fn go_cross_file_duplicates(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    // (directory, name) -> path of the file that added it, per side.
+    let mut added: [BTreeMap<(&str, &str), &str>; 2] = Default::default();
+    for f in files.iter().filter(|f| f.lang == Language::Go) {
+        let Some(path) = f.path else { continue };
+        // External test packages (`package p_test`) share the directory but
+        // not the namespace.
+        if path.ends_with("_test.go") {
+            continue;
+        }
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+        for (i, v) in [OURS, THEIRS].into_iter().enumerate() {
+            for (name, &n) in &f.defs[v] {
+                if n > count(&f.defs[BASE], name)
+                    && count(&f.defs[MERGED], name) > 0
+                    && !may_repeat(f.lang, name)
+                {
+                    added[i].insert((dir, name.as_str()), path);
+                }
+            }
+        }
+    }
+    for (&(dir, name), &ours_path) in &added[0] {
+        let Some(&theirs_path) = added[1].get(&(dir, name)) else {
+            continue;
+        };
+        if ours_path == theirs_path {
+            continue; // Same file: `duplicate_definitions` covers it.
+        }
+        out.push(Finding {
+            path: Some(theirs_path.to_string()),
+            kind: FindingKind::DuplicateDefinition,
+            symbol: name.to_string(),
+            side: None,
+            message: format!(
+                "ours added `{name}` in {ours_path} and theirs added `{name}` in {theirs_path}; \
+                 both are in the same Go package"
+            ),
+        });
+    }
+}
+
+/// Check 3: both sides edited the same definition, differently.
+fn both_edited(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    let [base, ours, theirs, _] = &f.entities;
+    let src = Sources {
+        base: f.src[BASE],
+        ours: f.src[OURS],
+        theirs: f.src[THEIRS],
+    };
+    let edited = |c: &Change| matches!(c, Change::Modified | Change::Renamed { .. });
+    let opts = MatchOptions::for_language(f.lang);
+    for m in match_entities_with(base, ours, theirs, src, &opts) {
+        if matches!(m.kind, EntityKind::Interstitial | EntityKind::Import)
+            || !edited(&m.ours.change)
+            || !edited(&m.theirs.change)
+        {
+            continue;
+        }
+        let b = entity_text(base, src.base, m.base);
+        let o = entity_text(ours, src.ours, m.ours.index);
+        let t = entity_text(theirs, src.theirs, m.theirs.index);
+        if b.is_none() || o == b || t == b || o == t {
+            continue;
+        }
+        let name = strip_dup_suffix(&m.name);
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::BothEdited,
+            symbol: name.to_string(),
+            side: None,
+            message: format!(
+                "both sides edited `{name}`; the combined change was never seen by either \
+                 side, review it"
+            ),
+        });
+    }
+}
+
+/// The text of entity `i`, trailing whitespace trimmed.
+fn entity_text<'a>(ents: &[Entity], src: &'a str, i: Option<usize>) -> Option<&'a str> {
+    let e = ents.get(i?)?;
+    src.get(e.span.clone()).map(str::trim_end)
+}
+
+/// Serial against parallel analysis (bead yonk-slg.70).
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// Whether this process runs with the parse wall-clock cap off
+    /// (`YONK_PARSE_CLOCK=0`). With it on, an unoptimized parse on a loaded
+    /// machine can hit its one-second cap in one run and not in another,
+    /// leaving a file unanalyzed: a difference from the clock, not the
+    /// threads. The cap is read once per process, so a test cannot turn it
+    /// off for itself; [`clock_off_or_rerun`] reruns it in a child.
+    fn clock_off() -> bool {
+        std::env::var(crate::parse::PARSE_CLOCK_ENV)
+            .is_ok_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("off"))
+    }
+
+    /// `true` when the parse clock is off, so `test` may run here; else
+    /// runs `test` (its path in this binary) in a child process of this
+    /// test binary with the clock off, asserts that it passed, and returns
+    /// `false`.
+    fn clock_off_or_rerun(test: &str) -> bool {
+        if clock_off() {
+            return true;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--test-threads=1", "--nocapture"])
+            .env(crate::parse::PARSE_CLOCK_ENV, "0")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{test} with the parse clock off failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "{test} did not run:\n{stdout}");
+        false
+    }
+
+    /// A file of a fixture merge: its path and base, ours, theirs, merged.
+    type Fixture = (String, [String; 4]);
+
+    /// One merge per fixture directory of `tests/fixtures`: each
+    /// `base.<ext>`, `ours.<ext>`, `theirs.<ext>` and `expected.<ext>`
+    /// (or `merged.<ext>`) as `<dir>/file.<ext>`, plus every file of a
+    /// `crossfile/{base,ours,theirs,merged}` tree (a missing version is
+    /// empty). Sorted by directory name.
+    fn fixture_merges() -> Vec<(String, Vec<Fixture>)> {
+        let root = crate::test_support::manifest_dir().join("../../tests/fixtures");
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+            .expect("tests/fixtures")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let mut merges = Vec::new();
+        for dir in dirs {
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            let mut files = Vec::new();
+            let mut exts: Vec<String> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let file = e.file_name().to_string_lossy().into_owned();
+                    file.strip_prefix("base.").map(str::to_string)
+                })
+                .collect();
+            exts.sort();
+            for ext in exts {
+                let merged = ["expected", "merged"]
+                    .iter()
+                    .map(|m| dir.join(format!("{m}.{ext}")))
+                    .find(|p| p.is_file());
+                let Some(merged) = merged else { continue };
+                files.push((
+                    format!("{name}/file.{ext}"),
+                    [
+                        read(&dir.join(format!("base.{ext}"))),
+                        read(&dir.join(format!("ours.{ext}"))),
+                        read(&dir.join(format!("theirs.{ext}"))),
+                        read(&merged),
+                    ],
+                ));
+            }
+            let cross = dir.join("crossfile");
+            let mut rel = Vec::new();
+            walk_files(&cross.join("merged"), "", &mut rel);
+            rel.sort();
+            for r in rel {
+                files.push((
+                    format!("{name}/{r}"),
+                    ["base", "ours", "theirs", "merged"].map(|v| read(&cross.join(v).join(&r))),
+                ));
+            }
+            if !files.is_empty() {
+                merges.push((name, files));
+            }
+        }
+        merges
+    }
+
+    fn walk_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                file
+            } else {
+                format!("{prefix}/{file}")
+            };
+            if e.path().is_dir() {
+                walk_files(&e.path(), &rel, out);
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+
+    fn versions(files: &[(String, [String; 4])]) -> Vec<FileVersions<'_>> {
+        files
+            .iter()
+            .map(|(path, [base, ours, theirs, merged])| FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged,
+            })
+            .collect()
+    }
+
+    /// A repository with no other files: every read is `None`.
+    struct Empty;
+    impl RepoFiles for Empty {
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            vec![None; paths.len()]
+        }
+    }
+
+    #[test]
+    fn each_fixture_gets_the_same_findings_serial_and_parallel() {
+        if !clock_off_or_rerun(
+            "checks::parallel_tests::each_fixture_gets_the_same_findings_serial_and_parallel",
+        ) {
+            return;
+        }
+        let merges = fixture_merges();
+        assert!(merges.len() > 100, "only {} fixtures found", merges.len());
+        for (name, files) in &merges {
+            let v = versions(files);
+            let serial = check_merge_threads(&v, None, 1);
+            assert_eq!(check_merge_threads(&v, None, 4), serial, "{name}");
+        }
+    }
+
+    #[test]
+    fn all_fixtures_as_one_merge_get_the_same_findings_serial_and_parallel() {
+        if !clock_off_or_rerun(
+            "checks::parallel_tests::all_fixtures_as_one_merge_get_the_same_findings_serial_and_parallel",
+        ) {
+            return;
+        }
+        let merges = fixture_merges();
+        let files: Vec<(String, [String; 4])> =
+            merges.into_iter().flat_map(|(_, files)| files).collect();
+        let v = versions(&files);
+        assert!(analysis_threads(&v) >= 1);
+        let serial = check_merge_threads(&v, None, 1);
+        assert!(
+            serial.len() > 10,
+            "the fixtures should hold findings: {serial:#?}"
+        );
+        for threads in [3, 16] {
+            assert_eq!(
+                check_merge_threads(&v, None, threads),
+                serial,
+                "{threads} threads"
+            );
+        }
+        let repo = Empty;
+        let serial_in = check_merge_threads(&v, Some(&repo), 1);
+        assert_eq!(check_merge_in(&v, &repo), serial_in);
+    }
+
+    #[test]
+    fn small_or_single_file_merges_stay_on_the_calling_thread() {
+        let one = [FileVersions {
+            path: "a.py",
+            base: "x = 1\n",
+            ours: "x = 2\n",
+            theirs: "x = 1\n",
+            merged: "x = 2\n",
+        }];
+        assert_eq!(analysis_threads(&one), 1);
+        let two = [
+            one[0],
+            FileVersions {
+                path: "b.py",
+                ..one[0]
+            },
+        ];
+        assert_eq!(analysis_threads(&two), 1, "a few bytes in all");
+        let big = "def f():\n    return 1\n".repeat(1000);
+        let big_files = [
+            FileVersions {
+                path: "a.py",
+                base: &big,
+                ours: &big,
+                theirs: &big,
+                merged: &big,
+            },
+            FileVersions {
+                path: "b.md",
+                base: &big,
+                ours: &big,
+                theirs: &big,
+                merged: &big,
+            },
+        ];
+        assert_eq!(analysis_threads(&big_files), 1, "one parsable file");
+        let empty: [FileVersions; 0] = [];
+        assert!(analyze_files(&empty, 4).is_empty());
+    }
+
+    /// Timing for the PR: `cargo test -p yonk-core --release
+    /// parallel_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn parallel_timing() {
+        let files: Vec<(String, [String; 4])> = fixture_merges()
+            .into_iter()
+            .flat_map(|(_, files)| files)
+            .collect();
+        let v = versions(&files);
+        let bytes: usize = files
+            .iter()
+            .map(|(_, f)| f.iter().map(String::len).sum::<usize>())
+            .sum();
+        let threads = analysis_threads(&v);
+        for (label, t) in [("serial", 1), ("parallel", threads)] {
+            let runs = 10;
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..runs {
+                let start = std::time::Instant::now();
+                let n = check_merge_threads(&v, None, t).len();
+                best = best.min(start.elapsed());
+                assert!(n > 0);
+            }
+            println!(
+                "{label}: {} files, {bytes} bytes, {t} threads: best of {runs} {best:?}",
+                v.len()
+            );
+        }
+    }
+}

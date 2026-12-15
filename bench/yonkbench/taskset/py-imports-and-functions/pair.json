@@ -1,0 +1,22 @@
+{
+  "id": "py-imports-and-functions",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add an import to the same import block and a function at the end of the module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "accents",
+      "prompt": "Add strip_accents(s) to textutil.py that removes accents using unicodedata (NFKD, drop combining marks), so strip_accents('caf\u00e9') == 'cafe'. Add a test in a new file test_accents.py.",
+      "fake": "agents/accents.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "punct",
+      "prompt": "Add count_punct(s) to textutil.py that counts the characters of s that are in string.punctuation. Add a test in a new file test_punct.py.",
+      "fake": "agents/punct.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

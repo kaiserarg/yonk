@@ -1,0 +1,37 @@
+{
+  "id": "ts-adjacent-additions",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "source": "synthetic self-test pair: two agents each add an exported function at the end of the same module",
+  "check": null,
+  "agents": [
+    {
+      "id": "trim",
+      "prompt": "Add an exported function trim(s: string): string to strings.ts that returns s.trim().",
+      "fake": "agents/trim.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "reverse",
+      "prompt": "Add an exported function reverse(s: string): string to strings.ts that returns the characters of s in reverse order.",
+      "fake": "agents/reverse.sh",
+      "fake_delay": 0.3
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": null
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": null
+    }
+  }
+}

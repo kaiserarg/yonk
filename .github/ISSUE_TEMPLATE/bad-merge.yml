@@ -1,0 +1,80 @@
+name: Bad merge (with a repro bundle)
+description: Yonk merged a file wrong (wrong conflict, bad markers, a crash mid-merge). Attach the bundle `yonk report` makes.
+title: "bad merge: "
+labels: ["bug", "bad-merge"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A wrong merge can only be fixed with its three inputs. One command
+        collects them, with yonk's and git's results and the versions in use:
+
+        ```sh
+        yonk report path/to/file.py --merge <merge-commit>   # writes yonk-report.tar.gz
+        ```
+
+        Without `--merge` it reports the merge in progress, or `HEAD`.
+        Redaction is on by default: identifiers, strings and comments are
+        replaced by placeholders such as `id1`, keeping the structure, so
+        private code can be shared. Look inside the bundle before you attach
+        it. `report.json` says whether the redacted files still merge the same
+        way; if not, and the code can be public, rerun with `--no-redact`.
+
+        If Yonk said the merge was clean but the result is wrong, use the
+        "False clean merge" form instead: it is our most serious kind of bug.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - Wrong conflict content or markers
+        - Conflict where none was expected
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Yonk version
+      description: Output of `yonk --version` (the bundle's `report.json` has it too), or the commit you built from.
+      placeholder: yonk 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      description: The language of the file that merged badly.
+      options:
+        - TypeScript / JavaScript
+        - Python
+        - Go
+        - Other (line-level fallback)
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Repro bundle
+      description: Drag `yonk-report.tar.gz` here (GitHub accepts .gz attachments), or paste the files of the bundle directory.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected merge
+      description: What the result should have been, or what is wrong in Yonk's result.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction
+      options:
+        - label: I looked inside the bundle and it contains nothing I can't share.
+          required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: How the merge was run (git, jj, an agent tool), the OS, anything unusual.

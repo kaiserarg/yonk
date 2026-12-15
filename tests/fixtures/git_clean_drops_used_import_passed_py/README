@@ -1,0 +1,1 @@
+Bead yonk-enh0: theirs deletes `a`, which ours swapped with `b`, so the merge falls back to git's line merge (Ambiguous). Theirs also removed `import json` with its use; ours added `dump`, which uses it. Git's merge is clean and leaves `json` unbound; Yonk conflicts.

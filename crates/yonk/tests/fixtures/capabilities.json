@@ -1,0 +1,1639 @@
+{
+  "commands": [
+    {
+      "about": "Register yonk as a git merge driver (git config + .gitattributes)",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the changes it would make and writes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--global",
+        "--uninstall",
+        "--dry-run",
+        "--jj",
+        "--no-merge-check",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "setup",
+      "usage": "yonk setup [OPTIONS]",
+      "writes": "git config, .gitattributes and git hooks"
+    },
+    {
+      "about": "Git merge driver entry point: `yonk merge --marker-size %L %O %A %B %P`. Writes the result to OURS (or to `--output`); exits 1 when conflicts remain",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "merges in memory and reports the result (the usual `yonk/merge` document with --json); writes no file and no stats",
+      "exit_codes": {
+        "0": "clean",
+        "1": "conflict markers remain",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--output <OUTPUT>",
+        "--marker-size <N>",
+        "--conflict-style <STYLE>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "merge",
+      "usage": "yonk merge [OPTIONS] <BASE> <OURS> <THEIRS> [PATH]",
+      "writes": "OURS (or --output) and the local merge stats"
+    },
+    {
+      "about": "Replay a repo's past merges and report conflicts yonk would remove",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (replays in temporary worktrees it removes): runs as usual",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--limit <N>",
+        "--since <DATE>",
+        "--merges <FILE>",
+        "--json",
+        "--why",
+        "--jobs <N>",
+        "--markdown <RUN.json>",
+        "--driver <CMD>",
+        "--driver-timeout <SECS>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "bench",
+      "usage": "yonk bench [OPTIONS]\n       yonk bench <COMMAND>",
+      "writes": null
+    },
+    {
+      "about": "Compare two benchmark runs; exits 1 on any regression (`bench/compare.rs`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "a regression",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "bench compare",
+      "usage": "yonk bench compare [OPTIONS] <OLD.json> <NEW.json>",
+      "writes": null
+    },
+    {
+      "about": "Benchmark editing by entity name against search-and-replace (`bench/edit.rs`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (edits in memory): runs as usual",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--limit <N>",
+        "--json",
+        "--markdown",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "bench edit",
+      "usage": "yonk bench edit [OPTIONS] [PATH]...",
+      "writes": null
+    },
+    {
+      "about": "Count an agent's tokens for status, log, diff, orient and a conflict, with git and with yonk (`bench/tokens.rs`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (measures in a temporary worktree and scratch repos it removes): runs as usual",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--commit <REV>",
+        "--json",
+        "--markdown <RUN.json>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "bench tokens",
+      "usage": "yonk bench tokens [OPTIONS] [REPO]...",
+      "writes": null
+    },
+    {
+      "about": "Claim files or symbols you are about to edit so other agents avoid them",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "reports what it would claim or release, and the overlaps, from the local board; writes nothing and skips --sync; refused with --auto",
+      "exit_codes": {
+        "0": "claimed or released",
+        "2": "error (a `yonk/error` document with --json)",
+        "4": "another agent holds an overlapping claim"
+      },
+      "flags": [
+        "--release",
+        "--ttl <TTL>",
+        "--force",
+        "--intent <INTENT>",
+        "--agent <AGENT>",
+        "--json",
+        "--sync",
+        "--remote <NAME>",
+        "--auto",
+        "--from-hook",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "claim",
+      "usage": "yonk claim [OPTIONS] [TARGETS]...",
+      "writes": "the claim board (<git-common-dir>/yonk/claims.json); with --sync, the remote's refs/yonk/claims"
+    },
+    {
+      "about": "Show who else is touching a file or symbol",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual; refused with --sync (which fetches)",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)",
+        "4": "--intent: another agent's claim clashes with the plan"
+      },
+      "flags": [
+        "--json",
+        "--intent <INTENT>",
+        "--agent <AGENT>",
+        "--sync",
+        "--remote <NAME>",
+        "--from-hook",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "who",
+      "usage": "yonk who [OPTIONS] [TARGET]",
+      "writes": null
+    },
+    {
+      "about": "Run the MCP server (tools: claim, who)",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: a server has nothing to preview",
+      "exit_codes": {
+        "0": "stdin closed",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "mcp",
+      "usage": "yonk mcp [OPTIONS]",
+      "writes": "the claim board, through its claim tool"
+    },
+    {
+      "about": "Show local merge totals, or a README badge (`--badge`). No telemetry",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual; refused with --output (which writes the card)",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--badge",
+        "--json",
+        "--card",
+        "--output <FILE>",
+        "--period <PERIOD>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "stats",
+      "usage": "yonk stats [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Check that yonk is set up to merge this repo's files (`--json` for machine output)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "no check failed",
+        "1": "a check failed",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "doctor",
+      "usage": "yonk doctor [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Watch 8 scripted agent branches merge with git, then with yonk (offline)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (works in a temporary directory it removes): runs as usual",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--speed <SPEED>",
+        "--no-color",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "demo",
+      "usage": "yonk demo [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Before editing: did another worktree or branch change this entity? Exits 2 if so",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "clear",
+        "1": "error (a `yonk/error` document with --json)",
+        "2": "another worktree or branch changed the target"
+      },
+      "flags": [
+        "--json",
+        "--agent <AGENT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "radar",
+      "usage": "yonk radar [OPTIONS] <TARGET>",
+      "writes": null
+    },
+    {
+      "about": "Drift radar: functions duplicated across this worktree and other agents' worktrees and branches (`--check` exits 2)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual, without reading or writing its fingerprint cache",
+      "exit_codes": {
+        "0": "success",
+        "1": "error",
+        "2": "--check: a duplicate spans worktrees"
+      },
+      "flags": [
+        "--json",
+        "--threshold <THRESHOLD>",
+        "--min-tokens <MIN_TOKENS>",
+        "--no-branches",
+        "--no-cache",
+        "--all",
+        "--exclude <PATTERN>",
+        "--no-default-excludes",
+        "--similar-to <PATH::NAME>",
+        "--code <FILE|->",
+        "--lang <LANG>",
+        "--check",
+        "--base <REF>",
+        "--from-hook",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "dupes",
+      "usage": "yonk dupes [OPTIONS] [PATHS]...",
+      "writes": null
+    },
+    {
+      "about": "The commits that changed one entity (`path::entity`), across renames; no diffs",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--limit <LIMIT>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "blame",
+      "usage": "yonk blame [OPTIONS] <TARGET>",
+      "writes": null
+    },
+    {
+      "about": "One line per commit: hash, agent or person, subject, Bead; `--entities` adds what changed; `-- path::entity` for one entity",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--max-count <N>",
+        "--entities",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "log",
+      "usage": "yonk log [OPTIONS] [RANGE] [-- <PATH|PATH::ENTITY>...]",
+      "writes": null
+    },
+    {
+      "about": "Adopt yonk in one command: merge driver, plus agent hooks, skill and MCP server (`--agent`)",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the receipt of what would change and writes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--agent",
+        "--harness <NAME>",
+        "--dry-run",
+        "--undo",
+        "--keep-merge-driver",
+        "--no-merge-check",
+        "--orient-hook",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "init",
+      "usage": "yonk init [OPTIONS]",
+      "writes": "git config, .gitattributes, git hooks and the agent harness files"
+    },
+    {
+      "about": "After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "with --fix, prints what it would rewrite (with --json, `fixes` entries marked would-rewrite) and changes nothing; otherwise read-only and runs as usual; refused with --hook (which records the merge it cleared)",
+      "exit_codes": {
+        "0": "no breaks",
+        "1": "error (a `yonk/error` document with --json)",
+        "2": "breaks found",
+        "3": "--hook: the commit must stop"
+      },
+      "flags": [
+        "--json",
+        "--strict",
+        "--base <BASE>",
+        "--head <HEAD>",
+        "--format <FORMAT>",
+        "--repo <REPO>",
+        "--fix",
+        "--onto <REV>",
+        "--from <REV>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "check",
+      "usage": "yonk check [OPTIONS] [REV]",
+      "writes": "only with --fix: the broken callers it rewrites in the working tree"
+    },
+    {
+      "about": "Show which side won in each function of a merge commit (`--json`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual; refused with --install-hooks (which writes git hooks)",
+      "exit_codes": {
+        "0": "success",
+        "1": "no yonk provenance for the commit",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--install-hooks",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "explain",
+      "usage": "yonk explain [OPTIONS] [COMMIT]",
+      "writes": null
+    },
+    {
+      "about": "List a file's entities (kind, name, line range) in a few tokens; members indented",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--rev <REV>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "outline",
+      "usage": "yonk outline [OPTIONS] <PATHS>...",
+      "writes": null
+    },
+    {
+      "about": "Dry-run merging a branch in memory: per-file clean or conflict, and where git would conflict. Exits 1 on conflicts",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (merges in memory): runs as usual",
+      "exit_codes": {
+        "0": "clean",
+        "1": "conflicts",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--into <REV>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "preview",
+      "usage": "yonk preview [OPTIONS] <REV>",
+      "writes": null
+    },
+    {
+      "about": "Print one entity's source and line range: `yonk show <path>::<name>` (members as `Class.member`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "no such entity, or an error",
+        "2": "the name is ambiguous"
+      },
+      "flags": [
+        "--rev <REV>",
+        "--json",
+        "--with-callers",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "show",
+      "usage": "yonk show [OPTIONS] <TARGET>",
+      "writes": null
+    },
+    {
+      "about": "Replace an entity with new code (what `yonk show` prints, changed)",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited entity (or file region) and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, ambiguous, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--from <FILE>",
+        "--text <TEXT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit replace",
+      "usage": "yonk edit replace [OPTIONS] <TARGET>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "Insert new code after an entity, at its indentation",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited entity (or file region) and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, ambiguous, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--from <FILE>",
+        "--text <TEXT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit insert-after",
+      "usage": "yonk edit insert-after [OPTIONS] <TARGET>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "Insert new code before an entity (and its doc comment), at its indentation",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited entity (or file region) and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, ambiguous, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--from <FILE>",
+        "--text <TEXT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit insert-before",
+      "usage": "yonk edit insert-before [OPTIONS] <TARGET>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "Delete an entity with its doc comment, decorators and one blank gap",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited entity (or file region) and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, ambiguous, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit delete",
+      "usage": "yonk edit delete [OPTIONS] <TARGET>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "Rename an entity's identifier: in its own text, or `--file-wide` in the whole file (never in comments or strings)",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited entity (or file region) and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, ambiguous, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--file-wide",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit rename",
+      "usage": "yonk edit rename [OPTIONS] <TARGET> <NEW_NAME>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "Replace a snippet inside one entity: `--old` must be unique there; tab/space and indent drift are tolerated",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the edited file and writes nothing, not even the claim",
+      "exit_codes": {
+        "0": "success",
+        "1": "not found, the old text matches nothing or several places, or the edit would break the file",
+        "3": "another agent holds a clashing claim on the entity"
+      },
+      "flags": [
+        "--json",
+        "--no-claim",
+        "--force",
+        "--agent <AGENT>",
+        "--old <OLD>",
+        "--new <NEW>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "edit patch",
+      "usage": "yonk edit patch [OPTIONS] --old <OLD> --new <NEW> <TARGET>",
+      "writes": "the target file, and a claim on the claim board unless --no-claim"
+    },
+    {
+      "about": "One entity's source, its callers (`path::entity  line: text`) and the tests that reach it, in a token budget",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "no such entity, or an error",
+        "2": "the name is ambiguous"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "context",
+      "usage": "yonk context [OPTIONS] <TARGET>",
+      "writes": null
+    },
+    {
+      "about": "Search entities by name across the repo: one `path::Entity  kind start-end` line each",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "no entity matches",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--limit <LIMIT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "find",
+      "usage": "yonk find [OPTIONS] <PATTERN> [PATHS]...",
+      "writes": null
+    },
+    {
+      "about": "List or run only the tests a diff against a base ref affects",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "lists the tests it would run (as --list) and runs nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "a test command failed",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--base <BASE>",
+        "--list",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "verify",
+      "usage": "yonk verify [OPTIONS]",
+      "writes": "nothing itself, but it runs the affected tests"
+    },
+    {
+      "about": "The tests that reach one entity (`path::entity`): ids, `--json`, or runnable `--cmd`",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "bad target, no such entity, or an error"
+      },
+      "flags": [
+        "--json",
+        "--cmd",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "tests-for",
+      "usage": "yonk tests-for [OPTIONS] <TARGET>",
+      "writes": null
+    },
+    {
+      "about": "Keep the test map warm so `yonk verify --list` answers in milliseconds",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused, except with --status (read-only)",
+      "exit_codes": {
+        "0": "success",
+        "1": "--status: no daemon is running",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--stop",
+        "--status",
+        "--detach",
+        "--idle-timeout <IDLE_TIMEOUT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "daemon",
+      "usage": "yonk daemon [OPTIONS]",
+      "writes": "a background process and its socket"
+    },
+    {
+      "about": "Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "status",
+      "usage": "yonk status [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "List and filter the audit log of agent merges (`--agent`, `--since`, `--path`), or `verify` its hash chain (exits 1 if tampered)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--since <TIME>",
+        "--until <TIME>",
+        "--agent <AGENT>",
+        "--path <PATH>",
+        "--kind <KIND>",
+        "--limit <N>",
+        "--json",
+        "--log <FILE>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "audit",
+      "usage": "yonk audit [OPTIONS]\n       yonk audit <COMMAND>",
+      "writes": null
+    },
+    {
+      "about": "Check the hash chain end to end, and the head anchored in the git ref refs/yonk/audit-head (catches a full rewrite); exits 1 and names the first bad record if it is broken",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "the hash chain is broken (tampered)",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--log <FILE>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "audit verify",
+      "usage": "yonk audit verify [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Evaluate the policy on the changes `--head` made since it forked from `--base`. Exits 1 on deny",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "allowed",
+        "1": "denied",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--base <REV>",
+        "--head <REV>",
+        "--actor <ACTOR>",
+        "--action <ACTION>",
+        "--config <FILE>",
+        "--json",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "policy check",
+      "usage": "yonk policy check [OPTIONS] --base <REV>",
+      "writes": null
+    },
+    {
+      "about": "Add a PR to the queue (again, after a new push: it goes to the back)",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk queue status` shows the queue without changing it",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--pr <PR>",
+        "--head <HEAD>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue enqueue",
+      "usage": "yonk queue enqueue [OPTIONS] --pr <PR>",
+      "writes": "the queue ref refs/yonk/queue (and the remote's, with --remote)"
+    },
+    {
+      "about": "Take a PR out of the queue",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk queue status` shows the queue without changing it",
+      "exit_codes": {
+        "0": "success",
+        "1": "the PR is not queued",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--pr <PR>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue dequeue",
+      "usage": "yonk queue dequeue [OPTIONS] --pr <PR>",
+      "writes": "the queue ref refs/yonk/queue (and the remote's, with --remote)"
+    },
+    {
+      "about": "Show the queue, the next batch and recent events",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "queue status",
+      "usage": "yonk queue status [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Build, test and land batches until the queue is empty",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk queue status` shows the next batch without landing it",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--test-cmd <TEST_CMD>",
+        "--max-batch <MAX_BATCH>",
+        "--max-steps <MAX_STEPS>",
+        "--once",
+        "--strict-check",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue run",
+      "usage": "yonk queue run [OPTIONS]",
+      "writes": "the main branch, the queue ref and throwaway worktrees"
+    },
+    {
+      "about": "Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the plan (the exact git commands) and changes nothing",
+      "exit_codes": {
+        "0": "clean",
+        "1": "conflicts or a semantic break",
+        "2": "refused before changing anything, or a step failed"
+      },
+      "flags": [
+        "--remote <NAME>",
+        "--onto <BRANCH>",
+        "--rebase",
+        "--save",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "sync",
+      "usage": "yonk sync [OPTIONS]",
+      "writes": "the current branch (fetch, then merge or rebase the upstream); with --save, a stash it restores"
+    },
+    {
+      "about": "For CI: merge the base into a PR branch with the yonk driver in a temp worktree, run `yonk check`, push only a clean merge (never forced). Exits 1 on conflicts (files listed) or breaks",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "merges and checks in a temporary worktree, reports, and pushes nothing",
+      "exit_codes": {
+        "0": "merged and pushed, or already up to date",
+        "1": "conflicts or a semantic break; nothing pushed",
+        "2": "refused, or a step failed (fetch, merge, check, push)"
+      },
+      "flags": [
+        "--base <BRANCH>",
+        "--remote <NAME>",
+        "--no-push",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "sync-pr",
+      "usage": "yonk sync-pr [OPTIONS] <BRANCH>",
+      "writes": "the remote PR branch (a merge commit, pushed only when clean and checked; never forced), its remote-tracking refs and a throwaway worktree"
+    },
+    {
+      "about": "Ship the branch: sync, run the `[land] check`, push (never forced), open or update the PR via gh. `--dry-run` prints the plan",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the plan (sync, check, push, PR commands) and changes nothing",
+      "exit_codes": {
+        "0": "landed",
+        "1": "conflicts, a semantic break or a failing check",
+        "2": "refused before changing anything, or a step failed"
+      },
+      "flags": [
+        "--remote <NAME>",
+        "--onto <BRANCH>",
+        "--rebase",
+        "--save",
+        "--json",
+        "--no-pr",
+        "--bead <ID>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "land",
+      "usage": "yonk land [OPTIONS]",
+      "writes": "the current branch (sync), the remote branch (push, never forced) and the PR (via gh)"
+    },
+    {
+      "about": "Bundle the files of a bad merge (base, ours, theirs, results) into a redacted repro for an issue; no path: every conflicted file",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: the bundle is the whole effect; `yonk explain` shows the merge without writing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--merge <SHA>",
+        "--out <PATH>",
+        "--no-redact",
+        "--redact",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "report",
+      "usage": "yonk report [OPTIONS] [PATH]...",
+      "writes": "the repro bundle (--out, default yonk-report.tar.gz)"
+    },
+    {
+      "about": "Rename a function or change its signature, rewriting every caller; records a `Yonk-Refactor:` trailer replayed at merge",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints a unified diff per file that would change and writes nothing; refused with --commit",
+      "exit_codes": {
+        "0": "done",
+        "1": "refused (nothing written)",
+        "2": "usage or git error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--add <INDEX>",
+        "--remove <INDEX>",
+        "--move <FROM>",
+        "--op-json <JSON>",
+        "--json",
+        "--commit",
+        "--message <SUBJECT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "refactor",
+      "usage": "yonk refactor [OPTIONS] [KIND] [FILE::NAME] [NEW_NAME]",
+      "writes": "the rewritten source files; with --commit, a git commit"
+    },
+    {
+      "about": "For agents: every command's flags, exit codes, error codes and whether it changes files (`--json`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "capabilities",
+      "usage": "yonk capabilities [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Print the command that regenerates each lockfile (`<path>  <command>`); runs nothing. Exits 1 if none found",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "no lockfile found",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "lock fix",
+      "usage": "yonk lock fix [OPTIONS] [PATHS]...",
+      "writes": null
+    },
+    {
+      "about": "Print a shell completion script: `yonk completions bash|zsh|fish|powershell`",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "completions",
+      "usage": "yonk completions [OPTIONS] <SHELL>",
+      "writes": null
+    },
+    {
+      "about": "After a merge stops with conflicts: per conflicted file, why yonk left it (reason, entity or key) and the next step",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "why",
+      "usage": "yonk why [OPTIONS] [PATHS]...",
+      "writes": null
+    },
+    {
+      "about": "After a conflicted merge: list the open conflict packets, or show one in full with `yonk conflicts <path>` (the conflicted functions, each block's ours/base/theirs and both sides' commit subjects)",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "lists the packets and counts those it would remove, keeping them",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--max-bytes <BYTES>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "conflicts",
+      "usage": "yonk conflicts [OPTIONS] [PATHS]...",
+      "writes": "removes the conflict packets of resolved files under .git/yonk/conflicts"
+    },
+    {
+      "about": "After a conflicted merge: fix one conflicted function (`<path>::<entity> --with <file|->`, `--take ours|theirs|union`, or `--resolver <cmd>`), or several by short id (`<path> c1=ours c2=@fix.py`), re-check the file, stage it once clean. Exits 2 with reasons as JSON if refused",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "checks the fix and prints the outcome; writes no file and stages nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "the fix was refused (reasons as JSON), or an error"
+      },
+      "flags": [
+        "--with <FILE|->",
+        "--take <TAKE>",
+        "--resolver <CMD>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "resolve",
+      "usage": "yonk resolve [OPTIONS] <TARGET> [ID=FIX]...",
+      "writes": "the conflicted file, its packet under .git/yonk/conflicts, and the index (`git add`) once the file is clean"
+    },
+    {
+      "about": "Start this worktree's compose services on ports unique to its branch",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the port plan (reads `docker compose config`); reserves no port, writes no file and starts nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--file <FILES>",
+        "--branch <BRANCH>",
+        "--dry-run",
+        "--json",
+        "--port-base <PORT_BASE>",
+        "--port-span <PORT_SPAN>",
+        "--no-db",
+        "--router-port <ROUTER_PORT>",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "env up",
+      "usage": "yonk env up [OPTIONS]",
+      "writes": "the branch's port reservations (registry at $YONK_ENV_REGISTRY, else ~/.local/state/yonk/env-ports.json), <git dir>/yonk/env/ (compose.json, ports.env) and the started compose services"
+    },
+    {
+      "about": "Stop this worktree's compose services",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: stopping the services is the whole effect; `yonk env up --dry-run` shows the branch's ports",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--branch <BRANCH>",
+        "--release",
+        "--no-db",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "env down",
+      "usage": "yonk env down [OPTIONS]",
+      "writes": "stops the branch's compose services; with --release, frees its port reservations"
+    },
+    {
+      "about": "Serve each branch's app at http://<branch>.localhost:<port>/",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only (serves http://<branch>.localhost:<port>/ until interrupted and writes no file): runs as usual",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--port <PORT>",
+        "--bind <BIND>",
+        "--service <SERVICE>",
+        "--list",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "env router",
+      "usage": "yonk env router [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Run a test command, print only the exit code, a summary and each failing test's first error lines: `yonk run -- cargo test`. Exits with the command's code",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: running the command is the whole effect",
+      "exit_codes": {
+        "0": "the command passed",
+        "1": "the command failed: every non-zero code is the command's own, passed through",
+        "2": "also: yonk could not start the command (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--lines <N>",
+        "--tail <N>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "run",
+      "usage": "yonk run [OPTIONS] <COMMAND>...",
+      "writes": "whatever the test command it runs writes"
+    },
+    {
+      "about": "Rebase a stack of branches onto a moved base with the Yonk driver; never pushes",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "lists the rebases it would do and changes nothing",
+      "exit_codes": {
+        "0": "restacked (or nothing to do)",
+        "1": "stopped on a real conflict; the conflicting branch is left at its old tip",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--stack",
+        "--onto <REF>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "restack",
+      "usage": "yonk restack [OPTIONS] [BRANCHES]...",
+      "writes": "the stacked branch refs (each rebased in a temporary worktree, moved only when clean; never pushed)"
+    },
+    {
+      "about": "A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "--entity: the file or entity has no changes, or no entities",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--staged",
+        "--entity <PATH::NAME>",
+        "--full",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "diff",
+      "usage": "yonk diff [OPTIONS] [RANGE] [-- <PATH>...]",
+      "writes": null
+    },
+    {
+      "about": "Before work starts: predict which tasks in a list touch the same functions and suggest an order (`--json`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "a plan (overlaps are advice, not failures)",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--tasks <TASKS>",
+        "--repo <REPO>",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "plan",
+      "usage": "yonk plan [OPTIONS] --tasks <TASKS>",
+      "writes": null
+    },
+    {
+      "about": "Start of a session: branch, ahead/behind, changed entities, untracked count, other agents' claims on those files, open conflict packets, last 5 commits; in about 150 tokens (`--json`)",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "orient",
+      "usage": "yonk orient [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Commit with intent: stage tracked changes (or `--staged`), add `Yonk-Entities:`, `Yonk-Intent:` and `Bead:` (`--bead`) trailers. Exits 1 if nothing to save",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the commit message and its trailers; stages and commits nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "nothing to save",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--bead <ID>",
+        "--intent <LINE>",
+        "--staged",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "save",
+      "usage": "yonk save [OPTIONS] <MESSAGE>",
+      "writes": "the index (`git add -u`, unless --staged) and a new commit on the current branch"
+    },
+    {
+      "about": "Undo the last Yonk command that changed the repo (sync, land, save, resolve, setup): prints what changes, then restores HEAD, the branch, the index and the files; `N` goes N ops back, `--list` shows the log",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints what the undo would change; changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--list",
+        "--json",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "undo",
+      "usage": "yonk undo [OPTIONS] [N]",
+      "writes": "HEAD, the current branch, the index, worktree files and merge state (restored from the op log under refs/yonk/oplog/)"
+    },
+    {
+      "about": "Heads-up notes between agents: `scan` queues a note for each agent whose code uses a function you changed; bare, prints and delivers yours (`--peek`, `--json`); `--impact <path>::<fn>` lists who uses it before you change it",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the pending notes as --peek does; marks none delivered",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--peek",
+        "--impact <PATH::ENTITY>",
+        "--json",
+        "--agent <AGENT>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "headsup",
+      "usage": "yonk headsup [OPTIONS]\n       yonk headsup <COMMAND>",
+      "writes": "marks the printed notes delivered in this agent's heads-up queue (<git-common-dir>/yonk/headsup/); nothing with --peek or --impact"
+    },
+    {
+      "about": "Find the other worktrees and branches whose code uses a function this worktree changed the contract of, and queue a note for each of their agents; prints how many notes went to which agent",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "scans and prints how many new notes each agent would get; queues nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--agent <AGENT>",
+        "--default-branch <BRANCH>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "headsup scan",
+      "usage": "yonk headsup scan [OPTIONS] [PATHS]...",
+      "writes": "the heads-up queues of the agents whose code uses a changed function (<git-common-dir>/yonk/headsup/)"
+    }
+  ],
+  "dry_run_modes": {
+    "no-op": "the command only reads; --dry-run changes nothing",
+    "preview": "the command writes; --dry-run reports what it would change and writes nothing",
+    "refused": "the command's effect is the action itself; --dry-run exits with error code dry-run-unsupported before doing anything"
+  },
+  "error_codes": [
+    {
+      "code": "usage",
+      "next_step": "fix the command line; `yonk <command> --help` or `yonk capabilities --json` lists the flags and arguments",
+      "retryable": false
+    },
+    {
+      "code": "invalid-argument",
+      "next_step": "fix the value named in the message (targets are <path> or <path>::<symbol>, durations look like 30m or 2h) and run the command again",
+      "retryable": false
+    },
+    {
+      "code": "not-a-repo",
+      "next_step": "run the command inside a git repository (or pass its --repo flag), or `git init` first",
+      "retryable": false
+    },
+    {
+      "code": "not-found",
+      "next_step": "check that the path or revision in the message exists (`ls <path>`, `git rev-parse --verify <rev>`), then run the command again",
+      "retryable": false
+    },
+    {
+      "code": "permission-denied",
+      "next_step": "make the file in the message readable and writable for this user, or run from a directory you own",
+      "retryable": false
+    },
+    {
+      "code": "board-locked",
+      "next_step": "another yonk process holds the claim board lock: wait a few seconds and run the same command again",
+      "retryable": true
+    },
+    {
+      "code": "board-corrupt",
+      "next_step": "move the claim board file named in the message aside (it is rebuilt empty) and claim again",
+      "retryable": false
+    },
+    {
+      "code": "dry-run-unsupported",
+      "next_step": "run without --dry-run, or use the read-only alternative named in the message",
+      "retryable": false
+    },
+    {
+      "code": "io",
+      "next_step": "check the file or directory named in the message (disk space, mounts), then run the command again",
+      "retryable": false
+    },
+    {
+      "code": "failed",
+      "next_step": "read the message; if it looks like a yonk bug, report it with the command line at https://github.com/kaiserarg/yonk/issues",
+      "retryable": false
+    }
+  ],
+  "global_flags": [
+    "--dry-run",
+    "--output-mode <OUTPUT_MODE>",
+    "--budget <TOKENS>",
+    "--cursor <CURSOR>"
+  ],
+  "schema": "yonk/capabilities",
+  "schema_version": 1,
+  "yonk_version": "<version>"
+}

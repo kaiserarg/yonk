@@ -1,0 +1,68 @@
+{
+  "id": "py-remove-field",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "interface-change pair (remove a field), modelled on Passes Alone, Fails Together: one agent removes the nickname field from the User dataclass; the other adds a new function that reads u.nickname",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "slim",
+      "prompt": "Remove the unused nickname field from User in model.py.",
+      "edits": [
+        {
+          "file": "model.py",
+          "replace": "    nickname: str = \"\"\n",
+          "with": ""
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "label",
+      "prompt": "Add label.py with label(u: User) that returns u.nickname when set, else u.name, and a test in test_label.py.",
+      "edits": [
+        {
+          "file": "label.py",
+          "write": "from model import User\n\n\ndef label(u: User) -> str:\n    return u.nickname or u.name\n"
+        },
+        {
+          "file": "test_label.py",
+          "write": "import unittest\n\nfrom label import label\nfrom model import User\n\n\nclass Label(unittest.TestCase):\n    def test_label(self):\n        self.assertEqual(label(User(\"Ada\", \"ada@example.com\")), \"Ada\")\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "label.py",
+          "replace": "return u.nickname or u.name",
+          "with": "return u.name"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 2
+    }
+  }
+}

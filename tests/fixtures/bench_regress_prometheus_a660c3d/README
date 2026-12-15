@@ -1,0 +1,4 @@
+prometheus/prometheus merge a660c3d (https://github.com/prometheus/prometheus/commit/a660c3db4a6926400669d63c4dc70102ae5e3120), file tsdb/db_test.go: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.go is git's merge (ort) result.
+Both sides added TestStaleBlockNotMergedWithNonStaleBlock and TestOutOfOrderBlockMergePreservesHint (with different comments, in different places); git's clean result defines each twice, which does not compile. Yonk's conflict is right: a false clean merge by git, not a miss (yonk-o8wm).
+expect: caught
+caught: TestStaleBlockNotMergedWithNonStaleBlock

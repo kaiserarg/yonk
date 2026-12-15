@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk claim --json",
+  "description": "One line of JSON on stdout after `yonk claim --json` (a claim attempt, or `--release`). Exit codes are the same as without --json.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "action", "agent", "branch", "targets", "claimed", "released", "conflicts", "dry_run"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/claim" },
+    "schema_version": { "const": 1 },
+    "action": { "enum": ["claim", "release"] },
+    "agent": { "type": "string" },
+    "branch": { "type": ["string", "null"], "description": "Null for a release." },
+    "targets": {
+      "type": "array",
+      "description": "`path` or `path::symbol`; empty on release means all of this agent's claims.",
+      "items": { "type": "string" }
+    },
+    "claimed": { "type": "boolean", "description": "False when another agent holds an overlapping claim and --force was not given, and always on release." },
+    "released": { "type": "integer", "minimum": 0 },
+    "conflicts": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
+    "dry_run": { "type": "boolean", "description": "True under the global `--dry-run`: `claimed` / `released` say what would happen; the board was not written." }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "required": ["agent", "branch", "path", "symbol", "intent", "created_at", "ttl_secs", "expires_at"],
+      "additionalProperties": false,
+      "properties": {
+        "agent": { "type": "string" },
+        "branch": { "type": "string" },
+        "path": { "type": "string" },
+        "symbol": { "type": ["string", "null"] },
+        "intent": { "enum": ["replace", "extend", "remove", "read"], "description": "What the claiming agent plans to do with the target." },
+        "created_at": { "type": "integer", "minimum": 0, "description": "Unix seconds." },
+        "ttl_secs": { "type": "integer", "minimum": 0 },
+        "expires_at": { "type": "integer", "minimum": 0, "description": "Unix seconds: created_at + ttl_secs." }
+      }
+    }
+  }
+}

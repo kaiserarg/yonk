@@ -1,0 +1,5 @@
+Bead yonk-bpqq. Both sides delete `peek`; theirs also deletes `get`, the
+first member, and edits `put`, which becomes its first member; ours adds
+`size` where `peek` was. `size` now opens the class and `put` follows it:
+each gets the blank lines of its new position (none before `size`, one
+before `put`), not those of the side it came from.

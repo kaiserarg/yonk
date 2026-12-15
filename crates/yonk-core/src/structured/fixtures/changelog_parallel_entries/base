@@ -1,0 +1,9 @@
+unreleased
+==========
+
+  * Fix routing of `OPTIONS`
+
+4.18.2 / 2022-10-08
+===================
+
+  * Fix regression routing a large stack in a single route

@@ -1,0 +1,105 @@
+name: Pages
+
+# Builds the project site (site/, see site/README.md) and deploys it to GitHub
+# Pages. Runs on pushes to main that change the site or the benchmark results
+# the site's table reads, and by hand.
+#
+# One-time setup (a maintainer, in the repository settings): Settings > Pages >
+# Build and deployment > Source: "GitHub Actions". Until then the deploy job
+# fails; the build job and its tests still run. See site/README.md,
+# "Deployment".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "bench/results.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# Read-only by default; only the deploy job can write to Pages.
+permissions:
+  contents: read
+
+# One deployment at a time; never cancel one midway (a half-finished Pages
+# deployment is left in place), but a newer push queues behind it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build and test site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The site tests re-run `yonk merge` on the hero's files, so they need
+      # the binary (they skip that check without one).
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build yonk
+        run: cargo build --locked -p yonk
+      - name: Test the site
+        env:
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+        run: python3 site/test_site.py
+      - name: Build the site
+        run: sh site/build.sh --out "$RUNNER_TEMP/site"
+      # vnu and Lighthouse on the built site (bead yonk-aqoc). Both tools are
+      # pinned, with every transitive dependency, by site/ci/package-lock.json;
+      # `--ignore-scripts` skips vnu-jar's postinstall, which would download a
+      # Java runtime, so vnu runs on the pinned JDK below. Both run offline
+      # once installed: Lighthouse audits a local static server, and its
+      # reports stay on disk (upload target `filesystem`).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/ci/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the site checks
+        working-directory: site/ci
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate HTML and CSS (vnu)
+        run: java -jar site/ci/node_modules/vnu-jar/build/dist/vnu.jar --Werror --also-check-css --skip-non-html "$RUNNER_TEMP/site"
+      # Accessibility, best practices and SEO must score 100. Performance is
+      # left out: its score depends on the runner's load, and a flaky gate
+      # would block deploys for nothing (site/lighthouserc.json).
+      - name: Lighthouse
+        working-directory: site/ci
+        run: npx --no-install lhci autorun --config=../lighthouserc.json --collect.staticDistDir="$RUNNER_TEMP/site"
+      - name: Keep the Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse
+          path: site/ci/.lighthouseci
+          if-no-files-found: ignore
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
