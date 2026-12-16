@@ -837,7 +837,9 @@ impl<'t> LiteralCalls<'t> {
                         identifiers_complete = false;
                         raw.to_string()
                     });
-                    if stmt.kind() == "export_statement" {
+                    // `export default function norm` exports `default`, not a
+                    // named `norm`; a star export may provide the latter.
+                    if stmt.kind() == "export_statement" && !has_child(stmt, "default") {
                         direct_exports.insert(key.clone());
                     }
                     declarations.entry(key).or_default().push(decl);
@@ -1010,6 +1012,7 @@ fn identifier_key(raw: &str) -> Option<String> {
 /// Uses of the variable `name` in `node` (all of it): identifiers, and the
 /// shorthand `{ name }` of an object or a destructuring pattern.
 fn identifiers<'t>(node: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
+    let wanted = identifier_key(name);
     let mut out = Vec::new();
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
@@ -1018,9 +1021,17 @@ fn identifiers<'t>(node: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
             "identifier"
                 | "shorthand_property_identifier"
                 | "shorthand_property_identifier_pattern"
-        ) && text(n, src) == name
-        {
-            out.push(n);
+        ) {
+            let raw = text(n, src);
+            let same = match (&wanted, identifier_key(raw)) {
+                (Some(wanted), Some(found)) => *wanted == found,
+                // An unsupported escape makes the file-wide literal analysis
+                // incomplete. Raw equality still serves the other callers.
+                _ => raw == name,
+            };
+            if same {
+                out.push(n);
+            }
         }
         stack.extend(named_children(n));
     }
