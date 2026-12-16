@@ -57,16 +57,19 @@
 //! (`C.prototype.m.call(o)`, borrowed methods), a class that keeps its
 //! methods, and a name the symbol also mentions any other way.
 //! `inst.m` on a `const inst = new C(...)` (or a static factory of `C`)
-//! of the same function goes the same way (bead yonk-88k3, see
-//! `local_receivers.rs`): luxon's `DateTime.fromObject` calls
-//! `inst.toISO()`.
+//! of the same function goes the same way (beads yonk-88k3 and yonk-l55j,
+//! see `local_receivers.rs`): luxon's `DateTime.fromObject` calls
+//! `inst.toISO()`. `C` may be a value import; the graph narrows the call only
+//! when that name resolves to one split class. An imported static factory
+//! keeps its plain mention, since this file cannot check its return values.
 //!
 //! Residual risk, accepted: a member name that reaches a computed access
 //! from outside the code the test runs (a JSON fixture, an environment
 //! variable), or a built name passed along in a way `forward.rs` doesn't
 //! follow (an anonymous callback, an object); a method called with
 //! another `this` from another file (`C.prototype.m.call(o)`, `o.f =
-//! c.m; o.f()`), which then reaches `o`'s members; a third-party library
+//! c.m; o.f()`), which then reaches `o`'s members; another file
+//! monkeypatching `C.prototype`; a third-party library
 //! calling a method of a base-less in-repo class by a name outside
 //! [`PROTOCOL_NAMES`] (a duck-typed plugin hook); and non-JS callers
 //! (templates).
@@ -126,6 +129,7 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
     // call (which may wrap or extend the class).
     let mut candidates: Vec<Node> = Vec::new();
     let mut passed: BTreeSet<&str> = BTreeSet::new();
+    let mut imported: Vec<&str> = Vec::new();
     for stmt in named_children(root) {
         let decl = match stmt.kind() {
             "export_statement" => stmt
@@ -142,6 +146,9 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                 }
             }
             Some("function_declaration" | "generator_function_declaration") => {}
+            // `ecma.rs` records `out.imports` only after this scan, so local
+            // receiver scanning reads the value imports from the tree itself.
+            Some("import_statement") => imported.extend(imported_names(stmt, src)),
             _ => passed.extend(call_arguments(stmt, src)),
         }
     }
@@ -247,7 +254,14 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
     }
 
     forward::imported_calls(&mut forward_index, out);
-    local_receivers::scan(&lexical, &candidates, src, &mut this_members);
+    local_receivers::scan(
+        root,
+        &lexical,
+        &candidates,
+        &imported,
+        src,
+        &mut this_members,
+    );
     out.this_members.extend(
         this_members
             .into_iter()
@@ -294,6 +308,45 @@ fn has_child(node: Node, kind: &str) -> bool {
     let mut cursor = node.walk();
     let found = node.children(&mut cursor).any(|c| c.kind() == kind);
     found
+}
+
+/// Local names bound by value imports in `statement`: the default import and
+/// named imports, under their aliases. Type-only and namespace imports bind
+/// no local class that `new C(...)` can resolve through this module.
+fn imported_names<'s>(statement: Node, src: &'s str) -> Vec<&'s str> {
+    if has_child(statement, "type") || has_child(statement, "typeof") {
+        return Vec::new();
+    }
+    let Some(clause) = named_children(statement)
+        .into_iter()
+        .find(|n| n.kind() == "import_clause")
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for part in named_children(clause) {
+        match part.kind() {
+            "identifier" => out.push(text(part, src)),
+            "named_imports" => {
+                for spec in named_children(part) {
+                    if spec.kind() != "import_specifier"
+                        || has_child(spec, "type")
+                        || has_child(spec, "typeof")
+                    {
+                        continue;
+                    }
+                    let local = spec
+                        .child_by_field_name("alias")
+                        .or_else(|| spec.child_by_field_name("name"));
+                    if let Some(local) = local.filter(|n| n.kind() == "identifier") {
+                        out.push(text(local, src));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The identifiers passed as call (or `new`) arguments anywhere in `node`.

@@ -922,8 +922,8 @@ impl Members<'_> {
     /// [`Self::lineage`]) instead of every split member of that name.
     /// `by_member` maps a name to the split members of that name, with
     /// their classes. Returns the names so resolved, sorted; a name whose
-    /// class is not a split class of this file is left to its plain
-    /// mention.
+    /// class does not resolve to one split class, either in this file or
+    /// through its imports, is left to its plain mention.
     fn this_mentions<'s>(
         &self,
         r: &Resolver,
@@ -939,8 +939,25 @@ impl Members<'_> {
             let Some((class, name)) = entry.split_once('.') else {
                 continue;
             };
-            let Some(c) = r.graph.node(file, class).filter(|c| self.split.contains(c)) else {
-                continue;
+            let c = match r.graph.node(file, class) {
+                Some(c) if self.split.contains(&c) => c,
+                Some(_) => continue,
+                None => {
+                    // An imported local receiver names its class under the
+                    // import's local name. Resolve aliases and barrels too,
+                    // but narrow only an unambiguous split class: a function,
+                    // whole class, opaque module or whole-file expansion
+                    // keeps the plain mention.
+                    let ids = [class.to_string()];
+                    let mut out = Vec::new();
+                    r.refs(file, &ids, &[], &mut out);
+                    out.sort_unstable();
+                    out.dedup();
+                    match out.as_slice() {
+                        &[c] if self.split.contains(&c) => c,
+                        _ => continue,
+                    }
+                }
             };
             named.push(name);
             let Some(members) = by_member.get(name) else {
