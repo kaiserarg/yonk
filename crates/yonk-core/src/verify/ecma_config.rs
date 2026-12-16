@@ -15,6 +15,20 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::{Node, Parser};
 
+/// A non-standard project config reference in `test.projects` or a workspace.
+#[derive(Debug)]
+pub(super) enum ConfigRef {
+    /// A literal relative path (`pkg/vitest.unit.config.ts`).
+    Literal(String),
+    /// A glob relative to the config's directory (`packages/*/vitest.unit.config.ts`).
+    Glob {
+        /// Literal prefix before the first glob metacharacter, used to narrow
+        /// the indexed-file scan.
+        prefix: String,
+        glob: Glob,
+    },
+}
+
 /// What one runner config says about which files are tests.
 #[derive(Debug)]
 pub(super) enum Rules {
@@ -28,8 +42,9 @@ pub(super) enum Rules {
         cli: String,
         /// Vitest project configs with non-standard file names
         /// (`vitest.unit.config.ts`) that `projects` / a workspace lists,
-        /// relative to the config's directory: the caller reads each one.
-        refs: Vec<String>,
+        /// relative to the config's directory: the caller expands globs and
+        /// reads each one.
+        refs: Vec<ConfigRef>,
     },
 }
 
@@ -97,7 +112,7 @@ pub(super) fn rules(name: &str, text: &str) -> Arc<Rules> {
 
 fn read(name: &str, text: &str) -> Rules {
     let mut refs = Vec::new();
-    let known = |projects: Option<Vec<Project>>, refs: Vec<String>| match projects {
+    let known = |projects: Option<Vec<Project>>, refs: Vec<ConfigRef>| match projects {
         Some(projects) => Rules::Known {
             projects,
             cli: String::new(),
@@ -243,7 +258,7 @@ fn exclude_globs(v: Option<&Val>) -> Vec<Glob> {
 
 /// A Vitest/Vite config object; project configs it lists by a
 /// non-standard file name go to `refs`.
-fn vitest(config: &Val, refs: &mut Vec<String>) -> Option<Vec<Project>> {
+fn vitest(config: &Val, refs: &mut Vec<ConfigRef>) -> Option<Vec<Project>> {
     if !config.is_obj() || config.get("root")?.is_some() {
         return None;
     }
@@ -308,21 +323,27 @@ fn test_projects(test: &Val, parent: Option<&Val>) -> Option<Vec<Project>> {
 
 /// `test.projects` or a workspace file's list: inline project configs, or
 /// paths/globs of other configs. Standard-named configs are read on their
-/// own when they sit between a file and the root; a literal path to a
-/// JS/TS config with a non-standard file name goes to `refs`, for the
-/// caller to read. A glob, a JSON file or a path leaving the config's
-/// directory can't be followed, so it makes the list unknown.
-fn project_list(list: &Val, parent: Option<&Val>, refs: &mut Vec<String>) -> Option<Vec<Project>> {
+/// own when they sit between a file and the root; a literal path or glob
+/// naming JS/TS configs with a non-standard file name goes to `refs`, for
+/// the caller to expand against indexed files and read. A JSON file, a path
+/// leaving the config's directory, or a glob this dialect can't model
+/// makes the list unknown.
+fn project_list(
+    list: &Val,
+    parent: Option<&Val>,
+    refs: &mut Vec<ConfigRef>,
+) -> Option<Vec<Project>> {
     let Val::Arr(items) = list else { return None };
     let mut out = Vec::new();
     for item in items {
         match item {
             Val::Str(s) => {
+                // Negations only narrow the list; skipping one widens it.
+                if s.starts_with('!') {
+                    continue;
+                }
                 let last = s.rsplit('/').next().unwrap_or(s);
-                let is_config_file = ["ts", "mts", "cts", "js", "mjs", "cjs", "json"]
-                    .iter()
-                    .any(|e| last.ends_with(&format!(".{e}")));
-                if is_config_file
+                if is_config_entry(last)
                     && !(last.starts_with("vitest.config.") || last.starts_with("vite.config."))
                 {
                     refs.push(config_ref(s)?);
@@ -345,18 +366,22 @@ fn project_list(list: &Val, parent: Option<&Val>, refs: &mut Vec<String>) -> Opt
 }
 
 /// A `vitest.workspace.*` file: a list of projects.
-fn workspace(val: &Val, refs: &mut Vec<String>) -> Option<Vec<Project>> {
+fn workspace(val: &Val, refs: &mut Vec<ConfigRef>) -> Option<Vec<Project>> {
     project_list(val, None, refs)
 }
 
-/// A literal relative path to a JS/TS config inside the config's
+fn is_config_entry(last: &str) -> bool {
+    let Some((_, ext)) = last.rsplit_once('.') else {
+        return false;
+    };
+    const EXTS: &[&str] = &["ts", "mts", "cts", "js", "mjs", "cjs", "json"];
+    EXTS.contains(&ext) || ext.contains(['*', '?', '[', ']', '{', '}', '(', ')'])
+}
+
+/// A literal relative path or glob naming JS/TS configs inside the config's
 /// directory, normalized (`./` and `.` segments dropped), or `None`.
-fn config_ref(s: &str) -> Option<String> {
-    if s.ends_with(".json")
-        || s.starts_with('/')
-        || s.contains('\\')
-        || s.contains(['*', '?', '[', ']', '{', '}', '(', ')'])
-    {
+fn config_ref(s: &str) -> Option<ConfigRef> {
+    if s.ends_with(".json") || s.starts_with('/') || s.contains('\\') {
         return None;
     }
     let mut parts = Vec::new();
@@ -367,7 +392,21 @@ fn config_ref(s: &str) -> Option<String> {
             p => parts.push(p),
         }
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    if parts.is_empty() {
+        return None;
+    }
+    let norm = parts.join("/");
+    if !norm.contains(['*', '?', '[', ']', '{', '}', '(', ')']) {
+        return Some(ConfigRef::Literal(norm));
+    }
+    let glob = Glob::new(&norm)?;
+    let meta = norm
+        .find(['*', '?', '+', '@', '!', '[', ']', '{', '}', '(', ')'])
+        .unwrap_or(norm.len());
+    Some(ConfigRef::Glob {
+        prefix: norm[..meta].to_string(),
+        glob,
+    })
 }
 
 /// A Jest config object.
