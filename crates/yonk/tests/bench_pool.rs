@@ -384,7 +384,7 @@ fn ctrl_c_exits_130_and_removes_every_temp_worktree() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     sb.env(&mut c);
-    let mut child = enospc::io_ok(c.spawn(), "starting yonk bench");
+    let child = enospc::io_ok(c.spawn(), "starting yonk bench");
     // Wait until a temp worktree exists, so the signal lands mid-run.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
