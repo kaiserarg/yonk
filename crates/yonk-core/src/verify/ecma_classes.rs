@@ -210,33 +210,14 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                     .child_by_field_name("object")
                     .is_some_and(|o| matches!(o.kind(), "object" | "array"));
                 if !literal && !written(n) {
-                    let key = n.child_by_field_name("index");
-                    match key.map_or(KeyStatus::Dynamic, |k| static_key(k, src, &mut keys)) {
-                        KeyStatus::Dynamic => match own_class(n, src) {
-                            Some(class) => out
-                                .class_dynamic_at
-                                .push((class.to_string(), n.start_byte())),
-                            None => out.dynamic_at.push(n.start_byte()),
-                        },
-                        KeyStatus::Deferred(callees) => out.deferred_keys.push((
-                            n.start_byte(),
-                            callees,
-                            own_class(n, src).map(str::to_string),
-                        )),
-                        // `o[k]` where `k` may hold a name built elsewhere
-                        // (bead yonk-liyg).
-                        KeyStatus::Static => {
-                            if let Some(key) = key.filter(|k| k.kind() == "identifier") {
-                                match forward_index.key(key) {
-                                    forward::Key::Written => {}
-                                    forward::Key::Built => out.dynamic_at.push(n.start_byte()),
-                                    forward::Key::Forwarded(entries) => {
-                                        out.forwarded.push((entries, n.start_byte()))
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    lookup(
+                        n,
+                        n.child_by_field_name("index"),
+                        src,
+                        &mut keys,
+                        &mut forward_index,
+                        out,
+                    );
                 }
             }
             "call_expression" | "new_expression" => {
@@ -250,18 +231,14 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
             "with_statement" => out.dynamic_at.push(n.start_byte()),
             // `const { [key]: v } = obj` reads `obj[key]`.
             "computed_property_name" if n.parent().is_some_and(|p| p.kind() == "pair_pattern") => {
-                let status = named_children(n)
-                    .first()
-                    .map_or(KeyStatus::Dynamic, |k| static_key(*k, src, &mut keys));
-                match status {
-                    KeyStatus::Dynamic => out.dynamic_at.push(n.start_byte()),
-                    KeyStatus::Deferred(callees) => out.deferred_keys.push((
-                        n.start_byte(),
-                        callees,
-                        own_class(n, src).map(str::to_string),
-                    )),
-                    KeyStatus::Static => {}
-                }
+                lookup(
+                    n,
+                    named_children(n).first().copied(),
+                    src,
+                    &mut keys,
+                    &mut forward_index,
+                    out,
+                );
             }
             _ => {}
         }
@@ -578,13 +555,64 @@ impl KeyStatus {
     }
 }
 
+/// A branch can forward a built name even when another branch calls a
+/// literal helper. Keep both dependencies at the same lookup site.
+fn lookup<'t>(
+    node: Node<'t>,
+    key: Option<Node<'t>>,
+    src: &str,
+    calls: &mut LiteralCalls,
+    index: &mut forward::Index<'t, '_>,
+    out: &mut ImportScan,
+) {
+    let at = node.start_byte();
+    let mut variables = Vec::new();
+    let status = key.map_or(KeyStatus::Dynamic, |k| {
+        static_key(k, src, calls, &mut variables)
+    });
+    if status == KeyStatus::Dynamic {
+        match own_class(node, src) {
+            Some(class) => out.class_dynamic_at.push((class.to_string(), at)),
+            None => out.dynamic_at.push(at),
+        }
+        return;
+    }
+    for variable in variables {
+        match index.key(variable) {
+            forward::Key::Written => {}
+            forward::Key::Built => {
+                out.dynamic_at.push(at);
+                return;
+            }
+            forward::Key::Forwarded(entries) => out.forwarded.push((entries, at)),
+        }
+    }
+    if let KeyStatus::Deferred(callees) = status {
+        out.deferred_keys
+            .push((at, callees, own_class(node, src).map(str::to_string)));
+    }
+}
+
+/// String mentions are raw identifier words. Escapes, dollar signs
+/// and other unsupported spellings cannot prove an exact edge.
+fn mentioned_string(node: Node, src: &str) -> bool {
+    super::scan::is_identifier(&unquote(text(node, src)))
+}
+
 /// Classify a computed key (see [`KeyStatus`] and [`LiteralCalls`]).
-fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> KeyStatus {
+fn static_key<'t>(
+    key: Node<'t>,
+    src: &str,
+    calls: &mut LiteralCalls,
+    variables: &mut Vec<Node<'t>>,
+) -> KeyStatus {
     use KeyStatus::{Dynamic, Static};
     match key.kind() {
-        "identifier"
-        | "number"
-        | "string"
+        "identifier" => {
+            variables.push(key);
+            Static
+        }
+        "number"
         | "true"
         | "false"
         | "null"
@@ -594,8 +622,8 @@ fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> KeyStatus {
         | "subscript_expression"
         | "update_expression"
         | "private_property_identifier" => Static,
-        "template_string" => {
-            if has_child(key, "template_substitution") {
+        "string" | "template_string" => {
+            if !mentioned_string(key, src) {
                 Dynamic
             } else {
                 Static
@@ -608,20 +636,20 @@ fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> KeyStatus {
         | "as_expression"
         | "satisfies_expression" => named_children(key)
             .first()
-            .map_or(Dynamic, |k| static_key(*k, src, calls)),
+            .map_or(Dynamic, |k| static_key(*k, src, calls, variables)),
         "ternary_expression" => {
             ["consequence", "alternative"]
                 .iter()
                 .fold(Static, |status, field| {
                     let branch = key
                         .child_by_field_name(field)
-                        .map_or(Dynamic, |k| static_key(k, src, calls));
+                        .map_or(Dynamic, |k| static_key(k, src, calls, variables));
                     status.and(branch)
                 })
         }
         "assignment_expression" => key
             .child_by_field_name("right")
-            .map_or(Dynamic, |k| static_key(k, src, calls)),
+            .map_or(Dynamic, |k| static_key(k, src, calls, variables)),
         "binary_expression" => {
             let (Some(left), Some(right)) = (
                 key.child_by_field_name("left"),
@@ -630,11 +658,20 @@ fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> KeyStatus {
                 return Dynamic;
             };
             let op = key.child_by_field_name("operator").map(|o| text(o, src));
-            let operands = static_key(left, src, calls).and(static_key(right, src, calls));
+            let operands = static_key(left, src, calls, variables)
+                .and(static_key(right, src, calls, variables));
             match op {
                 // `i + 1` and `cursor + i` for a counter `i` are
                 // arithmetic; `"get" + name` and `a + b` may build a name.
-                Some("+") if numeric(left, src) || numeric(right, src) => operands,
+                // A helper can return a string even with a numeric operand.
+                Some("+")
+                    if [left, right]
+                        .iter()
+                        .all(|n| matches!(n.kind(), "number" | "identifier"))
+                        && (numeric(left, src) || numeric(right, src)) =>
+                {
+                    operands
+                }
                 Some("+") => Dynamic,
                 _ => operands,
             }
@@ -863,6 +900,9 @@ impl<'t> LiteralCalls<'t> {
             let empty = Vec::new();
             let uses = uses.get(&name).unwrap_or(&empty);
             if identifiers_complete
+                && decl
+                    .child_by_field_name("name")
+                    .is_some_and(|n| text(n, src) == name)
                 && top_function(decl, uses).is_some_and(|f| returns_literals(f, src))
             {
                 if direct_exports.contains(&name) {
@@ -894,9 +934,12 @@ impl<'t> LiteralCalls<'t> {
         let Some(callee) = call.child_by_field_name("function") else {
             return KeyStatus::Dynamic;
         };
-        let Some(key) = identifier_key(text(callee, src)) else {
+        // Graph references retain raw spellings. Decode for shadow checks
+        // only, never to certify a call without a matching dependency.
+        let key = text(callee, src).to_string();
+        if key.contains('\\') {
             return KeyStatus::Dynamic;
-        };
+        }
         if callee.kind() == "identifier" {
             if self.local.contains(&key) {
                 return KeyStatus::Static;
@@ -1207,7 +1250,7 @@ fn literal_value(value: Node, function: Node, src: &str, depth: usize) -> bool {
     }
     let lit = |v: Node| literal_value(v, function, src, depth + 1);
     match value.kind() {
-        "string" => true,
+        "string" => mentioned_string(value, src),
         "parenthesized_expression"
         | "as_expression"
         | "satisfies_expression"

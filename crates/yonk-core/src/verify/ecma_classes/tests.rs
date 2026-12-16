@@ -614,6 +614,48 @@ fn imported_literal_key_calls_are_deferred_with_their_owner() {
             false,
         ),
         (
+            "numeric operand can concatenate a helper result",
+            js,
+            "import { norm } from './util.js';\nfunction f(o) { return o[norm() + 1]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "other branch contains an escaped string",
+            js,
+            r"import { norm } from './util.js';
+function f(o, flag) { return o[flag ? norm() : '\u0064ays']; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "other branch forwards a built key",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, flag) { const k = 'da' + 'ys'; return o[flag ? norm() : k]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "computed destructuring forwards a built key",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, flag) { const k = 'da' + 'ys'; const { [flag ? k : norm()]: v } = o; return v; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "escaped reference lacks a graph edge to the local function",
+            js,
+            r"function norm() { return 'hours'; }
+function f(o) { return o[\u006eorm()]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
             "TypeScript alias",
             ts,
             "import { normalizeUnit as norm } from './util.js';\nexport function f(o: any, u: string) { return o[norm(u)]; }",

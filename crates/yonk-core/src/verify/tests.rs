@@ -971,6 +971,18 @@ fn imported_literal_key_resolution_widens_when_evidence_is_not_unique() {
     let cases: &[Case] = &[
         ("literal control", "import { normalizeUnit } from './util.js';", &[("util.ts", LITERAL)], false),
         (
+            "escaped string has no exact member mention",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", r"export function normalizeUnit() { return '\u0068ours'; }")],
+            true,
+        ),
+        (
+            "dollar-prefixed string has no exact member mention",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", "export function normalizeUnit() { return '$hours'; }")],
+            true,
+        ),
+        (
             "unique star re-export",
             "import { normalizeUnit } from './barrel.js';",
             &[
