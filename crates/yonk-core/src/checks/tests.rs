@@ -908,6 +908,28 @@ fn prometheus_case() -> Vec<(String, [String; 4])> {
     files
 }
 
+/// `tests/fixtures/ts_crossfile_npm_dep_removed`: nestjs/swagger
+/// 0b244611a479. The source uses Yonk's clean merge; the manifest is the
+/// human's resolution, without lodash.
+fn swagger_case() -> Vec<(String, [String; 4])> {
+    let dir = crate::test_support::manifest_dir()
+        .join("../../tests/fixtures/ts_crossfile_npm_dep_removed");
+    let read = |p: std::path::PathBuf| {
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    };
+    vec![
+        (
+            "lib/services/mimetype-content-wrapper.ts".to_string(),
+            ["base", "ours", "theirs", "expected"].map(|v| read(dir.join(format!("{v}.ts")))),
+        ),
+        (
+            "package.json".to_string(),
+            ["base", "ours", "theirs", "merged"]
+                .map(|v| read(dir.join("crossfile").join(v).join("package.json"))),
+        ),
+    ]
+}
+
 fn versions(files: &[(String, [String; 4])]) -> Vec<FileVersions<'_>> {
     files
         .iter()
@@ -952,6 +974,59 @@ fn prometheus_merge_that_keeps_the_field_is_not_a_break() {
             .all(|f| f.kind != FindingKind::BrokenReference),
         "{findings:#?}"
     );
+}
+
+#[test]
+fn swagger_merge_keeps_a_lodash_import_ours_removed_from_package_json() {
+    let files = swagger_case();
+    let [base, ours, theirs, _] = &files[0].1;
+    assert!(
+        !crate::line::merge_lines(base, ours, theirs, &crate::line::Labels::default()).is_clean(),
+        "the fixture must remain a case where git's line merge conflicts"
+    );
+    let findings = check_merge(&versions(&files));
+    let broken: Vec<&Finding> = findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .collect();
+    assert_eq!(broken.len(), 1, "{findings:#?}");
+    let f = broken[0];
+    assert_eq!(f.symbol, "lodash");
+    assert_eq!(
+        f.path.as_deref(),
+        Some("lib/services/mimetype-content-wrapper.ts")
+    );
+    assert_eq!(f.side, Some(MergeSide::Ours));
+    let rendered = f.to_string();
+    assert!(
+        rendered.contains(
+            "ours removed `lodash` from package.json, but theirs added an import of it that the \
+             merge kept"
+        ),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn swagger_human_resolution_is_not_a_break() {
+    let mut files = swagger_case();
+    let path = crate::test_support::manifest_dir()
+        .join("../../tests/fixtures/ts_crossfile_npm_dep_removed/merged.ts");
+    files[0].1[3] =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let findings = check_merge(&versions(&files));
+    assert!(
+        findings.iter().all(|f| f.symbol != "lodash"),
+        "{findings:#?}"
+    );
+}
+
+#[test]
+fn swagger_merge_that_keeps_lodash_is_not_a_break() {
+    let mut files = swagger_case();
+    files[1].1[3] = files[1].1[2].clone();
+    let findings = check_merge(&versions(&files));
+    assert!(findings.is_empty(), "{findings:#?}");
 }
 
 #[test]
