@@ -5,7 +5,7 @@ use super::ecma_config::{self, Rules};
 use super::scan::{unquote, Import, ImportScan};
 use super::{Framework, LangSupport, Repo};
 use crate::parse::{field_text, named_children, text};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use tree_sitter::Node;
 
@@ -177,7 +177,15 @@ fn plain_config_test(path: &str, repo: &Repo) -> bool {
     let mut dir = parent(path);
     loop {
         let rel = relative(path, dir);
-        if dir_configs(dir, repo).iter().any(|r| r.names(rel)) {
+        if dir_configs(dir, repo).iter().any(|(config_dir, rules)| {
+            let rebased = if config_dir.is_empty() {
+                Some(rel)
+            } else {
+                rel.strip_prefix(config_dir)
+                    .and_then(|rest| rest.strip_prefix('/'))
+            };
+            rebased.is_some_and(|rebased| rules.names(rebased))
+        }) {
             return true;
         }
         if dir.is_empty() {
@@ -187,12 +195,14 @@ fn plain_config_test(path: &str, repo: &Repo) -> bool {
     }
 }
 
-/// The runner configs of each directory, read once per map build: every
-/// plain JS/TS file asks for the configs of all its ancestors.
-pub(super) type ConfigCache = Mutex<HashMap<String, Arc<[Arc<Rules>]>>>;
+/// The runner configs reachable from each directory, read once per map build:
+/// every plain JS/TS file asks for the configs of all its ancestors. Each entry
+/// pairs rules with the config's directory relative to the cached ancestor.
+pub(super) type ConfigCache = Mutex<HashMap<String, Arc<[(String, Arc<Rules>)]>>>;
 
-/// The statically read configs directly in `dir` that name any files.
-fn dir_configs(dir: &str, repo: &Repo) -> Arc<[Arc<Rules>]> {
+/// The statically read configs rooted at `dir`, including Vitest project
+/// configs they list by non-standard names.
+fn dir_configs(dir: &str, repo: &Repo) -> Arc<[(String, Arc<Rules>)]> {
     if let Some(hit) = repo
         .ecma_configs
         .lock()
@@ -201,7 +211,20 @@ fn dir_configs(dir: &str, repo: &Repo) -> Arc<[Arc<Rules>]> {
     {
         return hit;
     }
-    let mut found: Vec<Arc<Rules>> = Vec::new();
+    // Repo reads and parsing stay outside the cache lock. Besides avoiding
+    // recursive locking, concurrent callers only risk duplicate reads.
+    let found = collect_dir_configs(dir, repo);
+    if let Ok(mut cache) = repo.ecma_configs.lock() {
+        cache.insert(dir.to_string(), found.clone());
+    }
+    found
+}
+
+/// Collect direct configs and their project refs breadth-first. The queue holds
+/// each config's directory relative to `dir`, its rules, and the ref depth left.
+fn collect_dir_configs(dir: &str, repo: &Repo) -> Arc<[(String, Arc<Rules>)]> {
+    let mut pending = VecDeque::new();
+    let mut seen = HashSet::new();
     for name in RUNNER_CONFIGS {
         let config = join(dir, name);
         if !name.ends_with(".json") && !repo.has_file(&config) {
@@ -211,15 +234,44 @@ fn dir_configs(dir: &str, repo: &Repo) -> Arc<[Arc<Rules>]> {
             continue;
         };
         let rules = ecma_config::rules(name, &text);
-        if matches!(&*rules, Rules::Known { projects, .. } if !projects.is_empty()) {
-            found.push(rules);
+        if has_plain_rules(&rules) {
+            seen.insert(config);
+            pending.push_back((String::new(), rules, MAX_REF_DEPTH));
         }
     }
-    let found: Arc<[Arc<Rules>]> = found.into();
-    if let Ok(mut cache) = repo.ecma_configs.lock() {
-        cache.insert(dir.to_string(), found.clone());
+
+    let mut found = Vec::new();
+    while let Some((config_dir, rules, depth)) = pending.pop_front() {
+        let Rules::Known { refs, .. } = &*rules else {
+            continue;
+        };
+        found.push((config_dir.clone(), rules.clone()));
+        // A config at the limit still contributes its own projects, but none
+        // of the configs it lists.
+        if depth == 0 {
+            continue;
+        }
+        for reference in refs {
+            let resolved = join(&config_dir, reference);
+            let config = join(dir, &resolved);
+            if !seen.insert(config.clone()) {
+                continue;
+            }
+            let Some(text) = repo.read(&config) else {
+                continue;
+            };
+            // Vitest reads any referenced file name as a Vitest config.
+            let rules = ecma_config::rules("vitest.config.ts", &text);
+            if has_plain_rules(&rules) {
+                pending.push_back((parent(&resolved).to_string(), rules, depth - 1));
+            }
+        }
     }
-    found
+    found.into()
+}
+
+fn has_plain_rules(rules: &Rules) -> bool {
+    matches!(rules, Rules::Known { projects, refs, .. } if !projects.is_empty() || !refs.is_empty())
 }
 
 /// `path` relative to its ancestor directory `dir` (`""` is the root).
