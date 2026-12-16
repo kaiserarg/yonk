@@ -1,8 +1,9 @@
-//! Local receivers of a known class (bead yonk-88k3).
+//! Local receivers of a known class (beads yonk-88k3 and yonk-l55j).
 //!
 //! `inst.m` where `inst` is a `const` of the same function holding a new
-//! instance of a top-level class `C` of the file calls `C`'s `m` (or, as
-//! for `this.m`, one of its lineage's), not every reached class's `m`:
+//! instance of a top-level class `C`, declared or value-imported by the file,
+//! calls `C`'s `m` (or, as for `this.m`, one of its lineage's), not every
+//! reached class's `m`:
 //!
 //! ```js
 //! static fromObject(obj) {
@@ -12,27 +13,38 @@
 //! ```
 //!
 //! The value is `new C(...)`, or `C.m(...)` where `m` is a plain static
-//! method of `C` whose every `return` is `new C(...)` or `new this(...)`.
+//! method of a class declared in this file whose every `return` is `new
+//! C(...)` or `new this(...)`. An imported factory keeps its plain mention:
+//! only the class's own source can establish that factory's return value.
 //! Anything that may bind `inst` or `C` to something else in the function
 //! (a parameter, an inner declaration, a destructuring, any use this module
-//! does not know) keeps the plain mention, which only widens.
+//! does not know) keeps the plain mention, which only widens. For an import,
+//! every use in the program outside import statements must also be a plain
+//! read, catching shadowing in top-level blocks and re-exports.
 //!
 //! Residual risk, accepted, as for `this.m`: an instance property holding
-//! a function of another class (`this.m = other.m` in the constructor).
+//! a function of another class (`this.m = other.m` in the constructor), or
+//! another file monkeypatching `C.prototype`.
 
 use crate::parse::{named_children, text};
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 /// For each `const` declaration in `decls` of a local receiver of a class
-/// in `classes` (top-level class declarations of the file), push `(class,
-/// start byte of name)` for every `name` of an `inst.name` in its function
-/// to `out`.
+/// in `classes` (top-level class declarations of the file) or named in
+/// `imported` (local names of value imports), push `(class, start byte of
+/// name)` for every `name` of an `inst.name` in its function to `out`.
 pub(super) fn scan<'s>(
+    root: Node,
     decls: &[Node],
     classes: &[Node],
+    imported: &[&str],
     src: &'s str,
     out: &mut Vec<(&'s str, usize)>,
 ) {
+    // Whether an imported name is only read outside its import statements,
+    // computed at most once for each name that has a candidate receiver.
+    let mut imported_reads = BTreeMap::new();
     for decl in decls {
         if decl.child(0).map(|c| c.kind()) != Some("const") {
             continue;
@@ -53,15 +65,22 @@ pub(super) fn scan<'s>(
             if name.kind() != "identifier" {
                 continue;
             }
-            let Some(class) = instance_of(value, classes, src) else {
+            let Some((class_name, is_imported)) = instance_of(value, classes, imported, src) else {
                 continue;
             };
-            let class_name = text(class, src);
             let receiver = text(name, src);
             if !only_used(outermost_function(scope), class_name, None, src)
                 || !only_used(scope, receiver, Some(name), src)
             {
                 continue;
+            }
+            if is_imported {
+                let plain = *imported_reads
+                    .entry(class_name)
+                    .or_insert_with(|| only_used_outside_imports(root, class_name, src));
+                if !plain {
+                    continue;
+                }
             }
             let mut stack = vec![scope];
             while let Some(n) = stack.pop() {
@@ -82,10 +101,16 @@ pub(super) fn scan<'s>(
     }
 }
 
-/// The name node of the class in `classes` that `value` makes a new
-/// instance of: `new C(...)`, or `C.m(...)` with `m` a factory of `C`.
-fn instance_of<'t>(value: Node<'t>, classes: &[Node<'t>], src: &str) -> Option<Node<'t>> {
-    let class_named = |id: Node| -> Option<Node<'t>> {
+/// The class name that `value` makes a new instance of, and whether it was
+/// imported: `new C(...)`, or `C.m(...)` with `m` a factory of a class `C`
+/// declared in this file. A local class wins over an import of the same name.
+fn instance_of<'s>(
+    value: Node,
+    classes: &[Node],
+    imported: &[&str],
+    src: &'s str,
+) -> Option<(&'s str, bool)> {
+    let class_named = |id: Node| {
         if id.kind() != "identifier" {
             return None;
         }
@@ -95,7 +120,17 @@ fn instance_of<'t>(value: Node<'t>, classes: &[Node<'t>], src: &str) -> Option<N
         })
     };
     match value.kind() {
-        "new_expression" => class_named(value.child_by_field_name("constructor")?),
+        "new_expression" => {
+            let id = value.child_by_field_name("constructor")?;
+            if let Some(name) = class_named(id) {
+                return Some((text(name, src), false));
+            }
+            if id.kind() != "identifier" {
+                return None;
+            }
+            let name = text(id, src);
+            imported.contains(&name).then_some((name, true))
+        }
         "call_expression" => {
             let callee = value.child_by_field_name("function")?;
             if callee.kind() != "member_expression" {
@@ -108,7 +143,7 @@ fn instance_of<'t>(value: Node<'t>, classes: &[Node<'t>], src: &str) -> Option<N
             let class = classes
                 .iter()
                 .find(|c| c.child_by_field_name("name") == Some(name))?;
-            factory(*class, text(method, src), src).then_some(name)
+            factory(*class, text(method, src), src).then(|| (text(name, src), false))
         }
         _ => None,
     }
@@ -213,12 +248,31 @@ fn outermost_function(f: Node) -> Node {
     top
 }
 
+/// Whether every use of an imported `name` in the program is a plain read.
+/// The import statements themselves bind it and do not count as uses.
+fn only_used_outside_imports(root: Node, name: &str, src: &str) -> bool {
+    only_used_impl(root, name, None, src, true)
+}
+
 /// Whether every identifier `name` in `scope` other than `decl` is a plain
 /// read of the variable: no parameter, declaration or destructuring that
 /// could bind the name to something else.
 fn only_used(scope: Node, name: &str, decl: Option<Node>, src: &str) -> bool {
+    only_used_impl(scope, name, decl, src, false)
+}
+
+fn only_used_impl(
+    scope: Node,
+    name: &str,
+    decl: Option<Node>,
+    src: &str,
+    skip_imports: bool,
+) -> bool {
     let mut stack = vec![scope];
     while let Some(n) = stack.pop() {
+        if skip_imports && n.kind() == "import_statement" {
+            continue;
+        }
         match n.kind() {
             "identifier" if Some(n) != decl && text(n, src) == name => {
                 if !read(n) {

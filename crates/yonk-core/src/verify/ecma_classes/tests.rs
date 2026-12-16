@@ -1055,9 +1055,65 @@ fn local_receiver_mentions_name_their_class() {
             &[],
         ),
         (
-            "not a class of the file",
+            "an imported class",
             js,
             "import { C } from './c.js';\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "an aliased imported class uses its local name",
+            js,
+            "import { C as D } from './c.js';\nfunction f() { const i = new D(); return i.b(); }",
+            "f",
+            &["D.b"],
+        ),
+        (
+            "a default-imported class",
+            js,
+            "import C from './c.js';\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "an imported factory cannot be checked in this file",
+            js,
+            "import { C } from './c.js';\nfunction f() { const i = C.make(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a parameter shadows the imported class",
+            js,
+            "import { C } from './c.js';\nfunction f(C) { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a top-level block shadows the imported class",
+            js,
+            "import { C } from './c.js';\nif (x) {\n  const C = Other;\n  function f() {\n    const i = new C();\n    return i.b();\n  }\n}",
+            "if",
+            &[],
+        ),
+        (
+            "re-exporting the imported class keeps the plain mention",
+            js,
+            "import { C } from './c.js';\nexport { C };\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a type-only import is no value class",
+            ts,
+            "import type { C } from './c.js';\nfunction f() { const i = new C(); return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "an inline type-only import is no value class",
+            ts,
+            "import { type C } from './c.js';\nfunction f() { const i = new C(); return i.b(); }",
             "f",
             &[],
         ),
@@ -1134,6 +1190,40 @@ fn local_receiver_calls_reach_only_their_class_lineage() {
             "src/duration.js",
             "Duration.toHuman",
             t(&["factory", "object", "parsed"]),
+        ),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
+    }
+}
+
+/// Imported local receivers resolve through their importing file, including
+/// aliases and barrels (bead yonk-l55j). An imported factory, a parameter
+/// shadowing the import, and a class that stays whole keep the plain mention.
+#[test]
+fn imported_receiver_calls_reach_only_their_class_lineage() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-imported-receivers");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("tests/{n}.test.js")).collect()
+    };
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        // `direct` and `aliased` construct DateTime, so they cannot call
+        // Duration.toISO. The other functions keep their broad `toISO` mention.
+        (
+            "src/duration.js",
+            "Duration.toISO",
+            t(&["iso", "shadowed", "viaFactory", "wide"]),
+        ),
+        // `wide` never reaches DateTime. The factory and shadowed parameter
+        // do, and their plain mentions therefore keep them selected too.
+        (
+            "src/datetime.js",
+            "DateTime.toISO",
+            t(&["aliased", "direct", "shadowed", "viaFactory"]),
         ),
     ];
     for (path, entity, want) in cases {
