@@ -51,7 +51,8 @@
 //! that no such input holds (added on one side, and that side is broken)
 //! is checked by adding the fix to the inputs that lack it instead
 //! ([`parses_added`]: at the end of the file, or inside the entity's
-//! parent class; bead yonk-db3u). While the
+//! parent class, where a Python member's fix is put at the indentation of
+//! the side's members; bead yonk-db3u). While the
 //! inputs parse, the last fix still needs the whole file to parse.
 //!
 //! A refused fix changes nothing: the command prints the reasons as JSON
@@ -79,6 +80,7 @@
 //! what differs inside the blocks: a parse error or a duplicate is still
 //! caught, a rename made by a clean part of the merge is not.
 
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -794,8 +796,9 @@ fn parses_in_place(
 /// end of the file for a top-level entity (and any Go entity: Go methods
 /// sit at the top level), inside its parent for a member (`Class.method`:
 /// right after the parent's header, or before the closing `}` of a
-/// parent without members; a member that fails there gets a `,`, as an
-/// enum member that was last may lack one). Same answers as
+/// parent without members; a Python member's fix is put at the
+/// indentation of the side's members; a member that fails there gets a
+/// `,`, as an enum member that was last may lack one). Same answers as
 /// [`parses_in_place`], and `known` is read the same way. Only the MVP
 /// languages are tried; a member whose parent class the input lacks is
 /// not.
@@ -821,6 +824,13 @@ fn parses_added(
         Some((p, _)) if lang != Language::Go && !p.is_empty() => Some(p),
         _ => None,
     };
+    let fix_indent = (lang == Language::Python && parent.is_some())
+        .then(|| {
+            fix.split_inclusive('\n')
+                .find(|l| !l.trim().is_empty())
+                .map(leading_ws)
+        })
+        .flatten();
     let [base, ours, theirs] = sides;
     let [base_ok, ours_ok, theirs_ok] = known;
     let mut tried = false;
@@ -837,12 +847,13 @@ fn parses_added(
         let Ok(entities) = parse_entities(lang, src) else {
             continue;
         };
-        let at = match parent {
-            None => src.len(),
+        let (at, member_indent) = match parent {
+            None => (src.len(), None),
             Some(parent) => {
-                let Some(p) = entities
+                let Some((p_idx, p)) = entities
                     .iter()
-                    .find(|e| e.kind == EntityKind::Class && family(&e.name) == parent)
+                    .enumerate()
+                    .find(|(_, e)| e.kind == EntityKind::Class && family(&e.name) == parent)
                 else {
                     continue;
                 };
@@ -853,14 +864,24 @@ fn parses_added(
                 // members is only its header (`class A {`): a new member
                 // goes right after it. One without any is whole: before its
                 // closing `}`.
-                match body.trim_end().strip_suffix('}') {
+                let at = match body.trim_end().strip_suffix('}') {
                     Some(open) if lang != Language::Python => p.span.start + open.len(),
                     _ => p.span.end,
-                }
+                };
+                let indent = if lang == Language::Python {
+                    python_member_indent(src, &entities, p_idx)
+                } else {
+                    None
+                };
+                (at, indent)
             }
         };
         tried = true;
-        let mut spliced = String::with_capacity(src.len() + fix.len() + 4);
+        let candidate: Cow<'_, str> = match (member_indent, fix_indent) {
+            (Some(to), Some(from)) => reindent(fix, from, to),
+            _ => Cow::Borrowed(fix),
+        };
+        let mut spliced = String::with_capacity(src.len() + candidate.len() + 4);
         spliced.push_str(&src[..at]);
         if !spliced.is_empty() && !spliced.ends_with('\n') {
             spliced.push('\n');
@@ -869,8 +890,8 @@ fn parses_added(
             spliced.push('\n');
         }
         let fix_at = spliced.len();
-        spliced.push_str(fix);
-        if !fix.ends_with('\n') {
+        spliced.push_str(&candidate);
+        if !candidate.ends_with('\n') {
             spliced.push('\n');
         }
         spliced.push_str(&src[at..]);
@@ -879,14 +900,76 @@ fn parses_added(
         }
         // An enum member that was last on its side owns no `,`; put first
         // it needs one.
-        if parent.is_some() && lang != Language::Python && !fix.trim().is_empty() {
-            spliced.insert(fix_at + fix.trim_end().len(), ',');
+        if parent.is_some() && lang != Language::Python && !candidate.trim().is_empty() {
+            spliced.insert(fix_at + candidate.trim_end().len(), ',');
             if parses(lang, &spliced) {
                 return Some(true);
             }
         }
     }
     tried.then_some(false)
+}
+
+/// Leading spaces and tabs of a single line (or from the start of a line).
+fn leading_ws(s: &str) -> &str {
+    let n = s.bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    &s[..n]
+}
+
+/// Byte offset of the start of the line holding `pos`.
+fn line_start(src: &str, pos: usize) -> usize {
+    src.get(..pos)
+        .and_then(|head| head.rfind('\n'))
+        .map_or(0, |i| i + 1)
+}
+
+/// Leading whitespace of members inside Python class `entities[parent_idx]`,
+/// if it can be told and is strictly deeper than the class header's own.
+fn python_member_indent<'a>(
+    src: &'a str,
+    entities: &[Entity],
+    parent_idx: usize,
+) -> Option<&'a str> {
+    let p = entities.get(parent_idx)?;
+    let header_indent = leading_ws(src.get(line_start(src, p.span.start)..)?);
+    let first_member = entities.get(parent_idx + 1..)?.iter().find(|e| {
+        e.name
+            .strip_prefix(p.name.as_str())
+            .is_some_and(|rest| rest.starts_with('.'))
+    });
+    let candidate = match first_member {
+        Some(m) => src.get(line_start(src, m.span.start)..).map(leading_ws),
+        None => src
+            .get(p.span.clone())?
+            .split_inclusive('\n')
+            .skip(1)
+            .find(|l| !l.trim().is_empty())
+            .map(leading_ws),
+    };
+    candidate
+        .filter(|indent| indent.len() > header_indent.len() && indent.starts_with(header_indent))
+}
+
+/// Re-base every non-blank line of `fix` from `from` to `to`, keeping
+/// relative indentation and blank lines intact. Returns `fix` unchanged
+/// when `from == to` or any non-blank line lacks `from`.
+fn reindent<'a>(fix: &'a str, from: &str, to: &str) -> Cow<'a, str> {
+    if from == to || fix.is_empty() {
+        return Cow::Borrowed(fix);
+    }
+    let mut out = String::with_capacity(fix.len());
+    for line in fix.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            out.push_str(line);
+            continue;
+        }
+        let Some(rest) = line.strip_prefix(from) else {
+            return Cow::Borrowed(fix);
+        };
+        out.push_str(to);
+        out.push_str(rest);
+    }
+    Cow::Owned(out)
 }
 
 /// `name` without the `#2` the parser gives a repeated name.
@@ -1922,7 +2005,7 @@ mod tests {
             &'a str,
             Option<bool>,
         );
-        let cases: [Case; 20] = [
+        let cases: [Case; 25] = [
             (
                 "py fn",
                 py,
@@ -1967,6 +2050,42 @@ mod tests {
                 py_base,
                 "    def b(self:\n        return 2\n",
                 Some(false),
+            ),
+            (
+                "py method at 2 spaces",
+                py,
+                "A.b",
+                "method",
+                py_base,
+                "  def b(self):\n    return 2\n",
+                Some(true),
+            ),
+            (
+                "py method unindented",
+                py,
+                "A.b",
+                "method",
+                py_base,
+                "def b(self):\n    return 2\n",
+                Some(true),
+            ),
+            (
+                "py method at 2 spaces bad",
+                py,
+                "A.b",
+                "method",
+                py_base,
+                "  def b(self:\n    return 2\n",
+                Some(false),
+            ),
+            (
+                "py decorated method at 2 spaces",
+                py,
+                "A.b",
+                "method",
+                py_base,
+                "  @property\n  def b(self):\n    return 2\n",
+                Some(true),
             ),
             (
                 "py no parent",
@@ -2039,6 +2158,15 @@ mod tests {
                 "method",
                 py_base,
                 "    def b(self):\n        return 2\n",
+                Some(true),
+            ),
+            (
+                "py member of bare class at 2 spaces",
+                py,
+                "E.b",
+                "method",
+                py_base,
+                "  def b(self):\n    return 2\n",
                 Some(true),
             ),
             (
@@ -2133,6 +2261,34 @@ mod tests {
             parses_added(rust, ["fn a() {}\n"; 3], [None; 3], &e, "fn g( {}\n"),
             None
         );
+        // A 2-space Python class accepts a 4-space member fix.
+        let mut py_method = added("A.b", "method");
+        py_method.base = Some("x".into());
+        assert_eq!(
+            parses_added(
+                py,
+                [broken, broken, "class A:\n  def a(self):\n    return 1\n"],
+                [None; 3],
+                &py_method,
+                "    def b(self):\n        return 2\n",
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn reindent_rebases_uniformly_and_keeps_relative_indent() {
+        assert!(matches!(
+            reindent("  def b():\n    return 2\n", "  ", "  "),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            reindent("    def b():\n\n        return 2\n", "    ", "  "),
+            "  def b():\n\n      return 2\n"
+        );
+        let dedented = "    def b():\n        x = 1\n  y = 2\n";
+        assert!(matches!(reindent(dedented, "    ", "  "), Cow::Borrowed(_)));
+        assert_eq!(reindent(dedented, "    ", "  "), dedented);
     }
 
     #[test]
