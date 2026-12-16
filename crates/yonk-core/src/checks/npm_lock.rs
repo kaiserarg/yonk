@@ -9,7 +9,7 @@
 //! lockfile's `packages[""]` still records `oxlint@1.77.0` while the merged
 //! `package.json` asks for `1.78.0`, and `npm ci` refuses to install.
 //!
-//! The rule compares, for each npm lockfile (`package-lock.json` or
+//! The rule compares, for each modern npm lockfile (`package-lock.json` or
 //! `npm-shrinkwrap.json`, lockfile version 2 or 3, which have `packages`):
 //!
 //! - the root entry `packages[""]` with the `package.json` beside the
@@ -19,9 +19,13 @@
 //!   `peerDependencies`): a name whose spec differs, that the manifest asks
 //!   for and the entry lacks, or that the entry still lists and the manifest
 //!   dropped;
-//! - for a spec that is an exact version (`1.78.0`), the version the
+//! - for an npm semver range or pin, the version the
 //!   lockfile installs (`node_modules/<name>`, the workspace's own
-//!   `node_modules` first): a different version is reported too.
+//!   `node_modules` first): an incompatible version is reported too.
+//!
+//! For v1, only the sibling manifest's direct dependencies can be checked
+//! against top-level installed versions. Extra entries may be hoisted
+//! transitive dependencies. Missing optional and peer packages are allowed.
 //!
 //! It runs when the merge changed the lockfile, or changed a `package.json`;
 //! in the latter case, the nearest unchanged lockfile in its directory or an
@@ -237,7 +241,7 @@ fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
     if pair.entries.is_empty() || pair.lock_merged.len() > MAX_LOCK_BYTES {
         return;
     }
-    let Some(lock) = parse_packages(pair.lock_merged) else {
+    let Some(lock) = parse_lock(pair.lock_merged) else {
         return;
     };
     // The base pair, parsed only when the merged one has a mismatch.
@@ -248,7 +252,7 @@ fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
             continue;
         }
         let base_found = base_lock
-            .get_or_init(|| parse_packages(pair.lock_base))
+            .get_or_init(|| parse_lock(pair.lock_base))
             .as_ref()
             .map(|base| mismatches(base, entry, manifest_base))
             .unwrap_or_default();
@@ -261,7 +265,11 @@ fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
             } else {
                 format!("{entry}/package.json")
             };
-            let key = format!("packages[\"{}\"]", m.entry);
+            let key = match &lock {
+                Lock::Modern(_) => format!("packages[{:?}]", m.entry),
+                Lock::Legacy(_) => format!("dependencies[{:?}]", m.name),
+            };
+            let manifest_path = format!("{}{manifest_path}", dir_of(pair.lock));
             out.push(Finding {
                 path: Some(pair.lock.to_owned()),
                 kind: FindingKind::LockfileMismatch,
@@ -276,23 +284,27 @@ fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
     }
 }
 
-/// The `packages` object of a lockfile, `None` when the text is not JSON
-/// or has no `packages` (lockfile version 1, or not a lockfile).
-fn parse_packages(text: &str) -> Option<Map<String, Value>> {
-    match serde_json::from_str::<Value>(text).ok()? {
-        Value::Object(mut doc) => match doc.remove("packages")? {
-            Value::Object(p) => Some(p),
+enum Lock {
+    Modern(Map<String, Value>),
+    Legacy(Map<String, Value>),
+}
+
+fn parse_lock(text: &str) -> Option<Lock> {
+    if text.len() > MAX_LOCK_BYTES {
+        return None;
+    }
+    let mut doc = serde_json::from_str::<Map<String, Value>>(text).ok()?;
+    match doc.remove("packages") {
+        Some(Value::Object(packages)) => Some(Lock::Modern(packages)),
+        None if doc.get("lockfileVersion")?.as_u64()? == 1 => match doc.remove("dependencies")? {
+            Value::Object(deps) => Some(Lock::Legacy(deps)),
             _ => None,
         },
         _ => None,
     }
 }
 
-/// The mismatches of lockfile entry `entry` (in `packages`) against the
-/// manifest text `manifest`. None when the manifest does not parse or the
-/// lockfile has no such entry (npm then reports it itself; nothing here can
-/// say which dependency is off).
-fn mismatches(packages: &Map<String, Value>, entry: &str, manifest: &str) -> Vec<Mismatch> {
+fn mismatches(lock: &Lock, entry: &str, manifest: &str) -> Vec<Mismatch> {
     let mut out = Vec::new();
     if manifest.len() > MAX_LOCK_BYTES {
         return out;
@@ -300,8 +312,15 @@ fn mismatches(packages: &Map<String, Value>, entry: &str, manifest: &str) -> Vec
     let Ok(Value::Object(manifest)) = serde_json::from_str::<Value>(manifest) else {
         return out;
     };
-    let Some(Value::Object(locked)) = packages.get(entry) else {
-        return out;
+    let (locked, packages) = match lock {
+        Lock::Modern(packages) => {
+            let Some(Value::Object(locked)) = packages.get(entry) else {
+                return out;
+            };
+            (Some(locked), packages)
+        }
+        Lock::Legacy(deps) if entry.is_empty() => (None, deps),
+        _ => return out,
     };
     let empty = Map::new();
     let mut push = |name: &str, detail: String| {
@@ -312,40 +331,70 @@ fn mismatches(packages: &Map<String, Value>, entry: &str, manifest: &str) -> Vec
         });
     };
     for field in DEP_FIELDS {
+        if manifest.get(field).is_some_and(|v| !v.is_object()) {
+            continue;
+        }
         let wants = deps(&manifest, field, &empty);
-        let has = deps(locked, field, &empty);
+        if locked
+            .and_then(|l| l.get(field))
+            .is_some_and(|v| !v.is_object())
+        {
+            continue;
+        }
+        let recorded = locked.map(|l| deps(l, field, &empty));
         for (name, spec) in wants {
             let Some(spec) = spec.as_str() else { continue };
-            match has.get(name).and_then(Value::as_str) {
-                None => push(
-                    name,
-                    format!("lacks {field} `{name}`, which `{spec}` asks for in"),
-                ),
-                Some(l) if l != spec => push(
-                    name,
-                    format!("records {field} `{name}` as `{l}`, but it is `{spec}` in"),
-                ),
-                Some(_) => {
-                    if let Some(v) = installed(packages, entry, name) {
-                        if exact_version(spec).is_some_and(|want| want != v) {
-                            push(
-                                name,
-                                format!(
-                                    "installs `{name}` {v}, but {field} asks for exactly `{spec}` in"
-                                ),
-                            );
-                        }
+            let version = if let Some(has) = recorded {
+                match has.get(name) {
+                    None => {
+                        push(
+                            name,
+                            format!("lacks {field} `{name}`, which `{spec}` asks for in"),
+                        );
+                        continue;
                     }
+                    Some(Value::String(l)) if l != spec => {
+                        push(
+                            name,
+                            format!("records {field} `{name}` as `{l}`, but it is `{spec}` in"),
+                        );
+                        continue;
+                    }
+                    Some(Value::String(_)) => installed(packages, entry, name),
+                    _ => continue,
+                }
+            } else {
+                let Some(pkg) = packages.get(name) else {
+                    if matches!(field, "dependencies" | "devDependencies")
+                        && parse_range(spec).is_some()
+                    {
+                        push(
+                            name,
+                            format!("is missing, but {field} asks for `{spec}` in"),
+                        );
+                    }
+                    continue;
+                };
+                pkg.get("version").and_then(Value::as_str)
+            };
+            if let Some(v) = version {
+                if satisfies(spec, v) == Some(false) {
+                    push(
+                        name,
+                        format!("installs `{name}` {v}, but {field} asks for `{spec}` in"),
+                    );
                 }
             }
         }
-        for (name, l) in has {
-            if !wants.contains_key(name) {
-                let l = l.as_str().unwrap_or("?");
-                push(
-                    name,
-                    format!("still records {field} `{name}` (`{l}`), which is gone from"),
-                );
+        if let Some(has) = recorded {
+            for (name, l) in has {
+                let Some(l) = l.as_str() else { continue };
+                if !wants.contains_key(name) {
+                    push(
+                        name,
+                        format!("still records {field} `{name}` (`{l}`), which is gone from"),
+                    );
+                }
             }
         }
     }
@@ -378,22 +427,42 @@ fn installed<'p>(packages: &'p Map<String, Value>, entry: &str, name: &str) -> O
     pkg.get("version")?.as_str()
 }
 
-/// The version an exact spec pins (`1.2.3`, `=1.2.3`, `v1.2.3-rc.1`), or
-/// `None` for a range, tag, URL or alias.
-fn exact_version(spec: &str) -> Option<&str> {
-    let v = spec.trim();
-    let v = v.strip_prefix('=').unwrap_or(v).trim_start();
-    let v = v.strip_prefix('v').unwrap_or(v);
-    let core = v.split(['-', '+']).next()?;
-    let parts: Vec<&str> = core.split('.').collect();
-    let numeric = parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    let rest_ok = v
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
-    (numeric && rest_ok).then_some(v)
+// node-semver parses loosely, silently discarding invalid comparators.
+// Validate the shape of each alternative before expanding any bounds.
+fn parse_range(spec: &str) -> Option<node_semver::Range> {
+    static CLAUSE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        let part = r"(?:0|[1-9][0-9]*|[xX*])";
+        let ids = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*";
+        let version = format!(r"v?{part}(?:\.{part}(?:\.{part}(?:-{ids})?(?:\+{ids})?)?)?");
+        let term = format!(r"(?:[<>]=?|=|~>?|\^)?\s*{version}");
+        regex::Regex::new(&format!(
+            r"^(?:{version}\s+-\s+{version}|{term}(?:\s+{term})*)$"
+        ))
+        .expect("static npm range syntax")
+    });
+    let spec = spec.trim();
+    if spec.len() > 4096
+        || !spec.is_ascii()
+        || !spec.split("||").all(|part| CLAUSE.is_match(part.trim()))
+        || spec
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .any(|n| !matches!(n.parse::<u64>(), Ok(v) if v <= node_semver::MAX_SAFE_INTEGER))
+    {
+        return None;
+    }
+    std::panic::catch_unwind(|| node_semver::Range::parse(spec))
+        .ok()?
+        .ok()
+}
+
+fn satisfies(spec: &str, installed: &str) -> Option<bool> {
+    let range = parse_range(spec)?;
+    if !installed.is_ascii() {
+        return None;
+    }
+    let version = node_semver::Version::parse(installed).ok()?;
+    Some(range.satisfies(&version))
 }
 
 #[cfg(test)]
@@ -428,7 +497,7 @@ mod tests {
             "{{\"lockfileVersion\":3,\"packages\":{{\"\":{{\"workspaces\":[\"packages/*\"]}},\
              \"packages/a\":{{\"name\":\"a\",\"dependencies\":{{\"left-pad\":\"{a_spec}\"}}}},\
              \"node_modules/a\":{{\"resolved\":\"packages/a\",\"link\":true}},\
-             \"node_modules/left-pad\":{{\"version\":\"1.3.0\"}}}}}}"
+             \"node_modules/left-pad\":{{\"version\":\"1.4.0\"}}}}}}"
         )
     }
 
@@ -540,7 +609,7 @@ mod tests {
                 vec![],
             ),
             (
-                "range spec in sync, any installed version",
+                "range spec in sync, compatible installed version",
                 vec![
                     ("package.json", manifest("1.77.0", "8.0.16"), manifest("1.77.0", "^8.2.1")),
                     ("package-lock.json", lockfile("1.77.0", "1", "8.0.16"), lockfile("1.77.0", "1", "^8.2.1")),
@@ -592,13 +661,13 @@ mod tests {
                 vec![],
             ),
             (
-                "lockfile version 1 has no packages and is skipped",
+                "v1 missing direct dependency with a changed pin",
                 vec![
                     ("package.json", manifest("1.77.0", "8.0.16"), manifest("1.78.0", "8.0.16")),
                     ("package-lock.json", "{\"lockfileVersion\":1,\"dependencies\":{}}".to_owned(),
                      "{\"lockfileVersion\":1,\"dependencies\":{\"x\":{}}}".to_owned()),
                 ],
-                vec![],
+                vec!["oxlint"],
             ),
             (
                 "workspace manifest the merge changed",
@@ -918,21 +987,132 @@ mod tests {
     }
 
     #[test]
-    fn exact_versions() {
-        for (spec, want) in [
-            ("1.2.3", Some("1.2.3")),
-            ("=1.2.3", Some("1.2.3")),
-            ("v1.2.3-rc.1", Some("1.2.3-rc.1")),
-            ("^1.2.3", None),
-            ("~1.2.3", None),
-            ("1.2", None),
-            ("1.2.x", None),
-            ("latest", None),
-            ("npm:foo@1.2.3", None),
-            (">=1.2.3 <2", None),
-            ("", None),
+    fn npm_ranges() {
+        for (spec, yes, no) in [
+            ("1.2.3", "1.2.3+build", "1.2.4"),
+            ("=1.2.3", "1.2.3", "1.2.2"),
+            ("v1.2.3", "1.2.3", "1.3.0"),
+            ("^1.2.3", "1.9.0", "2.0.0"),
+            ("^0.2.3", "0.2.9", "0.3.0"),
+            ("^0.0.3", "0.0.3", "0.0.4"),
+            ("~1.2.3", "1.2.9", "1.3.0"),
+            ("1.2", "1.2.9", "1.3.0"),
+            ("1.x", "1.2.3", "2.0.0"),
+            (">=1.2.3 <2", "1.2.3", "2.0.0"),
+            ("1 || 3", "3.4.5", "2.0.0"),
+            ("1.2 - 2.3", "2.3.9", "2.4.0"),
+            (">=1.2.3-beta.1 <2", "1.2.3-beta.2", "1.2.4-beta.1"),
+            ("*", "1.2.3", "1.2.3-beta"),
         ] {
-            assert_eq!(exact_version(spec), want, "{spec}");
+            assert_eq!(satisfies(spec, yes), Some(true), "{spec}");
+            assert_eq!(satisfies(spec, no), Some(false), "{spec}");
         }
+    }
+
+    #[test]
+    fn unsupported_input_is_inconclusive() {
+        for spec in [
+            "",
+            "latest",
+            "git+https://example.org/a",
+            "file:../x",
+            "workspace:*",
+            "npm:x@1",
+            "1 || bad",
+            "1.2.3 garbage",
+            "^18446744073709551615.0.0",
+            "1.999999999999999999999999.x",
+        ] {
+            assert_eq!(satisfies(spec, "3.0.0"), None, "{spec}");
+        }
+        for version in ["bad", "1.2", "1.2.🚀", "18446744073709551615.0.0"] {
+            assert_eq!(satisfies("^2", version), None);
+        }
+        for lock in [
+            r#"{"dependencies":{}}"#,
+            r#"{"lockfileVersion":2,"dependencies":{}}"#,
+            "{",
+        ] {
+            assert!(parse_lock(lock).is_none());
+        }
+        for lock in [
+            r#"{"lockfileVersion":1,"dependencies":{"a":{"version":7}}}"#,
+            r#"{"packages":{"":{"dependencies":{"a":false}}}}"#,
+        ] {
+            assert!(mismatches(
+                &parse_lock(lock).unwrap(),
+                "",
+                r#"{"dependencies":{"a":"^1"}}"#
+            )
+            .is_empty());
+        }
+    }
+
+    #[test]
+    fn legacy_root_only_and_format_migration() {
+        let manifest = r#"{"dependencies":{"@org/a":"^1","alias":"npm:a@2"},"devDependencies":{"b":"2"},"optionalDependencies":{"c":"1"},"peerDependencies":{"d":"1"}}"#;
+        let legacy = r#"{"lockfileVersion":1,"dependencies":{"@org/a":{"version":"1.2.3"},"extra":{"version":"1.0.0","dependencies":{"b":{"version":"2.0.0"}}}}}"#;
+        let lock = parse_lock(legacy).unwrap();
+        assert!(mismatches(&lock, "workspace", manifest).is_empty());
+        let missing = mismatches(&lock, "", manifest);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].name, "b");
+        let good = legacy.replace("extra", "b").replace("1.0.0", "2.0.0");
+        let bad = good.replace("1.2.3", "2.1.0");
+        let repo = Repo(vec![("web/package.json", manifest.into())]);
+        let check = |base: &str, merged: &str| {
+            run(
+                &[FileVersions {
+                    path: "web/npm-shrinkwrap.json",
+                    base,
+                    merged,
+                    ours: base,
+                    theirs: merged,
+                }],
+                Some(&repo),
+            )
+        };
+        assert!(check("", &good).is_empty());
+        let found = check(&good, &bad);
+        assert_eq!(found.len(), 1);
+        for detail in [
+            r#"dependencies["@org/a"]"#,
+            "^1",
+            "2.1.0",
+            "web/package.json",
+            "yonk lock fix web/npm-shrinkwrap.json",
+        ] {
+            assert!(found[0].message.contains(detail), "{found:?}");
+        }
+        assert!(check(&bad, &bad).is_empty());
+        let modern = serde_json::json!({"lockfileVersion":2,"packages":{
+            "":serde_json::from_str::<Value>(manifest).unwrap(),
+            "node_modules/@org/a":{"version":"2.1.0"}
+        },"dependencies":{"@org/a":{"version":"1.2.3"}}})
+        .to_string();
+        assert_eq!(check(&good, &modern).len(), 1);
+        assert!(check(&bad, &modern).is_empty());
+        assert!(check(&modern, &bad).is_empty());
+    }
+
+    #[test]
+    fn workspace_local_version_or_link_shadows_root() {
+        let mut doc: Value = serde_json::from_str(&ws_lock("^1")).unwrap();
+        let check = |doc: &Value| {
+            mismatches(
+                &parse_lock(&doc.to_string()).unwrap(),
+                "packages/a",
+                &a_manifest("^1"),
+            )
+            .len()
+        };
+        let local = "packages/a/node_modules/left-pad";
+        doc["packages"][local] = serde_json::json!({"version":"2.0.0"});
+        assert_eq!(check(&doc), 1);
+        doc["packages"]["node_modules/left-pad"]["version"] = "2.0.0".into();
+        doc["packages"][local]["version"] = "1.0.0".into();
+        assert_eq!(check(&doc), 0);
+        doc["packages"][local] = serde_json::json!({"version":"2.0.0","link":true});
+        assert_eq!(check(&doc), 0);
     }
 }
