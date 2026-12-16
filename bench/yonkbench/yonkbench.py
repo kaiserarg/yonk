@@ -800,6 +800,9 @@ def run_check(pair: Pair, main: Path, env: Dict[str, str], timeout: float) -> Ch
         note = f"`{pair.check}` timed out after {timeout:g}s"
         return CheckOutcome(passed=False, timed_out=True, seconds=time.monotonic() - start,
                             detail=note + (":\n" + tail if tail else ""))
+    except OSError as e:
+        return CheckOutcome(passed=False, exit_code=None, seconds=time.monotonic() - start,
+                            detail=f"`{pair.check}` could not start: {e}")
     out = CheckOutcome(passed=p.returncode == 0, exit_code=p.returncode, seconds=time.monotonic() - start)
     if not out.passed:
         tail = check_detail(p.stdout, p.stderr)

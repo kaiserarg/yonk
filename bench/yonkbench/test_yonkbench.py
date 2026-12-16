@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -767,8 +768,19 @@ class CheckOutcomeCapture(Base):
         self.assertIn(out.exit_code, (126, 127))
         self.assertTrue(out.infrastructure_failure)
 
+    def test_an_os_error_starting_the_check_is_an_infrastructure_failure(self):
+        missing = Path(self.dir) / "does-not-exist"
+        out = sb.run_check(self.make_pair("exit 0"), missing, dict(os.environ), 30.0)
+        self.assertFalse(out.passed)
+        self.assertTrue(out.infrastructure_failure)
+        self.assertIsNone(out.exit_code)
+        self.assertIn("could not start", out.detail)
+
     def test_invalid_utf8_output_is_decoded_lossily_not_a_crash(self):
-        out = self.do_check("printf 'bad \\xff\\xfe bytes\\n'; exit 1")
+        # Emit raw invalid UTF-8 via Python rather than `printf '\xff'`, because POSIX/dash
+        # printf only interprets octal escapes and prints `\xff` literally.
+        script = "import sys; sys.stdout.buffer.write(b'bad \\xff\\xfe bytes\\n'); sys.exit(1)"
+        out = self.do_check(f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}")
         self.assertFalse(out.passed)
         self.assertIn("\ufffd", out.detail)
 
