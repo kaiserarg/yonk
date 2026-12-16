@@ -252,11 +252,11 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
     }
     // Mid-run, the temp worktree is there.
     assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 2);
-    let kill = Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(kill.success());
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&child),
+        rustix::process::Signal::INT,
+    )
+    .unwrap();
     // Let the held `git log -5` finish only after the signal has landed.
     std::thread::sleep(Duration::from_millis(200));
     std::fs::write(&release, "").unwrap();

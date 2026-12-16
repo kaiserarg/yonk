@@ -73,17 +73,14 @@ fn verify_sh_runs_the_bench_smoke_self_tests() {
 }
 
 #[test]
-fn ci_swarm_job_runs_the_swarm_self_tests() {
+fn verify_runs_the_swarm_self_tests() {
     if !test_support::manifest_dir().join("../../swarm").exists() {
         return; // the public export has no swarm/ (swarm/export/exclude.txt)
     }
-    let ci = read(".github/workflows/ci.yml");
-    let job = ci.find("  swarm:\n").expect("ci.yml has a swarm job");
-    let next = ci[job + 1..]
-        .find("\n  opencode-plugin:")
-        .map_or(ci.len(), |i| job + 1 + i);
+    // yonk-internal runs no CI: swarm/verify.sh is the only gate for swarm/.
+    let verify = read("swarm/verify.sh");
     assert!(
-        ci[job..next].contains("python -m unittest discover -s swarm/tests"),
-        "ci.yml's swarm job must run swarm/tests"
+        verify.contains("unittest discover -s swarm/tests"),
+        "swarm/verify.sh must run swarm/tests"
     );
 }

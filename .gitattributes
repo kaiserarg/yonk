@@ -2,13 +2,10 @@
 # Branches that each add a CLI command append a row at the same spot; a union
 # merge keeps both rows instead of conflicting. The `agent_docs` unit test in
 # crates/yonk/src/init.rs ignores row order and catches anything else.
+# Only files that still carry a table belong here: union silently
+# concatenates two edits of any other file, a false clean merge.
 integrations/claude-code/skills/yonk/SKILL.md merge=union
 integrations/claude-plugin/skills/yonk/SKILL.md merge=union
-integrations/codex/AGENTS.snippet.md merge=union
-integrations/cursor/rules/yonk.mdc merge=union
-integrations/opencode/yonk.md merge=union
-integrations/agents-md/AGENTS.snippet.md merge=union
-integrations/gemini-cli/GEMINI.snippet.md merge=union
 integrations/grok-build/yonk.md merge=union
 llms.txt merge=union
 llms-full.txt merge=union

@@ -39,6 +39,7 @@ concurrency:
 jobs:
   node-test:
     name: npm node tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:

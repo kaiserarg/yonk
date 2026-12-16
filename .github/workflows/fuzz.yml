@@ -6,11 +6,14 @@ name: fuzz
 # without this job a core API change could break the target unnoticed.
 # CI (ci.yml) calls this workflow as its `fuzz` job, so it runs on every push,
 # pull request and dispatched run (swarm PRs) and gates merges. It can also be
-# started on its own from the Actions tab, with a longer run time.
+# started on its own from the Actions tab, with a longer run time, and runs
+# nightly for 15 minutes per target (free on the public repo's runners; skipped in private).
 # Recipes and background: fuzz/README.md.
 
 on:
   workflow_call:
+  schedule:
+    - cron: "30 6 * * *"  # 1:30 AM New York in winter, 2:30 AM in summer: the night shift
   workflow_dispatch:
     inputs:
       seconds:
@@ -27,14 +30,15 @@ env:
 jobs:
   fuzz:
     name: build and smoke run
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: fuzz
     env:
       # workflow_call has no inputs, so a CI run fuzzes for 60 s.
-      FUZZ_SECONDS: ${{ inputs.seconds || '60' }}
+      FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '900') || '60' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

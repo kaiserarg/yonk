@@ -1277,7 +1277,8 @@ mod tests {
     /// A driver that is briefly open for writing (an install replacing it, or
     /// a child forked elsewhere that has not exec'd yet) makes exec fail with
     /// ETXTBSY. The probe retries instead of reporting "no version".
-    #[cfg(unix)]
+    /// Linux only: macOS execs a file that is open for writing.
+    #[cfg(target_os = "linux")]
     #[test]
     fn probe_version_retries_text_file_busy() {
         let s = Scripts::new("busy");

@@ -46,6 +46,7 @@ env:
 jobs:
   pytest:
     name: yonk-py pytest (Python ${{ matrix.python }})
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -87,6 +88,7 @@ jobs:
   # crates/yonk/tests/python_ci.rs guards this job.
   wheel:
     name: yonk-py pytest (built wheel)
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

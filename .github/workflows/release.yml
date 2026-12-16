@@ -33,6 +33,7 @@ env:
 jobs:
   check-version:
     name: check tag matches Cargo.toml
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -58,6 +59,7 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -154,6 +156,7 @@ jobs:
   node-build:
     name: yonk-node (${{ matrix.key }})
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -272,6 +275,7 @@ jobs:
   release:
     name: GitHub Release
     needs: [check-version, build]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -326,6 +330,7 @@ jobs:
   crates:
     name: publish to crates.io
     needs: [check-version, build, release]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       # v4.2.2, pinned by commit.
@@ -361,6 +366,7 @@ jobs:
   pypi-wheels:
     name: PyPI wheel (${{ matrix.target }})
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -400,6 +406,7 @@ jobs:
   pypi-sdist:
     name: PyPI sdist
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       # v4.2.2, pinned by commit.
@@ -421,6 +428,7 @@ jobs:
   pypi:
     name: publish to PyPI
     needs: [check-version, pypi-wheels, pypi-sdist]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       - name: Check for the PyPI token
@@ -474,6 +482,7 @@ jobs:
   node-npm:
     name: publish yonk-node to npm
     needs: [check-version, release, node-build]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -732,6 +741,7 @@ jobs:
   npm:
     name: publish to npm
     needs: [check-version, build, release]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -880,6 +890,7 @@ jobs:
   runner-image:
     name: publish the runner image
     needs: [check-version, build, release]
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     permissions:
       contents: read

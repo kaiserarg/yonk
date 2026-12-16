@@ -40,6 +40,7 @@ env:
 jobs:
   check-version:
     name: check tag matches Cargo.toml
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -71,6 +72,7 @@ jobs:
   wheels:
     name: wheel (${{ matrix.key }})
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -136,6 +138,7 @@ jobs:
   sdist:
     name: sdist
     needs: check-version
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       # v4.2.2, pinned by commit.

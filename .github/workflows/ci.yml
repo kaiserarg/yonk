@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The Swarm PR workflow starts CI this way, because PRs it opens with
-  # GITHUB_TOKEN don't trigger pull_request runs.
   workflow_dispatch:
 
 permissions:
@@ -42,6 +40,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # YonkBench's Go episodes type-check with `go`; install it rather than
+      # rely on the runner image.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -103,11 +107,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # v2.1.5 (bundles cargo-deny 0.22.2), pinned by commit.
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+      # cargo-deny 0.22.2 as a prebuilt binary (no Docker-based action), so
+      # the job runs on any Linux runner.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
         with:
-          command: check
-          arguments: --all-features
+          tool: cargo-deny@0.22.2
+      - run: cargo deny --all-features check
 
   msrv:
     # Proves the rust-version declared in the workspace Cargo.toml still builds.

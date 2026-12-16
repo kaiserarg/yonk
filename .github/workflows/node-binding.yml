@@ -53,6 +53,7 @@ env:
 jobs:
   node-test:
     name: yonk-node addon tests
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

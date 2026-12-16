@@ -46,6 +46,7 @@ env:
 jobs:
   smoke:
     name: bench smoke (pinned merges)
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

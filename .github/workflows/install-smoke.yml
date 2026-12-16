@@ -41,6 +41,7 @@ env:
 jobs:
   smoke:
     name: install smoke (linux)
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

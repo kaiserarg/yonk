@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   check:
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     # Only this job may write, and only PR comments (the conflict forecast).
     # On a fork's PR the token stays read-only; the forecast then just logs.

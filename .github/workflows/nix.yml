@@ -34,6 +34,7 @@ concurrency:
 jobs:
   nix-flake:
     name: nix-flake
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned by commit; the trailing comment names the tag.

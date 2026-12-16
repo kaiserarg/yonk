@@ -51,6 +51,7 @@ env:
 jobs:
   worktree-ps1:
     name: PowerShell scripts (windows)
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -48,6 +48,7 @@ jobs:
   audit:
     name: brew audit --strict
     # Linuxbrew: macOS minutes bill at 10x and the audit is the same.
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +72,7 @@ jobs:
 
   homebrew-core:
     name: brew audit --new --strict (homebrew-core draft)
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -2989,8 +2989,9 @@ mod tests {
 
     /// `text` split into (outside the table, the table's lines sorted). Two
     /// branches that each add a command append a row at the same place; git
-    /// merges those files with `merge=union` (`.gitattributes`), which may
-    /// leave the rows out of CLI order, so order is not drift.
+    /// merges the files that carry a table with `merge=union`
+    /// (`.gitattributes`), which may leave the rows out of CLI order, so
+    /// order is not drift.
     fn table_parts(text: &str) -> Option<(String, Vec<&str>)> {
         let (s, e) = table_span(text)?;
         let mut rows: Vec<&str> = text[s..e].lines().collect();
@@ -3242,6 +3243,59 @@ mod tests {
         {
             let text = std::fs::read_to_string(repo_file(rel)).unwrap();
             assert_eq!(snippet_span(&text), Some((0, text.len())), "{rel}");
+        }
+    }
+
+    /// `merge=union` in `.gitattributes` is only for the files that carry a
+    /// command table, where two branches that each add a row keep both. On
+    /// any other file union silently concatenates the two versions, a false
+    /// clean merge (bead yonk-ju8e), so the lean snippets must stay on
+    /// git's normal text merge and conflict instead.
+    #[test]
+    fn union_merge_only_on_files_with_a_command_table() {
+        let gitattributes = std::fs::read_to_string(repo_file(".gitattributes")).unwrap();
+        // The paths on a `merge=union` line. No globs here, so compare
+        // paths exactly.
+        let union: Vec<&str> = gitattributes
+            .lines()
+            .filter_map(|line| {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    return None;
+                }
+                let mut tokens = t.split_whitespace();
+                let path = tokens.next()?;
+                tokens.any(|a| a == "merge=union").then_some(path)
+            })
+            .collect();
+        for &path in &union {
+            let text =
+                std::fs::read_to_string(repo_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert!(
+                table_span(&text).is_some(),
+                "{path} is on merge=union but has no command table"
+            );
+        }
+        // The lean snippets (the list the byte-cap test builds) have no
+        // table: two edits must conflict, not concatenate.
+        let lean: Vec<&str> = COPIED
+            .iter()
+            .filter(|(_, name)| !name.ends_with(".py"))
+            .map(|(rel, _)| *rel)
+            .chain(COPY_PASTE.iter().copied())
+            .collect();
+        for rel in &lean {
+            assert!(
+                !union.contains(rel),
+                "{rel} has no command table and must not be on merge=union"
+            );
+        }
+        // The files that carry a table keep the protection.
+        for &(rel, _) in GENERATED {
+            assert!(
+                union.contains(&rel),
+                "{rel} has a command table and belongs on merge=union"
+            );
         }
     }
 

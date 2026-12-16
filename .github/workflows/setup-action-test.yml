@@ -33,6 +33,7 @@ env:
 jobs:
   action:
     name: setup-yonk (${{ matrix.os }})
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

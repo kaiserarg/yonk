@@ -25,6 +25,7 @@ permissions:
 jobs:
   check:
     name: issue templates
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

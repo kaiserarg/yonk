@@ -641,6 +641,10 @@ mod tests {
             ],
         };
         ctx.git_ok(&["init", "-q"]).unwrap();
+        // macOS and Windows init with core.ignorecase=true, which makes
+        // .gitattributes match case-insensitively; the routing tests pin
+        // git's case-sensitive matching, as on Linux.
+        ctx.git_ok(&["config", "core.ignorecase", "false"]).unwrap();
         (root, ctx)
     }
 

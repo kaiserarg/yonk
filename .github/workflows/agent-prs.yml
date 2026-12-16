@@ -33,6 +33,7 @@ concurrency:
 jobs:
   unittest:
     name: agent-prs unit tests
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

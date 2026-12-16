@@ -46,6 +46,7 @@ env:
 jobs:
   selftest:
     name: yonkbench self-tests
+    # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
