@@ -515,7 +515,7 @@ fn entity_merge(
             checked(git_fallback(FallbackReason::Ambiguous), &changes)
         };
     }
-    let changes = if layout == Layout::Theirs {
+    let mut changes = if layout == Layout::Theirs {
         let swapped = Sources {
             base,
             ours: theirs,
@@ -546,7 +546,7 @@ fn entity_merge(
     {
         return checked(fallback(FallbackReason::Ambiguous), &changes);
     }
-    let Some(rival_units) = rival_units(&rivals, &changes, &o, &t) else {
+    let Some(rival_units) = rival_units(&rivals, &mut changes, &b, &o, &t, src) else {
         // A rival unit the merge can't find: the line merge decides.
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     };
@@ -2491,38 +2491,86 @@ fn rename_hinges_on_folded_code(
 /// rival name is no unit of its side, so the merge can't pin it down.
 fn rival_units(
     rivals: &[Vec<String>; 2],
-    changes: &[EntityChange],
+    changes: &mut [EntityChange],
+    base: &[Entity],
     ours: &[Entity],
     theirs: &[Entity],
+    src: Sources,
 ) -> Option<HashSet<usize>> {
     let mut out = HashSet::new();
-    if rivals.iter().all(Vec::is_empty) {
-        return Some(out);
-    }
-    let mut found: HashSet<(bool, &str)> = HashSet::new();
-    for (i, c) in changes.iter().enumerate() {
-        let sides = [
-            (true, c.ours.index.and_then(|x| ours.get(x)), &rivals[0]),
-            (
-                false,
-                c.theirs.index.and_then(|x| theirs.get(x)),
-                &rivals[1],
-            ),
-        ];
-        for (side, unit, names) in sides {
-            if let Some(e) = unit.filter(|e| names.contains(&e.name)) {
-                found.insert((side, e.name.as_str()));
+    for (mine, names, units, source) in [
+        (true, &rivals[0], ours, src.ours),
+        (false, &rivals[1], theirs, src.theirs),
+    ] {
+        if names.is_empty() {
+            continue;
+        }
+        // A suite added last can absorb its enclosing suite's closer.
+        // Resolving against that addition would drop the enclosing closer.
+        let keys: HashSet<_> = units.iter().map(|e| e.name.as_str()).collect();
+        if base
+            .iter()
+            .any(|e| e.name.starts_with(CLASS_END) && !keys.contains(e.name.as_str()))
+        {
+            return None;
+        }
+        let mut needed: HashSet<_> = names.iter().cloned().collect();
+        for name in names {
+            if units.iter().any(|e| {
+                e.name
+                    .strip_prefix(name)
+                    .is_some_and(|r| r.starts_with('.'))
+            }) {
+                needed.insert(format!("{CLASS_END}{name}"));
+            }
+        }
+        for (i, c) in changes.iter().enumerate() {
+            let index = if mine { c.ours.index } else { c.theirs.index };
+            let Some(e) = index.and_then(|x| units.get(x)) else {
+                continue;
+            };
+            if needed.remove(&e.name) {
+                // A single unit may close multiple levels.
+                if e.name.starts_with(CLASS_END)
+                    && source
+                        .get(e.span.clone())?
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .count()
+                        != 1
+                {
+                    return None;
+                }
                 out.insert(i);
             }
         }
+        if !needed.is_empty() {
+            return None;
+        }
     }
-    let all = rivals[0]
-        .iter()
-        .all(|n| found.contains(&(true, n.as_str())))
-        && rivals[1]
-            .iter()
-            .all(|n| found.contains(&(false, n.as_str())));
-    all.then_some(out)
+    if out.is_empty() {
+        return Some(out);
+    }
+    // insertion_order can move our methods ahead of their additions
+    // while leaving our interstitial closer behind. Keep each side's
+    // suite intact for both merges. Only reorder contiguous one-sided
+    // rival adds, so the forced indices and each side's order stay valid.
+    let mut start = 0;
+    for i in 0..=changes.len() {
+        if out.contains(&i)
+            && changes.get(i).is_some_and(|c| {
+                c.base.is_none() && (c.ours.index.is_some() != c.theirs.index.is_some())
+            })
+        {
+            continue;
+        }
+        let run = changes.get_mut(start..i)?;
+        if run.iter().any(|c| c.name.starts_with(CLASS_END)) {
+            run.sort_by_key(|c| c.ours.index.is_none());
+        }
+        start = i + 1;
+    }
+    Some(out)
 }
 
 /// Merge every matched unit and assemble the file. Returns `None` if a span
@@ -4484,6 +4532,23 @@ def g(y):
         let r = run("m.ts", base, ours, theirs);
         assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
         assert_eq!(r.outcome.text(), line_only(base, ours, theirs).text);
+    }
+
+    #[test]
+    fn split_suite_between_cases_has_its_own_closer() {
+        let src = "describe('res', function(){\n  it('first', f);\n  describe('with a Buffer', function(){\n    it('should send it', f);\n  })\n  it('last', f);\n})\n";
+        let u = units(
+            parse_entities(Language::JavaScript, src).unwrap(),
+            src,
+            true,
+            None,
+            &HashSet::new(),
+        );
+        let end = u
+            .iter()
+            .find(|e| e.name == "$end:describe('res').describe('with a Buffer')")
+            .unwrap();
+        assert_eq!(src.get(end.span.clone()).unwrap().trim(), "})");
     }
 
     #[test]
