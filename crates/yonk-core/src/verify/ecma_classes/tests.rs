@@ -389,6 +389,11 @@ fn computed_lookups_mention_every_member() {
             "C.value",
             Some(&class_any),
         ),
+        ("parameter update", "function f(ret,k) { ret['x'+k]++; }", "f", Some(&any)),
+        ("own update", "class C { f(k) { this['x'+k] += 1; } }", "C.f", Some(&class_any)),
+        ("ordinary read", "function f(k) { const ret = {}; return ret['x'+k]; }", "f", Some(&any)),
+        ("update RHS", "function f(k,obj,n) { const ret = {}; ret['x'+k] += obj['get'+n]; }", "f", Some(&any)),
+        ("update key", "function f(obj,n) { const ret = {}; ret[obj['get'+n]]++; }", "f", Some(&any)),
         ("written", "function f(o, k) { o['x' + k] = 1; }", "f", None),
         // Bead yonk-fr6y: luxon's `simpleParse` writes into its own `{}`
         // and reads `match[cursor + i]` with a loop counter `i`.
@@ -1280,5 +1285,45 @@ fn imported_receiver_calls_reach_only_their_class_lineage() {
         assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
         let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
         assert_eq!(&got, want, "{path}::{entity}");
+    }
+}
+
+#[test]
+fn local_dictionary_updates() {
+    for (lang, src) in [
+        (Language::JavaScript, "function f(k) { const ret = {}; ret['x' + k] ||= []; ret[`y${k}`] ??= 1; ++ret['z' + k]; return ret; }"),
+        (Language::JavaScript, "function f(n, v) { let ret = {}; const k = 'x' + n; ret[k] += v; return ret; }"),
+        (Language::JavaScript, "export function f(k) { const ret = {}; ret[k]++; return ret; }\nfunction g(n) { return f('x' + n); }"),
+        (Language::TypeScript, "function f(k: string) { const ret: Record<string, number> = {}; ret['x' + k] += 1; return ret; }"),
+        (Language::TypeScript, "function f(k: string) { let ret: Record<string, number> = {}; ret[k] ??= 1; return ret; }"),
+    ] {
+        let scan = scan_file(lang, src).expect("parses");
+        assert!(scan.forwarders.is_empty(), "{src}");
+        let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+        assert!(!f.strs.iter().any(|s| s.starts_with(ANY_MEMBER)), "{src}: {:?}", f.strs);
+    }
+}
+
+#[test]
+fn uncertain_dictionary_updates_still_read_members() {
+    for body in [
+        "",
+        "const ret = new C();",
+        "const ret = factory();",
+        "let ret = {}; ret = obj;",
+        "let ret = {}; function change() { ret = obj; }",
+        "let ret = {}; ({ret} = obj);",
+        "let ret = {}; for (ret of obj) {}",
+        "const ret = {}; { const ret = obj; }",
+        "{ const ret = {}; }",
+        "const ret = {}; const alias = ret; alias.__proto__ = obj;",
+        "const ret = {}; ret.__proto__ = obj;",
+        "const ret = {}; ret['__proto__'] = obj;",
+        "const ret = {}; Object.setPrototypeOf(ret, obj);",
+    ] {
+        let src = format!("function f(k, obj) {{ {body} ret['x' + k] += 1; }}");
+        let scan = scan_file(Language::JavaScript, &src).expect("parses");
+        let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+        assert!(f.strs.iter().any(|s| s == ANY_MEMBER), "{src}");
     }
 }

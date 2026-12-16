@@ -204,8 +204,8 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                 let literal = n
                     .child_by_field_name("object")
                     .is_some_and(|o| matches!(o.kind(), "object" | "array"));
-                if !literal
-                    && !written(n)
+                let lookup = !literal && !written(n) && !local_dictionary_update(n, src);
+                if lookup
                     && n.child_by_field_name("index")
                         .is_some_and(|k| !static_key(k, src, &mut keys))
                 {
@@ -219,7 +219,7 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                 // `o[k]` where `k` may hold a name built elsewhere (bead yonk-liyg).
                 else if let Some(key) = n
                     .child_by_field_name("index")
-                    .filter(|k| !literal && !written(n) && k.kind() == "identifier")
+                    .filter(|k| lookup && k.kind() == "identifier")
                 {
                     match forward_index.key(key) {
                         forward::Key::Written => {}
@@ -1023,6 +1023,104 @@ fn literal_value(value: Node, function: Node, src: &str, depth: usize) -> bool {
         }
         _ => false,
     }
+}
+
+/// An update also reads the old value. A local empty dictionary has no
+/// class members to read, provided it stays local and keeps its prototype.
+/// Ordinary lookups still go through the usual computed-key checks.
+fn local_dictionary_update(subscript: Node, src: &str) -> bool {
+    let Some(parent) = subscript.parent() else {
+        return false;
+    };
+    let operand = match parent.kind() {
+        "augmented_assignment_expression" => "left",
+        "update_expression" => "argument",
+        _ => return false,
+    };
+    if parent.child_by_field_name(operand) != Some(subscript) {
+        return false;
+    }
+    let Some(object) = subscript
+        .child_by_field_name("object")
+        .filter(|o| o.kind() == "identifier")
+    else {
+        return false;
+    };
+    let name = text(object, src);
+    let mut scope = subscript;
+    while let Some(p) = scope.parent() {
+        scope = p;
+        match p.kind() {
+            "statement_block" => {}
+            "function_declaration"
+            | "function_expression"
+            | "function"
+            | "arrow_function"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "method_definition"
+            | "class_body"
+            | "program" => return false,
+            _ => continue,
+        }
+        for decl in named_children(p)
+            .into_iter()
+            .filter(|d| d.kind() == "lexical_declaration")
+        {
+            for var in named_children(decl)
+                .into_iter()
+                .filter(|v| v.kind() == "variable_declarator")
+            {
+                let Some(binding) = var
+                    .child_by_field_name("name")
+                    .filter(|id| id.kind() == "identifier" && text(*id, src) == name)
+                else {
+                    continue;
+                };
+                return var.end_byte() <= subscript.start_byte()
+                    && var
+                        .child_by_field_name("value")
+                        .is_some_and(|v| v.kind() == "object" && v.named_child_count() == 0)
+                    && dictionary_uses(p, binding, src);
+            }
+        }
+    }
+    false
+}
+
+/// Check the whole block, including closures. Only allow property accesses
+/// and returning the dictionary directly from this block. Other uses include
+/// aliases, shadow bindings, assignment patterns and setPrototypeOf arguments.
+fn dictionary_uses(block: Node, binding: Node, src: &str) -> bool {
+    identifiers(block, text(binding, src), src)
+        .into_iter()
+        .all(|id| {
+            if id == binding {
+                return true;
+            }
+            let id = unwrapped(id);
+            let Some(access) = id.parent() else {
+                return false;
+            };
+            if access.kind() == "return_statement" {
+                return access.parent() == Some(block);
+            }
+            if access.child_by_field_name("object") != Some(id) {
+                return false;
+            }
+            let key = match access.kind() {
+                "member_expression" => access.child_by_field_name("property"),
+                "subscript_expression" => access.child_by_field_name("index"),
+                _ => return false,
+            };
+            // Reject explicit prototype changes and calls that pass the
+            // dictionary as 'this' to an unknown method.
+            let outer = unwrapped(access);
+            key.is_some_and(|k| !text(k, src).contains("__proto__"))
+                && !outer
+                    .parent()
+                    .is_some_and(|p| p.child_by_field_name("function") == Some(outer))
+        })
 }
 
 /// Whether `subscript` is only written (`o[k] = v`): that calls no
