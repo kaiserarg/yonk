@@ -167,8 +167,7 @@ pub enum FallbackReason {
     /// moved code into another unit (wrapped a function in a block) or moved
     /// a unit that the other side deleted, and git's line merge conflicts
     /// there, or one side deleted a unit the other swapped with a neighbour,
-    /// or two units share a line (`x = 1; y = 2`), which a unit-by-unit
-    /// merge would split.
+    /// or units sharing a line (`x = 1; y = 2`) cannot safely be joined.
     Ambiguous,
     /// The entity merge left conflicts, but git's whole-file line merge
     /// (`git merge-file`'s, or the histogram one `git merge` runs) was clean
@@ -469,6 +468,8 @@ fn entity_merge(
             comments::join(v);
         }
     }
+    let joined =
+        shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
     let changes = match_entities_with(&b, &o, &t, src, &match_opts);
     if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
@@ -491,7 +492,7 @@ fn entity_merge(
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
         r.map(|r| unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r))
     };
-    // A unit that starts in the middle of a line (two members on one line,
+    // A unit still starting mid-line after joining (two members on one line,
     // `x = 1; y = 2`, or a comment `units` could not hand back) can't be
     // emitted on a line of its own without splitting that line, which
     // breaks Python's indentation: the line merge decides (bead yonk-l7ev).
@@ -600,7 +601,7 @@ fn entity_merge(
     }
     let merge = |force: &HashSet<usize>| {
         merge_units(
-            &changes, &b, &o, &t, src, nested, layout, lang, &opts.line, force,
+            &changes, &b, &o, &t, src, nested, layout, lang, &opts.line, force, &joined,
         )
     };
     // A version split over constants, one part bumped by each side: those
@@ -2587,6 +2588,7 @@ fn merge_units(
     lang: Language,
     opts: &line::MergeOptions,
     force: &HashSet<usize>,
+    joined: &HashSet<usize>,
 ) -> Option<Merged> {
     let mut out = Merged {
         text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
@@ -2795,6 +2797,13 @@ fn merge_units(
             // this: git's conflict there comes only from where a leftover
             // blank line sits.
             (_, Some(o), Some(t)) if o == t => push(&mut out.text, o),
+            // A shared line contains multiple definitions. The single-unit
+            // heuristics in unit_merge could silently combine competing edits.
+            (Some(b), Some(o), Some(t)) if c.base.is_some_and(|i| joined.contains(&i)) => {
+                let m = line_merge(b, o, t, opts);
+                out.conflicts += m.conflicts;
+                push(&mut out.text, &m.text);
+            }
             (Some(b), Some(o), Some(t)) if layout != Layout::Unmoved => {
                 // Merge the code, and take the leading blank lines from the
                 // layout side, which placed the unit, unless only the other
@@ -3747,6 +3756,7 @@ mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod reindent;
 mod same_statement; // bead yonk-ba6r
+mod shared_line;
 mod statements; // bead yonk-he0h
 mod unbound;
 mod version; // bead yonk-slg.64
@@ -8446,12 +8456,8 @@ function defineGetter(obj, name, getter) {
         }
     }
 
-    /// Bead yonk-l7ev: two definitions on one line (`x = 1; y = 2`), each
-    /// changed by one side. Emitting the second as a unit of its own split
-    /// the line, a false clean merge (Python's `y = 3` lost its indentation:
-    /// an IndentationError). The line merge decides now: the line conflicts.
     #[test]
-    fn units_that_share_a_line_fall_back_to_the_line_merge() {
+    fn edits_to_different_members_of_a_shared_line_conflict_intact() {
         let cases = [
             (
                 "f.py",
@@ -8480,25 +8486,88 @@ function defineGetter(obj, name, getter) {
         ];
         for (path, base, ours, theirs) in cases {
             let r = run(path, base, ours, theirs);
-            assert_eq!(
-                r.strategy,
-                MergeStrategy::Line(FallbackReason::Ambiguous),
-                "{path}: {base:?}"
-            );
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{path}: {base:?}");
             assert!(r.outcome.conflicts() > 0, "{path}: {:?}", r.outcome);
-            // Every line of the result is a whole line of some input.
-            let text = r.outcome.text();
-            for line in text
-                .lines()
-                .filter(|l| !l.starts_with(['<', '=', '>', '|']))
-            {
-                assert!(
-                    [base, ours, theirs]
-                        .iter()
-                        .any(|v| v.lines().any(|l| l == line)),
-                    "{path}: split line {line:?} in {text:?}"
-                );
+            for (take_ours, expected) in [(true, ours), (false, theirs)] {
+                let mut keep = true;
+                let mut resolved = String::new();
+                for line in r.outcome.text().split_inclusive('\n') {
+                    if line.starts_with("<<<<<<<") {
+                        keep = take_ours;
+                    } else if line.starts_with("|||||||") {
+                        keep = false;
+                    } else if line.starts_with("=======") {
+                        keep = !take_ours;
+                    } else if line.starts_with(">>>>>>>") {
+                        keep = true;
+                    } else if keep {
+                        resolved.push_str(line);
+                    }
+                }
+                assert_eq!(resolved, expected);
             }
+        }
+    }
+
+    #[test]
+    fn shared_line_and_neighbor_merge_cleanly() {
+        for (path, base) in [
+            (
+                "f.py",
+                "class A:\n    x: int = 1; y = 2\n    def g(self): return 4\n",
+            ),
+            (
+                "f.ts",
+                "class A {\n  x = 1; y = 2;\n  g() { return 4; }\n}\n",
+            ),
+        ] {
+            let ours = base.replace("y = 2", "y = 3");
+            let theirs = base.replace("return 4", "return 5");
+            let r = run(path, base, &ours, &theirs);
+            // A clean entity report has passed validate::validate.
+            assert_eq!(r.strategy, MergeStrategy::Entity, "{path}");
+            assert_eq!(
+                r.outcome,
+                MergeOutcome::Clean(ours.replace("return 4", "return 5"))
+            );
+        }
+    }
+
+    #[test]
+    fn shared_line_and_adjacent_addition_beat_line_merge() {
+        let base = "function f() {} function g() {}\n";
+        let ours = "function f() {} function g() { return 1; }\n";
+        let added = "function h() {}\n";
+        let theirs = format!("{base}{added}");
+        assert!(line_only(base, ours, &theirs).conflicts > 0);
+        let r = run("f.ts", base, ours, &theirs);
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.outcome, MergeOutcome::Clean(format!("{ours}{added}")));
+    }
+
+    #[test]
+    fn changed_shared_line_membership_keeps_the_fallback() {
+        let base = "function x() {} function y() {}\nfunction g() {}\n";
+        for (ours, theirs) in [
+            (
+                base.replace("} function", "}\nfunction"),
+                base.replace(" function y() {}", ""),
+            ),
+            (
+                "function g() {}\n".into(),
+                base.replace("g() {}", "g() { y(); }"),
+            ),
+            (
+                base.replace("y() {}", "y() {} function z() {}"),
+                base.replace("x() {}", "x() { return 1; }"),
+            ),
+        ] {
+            let r = run("f.ts", base, &ours, &theirs);
+            assert!(
+                r.strategy == MergeStrategy::Line(FallbackReason::Ambiguous)
+                    || r.outcome.conflicts() > 0,
+                "{r:?}"
+            );
         }
     }
 
@@ -8589,6 +8658,9 @@ function defineGetter(obj, name, getter) {
             &HashSet::new(),
         );
         assert!(starts_mid_line(&u, shared), "{u:?}");
+        let [mut b, mut o, mut t] = [u.clone(), u.clone(), u];
+        assert!(shared_line::join([&mut b, &mut o, &mut t], [shared; 3]).is_some());
+        assert!(!starts_mid_line(&b, shared));
         // The fixture corpus.
         fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
