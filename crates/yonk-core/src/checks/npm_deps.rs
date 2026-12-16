@@ -263,6 +263,13 @@ fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
     let mut pending: Option<(&str, PendingImport)> = None;
     let mut in_block_comment = false;
     for line in script.lines() {
+        // The raw-line rule is unconditional, so comment tracking (which can
+        // be misled by a regex or template literal) only ever adds candidates.
+        if line.contains(['\'', '"', '`'])
+            && (line.contains("from") || line.contains("require") || line.contains("import"))
+        {
+            out.push(ImportCandidate::Line(line));
+        }
         let code = without_comments(line, &mut in_block_comment);
         let trimmed = code.trim();
         if let Some((context, next)) = pending {
@@ -314,7 +321,6 @@ fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
                 || trimmed.contains("require")
                 || trimmed.contains("import"))
         {
-            out.push(ImportCandidate::Line(line));
             continue;
         }
         if let Some(next) = import_continuation(trimmed) {
@@ -1105,7 +1111,13 @@ mod tests {
         let split = "import {\n  cloneDeep,\n} from\n  'lodash';\n";
         let duplicate_single = format!("{SRC_LODASH}{SRC_LODASH}");
         let duplicate_split = format!("{split}{split}");
+        let regex_base = "const trim = (s) => s.replace(/\\/*$/, '');\nexport function f() {}\n";
+        let regex_ours = format!("{regex_base}const _ = require('lodash');\n");
+        let tpl_base = "const t = `\n/*\n`;\nexport function f() {}\n";
+        let tpl_ours = format!("{tpl_base}const m = import('lodash');\n");
         let cases: &[(&str, &str, &str, &str, bool)] = &[
+            ("x.js", regex_base, regex_ours.as_str(), regex_base, true),
+            ("x.js", tpl_base, tpl_ours.as_str(), tpl_base, true),
             ("x.ts", SRC_BASE, SRC_LODASH, SRC_BASE, true),
             ("x.ts", SRC_BASE, SRC_BASE, SRC_LODASH, true),
             ("x.js", "", "const _ = require(\"lodash\");\n", "", true),
