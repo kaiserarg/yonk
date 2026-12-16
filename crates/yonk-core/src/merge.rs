@@ -4710,6 +4710,43 @@ def g(y):
     }
 
     #[test]
+    fn split_end_competing_suites_and_classes() {
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "c.js",
+                SUITE,
+                "\ndescribe('a', function(){\n  it('first', f);\n})\n",
+                "\ndescribe('b', function(){\n  it('second', f);\n})\n",
+            ),
+            (
+                "c.ts",
+                "class C {\n  f() {}\n}\n",
+                "\nclass A {\n  a() {}\n}\n",
+                "\nclass B {\n  b() {}\n}\n",
+            ),
+            (
+                "c.rs",
+                "pub struct Id(u32);\n",
+                "\nimpl From<u32> for Id {\n    fn from(v: u32) -> Self {\n        Id(v)\n    }\n}\n",
+                "\nimpl std::fmt::Display for Id {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"#{}\", self.0)\n    }\n}\n",
+            ),
+        ];
+        for &(path, base, add_a, add_b) in cases {
+            let a = format!("{base}{add_a}");
+            let b = format!("{base}{add_b}");
+            for (ours, theirs, first, second) in [(&a, &b, add_a, add_b), (&b, &a, add_b, add_a)] {
+                let r = run(path, base, ours, theirs);
+                let text = r.outcome.text();
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{path}: {text}");
+                assert_eq!(r.outcome.conflicts(), 0, "{path}: {text}");
+                assert_eq!(text, format!("{base}{second}{first}"));
+                let lang = Language::from_path(Path::new(path)).unwrap();
+                parse_entities(lang, text).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn split_suite_between_cases_has_its_own_closer() {
         let src = "describe('res', function(){\n  it('first', f);\n  describe('with a Buffer', function(){\n    it('should send it', f);\n  })\n  it('last', f);\n})\n";
         let u = units(
