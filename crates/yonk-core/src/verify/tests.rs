@@ -643,7 +643,7 @@ export default config;
     ];
     for (name, text, rel, suffix, want) in cases {
         assert_eq!(
-            super::ecma::config_selects(name, text, rel, suffix, &|_| None),
+            super::ecma::config_selects(name, text, rel, suffix, &|_| None, &|_| Vec::new()),
             *want,
             "{name} selects {rel}"
         );
@@ -1987,13 +1987,23 @@ fn vitest_projects_follow_configs_with_non_standard_names() {
         r#"export default { test: { projects: ["vitest.loop.config.ts"] } }; // test-loop"#;
     const COMPUTED: &str =
         r#"export default mergeConfig(base, { test: { include: ["x/*.test-unit.ts"] } });"#;
-    // Paths that can't be followed: the list is unknown, as before.
     const GLOB_REF: &str =
         r#"export default { test: { projects: ["pkg/vitest.*.config.ts"] } }; // test-unit"#;
+    // Paths that can't be followed: the list is unknown, as before.
+    const BAD_GLOB_REF: &str =
+        r#"export default { test: { projects: ["pkg/vitest.!(a).config.ts"] } }; // test-unit"#;
     const UP_REF: &str =
         r#"export default { test: { projects: ["../vitest.unit.config.ts"] } }; // test-unit"#;
     const WORKSPACE: &str = r#"export default ["pkg/vitest.unit.config.ts"];"#;
 
+    const INDEXED: &[&str] = &[
+        "pkg/vitest.unit.config.ts",
+        "vitest.e2e.config.mts",
+        "nest/vitest.nested.config.ts",
+        "nest/inner/vitest.deep.config.ts",
+        "vitest.loop.config.ts",
+        "comp/vitest.c.config.ts",
+    ];
     // Files by path relative to the listing config's directory.
     let files = |path: &str| -> Option<String> {
         let text = match path {
@@ -2006,6 +2016,13 @@ fn vitest_projects_follow_configs_with_non_standard_names() {
             _ => return None,
         };
         Some(text.to_string())
+    };
+    let list_refs = |prefix: &str| -> Vec<String> {
+        INDEXED
+            .iter()
+            .filter(|p| p.starts_with(prefix))
+            .map(|p| (*p).to_string())
+            .collect()
     };
     const NESTING: &str =
         r#"export default { test: { projects: ["nest/vitest.nested.config.ts"] } };"#;
@@ -2125,10 +2142,32 @@ fn vitest_projects_follow_configs_with_non_standard_names() {
             "unit",
             true,
         ),
-        // Globs and `..` paths aren't followed: the whole config is unknown.
+        // Supported globs expand against the indexed files.
         (
             "vitest.config.ts",
             GLOB_REF,
+            "pkg/src/a.test-unit.ts",
+            "unit",
+            true,
+        ),
+        (
+            "vitest.config.ts",
+            GLOB_REF,
+            "pkg/src/old/a.test-unit.ts",
+            "unit",
+            false,
+        ),
+        (
+            "vitest.config.ts",
+            GLOB_REF,
+            "anywhere/a.test-unit.ts",
+            "unit",
+            false,
+        ),
+        // Unsupported globs and `..` paths aren't followed: the whole config is unknown.
+        (
+            "vitest.config.ts",
+            BAD_GLOB_REF,
             "anywhere/a.test-unit.ts",
             "unit",
             true,
@@ -2143,7 +2182,7 @@ fn vitest_projects_follow_configs_with_non_standard_names() {
     ];
     for (name, text, rel, suffix, want) in cases {
         assert_eq!(
-            super::ecma::config_selects(name, text, rel, suffix, &files),
+            super::ecma::config_selects(name, text, rel, suffix, &files, &list_refs),
             *want,
             "{name} selects {rel}"
         );
@@ -2306,7 +2345,7 @@ fn vitest_plain_discovery_does_not_speculate_about_unsupported_refs() {
         &[
             (
                 "vitest.config.ts",
-                r#"export default { test: { projects: ["pkg/vitest.*.config.ts"] } }; // include: ["pkg/test/**/*.ts"]"#,
+                r#"export default { test: { projects: ["pkg/vitest.!(a).config.ts"] } }; // include: ["pkg/test/**/*.ts"]"#,
             ),
             (
                 "pkg/vitest.unit.config.ts",
@@ -2377,5 +2416,174 @@ fn vitest_plain_refs_terminate_on_cycles_and_honor_the_depth_boundary() {
     assert_eq!(
         tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
         ["depth/test/at-limit.ts", "valid/test/yes.ts"]
+    );
+}
+
+#[test]
+fn vitest_glob_projects_expand_against_indexed_files() {
+    let repo = Scratch::new(
+        "vitest-glob-projects",
+        &[
+            (
+                "package.json",
+                r#"{ "devDependencies": { "vitest": "4" } }"#,
+            ),
+            (
+                "vitest.config.ts",
+                r#"export default defineConfig({
+  test: {
+    projects: [
+      "./packages/*/vitest.unit.config.ts",
+      "packages/*/vitest.*.config.{mts,js}",
+      "packages/*",
+      "!packages/skip/vitest.unit.config.ts"
+    ]
+  }
+});"#,
+            ),
+            (
+                "packages/a/vitest.unit.config.ts",
+                r#"export default defineProject({
+  test: {
+    include: ["test/**/*.ts"],
+    exclude: ["test/skip/**"],
+    typecheck: { enabled: true, include: ["src/**/*.test-d.ts"] }
+  }
+});"#,
+            ),
+            (
+                "packages/a/src/add.ts",
+                "export function add(a: number, b: number) { return a + b; }\n",
+            ),
+            (
+                "packages/a/test/add.ts",
+                "import { add } from '../src/add';\ntest('add', () => add(1, 2));\n",
+            ),
+            ("packages/a/test/skip/no.ts", "test('skip', () => {});\n"),
+            ("packages/a/src/add.test-d.ts", "expectType<number>(1);\n"),
+            (
+                "packages/b/vitest.e2e.config.mts",
+                r#"export default { test: { include: ["e2e/*.test-e2e.ts", "e2e/*.ts"] } };"#,
+            ),
+            (
+                "packages/b/vitest.config.ts",
+                r#"export default { test: { include: ["std/**/*.ts"] } };"#,
+            ),
+            ("packages/b/e2e/smoke.ts", "test('smoke', () => {});\n"),
+            ("packages/b/e2e/app.test-e2e.ts", "test('e2e', () => {});\n"),
+            ("packages/b/std/base.ts", "test('std', () => {});\n"),
+            // Does not match `./packages/*/vitest.unit.config.ts` or `*.{mts,js}`.
+            (
+                "packages/c/vitest.other.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"], typecheck: { include: ["src/**/*.test-d.ts"] } } };"#,
+            ),
+            ("packages/c/test/no.ts", "test('no', () => {});\n"),
+            ("packages/c/src/no.test-d.ts", "expectType<number>(1);\n"),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    let all = map.tests();
+    let tests: Vec<(&str, Framework)> =
+        all.iter().map(|t| (t.path.as_str(), t.framework)).collect();
+    assert_eq!(
+        tests,
+        [
+            ("packages/a/src/add.test-d.ts", Framework::Vitest),
+            ("packages/a/test/add.ts", Framework::Vitest),
+            ("packages/b/e2e/app.test-e2e.ts", Framework::Vitest),
+            ("packages/b/e2e/smoke.ts", Framework::Vitest),
+            ("packages/b/std/base.ts", Framework::Vitest),
+        ]
+    );
+    assert_eq!(
+        selected(
+            &map,
+            &[ChangedEntity::entity("packages/a/src/add.ts", "add")]
+        ),
+        ["packages/a/test/add.ts"]
+    );
+}
+
+#[test]
+fn vitest_glob_projects_follow_nested_globs_workspaces_and_subroots() {
+    let repo = Scratch::new(
+        "vitest-glob-nested-subroot",
+        &[
+            (
+                "apps/monorepo/package.json",
+                r#"{ "devDependencies": { "vitest": "4" } }"#,
+            ),
+            (
+                "apps/monorepo/vitest.workspace.ts",
+                r#"export default defineWorkspace(["packages/**/vitest.*.ts", "apps/*/vitest.none.config.ts"]); // test-feat"#,
+            ),
+            (
+                "apps/monorepo/packages/web/vitest.unit.config.ts",
+                r#"export default defineProject({ test: { projects: ["features/*/vitest.feat.config.ts"] } });"#,
+            ),
+            // A standard config in the same subtree must not be misread as a
+            // non-standard ref even when `**` / `*` would match its path.
+            (
+                "apps/monorepo/packages/web/vitest.workspace.ts",
+                r#"export default ["features/extra/*.extra.config.ts"];"#,
+            ),
+            (
+                "apps/monorepo/packages/web/features/extra/vitest.extra.config.ts",
+                r#"export default { test: { include: ["extra/**/*.ts"] } };"#,
+            ),
+            (
+                "apps/monorepo/packages/web/features/auth/vitest.feat.config.ts",
+                r#"export default { test: { include: ["checks/**/*.ts", "checks/**/*.test-feat.ts"] } };"#,
+            ),
+            (
+                "apps/monorepo/packages/web/features/auth/checks/login.ts",
+                "test('login', () => {});\n",
+            ),
+            (
+                "apps/monorepo/packages/web/features/auth/checks/login.test-feat.ts",
+                "test('login feat', () => {});\n",
+            ),
+            (
+                "apps/monorepo/packages/web/features/extra/extra/one.ts",
+                "test('extra', () => {});\n",
+            ),
+            (
+                "apps/monorepo/packages/other/other.test-feat.ts",
+                "export const helper = 1;\n",
+            ),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    assert_eq!(
+        tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        [
+            "apps/monorepo/packages/web/features/auth/checks/login.test-feat.ts",
+            "apps/monorepo/packages/web/features/auth/checks/login.ts",
+            "apps/monorepo/packages/web/features/extra/extra/one.ts",
+        ]
+    );
+}
+
+#[test]
+fn vitest_glob_projects_zero_matches_and_standard_globs() {
+    let repo = Scratch::new(
+        "vitest-glob-zero-matches",
+        &[
+            (
+                "vitest.config.ts",
+                r#"export default { test: { projects: ["packages/*/vitest.unit.config.ts", "packages/*/vitest.config.*"] } }; // include: ["packages/a/test/**/*.ts"]"#,
+            ),
+            (
+                "packages/a/vitest.config.ts",
+                r#"export default { test: { include: ["std/**/*.ts"] } };"#,
+            ),
+            ("packages/a/test/no.ts", "test('no', () => {});\n"),
+            ("packages/a/std/yes.ts", "test('yes', () => {});\n"),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    assert_eq!(
+        tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        ["packages/a/std/yes.ts"]
     );
 }

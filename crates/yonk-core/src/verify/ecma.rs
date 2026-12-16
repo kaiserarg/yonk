@@ -1,7 +1,7 @@
 //! TypeScript / JavaScript: Vitest and Jest test discovery, ES module and
 //! CommonJS imports, relative specifier resolution.
 
-use super::ecma_config::{self, Rules};
+use super::ecma_config::{self, ConfigRef, Rules};
 use super::scan::{unquote, Import, ImportScan};
 use super::{Framework, LangSupport, Repo};
 use crate::parse::{field_text, named_children, text};
@@ -160,7 +160,8 @@ fn marker_config_test(path: &str, suffix: &str, repo: &Repo) -> bool {
                 continue;
             };
             let read_ref = |r: &str| repo.read(&join(dir, r));
-            if config_selects(name, &text, rel, suffix, &read_ref) {
+            let list_refs = |prefix: &str| indexed_config_refs(repo, dir, prefix);
+            if config_selects(name, &text, rel, suffix, &read_ref, &list_refs) {
                 return true;
             }
         }
@@ -178,13 +179,7 @@ fn plain_config_test(path: &str, repo: &Repo) -> bool {
     loop {
         let rel = relative(path, dir);
         if dir_configs(dir, repo).iter().any(|(config_dir, rules)| {
-            let rebased = if config_dir.is_empty() {
-                Some(rel)
-            } else {
-                rel.strip_prefix(config_dir)
-                    .and_then(|rest| rest.strip_prefix('/'))
-            };
-            rebased.is_some_and(|rebased| rules.names(rebased))
+            rebase(rel, config_dir).is_some_and(|rebased| rules.names(rebased))
         }) {
             return true;
         }
@@ -192,6 +187,16 @@ fn plain_config_test(path: &str, repo: &Repo) -> bool {
             return false;
         }
         dir = parent(dir);
+    }
+}
+
+/// `path` rebased inside `base` (`""` leaves `path` as is).
+fn rebase<'a>(path: &'a str, base: &str) -> Option<&'a str> {
+    if base.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('/'))
     }
 }
 
@@ -252,22 +257,66 @@ fn collect_dir_configs(dir: &str, repo: &Repo) -> Arc<[(String, Arc<Rules>)]> {
             continue;
         }
         for reference in refs {
-            let resolved = join(&config_dir, reference);
-            let config = join(dir, &resolved);
-            if !seen.insert(config.clone()) {
-                continue;
-            }
-            let Some(text) = repo.read(&config) else {
-                continue;
-            };
-            // Vitest reads any referenced file name as a Vitest config.
-            let rules = ecma_config::rules("vitest.config.ts", &text);
-            if has_plain_rules(&rules) {
-                pending.push_back((parent(&resolved).to_string(), rules, depth - 1));
+            let base = join(dir, &config_dir);
+            let list_refs = |prefix: &str| indexed_config_refs(repo, &base, prefix);
+            for rel_ref in expand_ref(reference, &list_refs) {
+                let resolved = join(&config_dir, &rel_ref);
+                let config = join(dir, &resolved);
+                if !seen.insert(config.clone()) {
+                    continue;
+                }
+                let Some(text) = repo.read(&config) else {
+                    continue;
+                };
+                // Vitest reads any referenced file name as a Vitest config.
+                let rules = ecma_config::rules("vitest.config.ts", &text);
+                if has_plain_rules(&rules) {
+                    pending.push_back((parent(&resolved).to_string(), rules, depth - 1));
+                }
             }
         }
     }
     found.into()
+}
+
+/// Indexed JS/TS config candidates under `dir` whose relative path starts
+/// with `prefix`.
+fn indexed_config_refs(repo: &Repo, dir: &str, prefix: &str) -> Vec<String> {
+    let base_prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let full_prefix = format!("{base_prefix}{prefix}");
+    let len = base_prefix.len();
+    repo.files
+        .range(full_prefix.clone()..)
+        .take_while(|f| f.starts_with(&full_prefix))
+        .map(|f| &f[len..])
+        .filter(|rel| is_js_ts_config(rel))
+        .map(str::to_string)
+        .collect()
+}
+
+fn is_js_ts_config(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.rsplit_once('.')
+        .is_some_and(|(_, ext)| matches!(ext, "ts" | "mts" | "cts" | "js" | "mjs" | "cjs"))
+}
+
+fn is_runner_config_name(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    RUNNER_CONFIGS.contains(&file)
+}
+
+fn expand_ref(reference: &ConfigRef, list_refs: &dyn Fn(&str) -> Vec<String>) -> Vec<String> {
+    match reference {
+        ConfigRef::Literal(path) => vec![path.clone()],
+        ConfigRef::Glob { prefix, glob } => list_refs(prefix)
+            .into_iter()
+            .filter(|rel| !is_runner_config_name(rel) && glob.matches(rel))
+            .collect(),
+    }
 }
 
 fn has_plain_rules(rules: &Rules) -> bool {
@@ -322,16 +371,19 @@ const RUNNER_CONFIGS: &[&str] = &[
 /// Whether the runner config `name` (with contents `text`) runs the file
 /// at `rel` (relative to the config's directory) whose marker is
 /// `test-<suffix>` / `spec-<suffix>`. `read_ref` reads a file by its path
-/// relative to the config's directory: the Vitest project configs with
-/// non-standard names (`vitest.unit.config.ts`) that it lists.
+/// relative to the config's directory, and `list_refs` lists indexed JS/TS
+/// config candidates whose relative path starts with a prefix: the Vitest
+/// project configs with non-standard names (`vitest.unit.config.ts`) that
+/// it lists literally or by glob.
 pub(super) fn config_selects(
     name: &str,
     text: &str,
     rel: &str,
     suffix: &str,
     read_ref: &dyn Fn(&str) -> Option<String>,
+    list_refs: &dyn Fn(&str) -> Vec<String>,
 ) -> bool {
-    selects(name, text, rel, suffix, read_ref, MAX_REF_DEPTH)
+    selects(name, text, rel, suffix, read_ref, list_refs, MAX_REF_DEPTH)
 }
 
 /// How deep project configs listing project configs are followed.
@@ -343,6 +395,7 @@ fn selects(
     rel: &str,
     suffix: &str,
     read_ref: &dyn Fn(&str) -> Option<String>,
+    list_refs: &dyn Fn(&str) -> Vec<String>,
     depth: usize,
 ) -> bool {
     let rules = ecma_config::rules(name, text);
@@ -357,36 +410,44 @@ fn selects(
     if projects.iter().any(|p| p.matches(rel)) || names_marker(name, cli, suffix) {
         return true;
     }
-    refs.iter().any(|r| {
-        // A config that can't be followed (missing, too deep): the text
-        // match over the list that names it, as before.
-        let Some(ref_text) = read_ref(r).filter(|_| depth > 0) else {
-            return names_marker(name, text, suffix);
-        };
-        let ref_dir = parent(r);
-        let sub = if ref_dir.is_empty() {
-            Some(rel)
-        } else {
-            rel.strip_prefix(ref_dir).and_then(|s| s.strip_prefix('/'))
-        };
-        // Any file name: Vitest reads it as a Vitest config.
-        const AS: &str = "vitest.config.ts";
-        match sub {
-            Some(sub) => {
-                let read_sub = |p: &str| read_ref(&join(ref_dir, p));
-                selects(AS, &ref_text, sub, suffix, &read_sub, depth - 1)
+    refs.iter().any(|reference| {
+        expand_ref(reference, list_refs).into_iter().any(|r| {
+            // A config that can't be followed (missing, too deep): the text
+            // match over the list that names it, as before.
+            let Some(ref_text) = read_ref(&r).filter(|_| depth > 0) else {
+                return names_marker(name, text, suffix);
+            };
+            let ref_dir = parent(&r);
+            // Any file name: Vitest reads it as a Vitest config.
+            const AS: &str = "vitest.config.ts";
+            match rebase(rel, ref_dir) {
+                Some(sub) => {
+                    let read_sub = |p: &str| read_ref(&join(ref_dir, p));
+                    let list_sub = |prefix: &str| {
+                        let full_prefix = if ref_dir.is_empty() {
+                            prefix.to_string()
+                        } else {
+                            format!("{ref_dir}/{prefix}")
+                        };
+                        list_refs(&full_prefix)
+                            .into_iter()
+                            .filter_map(|p| rebase(&p, ref_dir).map(str::to_string))
+                            .collect()
+                    };
+                    selects(AS, &ref_text, sub, suffix, &read_sub, &list_sub, depth - 1)
+                }
+                // Outside the project's directory its globs can't match, but
+                // one we can't read (or that lists further configs) may move
+                // its root: the text match.
+                None => {
+                    let follow = match &*ecma_config::rules(AS, &ref_text) {
+                        Rules::Known { refs, .. } => !refs.is_empty(),
+                        Rules::Unknown => true,
+                    };
+                    follow && names_marker(AS, &ref_text, suffix)
+                }
             }
-            // Outside the project's directory its globs can't match, but
-            // one we can't read (or that lists further configs) may move
-            // its root: the text match.
-            None => {
-                let follow = match &*ecma_config::rules(AS, &ref_text) {
-                    Rules::Known { refs, .. } => !refs.is_empty(),
-                    Rules::Unknown => true,
-                };
-                follow && names_marker(AS, &ref_text, suffix)
-            }
-        }
+        })
     })
 }
 
@@ -635,6 +696,8 @@ pub(super) fn parent(path: &str) -> &str {
 pub(super) fn join(dir: &str, rel: &str) -> String {
     if dir.is_empty() {
         rel.to_string()
+    } else if rel.is_empty() {
+        dir.to_string()
     } else {
         format!("{dir}/{rel}")
     }
