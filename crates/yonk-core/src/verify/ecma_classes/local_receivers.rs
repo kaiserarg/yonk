@@ -45,6 +45,7 @@ pub(super) fn scan<'s>(
     // Whether an imported name is only read outside its import statements,
     // computed at most once for each name that has a candidate receiver.
     let mut imported_reads = BTreeMap::new();
+    let mut constructors = BTreeMap::new();
     for decl in decls {
         if decl.child(0).map(|c| c.kind()) != Some("const") {
             continue;
@@ -74,9 +75,12 @@ pub(super) fn scan<'s>(
             let Some((class_name, is_imported)) = instance_of(value, classes, imported, src) else {
                 continue;
             };
+            // Imported constructors cannot be checked here. Retain the
+            // function-wide shadowing guard for those receivers.
+            let binding_scope = if is_imported { function } else { scope };
             let receiver = text(name, src);
             if !only_used(outermost_function(function), class_name, None, src)
-                || !only_used(scope, receiver, Some(name), src)
+                || !only_used(binding_scope, receiver, Some(name), src)
             {
                 continue;
             }
@@ -87,6 +91,11 @@ pub(super) fn scan<'s>(
                 if !plain {
                     continue;
                 }
+            } else if !*constructors
+                .entry(class_name)
+                .or_insert_with(|| preserves_instance(class_name, classes, src))
+            {
+                continue;
             }
             let mut stack = vec![scope];
             while let Some(n) = stack.pop() {
@@ -105,6 +114,57 @@ pub(super) fn scan<'s>(
             }
         }
     }
+}
+
+/// Both direct construction and factories can produce an unrelated object
+/// through an explicit return in the constructor or a call to super().
+fn preserves_instance<'s>(mut name: &'s str, classes: &[Node], src: &'s str) -> bool {
+    // Bound the walk even for cyclic heritage.
+    for _ in 0..classes.len() {
+        let Some(class) = classes.iter().find(|c| {
+            c.child_by_field_name("name")
+                .is_some_and(|n| text(n, src) == name)
+        }) else {
+            return false;
+        };
+        let Some(body) = class.child_by_field_name("body") else {
+            return false;
+        };
+        for method in named_children(body) {
+            if method.kind() != "method_definition" {
+                continue;
+            }
+            let Some(key) = method.child_by_field_name("name") else {
+                return false;
+            };
+            if key.kind() != "string" && text(key, src) != "constructor" {
+                continue;
+            }
+            let Some(code) = method.child_by_field_name("body") else {
+                return false;
+            };
+            let mut stack = named_children(code);
+            while let Some(n) = stack.pop() {
+                if is_function(n) || n.kind().contains("class") {
+                    continue;
+                }
+                if n.kind() == "return_statement"
+                    && named_children(n)
+                        .iter()
+                        .any(|v| !matches!(v.kind(), "comment" | "this"))
+                {
+                    return false;
+                }
+                stack.extend(named_children(n));
+            }
+        }
+        match super::extends(*class).as_slice() {
+            [] => return true,
+            [base] if base.kind() == "identifier" => name = text(*base, src),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The class name that `value` makes a new instance of, and whether it was
