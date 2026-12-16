@@ -12,6 +12,9 @@
 //! - deleted on one side and unchanged on the other: dropped;
 //! - changed (or deleted) on both sides differently: not safe, `None`.
 //!
+//! A simple Python join or one-item-per-line split that preserves all
+//! imported items can also carry the other side's additions and removals.
+//!
 //! The result follows ours' order; theirs' additions go right after the
 //! statement that precedes them in theirs (after ours' own additions there),
 //! or at the top of the block if nothing precedes them.
@@ -49,12 +52,16 @@ pub fn merge_imports(
     let mut b = Block::split(syn, base)?;
     let mut o = Block::split(syn, ours)?;
     let mut t = Block::split(syn, theirs)?;
+    let mut layouts = Relayouts::default();
     if syn == Syntax::Python {
         let mut repeated = repeated_from(&b.stmts);
         repeated.extend(repeated_from(&o.stmts));
         repeated.extend(repeated_from(&t.stmts));
         for blk in [&mut b, &mut o, &mut t] {
             refine_from(&mut blk.stmts, &repeated)?;
+        }
+        if !repeated.is_empty() {
+            layouts = python_relayouts([&b, &o, &t], &repeated)?;
         }
     }
     if o.stmts.is_empty() || t.stmts.is_empty() {
@@ -83,6 +90,9 @@ pub fn merge_imports(
     let mut merged: HashMap<&str, Option<&str>> = HashMap::with_capacity(keys.len());
     let (mut removed_both, mut added) = (false, false);
     for k in keys {
+        if layouts.anchors.contains_key(k) {
+            continue;
+        }
         let (bs, os, ts) = (text(&bk, k), text(&ok, k), text(&tk, k));
         let pick = if os == ts {
             os
@@ -109,7 +119,9 @@ pub fn merge_imports(
     let mut after: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
     let mut anchor: Option<&str> = None;
     for s in &t.stmts {
-        if ok.contains_key(s.key.as_str()) {
+        if let Some(first) = layouts.anchors.get(s.key.as_str()) {
+            anchor = Some(*first);
+        } else if ok.contains_key(s.key.as_str()) {
             anchor = Some(s.key.as_str());
         } else if !bk.contains_key(s.key.as_str()) {
             after.entry(anchor).or_default().push(s.text);
@@ -120,15 +132,24 @@ pub fn merge_imports(
     let mut out = String::with_capacity(ours.len().max(theirs.len()) + 64);
     out.push_str(prefix);
     let mut pending = after.remove(&None).unwrap_or_default();
+    let synthesized: usize = layouts
+        .texts
+        .values()
+        .map(|text| text.lines().count())
+        .sum();
     for item in &o.items {
         match *item {
-            Item::Stmt(i) if ours_added(&o.stmts[i].key) => {
-                out.push_str(o.stmts[i].text);
-            }
             Item::Stmt(i) => {
+                let stmt = o.stmts.get(i)?;
+                let key = stmt.key.as_str();
+                if !layouts.anchors.contains_key(key) && ours_added(key) {
+                    out.push_str(stmt.text);
+                    continue;
+                }
                 flush(&mut out, &mut pending);
-                let key = o.stmts[i].key.as_str();
-                if let Some(Some(text)) = merged.get(key) {
+                if let Some(text) = layouts.texts.get(key) {
+                    out.push_str(text);
+                } else if let Some(Some(text)) = merged.get(key) {
                     out.push_str(text);
                 }
                 pending = after.remove(&Some(key)).unwrap_or_default();
@@ -165,7 +186,7 @@ pub fn merge_imports(
         }
     }
     // Every statement of the result is accounted for exactly once.
-    let want = merged.values().filter(|v| v.is_some()).count();
+    let want = synthesized + merged.values().filter(|v| v.is_some()).count();
     if result.stmts.len() != want {
         return None;
     }
@@ -698,8 +719,8 @@ fn repeated_from(stmts: &[Stmt<'_>]) -> HashSet<String> {
 /// import items too (`from X import a, b as c`), so the set merge can tell
 /// repeated `from X` statements apart. Done in all three versions alike, so
 /// a statement keeps one key across them; an edit of a refined statement
-/// then reads as a removal plus an addition, which the merge only accepts
-/// when the other side left that statement alone. Two statements that
+/// normally reads as a removal plus an addition. `python_relayouts` handles
+/// a pure join or split opposite an item edit separately. Two statements that
 /// import the same items still share a key, and `Block::keyed` refuses
 /// them. `None` if a statement does not parse.
 fn refine_from(stmts: &mut [Stmt<'_>], keys: &HashSet<String>) -> Option<()> {
@@ -713,6 +734,121 @@ fn refine_from(stmts: &mut [Stmt<'_>], keys: &HashSet<String>) -> Option<()> {
         s.key = format!("from {module} import {}", items.join(", "));
     }
     Some(())
+}
+
+#[derive(Default)]
+struct Relayouts<'a> {
+    // Every affected key points to the first statement in ours.
+    anchors: HashMap<&'a str, &'a str>,
+    texts: HashMap<&'a str, String>,
+}
+
+#[derive(Default)]
+struct FromGroup<'a> {
+    statements: Vec<&'a str>,
+    keys: Vec<&'a str>,
+    items: Vec<String>,
+    counts: HashMap<String, usize>,
+    last_position: Option<usize>,
+    complex: bool,
+    multi_item: bool,
+}
+
+/// Preserve the order and shape of a pure join or split, applying the
+/// other side's item delta (including aliases and multiplicities).
+fn python_relayouts<'a>(
+    blocks: [&'a Block<'_>; 3],
+    repeated: &HashSet<String>,
+) -> Option<Relayouts<'a>> {
+    let mut groups: HashMap<&str, [FromGroup; 3]> = HashMap::new();
+    for (side, block) in blocks.into_iter().enumerate() {
+        for (pos, item) in block.items.iter().enumerate() {
+            let Item::Stmt(i) = item else { continue };
+            let stmt = block.stmts.get(*i)?;
+            let Some((key, _)) = stmt.key.split_once(" import ") else {
+                continue;
+            };
+            if !repeated.contains(key) || key == "from __future__" {
+                continue;
+            }
+            let group = groups.entry(key).or_default().get_mut(side)?;
+            let norm = normalize(Syntax::Python, stmt.text);
+            let (_, items) = python_from(&norm)?;
+            group.multi_item |= items.len() != 1;
+            group.complex |= stmt.text.lines().count() != 1
+                || stmt.text.contains(['(', '\\', '#', ';'])
+                || group.last_position.is_some_and(|prev| prev + 1 != pos);
+            group.last_position = Some(pos);
+            group.statements.push(stmt.text);
+            group.keys.push(&stmt.key);
+            for item in items {
+                *group.counts.entry(item.clone()).or_default() += 1;
+                group.items.push(item);
+            }
+        }
+    }
+
+    let mut result = Relayouts::default();
+    for (key, [base, ours, theirs]) in groups {
+        if [&base, &ours, &theirs]
+            .iter()
+            .any(|g| g.counts.contains_key("*"))
+        {
+            continue;
+        }
+        let pure = |g: &FromGroup| {
+            g.statements.len() != base.statements.len()
+                && g.counts == base.counts
+                && !g.complex
+                && (g.statements.len() == 1 || !g.multi_item)
+        };
+        let (layout, edit) = match (pure(&ours), pure(&theirs)) {
+            (true, false) => (&ours, &theirs),
+            (false, true) => (&theirs, &ours),
+            _ => continue,
+        };
+        if edit.counts == base.counts {
+            continue;
+        }
+        // Synthesizing fresh lines would discard comments from the edit.
+        if edit.statements.iter().any(|text| text.contains('#')) {
+            return None;
+        }
+        let anchor = *ours.keys.first()?;
+        for &k in base.keys.iter().chain(&ours.keys).chain(&theirs.keys) {
+            result.anchors.insert(k, anchor);
+        }
+        // Consume matching occurrences in layout order, then append only
+        // surplus occurrences in the edited side's order.
+        let mut remaining = edit.counts.clone();
+        let mut items = Vec::new();
+        for item in &layout.items {
+            if let Some(n) = remaining.get_mut(item).filter(|n| **n > 0) {
+                *n -= 1;
+                items.push(item.as_str());
+            }
+        }
+        let mut original = base.counts;
+        for item in &edit.items {
+            if let Some(n) = original.get_mut(item).filter(|n| **n > 0) {
+                *n -= 1;
+            } else {
+                items.push(item.as_str());
+            }
+        }
+        if items.is_empty() {
+            return None;
+        }
+        let separator = if layout.statements.len() == 1 {
+            ", ".to_owned()
+        } else {
+            format!("\n{key} import ")
+        };
+        result
+            .texts
+            .insert(anchor, format!("{key} import {}\n", items.join(&separator)));
+    }
+    Some(result)
 }
 
 fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
@@ -1370,7 +1506,35 @@ mod tests {
             ("same repeat edited and removed",
              two, "from a import x, v\nfrom a import y\n", "from a import y\n", None),
             ("repeats joined on one side, one edited on the other",
-             two, "from a import x, y\n", "from a import x, w\nfrom a import y\n", None),
+             two, "from a import x, y\n", "from a import x, w\nfrom a import y\n", Some("from a import x, y, w\n")),
+            ("theirs joins at first ours statement",
+             two, "import b\nfrom a import x, w\nimport c\nfrom a import y\n", "from a import x, y\n",
+             Some("import b\nfrom a import x, y, w\nimport c\n")),
+            ("join and removal", two, "from a import x, y\n", "from a import x\nimport c\n",
+             Some("from a import x\nimport c\n")),
+            ("join and rename", two, "from a import x, y\n", "from a import x\nfrom a import y2\n",
+             Some("from a import x, y2\n")),
+            ("alias and repeated occurrence", "from a import x, x as z\nfrom a import x\n",
+             "from a import x, x as z, x\n", "from a import x as z\nfrom a import x\n",
+             Some("from a import x, x as z\n")),
+            ("split and addition", "from a import x, y\n", two, "from a import x, y, z\n",
+             Some("from a import x\nfrom a import y\nfrom a import z\n")),
+            ("split and removal", "from a import x, y\n", two, "from a import x\n",
+             Some("from a import x\n")),
+            ("addition after last repeat", two, "from a import y, x\n",
+             "from a import x, w\nfrom a import y\nimport c\n", Some("from a import y, x, w\nimport c\n")),
+            ("different joins", two, "from a import x, y\n", "from a import y, x\n", None),
+            ("commented join", two, "from a import x, y # keep\n", "from a import x\n", None),
+            ("comment on edit", two, "from a import x, y\n", "from a import x # keep\n", None),
+            ("parenthesized join", two, "from a import (x, y)\n", "from a import x\n", None),
+            ("partial split", "from a import x, y, z\n", "from a import x, y\nfrom a import z\n",
+             "from a import x, y, z, w\n", None),
+            ("separated split", "from a import x, y\n", "from a import x\nimport b\nfrom a import y\n",
+             "from a import x, y, z\n", None),
+            ("all removed", two, "from a import x, y\n", "import c\n", None),
+            ("join creates duplicate binding", two, "from a import x, y\nimport w\n",
+             "from a import x, w\nfrom a import y\n", None),
+            ("star on edited side", two, "from a import x, y\n", "from a import *\n", None),
             ("edit and separate repeat bind one name twice",
              "from a import x\n", "from a import x, y\n", "from a import x\nfrom a import y\n", None),
             ("both sides add a repeat binding the same name",
@@ -1390,6 +1554,38 @@ mod tests {
         for (name, b, o, t, want) in cases {
             assert_eq!(merge_imports(py, b, o, t, [b, o, t]).as_deref(), *want, "{name}");
         }
+    }
+
+    #[test]
+    fn joined_import_still_used_conflicts() {
+        let base = "from a import x\nfrom a import y\n\ndef f():\n    return x()\n";
+        let ours = "from a import x, y\n\ndef f():\n    return y()\n";
+        let theirs = "from a import x, w\n\ndef f():\n    return x()\n";
+        assert!(merge_imports(
+            Language::Python,
+            "from a import x\nfrom a import y\n",
+            "from a import x, y\n",
+            "from a import x\n",
+            [base, ours, "from a import x\n"],
+        )
+        .is_none());
+        assert!(!merge_lines(base, ours, theirs, &Labels::default()).is_clean());
+        let r = merge("f.py", base, ours, theirs);
+        assert!(r.outcome.conflicts() > 0, "{:?}", r.outcome);
+        assert_eq!(r.import_sets, 0);
+    }
+
+    #[test]
+    fn ipython_join_edit_fixture() {
+        let base = include_str!("../../../tests/fixtures/py_imports_join_edit/base.py");
+        let ours = include_str!("../../../tests/fixtures/py_imports_join_edit/ours.py");
+        let theirs = include_str!("../../../tests/fixtures/py_imports_join_edit/theirs.py");
+        let want = include_str!("../../../tests/fixtures/py_imports_join_edit/expected.py");
+        assert!(!merge_lines(base, ours, theirs, &Labels::default()).is_clean());
+        let r = merge("IPython/core/tests/test_magic.py", base, ours, theirs);
+        assert_eq!(r.outcome, MergeOutcome::Clean(want.to_owned()));
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.import_sets, 1);
     }
 
     /// ipython 79c9bc8 `IPython/core/tests/test_magic.py` (trimmed): base
