@@ -932,9 +932,9 @@ fn const_table(root: Node, name: &str, src: &str) -> bool {
                 .is_some_and(|kind| text(kind, src) == "const")
             && named_children(*statement).into_iter().any(|declarator| {
                 declarator.kind() == "variable_declarator"
-                    && declarator.child_by_field_name("name").is_some_and(|id| {
-                        id.kind() == "identifier" && text(id, src) == name
-                    })
+                    && declarator
+                        .child_by_field_name("name")
+                        .is_some_and(|id| id.kind() == "identifier" && text(id, src) == name)
             })
     });
     let Some(declaration) = declarations.next() else {
@@ -968,9 +968,9 @@ fn const_table(root: Node, name: &str, src: &str) -> bool {
             .filter(|child| child.kind() != "comment")
             .all(|pair| {
                 pair.kind() == "pair"
-                    && pair.child_by_field_name("value").is_some_and(|value| {
-                        inner_expression(value).kind() == "string"
-                    })
+                    && pair
+                        .child_by_field_name("value")
+                        .is_some_and(|value| inner_expression(value).kind() == "string")
             })
     {
         return false;
