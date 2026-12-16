@@ -23,9 +23,10 @@
 //!   lockfile installs (`node_modules/<name>`, the workspace's own
 //!   `node_modules` first): a different version is reported too.
 //!
-//! It runs when the merge changed the lockfile, or changed a `package.json`
-//! whose sibling lockfile it did not change (that lockfile and a manifest
-//! the merge did not change come from the repository, when one is given).
+//! It runs when the merge changed the lockfile, or changed a `package.json`;
+//! in the latter case, the nearest unchanged lockfile in its directory or an
+//! ancestor is checked (that lockfile and a manifest the merge did not change
+//! come from the repository, when one is given).
 //! A mismatch the base version of the same pair already had is not
 //! reported: the merge did not cause it. A file that does not parse as JSON
 //! (conflict markers) gives no findings, as the conflict already demands a
@@ -61,6 +62,19 @@ fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
+/// The directory of `path`, then each parent directory, ending at the root.
+fn ancestor_dirs(path: &str) -> Vec<&str> {
+    let mut dirs = Vec::new();
+    let mut dir = dir_of(path);
+    loop {
+        dirs.push(dir);
+        if dir.is_empty() {
+            return dirs;
+        }
+        dir = dir_of(&dir[..dir.len() - 1]);
+    }
+}
+
 /// One lockfile to check: its path and merged and base texts, the entries
 /// to compare and, for each, the manifest's merged and base texts.
 struct Pair<'a> {
@@ -81,8 +95,8 @@ pub(super) fn lockfile_mismatches(
     out: &mut Vec<Finding>,
 ) {
     let by_path: HashMap<&str, &FileVersions> = files.iter().map(|f| (f.path, f)).collect();
-    // Unchanged siblings to read: a lockfile's root manifest, or a changed
-    // root manifest's lockfile.
+    // Unchanged files to read: a lockfile's root manifest, or the possible
+    // lockfiles beside a changed manifest and in its ancestor directories.
     let mut wanted: Vec<String> = Vec::new();
     for f in files {
         if f.merged.is_empty() {
@@ -91,16 +105,27 @@ pub(super) fn lockfile_mismatches(
         let dir = dir_of(f.path);
         if is_lockfile(f.path) {
             let manifest = format!("{dir}package.json");
-            if !by_path.contains_key(manifest.as_str()) {
+            if !by_path.contains_key(manifest.as_str()) && !wanted.contains(&manifest) {
                 wanted.push(manifest);
             }
         } else if file_name(f.path) == "package.json" {
-            let has_lock = ["package-lock.json", "npm-shrinkwrap.json"]
-                .iter()
-                .any(|n| by_path.contains_key(format!("{dir}{n}").as_str()));
-            if !has_lock {
-                wanted.push(format!("{dir}npm-shrinkwrap.json"));
-                wanted.push(format!("{dir}package-lock.json"));
+            let in_node_modules = f.path.split('/').any(|s| s == "node_modules");
+            for (depth, dir) in ancestor_dirs(f.path).into_iter().enumerate() {
+                if depth > 0 && in_node_modules {
+                    break;
+                }
+                let has_lock = ["package-lock.json", "npm-shrinkwrap.json"]
+                    .iter()
+                    .any(|n| by_path.contains_key(format!("{dir}{n}").as_str()));
+                if has_lock {
+                    break;
+                }
+                for name in ["npm-shrinkwrap.json", "package-lock.json"] {
+                    let lock = format!("{dir}{name}");
+                    if !wanted.contains(&lock) {
+                        wanted.push(lock);
+                    }
+                }
             }
         }
     }
@@ -124,6 +149,7 @@ pub(super) fn lockfile_mismatches(
     };
 
     let mut pairs: Vec<Pair> = Vec::new();
+    let mut pair_by_lock: HashMap<&str, usize> = HashMap::new();
     for f in files {
         if f.merged.is_empty() {
             continue;
@@ -154,19 +180,41 @@ pub(super) fn lockfile_mismatches(
                 entries,
             });
         } else if file_name(f.path) == "package.json" {
-            for name in ["npm-shrinkwrap.json", "package-lock.json"] {
-                let lock = format!("{dir}{name}");
-                if by_path.contains_key(lock.as_str()) {
+            let in_node_modules = f.path.split('/').any(|s| s == "node_modules");
+            'dirs: for (depth, dir) in ancestor_dirs(f.path).into_iter().enumerate() {
+                if depth > 0 && in_node_modules {
                     break;
                 }
-                if let Some((&lock, &text)) = unchanged.get_key_value(lock.as_str()) {
-                    pairs.push(Pair {
-                        lock,
-                        lock_merged: text,
-                        lock_base: text,
-                        entries: vec![(String::new(), f.merged, f.base)],
-                    });
+                let has_lock = ["package-lock.json", "npm-shrinkwrap.json"]
+                    .iter()
+                    .any(|n| by_path.contains_key(format!("{dir}{n}").as_str()));
+                if has_lock {
                     break;
+                }
+                for name in ["npm-shrinkwrap.json", "package-lock.json"] {
+                    let lock = format!("{dir}{name}");
+                    if let Some((&lock, &text)) = unchanged.get_key_value(lock.as_str()) {
+                        let Some(entry) = f
+                            .path
+                            .strip_prefix(dir)
+                            .and_then(|p| p.strip_suffix("package.json"))
+                            .map(|p| p.trim_end_matches('/'))
+                        else {
+                            break 'dirs;
+                        };
+                        if let Some(&i) = pair_by_lock.get(lock) {
+                            pairs[i].entries.push((entry.to_owned(), f.merged, f.base));
+                        } else {
+                            pair_by_lock.insert(lock, pairs.len());
+                            pairs.push(Pair {
+                                lock,
+                                lock_merged: text,
+                                lock_base: text,
+                                entries: vec![(entry.to_owned(), f.merged, f.base)],
+                            });
+                        }
+                        break 'dirs;
+                    }
                 }
             }
         }
@@ -351,6 +399,7 @@ fn exact_version(spec: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     fn manifest(oxlint: &str, vite: &str) -> String {
         format!(
@@ -374,6 +423,19 @@ mod tests {
         )
     }
 
+    fn ws_lock(a_spec: &str) -> String {
+        format!(
+            "{{\"lockfileVersion\":3,\"packages\":{{\"\":{{\"workspaces\":[\"packages/*\"]}},\
+             \"packages/a\":{{\"name\":\"a\",\"dependencies\":{{\"left-pad\":\"{a_spec}\"}}}},\
+             \"node_modules/a\":{{\"resolved\":\"packages/a\",\"link\":true}},\
+             \"node_modules/left-pad\":{{\"version\":\"1.3.0\"}}}}}}"
+        )
+    }
+
+    fn a_manifest(spec: &str) -> String {
+        format!("{{\"name\":\"a\",\"dependencies\":{{\"left-pad\":\"{spec}\"}}}}")
+    }
+
     fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>) -> Vec<Finding> {
         let mut out = Vec::new();
         lockfile_mismatches(files, repo, &mut out);
@@ -387,6 +449,30 @@ mod tests {
                 .iter()
                 .map(|p| self.0.iter().find(|(q, _)| q == p).map(|(_, t)| t.clone()))
                 .collect()
+        }
+    }
+
+    struct RecordingRepo<'a> {
+        inner: &'a Repo,
+        calls: Cell<usize>,
+        paths: RefCell<Vec<String>>,
+    }
+
+    impl<'a> RecordingRepo<'a> {
+        fn new(inner: &'a Repo) -> Self {
+            Self {
+                inner,
+                calls: Cell::new(0),
+                paths: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl RepoFiles for RecordingRepo<'_> {
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            self.calls.set(self.calls.get() + 1);
+            self.paths.borrow_mut().extend(paths.iter().cloned());
+            self.inner.read(paths)
         }
     }
 
@@ -443,17 +529,7 @@ mod tests {
     /// Ours is base and theirs is merged.
     #[test]
     fn table() {
-        let ws_lock = |a_spec: &str| {
-            format!(
-                "{{\"lockfileVersion\":3,\"packages\":{{\"\":{{\"workspaces\":[\"packages/*\"]}},\
-                 \"packages/a\":{{\"name\":\"a\",\"dependencies\":{{\"left-pad\":\"{a_spec}\"}}}},\
-                 \"node_modules/a\":{{\"resolved\":\"packages/a\",\"link\":true}},\
-                 \"node_modules/left-pad\":{{\"version\":\"1.3.0\"}}}}}}"
-            )
-        };
         let root = "{\"workspaces\":[\"packages/*\"]}".to_owned();
-        let a_manifest =
-            |spec: &str| format!("{{\"name\":\"a\",\"dependencies\":{{\"left-pad\":\"{spec}\"}}}}");
         let cases: Vec<(&str, Vec<Version>, Vec<&str>)> = vec![
             (
                 "in sync after the merge",
@@ -611,6 +687,199 @@ mod tests {
         assert!(run(&only_lock, None).is_empty());
     }
 
+    #[test]
+    fn workspace_manifest_checked_against_repository_root_lockfile() {
+        let base = a_manifest("^1.3.0");
+        let merged = a_manifest("^1.4.0");
+        let files = [FileVersions {
+            path: "packages/a/package.json",
+            base: &base,
+            ours: &base,
+            theirs: &merged,
+            merged: &merged,
+        }];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        let found = run(&files, Some(&repo));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].symbol, "left-pad");
+        assert_eq!(found[0].path.as_deref(), Some("package-lock.json"));
+        assert!(found[0].message.contains("packages[\"packages/a\"]"));
+        assert!(found[0].message.contains("packages/a/package.json"));
+        assert!(run(&files, None).is_empty());
+    }
+
+    #[test]
+    fn repository_root_lockfile_ignores_mismatch_already_in_base() {
+        let manifest = a_manifest("^1.4.0");
+        let files = [FileVersions {
+            path: "packages/a/package.json",
+            base: &manifest,
+            ours: &manifest,
+            theirs: &manifest,
+            merged: &manifest,
+        }];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        assert!(run(&files, Some(&repo)).is_empty());
+    }
+
+    #[test]
+    fn workspace_manifest_in_sync_with_repository_root_lockfile() {
+        let base = a_manifest("^1.3.0");
+        let merged = a_manifest("^1.4.0");
+        let files = [FileVersions {
+            path: "packages/a/package.json",
+            base: &base,
+            ours: &base,
+            theirs: &merged,
+            merged: &merged,
+        }];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.4.0"))]);
+        assert!(run(&files, Some(&repo)).is_empty());
+    }
+
+    #[test]
+    fn repository_root_lockfile_without_workspace_entry_is_ignored() {
+        let base = a_manifest("^1.3.0");
+        let merged = a_manifest("^1.4.0");
+        let files = [FileVersions {
+            path: "tools/x/package.json",
+            base: &base,
+            ours: &base,
+            theirs: &merged,
+            merged: &merged,
+        }];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        assert!(run(&files, Some(&repo)).is_empty());
+    }
+
+    #[test]
+    fn changed_root_lockfile_is_not_read_from_repository() {
+        let base = a_manifest("^1.3.0");
+        let merged = a_manifest("^1.4.0");
+        let lock_base = ws_lock("^1.3.0");
+        let lock_merged = lock_base.clone() + "\n";
+        let root = "{\"workspaces\":[\"packages/*\"]}".to_owned();
+        let files = [
+            FileVersions {
+                path: "package-lock.json",
+                base: &lock_base,
+                ours: &lock_base,
+                theirs: &lock_merged,
+                merged: &lock_merged,
+            },
+            FileVersions {
+                path: "packages/a/package.json",
+                base: &base,
+                ours: &base,
+                theirs: &merged,
+                merged: &merged,
+            },
+        ];
+        let repo = Repo(vec![
+            ("package.json", root),
+            ("package-lock.json", ws_lock("^1.4.0")),
+        ]);
+        let recording = RecordingRepo::new(&repo);
+        let found = run(&files, Some(&recording));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(recording
+            .paths
+            .borrow()
+            .iter()
+            .all(|path| path != "package-lock.json"));
+    }
+
+    #[test]
+    fn changed_manifests_share_one_root_lockfile_read() {
+        let root_base = "{\"workspaces\":[\"packages/*\"]}".to_owned();
+        let root_merged =
+            "{\"workspaces\":[\"packages/*\"],\"dependencies\":{\"left-pad\":\"^1.4.0\"}}"
+                .to_owned();
+        let a_base = a_manifest("^1.3.0");
+        let a_merged = a_manifest("^1.4.0");
+        let files = [
+            FileVersions {
+                path: "package.json",
+                base: &root_base,
+                ours: &root_base,
+                theirs: &root_merged,
+                merged: &root_merged,
+            },
+            FileVersions {
+                path: "packages/a/package.json",
+                base: &a_base,
+                ours: &a_base,
+                theirs: &a_merged,
+                merged: &a_merged,
+            },
+        ];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        let recording = RecordingRepo::new(&repo);
+        let found = run(&files, Some(&recording));
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found.iter().any(|f| f.message.contains("packages[\"\"]")));
+        assert!(found
+            .iter()
+            .any(|f| f.message.contains("packages[\"packages/a\"]")));
+        assert_eq!(recording.calls.get(), 1);
+        assert_eq!(
+            recording
+                .paths
+                .borrow()
+                .iter()
+                .filter(|path| path.as_str() == "package-lock.json")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn node_modules_manifest_does_not_request_ancestor_lockfiles() {
+        let base = a_manifest("^1.3.0");
+        let merged = a_manifest("^1.4.0");
+        let files = [FileVersions {
+            path: "node_modules/foo/package.json",
+            base: &base,
+            ours: &base,
+            theirs: &merged,
+            merged: &merged,
+        }];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        let recording = RecordingRepo::new(&repo);
+        assert!(run(&files, Some(&recording)).is_empty());
+        assert_eq!(
+            recording.paths.borrow().as_slice(),
+            [
+                "node_modules/foo/npm-shrinkwrap.json",
+                "node_modules/foo/package-lock.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_and_deleted_workspace_manifests_are_ignored() {
+        let base = a_manifest("^1.3.0");
+        let invalid = "<<<<<<< ours\n{\"dependencies\":{}}".to_owned();
+        let files = [
+            FileVersions {
+                path: "packages/a/package.json",
+                base: &base,
+                ours: &base,
+                theirs: &invalid,
+                merged: &invalid,
+            },
+            FileVersions {
+                path: "packages/b/package.json",
+                base: &base,
+                ours: &base,
+                theirs: "",
+                merged: "",
+            },
+        ];
+        let repo = Repo(vec![("package-lock.json", ws_lock("^1.3.0"))]);
+        assert!(run(&files, Some(&repo)).is_empty());
+    }
+
     /// Files that are not npm manifests or lockfiles, and garbage in them,
     /// give no findings and no panic.
     #[test]
@@ -639,6 +908,13 @@ mod tests {
             },
         ];
         assert!(run(&files, None).is_empty());
+    }
+
+    #[test]
+    fn manifest_ancestor_dirs() {
+        assert_eq!(ancestor_dirs("package.json"), [""]);
+        assert_eq!(ancestor_dirs("a/package.json"), ["a/", ""]);
+        assert_eq!(ancestor_dirs("a/b/package.json"), ["a/b/", "a/", ""]);
     }
 
     #[test]
