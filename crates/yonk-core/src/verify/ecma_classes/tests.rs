@@ -1469,7 +1469,7 @@ fn local_receiver_mentions_name_their_class() {
             js,
             "class C { b() {} }\nclass D { b() {} }\nfunction f() { const i = new C(); const j = new D(); return i.b() + j.b(); }",
             "f",
-            &[],
+            &["C.b", "D.b"],
         ),
         (
             "the file touches the class's prototype",
@@ -1579,4 +1579,455 @@ fn imported_receiver_calls_reach_only_their_class_lineage() {
         let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
         assert_eq!(&got, want, "{path}::{entity}");
     }
+}
+
+/// `this.f.m()` in an instance method or constructor of a top-level class `C`
+/// names a member of `D`'s lineage when field `f` is only ever assigned
+/// instances of `D` during construction, and `C` has no bases, subclasses,
+/// or other writes to `f` (bead yonk-gwjg).
+#[test]
+fn this_field_mentions_name_their_class() {
+    let js = Language::JavaScript;
+    let ts = Language::TypeScript;
+    type FieldCase<'a> = (
+        &'a str,
+        Language,
+        &'a str,
+        &'a str,
+        &'a [&'a str],
+        &'a [&'a str],
+    );
+    // (what, language, source, symbol, its `this_refs`, its `field_refs`)
+    let cases: &[FieldCase] = &[
+        (
+            "constructor assigns `new D()`, another method calls `this.s.toISO()`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "method of `C` shares the same name as `this.s.toISO()`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } toISO() { return this.s.toISO(); } }",
+            "C.toISO",
+            &["C.s", "C.toISO", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "constructor assigns via a local static factory of `D`",
+            js,
+            "class D { static make() { return new D(); } toISO() {} }\nclass C { constructor() { this.s = D.make(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "constructor assigns `D` on multiple branches and ternary",
+            js,
+            "class D { static make() { return new D(); } toISO() {} }\nclass C { constructor(x, y) { if (x) { this.s = new D(); } else { this.s = y ? D.make() : new D(); } } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "arrow function inside instance method preserves `this`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format(xs) { return xs.map(() => this.s.toISO()); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "optional chaining, parens, and TS non-null / type annotations",
+            ts,
+            "class D { toISO(): string { return ''; } }\nclass C { private s: D; constructor() { this.s = new D(); } format(): string { return (this.s!).toISO() + (this.s?.toISO() ?? ''); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "class field initializer without constructor",
+            js,
+            "class D { toISO() {} }\nclass C { s = new D(); format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "imported class `D` (named, aliased, default)",
+            js,
+            "import { DateTime as DT } from './dt.js';\nclass C { constructor() { this.s = new DT(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "DT.toISO"],
+            &["toISO"],
+        ),
+        (
+            "default-imported class `D`",
+            js,
+            "import DateTime from './dt.js';\nclass C { constructor() { this.s = new DateTime(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "DateTime.toISO"],
+            &["toISO"],
+        ),
+        (
+            "call directly inside `constructor` (`C` symbol)",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); this.s.toISO(); } }",
+            "C",
+            &["C.constructor", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "call inside getter (`C.get iso`)",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } get iso() { return this.s.toISO(); } }",
+            "C.get iso",
+            &["C.iso", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "static field `static s = ...` does not poison instance field `s`",
+            js,
+            "class D { toISO() {} }\nclass E { toISO() {} }\nclass C { static s = new E(); constructor() { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "nested class inside method rebinds `this`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format() { return class Nested { g() { return this.s.toISO(); } }; } }",
+            "C.format",
+            &["C.format"],
+            &[],
+        ),
+        (
+            "self-referential `new this()` in constructor",
+            js,
+            "class C { constructor(x) { if (x) this.s = new this(false); } format() { return this.s.toISO(); } toISO() {} }",
+            "C.format",
+            &["C.format", "C.s", "C.toISO"],
+            &["toISO"],
+        ),
+        (
+            "writing a property on `this.s` does not poison `s`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); this.s.tag = 'a'; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "another independent class using field `s` does not poison `C.s`",
+            js,
+            "class D { toISO() {} }\nclass E { toISO() {} }\nclass Other { constructor() { this.s = new E(); } }\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s", "D.toISO"],
+            &["toISO"],
+        ),
+        (
+            "luxon Interval shape: `this.s = config.start` stays broad",
+            js,
+            "class D { toISO() {} }\nclass C { constructor(cfg) { this.s = cfg.start; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "constructor assigns two different classes to `this.s`",
+            js,
+            "class D { toISO() {} }\nclass E { toISO() {} }\nclass C { constructor(x) { this.s = x ? new D() : new E(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "another method reassigns `this.s`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } reset(x) { this.s = x; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "arrow inside another method reassigns `this.s`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } later() { return () => { this.s = {}; }; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "external write `c.s = ...` in the same file",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }\nfunction patch(c, x) { c.s = x; }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "destructuring or augmented assignment to `this.s`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor(o) { this.s = new D(); ({ s: this.s } = o); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "computed write `this[k] = ...` or `Object.assign(this, ...)`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor(opts) { this.s = new D(); Object.assign(this, opts); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "dynamic `this[k] = ...` in a method",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } setField(k, v) { this[k] = v; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "conflicting getter `get s()`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } get s() { return {}; } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "TypeScript parameter property",
+            ts,
+            "class D { toISO() {} }\nclass C { constructor(public s: D = new D()) {} format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "`C` has a base class",
+            js,
+            "class Base {}\nclass D { toISO() {} }\nclass C extends Base { constructor() { super(); this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "`C` has a same-file subclass",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }\nclass Sub extends C {}",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "`C`'s prototype is touched",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }\nC.prototype.x = 1;",
+            "C.format",
+            &[],
+            &[],
+        ),
+        (
+            "`D`'s prototype is touched",
+            js,
+            "class D { toISO() {} }\nD.prototype.x = 1;\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "`static` method has class `this`, not instance `this`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } static format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "plain function inside method rebinds `this`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format(xs) { return xs.map(function () { return this.s.toISO(); }); } }",
+            "C.format",
+            &["C.format"],
+            &[],
+        ),
+        (
+            "name also mentioned another way in the same method",
+            js,
+            "class D { toISO() {} }\nclass C { constructor() { this.s = new D(); } format(o) { return this.s.toISO() + o.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "constructor parameter shadows `D`",
+            js,
+            "class D { toISO() {} }\nclass C { constructor(D) { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "imported `D` re-exported stays broad",
+            js,
+            "import { D } from './d.js';\nexport { D };\nclass C { constructor() { this.s = new D(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+        (
+            "imported factory cannot be checked",
+            js,
+            "import { D } from './d.js';\nclass C { constructor() { this.s = D.make(); } format() { return this.s.toISO(); } }",
+            "C.format",
+            &["C.format", "C.s"],
+            &[],
+        ),
+    ];
+    for (what, lang, src, symbol, want_this, want_field) in cases {
+        let scan = scan_file(*lang, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol} in {:?}", scan.symbols));
+        assert_eq!(sym.this_refs, *want_this, "{what}: this_refs");
+        assert_eq!(sym.field_refs, *want_field, "{what}: field_refs");
+        assert!(
+            sym.refs.iter().any(|r| r == "toISO"),
+            "{what}: {:?}",
+            sym.refs
+        );
+    }
+}
+
+/// The `ts-this-fields` fixture (bead yonk-gwjg): `this.s.toISO()` on a field
+/// assigned `new DateTime(...)` in the constructor reaches only `DateTime.toISO`
+/// (even when the enclosing method is also named `toISO`, and through barrel
+/// and alias imports), while `config.start`, a cross-file subclass overriding
+/// `this.s`, and an unsplit target class keep their plain `toISO` mentions.
+#[test]
+fn this_field_calls_reach_only_their_class_lineage() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-this-fields");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|n| format!("tests/{n}.test.js")).collect()
+    };
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        (
+            "src/duration.js",
+            "Duration.toISO",
+            t(&["config", "iso", "subclass", "whole_target"]),
+        ),
+        (
+            "src/datetime.js",
+            "DateTime.toISO",
+            t(&["aliased", "config", "interval", "same_name", "subclass"]),
+        ),
+        (
+            "src/duration.js",
+            "Duration.toHuman",
+            t(&["aliased", "config", "interval", "same_name", "whole_target"]),
+        ),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
+    }
+}
+
+/// When one symbol calls the same method name on receivers of two classes,
+/// narrowing applies only if every receiver's class resolves to a split class;
+/// if any receiver class stayed whole, the symbol keeps its plain mention.
+#[test]
+fn multi_receiver_narrowing_falls_back_when_any_class_is_whole() {
+    let dir = crate::test_support::TempDir::new("yonk-multi-receiver");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("package.json"), r#"{"name":"multi"}"#).unwrap();
+    std::fs::write(
+        root.join("src/classes.js"),
+        r#"
+export class DateTime { toISO() { return 'T'; } }
+export class Other { toISO() { return 'O'; } }
+export class Duration {
+  static fromMillis() { return new Duration(); }
+  toISO() { return 'PT'; }
+  toHuman() { return '0ms'; }
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/whole.js"),
+        r#"
+export class WholeTarget extends ExternalBase { toISO() { return 'W'; } }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/use.js"),
+        r#"
+import { DateTime, Other } from './classes.js';
+import { WholeTarget } from './whole.js';
+export function bothSplit() {
+  const a = new DateTime();
+  const b = new Other();
+  return a.toISO() + b.toISO();
+}
+export function oneWhole() {
+  const a = new DateTime();
+  const b = new WholeTarget();
+  return a.toISO() + b.toISO();
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/split.test.js"),
+        r#"
+import { bothSplit } from '../src/use.js';
+import { Duration } from '../src/classes.js';
+test('split', () => {
+  expect(Duration.fromMillis().toHuman()).toBe('0ms');
+  expect(bothSplit()).toBe('TO');
+});
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/partial.test.js"),
+        r#"
+import { oneWhole } from '../src/use.js';
+import { Duration } from '../src/classes.js';
+test('partial', () => {
+  expect(Duration.fromMillis().toHuman()).toBe('0ms');
+  expect(oneWhole()).toBe('TW');
+});
+"#,
+    )
+    .unwrap();
+
+    let map = TestMap::build(root, None).expect("builds");
+    let chg = ChangedEntity::entity("src/classes.js", "Duration.toISO");
+    let sel = map.affected(std::slice::from_ref(&chg));
+    assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+    let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+    assert_eq!(
+        got,
+        vec!["tests/partial.test.js"],
+        "explain: {:?}",
+        map.explain(&chg, "tests/split.test.js")
+    );
+
+    let sel_dt = map.affected(&[ChangedEntity::entity("src/classes.js", "DateTime.toISO")]);
+    let got_dt: Vec<String> = sel_dt.tests.into_iter().map(|t| t.path).collect();
+    assert_eq!(got_dt, vec!["tests/partial.test.js", "tests/split.test.js"]);
 }

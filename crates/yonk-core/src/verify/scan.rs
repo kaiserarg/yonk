@@ -93,6 +93,12 @@ pub(crate) struct Symbol {
     /// `Class`, of its bases or of its subclasses, not of any class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub this_refs: Vec<String>,
+    /// Sorted member names in [`this_refs`](Self::this_refs) that depend on
+    /// an instance field `this.f.name` of the enclosing class (bead
+    /// yonk-gwjg): narrowed only when that enclosing class is itself a
+    /// split class with no bases or subclasses in the graph.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_refs: Vec<String>,
 }
 
 /// A class whose methods are split into symbols of their own
@@ -323,6 +329,10 @@ pub(crate) struct ImportScan {
     /// class, with that class: `(class, start byte)`. See
     /// [`Symbol::this_refs`].
     pub this_members: Vec<(String, usize)>,
+    /// Subset of [`this_members`](Self::this_members) byte offsets that came
+    /// from `this.f.name` in an enclosing class's method (bead yonk-gwjg).
+    /// See [`Symbol::field_refs`].
+    pub this_field_sites: Vec<usize>,
     /// Start bytes of top-level statements that run code on import (see
     /// [`FileScan::load_symbols`]).
     pub load_at: Vec<usize>,
@@ -415,9 +425,11 @@ pub(crate) fn scan_parsed(lang: Language, src: &str, parsed: &Parsed) -> Option<
     let mut bare: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut module_bare: BTreeSet<&str> = BTreeSet::new();
     // `this.name` mentions (see `Symbol::this_refs`): symbol -> name ->
-    // class, and the names each symbol also mentions any other way.
+    // classes, and the names each symbol also mentions any other way.
     imports.this_members.sort_unstable_by_key(|(_, at)| *at);
-    let mut this_refs: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
+    imports.this_field_sites.sort_unstable();
+    let mut this_refs: BTreeMap<&str, BTreeMap<&str, BTreeSet<&str>>> = BTreeMap::new();
+    let mut field_refs: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut other_refs: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (_, owner) in &owners {
         if let Some(sym) = owner {
@@ -457,18 +469,25 @@ pub(crate) fn scan_parsed(lang: Language, src: &str, parsed: &Parsed) -> Option<
                         refs.entry(sym).or_default().insert(name);
                         if !imports.this_members.is_empty() {
                             let at = node.start_byte();
-                            match imports.this_members.binary_search_by_key(&at, |(_, a)| *a) {
-                                Ok(i) => {
-                                    let class = imports.this_members[i].0.as_str();
-                                    let classes = this_refs.entry(sym).or_default();
-                                    // Two classes for one name: not one receiver.
-                                    if classes.insert(name, class).is_some_and(|c| c != class) {
-                                        other_refs.entry(sym).or_default().insert(name);
-                                    }
+                            let start = imports.this_members.partition_point(|(_, a)| *a < at);
+                            if imports
+                                .this_members
+                                .get(start)
+                                .is_some_and(|(_, a)| *a == at)
+                            {
+                                let classes =
+                                    this_refs.entry(sym).or_default().entry(name).or_default();
+                                for (class, _) in imports.this_members[start..]
+                                    .iter()
+                                    .take_while(|(_, a)| *a == at)
+                                {
+                                    classes.insert(class.as_str());
                                 }
-                                Err(_) => {
-                                    other_refs.entry(sym).or_default().insert(name);
+                                if imports.this_field_sites.binary_search(&at).is_ok() {
+                                    field_refs.entry(sym).or_default().insert(name);
                                 }
+                            } else {
+                                other_refs.entry(sym).or_default().insert(name);
                             }
                         }
                     }
@@ -581,15 +600,27 @@ pub(crate) fn scan_parsed(lang: Language, src: &str, parsed: &Parsed) -> Option<
                     .map(str::to_string)
                     .collect(),
                 this_refs: {
-                    let other = other_refs.remove(name).unwrap_or_default();
+                    let other = other_refs.get(name);
                     this_refs
                         .remove(name)
                         .into_iter()
                         .flatten()
-                        .filter(|(m, _)| !other.contains(m))
-                        .map(|(m, class)| format!("{class}.{m}"))
+                        .filter(|(m, _)| !other.is_some_and(|o| o.contains(m)))
+                        .flat_map(|(m, classes)| {
+                            classes.into_iter().map(move |class| format!("{class}.{m}"))
+                        })
                         .collect::<BTreeSet<String>>()
                         .into_iter()
+                        .collect()
+                },
+                field_refs: {
+                    let other = other_refs.remove(name).unwrap_or_default();
+                    field_refs
+                        .remove(name)
+                        .into_iter()
+                        .flatten()
+                        .filter(|m| !other.contains(m))
+                        .map(str::to_string)
                         .collect()
                 },
             })

@@ -1,7 +1,9 @@
 //! The dependency graph between `(file, symbol)` nodes, and the backwards
 //! walk that finds the files reaching a change.
 
-use super::scan::{DeferredKey, ForwardEntry, Import, ImportedCalls, ANY_MEMBER, MODULE, NAMES};
+use super::scan::{
+    top_symbol, DeferredKey, ForwardEntry, Import, ImportedCalls, ANY_MEMBER, MODULE, NAMES,
+};
 use super::{support, FileRec, Repo};
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -903,7 +905,9 @@ impl<'a> Members<'a> {
                             r,
                             fi,
                             node,
+                            &s.name,
                             &s.this_refs,
+                            &s.field_refs,
                             &by_member,
                             &mut this_edges,
                         );
@@ -1007,55 +1011,93 @@ impl Members<'_> {
     /// depends on the members called `name` of `C`'s lineage (see
     /// [`Self::lineage`]) instead of every split member of that name.
     /// `by_member` maps a name to the split members of that name, with
-    /// their classes. Returns the names so resolved, sorted; a name whose
-    /// class does not resolve to one split class, either in this file or
-    /// through its imports, is left to its plain mention.
+    /// their classes. Returns the names so resolved, sorted; a name where
+    /// any of its receiver classes does not resolve to one split class,
+    /// either in this file or through its imports, or a `this.f.name` field
+    /// ref whose enclosing class is not a leaf split class without bases or
+    /// subclasses, is left to its plain mention.
+    #[allow(clippy::too_many_arguments)]
     fn this_mentions<'s>(
         &self,
         r: &Resolver,
         file: u32,
         from: u32,
+        sym_name: &str,
         this_refs: &'s [String],
+        field_refs: &[String],
         by_member: &HashMap<&str, Vec<(u32, u32)>>,
         edges: &mut Vec<(u32, u32)>,
     ) -> Vec<&'s str> {
-        let mut named = Vec::new();
-        let mut lineage: Option<(u32, BTreeSet<u32>)> = None;
+        let mut by_name: BTreeMap<&'s str, Vec<&'s str>> = BTreeMap::new();
         for entry in this_refs {
-            let Some((class, name)) = entry.split_once('.') else {
+            if let Some((class, name)) = entry.split_once('.') {
+                by_name.entry(name).or_default().push(class);
+            }
+        }
+        let leaf_owner = (!field_refs.is_empty()).then(|| {
+            r.graph
+                .node(file, top_symbol(None, sym_name))
+                .is_some_and(|owner| {
+                    self.split.contains(&owner)
+                        && self.bases.get(&owner).map_or(true, Vec::is_empty)
+                        && self.subclasses.get(&owner).map_or(true, Vec::is_empty)
+                })
+        });
+        let mut named = Vec::new();
+        let mut lineages: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for (name, classes) in by_name {
+            if field_refs
+                .binary_search_by(|f| f.as_str().cmp(name))
+                .is_ok()
+                && leaf_owner != Some(true)
+            {
                 continue;
-            };
-            let c = match r.graph.node(file, class) {
-                Some(c) if self.split.contains(&c) => c,
-                Some(_) => continue,
-                None => {
-                    // An imported local receiver names its class under the
-                    // import's local name. Resolve aliases and barrels too,
-                    // but narrow only an unambiguous split class: a function,
-                    // whole class, opaque module or whole-file expansion
-                    // keeps the plain mention.
-                    let ids = [class.to_string()];
-                    let mut out = Vec::new();
-                    r.refs(file, &ids, &[], &mut out);
-                    out.sort_unstable();
-                    out.dedup();
-                    match out.as_slice() {
-                        &[c] if self.split.contains(&c) => c,
-                        _ => continue,
+            }
+            let mut resolved = Vec::with_capacity(classes.len());
+            let mut ok = true;
+            for class in classes {
+                let c = match r.graph.node(file, class) {
+                    Some(c) if self.split.contains(&c) => Some(c),
+                    Some(_) => None,
+                    None => {
+                        // An imported local receiver names its class under the
+                        // import's local name. Resolve aliases and barrels too,
+                        // but narrow only an unambiguous split class: a function,
+                        // whole class, opaque module or whole-file expansion
+                        // keeps the plain mention.
+                        let ids = [class.to_string()];
+                        let mut out = Vec::new();
+                        r.refs(file, &ids, &[], &mut out);
+                        out.sort_unstable();
+                        out.dedup();
+                        match out.as_slice() {
+                            &[c] if self.split.contains(&c) => Some(c),
+                            _ => None,
+                        }
+                    }
+                };
+                match c {
+                    Some(c) => resolved.push(c),
+                    None => {
+                        ok = false;
+                        break;
                     }
                 }
-            };
+            }
+            if !ok {
+                continue;
+            }
             named.push(name);
             let Some(members) = by_member.get(name) else {
                 continue;
             };
-            // One class per symbol in practice: compute its lineage once.
-            let classes = match &lineage {
-                Some((k, set)) if *k == c => set,
-                _ => &lineage.insert((c, self.lineage(c))).1,
-            };
+            resolved.sort_unstable();
+            resolved.dedup();
+            for &c in &resolved {
+                lineages.entry(c).or_insert_with(|| self.lineage(c));
+            }
             for &(owner, m) in members {
-                if m != from && classes.contains(&owner) {
+                if m != from && resolved.iter().any(|c| lineages[c].contains(&owner)) {
                     edges.push((from, m));
                 }
             }
