@@ -37,7 +37,7 @@
 //!    parameter properties, instance methods or unreadable members (see the
 //!    `fields` module).
 //! 6. [`FindingKind::LockfileMismatch`]: a merged npm lockfile whose
-//!    `packages[""]` (or a workspace entry) no longer matches the merged
+//!    recorded specs or installed versions (including v1) disagree with the merged
 //!    `package.json`, which `npm ci` rejects (see the `npm_lock` module).
 //!
 //! Findings are warnings: they never change a merge result. The merge driver

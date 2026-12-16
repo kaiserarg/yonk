@@ -216,3 +216,39 @@ fn check_is_clear_when_the_lockfile_agrees() {
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
     assert_eq!(json(&out)["findings"], serde_json::json!([]));
 }
+
+#[test]
+fn pr_checks_installed_ranges_in_legacy_and_modern_locks() {
+    for version in [1, 2, 3] {
+        let r = Repo::new(&format!("ranges-{version}"));
+        let lock = |installed: &str| {
+            if version == 1 {
+                serde_json::json!({"lockfileVersion":1,"dependencies":{"foo":{"version":installed}}})
+            } else {
+                serde_json::json!({"lockfileVersion":version,"packages":{
+                    "":{"dependencies":{"foo":"^1.2.0"}},
+                    "node_modules/foo":{"version":installed}
+                }})
+            }.to_string()
+        };
+        r.write("package.json", r#"{"dependencies":{"foo":"^1.2.0"}}"#);
+        r.write("package-lock.json", &lock("1.2.0"));
+        r.commit("base");
+        r.git(&["checkout", "-qb", "deps"]);
+        for (installed, code) in [("2.0.0", 2), ("1.9.0", 0)] {
+            r.write("package-lock.json", &lock(installed));
+            r.commit(installed);
+            let out = r.check(&["--base", "main", "--head", "deps", "--json"]);
+            assert_eq!(out.status.code(), Some(code), "{}", stdout(&out));
+            let doc = json(&out);
+            if code == 2 {
+                let f = &doc["findings"][0];
+                assert_eq!(f["kind"], "lockfile-mismatch");
+                assert_eq!(f["path"], "package-lock.json");
+                assert_eq!(f["symbol"], "foo");
+            } else {
+                assert_eq!(doc["findings"], serde_json::json!([]));
+            }
+        }
+    }
+}
