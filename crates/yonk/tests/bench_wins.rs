@@ -14,7 +14,7 @@ mod test_support;
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 /// The bead's floor: at least this many cases, across TS/JS and Go.
 const MIN_CASES: usize = 12;
@@ -83,7 +83,10 @@ fn bench_wins_merge_clean_with_the_expected_bytes() {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("yonk-bench-wins-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&scratch.0);
-    std::fs::create_dir_all(&scratch.0).unwrap();
+    enospc::io_ok(
+        std::fs::create_dir_all(&scratch.0),
+        "creating a scratch dir",
+    );
     // A private snapshot of yonk, not cargo's binary (bead yonk-ofn4).
     let yonk = YonkSnapshot::new(&scratch.0.join("bin"));
 
@@ -91,22 +94,27 @@ fn bench_wins_merge_clean_with_the_expected_bytes() {
     for c in &cases {
         let src = |stem: &str| c.dir.join(format!("{stem}.{}", c.ext));
         let work = scratch.0.join(&c.name);
-        std::fs::create_dir_all(&work).unwrap();
+        enospc::io_ok(std::fs::create_dir_all(&work), "creating a scratch dir");
         let file = |stem: &str| work.join(format!("{stem}.{}", c.ext));
         for stem in ["base", "ours", "theirs"] {
-            std::fs::copy(src(stem), file(stem)).unwrap();
+            enospc::io_ok(
+                std::fs::copy(src(stem), file(stem)),
+                "copying a fixture file",
+            );
         }
 
         // Still a win: git's own line merge conflicts on these files.
-        let git = Command::new("git")
-            .args(["merge-file", "-p", "-q"])
-            .arg(src("ours"))
-            .arg(src("base"))
-            .arg(src("theirs"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", scratch.0.join("no-gitconfig"))
-            .output()
-            .expect("git runs");
+        let git = enospc::output_ok(
+            Command::new("git")
+                .args(["merge-file", "-p", "-q"])
+                .arg(src("ours"))
+                .arg(src("base"))
+                .arg(src("theirs"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", scratch.0.join("no-gitconfig"))
+                .output(),
+            "running git merge-file",
+        );
         if !matches!(git.status.code(), Some(n) if n > 0) {
             failures.push(format!(
                 "{}: git merge-file no longer conflicts ({:?}), not a win",
@@ -116,19 +124,20 @@ fn bench_wins_merge_clean_with_the_expected_bytes() {
         }
 
         // The merge driver, as git calls it: the result goes to OURS.
-        let out = yonk
-            .command()
-            .args(["merge", "--marker-size", "7"])
-            .arg(file("base"))
-            .arg(file("ours"))
-            .arg(file("theirs"))
-            .arg(&c.path)
-            .current_dir(&work)
-            .env("YONK_STATS", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", scratch.0.join("no-gitconfig"))
-            .output()
-            .expect("yonk runs");
+        let out = enospc::output_ok(
+            yonk.command()
+                .args(["merge", "--marker-size", "7"])
+                .arg(file("base"))
+                .arg(file("ours"))
+                .arg(file("theirs"))
+                .arg(&c.path)
+                .current_dir(&work)
+                .env("YONK_STATS", "0")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", scratch.0.join("no-gitconfig"))
+                .output(),
+            "running the merge driver",
+        );
         let merged = std::fs::read(file("ours")).unwrap();
         let expected = std::fs::read(src("expected")).unwrap();
         if out.status.code() != Some(0) {

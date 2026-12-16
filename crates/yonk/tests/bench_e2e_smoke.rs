@@ -9,6 +9,7 @@
 mod test_support;
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
+use yonk_snapshot::enospc;
 
 use std::process::Command;
 
@@ -19,17 +20,19 @@ fn e2e_bench_suite_and_smoke_run_pass_offline() {
     // merge driver (support/yonk_snapshot.rs).
     let bin = std::env::temp_dir().join(format!("yonk-bench-e2e-smoke-{}", std::process::id()));
     let yonk = yonk_snapshot::YonkSnapshot::new(&bin);
-    let out = Command::new("python3")
-        .args(["-m", "unittest", "discover", "-s", "bench/e2e", "-q"])
-        .current_dir(&root)
-        .env("YONK_BIN", yonk.path())
-        .env("YONK_E2E_REQUIRE_YONK", "1")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .expect("python3 is installed");
+    let out = enospc::output_ok(
+        Command::new("python3")
+            .args(["-m", "unittest", "discover", "-s", "bench/e2e", "-q"])
+            .current_dir(&root)
+            .env("YONK_BIN", yonk.path())
+            .env("YONK_E2E_REQUIRE_YONK", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output(),
+        "running the bench/e2e suite",
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),

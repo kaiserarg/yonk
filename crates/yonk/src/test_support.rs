@@ -1,6 +1,7 @@
 //! Test-only helpers (a copy of `yonk-core/src/test_support.rs`, whose unit
-//! tests cover it) shared by unit tests (`#[cfg(test)] mod test_support`)
-//! and integration tests (`#[path = "../src/test_support.rs"] mod test_support;`).
+//! tests cover it; `TempDir::try_new` is this crate's addition, bead
+//! yonk-6tbj) shared by unit tests (`#[cfg(test)] mod test_support`) and
+//! integration tests (`#[path = "../src/test_support.rs"] mod test_support;`).
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +40,13 @@ pub struct TempDir(PathBuf);
 impl TempDir {
     /// Creates `yonk-<tag>-<pid>-<n>`, clearing any leftover of that name.
     pub fn new(tag: &str) -> TempDir {
+        Self::try_new(tag).expect("create a scratch dir under the temp dir")
+    }
+
+    /// Like [`new`], but fallible, so a caller can tell a full disk from a
+    /// real failure (see `tests/support/enospc.rs`, bead yonk-6tbj):
+    /// `Err` is the raw I/O error, the caller's to classify.
+    pub fn try_new(tag: &str) -> std::io::Result<TempDir> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
@@ -47,8 +55,8 @@ impl TempDir {
             N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create a scratch dir under the temp dir");
-        TempDir(path)
+        std::fs::create_dir_all(&path)?;
+        Ok(TempDir(path))
     }
 
     /// The directory's path.

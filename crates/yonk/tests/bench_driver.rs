@@ -6,7 +6,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -25,7 +25,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-driver-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo", "drivers"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -45,8 +48,14 @@ impl Sandbox {
     fn driver(&self, name: &str, body: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
         let p = self.root.join("drivers").join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        enospc::io_ok(
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")),
+            "writing the driver script",
+        );
+        enospc::io_ok(
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)),
+            "making the driver script executable",
+        );
         p.to_str().unwrap().to_owned()
     }
 
@@ -74,7 +83,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -89,7 +98,10 @@ impl Sandbox {
 
     fn write_commit(&mut self, files: &[(&str, &str)], msg: &str) {
         for (path, content) in files {
-            std::fs::write(self.repo().join(path), content).unwrap();
+            enospc::io_ok(
+                std::fs::write(self.repo().join(path), content),
+                "writing a test file",
+            );
         }
         self.date += 60;
         self.git(&["add", "-A"]);
@@ -113,7 +125,10 @@ impl Sandbox {
         let out = self.git_out(&["merge", "-q", "--no-ff", "--no-edit", name]);
         assert!(!out.status.success(), "expected git to conflict on {name}");
         for (path, content) in human {
-            std::fs::write(self.repo().join(path), content).unwrap();
+            enospc::io_ok(
+                std::fs::write(self.repo().join(path), content),
+                "writing a test file",
+            );
         }
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "--no-edit"]);
@@ -124,7 +139,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).arg("bench").args(extra);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(
             out.status.success(),
             "yonk bench {extra:?}: {}",
@@ -434,13 +449,13 @@ fn external_driver_gets_no_yonk_engine_verdicts() {
 fn exec_driver_takes_paths_starting_with_a_dash() {
     let sb = Sandbox::new("dash");
     let a = sb.root.join("tmp").join("a");
-    std::fs::write(&a, "x\n").unwrap();
+    enospc::io_ok(std::fs::write(&a, "x\n"), "writing a test file");
     let mut c = sb.yonk.command();
     c.args(["bench", "--driver", "true %P", "--exec-driver", "o"])
         .arg(&a)
         .args(["b", "-x.js", "7"]);
     sb.env(&mut c);
-    let out = c.output().unwrap();
+    let out = enospc::output_ok(c.output(), "running yonk bench");
     assert!(
         out.status.success(),
         "{}",

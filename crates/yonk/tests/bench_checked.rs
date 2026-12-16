@@ -3,7 +3,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -26,7 +26,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-checked-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -66,7 +69,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -83,8 +86,8 @@ impl Sandbox {
         for (path, content) in changes {
             let p = self.repo().join(path);
             match content {
-                Some(bytes) => std::fs::write(p, bytes).unwrap(),
-                None => std::fs::remove_file(p).unwrap(),
+                Some(bytes) => enospc::io_ok(std::fs::write(p, bytes), "writing a test file"),
+                None => enospc::io_ok(std::fs::remove_file(p), "deleting a test file"),
             }
         }
         self.date += 60;
@@ -122,7 +125,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).args(["bench", "--json"]);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(
             out.status.success(),
             "{}",
@@ -135,7 +138,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).args(["bench"]);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(out.status.success());
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
@@ -243,8 +246,12 @@ fn bench_check_reads_unchanged_go_mod_from_the_repository() {
         let mut sb = Sandbox::new(&format!("gomod-{broken}"));
         let main =
             format!("package main\n\nimport \"{imp}\"\n\nfunc Main() int {{\n\treturn 0\n}}\n");
-        std::fs::create_dir_all(sb.repo().join("util")).unwrap();
-        std::fs::create_dir_all(sb.repo().join("cmd")).unwrap();
+        for d in ["util", "cmd"] {
+            enospc::io_ok(
+                std::fs::create_dir_all(sb.repo().join(d)),
+                "creating the test sandbox",
+            );
+        }
         sb.apply(
             &[
                 ("go.mod", Some(b"module example.com/m\n\ngo 1.22\n")),

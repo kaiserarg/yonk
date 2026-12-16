@@ -3,7 +3,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -26,7 +26,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-why-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -66,7 +69,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -83,8 +86,8 @@ impl Sandbox {
         for (path, content) in changes {
             let p = self.repo().join(path);
             match content {
-                Some(bytes) => std::fs::write(p, bytes).unwrap(),
-                None => std::fs::remove_file(p).unwrap(),
+                Some(bytes) => enospc::io_ok(std::fs::write(p, bytes), "writing a test file"),
+                None => enospc::io_ok(std::fs::remove_file(p), "deleting a test file"),
             }
         }
         self.date += 60;
@@ -123,7 +126,7 @@ impl Sandbox {
         c.current_dir(self.repo())
             .args(["bench", "--why", "--json"]);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(
             out.status.success(),
             "{}",
@@ -136,7 +139,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).args(["bench", "--why"]);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(out.status.success());
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
@@ -389,7 +392,7 @@ fn bench_without_why_has_no_why_key() {
     let mut c = sb.yonk.command();
     c.current_dir(sb.repo()).args(["bench", "--json"]);
     sb.env(&mut c);
-    let out = c.output().unwrap();
+    let out = enospc::output_ok(c.output(), "running yonk bench");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v.get("why").is_none());
     assert!(v["merges"][0].get("why").is_none());

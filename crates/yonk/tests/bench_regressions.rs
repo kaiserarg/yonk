@@ -35,7 +35,7 @@ mod test_support;
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -155,20 +155,22 @@ fn tmpdir(name: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("yonk-bench-regress-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    enospc::io_ok(std::fs::create_dir_all(&dir), "creating a scratch dir");
     dir
 }
 
 /// Is `git merge-file` (git's plain line merge) clean on the fixture?
 fn git_merge_file_clean(f: &Fixture) -> bool {
-    let out = Command::new("git")
-        .arg("merge-file")
-        .arg("-p")
-        .arg(f.file("ours"))
-        .arg(f.file("base"))
-        .arg(f.file("theirs"))
-        .output()
-        .expect("git is installed");
+    let out = enospc::output_ok(
+        Command::new("git")
+            .arg("merge-file")
+            .arg("-p")
+            .arg(f.file("ours"))
+            .arg(f.file("base"))
+            .arg(f.file("theirs"))
+            .output(),
+        "running git merge-file",
+    );
     match out.status.code() {
         Some(0) => true,
         Some(n) if (1..=127).contains(&n) => false,
@@ -191,21 +193,22 @@ fn yonk_merge(f: &Fixture) -> (bool, String) {
     let output = dir.join(format!("merged.{}", f.ext));
     // A private snapshot: cargo relinking its binary mid-run can't reach it.
     let yonk = YonkSnapshot::new(&dir.join("bin"));
-    let out = yonk
-        .command()
-        .env("YONK_STATS", "0")
-        .env("YONK_PARSE_CLOCK", "0")
-        .arg("merge")
-        .arg("--conflict-style")
-        .arg("merge")
-        .arg("--output")
-        .arg(&output)
-        .arg(f.file("base"))
-        .arg(f.file("ours"))
-        .arg(f.file("theirs"))
-        .arg(format!("file.{}", f.ext))
-        .output()
-        .expect("run yonk merge");
+    let out = enospc::output_ok(
+        yonk.command()
+            .env("YONK_STATS", "0")
+            .env("YONK_PARSE_CLOCK", "0")
+            .arg("merge")
+            .arg("--conflict-style")
+            .arg("merge")
+            .arg("--output")
+            .arg(&output)
+            .arg(f.file("base"))
+            .arg(f.file("ours"))
+            .arg(f.file("theirs"))
+            .arg(format!("file.{}", f.ext))
+            .output(),
+        "running yonk merge",
+    );
     let merged = std::fs::read_to_string(&output)
         .unwrap_or_else(|e| panic!("{}: no merge output: {e}", f.name));
     let _ = std::fs::remove_dir_all(&dir);
@@ -423,14 +426,17 @@ fn bench_regressions_check_detects_pass_and_fail() {
                       e: Expect,
                       caught: Option<&str>| {
         let d = dir.join(name);
-        std::fs::create_dir_all(&d).unwrap();
+        enospc::io_ok(std::fs::create_dir_all(&d), "creating a scratch dir");
         for (stem, text) in [
             ("base", base),
             ("ours", ours),
             ("theirs", theirs),
             ("expected", expected),
         ] {
-            std::fs::write(d.join(format!("{stem}.py")), text).unwrap();
+            enospc::io_ok(
+                std::fs::write(d.join(format!("{stem}.py")), text),
+                "writing a fixture file",
+            );
         }
         Fixture {
             name: name.into(),
