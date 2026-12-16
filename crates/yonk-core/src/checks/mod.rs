@@ -298,6 +298,11 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// Such files are only consulted, never checked, and never count as a
 /// place a symbol is still used.
 pub trait RepoFiles {
+    /// Candidate workspace manifests in this revision, repository-relative.
+    fn package_manifests(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The text of each repository-relative path, in order: `None` for a
     /// path that does not exist or cannot be read as text.
     fn read(&self, paths: &[String]) -> Vec<Option<String>>;
@@ -311,9 +316,9 @@ pub trait RepoFiles {
 /// pass-through decorator there (bead yonk-hpd5), and, when a merged
 /// `package.json` lost a declaration, each unchanged `package.json` above a
 /// script of the merge (bead yonk-o8vv), and the unchanged `package.json`
-/// or npm lockfile beside a changed one (bead yonk-g848). At most two calls
+/// or npm lockfile beside a changed one (bead yonk-g848). At most three calls
 /// to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
-/// one for the lockfile check), and none when no such file is wanted.
+/// one for workspace members after listing paths, one for the lockfile check), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -403,8 +408,8 @@ fn check_merge_threads(
         rebound_imports: false,
     };
     let mut out = run(&analyses, &opaque, &context);
-    if let Some(m) = &manifests {
-        npm_deps::missing_dependencies(m, &npm_repo, &analyses, &mut out);
+    if let Some(m) = manifests {
+        npm_deps::missing_dependencies(m, &npm_repo, repo, &analyses, &mut out);
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     out.sort();

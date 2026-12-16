@@ -26,6 +26,9 @@
 //! markers) makes the packages it governs unknown, and they are not
 //! reported; so does a merged source file with a syntax error.
 //!
+//! Workspace roots also supply matched member names. Explicit TypeScript
+//! type imports and re-exports may use DefinitelyTyped declarations.
+//! Workspace discovery lists repository paths and batches member reads.
 //! Cost: only `package.json` files are read up front, and only when one of
 //! them lost a declaration that a side had does any source file's tree get
 //! walked, once per version.
@@ -47,135 +50,218 @@ const SECTIONS: [&str; 4] = [
     "optionalDependencies",
 ];
 
-/// A `package.json`'s declared packages per version (base, ours, theirs,
-/// merged): `None` when that version does not parse.
-type Declared = [Option<BTreeSet<String>>; 4];
+#[derive(Clone, Default)]
+struct Manifest {
+    deps: BTreeSet<String>,
+    name: Option<String>,
+    workspace: Workspace,
+}
 
-/// The `package.json` files of a merge, by directory (`""` for the root).
+/// Directory patterns of one npm workspace, relative to its manifest.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Workspace(Vec<(bool, crate::policy::Glob)>);
+
+impl Workspace {
+    /// Only roots with usable positive patterns require a tree listing.
+    pub fn from_manifest(text: &str) -> Option<Self> {
+        let workspace = declared(text)?.workspace;
+        (!workspace.0.is_empty()).then_some(workspace)
+    }
+
+    /// Whether a repository manifest belongs to this root.
+    pub fn includes(&self, root: &str, path: &str) -> bool {
+        let (Some(root), Some(dir)) = (manifest_dir(root), manifest_dir(path)) else {
+            return false;
+        };
+        self.matches(root, dir)
+    }
+
+    fn matches(&self, root: &str, dir: &str) -> bool {
+        let relative = if root.is_empty() {
+            dir
+        } else {
+            let Some(rest) = dir.strip_prefix(root).and_then(|s| s.strip_prefix('/')) else {
+                return false;
+            };
+            rest
+        };
+        if dir
+            .split('/')
+            .any(|s| matches!(s, "" | "." | ".." | "node_modules"))
+        {
+            return false;
+        }
+        self.0
+            .iter()
+            .rev()
+            .find(|(_, glob)| glob.matches(relative))
+            .is_some_and(|(include, _)| *include)
+    }
+}
+
+type Declared = [Option<Manifest>; 4];
+
 pub(super) struct Manifests {
-    changed: Vec<(String, Declared)>,
+    dirs: HashMap<String, Declared>,
+    member_loss: bool,
 }
 
 impl Manifests {
-    /// The merge's `package.json` files, or `None` when none of them lost,
-    /// in the merged result, a package that ours or theirs declares (the
-    /// common case: then nothing else is read or walked).
-    pub(super) fn of(files: &[FileVersions]) -> Option<Manifests> {
-        let mut changed = Vec::new();
+    pub(super) fn of(files: &[FileVersions]) -> Option<Self> {
+        let mut dirs = HashMap::new();
         let mut lost = false;
+        let mut member_loss = false;
         for f in files {
             let Some(dir) = manifest_dir(f.path) else {
                 continue;
             };
-            let declared = [f.base, f.ours, f.theirs, f.merged].map(declared);
-            if let Some(merged) = &declared[MERGED] {
-                lost |= declared[1..3]
-                    .iter()
-                    .flatten()
-                    .any(|side| side.iter().any(|p| !merged.contains(p)));
+            let versions = [f.base, f.ours, f.theirs, f.merged].map(declared);
+            if let Some(merged) = &versions[MERGED] {
+                for side in versions[1..3].iter().flatten() {
+                    member_loss |=
+                        !dir.is_empty() && side.name.is_some() && side.name != merged.name;
+                    lost |= !side.deps.is_subset(&merged.deps)
+                        || side.workspace != merged.workspace && !side.workspace.0.is_empty();
+                }
             }
-            changed.push((dir.to_string(), declared));
+            dirs.insert(dir.to_owned(), versions);
         }
-        lost.then_some(Manifests { changed })
+        (lost || member_loss).then_some(Self { dirs, member_loss })
     }
 
-    /// The `package.json` paths in the directory of a JavaScript or
-    /// TypeScript file of the merge, or above it, that the merge did not
-    /// change, for files a changed one governs: they may still declare a
-    /// package a changed one dropped (a workspace root).
     pub(super) fn unchanged_wanted(&self, files: &[FileVersions]) -> Vec<String> {
-        let changed: BTreeSet<&str> = self.changed.iter().map(|(d, _)| d.as_str()).collect();
         let mut wanted = BTreeSet::new();
         for f in files.iter().filter(|f| is_script(f.path)) {
             let dirs = ancestors(f.path);
-            if !dirs.iter().any(|d| changed.contains(d)) {
-                continue;
-            }
-            for d in dirs.iter().filter(|d| !changed.contains(*d)) {
-                wanted.insert(manifest_path(d));
+            if self.member_loss || dirs.iter().any(|d| self.dirs.contains_key(*d)) {
+                wanted.extend(
+                    dirs.into_iter()
+                        .filter(|d| !self.dirs.contains_key(*d))
+                        .map(manifest_path),
+                );
             }
         }
         wanted.into_iter().collect()
     }
-}
 
-/// Report imports a side added of packages no merged `package.json` above
-/// the file declares. `unchanged` holds the texts read for
-/// [`Manifests::unchanged_wanted`]: `(path, Some(text))`, or `None` for a
-/// path that does not exist.
-pub(super) fn missing_dependencies(
-    manifests: &Manifests,
-    unchanged: &[(&str, Option<&str>)],
-    files: &[FileAnalysis],
-    out: &mut Vec<Finding>,
-) {
-    let unchanged: HashMap<&str, Option<Option<BTreeSet<String>>>> = unchanged
-        .iter()
-        .filter_map(|(path, text)| Some((manifest_dir(path)?, text.map(declared))))
-        .collect();
-    for f in files {
-        let mut found = Vec::new();
-        file_missing(manifests, &unchanged, f, &mut found);
-        out.extend(found.into_iter().map(|(finding, _)| finding));
+    fn add_unchanged(&mut self, path: &str, text: &str) {
+        if let Some(dir) = manifest_dir(path) {
+            self.dirs.entry(dir.to_owned()).or_insert_with(|| {
+                let manifest = declared(text);
+                std::array::from_fn(|_| manifest.clone())
+            });
+        }
+    }
+
+    // Resolve members before walking scripts. Only their own names become
+    // available at the root, never their dependencies.
+    fn resolve(&mut self) {
+        for v in 0..4 {
+            let names: Vec<_> = self
+                .dirs
+                .iter()
+                .filter_map(|(dir, versions)| {
+                    Some((dir.clone(), versions[v].as_ref()?.name.clone()?))
+                })
+                .collect();
+            for (root, versions) in &mut self.dirs {
+                let Some(m) = &mut versions[v] else { continue };
+                if !m.workspace.0.is_empty() {
+                    for (dir, name) in &names {
+                        if m.workspace.matches(root, dir) {
+                            m.deps.insert(name.clone());
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/// [`missing_dependencies`] for one file: each finding with the side that
-/// added the import.
+pub(super) fn missing_dependencies(
+    mut manifests: Manifests,
+    unchanged: &[(&str, Option<&str>)],
+    repo: Option<&dyn super::RepoFiles>,
+    files: &[FileAnalysis],
+    out: &mut Vec<Finding>,
+) {
+    for &(path, text) in unchanged {
+        if let Some(text) = text {
+            manifests.add_unchanged(path, text);
+        }
+    }
+    if let Some(repo) = repo {
+        let ancestors_of_scripts: BTreeSet<_> = files
+            .iter()
+            .filter_map(|f| f.path)
+            .filter(|p| is_script(p))
+            .flat_map(ancestors)
+            .collect();
+        let roots: Vec<_> = manifests
+            .dirs
+            .iter()
+            .filter(|(dir, _)| ancestors_of_scripts.contains(dir.as_str()))
+            .flat_map(|(dir, versions)| {
+                versions
+                    .iter()
+                    .flatten()
+                    .filter(|m| !m.workspace.0.is_empty())
+                    .map(move |m| (dir, &m.workspace))
+            })
+            .collect();
+        if !roots.is_empty() {
+            let paths: Vec<_> = repo
+                .package_manifests()
+                .into_iter()
+                .filter(|p| {
+                    manifest_dir(p).is_some_and(|dir| {
+                        !manifests.dirs.contains_key(dir)
+                            && roots.iter().any(|(root, w)| w.matches(root, dir))
+                    })
+                })
+                .collect();
+            if !paths.is_empty() {
+                for (path, text) in paths.iter().zip(repo.read(&paths)) {
+                    if let Some(text) = text {
+                        manifests.add_unchanged(path, &text);
+                    }
+                }
+            }
+        }
+    }
+    manifests.resolve();
+    for f in files {
+        let mut found = Vec::new();
+        file_missing(&manifests, f, &mut found);
+        out.extend(found.into_iter().map(|(finding, _, _)| finding));
+    }
+}
+
 fn file_missing(
     manifests: &Manifests,
-    unchanged: &HashMap<&str, Option<Option<BTreeSet<String>>>>,
     f: &FileAnalysis,
-    out: &mut Vec<(Finding, MergeSide)>,
+    out: &mut Vec<(Finding, MergeSide, bool)>,
 ) {
     let Some(path) = f.path.filter(|p| is_script(p)) else {
         return;
     };
-    let dirs = ancestors(path);
-    let governing: Vec<&Declared> = manifests
-        .changed
-        .iter()
-        .filter(|(d, _)| dirs.contains(&d.as_str()))
-        .map(|(_, decl)| decl)
+    let governing: Vec<_> = ancestors(path)
+        .into_iter()
+        .filter_map(|d| manifests.dirs.get(d))
         .collect();
-    // Packages a side declares that the merged result lost; nothing to
-    // look for in this file otherwise.
-    let mut lost: BTreeSet<&str> = BTreeSet::new();
-    for decl in &governing {
-        if let Some(merged) = &decl[MERGED] {
-            for side in decl[1..3].iter().flatten() {
-                lost.extend(
-                    side.iter()
-                        .map(String::as_str)
-                        .filter(|p| !merged.contains(*p)),
-                );
-            }
-        }
-    }
-    if lost.is_empty() {
-        return;
-    }
-    // Unknown (a manifest that does not parse) is never reported.
-    let mut merged_decl: Vec<&BTreeSet<String>> = Vec::new();
-    let mut unknown = false;
-    for decl in &governing {
-        match &decl[MERGED] {
-            Some(m) => merged_decl.push(m),
-            None => unknown = true,
-        }
-    }
-    for d in &dirs {
-        match unchanged.get(d) {
-            Some(Some(Some(m))) => merged_decl.push(m),
-            Some(Some(None)) => unknown = true,
-            _ => {}
-        }
-    }
-    if unknown {
-        return;
-    }
-    lost.retain(|p| !merged_decl.iter().any(|m| m.contains(*p)));
-    if lost.is_empty() {
+    let has = |v: usize, pkg: &str| {
+        governing
+            .iter()
+            .any(|d| d[v].as_ref().is_some_and(|m| m.deps.contains(pkg)))
+    };
+    if governing.iter().any(|d| d[MERGED].is_none())
+        || !governing.iter().any(|d| {
+            d[1..3]
+                .iter()
+                .flatten()
+                .any(|m| m.deps.iter().any(|p| !has(MERGED, p)))
+        })
+    {
         return;
     }
     let Some(imports) = import_counts(f) else {
@@ -183,20 +269,41 @@ fn file_missing(
     };
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (y, x) = (side.version(), side.other().version());
-        for &pkg in &lost {
-            let n = |v: usize| imports[v].get(pkg).copied().unwrap_or(0);
-            let declared_by =
-                |v: usize, d: &Declared| d[v].as_ref().is_some_and(|s| s.contains(pkg));
-            if n(y) <= n(BASE) || n(MERGED) <= n(x) || !governing.iter().any(|d| declared_by(y, d))
-            {
+        for &(pkg, type_only) in imports[y].keys().collect::<BTreeSet<_>>() {
+            let n = |v: usize| imports[v].get(&(pkg, type_only)).copied().unwrap_or(0);
+            if n(y) <= n(BASE) || n(MERGED) <= n(x) || has(MERGED, pkg) {
                 continue;
             }
-            let removed = governing
-                .iter()
-                .any(|d| declared_by(BASE, d) && d[x].as_ref().is_some_and(|s| !s.contains(pkg)));
+            let types = type_only
+                .then(|| format!("@types/{}", pkg.trim_start_matches('@').replace('/', "__")));
+            if types.as_deref().is_some_and(|t| has(MERGED, t)) {
+                continue;
+            }
+            let providers = [Some(pkg), types.as_deref()];
+            let mut candidates = providers.into_iter().flatten().filter(|p| has(y, p));
+            // A replacement on the other side means the resolution dropped
+            // the last provider, even if the original declaration disappeared.
+            let removed_provider = candidates.clone().find(|p| {
+                has(BASE, p)
+                    && !providers.iter().flatten().any(|q| has(x, q))
+                    && governing.iter().all(|d| d[x].is_some())
+            });
+            let Some(provider) = removed_provider.or_else(|| candidates.next()) else {
+                continue;
+            };
+            let removed = removed_provider.is_some();
             let extra = n(MERGED) - n(x);
             let imports = if extra == 1 { "an import" } else { "imports" };
-            let message = if removed {
+            let message = if provider != pkg {
+                if removed {
+                    format!("{} removed `{provider}` from package.json, but {} added {imports} of `{pkg}` that the merge kept",side.other().name(),side.name())
+                } else {
+                    format!(
+                        "{} added {imports} of `{pkg}`, but the merge dropped `{provider}`",
+                        side.name()
+                    )
+                }
+            } else if removed {
                 format!(
                     "{} removed `{pkg}` from package.json, but {} added {imports} of it \
                      that the merge kept",
@@ -217,7 +324,7 @@ fn file_missing(
                 side: removed.then_some(side.other()),
                 message,
             };
-            out.push((finding, side));
+            out.push((finding, side, type_only));
         }
     }
 }
@@ -270,7 +377,8 @@ pub fn manifest_paths(path: &str) -> Vec<String> {
 
 /// `missing_dependencies` for one script of a merge, for the merge
 /// driver, which sees one file at a time (bead yonk-jmjg). `manifests`
-/// holds every `package.json` of [`manifest_paths`] in each version
+/// holds every `package.json` of [`manifest_paths`] and matching workspace
+/// members in each version
 /// (empty where a version lacks it), changed by the merge or not: an
 /// unchanged one that still declares the package (a workspace root) clears
 /// the finding. `None` when the script's versions cannot be analyzed (too
@@ -281,17 +389,18 @@ pub fn script_missing_imports(
     script: &FileVersions,
     manifests: &[FileVersions],
 ) -> Option<Vec<MissingImport>> {
-    let Some(m) = Manifests::of(manifests) else {
+    let Some(mut m) = Manifests::of(manifests) else {
         return Some(Vec::new());
     };
     let f = super::analyze_file(script)?;
     let mut found = Vec::new();
-    file_missing(&m, &HashMap::new(), &f, &mut found);
+    m.resolve();
+    file_missing(&m, &f, &mut found);
     Some(
         found
             .into_iter()
-            .map(|(finding, added_by)| {
-                let ranges = import_ranges(&f, &finding.symbol);
+            .map(|(finding, added_by, type_only)| {
+                let ranges = import_ranges(&f, &finding.symbol, type_only);
                 MissingImport {
                     finding,
                     added_by,
@@ -303,13 +412,13 @@ pub fn script_missing_imports(
 }
 
 /// Byte ranges of the imports of `pkg` in the merged version of `f`.
-fn import_ranges(f: &FileAnalysis, pkg: &str) -> Vec<Range<usize>> {
+fn import_ranges(f: &FileAnalysis, pkg: &str, type_only: bool) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let (Some(tree), src) = (f.trees[MERGED].as_deref(), f.src[MERGED]) else {
         return out;
     };
     super::walk(tree, |node| {
-        if specifier(node, src).and_then(package_name) == Some(pkg) {
+        if specifier(node, src, f.lang) == Some((pkg, type_only)) {
             out.push(node.byte_range());
         }
     });
@@ -404,8 +513,9 @@ pub fn conflict_imports(
 
 /// Imports per package, per version; `None` when a version has no tree or
 /// the merged one has a syntax error.
-fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<[HashMap<&'a str, usize>; 4]> {
-    let mut counts: [HashMap<&'a str, usize>; 4] = Default::default();
+type Counts<'a> = [HashMap<(&'a str, bool), usize>; 4];
+fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<Counts<'a>> {
+    let mut counts: Counts = Default::default();
     for (v, c) in counts.iter_mut().enumerate() {
         let tree = f.trees[v].as_deref()?;
         if v == MERGED && tree.root_node().has_error() {
@@ -413,7 +523,7 @@ fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<[HashMap<&'a str, usize>; 4
         }
         let src = f.src[v];
         super::walk(tree, |node| {
-            if let Some(pkg) = specifier(node, src).and_then(package_name) {
+            if let Some(pkg) = specifier(node, src, f.lang) {
                 *c.entry(pkg).or_insert(0) += 1;
             }
         });
@@ -421,8 +531,8 @@ fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<[HashMap<&'a str, usize>; 4
     Some(counts)
 }
 
-/// The module specifier `node` imports, without quotes.
-fn specifier<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+/// The imported package and whether this statement explicitly imports only types.
+fn specifier<'a>(node: Node, src: &'a str, lang: Language) -> Option<(&'a str, bool)> {
     let lit = match node.kind() {
         "import_statement" | "export_statement" | "import_require_clause" => {
             node.child_by_field_name("source")?
@@ -446,9 +556,50 @@ fn specifier<'a>(node: Node, src: &'a str) -> Option<&'a str> {
         return None;
     }
     let text = src.get(lit.byte_range())?;
-    Some(text.trim_matches(|c| c == '"' || c == '\''))
+    let pkg = package_name(text.trim_matches(['"', '\'']))?;
+    let type_only = matches!(lang, Language::TypeScript | Language::Tsx) && explicit_type(node);
+    Some((pkg, type_only))
 }
 
+fn explicit_type(node: Node) -> bool {
+    let has_type = |n: Node| {
+        let mut cursor = n.walk();
+        let result = n.children(&mut cursor).any(|c| c.kind() == "type");
+        result
+    };
+    if !matches!(node.kind(), "import_statement" | "export_statement") {
+        return false;
+    }
+    if has_type(node) {
+        return true;
+    }
+    let mut cursor = node.walk();
+    let Some(mut clause) = node
+        .named_children(&mut cursor)
+        .find(|c| matches!(c.kind(), "import_clause" | "export_clause"))
+    else {
+        return false;
+    };
+    if clause.kind() == "import_clause" {
+        let mut cursor = clause.walk();
+        let mut items = clause
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() != "comment");
+        let Some(named) = items.next() else {
+            return false;
+        };
+        if named.kind() != "named_imports" || items.next().is_some() {
+            return false;
+        }
+        clause = named;
+    }
+    let mut cursor = clause.walk();
+    let mut specs = clause
+        .named_children(&mut cursor)
+        .filter(|c| c.kind() != "comment")
+        .peekable();
+    specs.peek().is_some() && specs.all(has_type)
+}
 /// The npm package a bare specifier names: `lodash/fp` -> `lodash`,
 /// `@scope/pkg/sub` -> `@scope/pkg`; `None` for relative, absolute,
 /// `#internal` and `scheme:` specifiers.
@@ -477,9 +628,12 @@ fn package_name(spec: &str) -> Option<&str> {
 
 /// The packages a `package.json` text declares; empty for an absent file,
 /// `None` when it does not parse.
-fn declared(text: &str) -> Option<BTreeSet<String>> {
+fn declared(text: &str) -> Option<Manifest> {
+    if text.len() > super::MAX_FILE_BYTES {
+        return None;
+    }
     if text.trim().is_empty() {
-        return Some(BTreeSet::new());
+        return Some(Manifest::default());
     }
     let json: serde_json::Value = serde_json::from_str(text).ok()?;
     let mut out = BTreeSet::new();
@@ -488,7 +642,49 @@ fn declared(text: &str) -> Option<BTreeSet<String>> {
             out.extend(deps.keys().cloned());
         }
     }
-    Some(out)
+    let name = json
+        .get("name")
+        .and_then(|n| n.as_str())
+        .filter(|n| package_name(n) == Some(*n))
+        .map(str::to_owned);
+    let mut workspace = Workspace::default();
+    if let Some(patterns) = json
+        .get("workspaces")
+        .and_then(|w| w.get("packages").unwrap_or(w).as_array())
+    {
+        for pattern in patterns.iter().filter_map(|p| p.as_str()) {
+            let (include, p) = pattern
+                .strip_prefix('!')
+                .map_or((true, pattern), |p| (false, p));
+            let p = p.trim_end_matches('/');
+            if p.starts_with('/')
+                || p.contains(['[', ']', '{', '}', '\\', '!', '(', ')'])
+                || p.split('/').any(|s| s == "..")
+            {
+                if !include {
+                    workspace.0.clear();
+                    break;
+                }
+                continue;
+            }
+            match crate::policy::Glob::path(p) {
+                Ok(glob) => workspace.0.push((include, glob)),
+                Err(_) if !include => {
+                    workspace.0.clear();
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    if !workspace.0.iter().any(|(include, _)| *include) {
+        workspace.0.clear();
+    }
+    Some(Manifest {
+        deps: out,
+        name,
+        workspace,
+    })
 }
 
 /// The directory of a `package.json` path (`""` at the root).
@@ -867,6 +1063,101 @@ mod tests {
             })
             .collect();
         script_missing_imports(&script, &files)
+    }
+
+    #[test]
+    fn workspace_providers_follow_each_revision() {
+        let root = "repo/package.json";
+        let member = "repo/libs/core/package.json";
+        let pkg = r#"{"name":"@org/util"}"#;
+        let dep = r#"{"dependencies":{"@org/util":"1"}}"#;
+        let import = "import x from '@org/util/sub';";
+        let script = ["", import, "", import];
+        let run = |roots, path, members| {
+            driver(
+                "repo/app/main.ts",
+                script,
+                &[(root, roots), (path, members)],
+            )
+            .unwrap()
+        };
+        for ws in [
+            r#"{"workspaces":["./libs/core/"]}"#,
+            r#"{"workspaces":{"packages":["libs/*"]}}"#,
+        ] {
+            assert!(run([dep, dep, ws, ws], member, [pkg; 4]).is_empty());
+            for replacement in ["", r#"{"name":"new"}"#, "{}"] {
+                let found = run([ws; 4], member, [pkg, pkg, replacement, replacement]);
+                assert_eq!(found.len(), 1);
+                assert_eq!(found[0].finding.side, Some(MergeSide::Theirs));
+                assert_eq!(found[0].finding.symbol, "@org/util");
+            }
+            let excluded = r#"{"workspaces":["libs/*","!libs/core"]}"#;
+            assert_eq!(run([ws, ws, excluded, excluded], member, [pkg; 4]).len(), 1);
+            assert_eq!(
+                run([dep, dep, ws, ws], "libs/core/package.json", [pkg; 4]).len(),
+                1
+            );
+            assert_eq!(run([dep, dep, ws, ws], member, [dep; 4]).len(), 1);
+        }
+        for ws in [r#"{"workspaces":["**"]}"#, r#"{"workspaces":["***"]}"#] {
+            assert_eq!(
+                run(
+                    [dep, dep, ws, ws],
+                    "repo/node_modules/core/package.json",
+                    [pkg; 4]
+                )
+                .len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn type_only_imports_use_the_last_available_provider() {
+        let dep = r#"{"dependencies":{"@org/pkg":"1"}}"#;
+        let types = r#"{"devDependencies":{"@types/org__pkg":"1"}}"#;
+        for import in [
+            "import type { T } from '@org/pkg/sub';",
+            "export type {T} from '@org/pkg';",
+            "import { type T } from '@org/pkg';",
+            "export { type T } from '@org/pkg';",
+        ] {
+            for path in ["x.ts", "x.tsx"] {
+                let run = |src, versions| driver(path, src, &[("package.json", versions)]).unwrap();
+                assert!(run(["", import, "", import], [dep, dep, types, types]).is_empty());
+                assert!(run([import; 4], [types, types, "", ""]).is_empty());
+                let found = run(["", "", import, import], [types, "", types, ""]);
+                assert_eq!(found.len(), 1, "{import}");
+                assert_eq!(found[0].finding.kind, FindingKind::BrokenReference);
+                assert_eq!(found[0].finding.side, Some(MergeSide::Ours));
+                assert_eq!(found[0].finding.symbol, "@org/pkg");
+                assert!(found[0].finding.message.contains("@types/org__pkg"));
+                assert_eq!(found[0].ranges, vec![0..import.len()]);
+            }
+        }
+    }
+
+    #[test]
+    fn types_do_not_supply_runtime_imports() {
+        let types = r#"{"devDependencies":{"@types/lodash":"1"}}"#;
+        let manifests = [("package.json", [PKG_BASE, PKG_BASE, types, types])];
+        for runtime in [
+            "import {type T, x} from 'lodash';",
+            "import x from 'lodash';",
+            "require('lodash')",
+            "import('lodash')",
+        ] {
+            let src = format!("{runtime}\nimport type {{ T2 }} from 'lodash';");
+            let found = driver("x.ts", ["", &src, "", &src], &manifests).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].ranges, vec![0..runtime.len()]);
+        }
+        let js = "import x from 'lodash';";
+        assert_eq!(
+            driver("x.js", ["", js, "", js], &manifests).unwrap().len(),
+            1
+        );
     }
 
     #[test]

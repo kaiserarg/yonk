@@ -190,7 +190,37 @@ pub struct TreeFiles<'a> {
     pub skip: &'a dyn Fn(&str) -> bool,
 }
 
+/// List tracked manifests without consulting the working tree.
+pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
+    let tree = git(
+        repo,
+        &[
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--name-only",
+            rev,
+            "--",
+        ],
+    )?;
+    Ok(tree
+        .split_terminator('\0')
+        .filter(|p| p.ends_with("/package.json") || *p == "package.json")
+        .filter(|p| !p.split('/').any(|part| part == "node_modules"))
+        .map(str::to_owned)
+        .collect())
+}
+
 impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
+    fn package_manifests(&self) -> Vec<String> {
+        package_manifests(self.repo, self.rev)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !(self.skip)(p))
+            .collect()
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs: Vec<Option<String>> = paths
             .iter()
