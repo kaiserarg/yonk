@@ -12,6 +12,7 @@ YONK_E2E_REQUIRE_YONK=1.
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -890,6 +891,355 @@ class Checkpoint(unittest.TestCase):
                 e2e.write_atomic(path, "new results\n")
             self.assertEqual(path.read_text(), "old\n")
             self.assertEqual([p.name for p in Path(d).iterdir()], ["results.json"])
+
+
+class PrepareRetry(unittest.TestCase):
+    """A repo whose preparation fails on a full disk (a clone, a fetch, a
+    setup command) frees its scratch clones and is tried once more before
+    the repo fails (bead yonk-4dkt). Offline: local repositories, a
+    stand-in git and a stand-in Runner."""
+
+    ENOSPC = OSError(errno.ENOSPC, "No space left on device")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="yonk-e2e-retry-")
+        self.d = Path(self.tmp.name)
+        self.logs = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    # -- stand-ins ----------------------------------------------------------
+
+    def local_repo(self, name="origin") -> Path:
+        r = self.d / name
+        r.mkdir()
+        sh(r, "git", "init", "-q", "-b", "main")
+        (r / "f.txt").write_text("base\n")
+        sh(r, "git", "add", ".")
+        sh(r, "git", "commit", "-qm", "m")
+        return r
+
+    def cfg(self, src: Path, name="r", url=False) -> e2e.RepoCfg:
+        """A repo config: cloned from the URL `src`, or run on the local
+        repository `src` (`url=False`)."""
+        return e2e.RepoCfg(
+            name=name, url=str(src) if url else None, path=None if url else str(src),
+            head="main", build=["true"], setup=[], scan=10, cases=10, timeout=60, env={},
+        )
+
+    def runner_stand_in(self, failures: dict):
+        """A Runner stand-in: a repo's prepare() raises the errors of
+        failures[name] in order (across attempts; an empty or missing list
+        prepares fine), then the repo runs one case. Every construction is
+        recorded in the returned `made`."""
+        made = []
+
+        class FakeRunner:
+            def __init__(self, cfg, src, work, yonk, tok, log):
+                self.cfg, self.src, self.work = cfg, src, work
+                self.deps = None
+                made.append(self)
+
+            def prepare(self):
+                fails = failures.get(self.cfg.name)
+                if fails:
+                    raise fails.pop(0)
+
+            def candidates(self):
+                return ["a" * 40]
+
+            def merge(self, which, commit):
+                return 0.1, ["f.txt"], True
+
+            def build(self, tree_of, commit):
+                return True, 1.0, ""
+
+            def measure_mode(self, which, commit, merge_s, unmerged):
+                return mode(conflicted_files=len(unmerged), merge_s=merge_s, build_s=1.0)
+
+        return FakeRunner, made
+
+    def git_stand_in(self, clone_failures: list, partial=True):
+        """A git() stand-in: the first len(clone_failures) `clone` calls
+        raise a BenchError whose output says what the entry says, in the
+        real git()'s format, after writing half a clone when `partial`;
+        every other call runs the real git. All calls are recorded."""
+        real = e2e.git
+        calls = []
+
+        def fake(cwd, *args, check=True, env=None):
+            calls.append(args)
+            if args[0] != "clone":
+                return real(cwd, *args, check=check, env=env)
+            n = sum(1 for a in calls if a[0] == "clone")
+            if n <= len(clone_failures):
+                if partial:
+                    half = Path(args[-1]) / ".git"
+                    half.mkdir(parents=True, exist_ok=True)
+                    (half / "HEAD").write_text("ref: refs/heads/main\n")
+                msg = clone_failures[n - 1]
+                raise e2e.BenchError(f"git {' '.join(args)} in {cwd}: {msg}")
+            return real(cwd, *args, check=check, env=env)
+
+        return fake, calls
+
+    # -- what counts as a full disk ------------------------------------------
+
+    def test_is_enospc_recognizes_only_a_full_disk(self):
+        """The two shapes a full disk takes: an OSError with ENOSPC, and a
+        git or setup output that says so. A command or a path that merely
+        contains the word is not one."""
+        self.assertTrue(e2e._is_enospc(self.ENOSPC))
+        self.assertFalse(e2e._is_enospc(PermissionError(13, "Permission denied")))
+        self.assertFalse(e2e._is_enospc(OSError("a closed pipe")))
+        self.assertTrue(e2e._is_enospc(
+            e2e.BenchError("git fetch -q origin main in /w/src: fatal: write failure: No space left on device")))
+        self.assertTrue(e2e._is_enospc(
+            e2e.BenchError("setup `npm ci` failed: npm error ENOSPC: no space left on device, write")))
+        self.assertFalse(e2e._is_enospc(
+            e2e.BenchError("git clone -q --no-checkout /w/enospc /w/src: fatal: repository not found")))
+        self.assertFalse(e2e._is_enospc(e2e.BenchError("nothing to combine")))
+        self.assertFalse(e2e._is_enospc(ValueError("ENOSPC")))
+
+    # -- clone recovery ------------------------------------------------------
+
+    def test_clone_enospc_frees_the_partial_clone_and_retries_once(self):
+        """The source clone dies on a full disk after writing half of
+        work/src: the half clone and the scratches of the run before are
+        freed, and the clone is tried exactly once more."""
+        origin = self.local_repo()
+        work = self.d / "work"
+        work.mkdir()
+        (work / "w" / "git" / "objects").mkdir(parents=True)
+        (work / "w" / "deps" / "k1x" / "tree" / "node_modules").mkdir(parents=True)
+        git, calls = self.git_stand_in([
+            "fatal: unable to write '.git/objects/pack/tmp_abc.pack': No space left on device",
+        ])
+        runner, made = self.runner_stand_in({})
+        seen = []
+        with unittest.mock.patch.object(e2e, "git", git), unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(origin, url=True), work, "yonk", None, self.logs.append, False,
+                               on_case=seen.append)
+        # The retry clones only because the partial clone was freed first.
+        self.assertEqual([a[0] for a in calls].count("clone"), 2)
+        self.assertEqual(len(made), 1, "the failed attempt never built a Runner")
+        self.assertNotIn("error", out)
+        self.assertEqual(len(out["cases"]), 1)
+        self.assertEqual([len(r["cases"]) for r in seen], [1], "the case, and its checkpoint, once")
+        self.assertTrue((work / "src" / ".git").is_dir(), "a whole clone after the retry")
+        self.assertFalse((work / "w" / "git").exists(), "the stale mode clones were freed")
+        self.assertFalse((work / "w" / "deps").exists(), "the parked dependencies were freed")
+        self.assertTrue(any("No space left on device" in l for l in self.logs), self.logs)
+        self.assertTrue(any("retrying once" in l for l in self.logs), self.logs)
+
+    def test_clone_enospc_before_anything_was_scratched(self):
+        """The clone can fail before anything exists under `work`: freeing
+        missing paths is nothing to do, and the retry still runs."""
+        origin = self.local_repo()
+        work = self.d / "work"  # does not exist yet
+        git, calls = self.git_stand_in(
+            ["fatal: unable to write '.git/config.lock': No space left on device"], partial=False
+        )
+        runner, made = self.runner_stand_in({})
+        with unittest.mock.patch.object(e2e, "git", git), unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(origin, url=True), work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertEqual([a[0] for a in calls].count("clone"), 2)
+        self.assertEqual(len(out["cases"]), 1)
+
+    # -- prepare recovery ---------------------------------------------------
+
+    def test_prepare_enospc_frees_stale_scratch_and_runs_the_cases_once(self):
+        """prepare() dying on a full disk: the stale scratch of the run
+        before disappears, a fresh Runner runs the cases, and each case and
+        checkpoint says once, not once per attempt."""
+        src = self.local_repo()
+        (src / "sentinel.txt").write_text("mine\n")
+        work = self.d / "work"
+        (work / "w" / "git").mkdir(parents=True)
+        (work / "w" / "git" / "stale.txt").write_text("interrupted\n")
+        (work / "w" / "deps" / "k2x" / "tree" / "node_modules").mkdir(parents=True)
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+        seen = []
+        with unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False, on_case=seen.append)
+        self.assertNotIn("error", out)
+        self.assertEqual(len(made), 2, "a fresh Runner for the retry")
+        self.assertEqual(len(out["cases"]), 1)
+        self.assertEqual([len(r["cases"]) for r in seen], [1], "the case, and its checkpoint, once")
+        self.assertFalse((work / "w" / "git" / "stale.txt").exists())
+        self.assertFalse((work / "w" / "deps" / "k2x").exists())
+        self.assertEqual((src / "sentinel.txt").read_text(), "mine\n", "a local source is never touched")
+        self.assertTrue(any("retrying once" in l for l in self.logs), self.logs)
+
+    def test_setup_enospc_is_retried(self):
+        """A setup command that dies on a full disk (node says 'ENOSPC') is
+        a full disk too."""
+        src = self.local_repo()
+        runner, made = self.runner_stand_in(
+            {"r": [e2e.BenchError("setup `npm ci` failed: npm error ENOSPC: no space left on device, write")]}
+        )
+        work = self.d / "work"
+        with unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertEqual(len(made), 2)
+        self.assertEqual(len(out["cases"]), 1)
+
+    # -- what the cleanup may never touch -----------------------------------
+
+    def test_cleanup_leaves_sibling_repos_and_the_work_root_alone(self):
+        """Only this repo's own scratch is freed: a sibling repo under the
+        shared --work root survives the retry."""
+        src = self.local_repo()
+        root = self.d / "root"
+        work, sib = root / "r", root / "other"
+        sib.mkdir(parents=True)
+        (sib / "keep.txt").write_text("another repo's\n")
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+        with unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertEqual((sib / "keep.txt").read_text(), "another repo's\n")
+        self.assertEqual(len(made), 2)
+
+    def test_cleanup_unlinks_a_symlinked_scratch_without_following_it(self):
+        """work/w can be a symlink to a real repository: freeing it unlinks
+        the link, never the tree it points at."""
+        src = self.local_repo()
+        (src / "sentinel.txt").write_text("mine\n")
+        work = self.d / "work"
+        work.mkdir()
+        (work / "w").symlink_to(src)
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+        with unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertFalse((work / "w").is_symlink(), "the symlink was unlinked, not followed")
+        self.assertEqual((src / "sentinel.txt").read_text(), "mine\n")
+
+    def test_cleanup_unlinks_a_symlinked_source_clone_without_following_it(self):
+        """work/src can point somewhere a retry must not delete: the link
+        goes, the tree it points at stays, and the retry clones from
+        scratch."""
+        origin = self.local_repo()
+        precious = self.d / "precious"
+        sh(self.d, "git", "clone", "-q", "--no-checkout", str(origin), str(precious))
+        work = self.d / "work"
+        work.mkdir()
+        (work / "src").symlink_to(precious)
+        git, calls = self.git_stand_in([])
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+        with unittest.mock.patch.object(e2e, "git", git), unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(self.cfg(origin, url=True), work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertFalse((work / "src").is_symlink())
+        self.assertTrue((precious / ".git").is_dir(), "the symlink's target was not deleted")
+        self.assertEqual([a[0] for a in calls].count("clone"), 1, "the retry cloned from scratch")
+
+    def test_refuses_to_free_scratch_that_holds_the_local_source(self):
+        """A local source configured under the scratch (a --work inside
+        the user's tree): the retry refuses to free it, the repo fails with
+        both facts in the error, and the source is untouched."""
+        work = self.d / "work"
+        src = work / "w" / "source"
+        src.mkdir(parents=True)
+        (src / "sentinel.txt").write_text("mine\n")
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+        with unittest.mock.patch.object(e2e, "Runner", runner):
+            with self.assertRaises(e2e.BenchError) as raised:
+                e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertIn("cannot free", str(raised.exception))
+        self.assertIn("local source", str(raised.exception))
+        self.assertEqual((src / "sentinel.txt").read_text(), "mine\n")
+        self.assertEqual(len(made), 1, "no retry: nothing safe was left to free")
+
+    # -- failure stays a failure ---------------------------------------------
+
+    def test_persistent_enospc_stops_after_two_attempts_and_the_run_goes_on(self):
+        """A disk that stays full: exactly two attempts, the repo recorded
+        with an error and no cases (never an empty success), and the run
+        continues with the next repo."""
+        src = self.local_repo()
+        cfgs = [self.cfg(src, "one"), self.cfg(src, "two")]
+        runner, made = self.runner_stand_in({"one": [self.ENOSPC, self.ENOSPC]})
+        out = self.d / "results.json"
+        argv = ["--work", str(self.d / "root"), "--estimate-tokens", "-q", "--out", str(out)]
+        with unittest.mock.patch.object(e2e, "Runner", runner), \
+                unittest.mock.patch.object(e2e, "load_config", lambda _: cfgs), \
+                unittest.mock.patch.object(e2e, "find_yonk", lambda _: shutil.which("true") or "/bin/true"):
+            self.assertEqual(e2e.main(argv), 0)
+        one, two = json.loads(out.read_text())["repos"]
+        self.assertEqual([r.cfg.name for r in made], ["one", "one", "two"], "two attempts, then the next repo")
+        self.assertEqual(one["cases"], [])
+        self.assertIn("No space left on device", one["error"])
+        self.assertEqual(one["summary"]["cases"], 0)
+        self.assertNotIn("error", two)
+        self.assertEqual(len(two["cases"]), 1)
+
+    def test_other_errors_are_not_retried(self):
+        """A permission error, an ordinary git failure, a red setup and a
+        command that merely names a branch enospc: the repo fails at once,
+        the very error propagating."""
+        src = self.local_repo()
+        work = self.d / "work"
+        others = [
+            PermissionError(13, "Permission denied"),
+            e2e.BenchError("git fetch -q origin main in /w/src: fatal: repository not found"),
+            e2e.BenchError("setup `go mod download` failed: exit status 1"),
+            e2e.BenchError("git checkout -q --detach enospc in /w/build: fatal: invalid reference"),
+        ]
+        for exc in others:
+            with self.subTest(exc=str(exc)[:50]):
+                runner, made = self.runner_stand_in({"r": [exc]})
+                with unittest.mock.patch.object(e2e, "Runner", runner):
+                    with self.assertRaises(type(exc)) as raised:
+                        e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+                self.assertIs(raised.exception, exc)
+                self.assertEqual(len(made), 1, "no retry")
+                self.assertFalse(any("retrying" in l for l in self.logs), self.logs)
+                self.logs.clear()
+
+    def test_cleanup_failure_fails_the_repo_with_both_errors(self):
+        """A cleanup that cannot free the scratch fails the repo with the
+        full disk and the blocked cleanup both in the error, and no retry
+        happens."""
+        src = self.local_repo()
+        work = self.d / "work"
+        runner, made = self.runner_stand_in({"r": [self.ENOSPC]})
+
+        def blocked(p):
+            raise PermissionError(13, "Permission denied", str(p))
+
+        with unittest.mock.patch.object(e2e, "Runner", runner), unittest.mock.patch.object(e2e, "_rm", blocked):
+            with self.assertRaises(e2e.BenchError) as raised:
+                e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertIn("No space left on device", str(raised.exception))
+        self.assertIn("Permission denied", str(raised.exception))
+        self.assertEqual(len(made), 1, "no retry after a failed cleanup")
+
+    # -- what the retry must not change --------------------------------------
+
+    def test_clone_reuse_and_fresh(self):
+        """A retry changes nothing about source selection: an existing
+        clone is reused, and --fresh re-clones it."""
+        origin = self.local_repo()
+        work = self.d / "work"
+        work.mkdir()
+        sh(work, "git", "clone", "-q", "--no-checkout", str(origin), str(work / "src"))
+        git, calls = self.git_stand_in([])
+        runner, made = self.runner_stand_in({})
+        cfg = self.cfg(origin, url=True)
+        with unittest.mock.patch.object(e2e, "git", git), unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(cfg, work, "yonk", None, self.logs.append, False)
+        self.assertNotIn("error", out)
+        self.assertEqual([a[0] for a in calls].count("clone"), 0, "the clone from the run before is reused")
+        calls.clear()
+        with unittest.mock.patch.object(e2e, "git", git), unittest.mock.patch.object(e2e, "Runner", runner):
+            out = e2e.run_repo(cfg, work, "yonk", None, self.logs.append, True)
+        self.assertNotIn("error", out)
+        self.assertEqual([a[0] for a in calls].count("clone"), 1, "--fresh re-clones")
 
 
 def find_yonk():

@@ -53,8 +53,10 @@ place of the model.
 With `--out`, the results so far are written there (atomically) after
 every case, the repo still running marked with an `error` that says the
 run stopped before it finished; the final write replaces them. A repo
-that errors part way (a full disk) keeps the cases it finished, and if
-the final write fails, the results go to stdout instead.
+whose preparation fails on a full disk frees its scratch clones and is
+retried once before it fails; one that errors part way (a full disk)
+keeps the cases it finished, and if the final write fails, the results
+go to stdout instead.
 
 Tokens: with `bench/tokens/node_modules` installed (`npm ci` there) the
 counts use o200k_base, as bench/tokens does; otherwise the estimate is
@@ -76,6 +78,7 @@ on a local repository, which is how the offline smoke test works. Python
 from __future__ import annotations
 
 import argparse
+import errno
 import fnmatch
 import hashlib
 import json
@@ -1040,11 +1043,55 @@ def write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None], fresh: bool,
-             on_case: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
-    """Run one repo's cases. `on_case`, if given, gets the repo's record so
-    far after each finished case, marked with an `error` of IN_PROGRESS, so
-    the caller can checkpoint it."""
+def _is_enospc(exc: BaseException) -> bool:
+    """Whether `exc` says the disk filled up: an OSError with ENOSPC, or a
+    git or setup command whose output says so (git: 'No space left on
+    device'; node and friends: 'ENOSPC'). Only the command's output counts,
+    the part after run.py's `command: output` separator, never the command
+    or its paths: a repo named enospc is not a full disk."""
+    if isinstance(exc, OSError):
+        return exc.errno == errno.ENOSPC
+    if not isinstance(exc, BenchError):
+        return False
+    out = str(exc).partition(": ")[2]
+    return bool(re.search(r"ENOSPC|No space left on device", out, re.IGNORECASE))
+
+
+def _at_or_under(path: Path, under: Path) -> bool:
+    """Whether `path` is `under` itself or inside it, symlinks resolved."""
+    try:
+        p, u = path.resolve(), under.resolve()
+    except (OSError, RuntimeError):
+        return False
+    return p == u or u in p.parents
+
+
+def _free_repo_work(cfg: RepoCfg, work: Path) -> None:
+    """Free this repo's scratch for the retry: `work/w` (the mode and build
+    clones, the dependency cache under it) and, for a repo cloned from a
+    URL, the source clone `work/src`. A local `cfg.path` is the user's
+    repository and never ours to delete; nor is anything outside this
+    repo's `work` (sibling repos, the shared --work root, the results
+    files): only these two children are touched. A path the failure came
+    before is nothing to do; a symlink is unlinked, not followed."""
+    doomed = [work / "w"]
+    if cfg.path is None:
+        doomed.append(work / "src")
+    for p in doomed:
+        # A --work set inside the user's tree can put the local source
+        # under the scratch: freeing that would free their repository.
+        if cfg.path is not None and not p.is_symlink() and _at_or_under(Path(cfg.path), p):
+            raise BenchError(f"cannot free {p}: it holds the local source {cfg.path}")
+        _rm(p)
+
+
+def _prepare_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None],
+                  fresh: bool) -> Runner:
+    """The part of a repo's run before any case, on its own so that a full
+    disk can free the scratch and try it once more: the source repository
+    (a local `cfg.path`, or a clone under `work`, reused unless `fresh`,
+    its head fetched when missing) and `Runner.prepare` (the scratch
+    clones, the dependency cache, the setup commands)."""
     work.mkdir(parents=True, exist_ok=True)
     if cfg.path:
         src = Path(cfg.path)
@@ -1060,6 +1107,32 @@ def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[
     run = Runner(cfg, src, work / "w", yonk, tok, log)
     (work / "w").mkdir(exist_ok=True)
     run.prepare()
+    return run
+
+
+def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None], fresh: bool,
+             on_case: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+    """Run one repo's cases. `on_case`, if given, gets the repo's record so
+    far after each finished case, marked with an `error` of IN_PROGRESS, so
+    the caller can checkpoint it.
+
+    A preparation that fails on a full disk (a clone, a fetch, a setup
+    command) frees this repo's scratch and is tried once more, everything
+    recreated: no case has run yet, so none is lost or run twice. Any other
+    error, a cleanup that fails, or a second failure fails the repo as
+    before, through main()'s per-repo handler."""
+    try:
+        run = _prepare_repo(cfg, work, yonk, tok, log, fresh)
+    except (BenchError, OSError) as e:
+        if not _is_enospc(e):
+            raise
+        log(f"  {cfg.name}: {e}")
+        log(f"  {cfg.name}: freeing the scratch clones under {work} and retrying once")
+        try:
+            _free_repo_work(cfg, work)
+        except OSError as c:
+            raise BenchError(f"{e}; could not free the scratch clones: {c}") from c
+        run = _prepare_repo(cfg, work, yonk, tok, log, fresh)
     cases: List[Dict[str, Any]] = []
     skipped: Dict[str, int] = {}
 
