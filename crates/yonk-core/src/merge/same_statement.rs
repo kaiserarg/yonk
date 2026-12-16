@@ -357,12 +357,14 @@ fn diff(a: &[(&str, Kind)], b: &[(&str, Kind)]) -> Option<Vec<Hunk>> {
 /// The longer of two hunk texts when one only appends a line comment to the
 /// other's trailing line comment. Anything else could be two edits within one
 /// comment, or a code edit next to a comment edit, and must stay a conflict.
-fn comment_extension<'a>(x: &'a str, y: &'a str, lang: Language) -> Option<&'a str> {
+fn comment_extension<'a>(base: &str, x: &'a str, y: &'a str, lang: Language) -> Option<&'a str> {
     if x == y {
         return None;
     }
     let (short, long) = if x.len() < y.len() { (x, y) } else { (y, x) };
-    if !long.starts_with(short) {
+    // The shorter side must not have cut text out of base's comment, or the
+    // longer side would bring it back (or rewrite what the other deleted).
+    if !long.starts_with(short) || base.starts_with(short) {
         return None;
     }
     let opener = if lang == Language::Python { "#" } else { "//" };
@@ -402,11 +404,12 @@ fn merge_tokens(base: &str, ours: &str, theirs: &str, lang: Language) -> Option<
                 continue;
             }
             let (ox, ty) = (text(&o, x), text(&t, y));
+            let base_text: String = b[x.a0..x.a1].iter().map(|z| z.0).collect();
             if ox == ty {
                 same[k] = true;
                 break;
             }
-            if let Some(longer) = comment_extension(&ox, &ty, lang) {
+            if let Some(longer) = comment_extension(&base_text, &ox, &ty, lang) {
                 same[k] = true;
                 if longer.len() == ty.len() {
                     take_theirs[i] = Some(k);
@@ -790,6 +793,20 @@ mod tests {
                 "f(b); // old\n",
                 "f(c); // old // why\n",
             ),
+            (
+                "go: one side shortens base's comment, other extends the long one",
+                Language::Go,
+                "defer f.Close() //nolint:errcheck // old reason\n",
+                "defer f.Close() //nolint:errcheck\n",
+                "defer f.Close() //nolint:errcheck // old reason // more\n",
+            ),
+            (
+                "go: one side deletes `// b`, other rewrites it",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1 // a\n",
+                "x := 1 // a // c\n",
+            ),
         ];
         for (name, lang, b, o, t) in cases {
             let line = line::merge_lines(b, o, t, &line::Labels::default());
@@ -799,12 +816,12 @@ mod tests {
         }
 
         assert_eq!(
-            comment_extension("f(b);", "f(b); // why", Language::JavaScript),
+            comment_extension("", "f(b);", "f(b); // why", Language::JavaScript),
             None,
             "the shorter text must end in a line comment"
         );
         assert_eq!(
-            comment_extension("//nolint:x", "//nolint:x\n// why", Language::Go),
+            comment_extension("", "//nolint:x", "//nolint:x\n// why", Language::Go),
             None,
             "an extension must stay on one line"
         );
