@@ -1043,8 +1043,9 @@ fn push_suite(stmt: Node, start: usize, src: &str, items: &mut Vec<Item>) {
 /// entity (the rival cases and their neighbours added at that place). The
 /// merge conflicts just those (bead yonk-ysd4) and merges the rest of the
 /// file as usual. Both empty when there are no rivals; `None` when the
-/// merge can't pin them down (a side adds a split suite or something
-/// outside the suite there), so the line merge decides.
+/// run includes something outside the suite, so the line merge decides.
+/// Include split suites and their descendants. The merge pins their
+/// closer units alongside those names.
 /// `versions` are (base, ours, theirs).
 fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
     let [base, ours, theirs] = versions else {
@@ -1091,16 +1092,16 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
     if places.is_empty() {
         return Some([Vec::new(), Vec::new()]);
     }
-    // A side's named entities added right after a place's anchor. Each
-    // must be a member of the place's suite and hold no members of its
-    // own: a split suite's closer is no unit of its own, so it would land
-    // outside the block.
+    // A split suite's children follow their parent in the same run.
+    // Dots in test titles are escaped by test_key.
     let run = |side: &[Entity]| -> Option<Vec<String>> {
         let mut anchor = "";
-        let mut out = Vec::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut start = 0;
         for e in side {
             if in_base.contains(e.name.as_str()) {
                 anchor = &e.name;
+                start = out.len();
                 continue;
             }
             let Some(&suite) = places.get(anchor) else {
@@ -1110,13 +1111,10 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
                 continue;
             }
             let member = e.kind == EntityKind::Method
-                && e.name.rsplit_once('.').is_some_and(|(s, _)| s == suite);
-            let parent = |m: &Entity| {
-                m.name
-                    .strip_prefix(e.name.as_str())
-                    .is_some_and(|r| r.starts_with('.'))
-            };
-            if !member || side.iter().any(parent) {
+                && e.name.rsplit_once('.').is_some_and(|(parent, _)| {
+                    parent == suite || out[start..].iter().any(|n| n == parent)
+                });
+            if !member {
                 return None;
             }
             out.push(e.name.clone());
@@ -1637,6 +1635,13 @@ describe('res', function(){
         SUITE.replace("      len();\n    });\n", &format!("      len();\n    }});\n{case}"))
     }
 
+    fn between_cases(add: &str) -> String {
+        SUITE.replace(
+            "      done();\n    })\n",
+            &format!("      done();\n    }})\n{add}"),
+        )
+    }
+
     #[test]
     fn both_sides_add_cases_to_one_suite() {
         let a = "\n    it('should send a buffer', function(){\n      buf();\n    })\n";
@@ -1774,8 +1779,8 @@ describe('res', function(){
         let ours = edit_o(with_case(&format!("{a1}{a2}")));
         let theirs = edit_t(with_case(&format!("{b1}{b2}")));
         assert!(!merge_lines(SUITE, &ours, &theirs, &Labels::default()).is_clean());
-        let both = |cases: &str, first: &str, second: &str| {
-            let s = with_case(cases)
+        let both = |file: String, first: &str, second: &str| {
+            let s = file
                 .replace("send('a');", "send('o');")
                 .replace("ok(res);", "ok(res, 't');");
             top(&format!("{first}{second}"), s)
@@ -1792,21 +1797,59 @@ describe('res', function(){
             assert_eq!(r.outcome.conflicts(), 1, "{text}");
             // Taking one side keeps its cases and every other change of
             // both sides, merged as the entity merge does without rivals.
-            assert_eq!(take_side(text, true), both(&mine, f1, f2), "{text}");
-            assert_eq!(take_side(text, false), both(&other, f1, f2), "{text}");
+            assert_eq!(take_side(text, true), both(with_case(&mine), f1, f2), "{text}");
+            assert_eq!(take_side(text, false), both(with_case(&other), f1, f2), "{text}");
             // diff3 shows an empty base for the block; same resolutions.
             let mut opts = MergeOptions::default();
             opts.line.style = crate::line::ConflictStyle::Diff3;
             let r = merge_files_report(Path::new("t.js"), SUITE, o, t, &opts).unwrap();
             let text = r.outcome.text();
             assert!(text.contains("|||||||"), "{text}");
-            assert_eq!(take_side(text, true), both(&mine, f1, f2), "{text}");
-            assert_eq!(take_side(text, false), both(&other, f1, f2), "{text}");
+            assert_eq!(take_side(text, true), both(with_case(&mine), f1, f2), "{text}");
+            assert_eq!(take_side(text, false), both(with_case(&other), f1, f2), "{text}");
         }
-        // A split nested suite added against a case: its closer is no unit
-        // of its own, so the line merge decides, as before.
         let nested = "\n    describe('with a Buffer', function(){\n      it('should send it', function(){\n        x();\n      })\n    })\n";
-        let (o, t) = (with_case(nested), with_case(&case("should reject a buffer")));
+        let reject = case("should reject a buffer");
+        let rival = nested
+            .replace("with a Buffer", "without a buffer")
+            .replace("send it", "reject it");
+        // A following sibling gives the inner suite its own closer.
+        let deep = nested.replace(
+            "      it(",
+            "      describe('inner', function(){\n        it('works', f);\n      })\n      it(",
+        );
+        for (a, b) in [
+            (nested, reject.as_str()),
+            (nested, rival.as_str()),
+            (deep.as_str(), reject.as_str()),
+        ] {
+            let (left, right) = (between_cases(a), between_cases(b));
+            let (edited_left, edited_right) = (edit_o(left.clone()), edit_t(right.clone()));
+            for (o, t, edited_o, edited_t, f1, f2) in [
+                (&left, &right, &edited_left, &edited_right, fa, fb),
+                (&right, &left, &edited_right, &edited_left, fb, fa),
+            ] {
+                let check = |o: &str, t: &str, mine: &str, other: &str| {
+                    let r = merge_files_report(
+                        Path::new("t.js"),
+                        SUITE,
+                        o,
+                        t,
+                        &MergeOptions::default(),
+                    )
+                    .unwrap();
+                    let text = r.outcome.text();
+                    assert_eq!(r.strategy, crate::merge::MergeStrategy::Entity, "{text}");
+                    assert_eq!(r.outcome.conflicts(), 1, "{text}");
+                    assert_eq!(take_side(text, true), mine, "{text}");
+                    assert_eq!(take_side(text, false), other, "{text}");
+                };
+                check(o, t, o, t);
+                check(edited_o, edited_t, &both(o.clone(), f1, f2), &both(t.clone(), f1, f2));
+            }
+        }
+        // Added last, its closer unit also closes the enclosing suite.
+        let (o, t) = (with_case(nested), with_case(&reject));
         for (o, t) in [(&o, &t), (&t, &o)] {
             let r = merge_files_report(Path::new("t.js"), SUITE, o, t, &MergeOptions::default())
                 .unwrap();
