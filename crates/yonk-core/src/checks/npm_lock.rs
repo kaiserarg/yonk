@@ -440,7 +440,21 @@ fn parse_range(spec: &str) -> Option<node_semver::Range> {
         ))
         .expect("static npm range syntax")
     });
+    static FULL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+            .expect("static full version syntax")
+    });
     let spec = spec.trim();
+    // node-semver mishandles `<=` with a partial or x version (npm reads
+    // `<=1.2` as `<1.3.0-0`); treat those as inconclusive.
+    if spec.contains("<=")
+        && spec
+            .split("<=")
+            .skip(1)
+            .any(|rest| !FULL.is_match(rest.trim_start()))
+    {
+        return None;
+    }
     if spec.len() > 4096
         || !spec.is_ascii()
         || !spec.split("||").all(|part| CLAUSE.is_match(part.trim()))
@@ -457,6 +471,10 @@ fn parse_range(spec: &str) -> Option<node_semver::Range> {
 }
 
 fn satisfies(spec: &str, installed: &str) -> Option<bool> {
+    // npm's `depValid` accepts any installed version for `*` and "".
+    if matches!(spec.trim(), "*" | "") {
+        return Some(true);
+    }
     let range = parse_range(spec)?;
     if !installed.is_ascii() {
         return None;
@@ -1002,7 +1020,8 @@ mod tests {
             ("1 || 3", "3.4.5", "2.0.0"),
             ("1.2 - 2.3", "2.3.9", "2.4.0"),
             (">=1.2.3-beta.1 <2", "1.2.3-beta.2", "1.2.4-beta.1"),
-            ("*", "1.2.3", "1.2.3-beta"),
+            ("<=1.2.3", "1.2.3", "1.2.4"),
+            ("^1 || <=0.1.0", "0.1.0", "0.2.0"),
         ] {
             assert_eq!(satisfies(spec, yes), Some(true), "{spec}");
             assert_eq!(satisfies(spec, no), Some(false), "{spec}");
@@ -1010,10 +1029,24 @@ mod tests {
     }
 
     #[test]
+    fn npm_accepts_any_version_for_star() {
+        for spec in ["*", " * ", ""] {
+            for v in ["1.2.3", "1.2.3-beta", "0.0.0"] {
+                assert_eq!(satisfies(spec, v), Some(true), "{spec:?} {v}");
+            }
+        }
+    }
+
+    #[test]
     fn unsupported_input_is_inconclusive() {
         for spec in [
-            "",
             "latest",
+            "<=1.2",
+            "<=1",
+            "<=1.x",
+            "<=x",
+            "<=0",
+            "^1 || <=0",
             "git+https://example.org/a",
             "file:../x",
             "workspace:*",
