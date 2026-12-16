@@ -42,8 +42,9 @@
 //!   file) of the function whose parameter it is (bead yonk-liyg; see
 //!   `forward.rs`). Nor is a call to a function of the same file that
 //!   returns only string literals (`this[Duration.normalizeUnit(unit)]`,
-//!   bead yonk-kh18): the code mentions the function, which mentions the
-//!   names (see `LiteralCalls`).
+//!   bead yonk-kh18), or a direct value import that resolves unambiguously to
+//!   such a function in another file (bead yonk-6x6y): the code mentions the
+//!   function, which mentions the names (see `LiteralCalls`).
 //!
 //! `this.m` in a method of a top-level class `C` (arrow functions in
 //! between keep `this`), and the name of a method `m` of `C` itself,
@@ -155,7 +156,8 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
 
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut all: Vec<Node> = Vec::new();
-    let mut keys = LiteralCalls::new(root);
+    let mut keys = LiteralCalls::new(root, src);
+    out.literal_functions = keys.literal_functions();
     let mut forward_index = forward::Index::new(root, src);
     // Classes whose `prototype` the file touches: their methods may run
     // with another `this` (`C.prototype.m.call(o)`, borrowed methods).
@@ -204,28 +206,32 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                 let literal = n
                     .child_by_field_name("object")
                     .is_some_and(|o| matches!(o.kind(), "object" | "array"));
-                if !literal
-                    && !written(n)
-                    && n.child_by_field_name("index")
-                        .is_some_and(|k| !static_key(k, src, &mut keys))
-                {
-                    match own_class(n, src) {
-                        Some(class) => out
-                            .class_dynamic_at
-                            .push((class.to_string(), n.start_byte())),
-                        None => out.dynamic_at.push(n.start_byte()),
-                    }
-                }
-                // `o[k]` where `k` may hold a name built elsewhere (bead yonk-liyg).
-                else if let Some(key) = n
-                    .child_by_field_name("index")
-                    .filter(|k| !literal && !written(n) && k.kind() == "identifier")
-                {
-                    match forward_index.key(key) {
-                        forward::Key::Written => {}
-                        forward::Key::Built => out.dynamic_at.push(n.start_byte()),
-                        forward::Key::Forwarded(entries) => {
-                            out.forwarded.push((entries, n.start_byte()))
+                if !literal && !written(n) {
+                    let key = n.child_by_field_name("index");
+                    match key.map_or(KeyStatus::Dynamic, |k| static_key(k, src, &mut keys)) {
+                        KeyStatus::Dynamic => match own_class(n, src) {
+                            Some(class) => out
+                                .class_dynamic_at
+                                .push((class.to_string(), n.start_byte())),
+                            None => out.dynamic_at.push(n.start_byte()),
+                        },
+                        KeyStatus::Deferred(callees) => out.deferred_keys.push((
+                            n.start_byte(),
+                            callees,
+                            own_class(n, src).map(str::to_string),
+                        )),
+                        // `o[k]` where `k` may hold a name built elsewhere
+                        // (bead yonk-liyg).
+                        KeyStatus::Static => {
+                            if let Some(key) = key.filter(|k| k.kind() == "identifier") {
+                                match forward_index.key(key) {
+                                    forward::Key::Written => {}
+                                    forward::Key::Built => out.dynamic_at.push(n.start_byte()),
+                                    forward::Key::Forwarded(entries) => {
+                                        out.forwarded.push((entries, n.start_byte()))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -240,13 +246,19 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
             }
             "with_statement" => out.dynamic_at.push(n.start_byte()),
             // `const { [key]: v } = obj` reads `obj[key]`.
-            "computed_property_name"
-                if n.parent().is_some_and(|p| p.kind() == "pair_pattern")
-                    && named_children(n)
-                        .first()
-                        .is_some_and(|k| !static_key(*k, src, &mut keys)) =>
-            {
-                out.dynamic_at.push(n.start_byte())
+            "computed_property_name" if n.parent().is_some_and(|p| p.kind() == "pair_pattern") => {
+                let status = named_children(n)
+                    .first()
+                    .map_or(KeyStatus::Dynamic, |k| static_key(*k, src, &mut keys));
+                match status {
+                    KeyStatus::Dynamic => out.dynamic_at.push(n.start_byte()),
+                    KeyStatus::Deferred(callees) => out.deferred_keys.push((
+                        n.start_byte(),
+                        callees,
+                        own_class(n, src).map(str::to_string),
+                    )),
+                    KeyStatus::Static => {}
+                }
             }
             _ => {}
         }
@@ -503,12 +515,39 @@ fn entity_name(member: Node, name: &str, src: &str) -> String {
     }
 }
 
-/// Whether a computed key names only what some code wrote literally: a
-/// literal, a variable, a property, arithmetic on them, or a call to a
-/// function of this file that returns only string literals (see
-/// [`LiteralCalls`]). A key built by any other call, string concatenation
-/// or a template with substitutions is not.
-fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> bool {
+/// How a computed key is known to name only what some code wrote literally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyStatus {
+    /// Literals, variables, properties, arithmetic on them, or locally proven
+    /// literal-returning calls.
+    Static,
+    /// The same, but with these direct value-import callees to resolve in the
+    /// graph. Every branch of a compound key qualified.
+    Deferred(Vec<String>),
+    /// A call, concatenation or template that may build any name.
+    Dynamic,
+}
+
+impl KeyStatus {
+    fn and(self, other: KeyStatus) -> KeyStatus {
+        use KeyStatus::{Deferred, Dynamic, Static};
+        match (self, other) {
+            (Dynamic, _) | (_, Dynamic) => Dynamic,
+            (Deferred(mut a), Deferred(b)) => {
+                a.extend(b);
+                a.sort_unstable();
+                a.dedup();
+                Deferred(a)
+            }
+            (Deferred(names), Static) | (Static, Deferred(names)) => Deferred(names),
+            (Static, Static) => Static,
+        }
+    }
+}
+
+/// Classify a computed key (see [`KeyStatus`] and [`LiteralCalls`]).
+fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> KeyStatus {
+    use KeyStatus::{Dynamic, Static};
     match key.kind() {
         "identifier"
         | "number"
@@ -521,8 +560,14 @@ fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> bool {
         | "member_expression"
         | "subscript_expression"
         | "update_expression"
-        | "private_property_identifier" => true,
-        "template_string" => !has_child(key, "template_substitution"),
+        | "private_property_identifier" => Static,
+        "template_string" => {
+            if has_child(key, "template_substitution") {
+                Dynamic
+            } else {
+                Static
+            }
+        }
         "call_expression" => calls.literal(key, src),
         "parenthesized_expression"
         | "unary_expression"
@@ -530,31 +575,38 @@ fn static_key(key: Node, src: &str, calls: &mut LiteralCalls) -> bool {
         | "as_expression"
         | "satisfies_expression" => named_children(key)
             .first()
-            .is_some_and(|k| static_key(*k, src, calls)),
-        "ternary_expression" => ["consequence", "alternative"].iter().all(|f| {
-            key.child_by_field_name(f)
-                .is_some_and(|k| static_key(k, src, calls))
-        }),
+            .map_or(Dynamic, |k| static_key(*k, src, calls)),
+        "ternary_expression" => {
+            ["consequence", "alternative"]
+                .iter()
+                .fold(Static, |status, field| {
+                    let branch = key
+                        .child_by_field_name(field)
+                        .map_or(Dynamic, |k| static_key(k, src, calls));
+                    status.and(branch)
+                })
+        }
         "assignment_expression" => key
             .child_by_field_name("right")
-            .is_some_and(|k| static_key(k, src, calls)),
+            .map_or(Dynamic, |k| static_key(k, src, calls)),
         "binary_expression" => {
             let (Some(left), Some(right)) = (
                 key.child_by_field_name("left"),
                 key.child_by_field_name("right"),
             ) else {
-                return false;
+                return Dynamic;
             };
             let op = key.child_by_field_name("operator").map(|o| text(o, src));
-            let operands = static_key(left, src, calls) && static_key(right, src, calls);
+            let operands = static_key(left, src, calls).and(static_key(right, src, calls));
             match op {
                 // `i + 1` and `cursor + i` for a counter `i` are
                 // arithmetic; `"get" + name` and `a + b` may build a name.
-                Some("+") => operands && (numeric(left, src) || numeric(right, src)),
+                Some("+") if numeric(left, src) || numeric(right, src) => operands,
+                Some("+") => Dynamic,
                 _ => operands,
             }
         }
-        _ => false,
+        _ => Dynamic,
     }
 }
 
@@ -675,10 +727,12 @@ fn every_use_numeric(scope: Node, name: &str, src: &str) -> bool {
 /// Such a key names only what the function mentions, and the code calling
 /// it mentions the function, so the graph reaches those members through it.
 ///
-/// The callee must be `f(...)` for a top-level `function f` of this file,
+/// A local callee must be `f(...)` for a top-level `function f` of this file,
 /// or `C.m(...)` for a `static m()` of a top-level class `C` of this file;
-/// neither async nor a generator. Every use of `f` must call it (a use
-/// that passes, shadows or reassigns it may stand for another function);
+/// neither async nor a generator. A direct `f(...)` through a value import is
+/// deferred for the graph to apply the same top-level-function evidence in the
+/// defining file. Every use of `f` must call it (a use that passes, shadows or
+/// reassigns it may stand for another function);
 /// `C` must never be reassigned, aliased or passed to a call, and no
 /// `X.m = ...` anywhere in the file may replace `m`. Every `return` of the
 /// function must give a string literal, an `a ? b : c`, `a || b`, `a ?? b`
@@ -693,7 +747,14 @@ fn every_use_numeric(scope: Node, name: &str, src: &str) -> bool {
 /// is named by a function's source text).
 struct LiteralCalls<'t> {
     root: Node<'t>,
-    /// Callee source text -> the answer, so each callee is checked once.
+    /// Every identifier use, indexed once rather than walking the whole tree
+    /// again for each top-level declaration or import.
+    uses: BTreeMap<String, Vec<Node<'t>>>,
+    /// Unique, unshadowed top-level functions with literal returns.
+    local: BTreeSet<String>,
+    /// Local names bound by value imports (aliases included).
+    imported: BTreeSet<String>,
+    /// Static method callee source text -> the answer, so each is checked once.
     seen: BTreeMap<String, bool>,
 }
 
@@ -701,27 +762,89 @@ struct LiteralCalls<'t> {
 const MAX_LITERAL_DEPTH: usize = 8;
 
 impl<'t> LiteralCalls<'t> {
-    fn new(root: Node<'t>) -> Self {
+    fn new(root: Node<'t>, src: &str) -> Self {
+        let mut uses: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if matches!(
+                n.kind(),
+                "identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            ) {
+                uses.entry(text(n, src).to_string()).or_default().push(n);
+            }
+            stack.extend(named_children(n));
+        }
+
+        let mut declarations: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+        let mut imported = BTreeSet::new();
+        for stmt in named_children(root) {
+            let decl = match stmt.kind() {
+                "export_statement" => stmt.child_by_field_name("declaration"),
+                _ => Some(stmt),
+            };
+            if let Some(decl) = decl.filter(|d| d.kind() == "function_declaration") {
+                if let Some(name) = decl.child_by_field_name("name") {
+                    declarations
+                        .entry(text(name, src).to_string())
+                        .or_default()
+                        .push(decl);
+                }
+            }
+            if stmt.kind() == "import_statement" {
+                imported.extend(imported_names(stmt, src).into_iter().map(str::to_string));
+            }
+        }
+        let mut local = BTreeSet::new();
+        for (name, decls) in declarations {
+            let [decl] = decls[..] else { continue };
+            let empty = Vec::new();
+            let uses = uses.get(&name).unwrap_or(&empty);
+            if top_function(decl, uses).is_some_and(|f| returns_literals(f, src)) {
+                local.insert(name);
+            }
+        }
         LiteralCalls {
             root,
+            uses,
+            local,
+            imported,
             seen: BTreeMap::new(),
         }
     }
 
-    /// Whether `call` always returns a string literal of its callee.
-    fn literal(&mut self, call: Node, src: &str) -> bool {
+    fn literal_functions(&self) -> Vec<String> {
+        self.local.iter().cloned().collect()
+    }
+
+    /// Whether `call` is locally proven or can be deferred through an import.
+    fn literal(&mut self, call: Node, src: &str) -> KeyStatus {
         if has_child(call, "optional_chain") {
-            return false;
+            return KeyStatus::Dynamic;
         }
         let Some(callee) = call.child_by_field_name("function") else {
-            return false;
+            return KeyStatus::Dynamic;
         };
         let key = text(callee, src);
+        if callee.kind() == "identifier" {
+            if self.local.contains(key) {
+                return KeyStatus::Static;
+            }
+            if self.imported.contains(key) && self.import_only_called(key) {
+                return KeyStatus::Deferred(vec![key.to_string()]);
+            }
+            return KeyStatus::Dynamic;
+        }
+
         if let Some(&known) = self.seen.get(key) {
-            return known;
+            return if known {
+                KeyStatus::Static
+            } else {
+                KeyStatus::Dynamic
+            };
         }
         let function = match callee.kind() {
-            "identifier" => top_function(self.root, key, src),
             "member_expression" if !has_child(callee, "optional_chain") => {
                 match (
                     callee.child_by_field_name("object"),
@@ -739,7 +862,35 @@ impl<'t> LiteralCalls<'t> {
         };
         let ok = function.is_some_and(|f| returns_literals(f, src));
         self.seen.insert(key.to_string(), ok);
-        ok
+        if ok {
+            KeyStatus::Static
+        } else {
+            KeyStatus::Dynamic
+        }
+    }
+
+    /// An imported binding qualifies only while every use outside its import
+    /// is the callee of a plain, non-optional direct call. In particular, a
+    /// parameter or local declaration with the same name rejects it.
+    fn import_only_called(&self, name: &str) -> bool {
+        self.uses.get(name).into_iter().flatten().all(|id| {
+            let mut ancestor = id.parent();
+            let mut in_import = false;
+            while let Some(p) = ancestor {
+                if p.kind() == "import_statement" {
+                    in_import = true;
+                    break;
+                }
+                ancestor = p.parent();
+            }
+            in_import
+                || id.kind() == "identifier"
+                    && id.parent().is_some_and(|p| {
+                        p.kind() == "call_expression"
+                            && p.child_by_field_name("function") == Some(*id)
+                            && !has_child(p, "optional_chain")
+                    })
+        })
     }
 }
 
@@ -763,30 +914,19 @@ fn identifiers<'t>(node: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
     out
 }
 
-/// The declaration of `function name` at the top level of `root`, if it is
-/// the only binding of `name` and every other use of `name` calls it.
-fn top_function<'t>(root: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
-    let mut decls = named_children(root).into_iter().filter_map(|stmt| {
-        let decl = match stmt.kind() {
-            "export_statement" => stmt.child_by_field_name("declaration")?,
-            _ => stmt,
-        };
-        (decl.kind() == "function_declaration"
-            && decl
-                .child_by_field_name("name")
-                .is_some_and(|n| text(n, src) == name))
-        .then_some(decl)
-    });
-    let decl = decls.next()?;
-    if decls.next().is_some() || has_child(decl, "async") {
+/// Whether a unique top-level function declaration is neither async nor
+/// shadowed, reassigned or passed around: every use except its own name calls
+/// it directly. [`LiteralCalls::new`] supplies the already-indexed `uses`.
+fn top_function<'t>(decl: Node<'t>, uses: &[Node<'t>]) -> Option<Node<'t>> {
+    if has_child(decl, "async") {
         return None;
     }
     let own_name = decl.child_by_field_name("name");
-    let only_called = identifiers(root, name, src).into_iter().all(|id| {
-        Some(id) == own_name
+    let only_called = uses.iter().all(|id| {
+        Some(*id) == own_name
             || id.kind() == "identifier"
                 && id.parent().is_some_and(|p| {
-                    p.kind() == "call_expression" && p.child_by_field_name("function") == Some(id)
+                    p.kind() == "call_expression" && p.child_by_field_name("function") == Some(*id)
                 })
     });
     only_called.then_some(decl)

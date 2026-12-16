@@ -1,7 +1,7 @@
 //! The dependency graph between `(file, symbol)` nodes, and the backwards
 //! walk that finds the files reaching a change.
 
-use super::scan::{ForwardEntry, Import, ImportedCalls, ANY_MEMBER, MODULE, NAMES};
+use super::scan::{DeferredKey, ForwardEntry, Import, ImportedCalls, ANY_MEMBER, MODULE, NAMES};
 use super::{support, FileRec, Repo};
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -26,6 +26,11 @@ struct Links {
     /// Exported name -> `(file, name)` it re-exports.
     reexports: HashMap<String, Vec<(u32, String)>>,
     reexport_all: Vec<u32>,
+    /// Re-export names/sources that did not resolve to an indexed file. They
+    /// matter only to deferred literal keys, which must not narrow on a
+    /// partial export walk; ordinary references keep their existing behavior.
+    unresolved_reexports: Vec<String>,
+    unresolved_reexport_all: bool,
     /// Exported name -> local names it stands for.
     aliases: HashMap<String, Vec<String>>,
     /// Files whose top-level names are visible without import.
@@ -571,12 +576,16 @@ fn link(f: &FileRec, files: &[FileRec], index: &HashMap<&str, u32>, repo: &Repo)
                 name,
             } => {
                 let targets = ids(lang.resolve(spec, &f.path, repo));
+                if targets.is_empty() {
+                    l.unresolved_reexports.push(exported.clone());
+                }
                 l.loads.extend_from_slice(&targets);
                 let bound = l.reexports.entry(exported.clone()).or_default();
                 bound.extend(targets.iter().map(|&t| (t, name.clone())));
             }
             Import::ReExportAll { spec } => {
                 let targets = ids(lang.resolve(spec, &f.path, repo));
+                l.unresolved_reexport_all |= targets.is_empty();
                 l.loads.extend_from_slice(&targets);
                 l.reexport_all.extend(targets);
             }
@@ -592,6 +601,8 @@ fn link(f: &FileRec, files: &[FileRec], index: &HashMap<&str, u32>, repo: &Repo)
     }
     l.loads.sort_unstable();
     l.loads.dedup();
+    l.unresolved_reexports.sort_unstable();
+    l.unresolved_reexports.dedup();
     lazy.sort_unstable();
     lazy.dedup();
     lazy.retain(|t| l.loads.binary_search(t).is_err());
@@ -859,6 +870,7 @@ impl<'a> Members<'a> {
         // `this.name` edges (see `this_mentions`), added once `mention` is
         // done, and the split members by name and class.
         let mut this_edges: Vec<(u32, u32)> = Vec::new();
+        let mut deferred_edges: Vec<(u32, u32)> = Vec::new();
         let mut by_member: HashMap<&str, Vec<(u32, u32)>> = HashMap::new();
         for &(_, class, name, node) in &self.list {
             if let Some(c) = class.filter(|c| self.split.contains(c)) {
@@ -902,8 +914,25 @@ impl<'a> Members<'a> {
                     mention(&mut idx, fi, node, &s.strs);
                 }
             }
+            for key in &scan.deferred_keys {
+                let from = match key.symbol.as_str() {
+                    MODULE => module,
+                    name => r.graph.node(fi, name).unwrap_or(module),
+                };
+                if self.resolve_deferred(r, fi, from, key, &mut deferred_edges) {
+                    continue;
+                }
+                // Resolution failed: widen this lookup, without touching a
+                // wildcard another lookup in the same symbol already added.
+                let fallback = key
+                    .class
+                    .as_ref()
+                    .map_or_else(|| ANY_MEMBER.to_string(), |c| format!("{ANY_MEMBER}{c}"));
+                mention(&mut idx, fi, from, std::slice::from_ref(&fallback));
+            }
         }
         edges.extend(this_edges);
+        edges.extend(deferred_edges);
         Self::forwarders(r, &mut idx);
         for v in idx.mentioners.iter_mut() {
             v.sort_unstable();
@@ -916,6 +945,59 @@ impl<'a> Members<'a> {
 }
 
 impl Members<'_> {
+    /// Resolve every callee of a deferred computed key through the importing
+    /// file, following aliases and bounded re-export chains just as ordinary
+    /// references do. Narrow only when all callees resolve to one distinct
+    /// function node whose defining scan proves its literal returns. Keep the
+    /// ordinary caller -> function edge; that function's string mentions then
+    /// reach exactly the members its returned literals name.
+    fn resolve_deferred(
+        &self,
+        r: &Resolver,
+        file: u32,
+        from: u32,
+        key: &DeferredKey,
+        edges: &mut Vec<(u32, u32)>,
+    ) -> bool {
+        let mut resolved = BTreeSet::new();
+        for callee in &key.callees {
+            let ids = [callee.clone()];
+            let mut out = Vec::new();
+            r.refs(file, &ids, &[], &mut out);
+            // `refs` deliberately widens ordinary dependencies without
+            // saying whether it did. For this narrowing, rerun the bounded
+            // export walk with its completeness bit and reject every partial
+            // answer (including a cycle beside one successfully found name).
+            let certain = r.links[file as usize]
+                .entities
+                .get(callee)
+                .is_some_and(|bound| {
+                    !bound.is_empty()
+                        && bound.iter().all(|(target, exported)| {
+                            let mut checked = Vec::new();
+                            r.export_certain(*target, exported, &mut checked)
+                        })
+                });
+            if out.is_empty() || !certain {
+                return false;
+            }
+            resolved.extend(out);
+        }
+        let [node] = resolved.into_iter().collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        let (home, name) = r.graph.describe(node);
+        let proven = r.files[home as usize].scan.as_ref().is_some_and(|scan| {
+            scan.literal_functions
+                .binary_search_by(|f| f.as_str().cmp(name))
+                .is_ok()
+        });
+        if proven {
+            edges.push((from, node));
+        }
+        proven
+    }
+
     /// `this.name` in a method of class `C` (see
     /// [`Symbol::this_refs`](super::scan::Symbol::this_refs)): `from`
     /// depends on the members called `name` of `C`'s lineage (see
@@ -1202,7 +1284,17 @@ impl Resolver<'_> {
     /// whether `file` exports `name` at all.
     fn export(&self, file: u32, name: &str, out: &mut Vec<u32>) -> bool {
         let mut seen = HashSet::new();
-        self.export_in(file, name, out, &mut seen, 0)
+        let mut certain = true;
+        self.export_in(file, name, out, &mut seen, 0, &mut certain)
+    }
+
+    /// [`Resolver::export`], additionally reporting that no opaque module,
+    /// missing target, cycle or depth cutoff made the result incomplete.
+    fn export_certain(&self, file: u32, name: &str, out: &mut Vec<u32>) -> bool {
+        let mut seen = HashSet::new();
+        let mut certain = true;
+        let found = self.export_in(file, name, out, &mut seen, 0, &mut certain);
+        found && certain
     }
 
     fn export_in(
@@ -1212,10 +1304,12 @@ impl Resolver<'_> {
         out: &mut Vec<u32>,
         seen: &mut HashSet<(u32, String)>,
         depth: usize,
+        certain: &mut bool,
     ) -> bool {
         if self.files[file as usize].scan.is_none() {
             // Opaque file: any name may live there.
             out.push(self.graph.module(file));
+            *certain = false;
             return true;
         }
         if let Some(&node) = self.graph.symbols[file as usize].get(name) {
@@ -1224,41 +1318,58 @@ impl Resolver<'_> {
         }
         if depth > MAX_DEPTH {
             self.graph.whole(file, out);
+            *certain = false;
             return true;
         }
         if !seen.insert((file, name.to_string())) {
+            *certain = false;
             return false;
         }
         let l = &self.links[file as usize];
+        if l.unresolved_reexports
+            .binary_search_by(|exported| exported.as_str().cmp(name))
+            .is_ok()
+        {
+            *certain = false;
+        }
         let mut found = false;
         for local in l.aliases.get(name).into_iter().flatten() {
-            found |= self.export_in(file, local, out, seen, depth + 1);
+            let here = self.export_in(file, local, out, seen, depth + 1, certain);
+            *certain &= here;
+            found |= here;
         }
         for (t, n) in l.entities.get(name).into_iter().flatten() {
-            if !self.export_in(*t, n, out, seen, depth + 1) {
+            if !self.export_in(*t, n, out, seen, depth + 1, certain) {
                 self.graph.whole(*t, out);
+                *certain = false;
             }
             found = true;
         }
         for &t in l.namespaces.get(name).into_iter().flatten() {
             self.graph.whole(t, out);
+            *certain = false;
             found = true;
         }
         for (t, n) in l.reexports.get(name).into_iter().flatten() {
-            if !self.export_in(*t, n, out, seen, depth + 1) {
+            if !self.export_in(*t, n, out, seen, depth + 1, certain) {
                 self.graph.whole(*t, out);
+                *certain = false;
             }
             found = true;
         }
         if !found {
+            // Named exports shadow star exports. If no named source resolved,
+            // an unresolved star may hold this name too, even when another
+            // star already produced one candidate.
+            *certain &= !l.unresolved_reexport_all;
             for &t in &l.reexport_all {
-                found |= self.export_in(t, name, out, seen, depth + 1);
+                found |= self.export_in(t, name, out, seen, depth + 1, certain);
             }
         }
         if !found {
             for &t in &l.stars {
                 // Python `from x import *` in an `__init__.py` re-exports.
-                found |= self.export_in(t, name, out, seen, depth + 1);
+                found |= self.export_in(t, name, out, seen, depth + 1, certain);
             }
         }
         found

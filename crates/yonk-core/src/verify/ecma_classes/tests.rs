@@ -1,4 +1,4 @@
-use super::super::scan::{scan_file, ANY_MEMBER};
+use super::super::scan::{scan_file, DeferredKey, ANY_MEMBER};
 use super::super::{ChangedEntity, TestMap};
 use crate::Language;
 
@@ -318,10 +318,10 @@ fn computed_lookups_mention_every_member() {
             Some(&any),
         ),
         (
-            "imported key function",
+            "imported key function: deferred for graph resolution",
             "import { norm } from './norm.js';\nfunction f(o, u) { return o[norm(u)]; }",
             "f",
-            Some(&any),
+            None,
         ),
         (
             "optional call of a key function",
@@ -499,6 +499,19 @@ fn computed_lookups_mention_every_member() {
         let got = sym.strs.iter().find(|s| s.starts_with(ANY_MEMBER));
         assert_eq!(got, *want, "{what}: {:?}", sym.strs);
     }
+    let imported = scan_file(
+        Language::JavaScript,
+        "import { norm } from './norm.js';\nfunction f(o, u) { return o[norm(u)]; }",
+    )
+    .expect("parses");
+    assert_eq!(
+        imported.deferred_keys,
+        [DeferredKey {
+            symbol: "f".into(),
+            callees: vec!["norm".into()],
+            class: None,
+        }]
+    );
     // TypeScript: a cast of literals is still literals.
     let scan = scan_file(
         Language::TypeScript,
@@ -518,6 +531,201 @@ fn computed_lookups_mention_every_member() {
     )
     .expect("parses");
     assert!(scan.symbols[0].strs.contains(&any), "{:?}", scan.symbols);
+}
+
+#[test]
+fn literal_function_evidence_includes_uncalled_exports() {
+    let cases: &[(&str, Language, &str, bool)] = &[
+        (
+            "exported and never called locally",
+            Language::TypeScript,
+            "export function norm(u: string): string { return u ? 'hours' : 'minutes'; }",
+            true,
+        ),
+        (
+            "not exported and never called locally",
+            Language::JavaScript,
+            "function norm(u) { return 'hours'; }",
+            true,
+        ),
+        (
+            "nonliteral return",
+            Language::JavaScript,
+            "export function norm(u) { return u.toLowerCase(); }",
+            false,
+        ),
+        (
+            "async",
+            Language::JavaScript,
+            "export async function norm(u) { return 'hours'; }",
+            false,
+        ),
+        (
+            "generator",
+            Language::JavaScript,
+            "export function *norm(u) { yield 'hours'; }",
+            false,
+        ),
+        (
+            "shadowed",
+            Language::JavaScript,
+            "export function norm(u) { return 'hours'; }\nfunction f(norm) { return norm(); }",
+            false,
+        ),
+        (
+            "reassigned",
+            Language::JavaScript,
+            "export function norm(u) { return 'hours'; }\nnorm = (u) => u;",
+            false,
+        ),
+    ];
+    for (what, lang, src, proven) in cases {
+        let scan = scan_file(*lang, src).expect("parses");
+        assert_eq!(
+            scan.literal_functions.iter().any(|f| f == "norm"),
+            *proven,
+            "{what}: {:?}",
+            scan.literal_functions
+        );
+    }
+}
+
+#[test]
+fn imported_literal_key_calls_are_deferred_with_their_owner() {
+    let js = Language::JavaScript;
+    let ts = Language::TypeScript;
+    // `(what, language, source, owning symbol, deferred callees and own class,
+    // whether the symbol also has an immediate wildcard)`.
+    type Case<'a> = (
+        &'a str,
+        Language,
+        &'a str,
+        &'a str,
+        Option<(&'a [&'a str], Option<&'a str>)>,
+        bool,
+    );
+    let cases: &[Case] = &[
+        (
+            "direct value import",
+            js,
+            "import { norm } from './util.js';\nexport function f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some((&["norm"], None)),
+            false,
+        ),
+        (
+            "TypeScript alias",
+            ts,
+            "import { normalizeUnit as norm } from './util.js';\nexport function f(o: any, u: string) { return o[norm(u)]; }",
+            "f",
+            Some((&["norm"], None)),
+            false,
+        ),
+        (
+            "computed destructuring",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, u) { const { [norm(u)]: value } = o; return value; }",
+            "f",
+            Some((&["norm"], None)),
+            false,
+        ),
+        (
+            "own class",
+            js,
+            "import { norm } from './util.js';\nclass C { value(u) { return this[norm(u)]; } get hours() { return 1; } }",
+            "C.value",
+            Some((&["norm"], Some("C"))),
+            false,
+        ),
+        (
+            "every compound branch is imported or local",
+            ts,
+            "import { norm } from './a.js';\nimport { unitKey } from './b.js';\nfunction local() { return 'hours'; }\nexport function f(o: any, u: string, flag: boolean) { return o[flag ? norm(u) : (local() || unitKey(u))]; }",
+            "f",
+            Some((&["norm", "unitKey"], None)),
+            false,
+        ),
+        (
+            "parameter shadows the import",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, u, norm) { return o[norm(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "optional call",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, u) { return o[norm?.(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "type-only import",
+            ts,
+            "import type { norm } from './util.js';\nfunction f(o: any, u: string) { return o[norm(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "inline type-only import",
+            ts,
+            "import { type norm } from './util.js';\nfunction f(o: any, u: string) { return o[norm(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "namespace receiver is unsupported",
+            js,
+            "import * as util from './util.js';\nfunction f(o, u) { return o[util.norm(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "one dynamic compound branch",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, u, flag) { return o[flag ? norm(u) : u.toLowerCase()]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "proven and dynamic lookups in one method",
+            js,
+            "import { norm } from './util.js';\nfunction f(o, u, k) { const one = o[norm(u)]; return one + o[k.toLowerCase()]; }",
+            "f",
+            Some((&["norm"], None)),
+            true,
+        ),
+    ];
+    for (what, lang, src, symbol, deferred, any) in cases {
+        let scan = scan_file(*lang, src).expect("parses");
+        let expected = deferred.map(|(callees, class)| DeferredKey {
+            symbol: symbol.to_string(),
+            callees: callees.iter().map(|s| s.to_string()).collect(),
+            class: class.map(str::to_string),
+        });
+        assert_eq!(
+            scan.deferred_keys,
+            expected.into_iter().collect::<Vec<_>>(),
+            "{what}"
+        );
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == *symbol)
+            .unwrap_or_else(|| panic!("{what}: no {symbol}"));
+        assert_eq!(
+            sym.strs.iter().any(|s| s.starts_with(ANY_MEMBER)),
+            *any,
+            "{what}: {:?}",
+            sym.strs
+        );
+    }
 }
 
 /// The `ts-members` fixture: two classes using each other through a
@@ -781,6 +989,45 @@ fn a_key_function_of_literals_reaches_only_the_members_it_names() {
         assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
         let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
         assert_eq!(&got, want, "{entity}");
+    }
+}
+
+/// Imported literal-returning key functions resolve through direct imports,
+/// aliases and a barrel. A dynamic sibling lookup keeps its owner wide.
+#[test]
+fn imported_key_functions_reach_only_the_members_they_name() {
+    let dir =
+        crate::test_support::manifest_dir().join("src/verify/fixtures/ts-imported-literal-keys");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    let t = |names: &[&str]| -> Vec<String> {
+        let mut out: Vec<String> = names.iter().map(|n| format!("tests/{n}.test.ts")).collect();
+        out.sort_unstable();
+        out
+    };
+    let proven = t(&["alias", "destructure", "direct", "mixed", "viaBarrel"]);
+    let cases: &[(&str, &str, Vec<String>)] = &[
+        // normalizeUnit returns hours/minutes, never days. `mixed` also has a
+        // dynamic lookup, so it remains selected for every member.
+        ("src/duration.ts", "Duration.get hours", proven.clone()),
+        ("src/duration.ts", "Duration.get minutes", proven.clone()),
+        (
+            "src/duration.ts",
+            "Duration.get days",
+            t(&["mixed", "unrelated"]),
+        ),
+        // Editing the literal helper reaches every caller, whichever import
+        // spelling it uses, but not the unrelated toHuman test.
+        ("src/util.ts", "normalizeUnit", proven),
+        // Ordinary caller dependencies are retained as well.
+        ("src/direct.ts", "direct", t(&["direct"])),
+        ("src/alias.ts", "aliased", t(&["alias"])),
+        ("src/via_barrel.ts", "viaBarrel", t(&["viaBarrel"])),
+    ];
+    for (path, entity, want) in cases {
+        let sel = map.affected(&[ChangedEntity::entity(*path, *entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(&got, want, "{path}::{entity}");
     }
 }
 
