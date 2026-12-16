@@ -1,6 +1,6 @@
 //! Local receivers of a known class (beads yonk-88k3 and yonk-l55j).
 //!
-//! `inst.m` where `inst` is a `const` of the same function holding a new
+//! `inst.m` where `inst` is a `const` of the same lexical block holding a new
 //! instance of a top-level class `C`, declared or value-imported by the file,
 //! calls `C`'s `m` (or, as for `this.m`, one of its lineage's), not every
 //! reached class's `m`:
@@ -33,7 +33,7 @@ use tree_sitter::Node;
 /// For each `const` declaration in `decls` of a local receiver of a class
 /// in `classes` (top-level class declarations of the file) or named in
 /// `imported` (local names of value imports), push `(class, start byte of
-/// name)` for every `name` of an `inst.name` in its function to `out`.
+/// name)` for every `name` of an `inst.name` in its declaration's block to `out`.
 pub(super) fn scan<'s>(
     root: Node,
     decls: &[Node],
@@ -49,7 +49,13 @@ pub(super) fn scan<'s>(
         if decl.child(0).map(|c| c.kind()) != Some("const") {
             continue;
         }
-        let Some(scope) = enclosing_function(*decl) else {
+        let Some(function) = enclosing_function(*decl) else {
+            continue;
+        };
+        // A `const` is visible only in its lexical block and its descendants.
+        // Loop initializers, switch clauses and other declaration contexts
+        // have different scoping rules: leave those mentions broad.
+        let Some(scope) = decl.parent().filter(|p| p.kind() == "statement_block") else {
             continue;
         };
         for d in named_children(*decl) {
@@ -69,7 +75,7 @@ pub(super) fn scan<'s>(
                 continue;
             };
             let receiver = text(name, src);
-            if !only_used(outermost_function(scope), class_name, None, src)
+            if !only_used(outermost_function(function), class_name, None, src)
                 || !only_used(scope, receiver, Some(name), src)
             {
                 continue;

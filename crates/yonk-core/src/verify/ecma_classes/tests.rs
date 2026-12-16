@@ -1034,6 +1034,27 @@ fn local_receiver_mentions_name_their_class() {
             &[],
         ),
         (
+            "an inner receiver does not capture an outer access",
+            js,
+            "class C { b() {} }\nclass D { b() {} }\nfunction f() { const i = new D(); { const i = new C(); } return i.b(); }",
+            "f",
+            &[],
+        ),
+        (
+            "a block-local receiver names accesses in its block",
+            js,
+            "class C { b() {} }\nclass D { b() {} }\nfunction f() { const i = new D(); { const i = new C(); i.b(); } }",
+            "f",
+            &["C.b"],
+        ),
+        (
+            "a loop initializer has no established block scope",
+            js,
+            "class C { b() {} }\nfunction f() { for (const i = new C(); false;) { i.b(); } }",
+            "f",
+            &[],
+        ),
+        (
             "a destructuring declares it again",
             js,
             "class C { b() {} }\nfunction f(o, xs) { const i = new C(); return xs.map(({ i }) => i.b()); }",
