@@ -958,6 +958,275 @@ fn cache_is_reused_and_survives_corruption() {
 }
 
 #[test]
+fn imported_literal_key_resolution_widens_when_evidence_is_not_unique() {
+    const MODEL: &str = "export class C {\n  static make() { return new C(); }\n  get hours() { return 1; }\n  get days() { return 2; }\n}\n";
+    const READ_TEST: &str = "import { C } from './model.js';\nimport { read } from './caller.js';\ntest('read', () => { read(C.make(), 'hour'); });\n";
+    const UNRELATED_TEST: &str =
+        "import { C } from './model.js';\ntest('days', () => { C.make().days; });\n";
+    const LITERAL: &str = "export function normalizeUnit(u: string): string { return u === 'minute' ? 'minutes' : 'hours'; }\n";
+    const DYNAMIC: &str =
+        "export function normalizeUnit(u: string): string { return u.toLowerCase(); }\n";
+    // `(case, caller imports, extra files, whether `read` stays wide)`.
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], bool);
+    let cases: &[Case] = &[
+        ("literal control", "import { normalizeUnit } from './util.js';", &[("util.ts", LITERAL)], false),
+        (
+            "escaped string has no exact member mention",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", r"export function normalizeUnit() { return '\u0068ours'; }")],
+            true,
+        ),
+        (
+            "dollar-prefixed string has no exact member mention",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", "export function normalizeUnit() { return '$hours'; }")],
+            true,
+        ),
+        (
+            "unique star re-export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("util.ts", LITERAL),
+                ("barrel.ts", "export * from './util.js';\n"),
+            ],
+            false,
+        ),
+        (
+            "named value re-export shadows a star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            false,
+        ),
+        (
+            "private literal declaration cannot certify a star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "function normalizeUnit(u: string): string { return 'hours'; }\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "ordinary import inside a barrel does not suppress its star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "import { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "type-only named re-export does not shadow a value star",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export type { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "inline type-only re-export does not shadow a value star",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export { type normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "type-only star re-export is no value export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("barrel.ts", "export type * from './literal.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "nonliteral helper",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", DYNAMIC)],
+            true,
+        ),
+        ("missing import", "import { normalizeUnit } from './missing.js';", &[], true),
+        (
+            "opaque helper module",
+            "import { normalizeUnit } from './util.js';",
+            &[("util.ts", "export function normalizeUnit( {\n")],
+            true,
+        ),
+        (
+            "an unresolved star beside one resolved helper is incomplete",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("util.ts", LITERAL),
+                ("barrel.ts", "export * from './util.js';\nexport * from './missing.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "ambiguous star re-exports of same-named literal functions",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("a.ts", LITERAL),
+                ("b.ts", LITERAL),
+                ("barrel.ts", "export * from './a.js';\nexport * from './b.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "ambiguous explicit re-exports",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("a.ts", LITERAL),
+                ("b.ts", LITERAL),
+                ("barrel.ts", "export { normalizeUnit } from './a.js';\nexport { normalizeUnit } from './b.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "every compound callee must resolve",
+            "import { normalizeUnit } from './util.js';\nimport { missing } from './missing.js';",
+            &[("util.ts", LITERAL)],
+            true,
+        ),
+        (
+            "cyclic re-exports cannot prove the helper",
+            "import { normalizeUnit } from './a.js';",
+            &[
+                ("a.ts", "export * from './b.js';\n"),
+                ("b.ts", "export * from './a.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "a cycle beside one resolved helper is still incomplete",
+            "import { normalizeUnit } from './a.js';",
+            &[
+                ("util.ts", LITERAL),
+                ("a.ts", "export * from './util.js';\nexport * from './b.js';\n"),
+                ("b.ts", "export * from './a.js';\n"),
+            ],
+            true,
+        ),
+    ];
+    for (what, imports, extra, wide) in cases {
+        let repo = Scratch::new(&format!("imported-keys-{what}"), &[]);
+        let caller = if what == &"every compound callee must resolve" {
+            format!("{imports}\nexport function read(d: any, u: string, flag: boolean) {{ return d[flag ? normalizeUnit(u) : missing(u)]; }}\n")
+        } else {
+            format!("{imports}\nexport function read(d: any, u: string) {{ return d[normalizeUnit(u)]; }}\n")
+        };
+        let mut files = vec![
+            ("model.ts", MODEL),
+            ("caller.ts", caller.as_str()),
+            ("read.test.ts", READ_TEST),
+            ("unrelated.test.ts", UNRELATED_TEST),
+        ];
+        files.extend_from_slice(extra);
+        for (path, text) in files {
+            let full = repo.0.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        }
+        let map = TestMap::build(&repo.0, None).unwrap();
+        let got = selected(&map, &[ChangedEntity::entity("model.ts", "C.get days")]);
+        let want: Vec<&str> = if *wide {
+            vec!["read.test.ts", "unrelated.test.ts"]
+        } else {
+            vec!["unrelated.test.ts"]
+        };
+        assert_eq!(got, want, "{what}");
+    }
+}
+
+#[test]
+fn failed_imported_own_class_key_widens_only_that_class_family() {
+    let repo = Scratch::new(
+        "imported-key-own-class",
+        &[
+            (
+                "util.ts",
+                "export function normalizeUnit(u: string): string { return u.toLowerCase(); }\n",
+            ),
+            (
+                "model.ts",
+                "import { normalizeUnit } from './util.js';\nexport class C {\n  static make() { return new C(); }\n  value(u: string) { return this[normalizeUnit(u)]; }\n  get days() { return 1; }\n}\nexport class D {\n  static make() { return new D(); }\n  get days() { return 2; }\n}\n",
+            ),
+            (
+                "c.test.ts",
+                "import { C, D } from './model.js';\ntest('c', () => { C.make().value('day'); D.make(); });\n",
+            ),
+            (
+                "d.test.ts",
+                "import { D } from './model.js';\ntest('d', () => { D.make().days; });\n",
+            ),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    // c.test reaches D as well, so a global ANY_MEMBER would incorrectly
+    // select it for D.days. The failed lookup must fall back to *C.
+    assert_eq!(
+        selected(&map, &[ChangedEntity::entity("model.ts", "D.get days")]),
+        ["d.test.ts"]
+    );
+    assert_eq!(
+        selected(&map, &[ChangedEntity::entity("model.ts", "C.get days")]),
+        ["c.test.ts"]
+    );
+}
+
+#[test]
+fn warm_cache_rechecks_imported_literal_evidence_when_only_the_helper_changes() {
+    const MODEL: &str = "export class C {\n  static make() { return new C(); }\n  get hours() { return 1; }\n  get days() { return 2; }\n}\n";
+    const CALLER: &str = "import { normalizeUnit } from './util.js';\nexport function read(d: any, u: string) { return d[normalizeUnit(u)]; }\n";
+    let repo = Scratch::new(
+        "imported-key-cache",
+        &[
+            ("model.ts", MODEL),
+            ("caller.ts", CALLER),
+            (
+                "util.ts",
+                "export function normalizeUnit(u: string): string { return 'hours'; }\n",
+            ),
+            (
+                "read.test.ts",
+                "import { C } from './model.js';\nimport { read } from './caller.js';\ntest('read', () => { read(C.make(), 'hour'); });\n",
+            ),
+            (
+                "unrelated.test.ts",
+                "import { C } from './model.js';\ntest('days', () => { C.make().days; });\n",
+            ),
+        ],
+    );
+    let cache_file = repo.0.join("cache.json");
+    let first = TestMap::build(&repo.0, Some(&cache_file)).unwrap();
+    let days = [ChangedEntity::entity("model.ts", "C.get days")];
+    // The cached caller defers its lookup; the helper returns only hours.
+    assert_eq!(selected(&first, &days), ["unrelated.test.ts"]);
+
+    // Only the defining file changes. The caller's warm cached scan is now
+    // combined with a new scan that no longer proves literal returns.
+    std::fs::write(
+        repo.0.join("util.ts"),
+        "export function normalizeUnit(u: string): string { return u.toLowerCase(); }\n",
+    )
+    .unwrap();
+    let second = TestMap::build(&repo.0, Some(&cache_file)).unwrap();
+    assert_eq!(
+        selected(&second, &days),
+        ["read.test.ts", "unrelated.test.ts"]
+    );
+}
+
+#[test]
 fn import_cycles_and_reexport_loops_terminate() {
     let repo = Scratch::new(
         "cycle",

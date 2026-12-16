@@ -173,6 +173,26 @@ pub(crate) struct FileScan {
     /// those calls pass (Python). See [`ImportedCalls`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imported_calls: Vec<ImportedCalls>,
+    /// Directly exported top-level JavaScript/TypeScript functions proven to
+    /// return only string literals written in their bodies, including exports
+    /// never called in this file. Private declarations are deliberately absent:
+    /// they are not what an importer or a star re-export binds. The graph uses
+    /// this file-local evidence to resolve [`DeferredKey`] records in importers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literal_functions: Vec<String>,
+    /// Computed member keys whose calls may be imported literal-returning
+    /// functions. Their wildcard is deferred until the graph can resolve the
+    /// imports against [`FileScan::literal_functions`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred_keys: Vec<DeferredKey>,
+    /// Exported names introduced only by TypeScript type re-exports. They do
+    /// not bind a runtime value, so deferred literal-key resolution must not
+    /// mistake them for value exports (ordinary reference behavior is unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_reexports: Vec<String>,
+    /// Module specifiers of `export type * from ...` statements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_reexport_all: Vec<String>,
     /// Modules the test runner loads by name because this file lists them
     /// (Python `pytest_plugins = ["pkg.plugin"]`), as written, sorted and
     /// deduplicated. Loading this file loads them, and their top-level
@@ -202,6 +222,19 @@ pub(crate) struct ForwardEntry {
     pub name: String,
     pub index: Option<u32>,
     pub param: String,
+}
+
+/// A computed member key containing direct calls of value imports which may
+/// resolve to literal-returning functions. `symbol` owns the lookup (or is
+/// [`MODULE`]); `callees` are its sorted, deduplicated local import names. If
+/// `class` is set, a failed resolution mentions every member of that class's
+/// family rather than every split member everywhere.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct DeferredKey {
+    pub symbol: String,
+    pub callees: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// Every use of name `name` in a file (imported by name, or called as an
@@ -299,6 +332,15 @@ pub(crate) struct ImportScan {
     pub forwarded: Vec<(Vec<ForwardEntry>, usize)>,
     /// See [`FileScan::imported_calls`].
     pub imported_calls: Vec<ImportedCalls>,
+    /// See [`FileScan::literal_functions`].
+    pub literal_functions: Vec<String>,
+    /// Deferred computed keys as `(start byte, local callees, own class)`.
+    /// [`scan_parsed`] replaces the byte offset with its owning symbol.
+    pub deferred_keys: Vec<(usize, Vec<String>, Option<String>)>,
+    /// See [`FileScan::type_reexports`].
+    pub type_reexports: Vec<String>,
+    /// See [`FileScan::type_reexport_all`].
+    pub type_reexport_all: Vec<String>,
     /// See [`FileScan::plugins`].
     pub plugins: Vec<String>,
 }
@@ -493,9 +535,33 @@ pub(crate) fn scan_parsed(lang: Language, src: &str, parsed: &Parsed) -> Option<
     forwarders.sort_unstable();
     forwarders.dedup();
 
+    let mut literal_functions = imports.literal_functions;
+    literal_functions.sort_unstable();
+    literal_functions.dedup();
+    let mut deferred_keys: Vec<DeferredKey> = std::mem::take(&mut imports.deferred_keys)
+        .into_iter()
+        .map(|(at, callees, class)| DeferredKey {
+            symbol: owner_at(at).unwrap_or(MODULE).to_string(),
+            callees,
+            class,
+        })
+        .collect();
+    deferred_keys.sort_unstable();
+    deferred_keys.dedup();
+    let mut type_reexports = imports.type_reexports;
+    type_reexports.sort_unstable();
+    type_reexports.dedup();
+    let mut type_reexport_all = imports.type_reexport_all;
+    type_reexport_all.sort_unstable();
+    type_reexport_all.dedup();
+
     Some(FileScan {
         forwarders,
         imported_calls: imports.imported_calls,
+        literal_functions,
+        deferred_keys,
+        type_reexports,
+        type_reexport_all,
         plugins: imports.plugins,
         symbols: refs
             .into_iter()
