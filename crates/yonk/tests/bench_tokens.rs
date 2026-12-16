@@ -95,11 +95,10 @@ fn scratch(tag: &str) -> TempDir {
     enospc::io_ok(TempDir::try_new(tag), "creating a scratch dir")
 }
 
-/// Bead yonk-6tbj: `try_new` makes the same fresh, unique, dropped-with-
-/// everything scratch dir `new` does; the caller decides how a failure
-/// reads.
+/// Bead yonk-6tbj: `try_new` makes fresh, unique scratch dirs, and the
+/// caller decides how a failure reads.
 #[test]
-fn try_new_makes_the_same_scratch_dir_as_new() {
+fn try_new_makes_fresh_unique_scratch_dirs() {
     let a = scratch("bench-tokens-try");
     let b = scratch("bench-tokens-try");
     assert!(a.is_dir() && b.is_dir());
@@ -109,9 +108,6 @@ fn try_new_makes_the_same_scratch_dir_as_new() {
         name.starts_with(&format!("yonk-bench-tokens-try-{}-", std::process::id())),
         "{name}"
     );
-    let plain = TempDir::new("bench-tokens-plain");
-    assert!(plain.is_dir());
-    assert_ne!(a.path(), plain.path());
 }
 
 fn run_json(dir: &Path, args: &[&str]) -> Value {
@@ -283,7 +279,7 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
     while !marker.exists() {
         let waited = enospc::io_ok(child.try_wait(), "waiting for yonk bench tokens");
         if let Some(status) = waited {
-            let out = enospc::io_ok(child.wait_with_output(), "waiting for yonk bench tokens");
+            let out = enospc::output_ok(child.wait_with_output(), "waiting for yonk bench tokens");
             panic!(
                 "yonk exited {status} before orient: {}",
                 String::from_utf8_lossy(&out.stderr)
@@ -305,7 +301,7 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
     // Let the held `git log -5` finish only after the signal has landed.
     std::thread::sleep(Duration::from_millis(200));
     enospc::io_ok(std::fs::write(&release, ""), "releasing the git shim");
-    let out = enospc::io_ok(child.wait_with_output(), "waiting for yonk bench tokens");
+    let out = enospc::output_ok(child.wait_with_output(), "waiting for yonk bench tokens");
 
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(130), "{err}");

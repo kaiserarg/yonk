@@ -276,8 +276,15 @@ fn jobs_4_gives_the_same_records_as_jobs_1() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(serial.0.len(), 12);
     assert_eq!(parallel, serial);
-    // And both agree with the sequential engine.
-    let (records, summary) = enospc::run_ok(replay(&opts, |_, _| {}), "replaying serially");
+    // And both agree with the sequential engine. Its per-merge diagnostics
+    // are classified before the records too; a full disk is not a mismatch.
+    let mut sequential_errors = Vec::new();
+    let (records, summary) = enospc::run_ok(
+        replay(&opts, |c, e| sequential_errors.push(format!("{c}: {e:#}"))),
+        "replaying serially",
+    );
+    enospc::check_texts(&sequential_errors, "replaying serially");
+    assert!(sequential_errors.is_empty(), "{sequential_errors:?}");
     assert_eq!((records, summary), serial);
     assert_eq!(serial.1.conflicts_removed, 4);
     assert_eq!(serial.1.git_conflicts, 8);
@@ -372,7 +379,10 @@ fn ctrl_c_exits_130_and_removes_every_temp_worktree() {
     sb.build_history(15);
     let before = sb.worktrees();
     let mut c = sb.yonk.command();
-    c.current_dir(sb.repo()).args(["bench", "--jobs", "2"]);
+    c.current_dir(sb.repo())
+        .args(["bench", "--jobs", "2"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
     sb.env(&mut c);
     let mut child = enospc::io_ok(c.spawn(), "starting yonk bench");
     // Wait until a temp worktree exists, so the signal lands mid-run.
@@ -398,8 +408,8 @@ fn ctrl_c_exits_130_and_removes_every_temp_worktree() {
         rustix::process::Signal::INT,
     )
     .unwrap();
-    let status = enospc::io_ok(child.wait(), "waiting for yonk bench");
-    assert_eq!(status.code(), Some(130));
+    let out = enospc::output_ok(child.wait_with_output(), "waiting for yonk bench");
+    assert_eq!(out.status.code(), Some(130));
     assert_eq!(sb.worktrees(), before);
     assert_eq!(sb.tmp_entries(), Vec::<String>::new());
 }

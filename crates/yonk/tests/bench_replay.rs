@@ -672,7 +672,10 @@ fn files_both_merge_cleanly_but_differently_are_reported() {
 #[test]
 fn structured_files_are_routed_to_yonk() {
     let mut sb = Sandbox::new("structured");
-    std::fs::create_dir_all(sb.repo().join("sub")).unwrap();
+    enospc::io_ok(
+        std::fs::create_dir_all(sb.repo().join("sub")),
+        "creating the test sandbox",
+    );
     let line = |m: &str| format!("example.com/{m} v1.0.0 h1:{m}=\n");
     let base = line("a");
     sb.write("go.sum", &base);

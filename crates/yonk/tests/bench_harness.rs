@@ -160,13 +160,13 @@ impl Sandbox {
     fn check_work_logs(&self, what: &str) {
         let work = self.root.join("work");
         let mut logs = Vec::new();
-        for entry in std::fs::read_dir(&work).unwrap() {
-            let path = entry.unwrap().path();
+        for entry in enospc::io_ok(std::fs::read_dir(&work), "reading the bench work logs") {
+            let path = enospc::io_ok(entry, "reading the bench work logs").path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if !name.ends_with(".bench.log") && !name.ends_with(".clone.log") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
+            let text = enospc::io_ok(std::fs::read_to_string(&path), "reading a bench work log");
             logs.push(format!("{name}: {text}"));
         }
         enospc::check_texts(&logs, what);
