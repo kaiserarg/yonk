@@ -3117,7 +3117,7 @@ fn unit_merge(
     }
     match reindent::merge(texts, names, opts) {
         Some((text, side)) => (line::LineMerge { text, conflicts: 0 }, Some(side)),
-        None => match header::merge(texts, names, opts) {
+        None => match header::merge(texts, names, lang, kind, opts) {
             Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
             // One side's change at the conflict is whitespace only (JS, TS
             // and Go, never Python): see `whitespace`. Else both sides edited

@@ -1,61 +1,67 @@
-//! Merge of one unit both sides changed, where one side changed the
-//! definition's header line (renamed it, changed its signature) and the other
-//! edited the code right after it (the first body line). A plain line merge
-//! sees two adjacent changes and conflicts, like git does.
+//! Resolve adjacent signature and body edits by line-merging the head
+//! (including leading comments) and body independently. Both must merge
+//! cleanly. For Go functions and methods the signature runs from the
+//! declaration through the line opening its body, even across multiple
+//! lines. Other definitions use the single line defining the name.
 //!
-//! Here each version is split right after its header line (the line defining
-//! the unit's name on that side) into a *head* (leading blank lines,
-//! comments, decorators and the header line) and a *body* (everything after
-//! it). The heads are line-merged and the bodies are line-merged; only when
-//! both merge cleanly is the result their concatenation.
-//!
-//! Splitting at the header is only done when exactly one side changed the
-//! header line and the other side's header line is base's byte for byte, so
-//! the split points line up. A guard keeps it from hiding a semantic clash
-//! the adjacency conflict would have shown: when an identifier appears in
-//! the header on only one of base and the changed side (the old or new name,
-//! a removed, renamed or added parameter, a new type), and a body line the
-//! other side added uses it, the split is refused and the caller keeps the
-//! conflict. That catches a recursive call to the old name, or a new use of
-//! a parameter the signature change dropped. Callers elsewhere in the file
-//! are left to the result validation (`crate::validate`), which rejects a
-//! merge that leaves a use of the old name, and to the semantic checks.
+//! Exactly one signature may change. Refuse the split if the other side
+//! adds a use of an identifier gained or lost by the signature change,
+//! such as a dropped parameter or the old name in a recursive call.
 
 use std::collections::HashSet;
+
+use crate::parse::{named_children, parse_with_tree};
+use crate::{EntityKind, Language};
 
 use super::{defines, line, line_merge, mentions};
 
 /// Merge `texts` (base, ours, theirs) of one unit whose definition is named
 /// `names` (each side's short name). `Some` only for a clean result where
-/// exactly one side changed the header line; `None` otherwise.
+/// exactly one side changed the signature; `None` otherwise.
 pub(super) fn merge(
     texts: [&str; 3],
     names: [&str; 3],
+    lang: Language,
+    kind: EntityKind,
     opts: &line::MergeOptions,
 ) -> Option<String> {
-    let [b, o, t] = [0, 1, 2].map(|i| split(texts[i], names[i]));
-    let ((bh, bb), (oh, ob), (th, tb)) = (b?, o?, t?);
-    let [bl, ol, tl] = [bh, oh, th].map(last_line);
-    let (changed, other_body) = match (ol != bl, tl != bl) {
-        (true, false) => (ol, tb),
-        (false, true) => (tl, ob),
+    let go_decl = match (lang, kind) {
+        (Language::Go, EntityKind::Function) => Some("function_declaration"),
+        (Language::Go, EntityKind::Method) => Some("method_declaration"),
+        _ => None,
+    };
+    let [b, o, t] = [0, 1, 2].map(|i| split(texts[i], names[i], go_decl));
+    let (b, o, t) = (b?, o?, t?);
+    let (changed, other_body) = match (o.signature != b.signature, t.signature != b.signature) {
+        (true, false) => (o.signature, t.body),
+        (false, true) => (t.signature, o.body),
         _ => return None,
     };
-    let (was, now) = (idents(bl), idents(changed));
+    let (was, now) = (idents(b.signature), idents(changed));
     let touched: HashSet<&str> = was.symmetric_difference(&now).copied().collect();
-    let base_lines: HashSet<&str> = bb.lines().map(str::trim).collect();
-    let clash = other_body
-        .lines()
-        .filter(|l| !base_lines.contains(l.trim()))
-        .any(|l| touched.iter().any(|w| mentions(l, w)));
+    let uses_changed = |l: &str| touched.iter().any(|w| mentions(l, w));
+    let clash = if go_decl.is_some() {
+        // A second copy of an existing line can introduce a new use.
+        let lines: Vec<_> = other_body.split_inclusive('\n').collect();
+        line::inserted_hunks(b.body, other_body)
+            .into_iter()
+            .flatten()
+            .any(|i| uses_changed(lines[i]))
+    } else {
+        let base_lines: HashSet<&str> = b.body.lines().map(str::trim).collect();
+        other_body
+            .lines()
+            .filter(|l| !base_lines.contains(l.trim()))
+            .any(uses_changed)
+    };
     if clash {
         return None;
     }
-    let head = line_merge(bh, oh, th, opts);
+    let head = line_merge(b.head, o.head, t.head, opts);
     if !head.is_clean() {
         return None;
     }
-    let body = line_merge(bb, ob, tb, opts);
+    let body = line_merge(b.body, o.body, t.body, opts);
     if !body.is_clean() {
         return None;
     }
@@ -64,13 +70,44 @@ pub(super) fn merge(
     Some(out)
 }
 
-/// `text` split right after its header line: the first line, not a comment
-/// or decorator, that defines `name`, else the first that mentions it
-/// (`class C {`). `None` when there is no such line or it is the last line
-/// without a newline (no body to split off).
-fn split<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+struct Split<'a> {
+    head: &'a str,
+    signature: &'a str,
+    body: &'a str,
+}
+
+fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'a>> {
     if name.is_empty() {
         return None;
+    }
+    if let Some(kind) = go_decl {
+        let parsed = parse_with_tree(Language::Go, text).ok()?;
+        let mut matches = named_children(parsed.tree.root_node())
+            .into_iter()
+            .filter(|node| {
+                node.kind() == kind
+                    && node
+                        .child_by_field_name("name")
+                        .and_then(|n| text.get(n.byte_range()))
+                        == Some(name)
+            });
+        let decl = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let block = decl.child_by_field_name("body")?;
+        let after = text.get(block.start_byte()..)?.strip_prefix('{')?;
+        let (rest, body) = after.split_once('\n')?;
+        if !rest.trim().is_empty() {
+            return None;
+        }
+        let head = text.get(..text.len() - body.len())?;
+        let signature = head.get(decl.start_byte()..)?;
+        return Some(Split {
+            head,
+            signature,
+            body,
+        });
     }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let h = lines
@@ -85,21 +122,17 @@ fn split<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
         return None;
     }
     let end: usize = lines[..=h].iter().map(|l| l.len()).sum();
-    Some((&text[..end], &text[end..]))
+    Some(Split {
+        head: &text[..end],
+        signature: lines[h].trim_end_matches(['\n', '\r']),
+        body: &text[end..],
+    })
 }
 
 /// A comment or decorator line: may sit in front of a definition's header.
 fn annotation(line: &str) -> bool {
     let l = line.trim_start();
     ["#", "//", "/*", "*", "@"].iter().any(|p| l.starts_with(p))
-}
-
-/// The last line of `head` (its header line), without the newline.
-fn last_line(head: &str) -> &str {
-    head.trim_end_matches(['\n', '\r'])
-        .rsplit('\n')
-        .next()
-        .unwrap_or("")
 }
 
 /// The identifiers in `line` (words not starting with a digit).
@@ -111,6 +144,7 @@ fn idents(line: &str) -> HashSet<&str> {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn opts() -> line::MergeOptions {
@@ -125,6 +159,8 @@ mod tests {
         let got = merge(
             [base, ours, theirs],
             ["scale", "multiply_by", "scale"],
+            Language::Python,
+            EntityKind::Function,
             &opts(),
         );
         assert_eq!(
@@ -135,6 +171,8 @@ mod tests {
         let got = merge(
             [base, theirs, ours],
             ["scale", "scale", "multiply_by"],
+            Language::Python,
+            EntityKind::Function,
             &opts(),
         );
         assert_eq!(
@@ -172,7 +210,7 @@ mod tests {
                 renamed,
                 "def scale(v, g):\n    r = v * g\n    return r\n",
                 ["scale", "multiply_by", "scale"],
-                "both changed the header line",
+                "both changed the signature",
             ),
             (
                 "def scale(v, f): return v * f\n",
@@ -188,7 +226,17 @@ mod tests {
             ),
         ];
         for (ours, theirs, names, why) in cases {
-            assert_eq!(merge([base, ours, theirs], *names, &opts()), None, "{why}");
+            assert_eq!(
+                merge(
+                    [base, ours, theirs],
+                    *names,
+                    Language::Python,
+                    EntityKind::Function,
+                    &opts()
+                ),
+                None,
+                "{why}"
+            );
         }
     }
 
@@ -198,7 +246,13 @@ mod tests {
         let base = "# Identity.\n\ndef f(x):\n    return x\n";
         let ours = "# Successor.\n\ndef f(x):\n    return x + 1\n";
         let theirs = "# Identity.\n\ndef g(x):\n    return x\n";
-        let got = merge([base, ours, theirs], ["f", "f", "g"], &opts());
+        let got = merge(
+            [base, ours, theirs],
+            ["f", "f", "g"],
+            Language::Python,
+            EntityKind::Function,
+            &opts(),
+        );
         assert_eq!(
             got.as_deref(),
             Some("# Successor.\n\ndef g(x):\n    return x + 1\n")
@@ -208,7 +262,7 @@ mod tests {
     #[test]
     fn split_skips_comments_naming_the_function() {
         let text = "// scale(v, f) scales v\nfunction scale(v, f) {\n  return v * f;\n}\n";
-        let (head, body) = split(text, "scale").unwrap();
+        let Split { head, body, .. } = split(text, "scale", None).unwrap();
         assert!(head.ends_with("function scale(v, f) {\n"));
         assert_eq!(body, "  return v * f;\n}\n");
     }
@@ -273,5 +327,101 @@ mod tests {
             run(&renamed, &theirs).outcome,
             MergeOutcome::Conflict { .. }
         ));
+    }
+
+    fn assert_go_merge(base: &str, signature: &str, edit: &str, expected: &str) {
+        for (ours, theirs) in [(signature, edit), (edit, signature)] {
+            assert!(!line_merge(base, ours, theirs, &opts()).is_clean());
+            let report = crate::merge::merge_files_report(
+                std::path::Path::new("engine.go"),
+                base,
+                ours,
+                theirs,
+                &crate::MergeOptions::default(),
+            )
+            .unwrap();
+            let crate::MergeOutcome::Clean(text) = report.outcome else {
+                panic!("expected a clean Go merge: {:?}", report.strategy);
+            };
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn extend_floats_signature_and_early_return() {
+        macro_rules! fixture {
+            ($side:literal) => {
+                include_str!(concat!(
+                    "../../../../tests/fixtures/go_multiline_signature_body_insert/",
+                    $side,
+                    ".go"
+                ))
+            };
+        }
+        assert_go_merge(
+            fixture!("base"),
+            fixture!("ours"),
+            fixture!("theirs"),
+            fixture!("expected"),
+        );
+    }
+
+    #[test]
+    fn multiline_method_preserves_crlf_and_ignores_embedded_braces() {
+        let base = "package p\n\n// F handles { values.\nfunc (r R) F(\n\tx struct { V int `tag:\"{\"` }, // {\n) any {\n\twork(x)\n\treturn nil\n}\n".replace('\n', "\r\n");
+        let changed = base.replace(") any {", "\tlimit int,\r\n) error {");
+        let insert = |s: &str| s.replace("work(x)", "check(x)\r\n\twork(x)");
+        assert_go_merge(&base, &changed, &insert(&base), &insert(&changed));
+        let parts = split(&base, "F", Some("method_declaration")).unwrap();
+        assert!(parts.signature.starts_with("func (r R)"));
+        assert_eq!(parts.body, "\twork(x)\r\n\treturn nil\r\n}\r\n");
+    }
+
+    #[test]
+    fn go_refuses_ambiguous_or_incomplete_boundaries() {
+        for src in [
+            "func f() {}\n",
+            "func f() { work()\n}\n",
+            "func f()",
+            "func f() {",
+            "func f( {\n}\n",
+            "func g() {\n}\n",
+            "func f() {\n}\nfunc f() {\n}\n",
+        ] {
+            assert!(
+                split(src, "f", Some("function_declaration")).is_none(),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn go_refuses_signature_clashes_and_competing_inserts() {
+        let base = "func f(\n\tx int,\n) {\n\twork()\n\tuse(x)\n}\n";
+        let changed = base.replace("x int", "y int").replace("use(x)", "use(y)");
+        let insert = |s: &str, code: &str| s.replace("work()", &format!("{code}\n\twork()"));
+        let dropped = "func f() {\n\twork()\n}\n".to_owned();
+        for (a, b) in [
+            (changed.clone(), base.replace("x int", "z int")),
+            (dropped, insert(base, "log(x)")),
+            (changed.clone(), insert(base, "use(x)")),
+            (changed.clone(), base.replace("work()", "work(x)")),
+            (changed.clone(), insert(base, "use(y)")),
+            (insert(&changed, "first()"), insert(base, "second()")),
+        ] {
+            for (o, t) in [(&a, &b), (&b, &a)] {
+                assert_eq!(
+                    merge(
+                        [base, o, t],
+                        ["f"; 3],
+                        Language::Go,
+                        EntityKind::Function,
+                        &opts()
+                    ),
+                    None,
+                    "{o} vs {t}"
+                );
+            }
+        }
     }
 }
