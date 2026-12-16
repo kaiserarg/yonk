@@ -118,7 +118,7 @@ pub(super) fn scan<'s>(
 
 /// Both direct construction and factories can produce an unrelated object
 /// through an explicit return in the constructor or a call to super().
-fn preserves_instance<'s>(mut name: &'s str, classes: &[Node], src: &'s str) -> bool {
+pub(super) fn preserves_instance<'s>(mut name: &'s str, classes: &[Node], src: &'s str) -> bool {
     // Bound the walk even for cyclic heritage.
     for _ in 0..classes.len() {
         let Some(class) = classes.iter().find(|c| {
@@ -170,7 +170,7 @@ fn preserves_instance<'s>(mut name: &'s str, classes: &[Node], src: &'s str) -> 
 /// The class name that `value` makes a new instance of, and whether it was
 /// imported: `new C(...)`, or `C.m(...)` with `m` a factory of a class `C`
 /// declared in this file. A local class wins over an import of the same name.
-fn instance_of<'s>(
+pub(super) fn instance_of<'s>(
     value: Node,
     classes: &[Node],
     imported: &[&str],
@@ -316,14 +316,14 @@ fn outermost_function(f: Node) -> Node {
 
 /// Whether every use of an imported `name` in the program is a plain read.
 /// The import statements themselves bind it and do not count as uses.
-fn only_used_outside_imports(root: Node, name: &str, src: &str) -> bool {
+pub(super) fn only_used_outside_imports(root: Node, name: &str, src: &str) -> bool {
     only_used_impl(root, name, None, src, true)
 }
 
 /// Whether every identifier `name` in `scope` other than `decl` is a plain
 /// read of the variable: no parameter, declaration or destructuring that
 /// could bind the name to something else.
-fn only_used(scope: Node, name: &str, decl: Option<Node>, src: &str) -> bool {
+pub(super) fn only_used(scope: Node, name: &str, decl: Option<Node>, src: &str) -> bool {
     only_used_impl(scope, name, decl, src, false)
 }
 

@@ -63,6 +63,11 @@
 //! `inst.toISO()`. `C` may be a value import; the graph narrows the call only
 //! when that name resolves to one split class. An imported static factory
 //! keeps its plain mention, since this file cannot check its return values.
+//! `this.f.m` in an instance method or constructor of a top-level class `C`
+//! without bases or subclasses resolves the same way when field `f` is only
+//! ever assigned instances of one class `D` during construction, with no
+//! conflicting member `f`, parameter property, dynamic `this` mutation, or
+//! other write to `.f` in the file (bead yonk-gwjg, see `this_fields.rs`).
 //!
 //! Residual risk, accepted: a member name that reaches a computed access
 //! from outside the code the test runs (a JSON fixture, an environment
@@ -254,6 +259,18 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
         src,
         &mut this_members,
     );
+    this_fields::scan(
+        root,
+        &all,
+        &candidates,
+        &counts,
+        &passed,
+        &prototyped,
+        &imported,
+        src,
+        &mut this_members,
+        &mut out.this_field_sites,
+    );
     out.this_members.extend(
         this_members
             .into_iter()
@@ -296,7 +313,7 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
         .sort_by(|a, b| (a.whole, &a.name).cmp(&(b.whole, &b.name)));
 }
 
-fn has_child(node: Node, kind: &str) -> bool {
+pub(super) fn has_child(node: Node, kind: &str) -> bool {
     let mut cursor = node.walk();
     let found = node.children(&mut cursor).any(|c| c.kind() == kind);
     found
@@ -393,7 +410,7 @@ fn call_arguments<'s>(node: Node, src: &'s str) -> Vec<&'s str> {
 
 /// The `extends` expressions of `class` (TypeScript's `implements` names
 /// only types).
-fn extends(class: Node) -> Vec<Node> {
+pub(super) fn extends(class: Node) -> Vec<Node> {
     let Some(heritage) = named_children(class)
         .into_iter()
         .find(|c| c.kind() == "class_heritage")
@@ -433,7 +450,7 @@ fn bases(class: Node, src: &str) -> Option<Vec<String>> {
 
 /// Every name in the `extends` of a class that keeps its methods, call
 /// arguments included (`extends mixin(Base)`): those keep theirs too.
-fn all_bases(class: Node, src: &str) -> Vec<String> {
+pub(super) fn all_bases(class: Node, src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = extends(class);
     while let Some(n) = stack.pop() {
@@ -450,7 +467,7 @@ fn all_bases(class: Node, src: &str) -> Vec<String> {
 /// The members of `class` (entity names: `m`, `get m`, `#m`) that only
 /// code naming them can call, or `None` if the class can't be split (a
 /// `static {}` block or a decorator in its body).
-fn methods(class: Node, src: &str) -> Option<Vec<String>> {
+pub(super) fn methods(class: Node, src: &str) -> Option<Vec<String>> {
     let body = class.child_by_field_name("body")?;
     // Member name -> its entity names, and whether every binding of the
     // name is a plain method.
@@ -1188,7 +1205,7 @@ fn static_method<'t>(root: Node<'t>, class: &str, method: &str, src: &str) -> Op
 
 /// `node`, or the outermost `(node)`, `node!`, `node as T` or `node
 /// satisfies T` around it: what holds that decides how `node` is used.
-fn unwrapped(node: Node) -> Node {
+pub(super) fn unwrapped(node: Node) -> Node {
     let mut node = node;
     while let Some(w) = node.parent().filter(|w| {
         matches!(
@@ -1368,7 +1385,7 @@ fn own_class<'s>(access: Node, src: &'s str) -> Option<&'s str> {
 }
 
 /// For a method of a top-level named class declaration, that class's name.
-fn method_class<'s>(method: Node, src: &'s str) -> Option<&'s str> {
+pub(super) fn method_class<'s>(method: Node, src: &'s str) -> Option<&'s str> {
     let class = method
         .parent()
         .filter(|b| b.kind() == "class_body")?
@@ -1411,6 +1428,7 @@ fn dynamic_callee(callee: Node, src: &str) -> bool {
 
 mod forward;
 mod local_receivers;
+mod this_fields;
 
 #[cfg(test)]
 mod tests;
