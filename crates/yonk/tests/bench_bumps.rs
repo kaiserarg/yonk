@@ -5,7 +5,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -27,7 +27,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-bumps-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -69,7 +72,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -84,7 +87,10 @@ impl Sandbox {
 
     fn apply(&mut self, changes: &[Change<'_>], msg: &str) {
         for (path, content) in changes {
-            std::fs::write(self.repo().join(path), content).unwrap();
+            enospc::io_ok(
+                std::fs::write(self.repo().join(path), content),
+                "writing a test file",
+            );
         }
         self.date += 60;
         self.git(&["add", "-A"]);
@@ -114,7 +120,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).arg("bench").args(args);
         self.env(&mut c);
-        let out = c.output().expect("run yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         assert!(
             out.status.success(),
             "{}",
@@ -216,7 +222,10 @@ fn counts_bump_removals() {
         "{text}"
     );
     let run = sb.root.join("run.json");
-    std::fs::write(&run, serde_json::to_string(&doc).unwrap()).unwrap();
+    enospc::io_ok(
+        std::fs::write(&run, serde_json::to_string(&doc).unwrap()),
+        "writing the run file",
+    );
     let md = sb.bench(&["--markdown", run.to_str().unwrap()]);
     assert!(md.contains("| Of which by the bump rule |"), "{md}");
     assert!(md.contains("| . | 2 | 2 | 2 | 1 | 0 |"), "{md}");
@@ -258,7 +267,10 @@ fn removed_by_bump_is_zero_without_bumps() {
     let text = sb.bench(&[]);
     assert!(!text.contains("version-bump rule"), "{text}");
     let run = sb.root.join("run.json");
-    std::fs::write(&run, serde_json::to_string(&doc).unwrap()).unwrap();
+    enospc::io_ok(
+        std::fs::write(&run, serde_json::to_string(&doc).unwrap()),
+        "writing the run file",
+    );
     let md = sb.bench(&["--markdown", run.to_str().unwrap()]);
     assert!(!md.contains("bump rule"), "{md}");
 }

@@ -14,7 +14,7 @@ mod test_support;
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -32,7 +32,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-harness-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "src", "work"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         Sandbox {
@@ -68,7 +71,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&mut self, repo: &Path, args: &[&str]) -> String {
@@ -82,7 +85,7 @@ impl Sandbox {
     }
 
     fn commit_file(&mut self, repo: &Path, file: &str, text: &str) {
-        std::fs::write(repo.join(file), text).unwrap();
+        enospc::io_ok(std::fs::write(repo.join(file), text), "writing a test file");
         self.git(repo, &["add", "-A"]);
         self.git(repo, &["commit", "-q", "-m", file]);
     }
@@ -100,7 +103,7 @@ impl Sandbox {
         resolution: &str,
     ) -> (PathBuf, String) {
         let repo = self.root.join("src").join(name);
-        std::fs::create_dir_all(&repo).unwrap();
+        enospc::io_ok(std::fs::create_dir_all(&repo), "creating the test sandbox");
         self.git(&repo, &["init", "-q", "-b", "main"]);
         self.commit_file(&repo, file, base);
         self.git(&repo, &["checkout", "-q", "-b", "side"]);
@@ -123,7 +126,7 @@ impl Sandbox {
             ));
         }
         let p = self.root.join("repos.toml");
-        std::fs::write(&p, toml).unwrap();
+        enospc::io_ok(std::fs::write(&p, toml), "writing the repos config");
         p
     }
 
@@ -146,7 +149,27 @@ impl Sandbox {
             .arg(self.yonk.path())
             .args(extra);
         self.env(&mut c);
-        c.output().expect("run bench/run.sh")
+        enospc::output_ok(c.output(), "running bench/run.sh")
+    }
+
+    /// Every `*.bench.log` and `*.clone.log` run.sh left in the work dir,
+    /// checked for a full disk (bead yonk-6tbj): a repo whose clone or run
+    /// failed still leaves run.sh exiting 0 (its row is an "error" in
+    /// results.json), so the logs are the only place the environment
+    /// shows, and a test must not read such a run as missing output.
+    fn check_work_logs(&self, what: &str) {
+        let work = self.root.join("work");
+        let mut logs = Vec::new();
+        for entry in std::fs::read_dir(&work).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".bench.log") && !name.ends_with(".clone.log") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            logs.push(format!("{name}: {text}"));
+        }
+        enospc::check_texts(&logs, what);
     }
 }
 
@@ -194,6 +217,7 @@ fn run_sh_on_two_fixture_repos_writes_json_and_markdown() {
     // No `--jobs`: `yonk bench` on main has no `--jobs` flag yet (yonk-5nv),
     // and run.sh only passes it through when given.
     let out = sb.run_sh(&config, &["--repos", "2"]);
+    sb.check_work_logs("running the bench harness");
     assert!(
         out.status.success(),
         "run.sh failed:\n{}",
@@ -294,6 +318,7 @@ fn run_sh_on_two_fixture_repos_writes_json_and_markdown() {
 
     // A rerun reuses the clones (offline) and gives the same numbers.
     let again = sb.run_sh(&config, &["--repos", "2"]);
+    sb.check_work_logs("re-running the bench harness");
     assert!(
         again.status.success(),
         "{}",
@@ -317,6 +342,7 @@ fn prune_deletes_each_clone_after_its_run() {
         ("fixture/go", &go, &go_head, "go"),
     ]);
     let out = sb.run_sh(&config, &["--repos", "2", "--prune"]);
+    sb.check_work_logs("running the bench harness");
     assert!(
         out.status.success(),
         "{}",
@@ -353,6 +379,7 @@ fn repos_that_did_not_run_or_failed_are_reported_as_such() {
         ("fixture/gone", &gone, &py_head, "go"),
     ]);
     let out = sb.run_sh(&config, &[]);
+    sb.check_work_logs("running the bench harness");
     assert!(
         out.status.success(),
         "{}",
@@ -374,16 +401,18 @@ fn repos_that_did_not_run_or_failed_are_reported_as_such() {
         ("fixture/gone", &gone, &py_head, "go"),
         ("fixture/later", &py, &py_head, "python"),
     ]);
-    let agg = Command::new("python3")
-        .arg("-I")
-        .arg(Sandbox::bench_dir().join("aggregate.py"))
-        .arg("combine")
-        .arg(&config3)
-        .arg(sb.root.join("work"))
-        .arg(sb.root.join("r3.json"))
-        .arg(sb.root.join("r3.md"))
-        .output()
-        .unwrap();
+    let agg = enospc::output_ok(
+        Command::new("python3")
+            .arg("-I")
+            .arg(Sandbox::bench_dir().join("aggregate.py"))
+            .arg("combine")
+            .arg(&config3)
+            .arg(sb.root.join("work"))
+            .arg(sb.root.join("r3.json"))
+            .arg(sb.root.join("r3.md"))
+            .output(),
+        "running aggregate.py",
+    );
     assert!(
         agg.status.success(),
         "{}",
@@ -406,16 +435,19 @@ fn aggregate_counts_code_files_and_conflicts_yonk_added() {
         "javascript",
     )]);
     let work = sb.root.join("work");
-    std::fs::write(
-        work.join("fixture-x.meta.json"),
-        r#"{"status": "ok", "error": null, "seconds": 2.5, "yonk_version": "yonk 0.0.1", "jobs": 4}"#,
-    )
-    .unwrap();
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-x.meta.json"),
+            r#"{"status": "ok", "error": null, "seconds": 2.5, "yonk_version": "yonk 0.0.1", "jobs": 4}"#,
+        ),
+        "writing a fixture file",
+    );
     // Git conflicted on a lockfile and two JS files; Yonk removed one JS
     // conflict and added one on a file git merged cleanly.
-    std::fs::write(
-        work.join("fixture-x.bench.json"),
-        r#"{"version": 1,
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-x.bench.json"),
+            r#"{"version": 1,
             "summary": {"merges": 2, "skipped": 0, "git_conflicted_merges": 1,
                         "yonk_conflicted_merges": 2, "git_conflicts": 3, "yonk_conflicts": 3,
                         "conflicts_removed": 1, "conflicts_removed_percent": 33.3,
@@ -426,18 +458,21 @@ fn aggregate_counts_code_files_and_conflicts_yonk_added() {
                "yonk_matches_human": null},
               {"commit": "2", "git_conflicted_files": [], "yonk_conflicted_files": ["c.js"],
                "conflicts_removed": 0, "yonk_matches_human": null}]}"#,
-    )
-    .unwrap();
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(Sandbox::bench_dir().join("aggregate.py"))
-        .arg("combine")
-        .arg(&config)
-        .arg(&work)
-        .arg(sb.root.join("r.json"))
-        .arg(sb.root.join("r.md"))
-        .output()
-        .unwrap();
+        ),
+        "writing a fixture file",
+    );
+    let out = enospc::output_ok(
+        Command::new("python3")
+            .arg("-I")
+            .arg(Sandbox::bench_dir().join("aggregate.py"))
+            .arg("combine")
+            .arg(&config)
+            .arg(&work)
+            .arg(sb.root.join("r.json"))
+            .arg(sb.root.join("r.md"))
+            .output(),
+        "running aggregate.py",
+    );
     assert!(
         out.status.success(),
         "{}",
@@ -487,17 +522,20 @@ fn aggregate_copies_caught_breaks_into_repos_and_totals() {
     ]);
     let work = sb.root.join("work");
     for slug in ["fixture-new", "fixture-old"] {
-        std::fs::write(
-            work.join(format!("{slug}.meta.json")),
-            r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
-        )
-        .unwrap();
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.meta.json")),
+                r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
+            ),
+            "writing a fixture file",
+        );
     }
     // Yonk conflicted on two files git merged cleanly: one is a caught
     // break (git's result has a broken reference), one a real added conflict.
-    std::fs::write(
-        work.join("fixture-new.bench.json"),
-        r#"{"version": 1,
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-new.bench.json"),
+            r#"{"version": 1,
             "summary": {"merges": 3, "skipped": 0, "git_conflicted_merges": 1,
                         "yonk_conflicted_merges": 2, "git_conflicts": 1, "yonk_conflicts": 2,
                         "conflicts_removed": 1, "conflicts_added": 1, "caught_breaks": 1,
@@ -511,28 +549,33 @@ fn aggregate_copies_caught_breaks_into_repos_and_totals() {
                "caught_breaks": 1, "caught_break_files": ["broken.js"],
                "clean_merges_refused": 1, "refused_clean_files": ["added.js"],
                "conflicts_removed": 0, "yonk_matches_human": null}]}"#,
-    )
-    .unwrap();
+        ),
+        "writing a fixture file",
+    );
     // A run by a yonk from before `caught_breaks` existed.
-    std::fs::write(
-        work.join("fixture-old.bench.json"),
-        r#"{"version": 1,
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-old.bench.json"),
+            r#"{"version": 1,
             "summary": {"merges": 1, "skipped": 0, "git_conflicted_merges": 0,
                         "yonk_conflicted_merges": 0, "git_conflicts": 0, "yonk_conflicts": 0,
                         "conflicts_removed": 0, "matches_human": 0, "differs_from_human": 0},
             "merges": []}"#,
-    )
-    .unwrap();
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(Sandbox::bench_dir().join("aggregate.py"))
-        .arg("combine")
-        .arg(&config)
-        .arg(&work)
-        .arg(sb.root.join("r.json"))
-        .arg(sb.root.join("r.md"))
-        .output()
-        .unwrap();
+        ),
+        "writing a fixture file",
+    );
+    let out = enospc::output_ok(
+        Command::new("python3")
+            .arg("-I")
+            .arg(Sandbox::bench_dir().join("aggregate.py"))
+            .arg("combine")
+            .arg(&config)
+            .arg(&work)
+            .arg(sb.root.join("r.json"))
+            .arg(sb.root.join("r.md"))
+            .output(),
+        "running aggregate.py",
+    );
     assert!(
         out.status.success(),
         "{}",
@@ -597,18 +640,21 @@ fn aggregate_copies_caught_breaks_into_repos_and_totals() {
         .cloned()
         .collect();
     let public = sb.root.join("public.json");
-    std::fs::write(
-        &public,
-        serde_json::to_string(&serde_json::json!({ "repos": ran })).unwrap(),
-    )
-    .unwrap();
-    let table = sb
-        .yonk
-        .command()
-        .args(["bench", "--markdown"])
-        .arg(&public)
-        .output()
-        .unwrap();
+    enospc::io_ok(
+        std::fs::write(
+            &public,
+            serde_json::to_string(&serde_json::json!({ "repos": ran })).unwrap(),
+        ),
+        "writing a fixture file",
+    );
+    let table = enospc::output_ok(
+        sb.yonk
+            .command()
+            .args(["bench", "--markdown"])
+            .arg(&public)
+            .output(),
+        "running yonk bench --markdown",
+    );
     assert!(
         table.status.success(),
         "{}",
@@ -755,28 +801,34 @@ fn aggregate_sums_human_counts_across_repos() {
         ("fixture-old", String::new()),
     ];
     for (slug, h) in &benches {
-        std::fs::write(
-            work.join(format!("{slug}.meta.json")),
-            r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            work.join(format!("{slug}.bench.json")),
-            format!(r#"{{"version": 1, {summary}, "merges": []{h}}}"#),
-        )
-        .unwrap();
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.meta.json")),
+                r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
+            ),
+            "writing a fixture file",
+        );
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.bench.json")),
+                format!(r#"{{"version": 1, {summary}, "merges": []{h}}}"#),
+            ),
+            "writing a fixture file",
+        );
     }
     let combine = |out: &str| {
-        let o = Command::new("python3")
-            .arg("-I")
-            .arg(Sandbox::bench_dir().join("aggregate.py"))
-            .arg("combine")
-            .arg(&config)
-            .arg(&work)
-            .arg(sb.root.join(format!("{out}.json")))
-            .arg(sb.root.join(format!("{out}.md")))
-            .output()
-            .unwrap();
+        let o = enospc::output_ok(
+            Command::new("python3")
+                .arg("-I")
+                .arg(Sandbox::bench_dir().join("aggregate.py"))
+                .arg("combine")
+                .arg(&config)
+                .arg(&work)
+                .arg(sb.root.join(format!("{out}.json")))
+                .arg(sb.root.join(format!("{out}.md")))
+                .output(),
+            "running aggregate.py",
+        );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let doc: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(sb.root.join(format!("{out}.json"))).unwrap(),
@@ -860,28 +912,34 @@ fn aggregate_sums_difference_classes() {
         )
     };
     let write = |slug: &str, h: &str| {
-        std::fs::write(
-            work.join(format!("{slug}.meta.json")),
-            r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            work.join(format!("{slug}.bench.json")),
-            format!(r#"{{"version": 1, {summary}, "merges": []{h}}}"#),
-        )
-        .unwrap();
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.meta.json")),
+                r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
+            ),
+            "writing a fixture file",
+        );
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.bench.json")),
+                format!(r#"{{"version": 1, {summary}, "merges": []{h}}}"#),
+            ),
+            "writing a fixture file",
+        );
     };
     let combine = |out: &str| {
-        let o = Command::new("python3")
-            .arg("-I")
-            .arg(Sandbox::bench_dir().join("aggregate.py"))
-            .arg("combine")
-            .arg(&config)
-            .arg(&work)
-            .arg(sb.root.join(format!("{out}.json")))
-            .arg(sb.root.join(format!("{out}.md")))
-            .output()
-            .unwrap();
+        let o = enospc::output_ok(
+            Command::new("python3")
+                .arg("-I")
+                .arg(Sandbox::bench_dir().join("aggregate.py"))
+                .arg("combine")
+                .arg(&config)
+                .arg(&work)
+                .arg(sb.root.join(format!("{out}.json")))
+                .arg(sb.root.join(format!("{out}.md")))
+                .output(),
+            "running aggregate.py",
+        );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let doc: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(sb.root.join(format!("{out}.json"))).unwrap(),
@@ -936,6 +994,7 @@ fn run_sh_why_adds_a_why_block_per_repo() {
         ("fixture/go", &go, &go_head, "go"),
     ]);
     let out = sb.run_sh(&config, &["--repos", "2", "--why"]);
+    sb.check_work_logs("running the bench harness");
     assert!(
         out.status.success(),
         "{}",
@@ -961,6 +1020,7 @@ fn run_sh_why_adds_a_why_block_per_repo() {
 
     // Without `--why`: no block, no line.
     let out = sb.run_sh(&config, &["--repos", "2"]);
+    sb.check_work_logs("running the bench harness");
     assert!(out.status.success());
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(sb.root.join("results.json")).unwrap())
@@ -991,16 +1051,20 @@ fn aggregate_sums_why_buckets_for_code_files() {
         "yonk_conflicted_merges": 1, "git_conflicts": 1, "yonk_conflicts": 1,
         "conflicts_removed": 0, "matches_human": 0, "differs_from_human": 0}"#;
     let write = |slug: &str, rest: &str| {
-        std::fs::write(
-            work.join(format!("{slug}.meta.json")),
-            r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            work.join(format!("{slug}.bench.json")),
-            format!(r#"{{"version": 1, {summary}, {rest}}}"#),
-        )
-        .unwrap();
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.meta.json")),
+                r#"{"status": "ok", "error": null, "seconds": 1.0, "yonk_version": "yonk 0.0.1", "jobs": null}"#,
+            ),
+            "writing a fixture file",
+        );
+        enospc::io_ok(
+            std::fs::write(
+                work.join(format!("{slug}.bench.json")),
+                format!(r#"{{"version": 1, {summary}, {rest}}}"#),
+            ),
+            "writing a fixture file",
+        );
     };
     let f = |path: &str, reason: &str| {
         format!(r#"{{"path": "{path}", "reason": "{reason}", "detail": null}}"#)
@@ -1041,16 +1105,18 @@ fn aggregate_sums_why_buckets_for_code_files() {
     // Repo old: run without `--why`.
     write("fixture-old", r#""merges": [{"commit": "m3"}]"#);
 
-    let o = Command::new("python3")
-        .arg("-I")
-        .arg(Sandbox::bench_dir().join("aggregate.py"))
-        .arg("combine")
-        .arg(&config)
-        .arg(&work)
-        .arg(sb.root.join("r.json"))
-        .arg(sb.root.join("r.md"))
-        .output()
-        .unwrap();
+    let o = enospc::output_ok(
+        Command::new("python3")
+            .arg("-I")
+            .arg(Sandbox::bench_dir().join("aggregate.py"))
+            .arg("combine")
+            .arg(&config)
+            .arg(&work)
+            .arg(sb.root.join("r.json"))
+            .arg(sb.root.join("r.md"))
+            .output(),
+        "running aggregate.py",
+    );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(sb.root.join("r.json")).unwrap()).unwrap();
@@ -1155,18 +1221,21 @@ fn run_sh_replays_a_corpus_of_listed_merges() {
         )
     };
     let corpus = sb.root.join("corpus.toml");
-    std::fs::write(
-        &corpus,
-        format!(
-            "# fixture corpus{}{}{}",
-            entry("squash", 7, &squash, &target, &pr_head),
-            entry("merge", 6, &merge, &mp[1], &mp[2]),
-            // A PR whose head is gone: no refs/pull/8/head to fetch.
-            entry("squash", 8, &target, &merge, gone),
+    enospc::io_ok(
+        std::fs::write(
+            &corpus,
+            format!(
+                "# fixture corpus{}{}{}",
+                entry("squash", 7, &squash, &target, &pr_head),
+                entry("merge", 6, &merge, &mp[1], &mp[2]),
+                // A PR whose head is gone: no refs/pull/8/head to fetch.
+                entry("squash", 8, &target, &merge, gone),
+            ),
         ),
-    )
-    .unwrap();
+        "writing a fixture file",
+    );
     let out = sb.run_sh(&corpus, &[]);
+    sb.check_work_logs("running the bench harness");
     assert!(
         out.status.success(),
         "run.sh failed:\n{}",
@@ -1194,6 +1263,7 @@ fn run_sh_replays_a_corpus_of_listed_merges() {
     // A rerun is offline: everything it needs was fetched.
     std::fs::remove_dir_all(&repo).unwrap();
     let again = sb.run_sh(&corpus, &[]);
+    sb.check_work_logs("re-running the bench harness");
     assert!(
         again.status.success(),
         "{}",
@@ -1203,4 +1273,43 @@ fn run_sh_replays_a_corpus_of_listed_merges() {
         serde_json::from_str(&std::fs::read_to_string(sb.root.join("results.json")).unwrap())
             .unwrap();
     assert_eq!(doc["repos"][0]["summary"]["conflicts_removed"], 2, "{doc}");
+}
+
+/// Bead yonk-6tbj: the work dir's redirected `*.bench.log` / `*.clone.log`
+/// diagnostics are read before a test believes the run. A repo whose run
+/// failed still leaves run.sh exiting 0 (its row is an "error" in
+/// results.json), so a full disk shows only there; and a repo that failed
+/// to clone for the intended, ordinary reason stays that failure.
+#[test]
+fn work_logs_are_checked_before_the_results() {
+    let sb = Sandbox::new("logs");
+    let work = sb.root.join("work");
+    // An ordinary clone failure: the intended "error" row, no environment
+    // error in sight.
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-gone.clone.log"),
+            "fatal: repository 'file:///does-not-exist' does not exist\n",
+        ),
+        "writing a fixture file",
+    );
+    sb.check_work_logs("running the bench harness");
+
+    // A full disk in a repo's own log: run.sh exited 0, so the log is the
+    // only place the environment shows, and the check says it.
+    enospc::io_ok(
+        std::fs::write(
+            work.join("fixture-py.bench.log"),
+            "error: unable to write file 'm.py': No space left on device\n",
+        ),
+        "writing a fixture file",
+    );
+    let m = std::panic::catch_unwind(|| sb.check_work_logs("running the bench harness"))
+        .expect_err("must panic")
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(m.starts_with(enospc::PREFIX), "{m}");
+    assert!(m.contains("fixture-py.bench.log"), "{m}");
+    assert!(m.contains("No space left on device"), "{m}");
 }

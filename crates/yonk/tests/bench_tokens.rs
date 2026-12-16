@@ -5,6 +5,7 @@
 mod test_support;
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
+use yonk_snapshot::enospc;
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -15,19 +16,21 @@ use test_support::TempDir;
 const APP_TS: &str = "export function add(a: number, b: number): number {\n  return a + b;\n}\n\nexport function sub(a: number, b: number): number {\n  return a - b;\n}\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "Tester")
-        .env("GIT_AUTHOR_EMAIL", "t@example.com")
-        .env("GIT_COMMITTER_NAME", "Tester")
-        .env("GIT_COMMITTER_EMAIL", "t@example.com")
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .expect("git is installed");
+    let out = enospc::output_ok(
+        Command::new("git")
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output(),
+        "running git",
+    );
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -38,8 +41,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn commit(dir: &Path, rel: &str, text: &str, msg: &str) -> String {
     let p = dir.join(rel);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, text).unwrap();
+    enospc::io_ok(
+        std::fs::create_dir_all(p.parent().unwrap()),
+        "creating the fixture dirs",
+    );
+    enospc::io_ok(std::fs::write(p, text), "writing a test file");
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", msg]);
     git(dir, &["rev-parse", "HEAD"]).trim()[..12].to_string()
@@ -48,7 +54,7 @@ fn commit(dir: &Path, rel: &str, text: &str, msg: &str) -> String {
 /// A repo whose newest commit changes only the README, so the runner must
 /// skip it for the TypeScript commit before it.
 fn fixture() -> (TempDir, String, String) {
-    let dir = TempDir::new("bench-tokens");
+    let dir = scratch("bench-tokens");
     git(&dir, &["init", "-q", "-b", "main"]);
     commit(&dir, "src/app.ts", APP_TS, "app: add and sub");
     commit(&dir, "README.md", "# app\n", "docs: readme");
@@ -68,16 +74,44 @@ fn fixture() -> (TempDir, String, String) {
 /// Runs a private snapshot of yonk (it is also the merge driver of the
 /// conflict scenarios), so a relink mid-test cannot flake it.
 fn yonk(dir: &Path, args: &[&str]) -> Output {
-    let bin = TempDir::new("bench-tokens-bin");
+    let bin = scratch("bench-tokens-bin");
     let snap = yonk_snapshot::YonkSnapshot::new(&bin);
-    Command::new(snap.path())
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(args)
-        .output()
-        .unwrap()
+    enospc::output_ok(
+        Command::new(snap.path())
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args(args)
+            .output(),
+        "running yonk bench tokens",
+    )
+}
+
+/// A fresh scratch directory (the fallible [`TempDir::try_new`], bead
+/// yonk-6tbj): a full disk is an environment error, not a panic about the
+/// temp dir.
+fn scratch(tag: &str) -> TempDir {
+    enospc::io_ok(TempDir::try_new(tag), "creating a scratch dir")
+}
+
+/// Bead yonk-6tbj: `try_new` makes the same fresh, unique, dropped-with-
+/// everything scratch dir `new` does; the caller decides how a failure
+/// reads.
+#[test]
+fn try_new_makes_the_same_scratch_dir_as_new() {
+    let a = scratch("bench-tokens-try");
+    let b = scratch("bench-tokens-try");
+    assert!(a.is_dir() && b.is_dir());
+    assert_ne!(a.path(), b.path());
+    let name = a.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        name.starts_with(&format!("yonk-bench-tokens-try-{}-", std::process::id())),
+        "{name}"
+    );
+    let plain = TempDir::new("bench-tokens-plain");
+    assert!(plain.is_dir());
+    assert_ne!(a.path(), plain.path());
 }
 
 fn run_json(dir: &Path, args: &[&str]) -> Value {
@@ -156,7 +190,10 @@ fn commit_picks_where_to_look_and_markdown_renders_the_run() {
     assert_eq!(doc["repos"][0]["commit"], ts.as_str());
 
     let run = dir.join("run.json");
-    std::fs::write(&run, serde_json::to_string(&doc).unwrap()).unwrap();
+    enospc::io_ok(
+        std::fs::write(&run, serde_json::to_string(&doc).unwrap()),
+        "writing the run file",
+    );
     let out = yonk(
         &dir,
         &["bench", "tokens", "--markdown", run.to_str().unwrap()],
@@ -173,7 +210,7 @@ fn commit_picks_where_to_look_and_markdown_renders_the_run() {
 
 #[test]
 fn a_repo_without_a_parsed_commit_is_an_error_not_a_panic() {
-    let dir = TempDir::new("bench-tokens-none");
+    let dir = scratch("bench-tokens-none");
     git(&dir, &["init", "-q", "-b", "main"]);
     commit(&dir, "README.md", "# x\n", "one");
     commit(&dir, "README.md", "# y\n", "two");
@@ -195,50 +232,58 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
 
     let (dir, _, _) = fixture();
     let before = git(&dir, &["status", "--porcelain"]);
-    let shim = TempDir::new("bench-tokens-shim");
-    let tmp = TempDir::new("bench-tokens-tmp");
-    let real = Command::new("sh")
-        .args(["-c", "command -v git"])
-        .output()
-        .unwrap();
+    let shim = scratch("bench-tokens-shim");
+    let tmp = scratch("bench-tokens-tmp");
+    let real = enospc::output_ok(
+        Command::new("sh").args(["-c", "command -v git"]).output(),
+        "finding git on PATH",
+    );
     let real = String::from_utf8(real.stdout).unwrap().trim().to_string();
     let marker = shim.join("held");
     let release = shim.join("release");
-    std::fs::write(
-        shim.join("git"),
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *' log -5 '*)\n  : > '{m}'\n  i=0; while [ ! -e '{r}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done ;;\nesac\nexec '{real}' \"$@\"\n",
-            m = marker.display(),
-            r = release.display(),
+    enospc::io_ok(
+        std::fs::write(
+            shim.join("git"),
+            format!(
+                "#!/bin/sh\ncase \" $* \" in *' log -5 '*)\n  : > '{m}'\n  i=0; while [ ! -e '{r}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done ;;\nesac\nexec '{real}' \"$@\"\n",
+                m = marker.display(),
+                r = release.display(),
+            ),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(shim.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        "writing the git shim",
+    );
+    enospc::io_ok(
+        std::fs::set_permissions(shim.join("git"), std::fs::Permissions::from_mode(0o755)),
+        "making the git shim executable",
+    );
 
-    let bin = TempDir::new("bench-tokens-bin");
+    let bin = scratch("bench-tokens-bin");
     let snap = yonk_snapshot::YonkSnapshot::new(&bin);
     let path = format!(
         "{}:{}",
         shim.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(snap.path())
-        .current_dir(&dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("PATH", path)
-        .env("TMPDIR", tmp.path())
-        .args(["bench", "tokens", "--json"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = enospc::io_ok(
+        Command::new(snap.path())
+            .current_dir(&dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env("PATH", path)
+            .env("TMPDIR", tmp.path())
+            .args(["bench", "tokens", "--json"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn(),
+        "starting yonk bench tokens",
+    );
 
     let start = Instant::now();
     while !marker.exists() {
-        if let Some(status) = child.try_wait().unwrap() {
-            let out = child.wait_with_output().unwrap();
+        let waited = enospc::io_ok(child.try_wait(), "waiting for yonk bench tokens");
+        if let Some(status) = waited {
+            let out = enospc::io_ok(child.wait_with_output(), "waiting for yonk bench tokens");
             panic!(
                 "yonk exited {status} before orient: {}",
                 String::from_utf8_lossy(&out.stderr)
@@ -259,8 +304,8 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
     .unwrap();
     // Let the held `git log -5` finish only after the signal has landed.
     std::thread::sleep(Duration::from_millis(200));
-    std::fs::write(&release, "").unwrap();
-    let out = child.wait_with_output().unwrap();
+    enospc::io_ok(std::fs::write(&release, ""), "releasing the git shim");
+    let out = enospc::io_ok(child.wait_with_output(), "waiting for yonk bench tokens");
 
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(130), "{err}");

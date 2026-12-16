@@ -4,7 +4,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -47,7 +47,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-replay-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -91,7 +94,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -105,7 +108,10 @@ impl Sandbox {
     }
 
     fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.repo().join(name), text).unwrap();
+        enospc::io_ok(
+            std::fs::write(self.repo().join(name), text),
+            "writing a test file",
+        );
     }
 
     fn commit(&mut self, msg: &str) {
@@ -141,7 +147,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).arg("bench").args(args);
         self.env(&mut c);
-        c.output().expect("run yonk bench")
+        enospc::output_ok(c.output(), "running yonk bench")
     }
 
     /// Three merges, oldest first: a false conflict Yonk resolves, a real
@@ -208,10 +214,16 @@ fn files(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
-/// `replay` in-process, asserting that no merge was skipped.
+/// `replay` in-process, asserting that no merge was skipped. The run's own
+/// error and the callbacks' messages are classified first, so a full disk
+/// never reaches the records (bead yonk-6tbj).
 fn replay_ok(opts: &ReplayOptions) -> (Vec<MergeRecord>, BenchSummary) {
     let mut errors = Vec::new();
-    let out = replay(opts, |c, e| errors.push(format!("{c}: {e:#}"))).expect("replay");
+    let out = enospc::run_ok(
+        replay(opts, |c, e| errors.push(format!("{c}: {e:#}"))),
+        "replaying",
+    );
+    enospc::check_texts(&errors, "replaying merges");
     assert!(errors.is_empty(), "{errors:?}");
     out
 }
@@ -512,7 +524,9 @@ fn outside_a_repo_is_an_error_not_a_panic() {
     std::fs::remove_dir_all(sb.repo().join(".git")).unwrap();
     let mut opts = sb.options();
     opts.repo = sb.tmp();
-    assert!(replay(&opts, |_, _| {}).is_err());
+    // The expected error is only accepted once the disk is ruled out.
+    let err = enospc::run_err(replay(&opts, |_, _| {}), "replaying");
+    assert!(err.to_string().contains("not a git repository"), "{err}");
     let out = sb.yonk_bench(&[]);
     assert_eq!(out.status.code(), Some(2));
 }
@@ -532,7 +546,10 @@ fn repo_gitattributes_resolve_like_yonk_setup() {
         "these tests need git 2.42+ (--attr-source)"
     );
     let mut sb = Sandbox::new("attrs");
-    std::fs::create_dir_all(sb.repo().join("sub")).unwrap();
+    enospc::io_ok(
+        std::fs::create_dir_all(sb.repo().join("sub")),
+        "creating the test sandbox",
+    );
     sb.write(
         ".gitattributes",
         "*.py merge=text\nk.py -merge\nlib.py merge=other\n*.txt -diff",
@@ -596,12 +613,17 @@ fn files_both_merge_cleanly_but_differently_are_reported() {
     let mut sb = Sandbox::new("cleandiff");
     let driver = sb.root.join("fake-yonk");
     // Called as: fake-yonk merge %O %A %B %P
-    std::fs::write(
-        &driver,
-        "#!/bin/sh\ngit merge-file \"$3\" \"$2\" \"$4\" || exit 1\necho '# yonk' >> \"$3\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+    enospc::io_ok(
+        std::fs::write(
+            &driver,
+            "#!/bin/sh\ngit merge-file \"$3\" \"$2\" \"$4\" || exit 1\necho '# yonk' >> \"$3\"\n",
+        ),
+        "writing the driver script",
+    );
+    enospc::io_ok(
+        std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)),
+        "making the driver script executable",
+    );
 
     let a = "def a():\n    return 1\n\n\ndef z():\n    return 26\n";
     sb.write("m.py", a);
@@ -702,7 +724,7 @@ fn structured_files_are_routed_to_yonk() {
 /// `--merges FILE` (bead yonk-m0fk): the listed merges, in file order.
 fn merge_list(sb: &Sandbox, text: &str) -> ReplayOptions {
     let file = sb.tmp().join("merges.txt");
-    std::fs::write(&file, text).unwrap();
+    enospc::io_ok(std::fs::write(&file, text), "writing the merges list");
     let mut opts = sb.options();
     opts.merges = Some(file);
     opts
@@ -768,9 +790,11 @@ fn merge_list_replays_a_squash_merge_from_its_named_sides() {
     assert_eq!(summary.conflicts_removed, 1);
 
     // Bare, it is not a two-parent merge: the run fails with the line.
-    let err = list_merges(&merge_list(&sb, &format!("\n{squash}\n")))
-        .unwrap_err()
-        .to_string();
+    let err = enospc::run_err(
+        list_merges(&merge_list(&sb, &format!("\n{squash}\n"))),
+        "listing merges",
+    )
+    .to_string();
     assert!(err.contains("merges.txt:2:"), "{err}");
     assert!(err.contains("has 1 parents, not 2"), "{err}");
 }
@@ -782,36 +806,42 @@ fn merge_list_errors_and_skips() {
     let missing = "0123456789abcdef0123456789abcdef01234567";
 
     // A bare name git can't resolve fails the run, naming the line.
-    let err = list_merges(&merge_list(&sb, &format!("{clean}\n{missing}\n")))
-        .unwrap_err()
-        .to_string();
+    let err = enospc::run_err(
+        list_merges(&merge_list(&sb, &format!("{clean}\n{missing}\n"))),
+        "listing merges",
+    )
+    .to_string();
     assert!(err.contains("merges.txt:2: no commit"), "{err}");
 
     // The same merge twice is a mistake in the list.
-    let err = list_merges(&merge_list(&sb, &format!("{real}\n{}\n", &real[..12])))
-        .unwrap_err()
-        .to_string();
+    let err = enospc::run_err(
+        list_merges(&merge_list(&sb, &format!("{real}\n{}\n", &real[..12]))),
+        "listing merges",
+    )
+    .to_string();
     assert!(err.contains("already listed on line 1"), "{err}");
 
     // A malformed line too.
-    let err = list_merges(&merge_list(&sb, "a b\n"))
-        .unwrap_err()
-        .to_string();
+    let err = enospc::run_err(list_merges(&merge_list(&sb, "a b\n")), "listing merges").to_string();
     assert!(err.contains("merges.txt:1: expected"), "{err}");
 
     // A missing file.
     let mut opts = sb.options();
     opts.merges = Some(sb.tmp().join("nope.txt"));
-    assert!(list_merges(&opts).is_err());
+    enospc::run_err(list_merges(&opts), "listing merges");
 
     // Named sides that are not in the repo (an unfetched PR head): that
-    // merge is skipped, the others still run.
+    // merge is skipped, the others still run. The callbacks' messages are
+    // classified first, so a full disk cannot pass for the expected skip.
     let parents = sb.git(&["rev-list", "--parents", "-n", "1", &real]);
     let p: Vec<&str> = parents.split_whitespace().collect();
     let opts = merge_list(&sb, &format!("{real} {} {missing}\n{clean}\n", p[1]));
     let mut errors = Vec::new();
-    let (records, summary) =
-        replay(&opts, |c, e| errors.push(format!("{c}: {e:#}"))).expect("replay");
+    let (records, summary) = enospc::run_ok(
+        replay(&opts, |c, e| errors.push(format!("{c}: {e:#}"))),
+        "replaying merges",
+    );
+    enospc::check_texts(&errors, "replaying merges");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with(&real), "{errors:?}");
     assert_eq!(records.len(), 1);
@@ -824,7 +854,10 @@ fn merge_list_from_the_cli() {
     let mut sb = Sandbox::new("list-cli");
     let [_, real, false_conflict] = sb.build_history();
     let file = sb.tmp().join("list.txt");
-    std::fs::write(&file, format!("{false_conflict}\n{real}\n")).unwrap();
+    enospc::io_ok(
+        std::fs::write(&file, format!("{false_conflict}\n{real}\n")),
+        "writing the merges list",
+    );
     let file = file.to_str().unwrap();
 
     let out = sb.yonk_bench(&["--json", "--merges", file]);
@@ -850,7 +883,10 @@ fn merge_list_from_the_cli() {
     assert!(!out.status.success());
 
     // A bad list is an error, not a panic.
-    std::fs::write(sb.tmp().join("bad.txt"), "--all\n").unwrap();
+    enospc::io_ok(
+        std::fs::write(sb.tmp().join("bad.txt"), "--all\n"),
+        "writing the merges list",
+    );
     let out = sb.yonk_bench(&["--merges", sb.tmp().join("bad.txt").to_str().unwrap()]);
     assert!(!out.status.success());
     assert_ne!(out.status.code(), Some(101), "panicked");

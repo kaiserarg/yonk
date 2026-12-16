@@ -5,7 +5,7 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::YonkSnapshot;
+use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -27,7 +27,10 @@ impl Sandbox {
             std::env::temp_dir().join(format!("yonk-bench-human-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home", "tmp", "repo"] {
-            std::fs::create_dir_all(root.join(d)).unwrap();
+            enospc::io_ok(
+                std::fs::create_dir_all(root.join(d)),
+                "creating the test sandbox",
+            );
         }
         let yonk = YonkSnapshot::new(&root.join("bin"));
         let sb = Sandbox {
@@ -67,7 +70,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        c.output().expect("run git")
+        enospc::output_ok(c.output(), "running git")
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -81,7 +84,10 @@ impl Sandbox {
     }
 
     fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.repo().join(name), text).unwrap();
+        enospc::io_ok(
+            std::fs::write(self.repo().join(name), text),
+            "writing a test file",
+        );
     }
 
     fn commit(&mut self, msg: &str) {
@@ -113,7 +119,7 @@ impl Sandbox {
         let mut c = self.yonk.command();
         c.current_dir(self.repo()).arg("bench").args(args);
         self.env(&mut c);
-        c.output().expect("run yonk bench")
+        enospc::output_ok(c.output(), "running yonk bench")
     }
 
     fn bench_json(&self, args: &[&str]) -> Value {
