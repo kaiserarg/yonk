@@ -20,10 +20,17 @@
 //!   omit fields, so it only breaks when it names a field that is gone; an
 //!   unkeyed literal (`T{1, 2}`) must list every field, so it breaks when the
 //!   field count changes.
-//! - **TypeScript**: an `interface` (without `extends`) or a
-//!   `type Name = { .. }`; a property without `?` is required. Index, call
-//!   and construct signatures make the shape unknown. A literal is an object
-//!   checked against the type: `const x: Name = { .. }`,
+//! - **TypeScript**: an `interface` (without `extends`), a
+//!   `type Name = { .. }`, or a named `class` / `abstract class` without
+//!   `extends`; a property without `?` is required. Class shapes contain
+//!   public instance data fields, including initialized and definite-assignment
+//!   fields (an object literal receives no initializer defaults); static
+//!   members and ordinary constructors are ignored. Private/protected/`#`
+//!   fields, constructor parameter properties, instance methods, index
+//!   signatures and other unreadable instance members make a class shape
+//!   unknown. Index, call and construct signatures make an interface or object
+//!   type unknown. A literal is an object checked against the type:
+//!   `const x: Name = { .. }`,
 //!   `{ .. } satisfies Name`, `return { .. }` (or an arrow's `({ .. })`
 //!   body) in a function declared to return `Name` (or `Promise<Name>` when
 //!   async), and `f({ .. })` where `f` is a function of the same file
@@ -1546,6 +1553,16 @@ fn ts_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
             };
             declare(&mut out.shapes, (String::new(), name), shape);
         }
+        "class_declaration" | "abstract_class_declaration" => {
+            let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+                return;
+            };
+            let shape = match node.child_by_field_name("body") {
+                Some(body) => ts_class_shape(node, body, src),
+                None => Shape::Unknown,
+            };
+            declare(&mut out.shapes, (String::new(), name), shape);
+        }
         "type_alias_declaration" => {
             let (Some(name), Some(value)) = (
                 node.child_by_field_name("name").and_then(|n| text(n, src)),
@@ -2059,11 +2076,16 @@ fn ts_key<'a>(n: Node, src: &'a str) -> Option<&'a str> {
 }
 
 fn ts_members<'a>(body: Node, src: &'a str) -> Shape<'a> {
+    ts_shape(ts_object_members(body, src))
+}
+
+/// Accumulate a shape in declaration order. Any member whose key cannot be
+/// read (an index, call or construct signature, or a computed key) makes the
+/// whole shape unknown rather than silently leaving part of it out.
+fn ts_shape<'t, 'a>(members: impl IntoIterator<Item = TsMember<'t, 'a>>) -> Shape<'a> {
     let mut fields = Vec::new();
     let mut required = BTreeSet::new();
-    for m in ts_object_members(body, src) {
-        // Index, call and construct signatures, and computed keys, make
-        // the shape unknown.
+    for m in members {
         let Some(key) = m.name else {
             return Shape::Unknown;
         };
@@ -2073,6 +2095,103 @@ fn ts_members<'a>(body: Node, src: &'a str) -> Shape<'a> {
         }
     }
     known(fields, required)
+}
+
+/// The structural instance shape of a class. Static members do not belong to
+/// it. The shared field reader drops methods and constructor parameter
+/// properties, so inspect the body too: an ordinary constructor adds no
+/// structural field, but other unsupported instance members make the shape
+/// unknown. This keeps an unreadable class from looking like a fields-only
+/// class with a smaller set of required properties.
+fn ts_class_shape<'a>(class: Node, body: Node, src: &'a str) -> Shape<'a> {
+    let mut c = class.walk();
+    let inherited = class
+        .children(&mut c)
+        .filter(|n| n.kind() == "class_heritage")
+        .any(|h| {
+            let mut c = h.walk();
+            let extends = h
+                .named_children(&mut c)
+                .any(|n| n.kind() == "extends_clause");
+            extends
+        });
+    if inherited {
+        return Shape::Unknown;
+    }
+
+    let mut c = body.walk();
+    for m in body.named_children(&mut c) {
+        if m.kind() == "comment" || m.kind() == "class_static_block" || ts_static(m) {
+            continue;
+        }
+        match m.kind() {
+            "public_field_definition" | "field_definition" => {
+                if !ts_public_field(m, src) {
+                    return Shape::Unknown;
+                }
+            }
+            "method_definition" | "method_signature" | "abstract_method_signature" => {
+                let constructor =
+                    m.child_by_field_name("name").and_then(|n| text(n, src)) == Some("constructor");
+                if !constructor {
+                    return Shape::Unknown;
+                }
+                let Some(params) = m.child_by_field_name("parameters") else {
+                    return Shape::Unknown;
+                };
+                let mut c = params.walk();
+                let parameter_property = params.named_children(&mut c).any(|p| {
+                    let mut c = p.walk();
+                    let property = p
+                        .children(&mut c)
+                        .any(|ch| matches!(ch.kind(), "accessibility_modifier" | "readonly"));
+                    property
+                });
+                if parameter_property {
+                    return Shape::Unknown;
+                }
+            }
+            // Index signatures, decorators and future member kinds are not a
+            // complete, readable instance shape.
+            _ => return Shape::Unknown,
+        }
+    }
+
+    let members = ts_class_fields(body, src)
+        .into_iter()
+        .filter(|m| !ts_static(m.node))
+        .map(|mut m| {
+            // `ts_class_fields` marks initialized fields optional for heads-up
+            // reports. An annotated object literal gets no such default: every
+            // public instance field without `?`, including `x = 1` and `x!: T`,
+            // is required here. Leave the shared reader's flags unchanged.
+            let mut c = m.node.walk();
+            m.required = !m.node.children(&mut c).any(|ch| ch.kind() == "?");
+            m
+        });
+    ts_shape(members)
+}
+
+fn ts_static(member: Node) -> bool {
+    let mut c = member.walk();
+    let is_static = member.children(&mut c).any(|ch| ch.kind() == "static");
+    is_static
+}
+
+/// Whether a field is public for structural object-literal checking. A
+/// private/protected field also prevents structural assignment from a literal,
+/// so its class shape cannot be compared like a fields-only interface.
+fn ts_public_field(member: Node, src: &str) -> bool {
+    let mut c = member.walk();
+    for ch in member.children(&mut c) {
+        if ch.kind() == "accessibility_modifier" {
+            return text(ch, src) == Some("public");
+        }
+    }
+    let name = member
+        .child_by_field_name("name")
+        .or_else(|| member.child_by_field_name("property"));
+    !name.is_some_and(|n| n.kind() == "private_property_identifier")
 }
 
 /// One member of a TypeScript interface body or object type, as
@@ -2359,6 +2478,254 @@ mod tests {
                 expect: Some("Claim"),
             },
         ]);
+    }
+
+    #[test]
+    fn ts_class_literals_written_for_the_old_fields_are_reported() {
+        run(&[
+            Case {
+                name: "exported class: required field added",
+                lang: Language::TypeScript,
+                old: "export class Claim {\n  path: string;\n}",
+                new: "export class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "class: field removed",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n  intent: string;\n}",
+                new: "class Claim {\n  path: string;\n}",
+                lit: "const c: Claim = { path: 'a', intent: 'b' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "class: optional field becomes required",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n  intent?: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "class: initialized field is required in an object literal",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent: string = 'new';\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "class: definite-assignment field is required",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent!: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "class: quoted keys are normalized",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  \"full-name\": string;\n}",
+                new: "class Claim {\n  \"full-name\": string;\n  \"intent-flag\": string;\n}",
+                lit: "const c: Claim = { 'full-name': 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "abstract class",
+                lang: Language::TypeScript,
+                old: "export abstract class Claim {\n  path: string;\n}",
+                new: "export abstract class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "tsx class",
+                lang: Language::Tsx,
+                old: "export class Claim {\n  path: string;\n}",
+                new: "export class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "export const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+            Case {
+                name: "an ordinary constructor does not hide field changes",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n  constructor() {}\n}",
+                new: "class Claim {\n  path: string;\n  intent: string;\n  constructor() {}\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: Some("Claim"),
+            },
+        ]);
+    }
+
+    #[test]
+    fn ts_class_literals_that_still_compile_or_are_not_checked() {
+        run(&[
+            Case {
+                name: "class: optional addition",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent?: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "class: static field addition",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  static intent: string;\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "class: static method addition",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  static make(): void {}\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "class: ordinary constructor addition",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  constructor() {}\n}",
+                lit: "const c: Claim = { path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "class: spread literal",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "declare const d: Claim;\nconst c: Claim = { ...d, path: 'a' };",
+                expect: None,
+            },
+            Case {
+                name: "class: computed literal key",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "declare const key: 'intent';\nconst c: Claim = { path: 'a', [key]: 'b' };",
+                expect: None,
+            },
+            Case {
+                name: "class: assertion checks no missing property",
+                lang: Language::TypeScript,
+                old: "class Claim {\n  path: string;\n}",
+                new: "class Claim {\n  path: string;\n  intent: string;\n}",
+                lit: "const c = { path: 'a' } as Claim;",
+                expect: None,
+            },
+        ]);
+    }
+
+    #[test]
+    fn ts_unreadable_class_shapes_are_not_reported() {
+        let case = |name, old, new| Case {
+            name,
+            lang: Language::TypeScript,
+            old,
+            new,
+            lit: "const c: Claim = { path: 'a' };",
+            expect: None,
+        };
+        run(&[
+            case(
+                "class: inherited fields are unknown",
+                "class Claim extends Base {\n  path: string;\n}",
+                "class Claim extends Base {\n  path: string;\n  intent: string;\n}",
+            ),
+            case(
+                "class: private field",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  private intent: string;\n}",
+            ),
+            case(
+                "class: protected field",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  protected intent: string;\n}",
+            ),
+            case(
+                "class: hash-private field",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  #intent: string;\n}",
+            ),
+            case(
+                "class: computed declaration",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  [key]: string;\n}",
+            ),
+            case(
+                "class: index signature",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  [key: string]: unknown;\n}",
+            ),
+            case(
+                "class: instance method",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  run(): void {}\n}",
+            ),
+            case(
+                "class: constructor parameter property",
+                "class Claim {\n  path: string;\n  constructor(public id: string) {}\n}",
+                "class Claim {\n  path: string;\n  intent: string;\n  constructor(public id: string) {}\n}",
+            ),
+            case(
+                "class: readonly constructor parameter property",
+                "class Claim {\n  path: string;\n  constructor(readonly id: string) {}\n}",
+                "class Claim {\n  path: string;\n  intent: string;\n  constructor(readonly id: string) {}\n}",
+            ),
+            case(
+                "class: conflicting same-name shapes",
+                "class Claim {\n  path: string;\n}",
+                "class Claim {\n  path: string;\n  intent: string;\n}\ninterface Claim {\n  other: string;\n}",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn ts_corrected_class_literal_and_malformed_class_are_not_reported() {
+        let old = "class Claim {\n  path: string;\n}\n";
+        let new = "class Claim {\n  path: string;\n  intent: string;\n}\n";
+        let stale = "const c: Claim = { path: 'a' };\n";
+        let corrected = "const c: Claim = { path: 'a', intent: 'b' };\n";
+        let theirs = format!("{old}\n{stale}");
+        let merged = format!("{new}\n{corrected}");
+        let findings = check(Language::TypeScript, old, new, &theirs, &merged);
+        assert!(missing(&findings).is_empty(), "{findings:#?}");
+
+        let malformed = format!("class Claim {{\n  path: string;\n  [key: string\n}}\n{stale}");
+        let findings = check(Language::TypeScript, old, new, &theirs, &malformed);
+        assert!(missing(&findings).is_empty(), "{findings:#?}");
+    }
+
+    #[test]
+    fn ts_exported_class_and_imported_literal_in_another_file() {
+        let old = "export class Claim {\n  path: string;\n}\n";
+        let new = "export class Claim {\n  path: string;\n  intent: string;\n}\n";
+        let importer = "import { Claim } from './claims';\nconst c: Claim = { path: 'a' };\n";
+        let findings = check_merge(&[
+            FileVersions {
+                path: "src/claims.ts",
+                base: old,
+                ours: new,
+                theirs: old,
+                merged: new,
+            },
+            FileVersions {
+                path: "src/use.ts",
+                base: "",
+                ours: "",
+                theirs: importer,
+                merged: importer,
+            },
+        ]);
+        let found = missing(&findings);
+        assert_eq!(found.len(), 1, "{findings:#?}");
+        assert_eq!(found[0].path.as_deref(), Some("src/use.ts"));
+        assert_eq!(found[0].symbol, "Claim");
+        assert_eq!(found[0].side, Some(MergeSide::Ours));
     }
 
     /// Bead yonk-p99m: TypeScript literals checked against a type by
@@ -3718,6 +4085,46 @@ mod tests {
                 assert_eq!(matches!(shape, Shape::Known { .. }), *known, "{src}");
             });
         }
+
+        // Classes use the same names, but the fields check overrides the
+        // reader's heads-up-only optionality of initialized fields and drops
+        // static members from the instance shape.
+        let src = "class U { id: number; \"full-name\"?: string; initialized = 1; definite!: string; static cache: number }\n";
+        with_first(Language::TypeScript, src, "class_declaration", |class| {
+            let body = class.child_by_field_name("body").expect("class body");
+            let got: Vec<(Option<&str>, bool)> = ts_class_fields(body, src)
+                .iter()
+                .map(|m| (m.name, m.required))
+                .collect();
+            assert_eq!(
+                got,
+                [
+                    (Some("id"), true),
+                    (Some("full-name"), false),
+                    (Some("initialized"), false),
+                    (Some("definite"), true),
+                    (Some("cache"), true),
+                ]
+            );
+            assert_eq!(
+                ts_class_shape(class, body, src),
+                known(
+                    vec!["id", "full-name", "initialized", "definite"],
+                    BTreeSet::from(["id", "initialized", "definite"]),
+                )
+            );
+        });
+        let src = "class U { [key]: string }\n";
+        with_first(Language::TypeScript, src, "class_declaration", |class| {
+            let body = class.child_by_field_name("body").expect("class body");
+            let got: Vec<(Option<&str>, bool)> = ts_class_fields(body, src)
+                .iter()
+                .map(|m| (m.name, m.required))
+                .collect();
+            assert_eq!(got, [(None, true)]);
+            assert_eq!(ts_class_shape(class, body, src), Shape::Unknown);
+        });
+
         // Go: one entry per name; embedded fields named after their type.
         let src = "package p\n\ntype S struct {\n\tA, B int\n\t*pkg.Base\n\tC string `json:\"c\"`\n\tGen[int]\n}\n";
         with_first(Language::Go, src, "field_declaration_list", |list| {
