@@ -13,13 +13,15 @@
 //! mismatch in records or a bare `unwrap` (bead yonk-eiqw): these tests make
 //! many temp worktrees, and on a tight swarm disk a failed `git worktree add`
 //! used to surface as "errors is not empty" or as different records. See
-//! [`enospc`]. Every assertion still runs once the disk is ruled out.
+//! [`enospc`] (now `tests/support/enospc.rs`, shared with the other bench
+//! tests through `yonk_snapshot`, bead yonk-6tbj). Every assertion still
+//! runs once the disk is ruled out.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
-use yonk_snapshot::{snapshot_exe, YonkSnapshot};
+use yonk_snapshot::{enospc, snapshot_exe, YonkSnapshot};
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,76 +59,6 @@ mod report;
 /// `report.rs`'s unit tests name `crate::bench::replay`.
 mod bench {
     pub(crate) use super::replay;
-}
-
-/// Bead yonk-eiqw: tell "the disk is full" apart from a real failure.
-///
-/// Each check panics with a message that starts with [`enospc::PREFIX`] when
-/// the error (an I/O error, an anyhow chain, or a child's stderr) says no
-/// space is left on the device, and otherwise does nothing, so the real
-/// assertion that follows still decides the test. Nothing is skipped: a full
-/// disk still fails the run, just with a cause a person can act on.
-mod enospc {
-    use std::fmt::Display;
-
-    /// The start of every environment-error panic.
-    pub const PREFIX: &str = "environment error (not a yonk bug): no space left on device";
-
-    /// `ENOSPC` on Linux and macOS. (`ErrorKind::StorageFull` needs Rust
-    /// 1.83; the workspace's MSRV is 1.80.)
-    const ENOSPC: i32 = 28;
-
-    /// Whether `text` (a child's stderr, a formatted error) reports ENOSPC.
-    pub fn in_text(text: &str) -> bool {
-        text.contains("No space left on device") || text.contains("ENOSPC")
-    }
-
-    pub fn io(e: &std::io::Error) -> bool {
-        e.raw_os_error() == Some(ENOSPC) || in_text(&e.to_string())
-    }
-
-    pub fn anyhow(e: &anyhow::Error) -> bool {
-        e.chain()
-            .any(|c| c.downcast_ref::<std::io::Error>().is_some_and(io))
-            || in_text(&format!("{e:#}"))
-    }
-
-    #[track_caller]
-    pub fn fail(what: &str, detail: &dyn Display) -> ! {
-        panic!(
-            "{PREFIX} while {what} (temp dir {}); free some disk space and re-run.\n{detail}",
-            std::env::temp_dir().display()
-        )
-    }
-
-    /// `r`'s value; panics with the environment error on ENOSPC, and with
-    /// the plain error otherwise.
-    #[track_caller]
-    pub fn io_ok<T>(r: std::io::Result<T>, what: &str) -> T {
-        match r {
-            Ok(v) => v,
-            Err(e) if io(&e) => fail(what, &e),
-            Err(e) => panic!("{what}: {e}"),
-        }
-    }
-
-    /// Like [`io_ok`], for a whole-run error from the pool.
-    #[track_caller]
-    pub fn run_ok<T>(r: anyhow::Result<T>, what: &str) -> T {
-        match r {
-            Ok(v) => v,
-            Err(e) if anyhow(&e) => fail(what, &format!("{e:#}")),
-            Err(e) => panic!("{what}: {e:#}"),
-        }
-    }
-
-    /// Panics with the environment error if any message reports ENOSPC.
-    #[track_caller]
-    pub fn check_texts<S: AsRef<str>>(texts: &[S], what: &str) {
-        if let Some(t) = texts.iter().find(|t| in_text(t.as_ref())) {
-            fail(what, &t.as_ref());
-        }
-    }
 }
 
 struct Sandbox {
@@ -189,12 +121,7 @@ impl Sandbox {
         let date = format!("@{} +0000", self.date);
         c.env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date);
-        let out = enospc::io_ok(c.output(), "running git");
-        enospc::check_texts(
-            &[String::from_utf8_lossy(&out.stderr)],
-            &format!("running git {args:?}"),
-        );
-        out
+        enospc::output_ok(c.output(), &format!("running git {args:?}"))
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -362,9 +289,8 @@ fn jobs_4_gives_the_same_records_as_jobs_1() {
             .args(["bench", "--jobs", jobs])
             .args(extra);
         sb.env(&mut c);
-        let out = enospc::io_ok(c.output(), "running yonk bench");
+        let out = enospc::output_ok(c.output(), "running yonk bench");
         let stderr = String::from_utf8_lossy(&out.stderr);
-        enospc::check_texts(&[&stderr], "running yonk bench");
         assert!(out.status.success(), "{stderr}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
@@ -378,11 +304,13 @@ fn jobs_4_gives_the_same_records_as_jobs_1() {
         one.starts_with("Yonk would have removed 4 of 8 merge conflicts"),
         "{one}"
     );
-    // --jobs 0 is a usage error, not a hang.
+    // --jobs 0 is a usage error, not a hang. (The check runs after the
+    // disk is ruled out, so a full disk cannot pass for the usage error.)
     let mut c = sb.yonk.command();
     c.current_dir(sb.repo()).args(["bench", "--jobs", "0"]);
     sb.env(&mut c);
-    assert_eq!(c.output().unwrap().status.code(), Some(2));
+    let out = enospc::output_ok(c.output(), "running yonk bench");
+    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]
@@ -446,7 +374,7 @@ fn ctrl_c_exits_130_and_removes_every_temp_worktree() {
     let mut c = sb.yonk.command();
     c.current_dir(sb.repo()).args(["bench", "--jobs", "2"]);
     sb.env(&mut c);
-    let mut child = c.spawn().unwrap();
+    let mut child = enospc::io_ok(c.spawn(), "starting yonk bench");
     // Wait until a temp worktree exists, so the signal lands mid-run.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -463,12 +391,14 @@ fn ctrl_c_exits_130_and_removes_every_temp_worktree() {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // SIGINT to the yonk bench child. (rustix's own Result type: signalling
+    // cannot fail from a full disk, so it stays a plain unwrap.)
     rustix::process::kill_process(
         rustix::process::Pid::from_child(&child),
         rustix::process::Signal::INT,
     )
     .unwrap();
-    let status = child.wait().unwrap();
+    let status = enospc::io_ok(child.wait(), "waiting for yonk bench");
     assert_eq!(status.code(), Some(130));
     assert_eq!(sb.worktrees(), before);
     assert_eq!(sb.tmp_entries(), Vec::<String>::new());
@@ -530,17 +460,19 @@ fn snapshot_survives_the_built_binary_being_replaced() {
     // snapshot hard-linked to it, then fails with ETXTBSY (bead yonk-zmny).
     let write_exe = |p: &Path, text: &str| {
         let tmp = p.with_extension("tmp");
-        let out = Command::new("sh")
-            .arg("-c")
-            .arg(
-                r#"printf '#!/bin/sh\necho %s\n' "$1" > "$2" && chmod 755 "$2" && mv -f "$2" "$3""#,
-            )
-            .arg("sh")
-            .arg(text)
-            .arg(&tmp)
-            .arg(p)
-            .output()
-            .unwrap();
+        let out = enospc::output_ok(
+            Command::new("sh")
+                .arg("-c")
+                .arg(
+                    r#"printf '#!/bin/sh\necho %s\n' "$1" > "$2" && chmod 755 "$2" && mv -f "$2" "$3""#,
+                )
+                .arg("sh")
+                .arg(text)
+                .arg(&tmp)
+                .arg(p)
+                .output(),
+            "writing a test executable",
+        );
         assert!(out.status.success(), "write {}: {out:?}", p.display());
     };
     let src = sb.root.join("bin").join("built");
@@ -549,19 +481,19 @@ fn snapshot_survives_the_built_binary_being_replaced() {
     snapshot_exe(&src, &snap);
     // What cargo does when it relinks: remove, then put a new file there.
     std::fs::remove_file(&src).unwrap();
-    assert_eq!(
-        Command::new(&snap).output().unwrap().stdout,
-        b"old\n",
-        "the snapshot must outlive its source"
-    );
+    let out = enospc::output_ok(Command::new(&snap).output(), "running the snapshot");
+    assert_eq!(out.stdout, b"old\n", "the snapshot must outlive its source");
     write_exe(&src, "new");
-    let out = Command::new(&snap).output().unwrap();
+    let out = enospc::output_ok(Command::new(&snap).output(), "running the snapshot");
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"old\n");
     // And the sandbox's own yonk is such a snapshot, not cargo's file.
     assert!(sb.yonk.path().starts_with(&sb.root));
     assert_eq!(sb.options().yonk_bin, sb.yonk.path());
-    let v = sb.yonk.command().arg("--version").output().unwrap();
+    let v = enospc::output_ok(
+        sb.yonk.command().arg("--version").output(),
+        "running the snapshot",
+    );
     assert!(v.status.success(), "{v:?}");
 }
 
@@ -629,6 +561,14 @@ fn enospc_is_recognised_and_nothing_else_is() {
     enospc::check_texts::<&str>(&[], "replaying merges");
     assert_eq!(enospc::io_ok(Ok::<_, Error>(7), "x"), 7);
     assert_eq!(enospc::run_ok(Ok(7), "x"), 7);
+    // An expected failure is only accepted once the disk is ruled out:
+    // `run_err` hands the ordinary error back for the test to read, and
+    // panics with the environment error on ENOSPC.
+    let err = enospc::run_err(
+        Err::<Vec<u8>, _>(anyhow::anyhow!("fatal: bad object 0123")),
+        "listing merges",
+    );
+    assert!(err.to_string().contains("bad object"), "{err}");
 }
 
 /// Each check names the environment, the step, and the original error.
@@ -638,7 +578,7 @@ fn enospc_failures_say_environment_error() {
         let p = std::panic::catch_unwind(f).expect_err("must panic");
         p.downcast_ref::<String>().cloned().unwrap_or_default()
     };
-    let cases: [(fn(), &str); 3] = [
+    let cases: [(fn(), &str); 5] = [
         (
             || {
                 enospc::io_ok(
@@ -661,6 +601,26 @@ fn enospc_failures_say_environment_error() {
             || enospc::check_texts(&["c1: x", "c2: No space left on device"], "merging"),
             "c2: No space left on device",
         ),
+        // The replay callbacks format an anyhow chain; that text is
+        // classified too, so a full disk never reaches the records.
+        (
+            || {
+                let e = anyhow::Error::from(std::io::Error::from_raw_os_error(28))
+                    .context("git worktree add failed");
+                enospc::check_texts(&[format!("c1: {e:#}")], "replaying merges")
+            },
+            "c1: git worktree add failed",
+        ),
+        // And an expected failure is refused when it is the disk.
+        (
+            || {
+                enospc::run_err(
+                    Err::<(), _>(anyhow::Error::from(std::io::Error::from_raw_os_error(28))),
+                    "listing merges",
+                );
+            },
+            "while listing merges",
+        ),
     ];
     for (f, want) in cases {
         let m = msg(f);
@@ -676,4 +636,204 @@ fn enospc_failures_say_environment_error() {
     });
     assert!(!m.starts_with(enospc::PREFIX), "{m}");
     assert!(m.starts_with("writing: "), "{m}");
+    // An expected failure that is not the disk is handed back for the test
+    // to read, not panicked away.
+    let m = enospc::run_err(
+        Err::<(), _>(anyhow::anyhow!("merges.txt:2: no commit 0123")),
+        "listing merges",
+    )
+    .to_string();
+    assert!(!m.starts_with(enospc::PREFIX), "{m}");
+    assert!(m.contains("no commit"), "{m}");
+}
+
+/// Bead yonk-6tbj: a snapshot's own failure is classified like every
+/// other environment error. The classification is a pure function of the
+/// hard link's error and what `cp` then did, so the disk being full is
+/// checked here by injection, not by filling one.
+#[test]
+fn snapshot_failures_are_classified_for_injection() {
+    use std::io::Error;
+    use yonk_snapshot::{classify, Cp};
+    let full = || Error::from_raw_os_error(28);
+    let denied = || Error::from_raw_os_error(13);
+
+    // The link says the disk is full.
+    let f = classify(full(), Cp::Failed("cp: exit 1".into()));
+    assert!(f.full, "{f:?}");
+    // So does `cp`'s stderr...
+    let f = classify(
+        denied(),
+        Cp::Failed("cp: cannot create regular file 'yonk': No space left on device".into()),
+    );
+    assert!(f.full, "{f:?}");
+    // ... and a spawn error (the fork itself failed).
+    let f = classify(denied(), Cp::NotRun(full()));
+    assert!(f.full, "{f:?}");
+
+    // An ordinary failure (permissions, say) is not dressed up, and the
+    // panic keeps both original messages.
+    let f = classify(
+        denied(),
+        Cp::Failed("cp: cannot create regular file 'yonk': Permission denied".into()),
+    );
+    assert!(!f.full, "{f:?}");
+    assert_eq!(
+        f.detail,
+        "hard link: Permission denied (os error 13); \
+         cp: cp: cannot create regular file 'yonk': Permission denied",
+        "{f:?}"
+    );
+}
+
+/// The same classification drives the end of the retries: the disk being
+/// full is an environment error naming the source, the destination and the
+/// original failures; an ordinary failure keeps the snapshot's own panic;
+/// a success at any point still ends the retries.
+#[test]
+fn snapshot_retry_outcome_is_classified() {
+    use yonk_snapshot::{finish, Attempt, Failure};
+    fn msg(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        let p = std::panic::catch_unwind(f).expect_err("must panic");
+        p.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+    let src = Path::new("/tmp/yonk-src/built");
+    let dst = Path::new("/tmp/yonk-src/snap");
+    let failure = |full: bool, detail: &str| Failure {
+        detail: detail.into(),
+        full,
+    };
+    let ordinary = || {
+        failure(
+            false,
+            "hard link: No such file or directory (os error 2); cp: cp: exit 1",
+        )
+    };
+
+    // A success at any point ends the retries, however they failed before.
+    finish(
+        src,
+        dst,
+        vec![
+            Attempt::Failed(ordinary()),
+            Attempt::Failed(ordinary()),
+            Attempt::Done,
+        ],
+    );
+
+    // Retries exhausted with the disk full: the environment error.
+    let m = msg(|| {
+        finish(
+            src,
+            dst,
+            vec![Attempt::Failed(failure(
+                true,
+                "hard link: No space left on device (os error 28); cp: cp: exit 28",
+            ))],
+        )
+    });
+    assert!(m.starts_with(enospc::PREFIX), "{m}");
+    assert!(
+        m.contains("while snapshotting /tmp/yonk-src/built to /tmp/yonk-src/snap"),
+        "{m}"
+    );
+    assert!(
+        m.contains("hard link: No space left on device (os error 28); cp: cp: exit 28"),
+        "{m}"
+    );
+
+    // An ordinary failure keeps the snapshot's own panic.
+    let m = msg(|| finish(src, dst, vec![Attempt::Failed(ordinary())]));
+    assert!(!m.starts_with(enospc::PREFIX), "{m}");
+    assert!(
+        m.starts_with("snapshot /tmp/yonk-src/built to /tmp/yonk-src/snap: hard link:"),
+        "{m}"
+    );
+}
+
+/// The real attempt, on a real disk that has space: a hard link when one
+/// can be made, `cp` when one cannot, and both failures reported when
+/// neither works, without inventing ENOSPC.
+#[cfg(unix)]
+#[test]
+fn snapshot_attempt_links_else_copies_else_reports() {
+    use yonk_snapshot::{try_once, Attempt};
+    let dir = enospc::io_ok(
+        test_support::TempDir::try_new("snap-attempt"),
+        "creating a scratch dir",
+    );
+    let src = dir.join("src");
+    enospc::io_ok(std::fs::write(&src, b"#!/bin/sh\n"), "writing a test file");
+    assert!(matches!(try_once(&src, &dir.join("linked")), Attempt::Done));
+    assert!(dir.join("linked").exists());
+
+    // A hard link to a directory cannot be made; `cp` then copies into it.
+    let dstdir = dir.join("d");
+    enospc::io_ok(std::fs::create_dir(&dstdir), "creating a scratch dir");
+    assert!(matches!(try_once(&src, &dstdir), Attempt::Done));
+    assert!(dstdir.join("src").exists());
+
+    // Both failing reports the two errors, without inventing ENOSPC.
+    match try_once(&dir.join("no-such-file"), &dir.join("dst")) {
+        Attempt::Done => panic!("the source is missing"),
+        Attempt::Failed(f) => {
+            assert!(!f.full, "{}", f.detail);
+            assert!(f.detail.contains("hard link: No such file"), "{}", f.detail);
+            assert!(f.detail.contains("cp:"), "{}", f.detail);
+        }
+    }
+}
+
+/// `output_ok` reads a child's stderr whatever its exit status: a full disk
+/// is an environment error even on a "successful" run or a run the test
+/// expects to fail; an ordinary conflict is the caller's to judge.
+#[cfg(unix)]
+#[test]
+fn output_ok_classifies_child_stderr() {
+    fn msg(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        let p = std::panic::catch_unwind(f).expect_err("must panic");
+        p.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+    let sh = |script: &str| Command::new("sh").arg("-c").arg(script).output();
+
+    // ENOSPC on a successful exit is still the error.
+    let m = msg(|| {
+        enospc::output_ok(
+            sh("echo 'cp: write: No space left on device' >&2"),
+            "copying the fixture",
+        );
+    });
+    assert!(m.starts_with(enospc::PREFIX), "{m}");
+    assert!(m.contains("while copying the fixture"), "{m}");
+    assert!(m.contains("cp: write: No space left on device"), "{m}");
+
+    // And on an expected failure it must not pass for the real cause.
+    let m = msg(|| {
+        enospc::output_ok(
+            sh("echo 'fatal: write error: ENOSPC' >&2; exit 2"),
+            "running yonk bench",
+        );
+    });
+    assert!(m.starts_with(enospc::PREFIX), "{m}");
+
+    // An ordinary conflict is returned untouched for the caller to read.
+    let out = enospc::output_ok(
+        sh("echo 'CONFLICT (content): Merge conflict in r0.py' >&2; exit 1"),
+        "running git",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("CONFLICT (content)"),
+        "{out:?}"
+    );
+
+    // A child that never ran is a plain error, not the environment's.
+    let m = msg(|| {
+        enospc::output_ok(
+            Command::new("yonk-no-such-command-xyz").output(),
+            "running the driver",
+        );
+    });
+    assert!(!m.starts_with(enospc::PREFIX), "{m}");
+    assert!(m.starts_with("running the driver: "), "{m}");
 }
