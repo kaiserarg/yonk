@@ -29,9 +29,13 @@
 //!    parameters, the other side added calls with the old argument count,
 //!    and the merge kept them (see the `arity` module).
 //! 5. [`FindingKind::MissingField`]: one side added a required field to a
-//!    struct (Rust struct, Go struct, TypeScript interface or object type)
-//!    or removed one, the other side added a struct literal written for the
-//!    old fields, and the merge kept it (see the `fields` module).
+//!    struct (Rust struct, Go struct, TypeScript interface, object type or the
+//!    public instance data fields of a class) or removed one, the other side
+//!    added a struct literal written for the old fields, and the merge kept it.
+//!    TypeScript class shapes ignore static members and ordinary constructors,
+//!    but are unknown with inheritance, non-public fields, constructor
+//!    parameter properties, instance methods or unreadable members (see the
+//!    `fields` module).
 //! 6. [`FindingKind::LockfileMismatch`]: a merged npm lockfile whose
 //!    `packages[""]` (or a workspace entry) no longer matches the merged
 //!    `package.json`, which `npm ci` rejects (see the `npm_lock` module).
