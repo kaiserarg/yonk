@@ -1902,3 +1902,211 @@ fn vitest_project_configs_with_non_standard_names_select_their_tests() {
         )],
     );
 }
+
+#[test]
+fn vitest_referenced_project_globs_discover_plain_files() {
+    let repo = Scratch::new(
+        "vitest-plain-ref",
+        &[
+            (
+                "package.json",
+                r#"{ "devDependencies": { "vitest": "4" } }"#,
+            ),
+            (
+                "vitest.config.ts",
+                r#"export default defineConfig({ test: { projects: ["./pkg/vitest.unit.config.ts"] } });"#,
+            ),
+            (
+                "pkg/vitest.unit.config.ts",
+                r#"export default defineProject({ test: { include: ["test/**/*.ts"], exclude: ["test/fixtures/**"] } });"#,
+            ),
+            (
+                "pkg/src/add.ts",
+                "export function add(a: number, b: number) { return a + b; }\n",
+            ),
+            (
+                "pkg/src/unused.ts",
+                "export function unused() { return 0; }\n",
+            ),
+            (
+                "pkg/test/add.ts",
+                "import { add } from '../src/add';\ntest('add', () => add(1, 2));\n",
+            ),
+            (
+                "pkg/test/fixtures/pairs.ts",
+                "export const pairs = [[1, 2]];\n",
+            ),
+            ("test/add.ts", "test('root lookalike', () => {});\n"),
+            // An unreferenced config must not make the sibling a project.
+            (
+                "pkg2/vitest.other.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"] } };"#,
+            ),
+            ("pkg2/test/add.ts", "test('sibling lookalike', () => {});\n"),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    let all = map.tests();
+    let tests: Vec<(&str, Framework)> =
+        all.iter().map(|t| (t.path.as_str(), t.framework)).collect();
+    // Excluded fixtures, unmatched sources, and root/sibling lookalikes stay
+    // source files. Only the referenced project's own directory is rebased.
+    assert_eq!(tests, [("pkg/test/add.ts", Framework::Vitest)]);
+    assert_eq!(
+        selected(&map, &[ChangedEntity::entity("pkg/src/add.ts", "add")]),
+        ["pkg/test/add.ts"]
+    );
+}
+
+#[test]
+fn vitest_plain_discovery_follows_refs_only_workspaces_and_nested_refs() {
+    let repo = Scratch::new(
+        "vitest-plain-nested-refs",
+        &[
+            (
+                "package.json",
+                r#"{ "devDependencies": { "vitest": "4" } }"#,
+            ),
+            // No inline projects: the refs themselves must keep this config
+            // eligible for plain-file discovery.
+            (
+                "vitest.workspace.ts",
+                r#"export default defineWorkspace(["./vitest.unit.config.ts"]);"#,
+            ),
+            // A same-directory ref, followed by a nested `.mts` config.
+            (
+                "vitest.unit.config.ts",
+                r#"export default defineProject({ test: { include: ["checks/**/*.ts"], projects: ["nested/vitest.types.config.mts"] } });"#,
+            ),
+            (
+                "nested/vitest.types.config.mts",
+                r#"export default defineProject({ test: { include: [], typecheck: { include: ["types/**/*.ts"], exclude: ["types/skip/**"] } } });"#,
+            ),
+            ("checks/plain.ts", "test('plain', () => {});\n"),
+            ("nested/types/plain.ts", "test('types', () => {});\n"),
+            ("nested/types/skip/no.ts", "test('excluded', () => {});\n"),
+            ("nested/other/no.ts", "export const no = 0;\n"),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    assert_eq!(
+        tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        ["checks/plain.ts", "nested/types/plain.ts"]
+    );
+}
+
+#[test]
+fn vitest_plain_refs_ignore_missing_and_computed_configs() {
+    let repo = Scratch::new(
+        "vitest-plain-invalid-refs",
+        &[
+            (
+                "vitest.config.ts",
+                r#"export default { test: { projects: [
+  "./missing/vitest.unit.config.ts",
+  "./computed/vitest.unit.config.ts",
+  "./valid/vitest.unit.config.ts"
+] } }; // include: ["missing/test/**/*.ts", "computed/test/**/*.ts"]"#,
+            ),
+            (
+                "computed/vitest.unit.config.ts",
+                r#"export default mergeConfig(base, { test: { include: ["test/**/*.ts"] } });"#,
+            ),
+            (
+                "valid/vitest.unit.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"] } };"#,
+            ),
+            ("missing/test/no.ts", "test('missing', () => {});\n"),
+            ("computed/test/no.ts", "test('computed', () => {});\n"),
+            ("valid/test/yes.ts", "test('valid', () => {});\n"),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    // Neither config text nor a missing/computed ref is a plain-glob fallback;
+    // a valid sibling ref is still followed.
+    assert_eq!(
+        tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        ["valid/test/yes.ts"]
+    );
+}
+
+#[test]
+fn vitest_plain_discovery_does_not_speculate_about_unsupported_refs() {
+    let repo = Scratch::new(
+        "vitest-plain-unsupported-ref",
+        &[
+            (
+                "vitest.config.ts",
+                r#"export default { test: { projects: ["pkg/vitest.*.config.ts"] } }; // include: ["pkg/test/**/*.ts"]"#,
+            ),
+            (
+                "pkg/vitest.unit.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"] } };"#,
+            ),
+            ("pkg/test/no.ts", "test('not selected', () => {});\n"),
+            ("pkg2/test/no.ts", "test('also not selected', () => {});\n"),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    assert!(tests.is_empty(), "{tests:?}");
+}
+
+#[test]
+fn vitest_plain_refs_terminate_on_cycles_and_honor_the_depth_boundary() {
+    let repo = Scratch::new(
+        "vitest-plain-ref-depth",
+        &[
+            (
+                "vitest.config.ts",
+                r#"export default { test: { projects: [
+  "cycle/vitest.a.config.ts",
+  "depth/vitest.one.config.ts",
+  "valid/vitest.unit.config.ts"
+] } };"#,
+            ),
+            (
+                "cycle/vitest.a.config.ts",
+                r#"export default { test: { projects: ["vitest.b.config.ts"] } }; // include: ["test/**/*.ts"]"#,
+            ),
+            (
+                "cycle/vitest.b.config.ts",
+                r#"export default { test: { projects: ["vitest.a.config.ts"] } };"#,
+            ),
+            (
+                "depth/vitest.one.config.ts",
+                r#"export default { test: { projects: ["vitest.two.config.ts"] } };"#,
+            ),
+            (
+                "depth/vitest.two.config.ts",
+                r#"export default { test: { projects: ["vitest.three.config.ts"] } };"#,
+            ),
+            (
+                "depth/vitest.three.config.ts",
+                r#"export default { test: { projects: ["vitest.four.config.ts"] } };"#,
+            ),
+            // Four ref edges from the root: this config's own projects count,
+            // but its ref to a fifth config is not followed.
+            (
+                "depth/vitest.four.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"], projects: ["vitest.five.config.ts"] } };"#,
+            ),
+            (
+                "depth/vitest.five.config.ts",
+                r#"export default { test: { include: ["too-deep/**/*.ts"] } };"#,
+            ),
+            (
+                "valid/vitest.unit.config.ts",
+                r#"export default { test: { include: ["test/**/*.ts"] } };"#,
+            ),
+            ("cycle/test/no.ts", "test('cycle', () => {});\n"),
+            ("depth/test/at-limit.ts", "test('at limit', () => {});\n"),
+            ("depth/too-deep/no.ts", "test('too deep', () => {});\n"),
+            ("valid/test/yes.ts", "test('valid', () => {});\n"),
+        ],
+    );
+    let tests = TestMap::build(&repo.0, None).unwrap().tests();
+    assert_eq!(
+        tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        ["depth/test/at-limit.ts", "valid/test/yes.ts"]
+    );
+}
