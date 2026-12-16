@@ -66,7 +66,7 @@
 //! Residual risk, accepted: a member name that reaches a computed access
 //! from outside the code the test runs (a JSON fixture, an environment
 //! variable), or a built name passed along in a way `forward.rs` doesn't
-//! follow (an anonymous callback, an object); a method called with
+//! follow (see its docs); a method called with
 //! another `this` from another file (`C.prototype.m.call(o)`, `o.f =
 //! c.m; o.f()`), which then reaches `o`'s members; another file
 //! monkeypatching `C.prototype`; a third-party library
@@ -217,10 +217,14 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                     }
                 }
                 // `o[k]` where `k` may hold a name built elsewhere (bead yonk-liyg).
-                else if let Some(key) = n
-                    .child_by_field_name("index")
-                    .filter(|k| !literal && !written(n) && k.kind() == "identifier")
-                {
+                else if let Some(key) = n.child_by_field_name("index").filter(|k| {
+                    !literal
+                        && !written(n)
+                        && matches!(
+                            k.kind(),
+                            "identifier" | "member_expression" | "subscript_expression"
+                        )
+                }) {
                     match forward_index.key(key) {
                         forward::Key::Written => {}
                         forward::Key::Built => out.dynamic_at.push(n.start_byte()),

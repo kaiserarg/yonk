@@ -699,6 +699,90 @@ fn variable_keys_holding_built_names_mention_every_member() {
             false,
         ),
         (
+            "called with .call",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.call(null, o, 'to'+u); }",
+            "get",
+            true,
+        ),
+        (
+            "called with .apply",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.apply(null, [o, 'to'+u]); }",
+            "get",
+            true,
+        ),
+        (
+            "applied with an unknown array",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.apply(null, args); }",
+            "get",
+            true,
+        ),
+        (
+            "bound",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.bind(null, o); }",
+            "get",
+            true,
+        ),
+        (
+            "a built name in an array mapped by an anonymous callback",
+            "function f(o, u) { return ['to' + u].map((k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "a built name pushed to an array",
+            "function f(o, u) { const ks = []; ks.push('a' + u); return ks.forEach((k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "an array passed to a function mapping it",
+            "function f(o, ks) { return ks.map((k) => o[k]); }\nfunction g(o, u) { return f(o, ['to' + u]); }",
+            "f",
+            true,
+        ),
+        (
+            "an IIFE",
+            "function f(o, u) { return ((k) => o[k])('a' + u); }",
+            "f",
+            true,
+        ),
+        (
+            "an iterator function given a built array",
+            "function f(o, u) { return each(['a' + u], (k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "a name in an object",
+            "function get(o, opts) { return o[opts.key](); }\nfunction f(o, u) { return get(o, { key: 'to' + u }); }",
+            "get",
+            true,
+        ),
+        (
+            "a name in a local object",
+            "function f(o, u) { const m = { k: 'to' + u }; return o[m.k]; }",
+            "f",
+            true,
+        ),
+        (
+            "literals in an array",
+            "function f(o) { return ['a', 'b'].map((k) => o[k]); }",
+            "f",
+            false,
+        ),
+        (
+            "literals in an object",
+            "function get(o, opts) { return o[opts.key](); }\nfunction f(o) { return get(o, { key: 'toISO' }); }",
+            "get",
+            false,
+        ),
+        (
+            "called with literals through .call",
+            "function get(o, k) { return o[k](); }\nfunction f(o) { return get.call(null, o, 'toISO'); }",
+            "get",
+            false,
+        ),
+        (
             "an anonymous callback",
             "function f(o, ks) { return ks.map((k) => o[k]); }",
             "f",
@@ -717,7 +801,7 @@ fn variable_keys_holding_built_names_mention_every_member() {
     // TypeScript parameters, `this` included.
     let scan = scan_file(
         Language::TypeScript,
-        "function get(this: Window, o: any, k?: string) { return o[k](); }\nfunction f(o: any, u: string) { return get.call(window, o, 'to' + u) || get(o, `to${u}`); }",
+        "function get(this: Window, o: any, k?: string) { return o[k](); }\nfunction f(o: any, u: string) { return get.call(window, o, 'to' + u); }",
     )
     .expect("parses");
     assert!(
@@ -738,8 +822,16 @@ fn a_name_built_in_another_file_reaches_every_member() {
     let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-forward");
     let map = TestMap::build(&dir, None).expect("fixture builds");
     let cases: &[(&str, &str, &[&str])] = &[
-        ("src/duration.js", "Duration.toHours", &["hours", "human"]),
-        ("src/duration.js", "Duration.toDays", &["human", "pick"]),
+        (
+            "src/duration.js",
+            "Duration.toHours",
+            &["apply", "hours", "human", "relay"],
+        ),
+        (
+            "src/duration.js",
+            "Duration.toDays",
+            &["apply", "human", "pick", "relay"],
+        ),
         ("src/lookup.js", "pick", &["pick"]),
     ];
     for (path, entity, want) in cases {

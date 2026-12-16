@@ -170,7 +170,7 @@ pub(crate) struct FileScan {
     /// Names this file imports (`from m import f`, `from m import f as
     /// g`) or calls as an attribute of an import (`m.f(...)`,
     /// `pkg.m.f(...)`), and uses only as the callee of plain calls: what
-    /// those calls pass (Python). See [`ImportedCalls`].
+    /// those calls pass (Python, TypeScript, JavaScript). See [`ImportedCalls`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imported_calls: Vec<ImportedCalls>,
     /// Modules the test runner loads by name because this file lists them
