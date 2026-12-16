@@ -26,9 +26,12 @@ For every task pair (bench/yonkbench/tasks/<id>/pair.json) and every mode (`git`
 5. runs the pair's check on `main` after every landed merge, so a clean merge
    that breaks the build or tests is recorded, not hidden, and, when a yonk
    binary is available, `yonk check` on the merge commit (in both modes), so
-   the report shows how many landed merges and broken merges it flags. Merges
-   run with `--no-verify`: the pre-merge-commit gate `yonk init` installs would
-   otherwise stop a flagged merge, which the queue would miscount as a conflict,
+   the report shows how many landed merges and broken merges it flags. A check
+   that never ran to a verdict -- timed out, killed, or could not start -- fails a
+   scripted episode with its output instead of counting as a break (bead
+   yonk-hvg0). Merges run with `--no-verify`: the pre-merge-commit gate `yonk
+   init` installs would otherwise stop a flagged merge, which the queue would
+   miscount as a conflict,
 6. with `--score-gate`, in `yonk` mode only, first tries each clean merge with
    the hooks on, so the merge-check gate `yonk init` installs (the
    pre-merge-commit hook) runs as it would for a real agent. A merge it stops
@@ -732,14 +735,77 @@ def deliver_headsup(cfg: Config, pair: Pair, spec: AgentSpec, r: "TaskResult", w
     return tokens
 
 
-def run_check(pair: Pair, main: Path, env: Dict[str, str], timeout: float) -> Optional[bool]:
+# How much of a check's output its diagnostics keep: the tail is enough to tell a
+# failed test from a compile error or a toolchain failure, and bounded for a results
+# file or an assertion message.
+CHECK_DETAIL_CHARS = 2000
+
+
+def check_detail(stdout: Any, stderr: Any) -> str:
+    """The last lines of a check's stdout+stderr (bytes or str), decoded lossily and
+    bounded: a failing check's own words, kept so the failure can be explained without
+    rerunning it (bead yonk-hvg0)."""
+
+    def dec(b: Any) -> str:
+        if isinstance(b, bytes):
+            return b.decode("utf-8", errors="replace")
+        return b or ""
+
+    text = (dec(stdout) + "\n" + dec(stderr)).strip()
+    tail = "\n".join(text.splitlines()[-12:])
+    return tail if len(tail) <= CHECK_DETAIL_CHARS else "..." + tail[-CHECK_DETAIL_CHARS:]
+
+
+@dataclass
+class CheckOutcome:
+    """One run of a pair's check: the verdict plus enough of the run itself -- exit
+    status, timeout, bounded output tail -- to explain a failure later. `passed` is
+    None when the pair has no check. Truthy exactly when the check passed, like the
+    Optional[bool] this replaced."""
+    passed: Optional[bool]
+    exit_code: Optional[int] = None  # the check's exit status; None when it timed out or never ran
+    timed_out: bool = False
+    seconds: float = 0.0
+    detail: str = ""
+
+    @property
+    def infrastructure_failure(self) -> bool:
+        """Whether the check never produced a verdict about the code: it timed out, a
+        signal killed it (128+N through a shell, or a negative returncode), or the
+        shell could not run it at all (126 not executable, 127 not found). A check
+        that ran and exited 1 -- a failed test or a compile error -- is a verdict
+        about the merged code, never an infrastructure failure."""
+        if self.passed is None:
+            return False
+        if self.timed_out:
+            return True
+        return self.exit_code is None or self.exit_code < 0 or self.exit_code >= 126
+
+    def __bool__(self) -> bool:
+        return bool(self.passed)
+
+
+def run_check(pair: Pair, main: Path, env: Dict[str, str], timeout: float) -> CheckOutcome:
+    """Run the pair's check in `main`. A timeout or a nonzero exit is a failed check
+    (never a pass); the outcome keeps the exit status and the check's own output tail
+    so a failure -- a broken test, a compile error, or the machine running out of
+    room mid-check (bead yonk-hvg0) -- can be told apart after the fact."""
     if pair.check is None:
-        return None
+        return CheckOutcome(passed=None)
+    start = time.monotonic()
     try:
         p = subprocess.run(pair.check, shell=True, cwd=str(main), env=env, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return False
-    return p.returncode == 0
+    except subprocess.TimeoutExpired as e:
+        tail = check_detail(getattr(e, "output", None), getattr(e, "stderr", None))
+        note = f"`{pair.check}` timed out after {timeout:g}s"
+        return CheckOutcome(passed=False, timed_out=True, seconds=time.monotonic() - start,
+                            detail=note + (":\n" + tail if tail else ""))
+    out = CheckOutcome(passed=p.returncode == 0, exit_code=p.returncode, seconds=time.monotonic() - start)
+    if not out.passed:
+        tail = check_detail(p.stdout, p.stderr)
+        note = f"`{pair.check}` exited {p.returncode}"
+        out.detail = note + (":\n" + tail if tail else "")
+    return out
 
 
 def run_yonk_check(yonk: Optional[str], main: Path, env: Dict[str, str], timeout: float
@@ -884,11 +950,16 @@ def episode_variant(mode: str, headsup: Optional[str]) -> str:
     return HEADSUP_VARIANT if mode == "yonk" and headsup == "on" else mode
 
 
-def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = None) -> Dict[str, Any]:
+def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = None,
+                diag: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One episode of `pair` in `mode`. `headsup` (yonk mode only; default off): with "on",
     heads-up notes reach the agents, through the hooks `yonk init --agent` installs for a
     real agent, or through the harness playing those hooks for the mock (deliver_headsup);
-    with "off", the heads-up hooks are taken out and nothing is delivered."""
+    with "off", the heads-up hooks are taken out and nothing is delivered. `diag` (optional,
+    for tests and debugging): when a dict is given, every pair-check run is recorded in it
+    under `checks` -- pair, mode, stage, agent, verdict, exit status, timeout and the
+    check's bounded output -- so a failing assertion can carry why a check failed. The
+    published episode schema does not change."""
     if headsup is not None and headsup not in HEADSUP:
         raise BenchError(f"heads-up must be one of {', '.join(HEADSUP)}, not {headsup!r}")
     headsup = (headsup or "off") if mode == "yonk" else None
@@ -929,6 +1000,17 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
     scripted = cfg.agent in SCRIPTED
     due: Dict[cf.Future, Tuple[float, int]] = {}
     vnow = 0.0
+
+    def record_check(stage: str, aid: Optional[str], outcome: CheckOutcome) -> CheckOutcome:
+        """Keep a check's run in the caller's `diag` sink (never in the episode)."""
+        if diag is not None:
+            diag.setdefault("checks", []).append({
+                "pair": pair.id, "mode": mode, "stage": stage, "agent": aid,
+                "passed": outcome.passed, "exit_code": outcome.exit_code,
+                "timed_out": outcome.timed_out, "seconds": round(outcome.seconds, 2),
+                "detail": outcome.detail,
+            })
+        return outcome
 
     def submit(aid: str, prompt: str) -> None:
         r = results[aid]
@@ -1001,7 +1083,18 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
                 m = git(main, env, "merge", "--no-ff", "--no-edit", "--no-verify", f"agent/{aid}", check=False)
             if m.returncode == 0:
                 r.status, r.merged = "merged", True
-                r.check_passed = run_check(pair, main, env, cfg.agent_timeout)
+                outcome = record_check("merge", aid, run_check(pair, main, env, cfg.agent_timeout))
+                r.check_passed = outcome.passed
+                if scripted and outcome.infrastructure_failure:
+                    # A mock run must come out the same every time (bead yonk-88th): a check
+                    # that timed out, was killed, or could not run at all is the machine's
+                    # doing, not the task's, and scoring it as a break would quietly change
+                    # the episode's counts. Fail the episode loudly, with the check's output.
+                    pool.shutdown(wait=True)
+                    if not cfg.keep:
+                        shutil.rmtree(root, ignore_errors=True)
+                    raise BenchError(f"{pair.id} [{mode}]: the check after merging {aid} never ran to a "
+                                     f"verdict, so the episode is not scored: {outcome.detail}")
                 r.yonk_check = run_yonk_check(cfg.yonk, main, env, cfg.agent_timeout)
                 continue
             files = git(main, env, "diff", "--name-only", "--diff-filter=U", check=False).stdout.split()
@@ -1040,7 +1133,15 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
     pool.shutdown()
     wall = time.monotonic() - start
 
-    final_check = run_check(pair, main, env, cfg.agent_timeout)
+    final_outcome = record_check("final", None, run_check(pair, main, env, cfg.agent_timeout))
+    final_check = final_outcome.passed
+    if scripted and final_outcome.infrastructure_failure:
+        # As above for the merge checks: the episode is not scored, and the check's
+        # own output says what the machine did. The pool is already shut down.
+        if not cfg.keep:
+            shutil.rmtree(root, ignore_errors=True)
+        raise BenchError(f"{pair.id} [{mode}]: the final check never ran to a verdict, so the "
+                         f"episode is not scored: {final_outcome.detail}")
     queue = headsup_queue_counts(main) if mode == "yonk" else None
     tasks = [asdict(results[a.id]) for a in pair.agents]
     tok = [t["tokens"] for t in tasks if t["tokens"] is not None]

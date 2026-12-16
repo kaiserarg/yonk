@@ -9,6 +9,7 @@ The yonk-mode tests need a built yonk binary (`cargo build -p yonk`, or
 YONK_BIN=/path/to/yonk); without one they are skipped with that reason, unless
 YONKBENCH_REQUIRE_YONK=1 (set by the cargo test that runs this suite in CI).
 """
+import concurrent.futures as cf
 import io
 import json
 import os
@@ -707,6 +708,188 @@ class MergeErrors(Base):
         self.assertIn("| p | git | 2 / 2 | 0 | 0 | 0 | pass | 1.0 | n/a | 0 |", sb.render_report([old]))
 
 
+class CheckOutcomeCapture(Base):
+    """Bead yonk-hvg0: `run_check` keeps the verdict plus enough of the run to explain
+    a failure without rerunning it -- exit status, timeout, bounded output tail. A
+    check that ran is a verdict (exit 1: a failed test or a compile error); a check
+    that timed out, was killed, or could not start is an infrastructure failure, and
+    neither is ever a pass."""
+
+    def make_pair(self, check):
+        d = Path(self.dir) / "pair"
+        (d / "base").mkdir(parents=True)
+        (d / "base" / "a.txt").write_text("x\n")
+        pair = {"id": "pair", "kind": "cooperbench", "language": "python",
+                "agents": [{"id": "a", "prompt": "p"}, {"id": "b", "prompt": "p"}]}
+        if check is not None:
+            pair["check"] = check
+        (d / "pair.json").write_text(json.dumps(pair))
+        return sb.load_pair(d)
+
+    def do_check(self, check, timeout=30.0):
+        return sb.run_check(self.make_pair(check), Path(self.dir), dict(os.environ), timeout)
+
+    def test_a_passing_check_passes_and_keeps_no_detail(self):
+        out = self.do_check("echo all good")
+        self.assertTrue(out.passed)
+        self.assertTrue(out)  # truthy exactly when the check passed, like the Optional[bool] before
+        self.assertEqual(out.exit_code, 0)
+        self.assertEqual(out.detail, "")
+        self.assertFalse(out.infrastructure_failure)
+
+    def test_a_failing_check_keeps_its_exit_status_and_output_tail(self):
+        out = self.do_check("echo 'stdout tail'; echo 'boom: 42 failed' >&2; exit 1")
+        self.assertFalse(out.passed)
+        self.assertFalse(out)
+        self.assertEqual(out.exit_code, 1)
+        self.assertIn("exited 1", out.detail)
+        self.assertIn("stdout tail", out.detail)
+        self.assertIn("boom: 42 failed", out.detail)
+        self.assertFalse(out.infrastructure_failure, "a check that ran is a verdict, not infrastructure")
+
+    def test_a_failing_check_with_no_output_still_says_why(self):
+        out = self.do_check("exit 3")
+        self.assertFalse(out.passed)
+        self.assertEqual(out.exit_code, 3)
+        self.assertIn("exited 3", out.detail)
+
+    def test_a_timeout_is_never_a_pass_and_says_why(self):
+        out = self.do_check("sleep 30", timeout=1.0)
+        self.assertFalse(out.passed)
+        self.assertTrue(out.timed_out)
+        self.assertTrue(out.infrastructure_failure)
+        self.assertIsNone(out.exit_code)
+        self.assertIn("timed out after 1s", out.detail)
+
+    def test_a_missing_tool_is_an_infrastructure_failure(self):
+        out = self.do_check("definitely-not-a-command-yonk-hvg0")
+        self.assertFalse(out.passed)
+        self.assertIn(out.exit_code, (126, 127))
+        self.assertTrue(out.infrastructure_failure)
+
+    def test_invalid_utf8_output_is_decoded_lossily_not_a_crash(self):
+        out = self.do_check("printf 'bad \\xff\\xfe bytes\\n'; exit 1")
+        self.assertFalse(out.passed)
+        self.assertIn("\ufffd", out.detail)
+
+    def test_the_output_tail_is_bounded_and_keeps_the_last_lines(self):
+        out = self.do_check("for i in $(seq 1 3000); do echo line-$i; done; exit 1")
+        self.assertFalse(out.passed)
+        self.assertLessEqual(len(out.detail), sb.CHECK_DETAIL_CHARS + 128)
+        self.assertIn("line-3000", out.detail)
+
+    def test_a_pair_without_a_check_is_none_and_never_infrastructure(self):
+        out = self.do_check(None)
+        self.assertIsNone(out.passed)
+        self.assertFalse(out.infrastructure_failure)
+        self.assertFalse(out)
+
+
+class CheckInfrastructureFailure(Base):
+    """Bead yonk-hvg0: a check that never ran to a verdict (timed out, killed, could not
+    start) is infrastructure, not a task outcome. In a scripted run it must fail the
+    episode loudly with the check's own output -- never be scored as a silent broken
+    merge. A check that ran and exited 1 (a failed test or compile error) is a verdict
+    about the merged code and is still scored, not raised."""
+
+    def make_pair(self, check, edits_a, edits_b):
+        d = Path(self.dir) / "pair"
+        (d / "agents").mkdir(parents=True)
+        (d / "base").mkdir()
+        (d / "base" / "a.py").write_text("x = 1\n")
+        (d / "pair.json").write_text(json.dumps({
+            "id": "pair", "kind": "cooperbench", "language": "python", "check": check,
+            "agents": [{"id": "a", "prompt": "p", "edits": edits_a},
+                       {"id": "b", "prompt": "p", "edits": edits_b, "fake_delay": 0.5}]}))
+        return sb.load_pair(d)
+
+    INDEPENDENT = ([{"file": "a.py", "append": "y = 2\n"}], [{"file": "b.py", "write": "z = 3\n"}])
+
+    def timed_out_episode(self, agent="fake", agent_timeout=1.0, keep=False, check="sleep 5"):
+        pair = self.make_pair(check, *self.INDEPENDENT)
+        c = sb.Config(agent, None, None, None, Path(self.dir) / "work", 2, agent_timeout, keep)
+        return pair, c
+
+    def test_a_timed_out_check_fails_a_scripted_episode_with_its_output(self):
+        pair, c = self.timed_out_episode()
+        with self.assertRaises(sb.BenchError) as e:
+            sb.run_episode(c, pair, "git")
+        msg = str(e.exception)
+        # The episode is not scored, and the message says the check never ran to a verdict.
+        self.assertIn("pair [git]", msg)
+        self.assertIn("never ran to a verdict", msg)
+        self.assertIn("timed out after 1s", msg)
+
+    def test_a_timed_out_check_keeps_the_episode_when_asked(self):
+        pair, c = self.timed_out_episode(keep=True)
+        with self.assertRaises(sb.BenchError):
+            sb.run_episode(c, pair, "git")
+        # cfg.keep: the repositories are kept for inspection instead of removed.
+        self.assertTrue((Path(self.dir) / "work" / "pair" / "git" / "main").is_dir())
+
+    def test_a_final_check_timeout_fails_a_scripted_episode_too(self):
+        # A check that passes on every merge but times out on the final check still fails
+        # the episode: it is the same infrastructure failure, one stage later.
+        pair, c = self.timed_out_episode(check="exit 0")
+        calls = {"n": 0}
+        real = sb.run_check
+
+        def time_out_only_on_final(p, main, env, timeout):
+            out = real(p, main, env, timeout)
+            calls["n"] += 1
+            if calls["n"] > 2:  # the two merge checks pass; the final one times out
+                return sb.CheckOutcome(passed=False, timed_out=True, exit_code=None,
+                                       detail="`sleep` timed out after 1s")
+            return out
+
+        with unittest.mock.patch.object(sb, "run_check", time_out_only_on_final):
+            with self.assertRaises(sb.BenchError) as e:
+                sb.run_episode(c, pair, "git")
+        self.assertIn("the final check never ran to a verdict", str(e.exception))
+
+    def test_a_failed_but_completed_check_is_scored_not_raised(self):
+        # A check that runs and exits 1 is a verdict about the merged code: it is scored
+        # as a broken merge and a failed final check, never raised as infrastructure.
+        pair = self.make_pair("exit 1", *self.INDEPENDENT)
+        c = sb.Config("fake", None, None, None, Path(self.dir) / "work", 2, 30.0, False)
+        ep = sb.run_episode(c, pair, "git")
+        self.assertEqual(ep["broken_merges"], 2)
+        self.assertFalse(ep["final_check_passed"])
+
+    def test_a_real_agent_is_not_raised_on_an_infrastructure_failure(self):
+        # The abort is for scripted runs, which must be deterministic. A real agent's run
+        # is not deterministic, so an infrastructure failure there is recorded, not raised.
+        pair, c = self.timed_out_episode(agent="claude", agent_timeout=1.0)
+        script = Path(self.dir) / "cli.py"
+        script.write_text(CLI_AGENT)
+        c.agent_cmd = [sys.executable, str(script), "{prompt}"]
+        ep = sb.run_episode(c, pair, "git")
+        # Neither task merges (the real agent's edits do not match this pair's files), and
+        # the timed-out check is recorded as a failure, not raised.
+        self.assertEqual(ep["tasks_merged"], 0)
+        self.assertFalse(ep["final_check_passed"])
+
+    def test_the_diag_sink_records_every_check_with_its_context(self):
+        pair = self.make_pair("exit 0", *self.INDEPENDENT)
+        c = sb.Config("fake", None, None, None, Path(self.dir) / "work", 2, 30.0, False)
+        diag: dict = {}
+        ep = sb.run_episode(c, pair, "git", diag=diag)
+        checks = diag["checks"]
+        # Two clean merges, then the final check: three records, all passing.
+        self.assertEqual([ch["stage"] for ch in checks], ["merge", "merge", "final"])
+        self.assertEqual([ch["passed"] for ch in checks], [True, True, True])
+        for ch in checks:
+            self.assertEqual(ch["pair"], "pair")
+            self.assertEqual(ch["mode"], "git")
+            self.assertIn("exit_code", ch)
+            self.assertIn("timed_out", ch)
+        # The merge checks name the agent they checked; the final check does not.
+        self.assertEqual([ch["agent"] for ch in checks], ["a", "b", None])
+        # The published episode schema is unchanged: no check diagnostics leaked into it.
+        self.assertNotIn("checks", ep)
+        self.assertTrue(ep["final_check_passed"])
+
+
 @unittest.skipUnless(YONK, "yonk binary not built (cargo build -p yonk, or set YONK_BIN)")
 class YonkMode(Base):
     def test_yonk_removes_the_false_conflicts_git_hits(self):
@@ -963,6 +1146,8 @@ class TaskSetBase(Base):
         return d
 
     def check(self, pair, d):
+        # A CheckOutcome: truthy exactly when the check passed, with the exit status
+        # and output tail to explain a failure (bead yonk-hvg0).
         return sb.run_check(pair, d, sb.make_env(Path(self.dir), None), 300.0)
 
     def fake(self, pair, agent, d):
@@ -1020,7 +1205,10 @@ class TaskSet(TaskSetBase):
         for p in COOPER:
             with self.subTest(p.id):
                 self.need_tool(p)
-                ep = sb.run_episode(cfg(self.dir), p, "git")
+                # `diag` keeps every check's run (verdict, exit status, output tail) so a
+                # failure below can carry why a check failed, not just that it did (bead yonk-hvg0).
+                diag: dict = {}
+                ep = sb.run_episode(cfg(self.dir), p, "git", diag=diag)
                 self.assertEqual(ep["tasks_merged"], ep["tasks_total"], ep["tasks"])
                 if p.category == "independent":
                     self.assertEqual(ep["conflicts"], 0)
@@ -1032,8 +1220,107 @@ class TaskSet(TaskSetBase):
                     self.assertGreaterEqual(ep["broken_merges"], 1)
                     self.assertFalse(ep["final_check_passed"])
                 else:
-                    self.assertEqual(ep["broken_merges"], 0)
-                    self.assertTrue(ep["final_check_passed"])
+                    self.assertEqual(ep["broken_merges"], 0, f"tasks={ep['tasks']} checks={diag}")
+                    self.assertTrue(ep["final_check_passed"], f"tasks={ep['tasks']} checks={diag}")
+
+
+class GoPairLoad(TaskSetBase):
+    """Bead yonk-hvg0: the two Go pairs whose every check must pass -- go-same-line-conflict
+    and go-struct-fields -- run repeatedly and concurrently, the load a busy machine puts
+    on `go test`. A check that hiccups there used to surface as a `broken_merges` flake
+    with nothing to explain it; now the episode fails loudly, and the diagnostics say what
+    the check did. The root cause of the flake itself stayed unconfirmed offline (a 12-core
+    machine did not reproduce it); these tests keep it loud and diagnosable wherever it
+    happens."""
+
+    GO_PAIRS = ("go-same-line-conflict", "go-struct-fields")
+
+    def episodes_under_load(self, pair, rounds=2, concurrent=3):
+        """`rounds` batches of `concurrent` episodes of `pair`, each in its own workdir
+        (one episode per (pair, variant) directory, so batches cannot collide). Returns
+        (label, episode, check-diagnostics) triples."""
+        out = []
+        for r in range(rounds):
+            def run(i):
+                diag: dict = {}
+                ep = sb.run_episode(cfg(Path(self.dir) / f"load-{r}-{i}"), pair, "git", diag=diag)
+                return f"round {r} batch {i}", ep, diag
+            with cf.ThreadPoolExecutor(max_workers=concurrent) as pool:
+                out.extend(pool.map(run, range(concurrent)))
+        return out
+
+    def test_both_go_pairs_land_both_tasks_with_their_conflict_and_retry_under_load(self):
+        for pid in self.GO_PAIRS:
+            pair = TASKSET[pid]
+            self.need_tool(pair)
+            for label, ep, diag in self.episodes_under_load(pair):
+                with self.subTest(f"{pid} {label}"):
+                    self.assertEqual(ep["tasks_merged"], ep["tasks_total"])
+                    self.assertEqual(ep["tasks_merged"], 2)
+                    # Both agents edit the same spot: git conflicts once, the scripted
+                    # agent redoes its edit on the new main, and both tasks land.
+                    self.assertEqual((ep["conflicts"], ep["retries"]), (1, 1))
+                    self.assertEqual(ep["broken_merges"], 0, f"tasks={ep['tasks']} checks={diag}")
+                    self.assertTrue(ep["final_check_passed"], f"tasks={ep['tasks']} checks={diag}")
+                    failed = [c for c in diag["checks"] if c["passed"] is not True]
+                    self.assertEqual(failed, [], f"checks that did not pass: {failed}")
+                    # Every recorded check names the episode and stage it ran in.
+                    self.assertTrue(all(c["pair"] == pid and c["mode"] == "git" for c in diag["checks"]),
+                                    diag["checks"])
+                    self.assertEqual([c["stage"] for c in diag["checks"]], ["merge", "merge", "final"])
+
+    def test_same_line_conflict_still_conflicts_though_either_value_passes(self):
+        # The check only tests that the page size is positive, so either return value
+        # passes it: a merge that silently dropped one agent's value would look fine.
+        # The recorded conflict is what keeps that silent drop from passing unnoticed.
+        pair = TASKSET["go-same-line-conflict"]
+        self.need_tool(pair)
+        c = cfg(Path(self.dir) / "work")
+        c.keep = True
+        ep = sb.run_episode(c, pair, "git")
+        self.assertEqual((ep["tasks_merged"], ep["conflicts"], ep["retries"]), (2, 1, 1))
+        ten = next(t for t in ep["tasks"] if t["id"] == "ten")
+        self.assertEqual(ten["conflicted_files"], ["limits.go"])
+        self.assertEqual((ep["broken_merges"], ep["final_check_passed"]), (0, True))
+        main = Path(self.dir) / "work" / "go-same-line-conflict" / "git" / "main"
+        src = (main / "limits.go").read_text()
+        self.assertEqual(src.count("return "), 1, src)  # one value, not a mangled merge of both
+        self.assertIn("return 10", src)  # the retried agent's value landed last
+        self.assertTrue(self.check(pair, main))
+
+    def test_struct_fields_keeps_both_fields_methods_and_tests(self):
+        pair = TASKSET["go-struct-fields"]
+        self.need_tool(pair)
+        c = cfg(Path(self.dir) / "work")
+        c.keep = True
+        ep = sb.run_episode(c, pair, "git")
+        self.assertEqual(ep["tasks_merged"], 2)
+        self.assertEqual((ep["conflicts"], ep["retries"]), (1, 1))
+        self.assertEqual((ep["broken_merges"], ep["final_check_passed"]), (0, True))
+        main = Path(self.dir) / "work" / "go-struct-fields" / "git" / "main"
+        src = (main / "server.go").read_text()
+        self.assertIn("TLS  bool", src)  # the tls agent's field
+        self.assertIn("TimeoutSec int", src)  # the timeout agent's field
+        self.assertIn("func (c Config) Scheme() string", src)
+        self.assertIn("func (c Config) HasTimeout() bool", src)
+        self.assertTrue((main / "tls_test.go").is_file())
+        self.assertTrue((main / "timeout_test.go").is_file())
+        self.assertTrue(self.check(pair, main))
+
+    def test_rename_vs_caller_still_counts_its_genuine_break(self):
+        # The negative control: this pair's failing check is the merge's own doing (a
+        # compile error), so it must still count as a broken merge -- and the kept
+        # output must say why, with the failing task named.
+        pair = TASKSET["go-rename-vs-caller"]
+        self.need_tool(pair)
+        diag: dict = {}
+        ep = sb.run_episode(cfg(Path(self.dir) / "work"), pair, "git", diag=diag)
+        self.assertEqual((ep["tasks_merged"], ep["broken_merges"], ep["final_check_passed"]), (2, 1, False))
+        broken = next(t for t in ep["tasks"] if t["check_passed"] is False)
+        self.assertEqual(broken["id"], "lookup")
+        failed = [c for c in diag["checks"] if c["passed"] is False]
+        self.assertEqual([(c["stage"], c["agent"]) for c in failed], [("merge", "lookup"), ("final", None)])
+        self.assertTrue(any("Parse" in c["detail"] for c in failed), f"the compile error is missing: {failed}")
 
 
 @unittest.skipUnless(YONK, "yonk binary not built (cargo build -p yonk, or set YONK_BIN)")
