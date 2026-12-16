@@ -26,9 +26,10 @@ struct Links {
     /// Exported name -> `(file, name)` it re-exports.
     reexports: HashMap<String, Vec<(u32, String)>>,
     reexport_all: Vec<u32>,
-    /// Re-export names/sources that did not resolve to an indexed file. They
-    /// matter only to deferred literal keys, which must not narrow on a
-    /// partial export walk; ordinary references keep their existing behavior.
+    /// Re-export names/sources that did not resolve to an indexed file, plus
+    /// TypeScript-only exports that bind no runtime value. They matter only to
+    /// deferred literal keys, which must not narrow on a partial export walk;
+    /// ordinary references keep their existing behavior.
     unresolved_reexports: Vec<String>,
     unresolved_reexport_all: bool,
     /// Exported name -> local names it stands for.
@@ -585,7 +586,8 @@ fn link(f: &FileRec, files: &[FileRec], index: &HashMap<&str, u32>, repo: &Repo)
             }
             Import::ReExportAll { spec } => {
                 let targets = ids(lang.resolve(spec, &f.path, repo));
-                l.unresolved_reexport_all |= targets.is_empty();
+                l.unresolved_reexport_all |=
+                    targets.is_empty() || scan.type_reexport_all.binary_search(spec).is_ok();
                 l.loads.extend_from_slice(&targets);
                 l.reexport_all.extend(targets);
             }
@@ -599,6 +601,8 @@ fn link(f: &FileRec, files: &[FileRec], index: &HashMap<&str, u32>, repo: &Repo)
             }
         }
     }
+    l.unresolved_reexports
+        .extend(scan.type_reexports.iter().cloned());
     l.loads.sort_unstable();
     l.loads.dedup();
     l.unresolved_reexports.sort_unstable();
@@ -1339,6 +1343,10 @@ impl Resolver<'_> {
             found |= here;
         }
         for (t, n) in l.entities.get(name).into_iter().flatten() {
+            // An import is a local binding, not by itself a value re-export.
+            // Ordinary reference resolution follows it, but a deferred key
+            // cannot let it suppress a barrel's actual star exports.
+            *certain = false;
             if !self.export_in(*t, n, out, seen, depth + 1, certain) {
                 self.graph.whole(*t, out);
                 *certain = false;

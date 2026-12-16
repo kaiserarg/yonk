@@ -543,10 +543,10 @@ fn literal_function_evidence_includes_uncalled_exports() {
             true,
         ),
         (
-            "not exported and never called locally",
+            "private functions are local evidence only, not export evidence",
             Language::JavaScript,
             "function norm(u) { return 'hours'; }",
-            true,
+            false,
         ),
         (
             "nonliteral return",
@@ -649,6 +649,15 @@ fn imported_literal_key_calls_are_deferred_with_their_owner() {
             "parameter shadows the import",
             js,
             "import { norm } from './util.js';\nfunction f(o, u, norm) { return o[norm(u)]; }",
+            "f",
+            None,
+            true,
+        ),
+        (
+            "Unicode-escaped parameter shadows the import",
+            js,
+            r"import { norm } from './util.js';
+function f(o, u, \u006eorm) { return o[norm(u)]; }",
             "f",
             None,
             true,

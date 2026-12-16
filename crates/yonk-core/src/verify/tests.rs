@@ -964,6 +964,8 @@ fn imported_literal_key_resolution_widens_when_evidence_is_not_unique() {
     const UNRELATED_TEST: &str =
         "import { C } from './model.js';\ntest('days', () => { C.make().days; });\n";
     const LITERAL: &str = "export function normalizeUnit(u: string): string { return u === 'minute' ? 'minutes' : 'hours'; }\n";
+    const DYNAMIC: &str =
+        "export function normalizeUnit(u: string): string { return u.toLowerCase(); }\n";
     // `(case, caller imports, extra files, whether `read` stays wide)`.
     type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], bool);
     let cases: &[Case] = &[
@@ -978,9 +980,67 @@ fn imported_literal_key_resolution_widens_when_evidence_is_not_unique() {
             false,
         ),
         (
+            "named value re-export shadows a star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            false,
+        ),
+        (
+            "private literal declaration cannot certify a star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "function normalizeUnit(u: string): string { return 'hours'; }\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "ordinary import inside a barrel does not suppress its star export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "import { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "type-only named re-export does not shadow a value star",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export type { normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "inline type-only re-export does not shadow a value star",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("dynamic.ts", DYNAMIC),
+                ("barrel.ts", "export { type normalizeUnit } from './literal.js';\nexport * from './dynamic.js';\n"),
+            ],
+            true,
+        ),
+        (
+            "type-only star re-export is no value export",
+            "import { normalizeUnit } from './barrel.js';",
+            &[
+                ("literal.ts", LITERAL),
+                ("barrel.ts", "export type * from './literal.js';\n"),
+            ],
+            true,
+        ),
+        (
             "nonliteral helper",
             "import { normalizeUnit } from './util.js';",
-            &[("util.ts", "export function normalizeUnit(u: string): string { return u.toLowerCase(); }\n")],
+            &[("util.ts", DYNAMIC)],
             true,
         ),
         ("missing import", "import { normalizeUnit } from './missing.js';", &[], true),

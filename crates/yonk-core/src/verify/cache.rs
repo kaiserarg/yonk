@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Bump when the scan format or the scanners' output changes, so stale
 /// scans are never reused.
-const VERSION: u32 = 25;
+const VERSION: u32 = 26;
 
 /// Entries kept from earlier builds (other worktrees, other branches) on top
 /// of the ones the current build used.
