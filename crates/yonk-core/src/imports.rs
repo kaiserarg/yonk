@@ -15,9 +15,13 @@
 //! A simple Python join or one-item-per-line split that preserves all
 //! imported items can also carry the other side's additions and removals.
 //!
-//! The result follows ours' order; theirs' additions go right after the
-//! statement that precedes them in theirs (after ours' own additions there),
-//! or at the top of the block if nothing precedes them.
+//! When every run of statements in all three versions is strictly sorted, each
+//! run in the result is sorted by module path too (byte order, or ASCII
+//! case-insensitive order when that is what the inputs use). Otherwise the
+//! result follows ours' order; theirs' additions go right after the statement
+//! that precedes them in theirs (after ours' own additions there), or at the
+//! top of the block if nothing precedes them. Comments, Python `__future__`
+//! imports and Ecma side-effect imports disable sorted placement.
 //!
 //! Anything that is not clearly safe returns `None`, so the caller keeps the
 //! line merge: a statement edited on both sides, a multi-line statement that
@@ -32,6 +36,7 @@
 //! falls back.
 
 use crate::Language;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 /// Merge three versions of one import block (the text of an
@@ -116,7 +121,7 @@ pub fn merge_imports(
     }
 
     // Theirs' additions, grouped by the ours statement they follow.
-    let mut after: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    let mut after: HashMap<Option<&str>, Vec<Emit>> = HashMap::new();
     let mut anchor: Option<&str> = None;
     for s in &t.stmts {
         if let Some(first) = layouts.anchors.get(s.key.as_str()) {
@@ -124,13 +129,16 @@ pub fn merge_imports(
         } else if ok.contains_key(s.key.as_str()) {
             anchor = Some(s.key.as_str());
         } else if !bk.contains_key(s.key.as_str()) {
-            after.entry(anchor).or_default().push(s.text);
+            after.entry(anchor).or_default().push(Emit::Stmt {
+                sort_key: sort_key(syn, &s.key),
+                merge_key: &s.key,
+                text: s.text,
+            });
         }
     }
     let ours_added = |k: &str| !bk.contains_key(k) && !tk.contains_key(k);
 
-    let mut out = String::with_capacity(ours.len().max(theirs.len()) + 64);
-    out.push_str(prefix);
+    let mut emitted = Vec::with_capacity(o.items.len() + t.stmts.len());
     let mut pending = after.remove(&None).unwrap_or_default();
     let synthesized: usize = layouts
         .texts
@@ -139,33 +147,73 @@ pub fn merge_imports(
         .sum();
     for item in &o.items {
         match *item {
+            Item::Stmt(i)
+                if !layouts.anchors.contains_key(o.stmts[i].key.as_str())
+                    && ours_added(&o.stmts[i].key) =>
+            {
+                let s = &o.stmts[i];
+                emitted.push(Emit::Stmt {
+                    sort_key: sort_key(syn, &s.key),
+                    merge_key: &s.key,
+                    text: s.text,
+                });
+            }
             Item::Stmt(i) => {
-                let stmt = o.stmts.get(i)?;
-                let key = stmt.key.as_str();
-                if !layouts.anchors.contains_key(key) && ours_added(key) {
-                    out.push_str(stmt.text);
-                    continue;
-                }
-                flush(&mut out, &mut pending);
-                if let Some(text) = layouts.texts.get(key) {
-                    out.push_str(text);
-                } else if let Some(Some(text)) = merged.get(key) {
-                    out.push_str(text);
+                flush(&mut emitted, &mut pending);
+                let key = o.stmts[i].key.as_str();
+                if let Some(text) = layouts
+                    .texts
+                    .get(key)
+                    .map(String::as_str)
+                    .or_else(|| merged.get(key).copied().flatten())
+                {
+                    emitted.push(Emit::Stmt {
+                        sort_key: sort_key(syn, key),
+                        merge_key: key,
+                        text,
+                    });
                 }
                 pending = after.remove(&Some(key)).unwrap_or_default();
             }
             Item::Other(line) => {
-                flush(&mut out, &mut pending);
-                out.push_str(line);
+                flush(&mut emitted, &mut pending);
+                emitted.push(Emit::Other(line));
             }
         }
     }
-    flush(&mut out, &mut pending);
-    out.push_str(suffix);
+    flush(&mut emitted, &mut pending);
     if !after.is_empty() {
         // An anchor that was never emitted: should not happen, never guess.
         return None;
     }
+
+    if let Some(cmp) = sorted_mode(syn, &b, &o, &t) {
+        let unsorted = emitted.clone();
+        // `sort_by` is stable. `Other` lines bound runs, so an import never
+        // crosses a blank line, a comment or a Go group delimiter.
+        for run in emitted.split_mut(|e| matches!(e, Emit::Other(_))) {
+            run.sort_by(|a, b| match (a, b) {
+                (Emit::Stmt { sort_key: a, .. }, Emit::Stmt { sort_key: b, .. }) => cmp(a, b),
+                _ => Ordering::Equal,
+            });
+        }
+        // Sorting may only insert additions between a side's existing
+        // statements, never reorder either side. Keep the old output if that
+        // invariant is ever violated; sorting must not add a conflict.
+        if ![&o, &t]
+            .into_iter()
+            .all(|side| keeps_side_order(&emitted, side))
+        {
+            emitted = unsorted;
+        }
+    }
+
+    let mut out = String::with_capacity(ours.len().max(theirs.len()) + 64);
+    out.push_str(prefix);
+    for item in emitted {
+        out.push_str(item.text());
+    }
+    out.push_str(suffix);
 
     // No name bound twice where neither side had it bound twice.
     let mut result = Block::split(syn, &out)?;
@@ -241,10 +289,128 @@ fn text<'a>(m: &HashMap<&str, &Stmt<'a>>, k: &str) -> Option<&'a str> {
     m.get(k).map(|s| s.text)
 }
 
-fn flush(out: &mut String, pending: &mut Vec<&str>) {
-    for s in pending.drain(..) {
-        out.push_str(s);
+/// One statement or non-statement line ready for the output. `merge_key`
+/// identifies a statement across versions; `sort_key` is its module path.
+#[derive(Clone)]
+enum Emit<'a> {
+    Stmt {
+        sort_key: &'a str,
+        merge_key: &'a str,
+        text: &'a str,
+    },
+    Other(&'a str),
+}
+
+impl<'a> Emit<'a> {
+    fn text(&self) -> &'a str {
+        match *self {
+            Self::Stmt { text, .. } | Self::Other(text) => text,
+        }
     }
+}
+
+fn flush<'a>(out: &mut Vec<Emit<'a>>, pending: &mut Vec<Emit<'a>>) {
+    out.append(pending);
+}
+
+/// The module path used to place an import in a sorted block.
+fn sort_key(_syn: Syntax, key: &str) -> &str {
+    let key = ["from ", "import ", "type "]
+        .into_iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+        .unwrap_or(key);
+    key.trim_matches(['\'', '"'])
+}
+
+fn byte_order(a: &str, b: &str) -> Ordering {
+    a.cmp(b)
+}
+
+fn ascii_lowercase_order(a: &str, b: &str) -> Ordering {
+    a.bytes()
+        .map(|c| c.to_ascii_lowercase())
+        .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+}
+
+/// The comparator shared by every statement run in all three versions, or
+/// `None` when sorting could change the meaning or layout of the block.
+fn sorted_mode(
+    syn: Syntax,
+    b: &Block<'_>,
+    o: &Block<'_>,
+    t: &Block<'_>,
+) -> Option<fn(&str, &str) -> Ordering> {
+    if b.stmts.len() < 2 {
+        return None;
+    }
+    for block in [b, o, t] {
+        if block
+            .stmts
+            .iter()
+            .any(|s| s.key.starts_with("side ") || s.key.starts_with("from __future__"))
+            || block
+                .others()
+                .iter()
+                .any(|line| line.trim_start().starts_with(syn.line_comment()))
+        {
+            return None;
+        }
+    }
+    [
+        byte_order as fn(&str, &str) -> Ordering,
+        ascii_lowercase_order,
+    ]
+    .into_iter()
+    .find(|&cmp| {
+        [b, o, t]
+            .into_iter()
+            .all(|block| runs_sorted(syn, block, cmp))
+    })
+}
+
+/// Whether every maximal run of statements strictly increases under `cmp`.
+fn runs_sorted(syn: Syntax, block: &Block<'_>, cmp: fn(&str, &str) -> Ordering) -> bool {
+    let mut previous = None;
+    for item in &block.items {
+        match *item {
+            Item::Stmt(i) => {
+                let key = sort_key(syn, &block.stmts[i].key);
+                if previous.is_some_and(|prev| cmp(prev, key) != Ordering::Less) {
+                    return false;
+                }
+                previous = Some(key);
+            }
+            Item::Other(_) => previous = None,
+        }
+    }
+    true
+}
+
+/// Whether `emitted` keeps the relative order of the statements in `side`.
+fn keeps_side_order(emitted: &[Emit<'_>], side: &Block<'_>) -> bool {
+    let present: HashSet<&str> = emitted
+        .iter()
+        .filter_map(|e| match *e {
+            Emit::Stmt { merge_key, .. } => Some(merge_key),
+            Emit::Other(_) => None,
+        })
+        .collect();
+    let on_side: HashSet<&str> = side.stmts.iter().map(|s| s.key.as_str()).collect();
+    let want: Vec<&str> = side
+        .stmts
+        .iter()
+        .map(|s| s.key.as_str())
+        .filter(|key| present.contains(key))
+        .collect();
+    let got: Vec<&str> = emitted
+        .iter()
+        .filter_map(|e| match *e {
+            Emit::Stmt { merge_key, .. } => Some(merge_key),
+            Emit::Other(_) => None,
+        })
+        .filter(|key| on_side.contains(key))
+        .collect();
+    want == got
 }
 
 /// `o` and `t` merged when at most one side changed `b`.
@@ -1029,7 +1195,7 @@ mod tests {
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n",
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n)\n",
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\tfp \"path/filepath\"\n)\n",
-             Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n\tfp \"path/filepath\"\n)\n")),
+             Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\tfp \"path/filepath\"\n\t\"strings\"\n)\n")),
             // Both sides add an import block to a file that had none.
             ("py both add block", "a.py",
              "",
@@ -1384,6 +1550,88 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn mode(
+        lang: Language,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Option<fn(&str, &str) -> Ordering> {
+        let syn = Syntax::of(lang).unwrap();
+        let b = Block::split(syn, base).unwrap();
+        let o = Block::split(syn, ours).unwrap();
+        let t = Block::split(syn, theirs).unwrap();
+        sorted_mode(syn, &b, &o, &t)
+    }
+
+    #[test]
+    fn sorted_mode_requires_strict_order_in_every_version() {
+        let ts = Language::TypeScript;
+        let one = "import a from './a';\n";
+        assert!(mode(ts, one, one, one).is_none(), "one base statement");
+
+        let equal = "import a from './a';\nimport type B from './a';\nimport c from './c';\n";
+        assert!(mode(ts, equal, equal, equal).is_none(), "equal module keys");
+
+        let base = "import a from './a';\nimport c from './c';\n";
+        let ours = "import a from './a';\nimport b from './b';\nimport c from './c';\n";
+        let unsorted = "import a from './a';\nimport d from './d';\nimport c from './c';\n";
+        assert!(mode(ts, base, ours, unsorted).is_none(), "unsorted theirs");
+
+        let side = "import './setup';\nimport a from './a';\nimport c from './c';\n";
+        assert!(mode(ts, side, side, side).is_none(), "side-effect import");
+
+        let future = "from __future__ import annotations\nimport a\nimport c\n";
+        assert!(mode(Language::Python, future, future, future).is_none());
+    }
+
+    #[test]
+    fn sorted_mode_accepts_ascii_case_insensitive_order() {
+        let base = "import b from './b';\nimport c from './C';\n";
+        let ours = "import a from './a';\nimport b from './b';\nimport c from './C';\n";
+        let theirs = "import b from './b';\nimport c from './C';\nimport d from './d';\n";
+        let cmp =
+            mode(Language::TypeScript, base, ours, theirs).expect("case-insensitive sorted mode");
+        assert_eq!(cmp("b", "C"), Ordering::Less);
+    }
+
+    #[test]
+    fn sorted_placement_is_stable_and_preserves_ours_order() {
+        let ts = Language::TypeScript;
+        let base = "import a from './a';\nimport d from './d';\n";
+        // The type and value imports have equal sort keys. Ours' type import
+        // is emitted first, and the stable sort must not swap them.
+        let ours = "import a from './a';\nimport type Ours from './b';\nimport d from './d';\n";
+        let theirs = "import a from './a';\nimport { theirs } from './b';\nimport d from './d';\n";
+        assert_eq!(
+            merge_imports(ts, base, ours, theirs, [base, ours, theirs]).as_deref(),
+            Some(
+                ours.replace("import d", "import { theirs } from './b';\nimport d")
+                    .as_str()
+            )
+        );
+
+        let ours = "import a from './a';\nimport b from './b';\nimport c from './c';\nimport d from './d';\n";
+        let theirs = "import a from './a';\nimport bb from './bb';\nimport d from './d';\n";
+        let want = "import a from './a';\nimport b from './b';\nimport bb from './bb';\nimport c from './c';\nimport d from './d';\n";
+        assert_eq!(
+            merge_imports(ts, base, ours, theirs, [base, ours, theirs]).as_deref(),
+            Some(want)
+        );
+    }
+
+    #[test]
+    fn sorted_multiline_statements_stay_whole() {
+        let ts = Language::TypeScript;
+        let base = "import {\n  a,\n} from './a';\nimport z from './z';\n";
+        let ours = "import {\n  a,\n} from './a';\nimport m from './m';\nimport z from './z';\n";
+        let theirs = "import {\n  a,\n} from './a';\nimport n from './n';\nimport z from './z';\n";
+        let want = "import {\n  a,\n} from './a';\nimport m from './m';\nimport n from './n';\nimport z from './z';\n";
+        assert_eq!(
+            merge_imports(ts, base, ours, theirs, [base, ours, theirs]).as_deref(),
+            Some(want)
+        );
     }
 
     /// Direct calls: (case, lang, base, ours, theirs, expected).

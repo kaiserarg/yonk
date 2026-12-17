@@ -51,6 +51,11 @@
 //! insertion slides the same way (bead yonk-d0ai, see
 //! [`slide_insertions`]), more strictly: only over keyed lines, and never
 //! past a line the other side changed.
+//!
+//! Among clean alignments that preserve the first result's ordered content
+//! lines, prefer one with ours plus theirs minus base blank lines. Otherwise
+//! retain the first result. Slides over repeated lines can change which
+//! deletions overlap, so a clean alignment alone does not imply equal content.
 
 use super::line;
 use crate::Language;
@@ -62,11 +67,40 @@ use crate::Language;
 /// still conflicts.
 pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Option<String> {
     let go = layout_lang(texts, lang)?;
+    let target =
+        blank_count(texts[1]) as i64 + blank_count(texts[2]) as i64 - blank_count(texts[0]) as i64;
+    // Keep the first clean merge unless a later layout conserves blank
+    // lines without changing any other line. Stop as soon as one fits.
+    let mut result = None;
+    visit_clean(texts, opts, go, |text| {
+        if blank_count(&text) as i64 == target
+            && result.as_deref().map_or(true, |first| {
+                content_lines(first, go) == content_lines(&text, go)
+            })
+        {
+            result = Some(text);
+            return true;
+        }
+        result.get_or_insert(text);
+        false
+    });
+    result
+}
+
+/// Visit clean alignments in preference order until the visitor accepts one.
+fn visit_clean(
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    go: bool,
+    mut accept: impl FnMut(String) -> bool,
+) {
     let [b, o, t] = texts.map(|text| lines(text, go));
     let ho = line::diff_hunks(texts[0], texts[1], opts.diff_algorithm);
     let ht = line::diff_hunks(texts[0], texts[2], opts.diff_algorithm);
     if let Some(text) = merge_aligned(texts[0], [(&o, &ho), (&t, &ht)], &b, opts, go) {
-        return Some(text);
+        if accept(text) {
+            return;
+        }
     }
     // A deletion or insertion the diff placed next to the other side's
     // change although it could as well have gone over equal-keyed
@@ -90,8 +124,8 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
             let mut adjusted = [texts[1], texts[2]];
             adjusted[me] = &slid;
             let m = super::line_merge(texts[0], adjusted[0], adjusted[1], opts);
-            if m.is_clean() {
-                return Some(m.text);
+            if m.is_clean() && accept(m.text) {
+                return;
             }
             let s = lines(&slid, go);
             let hs = line::diff_hunks(texts[0], &slid, opts.diff_algorithm);
@@ -101,11 +135,26 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
                 [(&o, &ho), (&s, &hs)]
             };
             if let Some(text) = merge_aligned(texts[0], sides, &b, opts, go) {
-                return Some(text);
+                if accept(text) {
+                    return;
+                }
             }
         }
     }
-    None
+}
+
+/// Only keyed blank lines are layout. Keep even empty lines in literals.
+fn content_lines(text: &str, go: bool) -> Vec<&str> {
+    lines(text, go)
+        .into_iter()
+        .filter(|line| line.key.is_none() || !line.raw.trim().is_empty())
+        .map(|line| line.raw.trim_end_matches(['\r', '\n']))
+        .collect()
+}
+
+/// Lines whose entire body is blank, including lines of spaces or tabs.
+fn blank_count(text: &str) -> usize {
+    text.lines().filter(|line| line.trim().is_empty()).count()
 }
 
 /// Whether whitespace is layout in `lang` (`Some(go)` for JS, TS and Go)
@@ -1644,5 +1693,77 @@ mod tests {
             undo_touching([UPDATE_BASE, &stmt, UPDATE_THEIRS], &opts, js),
             None
         );
+    }
+
+    fn clean_candidates(
+        texts: [&str; 3],
+        opts: &line::MergeOptions,
+        lang: Language,
+    ) -> Option<(bool, Vec<String>)> {
+        let go = layout_lang(texts, lang)?;
+        let mut candidates = Vec::new();
+        visit_clean(texts, opts, go, |text| {
+            candidates.push(text);
+            false
+        });
+        Some((go, candidates))
+    }
+
+    #[test]
+    fn blank_scoring_keeps_first_candidates_tokens() {
+        for (lang, head) in [(Language::TypeScript, "function"), (Language::Go, "func")] {
+            let texts = [
+                "\n  x(1);\n  \n  x(1);\n\n",
+                "\n  x(1);\n\n",
+                "  \n  x(1);\n\n",
+            ]
+            .map(|body| format!("{head} f() {{\n{body}}}\n"));
+            let texts = texts.each_ref().map(String::as_str);
+            let (go, candidates) =
+                clean_candidates(texts, &line::MergeOptions::default(), lang).unwrap();
+            let result = run(texts, lang).unwrap();
+            assert_eq!(result, texts[1], "{candidates:?}");
+            assert_eq!(
+                content_lines(&result, go),
+                content_lines(&candidates[0], go)
+            );
+        }
+    }
+
+    #[test]
+    fn blank_scoring_keeps_inline_spacing() {
+        let texts = ["x(1);\n\nx( 1 );\n\n", "\n\nx(1);\n\n", "\nx( 1 );\n  \n\n"];
+        let lang = Language::TypeScript;
+        let (_, candidates) =
+            clean_candidates(texts, &line::MergeOptions::default(), lang).unwrap();
+        // The slide reaches the four-blank target but loses the spacing.
+        assert_eq!(candidates[0], texts[2]);
+        assert_eq!(candidates[1], "\n\nx(1);\n\n  \n");
+        assert_eq!(run(texts, lang).as_ref(), candidates.first());
+    }
+
+    #[test]
+    fn blank_conserving_clean_candidate_wins() {
+        // Ours removes the call and adds three blanks. Theirs adds two.
+        // The first alignment takes ours verbatim, the slide keeps both edits.
+        for (lang, head) in [(Language::TypeScript, "function"), (Language::Go, "func")] {
+            let inputs = [
+                "  \n\n  \n  x( 1 );\n",
+                "\n  \n  \n\n  \n  \n",
+                "\n  \n\n\n\n  x( 1 );\n",
+                "\n  \n  \n\n\n\n  \n  \n",
+            ]
+            .map(|body| format!("{head} f() {{\n{body}}}\n"));
+            let [b, o, t, want] = inputs.each_ref().map(String::as_str);
+            let (_, candidates) = clean_candidates([b, o, t], &line::MergeOptions::default(), lang)
+                .expect("a clean alignment");
+            assert_eq!(candidates[0], o);
+            assert_eq!(
+                blank_count(want),
+                blank_count(o) + blank_count(t) - blank_count(b)
+            );
+            assert_eq!(run([b, o, t], lang).as_deref(), Some(want));
+        }
+        assert_eq!(blank_count("a\n\n  \n\t\r\nb\n"), 3);
     }
 }
