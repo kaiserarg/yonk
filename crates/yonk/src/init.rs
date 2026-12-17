@@ -1579,6 +1579,7 @@ mod assets {
     pub const HOOK_SCRIPT: &str = include_str!("../assets/yonk-radar.py");
     /// `integrations/claude-code/skills/yonk/SKILL.md`
     pub const SKILL: &str = include_str!("../assets/SKILL.md");
+    /// `integrations/claude-code/skills/yonk/reference.md`
     pub const SKILL_REFERENCE: &str = include_str!("../assets/reference.md");
     /// `integrations/codex/AGENTS.snippet.md`
     pub const CODEX_SNIPPET: &str = include_str!("../assets/AGENTS.snippet.md");
