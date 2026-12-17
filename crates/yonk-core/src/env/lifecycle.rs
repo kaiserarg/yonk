@@ -47,7 +47,7 @@ pub struct GitSnapshot {
     pub branch_tips: BTreeMap<String, String>,
     pub merged_into_target: BTreeSet<String>,
     pub repo: String,
-    /// Stable identity of the common Git directory.
+    /// Common Git directory as rendered by Path::display in yonk env up.
     pub clone_id: String,
     pub postgres: bool,
 }
@@ -89,19 +89,27 @@ fn active(git: &GitSnapshot) -> BTreeMap<&str, &Worktree> {
 pub fn plan_actions(state: &EnvState, git: &GitSnapshot) -> Vec<Action> {
     let live = active(git);
     let mut actions = Vec::new();
+    let mut replace = BTreeSet::new();
     for (key, r) in &state.envs {
-        if state.pending_cleanup.contains(key)
-            || live.get(r.branch.as_str()).map_or(true, |w| {
-                w.path != r.worktree
-                    || (git.merged_into_target.contains(&r.branch) && w.tip != r.base)
-            })
+        let worktree = live.get(r.branch.as_str());
+        let merged =
+            worktree.is_some_and(|w| git.merged_into_target.contains(&r.branch) && w.tip != r.base);
+        if merged
+            || worktree.is_none()
+            || state.pending_cleanup.contains(key)
+            || worktree.is_some_and(|w| w.path != r.worktree)
         {
+            if !merged && worktree.is_some() {
+                replace.insert(key);
+            }
             actions.push(Action::Destroy(key.clone()));
         }
     }
     for (branch, w) in live {
-        let key = project_name(&git.repo, branch, &git.clone_id);
-        if state.envs.contains_key(&key) || state.retired.get(&key) == Some(&w.tip) {
+        let key = format!("{}#{branch}", git.clone_id);
+        if (state.envs.contains_key(&key) && !replace.contains(&key))
+            || state.retired.get(&key) == Some(&w.tip)
+        {
             continue;
         }
         actions.push(Action::Create(EnvRecord {
@@ -114,7 +122,7 @@ pub fn plan_actions(state: &EnvState, git: &GitSnapshot) -> Vec<Action> {
                 .then(|| database_name(&key))
                 .into_iter()
                 .collect(),
-            project: key,
+            project: project_name(&git.repo, branch, &git.clone_id),
         }));
     }
     actions
@@ -137,7 +145,7 @@ pub fn reconcile(
     let live = active(git);
     state.retired.retain(|key, tip| {
         live.iter()
-            .any(|(b, w)| w.tip == *tip && project_name(&git.repo, b, &git.clone_id) == *key)
+            .any(|(b, w)| w.tip == *tip && format!("{}#{b}", git.clone_id) == *key)
     });
     for action in plan_actions(state, git) {
         match action {
@@ -162,6 +170,10 @@ pub fn reconcile(
             }
             Action::Create(r) => {
                 let key = r.env_key.clone();
+                // A replacement depends on successful teardown.
+                if state.envs.contains_key(&key) {
+                    continue;
+                }
                 match rt.create(&r) {
                     Ok(()) => {
                         report.created.push(key.clone());
@@ -185,23 +197,18 @@ pub fn reconcile(
         if !project.starts_with("yonk-") || state.envs.values().any(|r| r.project == project) {
             continue;
         }
+        // A Compose name cannot recover the branch ID. Only run Compose
+        // teardown here, never guess a database name or port registry key.
         let orphan = EnvRecord {
-            env_key: project.clone(),
+            env_key: String::new(),
             project: project.clone(),
             branch: String::new(),
             worktree: PathBuf::new(),
             base: String::new(),
-            databases: git
-                .postgres
-                .then(|| database_name(&project))
-                .into_iter()
-                .collect(),
+            databases: Vec::new(),
         };
         match rt.destroy(&orphan) {
-            Ok(()) => {
-                ports.release(&project);
-                report.destroyed.push(project);
-            }
+            Ok(()) => report.destroyed.push(project),
             Err(e) => report.errors.push((project, e)),
         }
     }
@@ -265,6 +272,10 @@ pub fn install_hook(existing: Option<&str>, event: HookEvent) -> String {
                 output.extend(rest);
                 return output;
             }
+            // Preserve user lines after an unterminated marker.
+            output.push_str(&block);
+            output.extend(lines);
+            return output;
         }
         output.push_str(line);
     }
@@ -291,11 +302,11 @@ mod tests {
             Ok(())
         }
         fn destroy(&mut self, r: &EnvRecord) -> Result<(), LifecycleError> {
+            if std::mem::take(&mut self.fail) {
+                return Err(LifecycleError::Runtime("database drop failed".into()));
+            }
             for db in &r.databases {
                 self.databases.remove(db);
-            }
-            if std::mem::take(&mut self.fail) {
-                return Err(LifecycleError::Runtime("down failed".into()));
             }
             self.containers.remove(&r.project);
             Ok(())
@@ -313,6 +324,7 @@ mod tests {
             }],
             branch_tips: BTreeMap::from([("topic".into(), tip.into())]),
             merged_into_target: BTreeSet::from(["topic".into()]),
+            clone_id: "/repo/.git".into(),
             postgres: true,
             ..Default::default()
         }
@@ -332,10 +344,16 @@ mod tests {
             let mut rt = FakeRuntime::default();
             let fresh = snapshot("a");
             let report = reconcile(&mut state, &mut ports, &fresh, &mut rt).unwrap();
-            assert_eq!(report.created.len(), 1);
+            let id = "/repo/.git#topic";
+            let db = database_name(id);
+            assert_eq!(report.created, [id]);
+            assert!(rt.databases.contains(&db));
+            assert!(rt
+                .containers
+                .contains(&project_name("", "topic", "/repo/.git")));
             assert_eq!(rt.databases.len(), 1);
             assert_eq!(rt.containers.len(), 1);
-            ports.envs.insert(report.created[0].clone(), vec![]);
+            ports.envs.insert(id.into(), vec![]);
             assert!(plan_actions(&state, &fresh).is_empty());
             let json = serde_json::to_string(&state).unwrap();
             assert_eq!(serde_json::from_str::<EnvState>(&json).unwrap(), state);
@@ -347,7 +365,8 @@ mod tests {
                     .len(),
                 1
             );
-            assert_eq!(ports.envs.len(), 1);
+            assert!(ports.envs.contains_key(id));
+            assert!(rt.databases.contains(&db));
             assert_eq!(state.envs.len(), 1);
             assert_eq!(
                 reconcile(&mut state, &mut ports, &git, &mut rt)
@@ -368,16 +387,41 @@ mod tests {
     }
 
     #[test]
+    fn moved_worktree_replaced_only_after_successful_cleanup() {
+        let mut state = EnvState::default();
+        let mut ports = PortRegistry::default();
+        let mut rt = FakeRuntime::default();
+        let mut git = snapshot("a");
+        reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        git.worktrees[0].path = "/moved".into();
+        rt.fail = true;
+        let failed = reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        assert!(failed.created.is_empty());
+        let retry = reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        assert_eq!(retry.created, ["/repo/.git#topic"]);
+        assert_eq!(retry.destroyed, retry.created);
+        assert!(plan_actions(&state, &git).is_empty());
+    }
+
+    #[test]
     fn sweep_only_owned_projects() {
         let mut rt = FakeRuntime::default();
         rt.containers.extend(["yonk-x".into(), "other-proj".into()]);
+        let mut ports = PortRegistry::default();
+        ports.envs.insert("yonk-x".into(), vec![]);
+        rt.databases.insert(database_name("yonk-x"));
         reconcile(
             &mut EnvState::default(),
-            &mut PortRegistry::default(),
-            &GitSnapshot::default(),
+            &mut ports,
+            &GitSnapshot {
+                postgres: true,
+                ..Default::default()
+            },
             &mut rt,
         )
         .unwrap();
+        assert!(ports.envs.contains_key("yonk-x"));
+        assert!(rt.databases.contains(&database_name("yonk-x")));
         assert_eq!(rt.containers, BTreeSet::from(["other-proj".into()]));
     }
 
@@ -405,6 +449,9 @@ mod tests {
         let installed = install_hook(Some(original), event);
         assert!(installed.starts_with(original) && installed.contains("|| true"));
         assert_eq!(install_hook(Some(&installed), event), installed);
+        let repaired = install_hook(Some(&format!("{START}\necho custom\n")), event);
+        assert_eq!(repaired.matches(START).count(), 1);
+        assert!(repaired.ends_with("echo custom\n"));
         assert_eq!(installed.matches(START).count(), 1);
     }
 }
