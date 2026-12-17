@@ -457,11 +457,12 @@ fn entity_merge(
     // Section comments are units of their own only while that is safe for
     // all three versions (see `comments`).
     let openers = comments::openers(lang);
+    let ends = split_end::split_ends([&b, &o, &t]);
     let emptied = emptied_openers([&b, &o, &t], [base, ours, theirs]);
     let (mut b, mut o, mut t) = (
-        units(b, base, nested, openers, &emptied),
-        units(o, ours, nested, openers, &emptied),
-        units(t, theirs, nested, openers, &emptied),
+        units_with_ends(b, base, nested, openers, &emptied, &ends),
+        units_with_ends(o, ours, nested, openers, &emptied, &ends),
+        units_with_ends(t, theirs, nested, openers, &emptied, &ends),
     );
     if openers.is_some() && !comments::stable(&b, &o, &t) {
         for v in [&mut b, &mut o, &mut t] {
@@ -1350,18 +1351,30 @@ fn line_merge(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -
 const TRAILER: &str = "$";
 
 /// Name of the unit holding the file header: the code before the first
-/// named entity, up to its last non-blank line; see [`units`].
+/// named entity, up to its last non-blank line; see [`units_with_ends`].
 const HEADER: &str = "^";
 
 /// Name prefix of the unit holding the code right after a class's last
-/// member (`$end:C` for class `C`); see [`units`].
+/// member (`$end:C` for class `C`); see [`units_with_ends`].
 const CLASS_END: &str = "$end:";
 
 /// Name prefix of the unit holding a top-level block's opener (`if FLAG:`
 /// and the block's own code before its first definition) after another
 /// unit, when one version emptied the block: `^open:if FLAG`. See
-/// [`emptied_openers`] and [`units`].
+/// [`emptied_openers`] and [`units_with_ends`].
 const BLOCK_OPEN: &str = "^open:";
+
+/// Single-version test fixtures have no changes to class followers.
+#[cfg(test)]
+fn units(
+    entities: Vec<Entity>,
+    src: &str,
+    nested: bool,
+    comments: Option<&[&str]>,
+    emptied: &HashSet<String>,
+) -> Vec<Entity> {
+    units_with_ends(entities, src, nested, comments, emptied, &HashSet::new())
+}
 
 /// Fold the interstitials into named units, so the units still tile the
 /// file. Blank lines and lone closers (`}`, `);`) go to the named entity
@@ -1390,12 +1403,13 @@ const BLOCK_OPEN: &str = "^open:";
 /// it (its closer goes forward, as after a block's last definition). A
 /// definition the other side adds then lands inside the block (bead
 /// yonk-omos).
-fn units(
+fn units_with_ends(
     entities: Vec<Entity>,
     src: &str,
     nested: bool,
     comments: Option<&[&str]>,
     emptied: &HashSet<String>,
+    split_ends: &HashSet<String>,
 ) -> Vec<Entity> {
     let bytes = src.as_bytes();
     let mut out: Vec<Entity> = Vec::with_capacity(entities.len() / 2 + 1);
@@ -1485,21 +1499,34 @@ fn units(
         // enum's variants, a match's arms, in a method too): their own
         // unit, like the code after a class's last member, so a unit added
         // after the container on both sides doesn't carry them twice.
-        let ordered_end = nested
+        let member_end = nested
             && closers_only
             && !text.iter().all(u8::is_ascii_whitespace)
+            && out
+                .last()
+                .is_some_and(|prev| prev.kind == EntityKind::Method);
+        let ordered_end = member_end
             && out.last().is_some_and(|prev| {
                 let Some((owner, _)) = family(&prev.name).rsplit_once('.') else {
                     return false;
                 };
                 let holder = container.and_then(|at| out.get(at));
-                prev.kind == EntityKind::Method
-                    && holder
-                        .is_some_and(|h| h.kind != EntityKind::Class || family(&h.name) != owner)
+                holder.is_some_and(|h| h.kind != EntityKind::Class || family(&h.name) != owner)
                     && !entities.peek().is_some_and(|n| {
                         n.kind == EntityKind::Method
                             && family(&n.name).rsplit_once('.').map(|(o, _)| o) == Some(owner)
                     })
+            });
+        let split_end = member_end
+            && !split_ends.is_empty()
+            && out.last().is_some_and(|prev| {
+                let Some((root, _)) = family(&prev.name).split_once('.') else {
+                    return false;
+                };
+                split_ends.contains(root)
+                    && entities
+                        .peek()
+                        .is_some_and(|next| !next.name.starts_with(&format!("{root}.")))
             });
         // The closer after a nested type's header with no members after
         // it (an empty nested Java class, whose header stops before its
@@ -1515,7 +1542,10 @@ fn units(
             });
         match out.last_mut() {
             Some(prev)
-                if (!(closers_only || block_closer(text, prev)) || ordered_end || open_header)
+                if (!(closers_only || block_closer(text, prev))
+                    || ordered_end
+                    || split_end
+                    || open_header)
                     && gap.is_none()
                     && !opens_block(prev, entities.peek()) =>
             {
@@ -1583,11 +1613,23 @@ fn units(
                         1 => name,
                         n => format!("{name}#{n}"),
                     };
+                    let outer = src.get(e.span.start..end).and_then(|gap| {
+                        split_end::outer_closer(class, split_ends, entities.peek(), gap)
+                    });
+                    let cut = outer.map_or(end, |(_, offset)| e.span.start + offset);
+                    let outer_name = outer.map(|(root, _)| format!("{CLASS_END}{root}"));
                     out.push(Entity {
                         kind: EntityKind::Interstitial,
                         name,
-                        span: e.span.start..end,
+                        span: e.span.start..cut,
                     });
+                    if let Some(name) = outer_name {
+                        out.push(Entity {
+                            kind: EntityKind::Interstitial,
+                            name,
+                            span: cut..end,
+                        });
+                    }
                 } else {
                     prev.span.end = end;
                 }
@@ -1704,8 +1746,15 @@ fn units(
                     .all(|b| b.is_ascii_whitespace() || b"{}()[];,".contains(b))
             });
         let split = closers.and_then(|i| {
-            let at = text[i..].iter().position(|&b| b == b'\n')?;
-            Some(i + at + 1).filter(|&at| at < text.len())
+            let at = text
+                .get(i..)?
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(text.len(), |n| i + n + 1);
+            let selected = class.as_deref().is_some_and(|c| {
+                split_ends.contains(c.split_once('.').map_or(c, |(root, _)| root))
+            });
+            (at < text.len() || selected).then_some(at)
         });
         if let (Some(class), Some(at)) = (class, split) {
             let name = format!("{CLASS_END}{class}");
@@ -1720,11 +1769,13 @@ fn units(
                 name,
                 span: start..start + at,
             });
-            out.push(Entity {
-                kind: EntityKind::Interstitial,
-                name: TRAILER.to_owned(),
-                span: start + at..src.len(),
-            });
+            if at < text.len() {
+                out.push(Entity {
+                    kind: EntityKind::Interstitial,
+                    name: TRAILER.to_owned(),
+                    span: start + at..src.len(),
+                });
+            }
             return out;
         }
         out.push(Entity {
@@ -1832,7 +1883,7 @@ fn opens_block(prev: &Entity, next: Option<&Entity>) -> bool {
 /// between versions (a side added one before it, or deleted it). Exactly
 /// one line opens such a block in each version that has it (`if FLAG:`,
 /// `if (FLAG) {`; see [`opener_line`]). Their openers become units of
-/// their own (see [`units`]), so every version folds them the same way
+/// their own (see [`units_with_ends`]), so every version folds them the same way
 /// (bead yonk-omos). Nested blocks (`try/except E`) are left out.
 fn emptied_openers(versions: [&[Entity]; 3], texts: [&str; 3]) -> HashSet<String> {
     let mut out = HashSet::new();
@@ -3757,6 +3808,7 @@ mod object_keys; // bead yonk-slg.23
 mod reindent;
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
+mod split_end;
 mod statements; // bead yonk-he0h
 mod unbound;
 mod version; // bead yonk-slg.64
@@ -4542,6 +4594,156 @@ def g(y):
         let r = run("m.ts", base, ours, theirs);
         assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
         assert_eq!(r.outcome.text(), line_only(base, ours, theirs).text);
+    }
+
+    const SUITE: &str = "describe('res', function(){\n  it('first', f);\n})\n";
+    const NESTED_SUITE: &str = "describe('res', function(){\n  describe('inner', function(){\n    it('first', f);\n  })\n})\n";
+
+    #[test]
+    fn split_end_independent_followers() {
+        let fa = "\nfunction fa() {}\n";
+        let fb = "\nfunction fb() {}\n";
+        for (suite, tail, add_case) in [
+            (SUITE, "", false),
+            (NESTED_SUITE, "", false),
+            (SUITE, "\n", false),
+            ("class C {\n  f() {}\n}\n", "", false),
+            (SUITE, "\nfunction g() {}\n", false),
+            (SUITE, "", true),
+            (NESTED_SUITE, "", true),
+        ] {
+            let base = format!("{suite}{tail}");
+            let edited = if add_case {
+                suite.replace("\n})", "\n  it('new', f);\n})")
+            } else {
+                suite.to_owned()
+            };
+            let a = format!("{edited}{fa}{tail}");
+            let b = format!("{suite}{fb}{tail}");
+            for (ours, theirs, first, second) in [(&a, &b, fa, fb), (&b, &a, fb, fa)] {
+                let r = run("c.ts", &base, ours, theirs);
+                let text = r.outcome.text();
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{base} => {text}");
+                assert_eq!(r.outcome.conflicts(), 0, "{text}");
+                assert_eq!(text, format!("{edited}{first}{second}{tail}"));
+                let parsed = parse_entities(Language::TypeScript, text).unwrap();
+                let member = match suite {
+                    SUITE => "describe('res').it('first')",
+                    NESTED_SUITE => "describe('res').describe('inner').it('first')",
+                    _ => "C.f",
+                };
+                for name in [member, "fa", "fb"] {
+                    assert!(parsed.iter().any(|e| e.name == name), "{name}: {parsed:?}");
+                }
+                if add_case {
+                    assert!(parsed.iter().any(|e| e.name == "describe('res').it('new')"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn split_end_at_eof_is_opt_in() {
+        for (ends, expected) in [
+            (HashSet::new(), TRAILER),
+            (
+                HashSet::from(["describe('res')".to_owned()]),
+                "$end:describe('res')",
+            ),
+        ] {
+            let parsed = parse_entities(Language::JavaScript, SUITE).unwrap();
+            let u = units_with_ends(parsed, SUITE, true, None, &HashSet::new(), &ends);
+            let last = u.last().unwrap();
+            assert_eq!(last.name, expected);
+            assert_eq!(SUITE.get(last.span.clone()).unwrap().trim(), "})");
+        }
+    }
+
+    #[test]
+    fn split_end_rival_followers_and_conditional_blocks() {
+        for (a, b, rival) in [
+            (
+                "function fa() { return 1; }",
+                "function fa() { return 2; }",
+                true,
+            ),
+            (
+                "if (flag) {\n  function fa() {}\n}",
+                "if (other) {\n  function fb() {}\n}",
+                false,
+            ),
+        ] {
+            let a = format!("{SUITE}\n{a}\n");
+            let b = format!("{SUITE}\n{b}\n");
+            for (ours, theirs) in [(&a, &b), (&b, &a)] {
+                let r = run("c.js", SUITE, ours, theirs);
+                let text = r.outcome.text();
+                if rival {
+                    assert!(r.outcome.conflicts() > 0, "{text}");
+                    for (take_ours, expected) in [(true, ours), (false, theirs)] {
+                        let mut keep = true;
+                        let resolved: String = text
+                            .split_inclusive('\n')
+                            .filter(|line| {
+                                if line.starts_with("<<<<<<<") {
+                                    keep = take_ours;
+                                } else if line.starts_with("|||||||") {
+                                    keep = false;
+                                } else if line.starts_with("=======") {
+                                    keep = !take_ours;
+                                } else if line.starts_with(">>>>>>>") {
+                                    keep = true;
+                                } else {
+                                    return keep;
+                                }
+                                false
+                            })
+                            .collect();
+                        assert_eq!(&resolved, expected);
+                    }
+                } else if r.outcome.conflicts() == 0 {
+                    assert_eq!(text.matches("})").count(), 1, "{text}");
+                    parse_entities(Language::JavaScript, text).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn split_end_competing_suites_and_classes() {
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "c.js",
+                SUITE,
+                "\ndescribe('a', function(){\n  it('first', f);\n})\n",
+                "\ndescribe('b', function(){\n  it('second', f);\n})\n",
+            ),
+            (
+                "c.ts",
+                "class C {\n  f() {}\n}\n",
+                "\nclass A {\n  a() {}\n}\n",
+                "\nclass B {\n  b() {}\n}\n",
+            ),
+            (
+                "c.rs",
+                "pub struct Id(u32);\n",
+                "\nimpl From<u32> for Id {\n    fn from(v: u32) -> Self {\n        Id(v)\n    }\n}\n",
+                "\nimpl std::fmt::Display for Id {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"#{}\", self.0)\n    }\n}\n",
+            ),
+        ];
+        for &(path, base, add_a, add_b) in cases {
+            let a = format!("{base}{add_a}");
+            let b = format!("{base}{add_b}");
+            for (ours, theirs, first, second) in [(&a, &b, add_a, add_b), (&b, &a, add_b, add_a)] {
+                let r = run(path, base, ours, theirs);
+                let text = r.outcome.text();
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{path}: {text}");
+                assert_eq!(r.outcome.conflicts(), 0, "{path}: {text}");
+                assert_eq!(text, format!("{base}{second}{first}"));
+                let lang = Language::from_path(Path::new(path)).unwrap();
+                parse_entities(lang, text).unwrap();
+            }
+        }
     }
 
     #[test]
