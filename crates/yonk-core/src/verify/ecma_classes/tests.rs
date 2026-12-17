@@ -285,6 +285,262 @@ fn computed_lookups_mention_every_member() {
             "key function looks up a module constant",
             "const UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
             "f",
+            None,
+        ),
+        (
+            "key function reads a module constant guarded by `in`",
+            "const UNITS = { h: 'hours' };\nfunction norm(u) { if (!(u in UNITS)) return 'minutes'; return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "module constant has another read-only property access",
+            "const UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction hours() { return UNITS.h; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "key function returns a local read from a module constant",
+            "const UNITS = { h: 'hours' };\nfunction norm(u) { const n = UNITS[u]; return n || 'minutes'; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            None,
+        ),
+        (
+            "lookup table with escaped write",
+            r#"const UNITS = { h: 'hours' }; UN\u0049TS.h = "min" + "utes";
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with escaped indexed write",
+            r#"const UNITS = { h: 'hours' }; UN\u{49}TS[k] = u;
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with escaped alias",
+            r#"const UNITS = { h: 'hours' }; const T = UN\u0049TS;
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with escaped parameter",
+            r#"const UNITS = { h: 'hours' }; function g(UN\u0049TS) {}
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with shadowed escaped declaration",
+            r#"const UN\u0049TS = { h: 'hours' }; function g(UNITS) {}
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with escaped lookup",
+            r#"const UNITS = { h: 'hours' };
+function norm(u) { return UN\u0049TS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with matching escaped spellings",
+            r#"const UN\u0049TS = { h: 'hours' };
+function norm(u) { return UN\u0049TS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            None,
+        ),
+        (
+            "lookup table with dollar value",
+            r#"const UNITS = { h: '$hours' };
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with escaped value",
+            r#"const UNITS = { h: 'min\u0075tes' };
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with punctuated value",
+            r#"const UNITS = { h: 'a-b' };
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table with space value",
+            r#"const UNITS = { h: 'a b' };
+function norm(u) { return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "exported lookup table",
+            "export const UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "mutable `let` lookup table",
+            "let UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "mutable `var` lookup table",
+            "var UNITS = { h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property assigned",
+            "const UNITS = { h: 'hours' };\nUNITS.h = u;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table computed property assigned",
+            "const UNITS = { h: 'hours' };\nUNITS[k] = u;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property appended to",
+            "const UNITS = { h: 'hours' };\nUNITS.h += u;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property updated",
+            "const UNITS = { h: 'hours' };\nUNITS.h++;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property assigned through an array pattern",
+            "const UNITS = { h: 'hours' };\n[UNITS.h] = xs;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property assigned through an object pattern",
+            "const UNITS = { h: 'hours' };\n({ a: UNITS.h } = o);\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property assigned by `for in`",
+            "const UNITS = { h: 'hours' };\nfor (UNITS.h in xs) {}\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table property deleted through parentheses",
+            "const UNITS = { h: 'hours' };\ndelete (UNITS.h);\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table passed to a call",
+            "const UNITS = { h: 'hours' };\nObject.assign(UNITS, x);\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table aliased",
+            "const UNITS = { h: 'hours' };\nconst T = UNITS;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table exported in an object",
+            "const UNITS = { h: 'hours' };\nexport const all = { UNITS };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table exported by name",
+            "const UNITS = { h: 'hours' };\nexport { UNITS };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table default-exported",
+            "const UNITS = { h: 'hours' };\nexport default UNITS;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table shadowed by a parameter",
+            "const UNITS = { h: 'hours' };\nfunction norm(u, UNITS) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table has a non-string value",
+            "const UNITS = { h: base };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table has a nested object value",
+            "const UNITS = { h: { value: 'hours' } };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table has a template value",
+            "const UNITS = { h: `hours` };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table has a spread",
+            "const UNITS = { ...base, h: 'hours' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table has a shorthand property",
+            "const UNITS = { h };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table declared with another variable",
+            "const UNITS = { h: 'hours' }, OTHER = { m: 'minutes' };\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table's prototype is written",
+            "const UNITS = { h: 'hours' };\nUNITS.__proto__.x = u;\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "lookup table's inherited mutator is called",
+            "const UNITS = { h: 'hours' };\nUNITS.__defineGetter__('x', g);\nfunction norm(u) { return UNITS[u]; }\nfunction f(o, u) { return o[norm(u)]; }",
+            "f",
             Some(&any),
         ),
         (
@@ -1040,6 +1296,25 @@ fn a_key_function_of_literals_reaches_only_the_members_it_names() {
         assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
         let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
         assert_eq!(&got, want, "{entity}");
+    }
+}
+
+#[test]
+fn const_table_reaches_only_the_members_it_names() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-const-table");
+    let map = TestMap::build(&dir, None).expect("fixture builds");
+    for (entity, test) in [
+        ("Duration.get hours", "get"),
+        ("Duration.get minutes", "get"),
+        ("Duration.get days", "human"),
+        ("Duration.toHuman", "human"),
+        ("Duration.normalizeUnit", "get"),
+        ("UNITS", "get"),
+    ] {
+        let sel = map.affected(&[ChangedEntity::entity("src/duration.js", entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+        assert_eq!(got, [format!("tests/{test}.test.js")], "{entity}");
     }
 }
 

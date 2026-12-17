@@ -44,7 +44,7 @@
 //!   returns only string literals (`this[Duration.normalizeUnit(unit)]`,
 //!   bead yonk-kh18), or a direct value import that resolves unambiguously to
 //!   such a function in another file (bead yonk-6x6y): the code mentions the
-//!   function, which mentions the names (see `LiteralCalls`).
+//!   function, which mentions the names directly or via a read-only const table (see `LiteralCalls`).
 //!
 //! `this.m` in a method of a top-level class `C` (arrow functions in
 //! between keep `this`), and the name of a method `m` of `C` itself,
@@ -825,7 +825,9 @@ fn every_use_numeric(scope: Node, name: &str, src: &str) -> bool {
 /// function must give a string literal, an `a ? b : c`, `a || b`, `a ?? b`
 /// or `a && b` of such values, a lookup in an object or array literal of
 /// such values, or a local variable only ever initialized to such a value
-/// and only read. Anything else (a parameter, a call, a module constant)
+/// and only read. A private module-level const table also qualifies if
+/// only read and its values are strings containing plain identifier words.
+/// Anything else (a parameter, a call)
 /// keeps the key dynamic.
 ///
 /// Residual risk, accepted: another file replacing `C.m` or `f` at run
@@ -910,6 +912,11 @@ impl<'t> LiteralCalls<'t> {
                 }
             }
         }
+        let tables = Tables {
+            root,
+            uses: &uses,
+            complete: identifiers_complete,
+        };
         let mut local = BTreeSet::new();
         let mut exported = BTreeSet::new();
         for (name, decls) in declarations {
@@ -920,7 +927,7 @@ impl<'t> LiteralCalls<'t> {
                 && decl
                     .child_by_field_name("name")
                     .is_some_and(|n| text(n, src) == name)
-                && top_function(decl, uses).is_some_and(|f| returns_literals(f, src))
+                && top_function(decl, uses).is_some_and(|f| returns_literals(f, src, &tables))
             {
                 if direct_exports.contains(&name) {
                     exported.insert(name.clone());
@@ -990,7 +997,12 @@ impl<'t> LiteralCalls<'t> {
             }
             _ => None,
         };
-        let ok = function.is_some_and(|f| returns_literals(f, src));
+        let tables = Tables {
+            root: self.root,
+            uses: &self.uses,
+            complete: self.identifiers_complete,
+        };
+        let ok = function.is_some_and(|f| returns_literals(f, src, &tables));
         self.seen.insert(key, ok);
         if ok {
             KeyStatus::Static
@@ -1221,9 +1233,158 @@ pub(super) fn unwrapped(node: Node) -> Node {
     node
 }
 
+struct Tables<'a, 't> {
+    root: Node<'t>,
+    uses: &'a BTreeMap<String, Vec<Node<'t>>>,
+    complete: bool,
+}
+
+/// The expression inside parentheses and erased TypeScript wrappers.
+fn inner_expression(mut node: Node) -> Node {
+    while matches!(
+        node.kind(),
+        "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+    ) {
+        let Some(inner) = named_children(node)
+            .into_iter()
+            .find(|child| child.kind() != "comment")
+        else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+/// Whether `name` is an unexported module-level `const` object of string
+/// literals which is only read. Every binding of the name in the file is
+/// checked, so a shadow or second declaration rejects the table too.
+fn const_table(tables: &Tables, raw_name: &str, src: &str) -> bool {
+    if !tables.complete {
+        return false;
+    }
+    let Some(name) = identifier_key(raw_name) else {
+        return false;
+    };
+    let Some(uses) = tables.uses.get(&name) else {
+        return false;
+    };
+    // The index already groups declarations and references by decoded name.
+    let Some((own_name, declarator)) = uses.iter().find_map(|&id| {
+        let d = id.parent()?;
+        let stmt = d.parent()?;
+        (id.kind() == "identifier"
+            && d.kind() == "variable_declarator"
+            && d.child_by_field_name("name") == Some(id)
+            && stmt.kind() == "lexical_declaration"
+            && stmt.parent() == Some(tables.root)
+            && has_child(stmt, "const")
+            && named_children(stmt)
+                .iter()
+                .filter(|n| n.kind() == "variable_declarator")
+                .count()
+                == 1)
+            .then_some((id, d))
+    }) else {
+        return false;
+    };
+    // scan_parsed records raw references. Decoding catches disguised writes,
+    // but a differently spelled lookup would lose the edge to the table.
+    if text(own_name, src) != raw_name {
+        return false;
+    }
+    let Some(value) = declarator.child_by_field_name("value") else {
+        return false;
+    };
+    let object = inner_expression(value);
+    if object.kind() != "object"
+        || !named_children(object)
+            .into_iter()
+            .filter(|child| child.kind() != "comment")
+            .all(|pair| {
+                pair.kind() == "pair"
+                    && pair.child_by_field_name("value").is_some_and(|value| {
+                        let v = inner_expression(value);
+                        v.kind() == "string" && mentioned_string(v, src)
+                    })
+            })
+    {
+        return false;
+    }
+
+    uses.iter().copied().all(|id| {
+        if id == own_name {
+            return true;
+        }
+        if id.kind() != "identifier" {
+            return false;
+        }
+        let outer = unwrapped(id);
+        let Some(parent) = outer.parent() else {
+            return false;
+        };
+        match parent.kind() {
+            "subscript_expression" | "member_expression" => {
+                parent.child_by_field_name("object") == Some(outer) && read_only(parent)
+            }
+            "binary_expression" => {
+                parent.child_by_field_name("right") == Some(outer)
+                    && parent
+                        .child_by_field_name("operator")
+                        .is_some_and(|operator| text(operator, src) == "in")
+            }
+            // `keyof typeof UNITS` is erased with the rest of the type.
+            "type_query" => true,
+            _ => false,
+        }
+    })
+}
+
+/// Whether the property access chain starting at `access` only reads the
+/// object. Calls through the chain are rejected too: inherited methods such
+/// as `__defineGetter__` can mutate it.
+fn read_only(access: Node) -> bool {
+    let mut top = access;
+    loop {
+        top = unwrapped(top);
+        let Some(parent) = top.parent() else {
+            return false;
+        };
+        if matches!(parent.kind(), "member_expression" | "subscript_expression")
+            && parent.child_by_field_name("object") == Some(top)
+        {
+            top = parent;
+        } else {
+            break;
+        }
+    }
+    let Some(parent) = top.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "assignment_expression" | "augmented_assignment_expression" => {
+            parent.child_by_field_name("left") != Some(top)
+        }
+        "update_expression" => parent.child_by_field_name("argument") != Some(top),
+        "unary_expression" => {
+            parent.child_by_field_name("argument") != Some(top)
+                || !parent
+                    .child_by_field_name("operator")
+                    .is_some_and(|operator| operator.kind() == "delete")
+        }
+        "for_in_statement" => parent.child_by_field_name("left") != Some(top),
+        "call_expression" => parent.child_by_field_name("function") != Some(top),
+        _ if parent.kind().contains("pattern") => false,
+        _ => true,
+    }
+}
+
 /// Whether every `return` of `function` (not of functions inside it) gives
 /// a string literal (see [`literal_value`]).
-fn returns_literals(function: Node, src: &str) -> bool {
+fn returns_literals(function: Node, src: &str, tables: &Tables) -> bool {
     let Some(body) = function.child_by_field_name("body") else {
         return false;
     };
@@ -1237,7 +1398,7 @@ fn returns_literals(function: Node, src: &str) -> bool {
                 let value = named_children(n)
                     .into_iter()
                     .find(|c| c.kind() != "comment");
-                if value.is_some_and(|v| !literal_value(v, function, src, 0)) {
+                if value.is_some_and(|v| !literal_value(v, function, src, tables, 0)) {
                     return false;
                 }
             }
@@ -1261,11 +1422,11 @@ fn returns_literals(function: Node, src: &str) -> bool {
 
 /// Whether `value`, in `function`, is always a string literal written
 /// there (or `undefined` from a missed lookup, which names no method).
-fn literal_value(value: Node, function: Node, src: &str, depth: usize) -> bool {
+fn literal_value(value: Node, function: Node, src: &str, tables: &Tables, depth: usize) -> bool {
     if depth > MAX_LITERAL_DEPTH {
         return false;
     }
-    let lit = |v: Node| literal_value(v, function, src, depth + 1);
+    let lit = |v: Node| literal_value(v, function, src, tables, depth + 1);
     match value.kind() {
         "string" => mentioned_string(value, src),
         "parenthesized_expression"
@@ -1292,6 +1453,7 @@ fn literal_value(value: Node, function: Node, src: &str, depth: usize) -> bool {
                     .into_iter()
                     .all(|p| p.kind() == "pair" && p.child_by_field_name("value").is_some_and(lit)),
                 "array" => items.into_iter().all(lit),
+                "identifier" => const_table(tables, text(o, src), src),
                 _ => false,
             }
         }),
