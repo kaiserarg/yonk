@@ -18,7 +18,7 @@
 //!   string conflict (except items both sides inserted into a list in that
 //!   string, see `string_list`); an unterminated one (a template literal or docstring
 //!   that runs past the conflict) gives up;
-//! - two comments at one spot where one is the other plus a further `// …`
+//! - matching trailing line comments with an extra `// …` or `# …` on one side
 //!   take the longer one;
 //! - an edit of ours and one of theirs must be separated by at least one base
 //!   delimiter (`,`, `;` or a bracket) that neither side changed; edits that
@@ -141,7 +141,7 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         }
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
-        let text = merge_tokens(&pb, &po, &pt, lang)
+        let text = merge_tokens(&pb, &po, &pt, lang, &out)
             .or_else(|| string_list::merge(&pb, &po, &pt, lang))?;
         out.push_str(&text);
         merged += 1;
@@ -354,46 +354,73 @@ fn diff(a: &[(&str, Kind)], b: &[(&str, Kind)]) -> Option<Vec<Hunk>> {
     Some(hunks)
 }
 
-/// The longer of two hunk texts when one only appends a line comment to the
-/// other's trailing line comment. Anything else could be two edits within one
-/// comment, or a code edit next to a comment edit, and must stay a conflict.
-fn comment_extension<'a>(base: &str, x: &'a str, y: &'a str, lang: Language) -> Option<&'a str> {
-    if x == y {
-        return None;
-    }
-    let (short, long) = if x.len() < y.len() { (x, y) } else { (y, x) };
-    // The shorter side must not have cut text out of base's comment, or the
-    // longer side would bring it back (or rewrite what the other deleted).
-    if !long.starts_with(short) || base.starts_with(short) {
-        return None;
-    }
-    let opener = if lang == Language::Python { "#" } else { "//" };
-    let toks = tokens(short, lang)?;
-    let last = toks.iter().rev().find(|tok| tok.1 != Kind::Space)?;
-    if !last.0.starts_with(opener) {
-        return None;
-    }
-    let rest = &long[short.len()..];
-    if rest.contains('\n')
-        || (!rest.starts_with(' ') && !rest.starts_with('\t'))
-        || !rest.trim_start().starts_with(opener)
-    {
-        return None;
-    }
-    Some(long)
+fn segments<'a>(comment: &'a str, opener: &str) -> Vec<&'a str> {
+    comment
+        .split(opener)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
-/// Token-level three-way merge of one conflict. `None` unless every edit of
-/// ours is cleanly apart from every edit of theirs (see the module doc).
-fn merge_tokens(base: &str, ours: &str, theirs: &str, lang: Language) -> Option<String> {
+/// True when theirs appended a second line comment, false when ours did.
+fn comment_extension(
+    b: &[(&str, Kind)],
+    x: &[(&str, Kind)],
+    y: &[(&str, Kind)],
+    lang: Language,
+) -> Option<bool> {
+    let opener = if lang == Language::Python { "#" } else { "//" };
+    let ((cx, _), px) = x.split_last()?;
+    let ((cy, _), py) = y.split_last()?;
+    if px != py || !cx.starts_with(opener) || !cy.starts_with(opener) {
+        return None;
+    }
+    let theirs = cy.len() > cx.len();
+    let (short, long) = if theirs { (*cx, *cy) } else { (*cy, *cx) };
+    let rest = long.strip_prefix(short)?;
+    if !rest.starts_with([' ', '\t']) || !rest.trim_start().starts_with(opener) {
+        return None;
+    }
+    // Compare comment content independently of edits to adjacent whitespace.
+    // A missing segment could be a deletion competing with a rewrite.
+    let kept = segments(short, opener);
+    if b.last().is_some_and(|(base, _)| {
+        base.starts_with(opener) && segments(base, opener).len() > kept.len()
+    }) {
+        return None;
+    }
+    segments(long, opener).starts_with(&kept).then_some(theirs)
+}
+
+/// The line tokenizer cannot distinguish regexes from division, nested
+/// templates, or escaped delimiters in Python triple-quoted strings.
+fn unambiguous(text: &str, lang: Language) -> bool {
+    match lang {
+        Language::Go => !text.contains("\\`"),
+        Language::Python => {
+            !text.contains("\"\"\"")
+                && !text.contains("'''")
+                && !["r\"", "r'", "R\"", "R'"]
+                    .iter()
+                    .any(|pat| text.contains(pat))
+        }
+        _ => !text.contains('/') && !text.contains("${"),
+    }
+}
+
+fn merge_tokens(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    lang: Language,
+    prefix: &str,
+) -> Option<String> {
     let b = tokens(base, lang)?;
     let o = tokens(ours, lang)?;
     let t = tokens(theirs, lang)?;
     let ho = diff(&b, &o)?;
     let ht = diff(&b, &t)?;
-    let text = |side: &[(&str, Kind)], h: &Hunk| -> String {
-        side[h.b0..h.b1].iter().map(|x| x.0).collect()
-    };
+    let mut in_code = None;
     // Theirs' hunks that ours made too, the same way: taken once. One side
     // may instead extend the other's trailing line comment; take the longer.
     let mut same = vec![false; ht.len()];
@@ -403,15 +430,25 @@ fn merge_tokens(base: &str, ours: &str, theirs: &str, lang: Language) -> Option<
             if x.a0 != y.a0 || x.a1 != y.a1 {
                 continue;
             }
-            let (ox, ty) = (text(&o, x), text(&t, y));
-            let base_text: String = b[x.a0..x.a1].iter().map(|z| z.0).collect();
+            let (ox, ty) = (&o[x.b0..x.b1], &t[y.b0..y.b1]);
             if ox == ty {
                 same[k] = true;
                 break;
             }
-            if let Some(longer) = comment_extension(&base_text, &ox, &ty, lang) {
+            let Some(theirs_longer) = comment_extension(&b[x.a0..x.a1], ox, ty, lang) else {
+                continue;
+            };
+            let before_comment = |line: &str, toks: &[(&str, Kind)]| {
+                let len: usize = toks.iter().map(|tok| tok.0.len()).sum();
+                unambiguous(&line[..len], lang)
+            };
+            if *in_code
+                .get_or_insert_with(|| unambiguous(prefix, lang) && tokens(prefix, lang).is_some())
+                && before_comment(ours, &o[..x.b1 - 1])
+                && before_comment(theirs, &t[..y.b1 - 1])
+            {
                 same[k] = true;
-                if longer.len() == ty.len() {
+                if theirs_longer {
                     take_theirs[i] = Some(k);
                 }
                 break;
@@ -574,6 +611,14 @@ mod tests {
     #[test]
     fn merges_a_trailing_comment_one_side_extended() {
         let cases: &[(&str, Language, &str, &str, &str, &str)] = &[
+            (
+                "go: matching spaces",
+                Language::Go,
+                "f()\n",
+                "f()  // a\n",
+                "f()  // a // b\n",
+                "f()  // a // b\n",
+            ),
             (
                 "go: theirs extends an added trailing comment",
                 Language::Go,
@@ -745,6 +790,34 @@ mod tests {
     fn refuses_comment_changes_that_are_not_extensions() {
         let cases: &[(&str, Language, &str, &str, &str)] = &[
             (
+                "spaces",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1  // a\n",
+                "x := 1  // a // c\n",
+            ),
+            (
+                "tabs",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1\t// a\n",
+                "x := 1\t// a // c\n",
+            ),
+            (
+                "opener spacing",
+                Language::Go,
+                "x := 1 //a // b\n",
+                "x := 1 // a\n",
+                "x := 1 // a // c\n",
+            ),
+            (
+                "different spaces",
+                Language::Go,
+                "f()\n",
+                "f() // a\n",
+                "f()  // a // b\n",
+            ),
+            (
                 "go: deletion versus extension",
                 Language::Go,
                 "defer f.Close() //nolint:errcheck\n",
@@ -814,17 +887,40 @@ mod tests {
             assert_eq!(run(*lang, b, o, t), None, "{name}");
             assert_eq!(run(*lang, b, t, o), None, "{name} (swapped)");
         }
+    }
 
-        assert_eq!(
-            comment_extension("", "f(b);", "f(b); // why", Language::JavaScript),
-            None,
-            "the shorter text must end in a line comment"
-        );
-        assert_eq!(
-            comment_extension("", "//nolint:x", "//nolint:x\n// why", Language::Go),
-            None,
-            "an extension must stay on one line"
-        );
+    #[test]
+    fn requires_final_line_comment_tokens() {
+        for (x, y) in [
+            ("/* a */", "/* a */ // why"),
+            ("f(b);", "f(b); // why"),
+            ("//nolint:x", "//nolint:x\n// why"),
+        ] {
+            let lang = Language::Go;
+            let x = tokens(x, lang).unwrap();
+            let y = tokens(y, lang).unwrap();
+            assert_eq!(comment_extension(&[], &x, &y, lang), None);
+            assert_eq!(comment_extension(&[], &y, &x, lang), None);
+        }
+    }
+
+    #[test]
+    fn refuses_comment_extension_inside_multiline_text() {
+        for (lang, start, op, end) in [
+            (Language::Go, "return `", "//", "`"),
+            (Language::JavaScript, "const x = `", "//", "`;"),
+            (Language::JavaScript, "/*", "//", "*/"),
+            (Language::JavaScript, "const x = `${`", "//", "`}`;"),
+            (Language::Python, "\"\"\"", "#", "\"\"\""),
+            (Language::Python, "r\"\"\"", "#", "\"\"\""),
+            (Language::JavaScript, "const re = /abc/;", "//", ""),
+            (Language::Python, "x = r'abc'", "#", ""),
+        ] {
+            let make = |tail: &str| format!("{start}\nvalue {op} {tail}\n{end}\n");
+            let (b, o, t) = (make("old"), make("a"), make(&format!("a {op} b")));
+            assert_eq!(run(lang, &b, &o, &t), None, "{start}");
+            assert_eq!(run(lang, &b, &t, &o), None, "{start}");
+        }
     }
 
     /// Overlapping, touching or ambiguous edits stay conflicts.
