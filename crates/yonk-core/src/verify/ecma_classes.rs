@@ -862,12 +862,20 @@ impl<'t> LiteralCalls<'t> {
         let mut uses: BTreeMap<String, Vec<Node>> = BTreeMap::new();
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
+            // TypeScript class names also bind values and can shadow a table.
             if matches!(
                 n.kind(),
                 "identifier"
                     | "shorthand_property_identifier"
                     | "shorthand_property_identifier_pattern"
-            ) {
+            ) || (n.kind() == "type_identifier"
+                && n.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "class" | "class_declaration" | "abstract_class_declaration"
+                    ) && p.child_by_field_name("name") == Some(n)
+                }))
+            {
                 let raw = text(n, src);
                 let key = identifier_key(raw).unwrap_or_else(|| {
                     identifiers_complete = false;

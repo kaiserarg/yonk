@@ -2306,3 +2306,13 @@ test('partial', () => {
     let got_dt: Vec<String> = sel_dt.tests.into_iter().map(|t| t.path).collect();
     assert_eq!(got_dt, vec!["tests/partial.test.js", "tests/split.test.js"]);
 }
+
+#[test]
+fn typescript_class_shadowing_a_const_table_keeps_the_wildcard() {
+    let src = "const UNITS = { h: 'hours' };
+function norm(u) { class UNITS { static h = pick(); } return UNITS[u]; }
+function f(o, u) { return o[norm(u)]; }";
+    let scan = scan_file(Language::TypeScript, src).expect("parses");
+    let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+    assert!(f.strs.contains(&ANY_MEMBER.to_string()), "{:?}", f.strs);
+}
