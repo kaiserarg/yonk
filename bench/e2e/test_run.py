@@ -979,12 +979,53 @@ class PrepareRetry(unittest.TestCase):
                     half.mkdir(parents=True, exist_ok=True)
                     (half / "HEAD").write_text("ref: refs/heads/main\n")
                 msg = clone_failures[n - 1]
-                raise e2e.BenchError(f"git {' '.join(args)} in {cwd}: {msg}")
+                raise e2e.BenchError(f"git {' '.join(args)} in {cwd}: {msg}", output=msg)
             return real(cwd, *args, check=check, env=env)
 
         return fake, calls
 
     # -- what counts as a full disk ------------------------------------------
+
+    def test_message_only_bench_error(self):
+        error = e2e.BenchError("msg")
+        self.assertEqual(str(error), "msg")
+        self.assertEqual(error.output, "")
+
+    def test_git_preserves_stderr(self):
+        stderr = "fatal: No space left on device\n"
+        result = subprocess.CompletedProcess(["git", "fetch"], 1, stderr=stderr)
+        with unittest.mock.patch.object(subprocess, "run", return_value=result):
+            with self.assertRaises(e2e.BenchError) as raised:
+                e2e.git(self.d, "fetch")
+        self.assertEqual(raised.exception.output, stderr)
+        self.assertTrue(e2e._is_enospc(raised.exception))
+
+    def test_yonk_setup_preserves_stderr(self):
+        result = subprocess.CompletedProcess(["yonk", "setup"], 1, stderr="No space left on device")
+        with unittest.mock.patch.object(e2e, "git"), unittest.mock.patch.object(subprocess, "run", return_value=result):
+            with self.assertRaises(e2e.BenchError) as raised:
+                e2e.yonk_attributes("yonk")
+        self.assertTrue(e2e._is_enospc(raised.exception))
+
+    def test_setup_checks_stderr_before_display_truncation(self):
+        cfg = self.cfg(self.d)
+        cfg.setup.append("npm ci")
+        runner = e2e.Runner(cfg, self.d, self.d / "w", "yonk", None, self.logs.append)
+        stderr = "ENOSPC" + "." * 501
+        result = subprocess.CompletedProcess("npm ci", 1, stderr=stderr)
+        with (unittest.mock.patch.object(e2e, "git"),
+              unittest.mock.patch.object(e2e, "yonk_attributes", return_value=""),
+              unittest.mock.patch.object(subprocess, "run", return_value=result)):
+            with self.assertRaises(e2e.BenchError) as raised:
+                runner.prepare()
+        self.assertNotIn("ENOSPC", str(raised.exception))
+        self.assertTrue(e2e._is_enospc(raised.exception))
+
+    def test_interrupt_propagates_without_retry(self):
+        with unittest.mock.patch.object(e2e, "_prepare_repo", side_effect=KeyboardInterrupt) as prepare:
+            with self.assertRaises(KeyboardInterrupt):
+                e2e.run_repo(self.cfg(self.d), self.d / "work", "yonk", None, self.logs.append, False)
+        prepare.assert_called_once()
 
     def test_is_enospc_recognizes_only_a_full_disk(self):
         """The two shapes a full disk takes: an OSError with ENOSPC, and a
@@ -993,13 +1034,14 @@ class PrepareRetry(unittest.TestCase):
         self.assertTrue(e2e._is_enospc(self.ENOSPC))
         self.assertFalse(e2e._is_enospc(PermissionError(13, "Permission denied")))
         self.assertFalse(e2e._is_enospc(OSError("a closed pipe")))
-        self.assertTrue(e2e._is_enospc(
-            e2e.BenchError("git fetch -q origin main in /w/src: fatal: write failure: No space left on device")))
-        self.assertTrue(e2e._is_enospc(
-            e2e.BenchError("setup `npm ci` failed: npm error ENOSPC: no space left on device, write")))
-        self.assertFalse(e2e._is_enospc(
-            e2e.BenchError("git clone -q --no-checkout /w/enospc /w/src: fatal: repository not found")))
-        self.assertFalse(e2e._is_enospc(e2e.BenchError("nothing to combine")))
+        for output in ("fatal: No space left on device", "npm error enospc"):
+            self.assertTrue(e2e._is_enospc(e2e.BenchError("failed", output=output)))
+        for message in ("setup `echo a: ENOSPC` failed", "git clone in /w/a: enospc"):
+            self.assertFalse(e2e._is_enospc(e2e.BenchError(message, output="permission denied")))
+        self.assertFalse(e2e._is_enospc(e2e.BenchError("error: No space left on device")))
+        with self.assertRaises(e2e.BenchError) as raised:
+            raise e2e.BenchError("dependency cache: x") from self.ENOSPC
+        self.assertTrue(e2e._is_enospc(raised.exception))
         self.assertFalse(e2e._is_enospc(ValueError("ENOSPC")))
 
     # -- clone recovery ------------------------------------------------------
@@ -1078,7 +1120,7 @@ class PrepareRetry(unittest.TestCase):
         a full disk too."""
         src = self.local_repo()
         runner, made = self.runner_stand_in(
-            {"r": [e2e.BenchError("setup `npm ci` failed: npm error ENOSPC: no space left on device, write")]}
+            {"r": [e2e.BenchError("setup `npm ci` failed: npm error ENOSPC", output="npm error ENOSPC")]}
         )
         work = self.d / "work"
         with unittest.mock.patch.object(e2e, "Runner", runner):
@@ -1103,6 +1145,15 @@ class PrepareRetry(unittest.TestCase):
         self.assertNotIn("error", out)
         self.assertEqual((sib / "keep.txt").read_text(), "another repo's\n")
         self.assertEqual(len(made), 2)
+
+    def test_cleanup_stops_if_source_cannot_be_resolved(self):
+        work = self.d / "work"
+        src = work / "w" / "source"
+        src.mkdir(parents=True)
+        with unittest.mock.patch.object(Path, "resolve", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(e2e.BenchError, "cannot verify local source"):
+                e2e._free_repo_work(self.cfg(src), work)
+        self.assertTrue(src.exists())
 
     def test_cleanup_unlinks_a_symlinked_scratch_without_following_it(self):
         """work/w can be a symlink to a real repository: freeing it unlinks
@@ -1150,6 +1201,7 @@ class PrepareRetry(unittest.TestCase):
         with unittest.mock.patch.object(e2e, "Runner", runner):
             with self.assertRaises(e2e.BenchError) as raised:
                 e2e.run_repo(self.cfg(src), work, "yonk", None, self.logs.append, False)
+        self.assertIn(str(self.ENOSPC), str(raised.exception))
         self.assertIn("cannot free", str(raised.exception))
         self.assertIn("local source", str(raised.exception))
         self.assertEqual((src / "sentinel.txt").read_text(), "mine\n")

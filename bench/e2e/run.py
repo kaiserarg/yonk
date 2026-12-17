@@ -468,7 +468,9 @@ def combine(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 class BenchError(Exception):
-    pass
+    def __init__(self, message: str, *, output: str = ""):
+        super().__init__(message)
+        self.output = output
 
 
 def git_env() -> Dict[str, str]:
@@ -495,7 +497,7 @@ def git(cwd: Path, *args: str, check: bool = True, env: Optional[Dict[str, str]]
         ["git", *args], cwd=cwd, capture_output=True, text=True, env=env or git_env(), errors="replace"
     )
     if check and r.returncode != 0:
-        raise BenchError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
+        raise BenchError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}", output=r.stderr)
     return r
 
 
@@ -631,7 +633,7 @@ def yonk_attributes(yonk: str) -> str:
         r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
         attrs = Path(d) / ".gitattributes"
         if r.returncode != 0 or not attrs.is_file():
-            raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}")
+            raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}", output=r.stderr)
         return "".join(l + "\n" for l in attrs.read_text().splitlines() if "merge=yonk" in l)
 
 
@@ -822,7 +824,7 @@ class Runner:
             self.log(f"  setup: {cmd}")
             r = subprocess.run(cmd, shell=True, cwd=b, env=self.env, capture_output=True, text=True)
             if r.returncode != 0:
-                raise BenchError(f"setup `{cmd}` failed: {r.stderr.strip()[-500:]}")
+                raise BenchError(f"setup `{cmd}` failed: {r.stderr.strip()[-500:]}", output=r.stderr)
 
     def candidates(self) -> List[str]:
         r = git(self.src, "rev-list", "--merges", "--max-parents=2", f"--max-count={self.cfg.scan}", self.cfg.head)
@@ -1044,25 +1046,21 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def _is_enospc(exc: BaseException) -> bool:
-    """Whether `exc` says the disk filled up: an OSError with ENOSPC, or a
-    git or setup command whose output says so (git: 'No space left on
-    device'; node and friends: 'ENOSPC'). Only the command's output counts,
-    the part after run.py's `command: output` separator, never the command
-    or its paths: a repo named enospc is not a full disk."""
+    """Check OS errors (including wrapped ones) and git or setup stderr.
+    Command text and paths in the formatted exception can mention ENOSPC."""
     if isinstance(exc, OSError):
         return exc.errno == errno.ENOSPC
-    if not isinstance(exc, BenchError):
-        return False
-    out = str(exc).partition(": ")[2]
-    return bool(re.search(r"ENOSPC|No space left on device", out, re.IGNORECASE))
+    if isinstance(exc, BenchError) and re.search(r"ENOSPC|No space left on device", exc.output, re.IGNORECASE):
+        return True
+    return isinstance(exc.__cause__, OSError) and _is_enospc(exc.__cause__)
 
 
 def _at_or_under(path: Path, under: Path) -> bool:
     """Whether `path` is `under` itself or inside it, symlinks resolved."""
     try:
         p, u = path.resolve(), under.resolve()
-    except (OSError, RuntimeError):
-        return False
+    except (OSError, RuntimeError) as e:
+        raise BenchError(f"cannot verify local source {path} before freeing {under}: {e}") from e
     return p == u or u in p.parents
 
 
@@ -1130,7 +1128,7 @@ def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[
         log(f"  {cfg.name}: freeing the scratch clones under {work} and retrying once")
         try:
             _free_repo_work(cfg, work)
-        except OSError as c:
+        except (BenchError, OSError) as c:
             raise BenchError(f"{e}; could not free the scratch clones: {c}") from c
         run = _prepare_repo(cfg, work, yonk, tok, log, fresh)
     cases: List[Dict[str, Any]] = []
