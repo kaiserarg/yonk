@@ -162,7 +162,10 @@ fn claude_code_skills() -> Vec<String> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.file_name().is_some_and(|n| n == "SKILL.md") {
+            } else if p
+                .file_name()
+                .is_some_and(|n| n == "SKILL.md" || n == "reference.md")
+            {
                 out.push(p);
             }
         }
@@ -202,7 +205,10 @@ fn agent_files_mention_exactly_the_cli_commands() {
     let mut fixes = String::new();
     for rel in &files {
         let mentioned = mentioned_commands(&read(rel));
-        let missing: Vec<_> = cli.difference(&mentioned).collect();
+        let missing: Vec<_> = cli
+            .difference(&mentioned)
+            .filter(|_| !rel.ends_with("/SKILL.md"))
+            .collect();
         let unknown: Vec<_> = mentioned.difference(&cli).collect();
         if missing.is_empty() && unknown.is_empty() {
             continue;
@@ -222,7 +228,7 @@ fn agent_files_mention_exactly_the_cli_commands() {
     }
     assert!(
         fixes.is_empty(),
-        "agent integration files drifted from `yonk --help`. Each must name every \
+        "agent integration files drifted from `yonk --help`. Each full reference must name every \
          command as `yonk <cmd>` in inline code or a code block. Their command \
          tables are generated: first run\n  {REGENERATE}\nthen fix what is left \
          by hand:{fixes}"

@@ -4,8 +4,8 @@
 # crates/yonk/src/init.rs ignores row order and catches anything else.
 # Only files that still carry a table belong here: union silently
 # concatenates two edits of any other file, a false clean merge.
-integrations/claude-code/skills/yonk/SKILL.md merge=union
-integrations/claude-plugin/skills/yonk/SKILL.md merge=union
+integrations/claude-code/skills/yonk/reference.md merge=union
+integrations/claude-plugin/skills/yonk/reference.md merge=union
 integrations/grok-build/yonk.md merge=union
 llms.txt merge=union
 llms-full.txt merge=union
