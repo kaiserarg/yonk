@@ -1211,14 +1211,20 @@ fn mentions_field(
 
 /// A positional constructor or escaped Python class can depend on field order.
 fn positional_site(fam: Fam, tree: &Tree, src: &str, off: usize) -> bool {
-    if fam == Fam::Ts {
-        return false;
-    }
     let Some(mut n) = tree.root_node().descendant_for_byte_range(off, off) else {
         return true;
     };
     while let Some(p) = n.parent() {
         match (fam, p.kind()) {
+            (Fam::Ts, "member_expression") if p.child_by_field_name("property") == Some(n) => {}
+            (Fam::Ts, "parenthesized_expression") => {}
+            (Fam::Ts, "new_expression") => {
+                return p.child_by_field_name("constructor") == Some(n)
+                    && p.child_by_field_name("arguments").is_some_and(|args| {
+                        args.named_children(&mut args.walk()).any(|a| !a.is_extra())
+                    });
+            }
+            (Fam::Ts, _) => return false,
             (
                 Fam::Go,
                 "qualified_type"
@@ -2149,6 +2155,27 @@ mod tests {
     }
 
     #[test]
+    fn only_constructor_arguments_make_ts_new_positional() {
+        for (expr, expected) in [
+            ("new m.User(1)", true),
+            ("new m.User(/* empty */)", false),
+            ("new m.User.Factory(1)", false),
+            ("new Wrapper(m.User)", false),
+        ] {
+            check_field_use(
+                "user.ts",
+                "User",
+                "email",
+                "use.ts",
+                &format!(
+                    "import * as m from './user';\nexport function mk() {{ return {expr}; }}\n"
+                ),
+                expected,
+            );
+        }
+    }
+
+    #[test]
     fn field_change_skips_unaffected_uses_py_go() {
         for (expr, expected) in [
             ("o.ID", false),
@@ -2240,6 +2267,16 @@ mod tests {
     fn positional_construction_is_noted_when_a_field_is_removed() {
         use crate::headsup::contract::contract_changes;
         let cases = [
+            (
+                "user.ts",
+                "export class User { id: number; email: string; constructor(id: number, email: string) { this.id = id; this.email = email; } }\n",
+                "export class User { id: number; constructor(id: number) { this.id = id; } }\n",
+                "use.ts",
+                "import { User } from './user';\n\
+                 export function mk() { return new User(1, 'x'); }\n\
+                 export function show(u: User) { return u.id; }\n",
+                "mk",
+            ),
             (
                 "m.py",
                 "@dataclass\nclass User:\n    name: str\n    nickname: str = ''\n",
