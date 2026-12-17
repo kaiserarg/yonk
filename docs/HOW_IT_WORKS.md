@@ -17,7 +17,7 @@ to the [benchmark](BENCHMARK.md). For the module map, see
 
 ```mermaid
 flowchart TD
-    A["git calls: yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y"] --> T{"One side unchanged,<br/>or both identical?"}
+    A["git calls: yonk merge --marker-size %L %O %A %B %P"] --> T{"One side unchanged,<br/>or both identical?"}
     T -- yes --> TR["Take it (Trivial)"]
     T -- no --> S{"Lockfile, manifest<br/>or changelog?"}
     S -- "yes, and understood" --> SD["Structured driver"]
@@ -48,8 +48,7 @@ the files, picking the conflict style, writing the result, the exit code) is
 ### 0. Git calls the driver
 
 [`yonk setup`](../crates/yonk/src/setup.rs) (or `yonk init`) registers the
-driver in Git config as `yonk merge --marker-size %L %O %A %B %P
---theirs-label=%Y` and routes
+driver in Git config as `yonk merge --marker-size %L %O %A %B %P` and routes
 files to it through `.gitattributes`: one line for every extension of every
 registered language pack (`*.ts`, `*.mts`, `*.cts`, `*.tsx`, `*.js`, `*.jsx`,
 `*.mjs`, `*.cjs`, `*.py`, `*.pyi`, `*.go`, `*.rs` and `*.java`) and for every
@@ -62,17 +61,17 @@ changelog globs (`CHANGELOG*`, `History*`, `NEWS*`, ...:
 [`changelog::ATTR_PATTERNS`](../crates/yonk-core/src/structured/changelog.rs)). Files that no
 attribute routes to Yonk never reach it; Git merges them as usual.
 
-The command ends with `--theirs-label=%Y` (bead yonk-wvho): git 2.44 and
-newer expands `%Y` to its label for the other side of the merge and hands
+For standalone cherry-pick dependency checks, append `--theirs-label=%Y`
+to the driver command. Git 2.44 and newer expand `%Y` to its label for the other side of the merge and hand
 it to the driver as one argument. `git merge` also sets one
 `GITHEAD_<commit>` variable naming the merged head, but rebase and
 cherry-pick set none, so the label is how the driver learns which commit a
 pick replays. Git labels a pick `<abbrev> (<subject>)` and appends
 `:path` when paths differ. Yonk resolves the prefix against objects,
-ignoring refs, and requires exactly one matching commit. A git older than 2.44 leaves the literal `%Y`, which the driver
-ignores. An installation that registered the driver before this argument
-existed must rerun `yonk setup` (or `yonk init`) to get it; until then the
-driver falls back on Git's own sequencer state, which names the commit a
+ignoring refs, and requires exactly one matching commit.
+
+With the default driver command or a literal `%Y` from older Git, the
+driver reads Git's sequencer state, which names the commit a
 rebase or a multi-pick cherry-pick is running but leaves a standalone
 cherry-pick with no usable identity (see step 9).
 
@@ -362,8 +361,8 @@ the merge base, `HEAD` and the merged head for `git merge`. For a
 cherry-pick or rebase, Yonk uses the picked commit's only parent as
 base, the pre-merge index (`:0:path`) as ours and the picked commit as
 theirs. This includes staged removals with `git cherry-pick -n`.
-The picked commit comes from the `--theirs-label=%Y`
-label; a driver registered before that argument reads it from Git's
+The optional `--theirs-label=%Y` identifies the picked commit.
+Without an expanded label the driver reads Git's
 sequencer state (`rebase-merge/done`, `sequencer/todo`), which a rebase or
 a multi-pick cherry-pick keeps but a standalone cherry-pick does not —
 that pick is not checked, as it never was. When the merge is known but

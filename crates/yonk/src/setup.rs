@@ -19,7 +19,7 @@ use clap::Args;
 pub(crate) const BLOCK_START: &str = "# >>> yonk";
 pub(crate) const BLOCK_END: &str = "# <<< yonk";
 pub(crate) const DRIVER_NAME: &str = "Yonk semantic merge";
-pub(crate) const DRIVER_CMD: &str = "yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y";
+pub(crate) const DRIVER_CMD: &str = "yonk merge --marker-size %L %O %A %B %P";
 /// Git config marker naming the command that installed the driver
 /// (`setup` or `init`), so `yonk init` can tell a driver it installed itself
 /// from one `yonk setup` installed, even on a repeat run.
@@ -1300,7 +1300,7 @@ mod tests {
         );
         let gitconfig = read(&tmp.0.join("home/.gitconfig"));
         assert!(
-            gitconfig.contains(&format!("driver = {DRIVER_CMD}")),
+            gitconfig.contains("driver = yonk merge --marker-size %L %O %A %B %P"),
             "{gitconfig}"
         );
         let attrs_path = tmp.0.join("home/.config/git/attributes");

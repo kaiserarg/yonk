@@ -1,5 +1,5 @@
 //! `yonk merge`: the git merge driver entry point
-//! (`yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y`).
+//! (`yonk merge --marker-size %L %O %A %B %P`).
 //!
 //! Conflicts are written in git's `merge.conflictStyle` (merge, diff3 or
 //! zdiff3) with markers of the length git passes as `%L` (the
@@ -32,8 +32,8 @@
 //! stderr (bead yonk-jmjg): the `package.json` files are read from the
 //! merge's commits, since git hands a driver one file at a time. Rebase
 //! and cherry-pick merges are checked the same way (bead yonk-wvho):
-//! git sets no `GITHEAD_<commit>` for them, so the registered driver
-//! passes git's label for the other side (`--theirs-label=%Y`), which
+//! git sets no `GITHEAD_<commit>` for them, so a custom driver command
+//! can pass git's label for the other side (`--theirs-label=%Y`), which
 //! for a pick names the picked commit, and the manifests are read from
 //! the picked commit's parent — git's base for a pick, where a merge's
 //! base is the branches' merge base.
@@ -100,7 +100,7 @@ pub struct MergeArgs {
     /// Print a `yonk/merge` JSON report on stdout (see docs/EMBEDDING.md).
     #[arg(long)]
     json: bool,
-    /// Git's label for the other side, as the registered driver passes it
+    /// Git's label for the other side, when supplied
     /// (`--theirs-label=%Y`): names the picked commit of a cherry-pick or
     /// a commit a rebase replays (`<abbrev> (<subject>)`), which git sets
     /// no `GITHEAD_<commit>` for. Only the npm dependency check reads it.
@@ -799,7 +799,7 @@ fn cross_file_links(
 /// (bead yonk-wvho): the merge's commits come from [`npm_context`] — an
 /// ordinary merge sets one `GITHEAD_<commit>` variable, a pick (which sets
 /// none) is named by git's label for the other side, `label`, from the
-/// registered driver's `--theirs-label=%Y`. Only a merge whose sides add a
+/// optional `--theirs-label=%Y`. Only a merge whose sides add a
 /// line that looks like an import is looked at, so most merges spawn no
 /// git. When no operation is identifiable (a standalone driver run, an
 /// octopus merge, a label git does not name a commit with, and no
@@ -941,9 +941,9 @@ enum NpmContext {
 /// The merge this driver run is part of. An ordinary `git merge` sets one
 /// `GITHEAD_<commit>` variable, which names the merged head; more than
 /// one (an octopus merge) reads no manifests. A pick sets none: git's
-/// label for the other side (`label`, from the registered driver's
+/// label for the other side (`label`, from the optional
 /// `--theirs-label=%Y`) then names the picked commit, and where that
-/// label is missing or unusable (a driver registered before the
+/// label is absent (the default driver omits the
 /// argument, or a git older than 2.44 that leaves the literal `%Y`),
 /// the sequencer state git keeps while a pick runs stands in for it.
 /// `None` when no operation is identifiable: nothing is read, as before.
@@ -955,11 +955,11 @@ fn npm_context(label: Option<&str>) -> Option<NpmContext> {
             .is_none()
             .then_some(NpmContext::Merge { theirs: head });
     }
-    pick_label_rev(label)
-        .map(|picked| NpmContext::Pick {
-            picked: picked.to_owned(),
-        })
-        .or_else(|| sequencer_pick().map(|picked| NpmContext::Pick { picked }))
+    let picked = match label.map(str::trim) {
+        None | Some("%Y") => sequencer_pick()?,
+        Some(value) => pick_label_rev(Some(value))?.to_owned(),
+    };
+    Some(NpmContext::Pick { picked })
 }
 
 /// The commits `git merge` merges, from the `GITHEAD_<commit>` variables
@@ -996,7 +996,7 @@ fn pick_label_rev(label: Option<&str>) -> Option<&str> {
 }
 
 /// The commit a pick without a usable label merges, from the sequencer
-/// state git keeps while the pick runs (a driver registered before
+/// state git keeps while the pick runs (a driver registered without
 /// `--theirs-label`, or a git too old to expand `%Y`). A rebase appends
 /// the entry it is running to `rebase-merge/done`, so its last line names
 /// the commit; a multi-pick cherry-pick keeps the entry it is running

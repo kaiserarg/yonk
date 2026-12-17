@@ -79,8 +79,7 @@ fn repo(
 
 /// A repo like [`repo`], but whose `feature` branch has one commit per
 /// entry of `theirs` (the last is the commit a pick replays), with yonk
-/// as the driver for scripts. The registered driver matches
-/// `setup::DRIVER_CMD`: git passes its label for the other side
+/// as the driver for scripts. The test driver opts into receiving its label for the other side
 /// (`--theirs-label=%Y`), which names the picked commit of a cherry-pick
 /// or rebase, where git sets no `GITHEAD_<commit>`.
 fn repo_with(
@@ -719,17 +718,19 @@ fn a_githead_names_the_merge_before_the_pick_label() {
 
 #[test]
 fn a_label_that_names_no_pick_leaves_the_entity_merge() {
-    // The literal `%Y` a git older than 2.44 hands the driver, and a
-    // branch-name label (a merge that somehow set no GITHEAD_): no pick
-    // is identified, and with no sequencer state either, nothing is
-    // read, as for a standalone run.
     let dir = repo("pick-unknown", &[("package.json", PKG)], &[], &[]);
-    for label in ["%Y", "feature"] {
+    let assert_clean = |label: &str| {
         let (out, merged) = pick_run(&dir, label, FALLBACK);
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "{label}: stderr: {err}");
         assert!(!merged.contains("<<<<<<<"), "{label}: {merged}");
         assert!(!err.contains("could not check"), "{label}: stderr: {err}");
+    };
+    assert_clean("%Y");
+    // A stopped replay must not override an explicit non-pick label.
+    std::fs::write(dir.join(".git/REBASE_HEAD"), "a".repeat(40)).unwrap();
+    for label in ["feature", "parent of abc1234 (revert)", "Stashed changes"] {
+        assert_clean(label);
     }
 }
 
