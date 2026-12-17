@@ -1,70 +1,35 @@
 ---
 name: yonk
-description: Coordinate with other AI agents editing the same repository through Yonk claims. Use before editing code in a repo that uses Yonk (a `.gitattributes` line with `merge=yonk`, or a `yonk` merge driver in git config), when several agents work in parallel, when asked who else is working on a file, or when a merge leaves conflicts.
+description: Use when merging, rebasing, resolving conflicts, landing a branch, or taking over another agent's work in a repository that uses Yonk (merge=yonk in .gitattributes).
 ---
 
-# Yonk: claim before you edit
+# Merge and coordinate with Yonk
 
-[Yonk](https://github.com/kaiserarg/yonk) is a semantic merge driver: it merges
-function by function, so two agents editing different functions in one file do
-not conflict. Claims are a local board that tells other agents what you are
-about to edit, so you can avoid editing the same function at the same time.
+**At the start of a session**, run `yonk orient` unless the session-start hook
+already supplied the brief. Check the branch, changed functions, live claims
+and open conflicts.
 
-## Steps
+## Before taking over another agent's work
 
-1. **Check the merge driver once per checkout.** If
-   `git config --get merge.yonk.driver` prints nothing, run `yonk setup`.
-2. **Set a stable agent id.** Export `YONK_AGENT` (for example your task or
-   branch name) so your claims survive across shells, or run
-   `yonk claim --agent <id> ...` each time. Without either, the worktree path
-   is used.
-3. **Look before you edit.** Run `yonk who` to list live claims, or
-   `yonk who src/api.ts` (or `yonk who src/api.ts::handleLogin`) for one file
-   or symbol. Use `yonk who --json` when you want to parse the result.
-4. **Claim what you will change**, as narrowly as you can:
-   ```bash
-   yonk claim src/api.ts::handleLogin        # one function, class or method
-   yonk claim src/api.ts src/db.ts::connect  # several targets at once
-   yonk claim src/big_refactor.ts --ttl 4h   # whole file, longer lease
-   ```
-   A claim lives for 2 hours by default; change it with `yonk claim --ttl 30m`
-   (or `1d`). Claim again to renew it if your work runs longer.
-5. **Release when done**, once your change is merged or abandoned:
-   `yonk claim --release` drops all of your claims, and
-   `yonk claim --release src/api.ts::handleLogin` drops just that one.
+- Run `yonk who` to see who owns the affected files and symbols. Set
+  `YONK_AGENT` to a stable task ID across shells.
+- Claim the smallest target with `yonk claim src/api.ts::handleLogin --ttl 2h`.
+  If it exits with code 4, nothing was claimed. Read the overlap, then narrow
+  the target, work elsewhere or wait for release.
+- Once your work lands or you abandon it, run `yonk claim --release` to drop
+  all your claims. The claim tools are also available through `yonk mcp`.
 
-## When another agent holds a claim
+## Resolve conflicts and check the result
 
-`yonk claim` exits with code 4 and prints `overlap:` lines naming the other
-agent, its branch and when its claim expires. Nothing is claimed. Then:
+1. Before merging or rebasing, verify the driver with
+   `git config --get merge.yonk.driver`. If unset, run `yonk setup`.
+2. For each conflict, compare both edits with the base. Preserve the intent
+   of each change, remove the markers, test the affected behavior and stage
+   the resolved files. Continue the merge or rebase.
+3. Run `yonk check` after merging. Before landing a branch, preview the
+   committed changes with `yonk check --base origin/main --head HEAD`,
+   substituting the actual target branch. Exit code 2 means findings.
+   Fix broken references and duplicate definitions before pushing.
+   The GitHub Action `kaiserarg/yonk/action` reports findings on pull requests.
 
-- Prefer other work: a different function, file or task.
-- If you must touch the same code, narrow your claim to a symbol that does not
-  overlap, or wait for the claim to expire or be released (check with `yonk who`).
-- Do not run `yonk claim --force` unless a person tells you to; it claims
-  anyway and you will likely produce a real conflict.
-
-**At the start of a session**, run `yonk orient` instead of `git status`,
-`git log` and `git diff --stat`: branch, ahead/behind, changed functions,
-other agents' claims on them, open conflict packets and the last 5 commits,
-in about 150 tokens. If a session-start hook already put that brief in your
-context, you do not need to run it again.
-
-Conflicts that Yonk still leaves in a file are real: two edits to the same
-function. Resolve them by reading both sides, never by keeping both blindly.
-
-**After a merge, and before you open a pull request**, run `yonk check`. It
-looks at the merge in progress (else `HEAD`) and flags what a clean merge can
-still break: a reference to a symbol the other side renamed or deleted, or a
-definition both sides added. To check a branch against its target without
-merging, run `yonk check --base origin/main --head HEAD` (it merges the
-committed head onto the base in memory). Exit code 2 means a finding: fix it
-before you push. The GitHub Action `kaiserarg/yonk/action` runs the same check
-on every pull request and posts the findings as annotations.
-
-The same claim and who tools are exposed over MCP: run `yonk mcp` (stdio).
-
-## Command reference
-
-<!-- yonk:commands:begin -->
-<!-- yonk:commands:end -->
+Every command and flag, worked examples and overlap handling: [reference.md](reference.md).

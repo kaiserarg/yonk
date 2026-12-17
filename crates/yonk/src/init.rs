@@ -771,6 +771,7 @@ fn claude_code(run: &mut Run) -> Result<()> {
             run.edit_json("hook", rel, Map::new(), remove_claude_hooks)?;
         }
         run.put("skill", ".claude/skills/yonk/SKILL.md", None, false)?;
+        run.put("skill", ".claude/skills/yonk/reference.md", None, false)?;
         return run.edit_json("mcp", ".mcp.json", Map::new(), |m| {
             Ok(remove_entry(m, "mcpServers", "yonk"))
         });
@@ -804,7 +805,13 @@ fn claude_code(run: &mut Run) -> Result<()> {
     run.put(
         "skill",
         ".claude/skills/yonk/SKILL.md",
-        Some(render(assets::SKILL).as_bytes()),
+        Some(assets::SKILL.as_bytes()),
+        false,
+    )?;
+    run.put(
+        "skill",
+        ".claude/skills/yonk/reference.md",
+        Some(render(assets::SKILL_REFERENCE).as_bytes()),
         false,
     )?;
     run.edit_json("mcp", ".mcp.json", Map::new(), |m| {
@@ -1427,9 +1434,9 @@ const LEAN_SNIPPET_MAX: usize = 1_200;
 
 /// The files under `integrations/` that `yonk init` installs, kept in the
 /// crate's own `assets/` dir so the published crate builds on its own. The
-/// skill carries an empty command-table block, which [`render`] fills from
+/// skill reference carries an empty command-table block, which [`render`] fills from
 /// the CLI at install time; so a new subcommand changes neither these files
-/// nor this module. The other instruction files are always loaded, so they
+/// nor this module. The remaining instruction files
 /// have no table and are installed as they are. The unit test `agent_docs`
 /// keeps `assets/` in step with `integrations/` and regenerates both
 /// ([`REGENERATE`]).
@@ -1438,6 +1445,7 @@ mod assets {
     pub const HOOK_SCRIPT: &str = include_str!("../assets/yonk-radar.py");
     /// `integrations/claude-code/skills/yonk/SKILL.md`
     pub const SKILL: &str = include_str!("../assets/SKILL.md");
+    pub const SKILL_REFERENCE: &str = include_str!("../assets/reference.md");
     /// `integrations/codex/AGENTS.snippet.md`
     pub const CODEX_SNIPPET: &str = include_str!("../assets/AGENTS.snippet.md");
     /// `integrations/cursor/rules/yonk.mdc`
@@ -1664,6 +1672,7 @@ mod tests {
                     ".claude/hooks/yonk-radar.py",
                     ".claude/settings.json",
                     ".claude/skills/yonk/SKILL.md",
+                    ".claude/skills/yonk/reference.md",
                     ".mcp.json",
                 ],
                 &[],
@@ -1839,6 +1848,7 @@ mod tests {
             ".claude/settings.json",
             ".claude/hooks/yonk-radar.py",
             ".claude/skills/yonk/SKILL.md",
+            ".claude/skills/yonk/reference.md",
             ".gitattributes",
         ] {
             assert!(!ctx.cwd.join(f).exists(), "{f} left behind");
@@ -2949,10 +2959,10 @@ mod tests {
     /// (with an empty table) each embedded one is kept in step with.
     const GENERATED: &[(&str, Option<&str>)] = &[
         (
-            "integrations/claude-code/skills/yonk/SKILL.md",
-            Some("SKILL.md"),
+            "integrations/claude-code/skills/yonk/reference.md",
+            Some("reference.md"),
         ),
-        ("integrations/claude-plugin/skills/yonk/SKILL.md", None),
+        ("integrations/claude-plugin/skills/yonk/reference.md", None),
         ("integrations/grok-build/yonk.md", None),
         ("llms.txt", None),
         ("llms-full.txt", None),
@@ -3025,12 +3035,23 @@ mod tests {
                 drift.push(label);
             }
         };
-        let skill = std::fs::read_to_string(repo_file(GENERATED[0].0)).unwrap();
+        let skill =
+            std::fs::read_to_string(repo_file("integrations/claude-code/skills/yonk/SKILL.md"))
+                .unwrap();
+        let plugin = "integrations/claude-plugin/skills/yonk/SKILL.md";
+        check(plugin.into(), repo_file(plugin), skill.clone(), false);
+        check(
+            "crates/yonk/assets/SKILL.md".into(),
+            asset_file("SKILL.md"),
+            skill,
+            false,
+        );
+        let reference = std::fs::read_to_string(repo_file(GENERATED[0].0)).unwrap();
         for (rel, asset) in GENERATED {
             let mut text = std::fs::read_to_string(repo_file(rel)).unwrap();
             if rel.contains("claude-plugin") {
                 // The plugin ships the same skill (tests/listings.rs).
-                text = skill.clone();
+                text = reference.clone();
             }
             let filled = fill_table(&text, &table)
                 .unwrap_or_else(|| panic!("{rel}: no {COMMANDS_BEGIN} ... {COMMANDS_END} block"));
@@ -3042,7 +3063,12 @@ mod tests {
                     false,
                 );
             }
-            check(rel.to_string(), repo_file(rel), filled, true);
+            check(
+                rel.to_string(),
+                repo_file(rel),
+                filled,
+                !rel.contains("claude-plugin"),
+            );
         }
         for (rel, name) in COPIED {
             check(
@@ -3063,11 +3089,14 @@ mod tests {
         for (embedded, name) in [
             (assets::HOOK_SCRIPT, "yonk-radar.py"),
             (assets::SKILL, "SKILL.md"),
+            (assets::SKILL_REFERENCE, "reference.md"),
             (assets::CODEX_SNIPPET, "AGENTS.snippet.md"),
             (assets::CURSOR_RULE, "yonk.mdc"),
             (assets::OPENCODE_INSTRUCTIONS, "yonk.md"),
         ] {
             if name == "SKILL.md" {
+                assert!(table_span(embedded).is_none());
+            } else if name == "reference.md" {
                 assert_eq!(
                     table_span(embedded).map(|(s, e)| s == e),
                     Some(true),
@@ -3141,8 +3170,25 @@ mod tests {
     }
 
     #[test]
-    fn installed_skill_carries_the_filled_table() {
-        let out = render(assets::SKILL);
+    fn skill_is_lean() {
+        let skill = assets::SKILL;
+        assert!(skill.len() <= 3_000);
+        let (front, _) = skill
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        let description = front
+            .lines()
+            .find_map(|line| line.strip_prefix("description: "))
+            .unwrap();
+        assert!((1..=250).contains(&description.chars().count()));
+        assert!(skill.contains("](reference.md)"));
+    }
+
+    #[test]
+    fn installed_skill_reference_carries_the_filled_table() {
+        let out = render(assets::SKILL_REFERENCE);
         assert!(out.contains("| `yonk claim` | "));
         assert!(out.contains("| `yonk who` | "));
     }
