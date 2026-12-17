@@ -271,16 +271,16 @@ fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
             out.push(ImportCandidate::Line(line));
         }
         let code = without_comments(line, &mut in_block_comment);
+        // A regex or template can look like an unterminated block comment.
+        // Keep checking raw lines even when comment stripping hides code.
+        let raw = line.trim();
         let trimmed = code.trim();
         if let Some((context, next)) = pending {
-            if trimmed.is_empty() {
-                continue;
-            }
             let wants_specifier = matches!(
                 next,
                 PendingImport::Specifier | PendingImport::SpecifierOrOpenParen
             );
-            if wants_specifier && starts_with_quote(trimmed) {
+            if wants_specifier && (starts_with_quote(raw) || starts_with_quote(trimmed)) {
                 out.push(ImportCandidate::Split {
                     context,
                     specifier: line,
@@ -293,7 +293,7 @@ fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
                 PendingImport::OpenParen | PendingImport::SpecifierOrOpenParen
             );
             if wants_open {
-                if let Some(rest) = trimmed.strip_prefix('(') {
+                if let Some(rest) = trimmed.strip_prefix('(').or_else(|| raw.strip_prefix('(')) {
                     let rest = rest.trim_start();
                     if rest.is_empty() {
                         pending = Some((context, PendingImport::Specifier));
@@ -309,21 +309,11 @@ fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
                     }
                 }
             }
-            // This line is unrelated code, but it may itself introduce an
-            // import, so clear the old continuation and scan it below.
-            pending = None;
+            if !raw.is_empty() && !trimmed.is_empty() {
+                pending = None;
+            }
         }
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.contains(['\'', '"', '`'])
-            && (trimmed.contains("from")
-                || trimmed.contains("require")
-                || trimmed.contains("import"))
-        {
-            continue;
-        }
-        if let Some(next) = import_continuation(trimmed) {
+        if let Some(next) = import_continuation(trimmed).or_else(|| import_continuation(raw)) {
             pending = Some((line, next));
         }
     }
@@ -1115,7 +1105,16 @@ mod tests {
         let regex_ours = format!("{regex_base}const _ = require('lodash');\n");
         let tpl_base = "const t = `\n/*\n`;\nexport function f() {}\n";
         let tpl_ours = format!("{tpl_base}const m = import('lodash');\n");
+        let simple_split = "import x from\n  'lodash';\n";
+        let regex_split = format!("{regex_base}{simple_split}");
+        let tpl_split = format!("{tpl_base}{simple_split}");
+        let regex_call = format!("{regex_base}const x = require\n  (\n  'lodash');\n");
         let cases: &[(&str, &str, &str, &str, bool)] = &[
+            ("x.js", regex_base, regex_split.as_str(), regex_base, true),
+            ("x.js", tpl_base, tpl_split.as_str(), tpl_base, true),
+            ("x.js", regex_base, regex_call.as_str(), regex_base, true),
+            ("x.js", "", "import { \"a-b\" as ab } from\n  'lodash';\n", "", true),
+            ("x.js", regex_split.as_str(), regex_split.as_str(), regex_split.as_str(), false),
             ("x.js", regex_base, regex_ours.as_str(), regex_base, true),
             ("x.js", tpl_base, tpl_ours.as_str(), tpl_base, true),
             ("x.ts", SRC_BASE, SRC_LODASH, SRC_BASE, true),
