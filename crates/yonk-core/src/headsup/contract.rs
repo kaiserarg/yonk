@@ -113,6 +113,11 @@ pub struct ContractChange {
     /// The tip name of a renamed entity (set on every change of it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_name: Option<String>,
+    /// Removed or retyped field names to check alongside positional uses. `None` means
+    /// every use matters, including when a field was added or made required.
+    /// Internal scan state, not part of the report's JSON schema.
+    #[serde(skip)]
+    pub fields: Option<Vec<String>>,
 }
 
 /// Why [`contract_changes`] failed. No case exists yet: an unsupported
@@ -244,6 +249,7 @@ fn diff(
                         before: Some(oc.signature()),
                         after: None,
                         new_name: None,
+                        fields: None,
                     }),
                 }
             }
@@ -261,6 +267,7 @@ fn diff(
                         before: Some(oc.0.signature()),
                         after: Some(nc.0.signature()),
                         new_name: new_name.clone(),
+                        fields: None,
                     });
                 }
                 compare(&oe.name, new_name, oc, nc, &mut out);
@@ -305,6 +312,7 @@ fn compare_group(
             before: Some(sig(&old)),
             after,
             new_name: None,
+            fields: None,
         })
     };
     if new.is_empty() {
@@ -348,13 +356,14 @@ fn compare(
     (nc, n_ambiguous): (&Contract, bool),
     out: &mut Vec<ContractChange>,
 ) {
-    let mut push = |kind| {
+    let mut push = |kind, fields| {
         out.push(ContractChange {
             entity: entity.to_string(),
             kind,
             before: Some(oc.signature()),
             after: Some(nc.signature()),
             new_name: new_name.clone(),
+            fields,
         })
     };
     if !o_ambiguous && !n_ambiguous {
@@ -370,39 +379,77 @@ fn compare(
                 },
             ) => {
                 if op != np {
-                    push(ContractKind::Params);
+                    push(ContractKind::Params, None);
                 }
                 if or != nr {
-                    push(ContractKind::ReturnType);
+                    push(ContractKind::ReturnType, None);
                 }
             }
             (Shape::Fields(of), Shape::Fields(nf)) => {
-                if fields_broke(of, nf) {
-                    push(ContractKind::Fields);
+                if let Some(fields) = fields_broke(of, nf) {
+                    push(
+                        ContractKind::Fields,
+                        fields.filter(|_| !oc.positional && !nc.positional),
+                    );
                 }
             }
-            (Shape::Callable { .. }, _) => push(ContractKind::Params),
-            (Shape::Fields(_), _) => push(ContractKind::Fields),
+            (Shape::Callable { .. }, _) => push(ContractKind::Params, None),
+            (Shape::Fields(_), _) => push(ContractKind::Fields, None),
             (Shape::Value, _) => {}
         }
     }
     if nc.exposure < oc.exposure {
-        push(ContractKind::Visibility);
+        push(ContractKind::Visibility, None);
     }
 }
 
-/// Whether code written against `old` fields may break against `new`: a
-/// field removed or retyped, or one added (or made) required.
-fn fields_broke(old: &[Field], new: &[Field]) -> bool {
+/// How code written against `old` fields may break against `new`. The outer
+/// `None` means nothing broke. The inner `None` means every use may break;
+/// otherwise only uses naming one of the returned removed or retyped fields
+/// may break. Names that are not identifiers widen, since a textual use scan
+/// cannot find them reliably.
+fn fields_broke(old: &[Field], new: &[Field]) -> Option<Option<Vec<String>>> {
     let find = |fs: &[Field], name: &str| fs.iter().position(|f| f.name == name);
-    old.iter()
-        .any(|o| match find(new, &o.name).and_then(|i| new.get(i)) {
+    let mut names = Vec::new();
+    let mut broke = false;
+    for o in old {
+        let removed_or_retyped = match find(new, &o.name).and_then(|i| new.get(i)) {
             None => true,
-            Some(n) => n.key != o.key || (n.required && !o.required),
-        })
-        || new
-            .iter()
-            .any(|n| n.required && find(old, &n.name).is_none())
+            Some(n) if n.required && !o.required => return Some(None),
+            Some(n) => n.key != o.key,
+        };
+        if removed_or_retyped {
+            broke = true;
+            if !is_ident(&o.name) {
+                return Some(None);
+            }
+            names.push(o.name.clone());
+        }
+    }
+    if new
+        .iter()
+        .any(|n| n.required && find(old, &n.name).is_none())
+    {
+        return Some(None);
+    }
+    if !broke {
+        return None;
+    }
+    names.sort();
+    names.dedup();
+    // Never let an empty filter suppress every use.
+    if names.is_empty() {
+        Some(None)
+    } else {
+        Some(Some(names))
+    }
+}
+
+fn is_ident(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
 /// The contract read for `entity`: the one whose name lies in the entity's
@@ -455,6 +502,7 @@ struct Contract {
     head: String,
     /// How visible it is; higher is more visible. Only a drop is reported.
     exposure: u8,
+    positional: bool,
     shape: Shape,
 }
 
@@ -612,6 +660,7 @@ fn push(out: &mut Vec<Contract>, name: Node, src: &str, head: String, exposure: 
         name_at: name.start_byte(),
         head,
         exposure,
+        positional: false,
         shape,
     });
 }
@@ -886,6 +935,15 @@ fn py_stmt(node: Node, src: &str, in_class: bool, out: &mut Vec<Contract>) {
             let fields = body.map_or_else(Vec::new, |b| py_fields(b, src));
             let exposure = py_exposure(text(name, src));
             push(out, name, src, h, exposure, Shape::Fields(fields));
+            if let Some(c) = out.last_mut() {
+                c.positional = node
+                    .child_by_field_name("superclasses")
+                    .is_some_and(|bases| {
+                        text(bases, src)
+                            .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                            .any(|x| matches!(x, "NamedTuple" | "namedtuple" | "tuple"))
+                    });
+            }
         }
         "expression_statement" if !in_class => {
             let Some(a) = node.named_child(0).filter(|a| a.kind() == "assignment") else {
@@ -897,6 +955,32 @@ fn py_stmt(node: Node, src: &str, in_class: bool, out: &mut Vec<Contract>) {
             else {
                 return;
             };
+            // A namedtuple factory describes one ordered layout, which
+            // callers can unpack without naming any of its components.
+            if let Some(call) = a.child_by_field_name("right").filter(|r| {
+                r.kind() == "call"
+                    && r.child_by_field_name("function")
+                        .is_some_and(|f| text(f, src).rsplit('.').next() == Some("namedtuple"))
+            }) {
+                let layout = Field {
+                    name: "".into(),
+                    key: tokens(call, src),
+                    shown: squash(text(call, src)),
+                    required: true,
+                };
+                push(
+                    out,
+                    left,
+                    src,
+                    head(a, Some(call), src),
+                    py_exposure(text(left, src)),
+                    Shape::Fields(vec![layout]),
+                );
+                if let Some(c) = out.last_mut() {
+                    c.positional = true;
+                }
+                return;
+            }
             let h = head(a, a.child_by_field_name("right"), src);
             push(
                 out,
@@ -1089,6 +1173,123 @@ mod tests {
 
     fn want(pairs: &[(&str, ContractKind)]) -> Vec<(String, ContractKind)> {
         pairs.iter().map(|(n, k)| (n.to_string(), *k)).collect()
+    }
+
+    fn one_field_change(path: &str, base: &str, tip: &str) -> ContractChange {
+        let got = contract_changes(path, base, tip, None).unwrap_or_else(|e| match e {});
+        assert_eq!(got.len(), 1, "{path}: {got:?}");
+        assert_eq!(got[0].kind, Fields, "{path}: {got:?}");
+        got.into_iter().next().expect("one change")
+    }
+
+    #[test]
+    fn only_positional_types_widen_on_removed_or_retyped_fields() {
+        let py = one_field_change(
+            "m.py",
+            "@dataclass\nclass User:\n    name: str\n    nickname: str = ''\n",
+            "@dataclass\nclass User:\n    name: str\n",
+        );
+        assert_eq!(py.fields, Some(vec!["nickname".into()]));
+
+        let go = one_field_change(
+            "o.go",
+            "package o\ntype Order struct {\n\tID int\n\tNote string\n}\n",
+            "package o\ntype Order struct {\n\tID int\n\tNote []byte\n}\n",
+        );
+        assert_eq!(go.fields, Some(vec!["Note".into()]));
+        for (path, base, tip) in [
+            (
+                "m.py",
+                "class P(NamedTuple):\n    x: int\n    y: int\n",
+                "class P(NamedTuple):\n    x: int\n",
+            ),
+            (
+                "m.py",
+                "P = namedtuple('P', 'x y')\n",
+                "P = namedtuple('P', 'x')\n",
+            ),
+            (
+                "P.java",
+                "public record P(int x, int y) {}\n",
+                "public record P(int x) {}\n",
+            ),
+        ] {
+            assert_eq!(one_field_change(path, base, tip).fields, None);
+        }
+    }
+
+    #[test]
+    fn field_changes_name_only_removed_or_retyped_fields() {
+        let removed = one_field_change(
+            "user.ts",
+            "export interface User { id: number; email: string }\n",
+            "export interface User { id: number }\n",
+        );
+        assert_eq!(removed.fields, Some(vec!["email".to_string()]));
+
+        let retyped = one_field_change(
+            "user.ts",
+            "export interface User { id: number; email: string }\n",
+            "export interface User { id: string; email: string }\n",
+        );
+        assert_eq!(retyped.fields, Some(vec!["id".to_string()]));
+
+        let added_required = one_field_change(
+            "user.ts",
+            "export interface User { id: number }\n",
+            "export interface User { id: number; age: number }\n",
+        );
+        assert_eq!(added_required.fields, None);
+
+        // Check required-ness before the key: removing `?` changes both.
+        let made_required = one_field_change(
+            "user.ts",
+            "export interface User { name?: string }\n",
+            "export interface User { name: string }\n",
+        );
+        assert_eq!(made_required.fields, None);
+
+        let tuple_removed = one_field_change(
+            "lib.rs",
+            "pub struct T(pub u8, pub u16);\n",
+            "pub struct T(pub u8);\n",
+        );
+        assert_eq!(tuple_removed.fields, None);
+
+        let quoted_removed = one_field_change(
+            "user.ts",
+            "export interface User { \"full-name\": string; id: number }\n",
+            "export interface User { id: number }\n",
+        );
+        assert_eq!(quoted_removed.fields, None);
+
+        // Names are sorted and duplicate declarations do not duplicate them.
+        let several = one_field_change(
+            "user.ts",
+            "export interface User { z: number; email: string; email: string; id: number }\n",
+            "export interface User { z: string }\n",
+        );
+        assert_eq!(
+            several.fields,
+            Some(vec!["email".to_string(), "id".to_string(), "z".to_string()])
+        );
+
+        assert_eq!(
+            kinds(
+                "user.ts",
+                "export interface User { id: number }\n",
+                "export interface User { id: number; age?: number }\n"
+            ),
+            want(&[])
+        );
+        assert_eq!(
+            kinds(
+                "user.go",
+                "package p\n\ntype User struct {\n\tID int\n}\n",
+                "package p\n\ntype User struct {\n\tID int\n\tAge int\n}\n"
+            ),
+            want(&[])
+        );
     }
 
     type Expected = &'static [(&'static str, ContractKind)];

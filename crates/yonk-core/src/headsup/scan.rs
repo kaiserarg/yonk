@@ -29,9 +29,12 @@
 //!    parameter, `new T()`, a literal, `this`/`self`, see the `receiver` module) and
 //!    is neither the class nor one of its subtypes or supertypes; those are
 //!    read from the target's files that mention the class (bead
-//!    yonk-vrhj). An unknown type still counts. Only uses inside
-//!    entities the target added or changed (against its merge base) become
-//!    notes.
+//!    yonk-vrhj). An unknown type still counts. A removed or retyped field
+//!    counts where the entity names it outside comments or may depend on
+//!    its position. An added or newly
+//!    required field counts at every use, since builders that never name it
+//!    may break too. Only uses inside entities the target added or changed
+//!    (against its merge base) become notes.
 //! 4. **Self notes.** The default branch's tip is scanned the same way
 //!    (every file): each use there whose entity this worktree has not changed
 //!    is a caller the agent has not updated yet, and becomes a note for the
@@ -487,6 +490,8 @@ struct Want {
     simple: String,
     /// The owning class or type of a member, by its simple name.
     owner: Option<String>,
+    /// Removed or retyped fields to check alongside positional uses.
+    fields: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -519,6 +524,7 @@ impl Wanted {
                 entity: c.change.entity.clone(),
                 simple: simple.to_string(),
                 owner: owner.map(str::to_string),
+                fields: c.change.fields.clone(),
             });
         }
         w
@@ -1004,7 +1010,13 @@ fn file_uses(path: &str, src: &str, wanted: &Wanted, hier: &dyn Related) -> Vec<
         return Vec::new();
     };
     let simple: HashSet<&str> = wants.iter().map(|w| w.simple.as_str()).collect();
-    let scan = walk_file(fam, &parsed.tree, src, &simple);
+    let scan = walk_file(
+        fam,
+        &parsed.tree,
+        src,
+        &simple,
+        wants.iter().any(|w| w.fields.is_some()),
+    );
     let defined: HashSet<&str> = parsed
         .entities
         .iter()
@@ -1147,24 +1159,130 @@ fn file_uses(path: &str, src: &str, wanted: &Wanted, hier: &dyn Related) -> Vec<
         }
         let w = wants[wi];
         let ent = enclosing(&parsed.entities, off);
-        let (name, text) = match ent {
-            Some(e) => (
-                e.name.clone(),
-                src.get(e.span.clone()).unwrap_or_default().to_string(),
-            ),
-            None => (TOP_LEVEL.to_string(), line_text(src, off).to_string()),
+        let (name, range) = match ent {
+            Some(e) => (e.name.clone(), e.span.clone()),
+            None => (TOP_LEVEL.to_string(), line_range(src, off)),
         };
         if path == w.path && (name == w.entity || ent.is_some_and(|e| covers(&e.name, &w.entity))) {
             continue; // inside the changed entity itself
         }
+        if w.fields.as_ref().is_some_and(|fs| {
+            !fs.is_empty()
+                && !fs
+                    .iter()
+                    .any(|f| mentions_field(src, range.clone(), &scan.comments, f))
+                && !positional_site(fam, &parsed.tree, src, off)
+        }) {
+            // A top-level use checks only its one line, so a field named on
+            // another line of the same statement is a known, acceptable miss.
+            continue;
+        }
         seen.entry((w.change, name.clone())).or_insert_with(|| Use {
             change: w.change,
             entity: name,
-            text,
+            text: src.get(range).unwrap_or_default().to_string(),
             line: line_of(src, off),
         });
     }
     seen.into_values().collect()
+}
+
+fn mentions_field(
+    src: &str,
+    mut range: std::ops::Range<usize>,
+    comments: &[std::ops::Range<usize>],
+    field: &str,
+) -> bool {
+    let first = comments.partition_point(|c| c.end <= range.start);
+    for c in comments.iter().skip(first) {
+        if c.start >= range.end {
+            break;
+        }
+        if src
+            .get(range.start..c.start)
+            .is_some_and(|s| mentions_word(s, field))
+        {
+            return true;
+        }
+        range.start = c.end;
+    }
+    src.get(range).is_some_and(|s| mentions_word(s, field))
+}
+
+/// A positional constructor or escaped Python class can depend on field order.
+fn positional_site(fam: Fam, tree: &Tree, src: &str, off: usize) -> bool {
+    if fam == Fam::Ts {
+        return false;
+    }
+    let Some(mut n) = tree.root_node().descendant_for_byte_range(off, off) else {
+        return true;
+    };
+    while let Some(p) = n.parent() {
+        match (fam, p.kind()) {
+            (
+                Fam::Go,
+                "qualified_type"
+                | "generic_type"
+                | "selector_expression"
+                | "slice_type"
+                | "array_type"
+                | "implicit_length_array_type"
+                | "map_type",
+            ) => {}
+            (Fam::Go, "composite_literal") => {
+                if matches!(
+                    n.kind(),
+                    "slice_type" | "array_type" | "implicit_length_array_type" | "map_type"
+                ) {
+                    return true;
+                }
+                return p.child_by_field_name("body").map_or(true, |body| {
+                    body.named_children(&mut body.walk())
+                        .any(|e| e.kind() == "literal_element")
+                });
+            }
+            (Fam::Go, "call_expression") => return p.child_by_field_name("function") == Some(n),
+            (Fam::Go, _) => return false,
+            (Fam::Py, "attribute") => {
+                if p.child_by_field_name("object") == Some(n) {
+                    return false;
+                }
+            }
+            (Fam::Py, "type" | "except_clause") => return false,
+            (Fam::Py, "parenthesized_expression" | "tuple") => {}
+            (Fam::Py, "argument_list") => {
+                return !p
+                    .parent()
+                    .and_then(|call| call.child_by_field_name("function"))
+                    .and_then(|f| src.get(f.byte_range()))
+                    .is_some_and(|f| matches!(f, "isinstance" | "issubclass"))
+            }
+            (Fam::Py, "call") => {
+                return p.child_by_field_name("arguments").map_or(true, |args| {
+                    args.named_children(&mut args.walk())
+                        .any(|a| !matches!(a.kind(), "keyword_argument" | "comment"))
+                })
+            }
+            _ => return true,
+        }
+        n = p;
+    }
+    true
+}
+
+/// Whether `text` mentions `word` with non-identifier bytes on both sides.
+fn mentions_word(text: &str, word: &str) -> bool {
+    fn word_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')
+    }
+
+    !word.is_empty()
+        && text.match_indices(word).any(|(start, _)| {
+            let end = start + word.len();
+            let before = text.get(..start).and_then(|s| s.as_bytes().last());
+            let after = text.get(end..).and_then(|s| s.as_bytes().first());
+            !before.is_some_and(|&b| word_byte(b)) && !after.is_some_and(|&b| word_byte(b))
+        })
 }
 
 /// Whether entity `outer` is `inner` or holds it (`Class` holds
@@ -1195,7 +1313,7 @@ fn line_of(src: &str, off: usize) -> u32 {
     u32::try_from(n + 1).unwrap_or(u32::MAX)
 }
 
-fn line_text(src: &str, off: usize) -> &str {
+fn line_range(src: &str, off: usize) -> std::ops::Range<usize> {
     let start = src
         .get(..off)
         .and_then(|s| s.rfind('\n'))
@@ -1204,11 +1322,12 @@ fn line_text(src: &str, off: usize) -> &str {
         .get(off..)
         .and_then(|s| s.find('\n'))
         .map_or(src.len(), |i| off + i);
-    src.get(start..end).unwrap_or_default()
+    start..end
 }
 
 /// What one walk of a file collects.
 struct FileScan<'a> {
+    comments: Vec<std::ops::Range<usize>>,
     bindings: Vec<Binding<'a>>,
     qualified: Vec<Qualified<'a>>,
     /// Byte ranges of import statements (and CommonJS `require`
@@ -1221,8 +1340,15 @@ struct FileScan<'a> {
 
 /// One depth-first walk: imports and `obj.prop` accesses whose `prop` is in
 /// `props`. Iterative, so deep trees don't overflow the stack.
-fn walk_file<'a>(fam: Fam, tree: &'a Tree, src: &'a str, props: &HashSet<&str>) -> FileScan<'a> {
+fn walk_file<'a>(
+    fam: Fam,
+    tree: &'a Tree,
+    src: &'a str,
+    props: &HashSet<&str>,
+    collect_comments: bool,
+) -> FileScan<'a> {
     let mut out = FileScan {
+        comments: Vec::new(),
         bindings: Vec::new(),
         qualified: Vec::new(),
         imports: Vec::new(),
@@ -1233,6 +1359,17 @@ fn walk_file<'a>(fam: Fam, tree: &'a Tree, src: &'a str, props: &HashSet<&str>) 
     loop {
         let node = cursor.node();
         let mut descend = true;
+        if collect_comments
+            && (node.kind().contains("comment")
+                || (fam == Fam::Py
+                    && node.kind() == "expression_statement"
+                    && node
+                        .named_child(0)
+                        .is_some_and(|n| matches!(n.kind(), "string" | "concatenated_string"))))
+        {
+            out.comments.push(node.byte_range());
+            descend = false;
+        }
         match (fam, node.kind()) {
             (Fam::Ts, "import_statement") => {
                 ts_import(node, src, &mut out.bindings);
@@ -1947,6 +2084,7 @@ mod tests {
                 before: None,
                 after: None,
                 new_name: None,
+                fields: None,
             },
         }]);
         type Case<'a> = (&'a str, &'a str, Vec<(&'a str, u32)>);
@@ -1987,6 +2125,246 @@ mod tests {
         }
     }
 
+    fn check_field_use(
+        path: &str,
+        entity: &str,
+        field: &str,
+        use_path: &str,
+        src: &str,
+        expected: bool,
+    ) {
+        let wants = Wanted::from_changes(&[ScannedChange {
+            path: path.into(),
+            change: ContractChange {
+                entity: entity.into(),
+                kind: ContractKind::Fields,
+                before: None,
+                after: None,
+                new_name: None,
+                fields: Some(vec![field.into()]),
+            },
+        }]);
+        let got = file_uses(use_path, src, &wants, &Unrelated);
+        assert_eq!(got.len(), usize::from(expected), "{src}");
+    }
+
+    #[test]
+    fn field_change_skips_unaffected_uses_py_go() {
+        for (expr, expected) in [
+            ("o.ID", false),
+            ("Order{ID: 1}", false),
+            ("new(Order)", false),
+            ("o.Note", true),
+            ("Order{1, \"x\"}", true),
+            ("[]Order{{7,\"x\"}}", true),
+            ("Order(x)", true),
+        ] {
+            check_field_use(
+                "o.go",
+                "Order",
+                "Note",
+                "use.go",
+                &format!("package o\nfunc ID(o Order) int {{ return {expr} }}\n"),
+                expected,
+            );
+        }
+        for (expr, expected) in [
+            ("u.name", false),
+            ("User(name='a')", false),
+            ("User.from_row(row)", false),
+            ("isinstance(u, User)", false),
+            ("u.nickname", true),
+            ("User('a','b')", true),
+            ("map(User, rows)", true),
+            ("User(*args)", true),
+            ("User(**kw)", true),
+        ] {
+            check_field_use(
+                "m.py",
+                "User",
+                "nickname",
+                "u.py",
+                &format!("from m import User\ndef show(u: User): return {expr}\n"),
+                expected,
+            );
+        }
+        for (args, expected) in [("1, \"x\"", true), ("ID: 1", false)] {
+            let src=format!("package app\nimport \"example.org/pkg\"\nfunc Make() any {{ return pkg.Order{{{args}}} }}\n");
+            check_field_use("pkg/o.go", "Order", "Note", "use.go", &src, expected);
+        }
+        for (args, expected) in [("'a','b'", true), ("name='a'", false)] {
+            check_field_use(
+                "m.py",
+                "User",
+                "nickname",
+                "u.py",
+                &format!("import m\ndef show(): return m.User({args})\n"),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn comment_mention_does_not_note() {
+        for comment in ["// email is gone", "/* email */"] {
+            let src=format!("import {{ User }} from './user';\nfunction show(u: User) {{ {comment}\n return u.id; }}\n");
+            check_field_use("user.ts", "User", "email", "mail.ts", &src, false);
+        }
+        for (body, expected) in [
+            ("# email\n    return u.id", false),
+            ("'email'\n    return u.id", false),
+            ("return getattr(u, 'email')", true),
+            ("return u['email']", true),
+        ] {
+            check_field_use(
+                "m.py",
+                "User",
+                "email",
+                "u.py",
+                &format!("from m import User\ndef show(u: User):\n    {body}\n"),
+                expected,
+            );
+        }
+        check_field_use(
+            "o.go",
+            "Order",
+            "Note",
+            "use.go",
+            "package o\nfunc ID(o Order) int { // Note\n return o.ID }\n",
+            false,
+        );
+    }
+
+    /// Positional construction never names the removed field.
+    #[test]
+    fn positional_construction_is_noted_when_a_field_is_removed() {
+        use crate::headsup::contract::contract_changes;
+        let cases = [
+            (
+                "m.py",
+                "@dataclass\nclass User:\n    name: str\n    nickname: str = ''\n",
+                "@dataclass\nclass User:\n    name: str\n",
+                "u.py",
+                "from m import User\n\ndef make():\n    return User('Ada', 'nick')\n",
+                "make",
+            ),
+            (
+                "o.go",
+                "package o\ntype Order struct {\n\tID int\n\tNote string\n}\n",
+                "package o\ntype Order struct {\n\tID int\n}\n",
+                "use.go",
+                "package o\n\nfunc Make() Order {\n\treturn Order{7, \"rush\"}\n}\n",
+                "Make",
+            ),
+        ];
+        for (path, base, tip, use_path, src, want) in cases {
+            let changes = contract_changes(path, base, tip, None).unwrap_or_else(|e| match e {});
+            let scanned: Vec<ScannedChange> = changes
+                .into_iter()
+                .map(|change| ScannedChange {
+                    path: path.to_string(),
+                    change,
+                })
+                .collect();
+            let wants = Wanted::from_changes(&scanned);
+            let got: Vec<String> = file_uses(use_path, src, &wants, &Unrelated)
+                .into_iter()
+                .map(|u| u.entity)
+                .collect();
+            assert_eq!(got, vec![want.to_string()], "{path}");
+        }
+    }
+
+    #[test]
+    fn field_change_notes_only_entities_that_name_the_field() {
+        let src = "import { User } from './user';\n\
+                   export function sendMail(u: User) { return u.email; }\n\
+                   export function showId(u: User) { return u.id; }\n\
+                   export function rename(u: User) { return u.emailAddress; }\n";
+        for (fields, want) in [
+            (Some(vec!["email".to_string()]), vec!["sendMail"]),
+            (None, vec!["rename", "sendMail", "showId"]),
+        ] {
+            let wants = Wanted::from_changes(&[ScannedChange {
+                path: "src/user.ts".to_string(),
+                change: ContractChange {
+                    entity: "User".to_string(),
+                    kind: ContractKind::Fields,
+                    before: None,
+                    after: None,
+                    new_name: None,
+                    fields: fields.clone(),
+                },
+            }]);
+            let mut got: Vec<String> = file_uses("src/mail.ts", src, &wants, &Unrelated)
+                .into_iter()
+                .map(|u| u.entity)
+                .collect();
+            got.sort();
+            assert_eq!(got, want, "fields: {fields:?}");
+        }
+
+        assert!(mentions_word("π.sendMail(u.email)", "email"));
+        assert!(!mentions_word("u.emailAddress", "email"));
+        assert!(!mentions_word("u.my_email", "email"));
+        assert!(!mentions_word("u.$email", "email"));
+        assert!(!mentions_word("u.email$", "email"));
+    }
+
+    #[test]
+    fn removed_field_narrows_notes_but_required_addition_widens_them() {
+        let tmp = TempDir::new("headsup-scan-fields");
+        let base_user = "export interface User { id: number; email: string }\n";
+        let mail = "import { User } from './user';\n\
+                    export function sendMail(u: User) { return u.email; }\n\
+                    export function showId(u: User) { return u.id; }\n";
+        let (_repo, wts) = fixture(
+            &tmp,
+            &[("src/user.ts", base_user)],
+            &[("a", &[]), ("b", &[("src/mail.ts", mail)])],
+        );
+
+        write(
+            &wts[0],
+            &[("src/user.ts", "export interface User { id: number }\n")],
+        );
+        let removed = scan(&opts(&wts[0])).unwrap();
+        assert_eq!(removed.changes.len(), 1, "{removed:#?}");
+        assert_eq!(
+            removed.changes[0].change.fields,
+            Some(vec!["email".to_string()])
+        );
+        let targets: Vec<&str> = removed
+            .notes
+            .iter()
+            .map(|n| n.target.entity.as_str())
+            .collect();
+        assert_eq!(targets, ["src/mail.ts::sendMail"], "{removed:#?}");
+        assert!(removed.self_notes.is_empty(), "{removed:#?}");
+
+        write(
+            &wts[0],
+            &[(
+                "src/user.ts",
+                "export interface User { id: number; email: string; age: number }\n",
+            )],
+        );
+        let required = scan(&opts(&wts[0])).unwrap();
+        assert_eq!(required.changes.len(), 1, "{required:#?}");
+        assert_eq!(required.changes[0].change.fields, None);
+        let mut targets: Vec<&str> = required
+            .notes
+            .iter()
+            .map(|n| n.target.entity.as_str())
+            .collect();
+        targets.sort_unstable();
+        assert_eq!(
+            targets,
+            ["src/mail.ts::sendMail", "src/mail.ts::showId"],
+            "{required:#?}"
+        );
+    }
+
     /// CommonJS `require` (and TypeScript's `import x = require(..)`)
     /// imports count like ES imports: destructured, renamed, a namespace
     /// object, a member of the call, or the call itself; another module's
@@ -2001,6 +2379,7 @@ mod tests {
                 before: None,
                 after: None,
                 new_name: None,
+                fields: None,
             },
         }]);
         type Case<'a> = (&'a str, &'a str, &'a str, Vec<(&'a str, u32)>);
@@ -2381,6 +2760,7 @@ mod tests {
                 before: None,
                 after: None,
                 new_name: None,
+                fields: None,
             },
         }])
     }
