@@ -20,6 +20,7 @@ mod check_cmd;
 mod claim_board;
 mod claims_cmd;
 mod completions;
+mod conflict_hook;
 mod conflicts_cmd;
 mod context;
 mod daemon;
@@ -199,6 +200,10 @@ pub(crate) fn not_implemented(cmd: &str) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    let argv: Vec<_> = std::env::args_os().collect();
+    if conflict_hook::requested(&argv) {
+        return conflict_hook::run();
+    }
     // With --json, errors are also a `yonk/error` document on stdout.
     let json = capabilities::json_requested(std::env::args_os());
     let (cli, session) = match agent_out::parse::<Cli>(|c| &c.out) {
