@@ -127,6 +127,10 @@ Options:
 - [`yonk conflicts`](#yonk-conflicts): After a conflicted merge: list the open conflict packets, or show one in full with `yonk conflicts <path>` (the conflicted functions, each block's ours/base/theirs and both sides' commit subjects)
 - [`yonk resolve`](#yonk-resolve): After a conflicted merge: fix one conflicted function (`<path>::<entity> --with <file|->`, `--take ours|theirs|union`, or `--resolver <cmd>`), or several by short id (`<path> c1=ours c2=@fix.py`), re-check the file, stage it once clean. Exits 2 with reasons as JSON if refused
 - [`yonk env`](#yonk-env): Per-worktree services from docker-compose, on ports unique to the branch
+- [`yonk env hook`](#yonk-env-hook): Reconcile linked worktrees after a Git event (best effort)
+- [`yonk env hooks`](#yonk-env-hooks): Manage automatic worktree environment hooks
+- [`yonk env hooks install`](#yonk-env-hooks-install): Install automatic environment reconciliation
+- [`yonk env hooks uninstall`](#yonk-env-hooks-uninstall): Remove Yonk environment hook blocks
 - [`yonk env up`](#yonk-env-up): Start this worktree's compose services on ports unique to its branch
 - [`yonk env down`](#yonk-env-down): Stop this worktree's compose services
 - [`yonk env router`](#yonk-env-router): Serve each branch's app at http://<branch>.localhost:<port>/
@@ -1768,6 +1772,8 @@ Per-worktree services from docker-compose, on ports unique to the branch
 Usage: yonk env [OPTIONS] <COMMAND>
 
 Commands:
+  hook    Reconcile linked worktrees after a Git event (best effort)
+  hooks   Manage automatic worktree environment hooks
   up      Start this worktree's compose services on ports unique to its branch
   down    Stop this worktree's compose services
   router  Serve each branch's app at http://<branch>.localhost:<port>/
@@ -1785,6 +1791,98 @@ Example:
 
 ```bash
 yonk env --help
+```
+
+## `yonk env hook`
+
+Reconcile linked worktrees after a Git event (best effort)
+
+```text
+Usage: yonk env hook [OPTIONS] [ARGS]...
+
+Arguments:
+  [ARGS]...
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk env hook --help
+```
+
+## `yonk env hooks`
+
+Manage automatic worktree environment hooks
+
+```text
+Usage: yonk env hooks [OPTIONS] <COMMAND>
+
+Commands:
+  install    Install automatic environment reconciliation
+  uninstall  Remove Yonk environment hook blocks
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk env hooks --help
+```
+
+## `yonk env hooks install`
+
+Install automatic environment reconciliation
+
+```text
+Usage: yonk env hooks install [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk env hooks install --help
+```
+
+## `yonk env hooks uninstall`
+
+Remove Yonk environment hook blocks
+
+```text
+Usage: yonk env hooks uninstall [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk env hooks uninstall --help
 ```
 
 ## `yonk env up`

@@ -1284,6 +1284,65 @@
       "writes": "the conflicted file, its packet under .git/yonk/conflicts, and the index (`git add`) once the file is clean"
     },
     {
+      "about": "Reconcile linked worktrees after a Git event (best effort)",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused because this command changes the environment or Git hooks",
+      "exit_codes": {
+        "0": "success"
+      },
+      "flags": [
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "env hook",
+      "usage": "yonk env hook [OPTIONS] [ARGS]...",
+      "writes": "reconciles worktree services, volumes, databases and environment registries"
+    },
+    {
+      "about": "Install automatic environment reconciliation",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused because this command changes the environment or Git hooks",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "env hooks install",
+      "usage": "yonk env hooks install [OPTIONS]",
+      "writes": "updates Git environment hooks"
+    },
+    {
+      "about": "Remove Yonk environment hook blocks",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused because this command changes the environment or Git hooks",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "env hooks uninstall",
+      "usage": "yonk env hooks uninstall [OPTIONS]",
+      "writes": "updates Git environment hooks"
+    },
+    {
       "about": "Start this worktree's compose services on ports unique to its branch",
       "changes_files": true,
       "dry_run": "preview",

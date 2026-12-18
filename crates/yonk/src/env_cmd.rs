@@ -71,6 +71,13 @@ pub struct EnvArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum EnvCmd {
+    /// Reconcile linked worktrees after a Git event (best effort).
+    Hook { args: Vec<String> },
+    /// Manage automatic worktree environment hooks.
+    Hooks {
+        #[command(subcommand)]
+        action: Hooks,
+    },
     /// Start this worktree's compose services on ports unique to its branch.
     Up(UpArgs),
     /// Stop this worktree's compose services.
@@ -169,6 +176,8 @@ pub struct DownArgs {
 
 /// The Docker boundary: everything `yonk env` asks of `docker compose`.
 pub trait Compose {
+    fn list_projects(&self) -> Result<Vec<String>>;
+    fn down_volumes(&self, project: &str, file: Option<&Path>) -> Result<()>;
     /// The normalized compose model as JSON (`docker compose config --format json`).
     fn config(&self, dir: &Path, project: &str, files: &[PathBuf]) -> Result<String>;
     /// Start the services of `file` under `project`, detached.
@@ -257,11 +266,13 @@ pub fn exec_args(t: &ExecTarget<'_>, env_names: &[&str], cmd: &[String]) -> Vec<
 /// The real `docker` CLI (`$YONK_DOCKER` overrides the binary).
 pub struct DockerCli {
     bin: OsString,
+    quiet: bool,
 }
 
 impl DockerCli {
     pub fn from_env() -> Self {
         DockerCli {
+            quiet: false,
             bin: std::env::var_os("YONK_DOCKER").unwrap_or_else(|| "docker".into()),
         }
     }
@@ -296,10 +307,11 @@ impl DockerCli {
     }
 
     fn run(&self, args: &[OsString]) -> Result<()> {
-        let status = self
-            .command(args)
-            .status()
-            .map_err(|e| self.spawn_error(e, args))?;
+        let mut command = self.command(args);
+        if self.quiet {
+            command.stdout(Stdio::null()).stdin(Stdio::null());
+        }
+        let status = command.status().map_err(|e| self.spawn_error(e, args))?;
         if !status.success() {
             bail!("{} failed ({status})", self.describe(args));
         }
@@ -308,6 +320,31 @@ impl DockerCli {
 }
 
 impl Compose for DockerCli {
+    fn list_projects(&self) -> Result<Vec<String>> {
+        let out = Command::new(&self.bin)
+            .args(["compose", "ls", "--all", "--format", "json"])
+            .output()?;
+        if !out.status.success() {
+            bail!(
+                "docker compose ls: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        if out.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Ok(vec![]);
+        }
+        let rows: Option<Vec<Value>> = serde_json::from_slice(&out.stdout)?;
+        Ok(rows
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| v["Name"].as_str().map(String::from))
+            .collect())
+    }
+    fn down_volumes(&self, project: &str, file: Option<&Path>) -> Result<()> {
+        let mut args = down_args(project, file);
+        args.push("-v".into());
+        self.run(&args)
+    }
     fn config(&self, dir: &Path, project: &str, files: &[PathBuf]) -> Result<String> {
         let args = config_args(dir, project, files);
         let out = self
@@ -476,7 +513,16 @@ fn registry_path_from(
 }
 
 fn git(args: &[&str]) -> Result<String> {
+    git_at(Path::new("."), args)
+}
+fn git_at(dir: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&git_bytes_at(dir, args)?)
+        .trim()
+        .to_string())
+}
+fn git_bytes_at(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("git")
+        .current_dir(dir)
         .args(args)
         .output()
         .with_context(|| format!("running git {}", args.join(" ")))?;
@@ -487,7 +533,7 @@ fn git(args: &[&str]) -> Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(out.stdout)
 }
 
 /// True if nothing on this machine is listening on `port`.
@@ -498,6 +544,21 @@ fn host_port_free(port: u16) -> bool {
 pub fn run(args: EnvArgs) -> Result<ExitCode> {
     let docker = DockerCli::from_env();
     match args.cmd {
+        EnvCmd::Hook { args } => Ok(hook_main(
+            &args,
+            Path::new("."),
+            &DockerCli {
+                quiet: true,
+                ..docker
+            },
+        )),
+        EnvCmd::Hooks { action } => {
+            edit_hooks(
+                Path::new(&git(&["rev-parse", "--git-path", "hooks"])?),
+                matches!(action, Hooks::Install),
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
         EnvCmd::Up(a) => {
             let ctx = Ctx::detect(a.branch.clone())?;
             up_with(
@@ -700,6 +761,9 @@ pub fn up_with(
     } else {
         with_registry(&ctx.registry, |reg| {
             let plan = compose::plan(&model, &project, &ctx.env_id, reg, range, &mut *is_free)?;
+            let mut manual = load_manual(&ctx.registry)?;
+            manual.insert(ctx.env_id.clone(), project.clone());
+            save_manual(&ctx.registry, &manual)?;
             Ok((plan, reg.clone()))
         })?
     };
@@ -1077,7 +1141,7 @@ pub fn down_with(
     let file = compose_file.is_file().then_some(compose_file.as_path());
     if !args.no_db {
         if let Some(f) = file {
-            drop_dbs(docker, ctx, &project, f, out);
+            drop_dbs(docker, &ctx.root, &ctx.env_id, &project, f, out);
         }
     }
     let stopped = docker.down(&project, file);
@@ -1093,7 +1157,15 @@ pub fn down_with(
     // down` fails: the reservation lives in yonk's registry, not in docker,
     // and a dead daemon must not pin ports forever. The failure is still
     // reported (non-zero exit) since containers may be holding the ports.
-    let released = with_registry(&ctx.registry, |reg| Ok(reg.release(&ctx.env_id)))?;
+    let released = with_registry(&ctx.registry, |reg| {
+        if stopped.is_ok() {
+            let mut manual = load_manual(&ctx.registry)?;
+            if manual.remove(&ctx.env_id).is_some() {
+                save_manual(&ctx.registry, &manual)?;
+            }
+        }
+        Ok(reg.release(&ctx.env_id))
+    })?;
     for f in ["compose.json", "ports.env"] {
         let _ = fs::remove_file(out_dir.join(f));
     }
@@ -1114,13 +1186,20 @@ pub fn down_with(
 /// warning, not an error: the database lives in the worktree's own volume
 /// and the next `env up` reuses it, while a hard error would make `down`
 /// fail forever once the containers are already stopped (or docker is gone).
-fn drop_dbs(docker: &dyn Compose, ctx: &Ctx, project: &str, file: &Path, out: &mut dyn Write) {
+fn drop_dbs(
+    docker: &dyn Compose,
+    root: &Path,
+    env_id: &str,
+    project: &str,
+    file: &Path,
+    out: &mut dyn Write,
+) {
     let targets = fs::read_to_string(file)
         .with_context(|| format!("reading {}", file.display()))
         .and_then(|text| {
             let model: Value = serde_json::from_str(&text)
                 .with_context(|| format!("{} is not valid JSON", file.display()))?;
-            pg_targets(&model, &ctx.env_id)
+            pg_targets(&model, env_id)
         });
     let targets = match targets {
         Ok(t) => t,
@@ -1131,7 +1210,7 @@ fn drop_dbs(docker: &dyn Compose, ctx: &Ctx, project: &str, file: &Path, out: &m
     };
     for (_, plan) in targets {
         let target = ExecTarget {
-            dir: &ctx.root,
+            dir: root,
             project,
             file,
             service: &plan.service,
@@ -1168,13 +1247,7 @@ fn with_registry<R>(path: &Path, f: impl FnOnce(&mut PortRegistry) -> Result<R>)
     let before = reg.clone();
     let result = f(&mut reg)?;
     if reg != before {
-        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
-        let text = serde_json::to_string_pretty(&reg)? + "\n";
-        let res = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path));
-        if res.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        res.with_context(|| format!("writing {}", path.display()))?;
+        save_json(path, serde_json::to_string_pretty(&reg)?)?;
     }
     Ok(result)
 }
@@ -1196,12 +1269,721 @@ fn lock_registry_within(registry: &Path, timeout: Duration) -> Result<Lock> {
     })
 }
 
+use yonk_core::env::lifecycle::{
+    self, EnvRecord, EnvState, GitSnapshot, HookEvent, LifecycleError, Runtime, Worktree,
+};
+
+#[derive(Subcommand, Debug)]
+pub enum Hooks {
+    /// Install automatic environment reconciliation.
+    Install,
+    /// Remove Yonk environment hook blocks.
+    Uninstall,
+}
+
+fn edit_hooks(dir: &Path, install: bool) -> Result<()> {
+    if install {
+        fs::create_dir_all(dir)?;
+    }
+    for (name, event) in [
+        ("post-checkout", HookEvent::PostCheckout),
+        ("post-merge", HookEvent::PostMerge),
+        ("reference-transaction", HookEvent::ReferenceTransaction),
+    ] {
+        let path = dir.join(name);
+        let old = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let block = lifecycle::hook_block(event);
+        let start = block.lines().next().context("missing start marker")?;
+        let end = block.lines().last().context("missing end marker")?;
+        let mut inside = false;
+        let mut rest = String::new();
+        for line in old.split_inclusive('\n') {
+            if line.trim_end() == start {
+                inside = true;
+            } else if inside && line.trim_end() == end {
+                inside = false;
+            } else if !inside {
+                rest.push_str(line);
+            }
+        }
+        if inside {
+            eprintln!("yonk env: unterminated block in {}", path.display());
+            continue;
+        }
+        if install {
+            fs::write(
+                &path,
+                lifecycle::install_hook((!old.is_empty()).then_some(&old), event),
+            )?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+            }
+        } else if rest != old {
+            if rest.trim().is_empty()
+                || (rest.trim().starts_with("#!") && rest.trim().lines().count() == 1)
+            {
+                fs::remove_file(path)?;
+            } else {
+                fs::write(path, rest)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_worktrees(raw: &[u8]) -> Vec<Worktree> {
+    let fields: Vec<_> = raw.split(|&b| b == 0).collect();
+    fields
+        .split(|f| f.is_empty())
+        .skip(1)
+        .filter_map(|entry| {
+            let (path, fields) = entry.split_first()?;
+            let path = path.strip_prefix(b"worktree ")?;
+            #[cfg(unix)]
+            let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
+            #[cfg(not(unix))]
+            let path = String::from_utf8_lossy(path).into_owned();
+            let mut w = Worktree {
+                path: path.into(),
+                tip: String::new(),
+                branch: None,
+            };
+            for f in fields {
+                let f = String::from_utf8_lossy(f);
+                if f == "bare" || f == "prunable" || f.starts_with("prunable ") {
+                    return None;
+                }
+                if let Some(v) = f.strip_prefix("HEAD ") {
+                    w.tip = v.into();
+                }
+                if let Some(v) = f.strip_prefix("branch refs/heads/") {
+                    w.branch = Some(v.into());
+                }
+            }
+            Some(w)
+        })
+        .collect()
+}
+
+fn snapshot(dir: &Path, common: &Path) -> Result<GitSnapshot> {
+    let read = |args: &[&str]| git_at(dir, args);
+    let mut g = GitSnapshot {
+        repo: repo_name(common),
+        clone_id: common.display().to_string(),
+        postgres: true,
+        ..Default::default()
+    };
+    for line in read(&[
+        "for-each-ref",
+        "--format=%(refname:strip=2) %(objectname)",
+        "refs/heads/",
+    ])?
+    .lines()
+    {
+        let (b, t) = line.split_once(' ').context("invalid branch tip")?;
+        g.branch_tips.insert(b.into(), t.into());
+    }
+    let origin = read(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).ok();
+    let target = origin
+        .as_deref()
+        .and_then(|s| s.strip_prefix("refs/remotes/origin/"))
+        .into_iter()
+        .chain(["main", "master"])
+        .find(|b| g.branch_tips.contains_key(*b))
+        .context("cannot determine target branch")?;
+    g.merged_into_target = read(&[
+        "for-each-ref",
+        "--merged",
+        &format!("refs/heads/{target}"),
+        "--format=%(refname:strip=2)",
+        "refs/heads/",
+    ])?
+    .lines()
+    .map(String::from)
+    .collect();
+    g.worktrees = parse_worktrees(&git_bytes_at(
+        dir,
+        &["worktree", "list", "--porcelain", "-z"],
+    )?);
+    g.worktrees.retain(|w| w.branch.as_deref() != Some(target));
+    Ok(g)
+}
+
+fn hook_main(args: &[String], dir: &Path, docker: &dyn Compose) -> ExitCode {
+    hook_main_with(args, dir, docker, &registry_path)
+}
+fn hook_main_with(
+    args: &[String],
+    dir: &Path,
+    docker: &dyn Compose,
+    registry_path: &dyn Fn(&Path) -> PathBuf,
+) -> ExitCode {
+    let run = || -> Result<()> {
+        let Some((event, tail)) = args.split_first() else {
+            bail!("missing hook event")
+        };
+        match event.as_str() {
+            "post-checkout" => {
+                if lifecycle::parse_post_checkout(tail)? == lifecycle::CheckoutEvent::Ignore {
+                    return Ok(());
+                }
+            }
+            "post-merge" => {}
+            "reference-transaction" => {
+                if tail != ["committed"] {
+                    return Ok(());
+                }
+            }
+            _ => bail!("unknown hook {event}"),
+        }
+        let common = dir
+            .join(git_at(dir, &["rev-parse", "--git-common-dir"])?)
+            .canonicalize()?;
+        hook_with(dir, &common, &registry_path(&common), docker)?;
+        Ok(())
+    };
+    if let Err(e) = run() {
+        eprintln!("yonk env hook: {e:#}");
+    }
+    ExitCode::SUCCESS
+}
+
+fn owned_orphans(
+    names: Vec<String>,
+    git: &GitSnapshot,
+    state: &EnvState,
+    ports: &PortRegistry,
+    manual: &Manual,
+) -> Vec<String> {
+    let owned: std::collections::BTreeSet<_> = git
+        .branch_tips
+        .keys()
+        .chain(state.envs.values().map(|r| &r.branch))
+        .map(|b| compose::project_name(&git.repo, b, &git.clone_id))
+        .collect();
+    let prefix = format!("{}#", git.clone_id);
+    let protected: std::collections::BTreeSet<_> = ports
+        .envs
+        .keys()
+        .filter_map(|k| k.strip_prefix(&prefix))
+        .map(|b| compose::project_name(&git.repo, b, &git.clone_id))
+        .chain(manual.values().cloned())
+        .collect();
+    names
+        .into_iter()
+        .filter(|n| owned.contains(n) && !protected.contains(n))
+        .collect()
+}
+
+// Portless projects have no reservation. Track manual ownership under
+// the same lock so hooks can exclude them before any destructive action.
+type Manual = std::collections::BTreeMap<String, String>;
+fn manual_path(registry: &Path) -> PathBuf {
+    registry.with_extension("manual.json")
+}
+fn load_manual(registry: &Path) -> Result<Manual> {
+    match fs::read(manual_path(registry)) {
+        Ok(b) if b.iter().all(u8::is_ascii_whitespace) => Ok(Manual::new()),
+        Ok(b) => serde_json::from_slice(&b).context("invalid manual environment registry"),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Manual::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+fn save_manual(registry: &Path, manual: &Manual) -> Result<()> {
+    save_json(
+        &manual_path(registry),
+        serde_json::to_string_pretty(manual)?,
+    )
+}
+
+fn save_json(path: &Path, text: String) -> Result<()> {
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let res = fs::write(&tmp, text + "\n").and_then(|()| fs::rename(&tmp, path));
+    if res.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    res.with_context(|| format!("writing {}", path.display()))
+}
+
+fn hook_with(
+    dir: &Path,
+    common: &Path,
+    registry: &Path,
+    docker: &dyn Compose,
+) -> Result<lifecycle::Report> {
+    fs::create_dir_all(registry.parent().context("missing registry directory")?)?;
+    let _lock = lock_registry(registry)?;
+    let root = common.join("yonk");
+    fs::create_dir_all(&root)?;
+    let path = root.join("env-state.json");
+    let _repo_lock = Lock::acquire(&path)?;
+    let mut state: EnvState = match fs::read(&path) {
+        Ok(b) if b.iter().all(u8::is_ascii_whitespace) => Default::default(),
+        Ok(b) => serde_json::from_slice(&b).context("invalid env-state.json")?,
+        Err(e) if e.kind() == ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.into()),
+    };
+    let manual = load_manual(registry)?;
+    for key in manual.keys() {
+        state.envs.remove(key);
+        state.pending_cleanup.remove(key);
+        state.retired.remove(key);
+    }
+    let mut ports = load_registry(registry)?;
+    let mut git = snapshot(dir, common)?;
+    // Never adopt a manually provisioned worktree, even on create failure.
+    git.worktrees.retain(|w| {
+        w.branch.as_ref().is_some_and(|b| {
+            let key = format!("{}#{b}", git.clone_id);
+            !manual.contains_key(&key)
+                && (state.envs.contains_key(&key) || !ports.envs.contains_key(&key))
+        })
+    });
+    for (key, r) in &state.envs {
+        if key != &r.env_key
+            || r.project != compose::project_name(&git.repo, &r.branch, &git.clone_id)
+            || r.env_key != format!("{}#{}", git.clone_id, r.branch)
+        {
+            bail!("invalid environment ownership");
+        }
+    }
+    let projects = docker.list_projects();
+    let orphans = projects
+        .as_ref()
+        .map(|names| owned_orphans(names.clone(), &git, &state, &ports, &manual))
+        .unwrap_or_default();
+    let mut rt = DockerRuntime {
+        docker,
+        root: root.join("env"),
+        projects,
+        orphans,
+        protected: manual.into_values().collect(),
+        prepared: Default::default(),
+    };
+    // Stage reservations separately because replacement releases the old key.
+    let mut staged = ports.clone();
+    for action in lifecycle::plan_actions(&state, &git) {
+        if let lifecycle::Action::Create(r) = action {
+            let plan = rt.prepare(&r, &mut staged);
+            rt.prepared.insert(r.env_key, plan);
+        }
+    }
+    let result = lifecycle::reconcile(&mut state, &mut ports, &git, &mut rt);
+    for key in state.envs.keys() {
+        if rt.prepared.contains_key(key) {
+            continue;
+        }
+        if let Some(v) = staged.envs.remove(key) {
+            ports.envs.insert(key.clone(), v);
+        }
+    }
+    let saved = save_json(&path, serde_json::to_string_pretty(&state)?);
+    save_json(registry, serde_json::to_string_pretty(&ports)?)?;
+    saved?;
+    let report = result?;
+    for (key, e) in &report.errors {
+        eprintln!("yonk env hook: {key}: {e}");
+    }
+    Ok(report)
+}
+
+struct DockerRuntime<'a> {
+    docker: &'a dyn Compose,
+    root: PathBuf,
+    projects: Result<Vec<String>>,
+    orphans: Vec<String>,
+    protected: std::collections::BTreeSet<String>,
+    prepared: std::collections::BTreeMap<String, Result<EnvPlan>>,
+}
+impl DockerRuntime<'_> {
+    fn prepare(&self, r: &EnvRecord, ports: &mut PortRegistry) -> Result<EnvPlan> {
+        let files = find_compose_files(&r.worktree, &[])?;
+        let model = serde_json::from_str(&self.docker.config(&r.worktree, &r.project, &files)?)?;
+        let args = UpArgs::default();
+        Ok(compose::plan(
+            &model,
+            &r.project,
+            &r.env_key,
+            ports,
+            PortRange::new(args.port_base, args.port_span)?,
+            host_port_free,
+        )?)
+    }
+    fn start(&mut self, r: &EnvRecord) -> Result<()> {
+        let plan = self
+            .prepared
+            .remove(&r.env_key)
+            .context("missing compose plan")??;
+        let dir = self.root.join(&r.project);
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("compose.json");
+        fs::write(&file, serde_json::to_string_pretty(&plan.compose)?)?;
+        fs::write(dir.join("ports.env"), plan.dotenv())?;
+        let targets = pg_targets(&plan.compose, &r.env_key)?;
+        self.docker.up(&r.worktree, &r.project, &file)?;
+        for (_, pg) in targets {
+            let t = ExecTarget {
+                dir: &r.worktree,
+                project: &r.project,
+                file: &file,
+                service: &pg.service,
+            };
+            wait_ready(self.docker, &t, &pg)?;
+            ensure_db(self.docker, &t, &pg)?;
+        }
+        Ok(())
+    }
+    fn stop(&self, r: &EnvRecord) -> Result<()> {
+        if self.protected.contains(&r.project) {
+            bail!("refusing to tear down hand-made env");
+        }
+        let dir = self.root.join(&r.project);
+        let file = dir.join("compose.json");
+        let exists = file.try_exists()?;
+        if exists && !r.env_key.is_empty() {
+            drop_dbs(
+                self.docker,
+                &dir,
+                &r.env_key,
+                &r.project,
+                &file,
+                &mut std::io::sink(),
+            );
+        }
+        if exists
+            || self
+                .projects
+                .as_ref()
+                .map_or(true, |p| p.contains(&r.project))
+        {
+            self.docker
+                .down_volumes(&r.project, exists.then_some(file.as_path()))?;
+        }
+        if dir.try_exists()? {
+            fs::remove_dir_all(dir)?;
+        }
+        Ok(())
+    }
+}
+impl Runtime for DockerRuntime<'_> {
+    fn create(&mut self, r: &EnvRecord) -> Result<(), LifecycleError> {
+        self.start(r)
+            .map_err(|e| LifecycleError::Runtime(format!("{e:#}")))
+    }
+    fn destroy(&mut self, r: &EnvRecord) -> Result<(), LifecycleError> {
+        self.stop(r)
+            .map_err(|e| LifecycleError::Runtime(format!("{e:#}")))?;
+        self.orphans.retain(|n| n != &r.project);
+        Ok(())
+    }
+    fn list_projects(&self) -> Result<Vec<String>, LifecycleError> {
+        self.projects
+            .as_ref()
+            .map(|_| self.orphans.clone())
+            .map_err(|e| LifecycleError::Runtime(format!("{e:#}")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
     use std::time::SystemTime;
+    fn hook_repo(name: &str) -> TmpDir {
+        let d = tmp(name);
+        git_at(&d, &["init", "-b", "main", "repo"]).unwrap();
+        let repo = d.join("repo");
+        for args in [
+            ["config", "user.name", "Tester"],
+            ["config", "user.email", "tester@example.org"],
+        ] {
+            git_at(&repo, &args).unwrap();
+        }
+        fs::write(repo.join("compose.yaml"), "services: {}").unwrap();
+        git_at(&repo, &["add", "."]).unwrap();
+        git_at(&repo, &["commit", "-m", "base"]).unwrap();
+        d
+    }
+
+    #[test]
+    fn hook_worktree_lifecycle() {
+        let d = hook_repo("lifecycle");
+        let repo = d.join("repo");
+        let common = repo.join(".git").canonicalize().unwrap();
+        let reg = d.join("ports");
+        let docker = docker();
+        let run = || {
+            let report = hook_with(&repo, &common, &reg, &docker).unwrap();
+            assert!(report.errors.is_empty(), "{report:?}");
+            serde_json::from_slice::<EnvState>(
+                &fs::read(common.join("yonk/env-state.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        git_at(&repo, &["worktree", "add", "-b", "feat", "../wt"]).unwrap();
+        let key = format!("{}#feat", common.display());
+        assert_eq!(run().envs.len(), 1);
+        assert!(run().envs.contains_key(&key));
+        assert!(!load_registry(&reg).unwrap().assignments(&key).is_empty());
+        assert_eq!(docker.dbs.borrow().len(), 1);
+        git_at(&d.join("wt"), &["commit", "--allow-empty", "-m", "feature"]).unwrap();
+        assert_eq!(run().envs.len(), 1);
+        git_at(&repo, &["merge", "feat"]).unwrap();
+        assert!(run().envs.is_empty());
+        git_at(&repo, &["worktree", "remove", "../wt"]).unwrap();
+        let state = run();
+        assert!(state.envs.is_empty() && state.pending_cleanup.is_empty());
+        assert!(docker.dbs.borrow().is_empty());
+        assert!(load_registry(&reg).unwrap().envs.is_empty());
+    }
+
+    #[test]
+    fn hook_never_adopts_manual_worktree_env() {
+        let d = hook_repo("manual-wt");
+        let repo = d.join("repo");
+        let common = repo.join(".git").canonicalize().unwrap();
+        let reg = d.join("ports");
+        let docker = docker();
+        git_at(&repo, &["worktree", "add", "-b", "feat", "../wt"]).unwrap();
+        let g = snapshot(&repo, &common).unwrap();
+        let key = format!("{}#feat", g.clone_id);
+        write_registry(&reg, &[(&key, 3101)]);
+        let before = load_registry(&reg).unwrap();
+        docker
+            .projects
+            .borrow_mut()
+            .push(compose::project_name(&g.repo, "feat", &g.clone_id));
+        let check = |when: &str| {
+            let report = hook_with(&repo, &common, &reg, &docker).unwrap();
+            assert!(report.created.is_empty(), "{when}: {report:?}");
+            assert!(report.destroyed.is_empty(), "{when}: {report:?}");
+            assert!(docker.calls.borrow().is_empty(), "{when}");
+            assert!(docker.seq.borrow().is_empty(), "{when}");
+            let state: EnvState =
+                serde_json::from_slice(&fs::read(common.join("yonk/env-state.json")).unwrap())
+                    .unwrap();
+            assert!(!state.envs.contains_key(&key), "{when}");
+            assert!(state.pending_cleanup.is_empty(), "{when}");
+            assert_eq!(load_registry(&reg).unwrap(), before, "{when}");
+        };
+        check("after worktree add");
+        git_at(&d.join("wt"), &["commit", "--allow-empty", "-m", "feature"]).unwrap();
+        git_at(&repo, &["merge", "feat"]).unwrap();
+        check("after merge");
+    }
+
+    #[test]
+    fn hook_spares_portless_manual_env_in_sweep() {
+        check_manual_hooks(false, false);
+    }
+    #[test]
+    fn hook_never_adopts_portless_manual_worktree_env() {
+        check_manual_hooks(true, false);
+    }
+    #[test]
+    fn manual_env_reupped_over_hook_env_is_disowned() {
+        check_manual_hooks(true, true);
+    }
+    fn check_manual_hooks(linked: bool, takeover: bool) {
+        for model in [
+            r#"{"services":{"app":{"image":"x"}}}"#,
+            r#"{"services":{"app":{"image":"x","network_mode":"host"}}}"#,
+        ] {
+            let d = hook_repo(&format!("manual-hooks-{linked}-{takeover}"));
+            let repo = d.join("repo");
+            let common = repo.join(".git").canonicalize().unwrap();
+            let registry = d.join("ports");
+            let (root, branch) = if linked {
+                git_at(&repo, &["worktree", "add", "-b", "feat", "../wt"]).unwrap();
+                (d.join("wt"), "feat")
+            } else {
+                git_at(&repo, &["branch", "side"]).unwrap();
+                (repo.clone(), "side")
+            };
+            let c = Ctx {
+                git_dir: git_at(&root, &["rev-parse", "--absolute-git-dir"])
+                    .unwrap()
+                    .into(),
+                root,
+                branch: branch.into(),
+                clone: common.display().to_string(),
+                env_id: format!("{}#{branch}", common.display()),
+                repo: repo_name(&common),
+                registry,
+            };
+            let docker = FakeDocker {
+                model: model.into(),
+                ..docker()
+            };
+            let run = || hook_with(&repo, &common, &c.registry, &docker).unwrap();
+            if takeover {
+                assert_eq!(run().created.len(), 1);
+            }
+            up(&docker, &c, &UpArgs::default()).unwrap();
+            assert!(!load_registry(&c.registry)
+                .unwrap()
+                .envs
+                .contains_key(&c.env_id));
+            docker.projects.borrow_mut().push(c.project());
+            docker.calls.borrow_mut().clear();
+            docker.seq.borrow_mut().clear();
+            let check = || {
+                let report = run();
+                assert!(
+                    report.errors.is_empty()
+                        && report.created.is_empty()
+                        && report.destroyed.is_empty(),
+                    "{report:?}"
+                );
+                assert!(docker.calls.borrow().is_empty());
+                assert!(docker.seq.borrow().is_empty());
+                let state: EnvState =
+                    serde_json::from_slice(&fs::read(common.join("yonk/env-state.json")).unwrap())
+                        .unwrap();
+                assert!(!state.envs.contains_key(&c.env_id));
+                assert_eq!(load_manual(&c.registry).unwrap()[&c.env_id], c.project());
+            };
+            if !takeover {
+                check();
+            }
+            if linked {
+                git_at(&c.root, &["commit", "--allow-empty", "-m", "feature"]).unwrap();
+                git_at(&repo, &["merge", "feat"]).unwrap();
+                check();
+                git_at(&repo, &["worktree", "remove", "../wt"]).unwrap();
+                check();
+            }
+        }
+    }
+
+    #[test]
+    fn hook_protects_manual_projects() {
+        let d = hook_repo("manual");
+        let repo = d.join("repo");
+        let common = repo.join(".git").canonicalize().unwrap();
+        let reg = d.join("ports");
+        let docker = docker();
+        git_at(&repo, &["branch", "orphan"]).unwrap();
+        let g = snapshot(&repo, &common).unwrap();
+        let main = compose::project_name(&g.repo, "main", &g.clone_id);
+        let orphan = compose::project_name(&g.repo, "orphan", &g.clone_id);
+        write_registry(&reg, &[(&format!("{}#main", g.clone_id), 3001)]);
+        let before = load_registry(&reg).unwrap();
+        let names = vec![
+            main.clone(),
+            orphan.clone(),
+            compose::project_name(&g.repo, "main", "other"),
+            "unrelated".into(),
+        ];
+        assert_eq!(
+            owned_orphans(names, &g, &Default::default(), &before, &Manual::new()),
+            [orphan]
+        );
+        docker.projects.borrow_mut().push(main);
+        assert!(hook_with(&repo, &common, &reg, &docker)
+            .unwrap()
+            .destroyed
+            .is_empty());
+        assert!(docker.calls.borrow().is_empty());
+        assert_eq!(load_registry(&reg).unwrap(), before);
+    }
+
+    #[test]
+    fn hook_errors_are_nonfatal() {
+        let d = hook_repo("errors");
+        let repo = d.join("repo");
+        fs::create_dir_all(repo.join(".git/yonk")).unwrap();
+        fs::write(repo.join(".git/yonk/env-state.json"), "{").unwrap();
+        for args in [
+            "bad",
+            "post-checkout invalid",
+            "reference-transaction prepared",
+            "post-merge",
+        ] {
+            assert_eq!(
+                hook_main_with(
+                    &args
+                        .split_whitespace()
+                        .map(String::from)
+                        .collect::<Vec<_>>(),
+                    &repo,
+                    &docker(),
+                    &|_| d.join("ports")
+                ),
+                ExitCode::SUCCESS
+            );
+        }
+        assert_eq!(
+            hook_main_with(&["post-merge".into()], &d, &docker(), &|_| d.join("ports")),
+            ExitCode::SUCCESS
+        );
+        fs::remove_file(repo.join(".git/yonk/env-state.json")).unwrap();
+        assert_eq!(
+            hook_main_with(&["post-merge".into()], &repo, &docker(), &|_| d
+                .join("ports")),
+            ExitCode::SUCCESS
+        );
+        assert!(d.join("ports").exists());
+        fs::write(manual_path(&d.join("ports")), "{").unwrap();
+        assert!(hook_with(&repo, &repo.join(".git"), &d.join("ports"), &docker()).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn worktree_path_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let w = parse_worktrees(b"worktree /main\0\0worktree /w\xff\0\0");
+        assert_eq!(w[0].path.as_os_str().as_bytes(), b"/w\xff");
+    }
+
+    #[test]
+    fn hook_parses_worktrees() {
+        let w=parse_worktrees(b"worktree /main\0HEAD 1\0\0worktree /dir with spaces\0HEAD 2\0branch refs/heads/feat\0\0worktree /det\0HEAD 3\0detached\0\0worktree /gone\0HEAD 4\0prunable gone\0\0worktree /bare\0bare\0\0");
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].path, Path::new("/dir with spaces"));
+        assert_eq!(w[0].branch.as_deref(), Some("feat"));
+        assert!(w[1].branch.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_round_trip_and_failed_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = hook_repo("install");
+        let repo = d.join("repo");
+        let hooks = repo.join(".git/hooks");
+        let path = hooks.join("post-checkout");
+        let user = "#!/bin/sh\necho user\n";
+        fs::write(&path, user).unwrap();
+        edit_hooks(&hooks, true).unwrap();
+        let installed = fs::read(&path).unwrap();
+        edit_hooks(&hooks, true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), installed);
+        assert_ne!(fs::metadata(&path).unwrap().permissions().mode() & 0o111, 0);
+        let bin = d.join("yonk");
+        fs::write(&bin, "#!/bin/sh\necho invoked >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .env(
+                "PATH",
+                format!("{}:{}", d.display(), std::env::var("PATH").unwrap()),
+            )
+            .args(["worktree", "add", "-b", "feat", "../wt"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("invoked"));
+        edit_hooks(&hooks, false).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), user);
+        assert!(!hooks.join("post-merge").exists());
+    }
 
     const WEB_DB: &str = include_str!("../../yonk-core/src/env/fixtures/web_db.json");
 
@@ -1210,6 +1992,7 @@ mod tests {
     /// statements yonk sends against a set of database names.
     #[derive(Default)]
     struct FakeDocker {
+        projects: RefCell<Vec<String>>,
         model: String,
         calls: RefCell<Vec<String>>,
         fail_up: bool,
@@ -1239,6 +2022,12 @@ mod tests {
     }
 
     impl Compose for FakeDocker {
+        fn list_projects(&self) -> Result<Vec<String>> {
+            Ok(self.projects.borrow().clone())
+        }
+        fn down_volumes(&self, project: &str, file: Option<&Path>) -> Result<()> {
+            self.down(project, file)
+        }
         fn config(&self, dir: &Path, project: &str, files: &[PathBuf]) -> Result<String> {
             let names: Vec<String> = files.iter().map(|f| dir_name(f)).collect();
             self.calls.borrow_mut().push(format!(
@@ -1464,6 +2253,7 @@ mod tests {
     fn missing_docker_binary_is_a_clear_error() {
         let base = tmp("nodocker");
         let cli = DockerCli {
+            quiet: false,
             bin: base.join("no-such-docker").into_os_string(),
         };
         let files = [base.join("compose.yaml")];
@@ -1544,12 +2334,13 @@ mod tests {
         assert_eq!(doc["dry_run"], json!(true));
         assert_eq!(doc["ports"].as_array().unwrap().len(), 6);
         assert!(!reg.exists());
+        assert!(!manual_path(&reg).exists());
         assert!(!c.out_dir().exists());
         assert_eq!(d.calls.borrow().len(), 1, "only config ran");
     }
 
     #[test]
-    fn down_release_frees_ports() {
+    fn down_release_clears_manual_marker_and_frees_ports() {
         let base = tmp("down");
         let reg = base.join("env-ports.json");
         let c = ctx(&base, "main", &reg);
@@ -1568,6 +2359,7 @@ mod tests {
         let _ = down_with(&d, &c, &args, &mut out).unwrap();
         assert!(load_registry(&reg).unwrap().envs.is_empty());
         assert!(!c.out_dir().join("compose.json").exists());
+        assert!(load_manual(&reg).unwrap().is_empty());
         // Once released, down still works by project name alone.
         let _ = down_with(&d, &c, &DownArgs::default(), &mut out).unwrap();
         let calls = d.calls.borrow();
@@ -1599,6 +2391,7 @@ mod tests {
             ..Default::default()
         };
         let err = down_with(&broken, &c, &args, &mut out).unwrap_err();
+        assert_eq!(load_manual(&reg).unwrap()[&c.env_id], c.project());
         let msg = format!("{err:#}");
         assert!(msg.contains("released anyway"), "{msg}");
         assert!(msg.contains("docker not found"), "{msg}");
@@ -1621,6 +2414,7 @@ mod tests {
         let c = ctx(&base, "main", &reg);
         up(&docker(), &c, &UpArgs::default()).unwrap();
         let missing = DockerCli {
+            quiet: false,
             bin: base.join("no-such-docker").into_os_string(),
         };
         let args = DownArgs {
@@ -2019,6 +2813,7 @@ mod tests {
         assert_eq!(*d.seq.borrow(), ["psql", "down"]);
         // `--release` with docker gone: the drop fails, the ports are freed.
         let missing = DockerCli {
+            quiet: false,
             bin: base.join("no-such-docker").into_os_string(),
         };
         up(&docker(), &c, &UpArgs::default()).unwrap();
