@@ -651,6 +651,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["resolve", "src/a.py::f", "--with", "fix.py"],
     },
     CommandSpec {
+        name: "env hook",
+        writes: "reconciles worktree services, volumes, databases and environment registries",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused because this command changes the environment or Git hooks",
+        exit_codes: &[OK],
+        example: &["env", "hook", "post-merge"],
+    },
+    CommandSpec {
+        name: "env hooks install",
+        writes: "updates Git environment hooks",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused because this command changes the environment or Git hooks",
+        exit_codes: &[OK, ERR],
+        example: &["env", "hooks", "install"],
+    },
+    CommandSpec {
+        name: "env hooks uninstall",
+        writes: "updates Git environment hooks",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused because this command changes the environment or Git hooks",
+        exit_codes: &[OK, ERR],
+        example: &["env", "hooks", "uninstall"],
+    },
+    CommandSpec {
         name: "env up",
         writes: "the branch's port reservations (registry at $YONK_ENV_REGISTRY, else \
                  ~/.local/state/yonk/env-ports.json), \
@@ -1067,6 +1091,9 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                     up.dry_run = true;
                     Cmd::Env(a)
                 }
+                crate::env_cmd::EnvCmd::Hook { .. } | crate::env_cmd::EnvCmd::Hooks { .. } => {
+                    return Err(refuse("env hooks", "inspect the installed Git hooks instead"))
+                }
                 crate::env_cmd::EnvCmd::Down(_) => return Err(refuse(
                     "env down",
                     "`yonk env up --dry-run` shows the branch's ports without changing anything",
@@ -1345,7 +1372,10 @@ mod tests {
             Cmd::Restack(a) => a.dry_run,
             Cmd::Env(a) => match &a.cmd {
                 crate::env_cmd::EnvCmd::Up(up) => up.dry_run,
-                crate::env_cmd::EnvCmd::Down(_) | crate::env_cmd::EnvCmd::Router(_) => false,
+                crate::env_cmd::EnvCmd::Hook { .. }
+                | crate::env_cmd::EnvCmd::Hooks { .. }
+                | crate::env_cmd::EnvCmd::Down(_)
+                | crate::env_cmd::EnvCmd::Router(_) => false,
             },
             Cmd::Headsup(a) => match &a.cmd {
                 Some(crate::headsup_cmd::HeadsupCmd::Scan(s)) => s.dry_run,
