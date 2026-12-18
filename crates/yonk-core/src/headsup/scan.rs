@@ -1236,6 +1236,8 @@ fn positional_site(fam: Fam, tree: &Tree, src: &str, off: usize) -> bool {
                         args.named_children(&mut args.walk()).any(|a| !a.is_extra())
                     });
             }
+            // A subclass may call `super(...)` positionally.
+            (Fam::Ts, "extends_clause" | "class_heritage") => return true,
             (Fam::Ts, _) => return false,
             (
                 Fam::Go,
@@ -1392,6 +1394,7 @@ fn walk_file<'a>(
             && (node.kind().contains("comment")
                 || (fam == Fam::Py
                     && node.kind() == "expression_statement"
+                    && node.named_child_count() == 1
                     && node
                         .named_child(0)
                         .is_some_and(|n| matches!(n.kind(), "string" | "concatenated_string"))))
@@ -2274,6 +2277,26 @@ mod tests {
                 expected,
             );
         }
+    }
+
+    #[test]
+    fn subclass_and_tuple_docstring_are_still_noted() {
+        check_field_use(
+            "user.ts",
+            "User",
+            "email",
+            "adm.ts",
+            "import { User } from './user';\nexport class Admin extends User { constructor() { super(1, 'x'); } }\n",
+            true,
+        );
+        check_field_use(
+            "m.py",
+            "User",
+            "email",
+            "u.py",
+            "import m\ndef mk():\n    'x', m.User('a', 'b')\n",
+            true,
+        );
     }
 
     #[test]
