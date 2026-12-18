@@ -1727,10 +1727,122 @@ mod tests {
         assert!(worktree_dirty(wt, hooks, None).unwrap());
     }
 
-    /// A fresh checkout whose CRLF blob looks modified: plain `git merge`
-    /// exits non-zero with CRLF warnings and no conflicted file, and the
-    /// replay retries both runs with in-tree attributes off and merges
-    /// cleanly instead of skipping the merge.
+    /// Assert the worktree is clean under `tree`'s attributes; if it is
+    /// not, panic with everything needed to explain it. Written for the
+    /// flake of bead yonk-vhs9: this check failed once in 45 parallel
+    /// stress runs and never again in 200 eight-binary stress runs or in
+    /// 550 runs of the test's git sequence alone, so a repeat needs the
+    /// full state. `what` names the
+    /// check and carries the refused merge's error (git's stderr says why
+    /// it thought the worktree was dirty). Every diagnostic command runs
+    /// under `tree` and prints whatever comes back, so it cannot fail first
+    /// and hide the message: `git status`, `git diff --stat` and the index
+    /// entries with their cached stat data, whether a merge is still in
+    /// progress (`git rev-parse` on `MERGE_HEAD`, which finds the linked
+    /// worktree's git dir where a path lookup would not), and the raw bytes
+    /// of `a.txt`, the file whose racy checkout the fixture is about.
+    fn assert_clean_under(wt: &Path, hooks: &Path, tree: &str, what: &str) {
+        if !worktree_dirty(wt, hooks, Some(tree)).unwrap() {
+            return;
+        }
+        let dump = |args: &[&str]| {
+            let run = wt_git(wt, hooks, Some(tree)).args(args).output();
+            match run {
+                Ok(out) => format!(
+                    "$ git {} (exit {:?})\nstdout:\n{}stderr:\n{}",
+                    args.join(" "),
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr),
+                ),
+                Err(e) => format!("$ git {}: did not run: {e}", args.join(" ")),
+            }
+        };
+        let a_txt = match std::fs::read(wt.join("a.txt")) {
+            Ok(bytes) => format!("{bytes:?}"),
+            Err(e) => format!("<unreadable: {e}>"),
+        };
+        panic!(
+            "the temp worktree must be clean under {what}, but git says it is modified\n\
+             {}\n{}\n{}\n{}\n\
+             a.txt: {a_txt}",
+            dump(&["status", "--porcelain", "--untracked-files=no"]),
+            dump(&["diff", "--stat"]),
+            dump(&["ls-files", "-s", "--debug"]),
+            dump(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]),
+        );
+    }
+
+    /// [`assert_clean_under`] on a worktree that really is dirty panics with
+    /// the whole state, so a repeat of the bead yonk-vhs9 flake explains
+    /// itself: the check's name, the three git dumps (each run under the
+    /// empty tree's attributes), `MERGE_HEAD` resolved through git (missing
+    /// here, and a diagnostics command that fails must print, not panic),
+    /// and `a.txt`'s raw bytes.
+    #[test]
+    fn crlf_dirty_worktree_dumps_diagnostics() {
+        let tmp = TempDir::new("crlf-dump");
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let m = crlf_repo(&repo);
+        let scratch = Scratch::new().unwrap();
+        let wt = crlf_worktree(&repo, &scratch, &m);
+        // Dirty under any attributes: b.txt changed on disk.
+        std::fs::write(wt.path.join("b.txt"), "x\nchanged\n").unwrap();
+        let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_clean_under(&wt.path, &scratch.hooks, EMPTY_TREE, "the diagnostics test");
+        }))
+        .expect_err("a dirty worktree must panic");
+        let msg = p.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(
+            msg.contains("must be clean under the diagnostics test"),
+            "{msg}"
+        );
+        assert!(msg.contains(" M b.txt"), "{msg}");
+        assert!(
+            msg.contains("$ git status --porcelain --untracked-files=no (exit Some(0))"),
+            "{msg}"
+        );
+        assert!(msg.contains("$ git diff --stat"), "{msg}");
+        assert!(
+            msg.contains("$ git ls-files -s --debug (exit Some(0))"),
+            "{msg}"
+        );
+        // No merge is in progress: the command fails, and its failure is
+        // printed (exit 1), not unwrapped into a panic of its own.
+        assert!(
+            msg.contains("$ git rev-parse -q --verify MERGE_HEAD (exit Some(1))"),
+            "{msg}"
+        );
+        let bytes = std::fs::read(wt.path.join("a.txt")).unwrap();
+        assert!(msg.contains(&format!("a.txt: {bytes:?}")), "{msg}");
+    }
+
+    type TrackedState = (String, String, Vec<(String, Vec<u8>)>);
+
+    // Compare the fixture's raw bytes and staged blobs independently of
+    // attribute conversion and the index's cached timestamps.
+    fn tracked_state(wt: &Path) -> TrackedState {
+        let head = git(wt, &["rev-parse", "HEAD"]);
+        let index = git(wt, &["ls-files", "-s"]);
+        let files = git(wt, &["ls-files"])
+            .lines()
+            .map(|path| (path.to_owned(), std::fs::read(wt.join(path)).unwrap()))
+            .collect();
+        (head, index, files)
+    }
+
+    fn assert_no_merge(wt: &Path) {
+        let out = git_cmd(wt, None)
+            .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+    }
+
+    /// Plain git refuses the CRLF checkout without changing tracked content.
+    /// Replay merges cleanly with GIT_ATTR_SOURCE (git 2.42+). Older git
+    /// must report the dirty checkout without exposing a merge view.
     #[test]
     fn crlf_blob_under_text_attribute_is_replayed_not_skipped() {
         let tmp = TempDir::new("crlf");
@@ -1743,12 +1855,29 @@ mod tests {
 
         // The bug: git refuses, with only warnings and no conflicted file.
         let plain = [format!("merge.yonk.driver={PLAIN_GIT_DRIVER}")];
+        let before = tracked_state(&wt.path);
         let err = merge_in(&wt.path, &scratch.hooks, &plain, None, &m.parent2, None).unwrap_err();
         assert!(format!("{err:#}").contains("without conflicts"), "{err:#}");
-        // With in-tree attributes off, the same file is clean. (`git diff`
-        // may refresh the index's stat data, so look modified again after.)
-        assert!(!worktree_dirty(&wt.path, &scratch.hooks, Some(EMPTY_TREE)).unwrap());
-        make_a_txt_look_modified(&wt.path, &scratch.hooks);
+        let after = tracked_state(&wt.path);
+        assert_eq!(after, before, "refused merge changed tracked state");
+        assert_no_merge(&wt.path);
+        for entry in after.1.lines() {
+            assert_eq!(entry.split_whitespace().nth(2), Some("0"), "{entry}");
+        }
+
+        let supported = git_supports_attr_source();
+        if supported {
+            // Match run_retrying's reset before checking cleanliness. Reset
+            // refreshes cached stat data, so recreate the original condition.
+            reset_worktree(&wt.path, &scratch.hooks, Some(EMPTY_TREE)).unwrap();
+            assert_clean_under(
+                &wt.path,
+                &scratch.hooks,
+                EMPTY_TREE,
+                &format!("the retry tree, after the refused merge: {err:#}"),
+            );
+            make_a_txt_look_modified(&wt.path, &scratch.hooks);
+        }
 
         // Both runs are redone with attributes off; the "Yonk" run uses
         // git's own text merge here, so no binary is needed.
@@ -1764,26 +1893,37 @@ mod tests {
             retry_index: None,
         };
         let mut seen = Vec::new();
-        let done = both
-            .run_retrying(&mut |v: &MergeView<'_>| seen.push(v.run))
-            .unwrap();
-        assert!(done.git_conflicted.is_empty(), "{:?}", done.git_conflicted);
-        assert!(
-            done.yonk_conflicted.is_empty(),
-            "{:?}",
-            done.yonk_conflicted
-        );
-        assert_eq!(done.validation_rejected, 0, "a stale log must not count");
-        assert_eq!(seen.last(), Some(&Run::Yonk));
-        // The merge really happened: theirs' a.txt and ours' b.txt.
-        assert_eq!(
-            std::fs::read_to_string(wt.path.join("a.txt")).unwrap(),
-            "one\ntwo\nTHREE\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(wt.path.join("b.txt")).unwrap(),
-            "y\n"
-        );
+        let result = both.run_retrying(&mut |v: &MergeView<'_>| seen.push(v.run));
+        if supported {
+            let done = result.unwrap();
+            assert!(done.git_conflicted.is_empty(), "{:?}", done.git_conflicted);
+            assert!(
+                done.yonk_conflicted.is_empty(),
+                "{:?}",
+                done.yonk_conflicted
+            );
+            assert_eq!(done.validation_rejected, 0, "a stale log must not count");
+            assert_eq!(seen.last(), Some(&Run::Yonk));
+            // The merge really happened: theirs' a.txt and ours' b.txt.
+            assert_eq!(
+                std::fs::read_to_string(wt.path.join("a.txt")).unwrap(),
+                "one\ntwo\nTHREE\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(wt.path.join("b.txt")).unwrap(),
+                "y\n"
+            );
+        } else {
+            let err = result.unwrap_err();
+            assert!(
+                format!("{err:#}")
+                    .contains("looks modified even with in-tree content conversion off"),
+                "{err:#}"
+            );
+            assert!(seen.is_empty(), "{seen:?}");
+            assert_eq!(tracked_state(&wt.path), before);
+            assert_no_merge(&wt.path);
+        }
         drop(wt);
         assert!(!git(&repo, &["worktree", "list"]).contains("wt"));
     }
