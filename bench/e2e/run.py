@@ -53,8 +53,10 @@ place of the model.
 With `--out`, the results so far are written there (atomically) after
 every case, the repo still running marked with an `error` that says the
 run stopped before it finished; the final write replaces them. A repo
-that errors part way (a full disk) keeps the cases it finished, and if
-the final write fails, the results go to stdout instead.
+whose preparation fails on a full disk frees its scratch clones and is
+retried once before it fails; one that errors part way (a full disk)
+keeps the cases it finished, and if the final write fails, the results
+go to stdout instead.
 
 Tokens: with `bench/tokens/node_modules` installed (`npm ci` there) the
 counts use o200k_base, as bench/tokens does; otherwise the estimate is
@@ -76,6 +78,7 @@ on a local repository, which is how the offline smoke test works. Python
 from __future__ import annotations
 
 import argparse
+import errno
 import fnmatch
 import hashlib
 import json
@@ -465,7 +468,9 @@ def combine(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 class BenchError(Exception):
-    pass
+    def __init__(self, message: str, *, output: str = ""):
+        super().__init__(message)
+        self.output = output
 
 
 def git_env() -> Dict[str, str]:
@@ -492,7 +497,7 @@ def git(cwd: Path, *args: str, check: bool = True, env: Optional[Dict[str, str]]
         ["git", *args], cwd=cwd, capture_output=True, text=True, env=env or git_env(), errors="replace"
     )
     if check and r.returncode != 0:
-        raise BenchError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
+        raise BenchError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}", output=r.stderr)
     return r
 
 
@@ -628,7 +633,7 @@ def yonk_attributes(yonk: str) -> str:
         r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
         attrs = Path(d) / ".gitattributes"
         if r.returncode != 0 or not attrs.is_file():
-            raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}")
+            raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}", output=r.stderr)
         return "".join(l + "\n" for l in attrs.read_text().splitlines() if "merge=yonk" in l)
 
 
@@ -819,7 +824,7 @@ class Runner:
             self.log(f"  setup: {cmd}")
             r = subprocess.run(cmd, shell=True, cwd=b, env=self.env, capture_output=True, text=True)
             if r.returncode != 0:
-                raise BenchError(f"setup `{cmd}` failed: {r.stderr.strip()[-500:]}")
+                raise BenchError(f"setup `{cmd}` failed: {r.stderr.strip()[-500:]}", output=r.stderr)
 
     def candidates(self) -> List[str]:
         r = git(self.src, "rev-list", "--merges", "--max-parents=2", f"--max-count={self.cfg.scan}", self.cfg.head)
@@ -1040,11 +1045,51 @@ def write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None], fresh: bool,
-             on_case: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
-    """Run one repo's cases. `on_case`, if given, gets the repo's record so
-    far after each finished case, marked with an `error` of IN_PROGRESS, so
-    the caller can checkpoint it."""
+def _is_enospc(exc: BaseException) -> bool:
+    """Check OS errors (including wrapped ones) and git or setup stderr.
+    Command text and paths in the formatted exception can mention ENOSPC."""
+    if isinstance(exc, OSError):
+        return exc.errno == errno.ENOSPC
+    if isinstance(exc, BenchError) and re.search(r"ENOSPC|No space left on device", exc.output, re.IGNORECASE):
+        return True
+    return isinstance(exc.__cause__, OSError) and _is_enospc(exc.__cause__)
+
+
+def _at_or_under(path: Path, under: Path) -> bool:
+    """Whether `path` is `under` itself or inside it, symlinks resolved."""
+    try:
+        p, u = path.resolve(), under.resolve()
+    except (OSError, RuntimeError) as e:
+        raise BenchError(f"cannot verify local source {path} before freeing {under}: {e}") from e
+    return p == u or u in p.parents
+
+
+def _free_repo_work(cfg: RepoCfg, work: Path) -> None:
+    """Free this repo's scratch for the retry: `work/w` (the mode and build
+    clones, the dependency cache under it) and, for a repo cloned from a
+    URL, the source clone `work/src`. A local `cfg.path` is the user's
+    repository and never ours to delete; nor is anything outside this
+    repo's `work` (sibling repos, the shared --work root, the results
+    files): only these two children are touched. A path the failure came
+    before is nothing to do; a symlink is unlinked, not followed."""
+    doomed = [work / "w"]
+    if cfg.path is None:
+        doomed.append(work / "src")
+    for p in doomed:
+        # A --work set inside the user's tree can put the local source
+        # under the scratch: freeing that would free their repository.
+        if cfg.path is not None and not p.is_symlink() and _at_or_under(Path(cfg.path), p):
+            raise BenchError(f"cannot free {p}: it holds the local source {cfg.path}")
+        _rm(p)
+
+
+def _prepare_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None],
+                  fresh: bool) -> Runner:
+    """The part of a repo's run before any case, on its own so that a full
+    disk can free the scratch and try it once more: the source repository
+    (a local `cfg.path`, or a clone under `work`, reused unless `fresh`,
+    its head fetched when missing) and `Runner.prepare` (the scratch
+    clones, the dependency cache, the setup commands)."""
     work.mkdir(parents=True, exist_ok=True)
     if cfg.path:
         src = Path(cfg.path)
@@ -1060,6 +1105,32 @@ def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[
     run = Runner(cfg, src, work / "w", yonk, tok, log)
     (work / "w").mkdir(exist_ok=True)
     run.prepare()
+    return run
+
+
+def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None], fresh: bool,
+             on_case: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+    """Run one repo's cases. `on_case`, if given, gets the repo's record so
+    far after each finished case, marked with an `error` of IN_PROGRESS, so
+    the caller can checkpoint it.
+
+    A preparation that fails on a full disk (a clone, a fetch, a setup
+    command) frees this repo's scratch and is tried once more, everything
+    recreated: no case has run yet, so none is lost or run twice. Any other
+    error, a cleanup that fails, or a second failure fails the repo as
+    before, through main()'s per-repo handler."""
+    try:
+        run = _prepare_repo(cfg, work, yonk, tok, log, fresh)
+    except (BenchError, OSError) as e:
+        if not _is_enospc(e):
+            raise
+        log(f"  {cfg.name}: {e}")
+        log(f"  {cfg.name}: freeing the scratch clones under {work} and retrying once")
+        try:
+            _free_repo_work(cfg, work)
+        except (BenchError, OSError) as c:
+            raise BenchError(f"{e}; could not free the scratch clones: {c}") from c
+        run = _prepare_repo(cfg, work, yonk, tok, log, fresh)
     cases: List[Dict[str, Any]] = []
     skipped: Dict[str, int] = {}
 
