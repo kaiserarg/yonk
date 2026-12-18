@@ -61,6 +61,20 @@ changelog globs (`CHANGELOG*`, `History*`, `NEWS*`, ...:
 [`changelog::ATTR_PATTERNS`](../crates/yonk-core/src/structured/changelog.rs)). Files that no
 attribute routes to Yonk never reach it; Git merges them as usual.
 
+For standalone cherry-pick dependency checks, append `--theirs-label=%Y`
+to the driver command. Git 2.44 and newer expand `%Y` to its label for the other side of the merge and hand
+it to the driver as one argument. `git merge` also sets one
+`GITHEAD_<commit>` variable naming the merged head, but rebase and
+cherry-pick set none, so the label is how the driver learns which commit a
+pick replays. Git labels a pick `<abbrev> (<subject>)` and appends
+`:path` when paths differ. Yonk resolves the prefix against objects,
+ignoring refs, and requires exactly one matching commit.
+
+With the default driver command or a literal `%Y` from older Git, the
+driver reads Git's sequencer state, which names the commit a
+rebase or a multi-pick cherry-pick is running but leaves a standalone
+cherry-pick with no usable identity (see step 9).
+
 Because Git's `rebase`, `cherry-pick`, `pull --rebase` and `stash pop` replay
 changes through the same merge machinery as `git merge`, the driver runs for
 all of them. That is tested end to end in
@@ -334,8 +348,28 @@ a type checker: uses through strings or reflection are invisible, and a name
 reused elsewhere can produce a false alarm
 ([`checks/mod.rs`](../crates/yonk-core/src/checks/mod.rs)). Inside the merge
 driver, the same checks only decide whether to keep an entity conflict over
-Git's clean result (step 8); the driver does not print findings or fail a
-clean merge.
+Git's clean result (step 8) — with one exception, the npm dependency break,
+which the driver reports itself:
+
+**The npm dependency break at merge time** (bead yonk-jmjg): a clean merge
+of a JavaScript or TypeScript file that keeps a side's new import of a
+package the merged `package.json` no longer declares — the other side
+removed it — puts the import's lines in a conflict and says so on stderr
+([`npm_deps.rs`](../crates/yonk-core/src/checks/npm_deps.rs)). Git hands
+the driver one file at a time, so the `package.json` files are read from
+the merge base, `HEAD` and the merged head for `git merge`. For a
+cherry-pick or rebase, Yonk uses the picked commit's only parent as
+base, the pre-merge index (`:0:path`) as ours and the picked commit as
+theirs. This includes staged removals with `git cherry-pick -n`.
+The optional `--theirs-label=%Y` identifies the picked commit.
+Without an expanded label the driver reads Git's
+sequencer state (`rebase-merge/done`, `sequencer/todo`), which a rebase or
+a multi-pick cherry-pick keeps but a standalone cherry-pick does not —
+that pick is not checked, as it never was. When the merge is known but
+its `package.json` files cannot be read (a label naming no commit here, a
+root or merge commit picked, a git failure), the driver keeps Git's line
+merge with a warning rather than trust a clean merge it could not check
+([`merge_cmd.rs`](../crates/yonk/src/merge_cmd.rs)).
 
 ## When Yonk falls back to git
 
