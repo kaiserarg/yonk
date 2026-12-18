@@ -1,0 +1,1 @@
+{"hook_event_name":"PostToolUse","cwd":"$CWD","tool_name":"Edit","tool_input":{"file_path":"$CWD/src/billing.ts","old_string":"amount: number","new_string":"amount: number, currency: string"}}
