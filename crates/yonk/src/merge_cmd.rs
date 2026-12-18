@@ -1,4 +1,5 @@
-//! `yonk merge`: the git merge driver entry point (`yonk merge --marker-size %L %O %A %B %P`).
+//! `yonk merge`: the git merge driver entry point
+//! (`yonk merge --marker-size %L %O %A %B %P`).
 //!
 //! Conflicts are written in git's `merge.conflictStyle` (merge, diff3 or
 //! zdiff3) with markers of the length git passes as `%L` (the
@@ -29,7 +30,13 @@
 //! side's new import of an npm package the other side removed from
 //! `package.json` puts the import's lines in a conflict and says why on
 //! stderr (bead yonk-jmjg): the `package.json` files are read from the
-//! merge's commits, since git hands a driver one file at a time.
+//! merge's commits, since git hands a driver one file at a time. Rebase
+//! and cherry-pick merges are checked the same way (bead yonk-wvho):
+//! git sets no `GITHEAD_<commit>` for them, so a custom driver command
+//! can pass git's label for the other side (`--theirs-label=%Y`), which
+//! for a pick names the picked commit, and the manifests are read from
+//! the picked commit's parent — git's base for a pick, where a merge's
+//! base is the branches' merge base.
 //!
 //! A conflicted git merge (repo path given, OURS overwritten) also gets a
 //! conflict packet at `.git/yonk/conflicts/<path>.json` (`yonk conflicts`),
@@ -93,6 +100,13 @@ pub struct MergeArgs {
     /// Print a `yonk/merge` JSON report on stdout (see docs/EMBEDDING.md).
     #[arg(long)]
     json: bool,
+    /// Git's label for the other side, when supplied
+    /// (`--theirs-label=%Y`): names the picked commit of a cherry-pick or
+    /// a commit a rebase replays (`<abbrev> (<subject>)`), which git sets
+    /// no `GITHEAD_<commit>` for. Only the npm dependency check reads it.
+    /// Hidden: git fills it in, nobody types it.
+    #[arg(long, value_name = "LABEL", hide = true)]
+    theirs_label: Option<String>,
     /// Set by the global `--dry-run` (`capabilities::apply_dry_run`): merge
     /// in memory and report, but write no file and no stats.
     #[arg(skip)]
@@ -165,10 +179,18 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     }
     report_bumps(logical, &bumps, &mut trace);
     // A git merge of a script: an added import of an npm package the
-    // merged package.json no longer declares conflicts (bead yonk-jmjg).
+    // merged package.json no longer declares conflicts (bead yonk-jmjg;
+    // rebase and cherry-pick merges too, bead yonk-wvho).
     if let (Some(path), None) = (&args.path, &args.output) {
         let style = || explicit.unwrap_or_else(git_conflict_style);
-        npm_dependency_breaks(path, [&b, &o, &t], &mut report, marker_size, style);
+        npm_dependency_breaks(
+            path,
+            [&b, &o, &t],
+            &mut report,
+            marker_size,
+            style,
+            args.theirs_label.as_deref(),
+        );
     }
     // A git merge: link this file to entities other files of the same merge
     // leave in conflict (bead yonk-slg.60); may restore git's conflict.
@@ -769,21 +791,31 @@ fn cross_file_links(
 /// the file declares after the merge (the other side removed it) gets the
 /// import's lines put in a conflict, and the finding on stderr. git hands
 /// a driver one file, so the `package.json` files are read from the
-/// merge's commits (HEAD, the merged head, their merge base) in one
-/// `git cat-file --batch`, and merged here; an unchanged one that still
-/// declares the package (a workspace root) keeps the merge clean.
+/// commits and (for picks) the pre-merge index in one `git cat-file --batch`, and merged here; an
+/// unchanged one that still declares the package (a workspace root)
+/// keeps the merge clean.
 ///
-/// Only a `git merge` (one `GITHEAD_<commit>` variable) whose sides add a
+/// `git merge`, `git cherry-pick` and `git rebase` are all checked
+/// (bead yonk-wvho): the merge's commits come from [`npm_context`] — an
+/// ordinary merge sets one `GITHEAD_<commit>` variable, a pick (which sets
+/// none) is named by git's label for the other side, `label`, from the
+/// optional `--theirs-label=%Y`. Only a merge whose sides add a
 /// line that looks like an import is looked at, so most merges spawn no
-/// git. When the manifests cannot be read or the file cannot be analyzed,
-/// a clean entity merge gives way to git's line merge: never a crash, and
-/// never a clean entity merge that was not checked.
+/// git. When no operation is identifiable (a standalone driver run, an
+/// octopus merge, a label git does not name a commit with, and no
+/// sequencer state), nothing is read, as before. When the operation is
+/// known but the manifests cannot be read (an unresolvable label, a
+/// picked commit with no single parent, a git failure), or the file
+/// cannot be analyzed, a clean entity merge gives way to git's line
+/// merge: never a crash, and never a clean entity merge that was not
+/// checked.
 fn npm_dependency_breaks(
     path: &Path,
     versions: [&str; 3],
     report: &mut MergeReport,
     marker_size: usize,
     style: impl FnOnce() -> ConflictStyle,
+    label: Option<&str>,
 ) {
     if report.outcome.conflicts() > 0 {
         return;
@@ -793,10 +825,10 @@ fn npm_dependency_breaks(
     if !npm_deps::may_add_package_import(&rel, b, o, t) {
         return;
     }
-    let Some(theirs) = merge_head() else {
+    let Some(ctx) = npm_context(label) else {
         return;
     };
-    let found = read_manifests(&rel, &theirs).ok().and_then(|manifests| {
+    let found = read_manifests(&rel, &ctx).ok().and_then(|manifests| {
         let merged: Vec<String> = manifests
             .iter()
             .map(|(_, [mb, mo, mt])| merged_manifest(mb, mo, mt))
@@ -893,32 +925,196 @@ fn git_line_report(
     }
 }
 
-/// The commit `git merge` merges into HEAD: the one `GITHEAD_<commit>`
-/// variable git sets for a driver. `None` outside a git merge, or for an
-/// octopus merge.
-fn merge_head() -> Option<String> {
-    let mut heads = std::env::vars_os().filter_map(|(k, _)| {
+/// What git is merging, for reading the merge's `package.json` files
+/// ([`read_manifests`]): an ordinary `git merge`, or a pick — a
+/// cherry-pick, or a commit a rebase replays — whose base is the picked
+/// commit's parent, not the branches' merge base.
+enum NpmContext {
+    /// `git merge <commit>`: theirs is the merged head; the manifests are
+    /// read from the merge base of HEAD and theirs.
+    Merge { theirs: String },
+    /// A pick: theirs is the picked commit; the manifests are read from
+    /// the picked commit's parent, git's own base for a pick.
+    Pick { picked: String },
+}
+
+/// The merge this driver run is part of. An ordinary `git merge` sets one
+/// `GITHEAD_<commit>` variable, which names the merged head; more than
+/// one (an octopus merge) reads no manifests. A pick sets none: git's
+/// label for the other side (`label`, from the optional
+/// `--theirs-label=%Y`) then names the picked commit, and where that
+/// label is absent (the default driver omits the
+/// argument, or a git older than 2.44 that leaves the literal `%Y`),
+/// the sequencer state git keeps while a pick runs stands in for it.
+/// `None` when no operation is identifiable: nothing is read, as before.
+fn npm_context(label: Option<&str>) -> Option<NpmContext> {
+    let mut heads = git_heads();
+    if let Some(head) = heads.next() {
+        return heads
+            .next()
+            .is_none()
+            .then_some(NpmContext::Merge { theirs: head });
+    }
+    let picked = match label.map(str::trim) {
+        None | Some("%Y") => sequencer_pick()?,
+        Some(value) => pick_label_rev(Some(value))?.to_owned(),
+    };
+    Some(NpmContext::Pick { picked })
+}
+
+/// The commits `git merge` merges, from the `GITHEAD_<commit>` variables
+/// git sets for a driver: the key names each head's full commit id.
+fn git_heads() -> impl Iterator<Item = String> {
+    std::env::vars_os().filter_map(|(k, _)| {
         let id = k.to_str()?.strip_prefix("GITHEAD_")?.to_owned();
         let hex = matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit());
         hex.then_some(id)
-    });
-    let head = heads.next()?;
-    heads.next().is_none().then_some(head)
+    })
 }
 
-/// Each `package.json` that may govern the script at `rel`
-/// (`npm_deps::manifest_paths`) as `[base, ours, theirs]`, read from the
-/// merge base of HEAD and `theirs`, HEAD and `theirs`; empty where a
-/// version lacks it, and left out when every version does.
-fn read_manifests(rel: &str, theirs: &str) -> Result<Vec<(String, [String; 3])>> {
+/// The commit git's label for the other side names, when it names a
+/// picked commit: `<abbrev> (<subject>)`, optionally followed by
+/// `:path` for a rename. Git uses this form for a
+/// cherry-pick, a commit a rebase replays and a squash. Only the
+/// id is resolved by object prefix, ignoring refs; the subject is never
+/// passed to git, and no abbreviation length is assumed, since git's
+/// grows with the repository. `None` for every other label: a branch
+/// name, `git am --3way`'s bare subject, a revert's
+/// `parent of <abbrev> (...)` (its theirs is the parent's tree, so the
+/// named commit is not what git merged), the literal `%Y` a git older
+/// than 2.44 hands the driver, and anything else without the
+/// parentheses.
+fn pick_label_rev(label: Option<&str>) -> Option<&str> {
+    let label = label?.trim();
+    if label == "%Y" {
+        return None;
+    }
+    let (rev, subject) = label.split_once(' ')?;
+    let known_hex = (4..=64).contains(&rev.len()) && rev.bytes().all(|c| c.is_ascii_hexdigit());
+    (known_hex && subject.starts_with('(') && (subject.ends_with(')') || subject.contains("):")))
+        .then_some(rev)
+}
+
+/// The commit a pick without a usable label merges, from the sequencer
+/// state git keeps while the pick runs (a driver registered without
+/// `--theirs-label`, or a git too old to expand `%Y`). A rebase appends
+/// the entry it is running to `rebase-merge/done`, so its last line names
+/// the commit; a multi-pick cherry-pick keeps the entry it is running
+/// first in `sequencer/todo`; `CHERRY_PICK_HEAD` and `REBASE_HEAD`, which
+/// git writes only once a pick stops (so at most some git versions have
+/// them yet), name it where they exist. A standalone cherry-pick leaves
+/// none of these: nothing is read, and the merge is not checked, as it
+/// never was. Every entry is validated, and only a pick, squash or fixup
+/// counts (each merges the named commit into HEAD the way a pick does);
+/// a revert, reword, exec, break or merge entry, or a malformed id, is
+/// never guessed at. Worktree-specific: read from the git dir the
+/// driver's own work tree uses.
+fn sequencer_pick() -> Option<String> {
+    let cwd = std::env::current_dir().ok()?;
+    let git_dir_env = std::env::var_os("GIT_DIR").map(PathBuf::from);
+    let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref())?;
+    sequencer_pick_in(&git_dir)
+}
+
+/// [`sequencer_pick`] with the git dir given, so the state parsing is
+/// testable without a repository.
+fn sequencer_pick_in(git_dir: &Path) -> Option<String> {
+    let done = std::fs::read_to_string(git_dir.join("rebase-merge").join("done"))
+        .ok()
+        .as_deref()
+        .and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()))
+        .and_then(pick_entry);
+    if done.is_some() {
+        return done;
+    }
+    let todo = std::fs::read_to_string(git_dir.join("sequencer").join("todo"))
+        .ok()
+        .as_deref()
+        .and_then(|t| t.lines().find(|l| !l.trim().is_empty()))
+        .and_then(pick_entry);
+    if todo.is_some() {
+        return todo;
+    }
+    for name in ["CHERRY_PICK_HEAD", "REBASE_HEAD"] {
+        if let Ok(text) = std::fs::read_to_string(git_dir.join(name)) {
+            let id = text.trim();
+            if full_hex(id) {
+                return Some(id.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The commit a sequencer `todo` or `done` line names, when the line is
+/// a pick (or a squash or fixup, which merge the named commit the same
+/// way) with the full id git writes there.
+fn pick_entry(line: &str) -> Option<String> {
+    let mut words = line.split_whitespace();
+    match words.next()? {
+        "pick" | "squash" | "fixup" => {}
+        _ => return None,
+    }
+    let id = words.next()?;
+    full_hex(id).then(|| id.to_owned())
+}
+
+/// A full commit id, as git writes one in its state files.
+fn full_hex(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Resolve only object IDs. A ref can shadow an abbreviation, and new
+/// blobs written during the pick can share its prefix. Never peel tags.
+fn pick_commit(repo: &Path, prefix: &str) -> Result<String> {
+    use std::io::Write;
+    let candidates =
+        crate::gitread::git(repo, &["rev-parse", &format!("--disambiguate={prefix}")])?;
+    anyhow::ensure!(
+        !candidates.is_empty() && candidates.lines().all(full_hex),
+        "invalid pick candidates"
+    );
+    let mut child = Command::new("git")
+        .current_dir(repo)
+        .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().context("git cat-file stdin")?;
+    // Drain output concurrently even for a short prefix with many matches.
+    let writer = std::thread::spawn(move || input.write_all(candidates.as_bytes()));
+    let output = child.wait_with_output()?;
+    writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("git cat-file writer failed"))??;
+    anyhow::ensure!(output.status.success(), "git cat-file failed");
+    let mut commit = None;
+    for line in std::str::from_utf8(&output.stdout)?.lines() {
+        let (id, kind) = line.split_once(' ').context("invalid object type")?;
+        anyhow::ensure!(full_hex(id) && kind != "missing", "unknown object");
+        if kind == "commit" {
+            anyhow::ensure!(commit.is_none(), "ambiguous pick");
+            commit = Some(id.to_owned());
+        }
+    }
+    commit.context("no matching commit")
+}
+
+/// Read each governing manifest as [base, ours, theirs]. Ordinary merges
+/// use the merge base and HEAD. Picks use the picked commit's only parent
+/// and the pre-merge stage-0 index, which can differ from HEAD with -n.
+/// Missing entries (including staged deletions) count as empty.
+fn read_manifests(rel: &str, ctx: &NpmContext) -> Result<Vec<(String, [String; 3])>> {
     let paths = npm_deps::manifest_paths(rel);
     let repo = Path::new(".");
-    let base = crate::gitread::git(repo, &["merge-base", "HEAD", theirs])?;
-    let base = base.trim();
-    if base.is_empty() || !base.bytes().all(|c| c.is_ascii_hexdigit()) {
-        anyhow::bail!("no merge base");
-    }
-    let revs = [base, "HEAD", theirs];
+    let (base, ours, theirs) = match ctx {
+        NpmContext::Merge { theirs } => (merge_base(repo, theirs)?, "HEAD", theirs.clone()),
+        NpmContext::Pick { picked } => {
+            let picked = pick_commit(repo, picked)?;
+            (pick_parent(repo, &picked)?, ":0", picked)
+        }
+    };
+    let revs = [base.as_str(), ours, theirs.as_str()];
     let mut out = manifest_batch(repo, paths, revs)?;
     let roots: Vec<_> = out
         .iter()
@@ -932,7 +1128,7 @@ fn read_manifests(rel: &str, theirs: &str) -> Result<Vec<(String, [String; 3])>>
     if !roots.is_empty() {
         let mut members = std::collections::BTreeSet::new();
         for rev in revs {
-            for path in crate::gitread::package_manifests(repo, rev)? {
+            for path in manifest_list(repo, rev)? {
                 if !out.iter().any(|(p, _)| p == &path)
                     && roots.iter().any(|(root, w)| w.includes(root, &path))
                 {
@@ -945,6 +1141,20 @@ fn read_manifests(rel: &str, theirs: &str) -> Result<Vec<(String, [String; 3])>>
         }
     }
     Ok(out)
+}
+
+// A pick merges against the index, which can contain newly staged members.
+fn manifest_list(repo: &Path, rev: &str) -> Result<Vec<String>> {
+    if rev != ":0" {
+        return crate::gitread::package_manifests(repo, rev);
+    }
+    let files = crate::gitread::git(repo, &["ls-files", "-z", "--cached", "--full-name"])?;
+    Ok(files
+        .split_terminator('\0')
+        .filter(|p| p.ends_with("/package.json") || *p == "package.json")
+        .filter(|p| !p.split('/').any(|part| part == "node_modules"))
+        .map(str::to_owned)
+        .collect())
 }
 
 fn manifest_batch(
@@ -960,10 +1170,13 @@ fn manifest_batch(
         .flat_map(|p| revs.map(|rev| format!("{rev}:{p}")))
         .collect();
     let ids: Vec<&str> = specs.iter().map(String::as_str).collect();
-    let mut blobs = crate::gitread::cat_blobs(repo, &ids)?;
+    let blobs = crate::gitread::cat_blobs(repo, &ids)?;
     let mut out = Vec::new();
     for (p, specs) in paths.into_iter().zip(specs.chunks(3)) {
-        let mut text = |i: usize| blobs.remove(specs[i].as_str()).flatten();
+        // Not a `remove`: the same rev can appear twice (theirs an
+        // ancestor of HEAD, where git's merge base is theirs itself), and
+        // a second read of it must not come back empty.
+        let text = |i: usize| blobs.get(specs[i].as_str()).cloned().flatten();
         let versions = [text(0), text(1), text(2)];
         if versions.iter().all(Option::is_none) {
             continue;
@@ -971,6 +1184,32 @@ fn manifest_batch(
         out.push((p, versions.map(Option::unwrap_or_default)));
     }
     Ok(out)
+}
+
+/// The merge base of HEAD and `theirs`, as git takes it for a merge.
+fn merge_base(repo: &Path, theirs: &str) -> Result<String> {
+    let base = crate::gitread::git(repo, &["merge-base", "HEAD", theirs])?;
+    let base = base.trim();
+    if base.is_empty() || !base.bytes().all(|c| c.is_ascii_hexdigit()) {
+        anyhow::bail!("no merge base");
+    }
+    Ok(base.to_owned())
+}
+
+/// The picked commit's only parent: git's base for a pick. A root commit
+/// has none, and a merge commit has two (`git cherry-pick -m` keeps its
+/// mainline), so what git merged against cannot be said: an error, which
+/// leaves the merge unchecked rather than checked against a guess.
+fn pick_parent(repo: &Path, picked: &str) -> Result<String> {
+    let line = crate::gitread::git(repo, &["rev-list", "--parents", "-n", "1", picked])?;
+    let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let [parent] = parents[..] else {
+        anyhow::bail!("the picked commit has no single parent");
+    };
+    if !full_hex(parent) {
+        anyhow::bail!("no parent id");
+    }
+    Ok(parent.to_owned())
 }
 
 /// A `package.json` merged as the merge driver merges it; markers when it
@@ -1451,5 +1690,160 @@ mod tests {
         ] {
             assert_eq!(parse_style(input), want, "{input:?}");
         }
+    }
+
+    /// Bead yonk-wvho: git's label for the other side of a pick names the
+    /// picked commit as `<abbrev> (<subject>)`, whatever the abbreviation
+    /// length and the subject; every other label — a branch name, `git am
+    /// --3way`'s bare subject, a revert's `parent of ...`, the literal
+    /// `%Y` a git older than 2.44 hands the driver — names no pick.
+    #[test]
+    fn pick_labels_name_only_a_picked_commit() {
+        let full = "0123456789abcdef0123456789abcdef01234567";
+        for (label, want) in [
+            ("1234567 (pick me)", Some("1234567")),
+            ("1234567 (add import):lib/w.ts", Some("1234567")),
+            ("1234567 (a (b)):lib/v.ts", Some("1234567")),
+            ("parent of 1234567 (x):lib/w.ts", None),
+            ("1234567 x):p", None),
+            ("1234 ()", Some("1234")),
+            ("abcd (s) (t)", Some("abcd")),
+            ("f0710a4 (pick me: subject (with parens))", Some("f0710a4")),
+            ("  f0710a4 (padded)  ", Some("f0710a4")),
+        ] {
+            assert_eq!(pick_label_rev(Some(label)), want, "{label:?}");
+        }
+        assert_eq!(
+            pick_label_rev(Some(&format!("{full} (a full id)"))),
+            Some(full)
+        );
+        let sha256 = "1234".repeat(16);
+        assert_eq!(
+            pick_label_rev(Some(&format!("{sha256} (a sha-256 id)"))),
+            Some(sha256.as_str())
+        );
+        for (label, want) in [
+            ("%Y", None),
+            ("  %Y  ", None),
+            ("feature", None),
+            ("HEAD", None),
+            ("origin/main", None),
+            ("updated upstream", None),
+            ("patched commit", None),
+            ("parent of 1234567 (revert me)", None),
+            ("1234567 no parentheses", None),
+            ("not-hex (subject)", None),
+            ("123 (too short)", None),
+            ("1234567", None),
+            ("(1234567) (backwards)", None),
+            ("", None),
+        ] {
+            assert_eq!(pick_label_rev(Some(label)), want, "{label:?}");
+        }
+        assert_eq!(pick_label_rev(None), None);
+    }
+
+    /// Bead yonk-wvho: a pick whose driver was registered without
+    /// `--theirs-label` is read from the sequencer state git keeps while
+    /// the pick runs — the last `done` entry of a rebase, the first
+    /// `todo` entry of a multi-pick cherry-pick, then the heads git
+    /// writes once a pick stops — and only when the entry is a pick with
+    /// a full id; any other operation, or a malformed id, names nothing.
+    #[test]
+    fn the_sequencer_state_names_only_the_pick_in_progress() {
+        let dir = std::env::temp_dir().join(format!("yonk-pick-state-{}", std::process::id()));
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let other = "89abcdef0123456789abcdef0123456789abcdef";
+        let state = |files: &[(&str, &str)]| -> Option<String> {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            for (path, text) in files {
+                let file = dir.join(".git").join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            sequencer_pick_in(&dir.join(".git"))
+        };
+        // A rebase: the current entry is the last line of `done`.
+        assert_eq!(
+            state(&[("rebase-merge/done", &format!("pick {sha} pick A\n"))]),
+            Some(sha.to_string())
+        );
+        assert_eq!(
+            state(&[(
+                "rebase-merge/done",
+                &format!("pick {other} pick A\npick {sha} pick B\n\n"),
+            )]),
+            Some(sha.to_string())
+        );
+        // A squash or fixup merges the named commit the same way.
+        for command in ["squash", "fixup"] {
+            assert_eq!(
+                state(&[("rebase-merge/done", &format!("{command} {sha} pick B\n"))]),
+                Some(sha.to_string()),
+                "{command}"
+            );
+        }
+        // Any other current entry, or a malformed id, names nothing.
+        for line in [
+            "exec make test\n".to_string(),
+            format!("revert {sha} revert A\n"),
+            format!("reword {sha} reword A\n"),
+            format!("edit {sha} edit A\n"),
+            "break\n".to_string(),
+            format!("merge -C {sha} label-1\n"),
+            "label branch-1\n".to_string(),
+            format!("reset {sha}\n"),
+            format!("p {sha} pick A\n"),
+            "pick 1234567 pick A\n".to_string(),
+            format!("pick {sha}g pick A\n"),
+            "pick\n".to_string(),
+        ] {
+            assert_eq!(
+                state(&[("rebase-merge/done", &line)]),
+                None,
+                "done: {line:?}"
+            );
+            assert_eq!(state(&[("sequencer/todo", &line)]), None, "todo: {line:?}");
+        }
+        // A multi-pick cherry-pick: the current entry is the first line
+        // of `sequencer/todo`.
+        assert_eq!(
+            state(&[(
+                "sequencer/todo",
+                &format!("pick {sha} pick A\npick {other} pick B\n"),
+            )]),
+            Some(sha.to_string())
+        );
+        // A rebase in progress wins over a leftover cherry-pick todo.
+        assert_eq!(
+            state(&[
+                ("rebase-merge/done", &format!("pick {sha} pick A\n")),
+                ("sequencer/todo", &format!("pick {other} pick B\n")),
+            ]),
+            Some(sha.to_string())
+        );
+        // The heads git writes once a pick stops, where a git version
+        // has them already.
+        for name in ["CHERRY_PICK_HEAD", "REBASE_HEAD"] {
+            assert_eq!(state(&[(name, &format!("{sha}\n"))]), Some(sha.to_string()));
+            assert_eq!(state(&[(name, "1234567\n")]), None, "{name}");
+        }
+        // No state at all: a standalone cherry-pick leaves nothing.
+        assert_eq!(state(&[]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only a full commit id, as git writes one in its state files.
+    #[test]
+    fn full_ids_are_40_or_64_hex_digits() {
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        assert!(full_hex(sha));
+        assert!(full_hex(&"1234".repeat(16)));
+        assert!(!full_hex("1234567"));
+        assert!(!full_hex(""));
+        assert!(!full_hex(&sha[..39]));
+        assert!(!full_hex(&format!("{sha}g")));
+        assert!(!full_hex(&format!("{sha}\n")));
     }
 }
