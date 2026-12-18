@@ -296,8 +296,10 @@ fn parse_lock(text: &str) -> Option<Lock> {
     let mut doc = serde_json::from_str::<Map<String, Value>>(text).ok()?;
     match doc.remove("packages") {
         Some(Value::Object(packages)) => Some(Lock::Modern(packages)),
-        None if doc.get("lockfileVersion")?.as_u64()? == 1 => match doc.remove("dependencies")? {
-            Value::Object(deps) => Some(Lock::Legacy(deps)),
+        // A v1 lockfile with nothing installed omits `dependencies`.
+        None if doc.get("lockfileVersion")?.as_u64()? == 1 => match doc.remove("dependencies") {
+            None => Some(Lock::Legacy(Map::new())),
+            Some(Value::Object(deps)) => Some(Lock::Legacy(deps)),
             _ => None,
         },
         _ => None,
@@ -427,47 +429,326 @@ fn installed<'p>(packages: &'p Map<String, Value>, entry: &str, name: &str) -> O
     pkg.get("version")?.as_str()
 }
 
-// node-semver parses loosely, silently discarding invalid comparators.
-// Validate the shape of each alternative before expanding any bounds.
-fn parse_range(spec: &str) -> Option<node_semver::Range> {
-    static CLAUSE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        let part = r"(?:0|[1-9][0-9]*|[xX*])";
-        let ids = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*";
-        let version = format!(r"v?{part}(?:\.{part}(?:\.{part}(?:-{ids})?(?:\+{ids})?)?)?");
-        let term = format!(r"(?:[<>]=?|=|~>?|\^)?\s*{version}");
-        regex::Regex::new(&format!(
-            r"^(?:{version}\s+-\s+{version}|{term}(?:\s+{term})*)$"
-        ))
-        .expect("static npm range syntax")
-    });
-    static FULL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-            .expect("static full version syntax")
-    });
-    let spec = spec.trim();
-    // node-semver mishandles `<=` with a partial or x version (npm reads
-    // `<=1.2` as `<1.3.0-0`); treat those as inconclusive.
-    if spec.contains("<=")
-        && spec
-            .split("<=")
-            .skip(1)
-            .any(|rest| !FULL.is_match(rest.trim_start()))
-    {
+/// Longest range spec the parser accepts.
+const MAX_SPEC: usize = 4096;
+/// `Number.MAX_SAFE_INTEGER`, the largest version part npm accepts.
+const MAX_SAFE: u64 = 9_007_199_254_740_991;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Ident {
+    Num(u64),
+    Alpha(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ver {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: Vec<Ident>,
+}
+
+impl Ver {
+    fn triple(&self) -> (u64, u64, u64) {
+        (self.major, self.minor, self.patch)
+    }
+}
+
+impl Ord for Ver {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.triple().cmp(&other.triple()).then_with(|| {
+            match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            }
+        })
+    }
+}
+
+impl PartialOrd for Ver {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Tilde,
+    Caret,
+}
+
+/// A version with parts that may be missing or `x`.
+struct Partial {
+    major: Option<u64>,
+    minor: Option<u64>,
+    patch: Option<u64>,
+    pre: Vec<Ident>,
+}
+
+type Comparators = Vec<(Op, Ver)>;
+
+fn ver(major: u64, minor: u64, patch: u64) -> Ver {
+    Ver {
+        major,
+        minor,
+        patch,
+        pre: Vec::new(),
+    }
+}
+
+/// `major.minor.patch-0`, the lowest prerelease: an exclusive upper bound
+/// that also excludes prereleases of the bound.
+fn ver0(major: u64, minor: u64, patch: u64) -> Ver {
+    Ver {
+        pre: vec![Ident::Num(0)],
+        ..ver(major, minor, patch)
+    }
+}
+
+fn is_ident_text(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn parse_idents(s: &str, numeric_rules: bool) -> Option<Vec<Ident>> {
+    s.split('.')
+        .map(|id| {
+            if !is_ident_text(id) {
+                return None;
+            }
+            if id.bytes().all(|b| b.is_ascii_digit()) {
+                if numeric_rules && id.len() > 1 && id.starts_with('0') {
+                    return None;
+                }
+                return id.parse().ok().map(Ident::Num);
+            }
+            Some(Ident::Alpha(id.to_owned()))
+        })
+        .collect()
+}
+
+fn parse_part(s: &str) -> Option<Option<u64>> {
+    if matches!(s, "x" | "X" | "*") {
+        return Some(None);
+    }
+    let digits = s.bytes().all(|b| b.is_ascii_digit());
+    if s.is_empty() || !digits || (s.len() > 1 && s.starts_with('0')) {
         return None;
     }
-    if spec.len() > 4096
-        || !spec.is_ascii()
-        || !spec.split("||").all(|part| CLAUSE.is_match(part.trim()))
-        || spec
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|s| !s.is_empty())
-            .any(|n| !matches!(n.parse::<u64>(), Ok(v) if v <= node_semver::MAX_SAFE_INTEGER))
-    {
+    let n: u64 = s.parse().ok()?;
+    (n <= MAX_SAFE).then_some(Some(n))
+}
+
+fn parse_partial(s: &str) -> Option<Partial> {
+    let s = s.strip_prefix('v').unwrap_or(s);
+    let (rest, build) = match s.split_once('+') {
+        Some((r, b)) => (r, Some(b)),
+        None => (s, None),
+    };
+    if let Some(b) = build {
+        parse_idents(b, false)?;
+    }
+    let (core, pre) = match rest.split_once('-') {
+        Some((c, p)) => (c, Some(parse_idents(p, true)?)),
+        None => (rest, None),
+    };
+    let mut parts = core.split('.');
+    let major = parse_part(parts.next()?)?;
+    let minor = parts.next().map_or(Some(None), parse_part)?;
+    let patch = parts.next().map_or(Some(None), parse_part)?;
+    if parts.next().is_some() {
         return None;
     }
-    std::panic::catch_unwind(|| node_semver::Range::parse(spec))
-        .ok()?
-        .ok()
+    // A wildcard may only be followed by wildcards or nothing.
+    let seen: Vec<&str> = core.split('.').collect();
+    let wild = |i: usize| seen.get(i).map_or(true, |p| parse_part(p) == Some(None));
+    if (wild(0) && !wild(1)) || (wild(1) && !wild(2)) {
+        return None;
+    }
+    let full = major.is_some() && minor.is_some() && patch.is_some();
+    if (pre.is_some() || build.is_some()) && !full {
+        return None;
+    }
+    Some(Partial {
+        major,
+        minor,
+        patch,
+        pre: pre.unwrap_or_default(),
+    })
+}
+
+/// The comparators a `[op] partial` term stands for, as npm reads them.
+/// An empty list matches everything; `None` is overflow or nothing usable.
+fn desugar(op: Option<Op>, p: &Partial) -> Option<Comparators> {
+    let nothing = || vec![(Op::Lt, ver0(0, 0, 0))];
+    let Some(maj) = p.major else {
+        return Some(match op {
+            Some(Op::Gt | Op::Lt) => nothing(),
+            _ => Vec::new(),
+        });
+    };
+    let next = |n: u64| n.checked_add(1);
+    let op = op.unwrap_or(Op::Eq);
+    if let (Some(min), Some(pat)) = (p.minor, p.patch) {
+        let full = Ver {
+            pre: p.pre.clone(),
+            ..ver(maj, min, pat)
+        };
+        let upper = match op {
+            Op::Tilde => Some(ver0(maj, next(min)?, 0)),
+            Op::Caret if maj > 0 => Some(ver0(next(maj)?, 0, 0)),
+            Op::Caret if min > 0 => Some(ver0(0, next(min)?, 0)),
+            Op::Caret => Some(ver0(0, 0, next(pat)?)),
+            _ => None,
+        };
+        return Some(match upper {
+            Some(u) => vec![(Op::Ge, full), (Op::Lt, u)],
+            None => vec![(op, full)],
+        });
+    }
+    // Partial: `maj` or `maj.min`.
+    let (low, high) = match p.minor {
+        None => (ver(maj, 0, 0), ver0(next(maj)?, 0, 0)),
+        Some(min) => (ver(maj, min, 0), ver0(maj, next(min)?, 0)),
+    };
+    Some(match op {
+        Op::Gt => vec![(Op::Ge, ver(high.major, high.minor, 0))],
+        Op::Ge => vec![(Op::Ge, low)],
+        Op::Lt => vec![(
+            Op::Lt,
+            Ver {
+                pre: vec![Ident::Num(0)],
+                ..low
+            },
+        )],
+        Op::Le => vec![(Op::Lt, high)],
+        Op::Caret if maj == 0 && p.minor.is_some() => vec![(Op::Ge, low), (Op::Lt, high)],
+        Op::Caret if p.minor.is_some() => vec![(Op::Ge, low), (Op::Lt, ver0(next(maj)?, 0, 0))],
+        _ => vec![(Op::Ge, low), (Op::Lt, high)],
+    })
+}
+
+const OPS: [(&str, Op); 8] = [
+    ("<=", Op::Le),
+    (">=", Op::Ge),
+    ("~>", Op::Tilde),
+    ("<", Op::Lt),
+    (">", Op::Gt),
+    ("=", Op::Eq),
+    ("~", Op::Tilde),
+    ("^", Op::Caret),
+];
+
+fn split_op(token: &str) -> (Option<Op>, &str) {
+    for (text, op) in OPS {
+        if let Some(rest) = token.strip_prefix(text) {
+            return (Some(op), rest);
+        }
+    }
+    (None, token)
+}
+
+fn parse_hyphen(lo: &str, hi: &str) -> Option<Comparators> {
+    let (lo, hi) = (parse_partial(lo.trim())?, parse_partial(hi.trim())?);
+    let mut out = Vec::new();
+    if let Some(maj) = lo.major {
+        let low = Ver {
+            major: maj,
+            minor: lo.minor.unwrap_or(0),
+            patch: lo.patch.unwrap_or(0),
+            pre: lo.pre,
+        };
+        out.push((Op::Ge, low));
+    }
+    if let Some(maj) = hi.major {
+        out.push(match (hi.minor, hi.patch) {
+            (Some(min), Some(pat)) => (
+                Op::Le,
+                Ver {
+                    pre: hi.pre,
+                    ..ver(maj, min, pat)
+                },
+            ),
+            (Some(min), None) => (Op::Lt, ver0(maj, min.checked_add(1)?, 0)),
+            _ => (Op::Lt, ver0(maj.checked_add(1)?, 0, 0)),
+        });
+    }
+    Some(out)
+}
+
+fn parse_set(alt: &str) -> Option<Comparators> {
+    let alt = alt.trim();
+    if alt.matches(" - ").count() > 1 {
+        return None;
+    }
+    if let Some((lo, hi)) = alt.split_once(" - ") {
+        return parse_hyphen(lo, hi);
+    }
+    let mut out = Vec::new();
+    let mut pending: Option<Op> = None;
+    let mut dangling = false;
+    for token in alt.split_whitespace() {
+        let (op, rest) = split_op(token);
+        let op = match (pending.take(), op) {
+            (Some(prev), None) => Some(prev),
+            (Some(_), Some(_)) => return None,
+            (None, op) => op,
+        };
+        if rest.is_empty() {
+            op?;
+            pending = op;
+            dangling = true;
+            continue;
+        }
+        dangling = false;
+        out.extend(desugar(op, &parse_partial(rest)?)?);
+    }
+    (!dangling).then_some(out)
+}
+
+/// Parses an npm range into alternatives of comparator sets. `None` means
+/// the spec is not a range this parser understands (a tag, a URL, bad
+/// syntax, an out-of-range number): inconclusive, never a finding.
+fn parse_range(spec: &str) -> Option<Vec<Comparators>> {
+    if spec.len() > MAX_SPEC || !spec.is_ascii() {
+        return None;
+    }
+    spec.split("||").map(parse_set).collect()
+}
+
+fn parse_installed(installed: &str) -> Option<Ver> {
+    if !installed.is_ascii() {
+        return None;
+    }
+    let p = parse_partial(installed)?;
+    Some(Ver {
+        major: p.major?,
+        minor: p.minor?,
+        patch: p.patch?,
+        pre: p.pre,
+    })
+}
+
+fn set_matches(set: &Comparators, v: &Ver) -> bool {
+    let pass = set.iter().all(|(op, c)| match op {
+        Op::Lt => v < c,
+        Op::Le => v <= c,
+        Op::Gt => v > c,
+        Op::Ge => v >= c,
+        _ => v == c,
+    });
+    // A prerelease only satisfies a set that names a prerelease of the
+    // same major.minor.patch.
+    pass && (v.pre.is_empty()
+        || set
+            .iter()
+            .any(|(_, c)| !c.pre.is_empty() && c.triple() == v.triple()))
 }
 
 fn satisfies(spec: &str, installed: &str) -> Option<bool> {
@@ -476,11 +757,8 @@ fn satisfies(spec: &str, installed: &str) -> Option<bool> {
         return Some(true);
     }
     let range = parse_range(spec)?;
-    if !installed.is_ascii() {
-        return None;
-    }
-    let version = node_semver::Version::parse(installed).ok()?;
-    Some(range.satisfies(&version))
+    let version = parse_installed(installed)?;
+    Some(range.iter().any(|set| set_matches(set, &version)))
 }
 
 #[cfg(test)]
@@ -1022,6 +1300,24 @@ mod tests {
             (">=1.2.3-beta.1 <2", "1.2.3-beta.2", "1.2.4-beta.1"),
             ("<=1.2.3", "1.2.3", "1.2.4"),
             ("^1 || <=0.1.0", "0.1.0", "0.2.0"),
+            ("<=1.2", "1.2.9", "1.3.0"),
+            ("<=1", "1.9.9", "2.0.0"),
+            ("<=1.x", "1.9.9", "2.0.0"),
+            ("<=0", "0.9.9", "1.0.0"),
+            ("^1 || <=0", "0.5.0", "2.0.0"),
+            (">1.2", "1.3.0", "1.2.9"),
+            ("<1.2", "1.1.9", "1.2.0"),
+            (">1", "2.0.0", "1.9.9"),
+            ("~1", "1.9.9", "2.0.0"),
+            ("~1.2", "1.2.9", "1.3.0"),
+            ("^1.2", "1.9.0", "2.0.0"),
+            ("^0.0", "0.0.9", "0.1.0"),
+            ("^0", "0.9.0", "1.0.0"),
+            ("1.2 - 2", "2.9.9", "3.0.0"),
+            ("1.2.3 - 2.3.4", "2.3.4", "2.3.5"),
+            (">= 1.2.3", "1.2.3", "1.2.2"),
+            (">=1.2.3 <1.5", "1.4.9", "1.5.0"),
+            ("^1.2.3-beta.1", "1.2.3-beta.2", "1.3.0-beta"),
         ] {
             assert_eq!(satisfies(spec, yes), Some(true), "{spec}");
             assert_eq!(satisfies(spec, no), Some(false), "{spec}");
@@ -1041,12 +1337,6 @@ mod tests {
     fn unsupported_input_is_inconclusive() {
         for spec in [
             "latest",
-            "<=1.2",
-            "<=1",
-            "<=1.x",
-            "<=x",
-            "<=0",
-            "^1 || <=0",
             "git+https://example.org/a",
             "file:../x",
             "workspace:*",
@@ -1055,6 +1345,9 @@ mod tests {
             "1.2.3 garbage",
             "^18446744073709551615.0.0",
             "1.999999999999999999999999.x",
+            "01.2.3",
+            "1.2-beta",
+            "1.x.3",
         ] {
             assert_eq!(satisfies(spec, "3.0.0"), None, "{spec}");
         }
@@ -1079,6 +1372,74 @@ mod tests {
             )
             .is_empty());
         }
+    }
+
+    #[test]
+    fn incompatible_upper_bound_is_a_mismatch() {
+        assert_eq!(satisfies("<=1.2", "2.0.0"), Some(false));
+        let lock = parse_lock(
+            r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"<=1.2"}},"node_modules/a":{"version":"2.0.0"}}}"#,
+        )
+        .unwrap();
+        let found = mismatches(&lock, "", r#"{"dependencies":{"a":"<=1.2"}}"#);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.contains("installs `a` 2.0.0"));
+    }
+
+    #[test]
+    fn odd_ranges_never_panic() {
+        let long = "^1".repeat(5000);
+        for (spec, release) in [
+            ("~*", Some(true)),
+            ("=*", Some(true)),
+            ("^*", Some(true)),
+            ("~x", Some(true)),
+            (">=*", Some(true)),
+            ("<=*", Some(true)),
+            ("<*", Some(false)),
+            (">*", Some(false)),
+            ("~", None),
+            ("^", None),
+            (">=", None),
+            ("- 1", None),
+            ("1 -", None),
+            ("||", Some(true)),
+            ("9007199254740991.x", Some(false)),
+            (long.as_str(), None),
+        ] {
+            assert_eq!(satisfies(spec, "3.0.0"), release, "{spec}");
+            let _ = satisfies(spec, "3.0.0-rc");
+        }
+    }
+
+    #[test]
+    fn legacy_lock_without_dependencies() {
+        let lock = r#"{"lockfileVersion":1}"#;
+        let parsed = parse_lock(lock).unwrap();
+        assert_eq!(
+            mismatches(&parsed, "", r#"{"dependencies":{"a":"^1"}}"#).len(),
+            1
+        );
+        assert!(mismatches(&parsed, "", r#"{"name":"x"}"#).is_empty());
+        assert!(parse_lock(r#"{"lockfileVersion":1,"dependencies":5}"#).is_none());
+        let repo = Repo(vec![("package-lock.json", lock.into())]);
+        let pkg = |base, merged| {
+            run(
+                &[FileVersions {
+                    path: "package.json",
+                    base,
+                    merged,
+                    ours: base,
+                    theirs: merged,
+                }],
+                Some(&repo),
+            )
+        };
+        let found = pkg(r#"{"name":"x"}"#, r#"{"dependencies":{"a":"^1"}}"#);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("is missing"));
+        assert!(found[0].message.contains(r#"dependencies["a"]"#));
+        assert!(pkg(r#"{"name":"x"}"#, r#"{"name":"y"}"#).is_empty());
     }
 
     #[test]
