@@ -77,6 +77,9 @@ pub(super) fn decl(node: Node, src: &str, scope: Scope, out: &mut Vec<Contract>)
                 member(m, src, Scope::Class, &mut fields, out);
             }
             push(out, name, src, h, exposure, Shape::Fields(fields));
+            if let Some(c) = out.last_mut() {
+                c.positional = node.kind() == "record_declaration";
+            }
         }
         "interface_declaration" | "annotation_type_declaration" => {
             let h = head(node, body, src);
