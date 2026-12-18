@@ -22,6 +22,7 @@ use clap::{Args, Subcommand};
 use serde_json::json;
 
 pub mod engine;
+pub mod env;
 pub mod git;
 pub mod state;
 
