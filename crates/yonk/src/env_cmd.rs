@@ -1675,6 +1675,41 @@ mod tests {
     }
 
     #[test]
+    fn hook_never_adopts_manual_worktree_env() {
+        let d = hook_repo("manual-wt");
+        let repo = d.join("repo");
+        let common = repo.join(".git").canonicalize().unwrap();
+        let reg = d.join("ports");
+        let docker = docker();
+        git_at(&repo, &["worktree", "add", "-b", "feat", "../wt"]).unwrap();
+        let g = snapshot(&repo, &common).unwrap();
+        let key = format!("{}#feat", g.clone_id);
+        write_registry(&reg, &[(&key, 3101)]);
+        let before = load_registry(&reg).unwrap();
+        docker
+            .projects
+            .borrow_mut()
+            .push(compose::project_name(&g.repo, "feat", &g.clone_id));
+        let check = |when: &str| {
+            let report = hook_with(&repo, &common, &reg, &docker).unwrap();
+            assert!(report.created.is_empty(), "{when}: {report:?}");
+            assert!(report.destroyed.is_empty(), "{when}: {report:?}");
+            assert!(docker.calls.borrow().is_empty(), "{when}");
+            assert!(docker.seq.borrow().is_empty(), "{when}");
+            let state: EnvState =
+                serde_json::from_slice(&fs::read(common.join("yonk/env-state.json")).unwrap())
+                    .unwrap();
+            assert!(!state.envs.contains_key(&key), "{when}");
+            assert!(state.pending_cleanup.is_empty(), "{when}");
+            assert_eq!(load_registry(&reg).unwrap(), before, "{when}");
+        };
+        check("after worktree add");
+        git_at(&d.join("wt"), &["commit", "--allow-empty", "-m", "feature"]).unwrap();
+        git_at(&repo, &["merge", "feat"]).unwrap();
+        check("after merge");
+    }
+
+    #[test]
     fn hook_protects_manual_projects() {
         let d = hook_repo("manual");
         let repo = d.join("repo");
