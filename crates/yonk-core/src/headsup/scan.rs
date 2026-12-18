@@ -1267,7 +1267,18 @@ fn positional_site(fam: Fam, tree: &Tree, src: &str, off: usize) -> bool {
                 }
             }
             (Fam::Py, "type" | "except_clause") => return false,
-            (Fam::Py, "parenthesized_expression" | "tuple") => {}
+            // Follow nested annotations to their enclosing type. In value
+            // expressions the enclosing call or statement still decides.
+            (
+                Fam::Py,
+                "parenthesized_expression"
+                | "tuple"
+                | "subscript"
+                | "generic_type"
+                | "type_parameter"
+                | "binary_operator"
+                | "union_type",
+            ) => {}
             (Fam::Py, "argument_list") => {
                 return !p
                     .parent()
@@ -2238,6 +2249,28 @@ mod tests {
                 "nickname",
                 "u.py",
                 &format!("import m\ndef show(): return m.User({args})\n"),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn nested_python_annotations_do_not_imply_construction() {
+        for (body, expected) in [
+            (
+                "def show(us: list[User]): return [u.name for u in us]",
+                false,
+            ),
+            ("def show(u: Optional[User]): return u is None", false),
+            ("def show(u: User | None): return u is None", false),
+            ("class Admin(User): pass", true),
+        ] {
+            check_field_use(
+                "m.py",
+                "User",
+                "nickname",
+                "u.py",
+                &format!("from m import User\n{body}\n"),
                 expected,
             );
         }
