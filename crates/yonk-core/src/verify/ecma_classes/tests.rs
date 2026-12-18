@@ -1232,6 +1232,100 @@ fn variable_keys_holding_built_names_mention_every_member() {
     // (what, source, symbol, whether its mentions hold `*`)
     let cases: &[(&str, &str, &str, bool)] = &[
         (
+            "uncomputeOrdinal",
+            "function other() { let ordinal = w * 7 + d - j - 7 + m; ordinal += f(y); }
+             function uncomputeOrdinal(table, ordinal) {
+                 const month0 = table.findIndex(i => i < ordinal);
+                 return table[month0];
+             }",
+            "uncomputeOrdinal",
+            false,
+        ),
+        (
+            "fractional diff",
+            "function f(o) { let k = (r.x || 0) + a / (b - c); return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "comparison discards container",
+            "function f(o) { let k = table.findIndex(i => i < ['to' + u]); return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "subtraction forces numeric result",
+            "function f(o) { let k = ('get' + n) - 0; return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "numeric unary operators",
+            "function f(o) { let k = x + (+a + ~b); return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "postfix update",
+            "function f(o) { let k = x + i++; return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "product plus negation",
+            "function f(o) { let k = x + (w * 7 + -j); return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "numeric increment",
+            "function f(o) { let k = 0; k += a / b; return o[k]; }",
+            "f",
+            false,
+        ),
+        (
+            "literal plus number",
+            "function f(o) { let k = 'get' + 1; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "template plus number",
+            "function f(o) { let k = `${u}` + 1; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "array coerced to string",
+            "function f(o) { let k = ['to' + u] + 1; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "logical fallback",
+            "function f(o) { let k = (a || 'to' + u) + 1; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "nested concatenation",
+            "function f(o) { let k = ('get' + n) + 1; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "unknown operands",
+            "function f(o) { let k = s + t; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "unknown increment",
+            "function f(o) { let k = 0; k += n; return o[k]; }",
+            "f",
+            true,
+        ),
+        (
             "built into a local",
             "function f(o, n) { const k = 'get' + n; return o[k](); }",
             "f",

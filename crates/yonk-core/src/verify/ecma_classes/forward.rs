@@ -34,7 +34,13 @@
 //! Callback results can carry built names. Holes and uncertain spread
 //! positions count as built. We also keep call/apply/bind as method names.
 //!
-//! Residual risk, accepted: destructured or rest parameters; callbacks
+//! Only logical binary operators can pass through a container. Treat addition
+//! with a numeric operand as arithmetic unless a string literal or a built
+//! name (possibly in a container) suggests concatenation.
+//!
+//! Residual risk, accepted: adding a number to a variable holding a written
+//! string can produce names such as `NaNfoo` or `Infinityfoo`;
+//! destructured or rest parameters; callbacks
 //! called by code in other files or by event emitters; `Reflect.apply`;
 //! names stored in `this` fields; containers passed across files inside
 //! nested calls; prototypes patched in other files or globals replaced via `globalThis`.
@@ -257,7 +263,8 @@ impl<'t, 's> Index<'t, 's> {
                                 _ => {
                                     let op =
                                         n.child_by_field_name("operator").map(|o| text(o, src));
-                                    (op != Some("+=") || right.kind() == "number").then_some(right)
+                                    op.is_some_and(|op| op != "+=" || surely_numeric(right, src))
+                                        .then_some(right)
                                 }
                             };
                             index
@@ -332,10 +339,19 @@ impl<'t, 's> Index<'t, 's> {
                     return true;
                 };
                 let op = value.child_by_field_name("operator").map(|o| text(o, src));
-                // `"get" + name`; `i + 1` is arithmetic.
-                (op == Some("+") && left.kind() != "number" && right.kind() != "number")
-                    || (matches!(op, Some("||" | "??" | "&&"))
-                        && (self.builds(left) || self.builds(right)))
+                match op {
+                    Some("+") => {
+                        [left, right]
+                            .iter()
+                            .any(|n| matches!(unwrapped(*n).kind(), "string" | "template_string"))
+                            || (!surely_numeric(left, src) && !surely_numeric(right, src))
+                            || self.may_build(left)
+                            || self.may_build(right)
+                    }
+                    Some("||" | "??" | "&&") => self.builds(left) || self.builds(right),
+                    None => true,
+                    _ => false,
+                }
             }
             "ternary_expression" => ["consequence", "alternative"]
                 .iter()
@@ -441,11 +457,18 @@ impl<'t, 's> Index<'t, 's> {
                     .child_by_field_name(f)
                     .is_some_and(|v| self.holds_built(v))
             }),
-            "binary_expression" => ["left", "right"].iter().any(|f| {
-                value
-                    .child_by_field_name(f)
-                    .is_some_and(|v| self.holds_built(v))
-            }),
+            "binary_expression" => match value
+                .child_by_field_name("operator")
+                .map(|o| text(o, self.src))
+            {
+                Some("||" | "??" | "&&") => ["left", "right"].iter().any(|f| {
+                    value
+                        .child_by_field_name(f)
+                        .map_or(true, |v| self.holds_built(v))
+                }),
+                None => true,
+                _ => false,
+            },
             "await_expression" | "sequence_expression" | "assignment_expression" => {
                 named_children(value)
                     .last()
@@ -682,6 +705,25 @@ enum How {
     Apply,
     /// `f.bind(this, a)`: the bound function's callers can't be found.
     Bind,
+}
+
+/// Expressions that can only yield a numeric value if evaluation succeeds.
+fn surely_numeric(node: Node, src: &str) -> bool {
+    let node = unwrapped(node);
+    let operator = || node.child_by_field_name("operator").map(|o| text(o, src));
+    match node.kind() {
+        "number" | "update_expression" => true,
+        "unary_expression" => matches!(operator(), Some("-" | "+" | "~")),
+        "binary_expression" => match operator() {
+            Some("-" | "*" | "/" | "%" | "**" | "<<" | ">>" | ">>>" | "&" | "|" | "^") => true,
+            Some("+") => ["left", "right"].iter().all(|f| {
+                node.child_by_field_name(f)
+                    .is_some_and(|n| surely_numeric(n, src))
+            }),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Skip syntax that preserves the expression's value.

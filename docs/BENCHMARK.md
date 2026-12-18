@@ -139,6 +139,30 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-18: Luxon widening through `uncomputeOrdinal` (yonk-c4hf)
+
+The seven historical reverts below selected 53/58 files in five cases
+and 52/58 in two at `314def0`. **Post-change counts are unmeasured.**
+Only four Luxon source files were available locally, without the case
+commits or tests needed to repeat the reverts and trace shortest paths
+with `TestMap::explain_all`.
+
+A temporary file-level scan of those sources after the change found:
+
+- In `conversions.js`, `uncomputeOrdinal` no longer mentions `*`.
+  The comparison in `table.findIndex(i => i < ordinal)` returns a boolean,
+  so assignments to `ordinal` elsewhere cannot flow through to `table[month0]`.
+- In `diff.js`, neither argument to `differ` is marked computed. The
+  division on line 82 supplies a numeric operand to the sum. Both arguments
+  still forward parameters from `highOrderDiffs`.
+- In `locale.js`, the template still marks argument 0 of `create` as computed.
+  The current scanner recognizes `ianaZoneCache` in `IANAZone.js` as a
+  built-in `Map`, so its `get` call contributes no cross-file forwarding
+  entry. The historical path through that cache described below therefore
+  stops before `DateTime.get`.
+
+These local results do not establish which other paths reach the same tests.
+
 ## 2026-12-17: why Luxon revert selection rose from 46% to 93% (yonk-qqy0)
 
 **All seven widened cases changed at `bc111ac`**, which follows forwarded
