@@ -36,6 +36,7 @@
 use super::{FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, BASE, MERGED};
 use crate::line::{ConflictStyle, DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use crate::Language;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use tree_sitter::Node;
@@ -341,30 +342,194 @@ pub struct MissingImport {
     pub ranges: Vec<Range<usize>>,
 }
 
+/// A line that may import an npm package. Split imports use both their
+/// introducing line and quoted specifier line as their identity, so an
+/// ordinary string on an otherwise identical line does not hide a new import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ImportCandidate<'a> {
+    Line(&'a str),
+    Split {
+        context: &'a str,
+        specifier: &'a str,
+    },
+}
+
+/// What a continued import needs on the next non-comment line.
+#[derive(Debug, Clone, Copy)]
+enum PendingImport {
+    Specifier,
+    OpenParen,
+    SpecifierOrOpenParen,
+}
+
+/// Candidate import lines in `script`, including a quoted specifier on a
+/// line after `from`, `require(`, `import(` or a bare `import`. Blank lines
+/// and comments do not end a continuation; unrelated code does.
+fn import_candidates(script: &str) -> Vec<ImportCandidate<'_>> {
+    let mut out = Vec::new();
+    let mut pending: Option<(&str, PendingImport)> = None;
+    let mut in_block_comment = false;
+    for line in script.lines() {
+        // The raw-line rule is unconditional, so comment tracking (which can
+        // be misled by a regex or template literal) only ever adds candidates.
+        if line.contains(['\'', '"', '`'])
+            && (line.contains("from") || line.contains("require") || line.contains("import"))
+        {
+            out.push(ImportCandidate::Line(line));
+        }
+        let code = without_comments(line, &mut in_block_comment);
+        // A regex or template can look like an unterminated block comment.
+        // Keep checking raw lines even when comment stripping hides code.
+        let raw = line.trim();
+        let trimmed = code.trim();
+        if let Some((context, next)) = pending {
+            let wants_specifier = matches!(
+                next,
+                PendingImport::Specifier | PendingImport::SpecifierOrOpenParen
+            );
+            if wants_specifier && (starts_with_quote(raw) || starts_with_quote(trimmed)) {
+                out.push(ImportCandidate::Split {
+                    context,
+                    specifier: line,
+                });
+                pending = None;
+                continue;
+            }
+            let wants_open = matches!(
+                next,
+                PendingImport::OpenParen | PendingImport::SpecifierOrOpenParen
+            );
+            if wants_open {
+                if let Some(rest) = trimmed.strip_prefix('(').or_else(|| raw.strip_prefix('(')) {
+                    let rest = rest.trim_start();
+                    if rest.is_empty() {
+                        pending = Some((context, PendingImport::Specifier));
+                        continue;
+                    }
+                    if starts_with_quote(rest) {
+                        out.push(ImportCandidate::Split {
+                            context,
+                            specifier: line,
+                        });
+                        pending = None;
+                        continue;
+                    }
+                }
+            }
+            if !raw.is_empty() && !trimmed.is_empty() {
+                pending = None;
+            }
+        }
+        if let Some(next) = import_continuation(trimmed).or_else(|| import_continuation(raw)) {
+            pending = Some((line, next));
+        }
+    }
+    out
+}
+
+/// The continuation introduced by a line without a quoted specifier.
+fn import_continuation(code: &str) -> Option<PendingImport> {
+    let code = code.trim_end();
+    if let Some(before_open) = code.strip_suffix('(') {
+        let before_open = before_open.trim_end();
+        if ends_with_word(before_open, "require") || ends_with_word(before_open, "import") {
+            return Some(PendingImport::Specifier);
+        }
+    }
+    if ends_with_word(code, "from") {
+        Some(PendingImport::Specifier)
+    } else if ends_with_word(code, "require") {
+        Some(PendingImport::OpenParen)
+    } else if ends_with_word(code, "import") {
+        Some(PendingImport::SpecifierOrOpenParen)
+    } else {
+        None
+    }
+}
+
+fn ends_with_word(code: &str, word: &str) -> bool {
+    let Some(prefix) = code.strip_suffix(word) else {
+        return false;
+    };
+    !prefix
+        .chars()
+        .next_back()
+        .is_some_and(|c| c == '.' || c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+fn starts_with_quote(code: &str) -> bool {
+    code.chars()
+        .next()
+        .is_some_and(|c| matches!(c, '\'' | '"' | '`'))
+}
+
+/// `line` with JavaScript comments removed, carrying block comments across
+/// lines. Strings are retained (including comment-like text inside them).
+fn without_comments<'a>(line: &'a str, in_block_comment: &mut bool) -> Cow<'a, str> {
+    if !*in_block_comment && !line.contains("//") && !line.contains("/*") {
+        return Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        if *in_block_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                *in_block_comment = false;
+                out.push(' ');
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            out.push(c);
+            if c == '\\' {
+                if let Some(escaped) = chars.next() {
+                    out.push(escaped);
+                }
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' | '`' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            '/' if chars.peek() == Some(&'/') => break,
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                *in_block_comment = true;
+                out.push(' ');
+            }
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// Whether ours or theirs may add an import of an npm package to the
 /// script at repo path `path`: a line scan, so the merge driver reads no
-/// `package.json` for the common merge that adds none. A side's line that
-/// it holds more often than base and that has a quote and `from`,
-/// `require` or `import` counts. `false` for a file that is not
-/// JavaScript or TypeScript.
+/// `package.json` for the common merge that adds none. A side's candidate
+/// that it holds more often than base counts. Candidates retain the
+/// existing quoted single-line detection and pair the introducing and
+/// quoted lines of split imports. `false` for a file that is not JavaScript
+/// or TypeScript.
 pub fn may_add_package_import(path: &str, base: &str, ours: &str, theirs: &str) -> bool {
     if !is_script(path) {
         return false;
     }
-    let looks_like_import = |l: &str| {
-        l.contains(['\'', '"', '`'])
-            && (l.contains("from") || l.contains("require") || l.contains("import"))
-    };
-    let mut in_base: HashMap<&str, usize> = HashMap::new();
-    for l in base.lines().filter(|l| looks_like_import(l)) {
-        *in_base.entry(l).or_insert(0) += 1;
+    let mut in_base = HashMap::new();
+    for candidate in import_candidates(base) {
+        *in_base.entry(candidate).or_insert(0) += 1;
     }
     [ours, theirs].iter().any(|side| {
-        let mut seen: HashMap<&str, usize> = HashMap::new();
-        side.lines().filter(|l| looks_like_import(l)).any(|l| {
-            let n = seen.entry(l).or_insert(0);
+        let mut seen = HashMap::new();
+        import_candidates(side).into_iter().any(|candidate| {
+            let n = seen.entry(candidate).or_insert(0);
             *n += 1;
-            *n > in_base.get(l).copied().unwrap_or(0)
+            *n > in_base.get(&candidate).copied().unwrap_or(0)
         })
     })
 }
@@ -1221,22 +1386,135 @@ mod tests {
 
     #[test]
     fn may_add_package_import_scans_added_lines() {
+        let split = "import {\n  cloneDeep,\n} from\n  'lodash';\n";
+        let duplicate_single = format!("{SRC_LODASH}{SRC_LODASH}");
+        let duplicate_split = format!("{split}{split}");
+        let regex_base = "const trim = (s) => s.replace(/\\/*$/, '');\nexport function f() {}\n";
+        let regex_ours = format!("{regex_base}const _ = require('lodash');\n");
+        let tpl_base = "const t = `\n/*\n`;\nexport function f() {}\n";
+        let tpl_ours = format!("{tpl_base}const m = import('lodash');\n");
+        let simple_split = "import x from\n  'lodash';\n";
+        let regex_split = format!("{regex_base}{simple_split}");
+        let tpl_split = format!("{tpl_base}{simple_split}");
+        let regex_call = format!("{regex_base}const x = require\n  (\n  'lodash');\n");
         let cases: &[(&str, &str, &str, &str, bool)] = &[
+            ("x.js", regex_base, regex_split.as_str(), regex_base, true),
+            ("x.js", tpl_base, tpl_split.as_str(), tpl_base, true),
+            ("x.js", regex_base, regex_call.as_str(), regex_base, true),
+            ("x.js", "", "import { \"a-b\" as ab } from\n  'lodash';\n", "", true),
+            ("x.js", regex_split.as_str(), regex_split.as_str(), regex_split.as_str(), false),
+            ("x.js", regex_base, regex_ours.as_str(), regex_base, true),
+            ("x.js", tpl_base, tpl_ours.as_str(), tpl_base, true),
             ("x.ts", SRC_BASE, SRC_LODASH, SRC_BASE, true),
             ("x.ts", SRC_BASE, SRC_BASE, SRC_LODASH, true),
             ("x.js", "", "const _ = require(\"lodash\");\n", "", true),
             ("x.ts", SRC_LODASH, SRC_LODASH, SRC_LODASH, false),
             ("x.ts", SRC_BASE, "const a = 'b';\n", SRC_BASE, false),
             ("x.ts", SRC_BASE, SRC_BASE, SRC_BASE, false),
+            ("x.ts", "", "", "", false),
             // A second copy of a line base already has.
             (
                 "x.ts",
                 SRC_LODASH,
-                &*Box::leak(format!("{SRC_LODASH}{SRC_LODASH}").into_boxed_str()),
+                duplicate_single.as_str(),
                 SRC_LODASH,
                 true,
             ),
             ("x.py", "", "from lodash import x  # 'q'\n", "", false),
+            // Split static imports, on either side.
+            ("x.ts", SRC_BASE, split, SRC_BASE, true),
+            ("x.ts", SRC_BASE, SRC_BASE, split, true),
+            (
+                "x.ts",
+                "",
+                "export {\n  x,\n} from\n  \"lodash\";\n",
+                "",
+                true,
+            ),
+            ("x.ts", "", "import\n  'lodash';\n", "", true),
+            (
+                "x.js",
+                "",
+                "const _ = require(\n  'lodash'\n);\n",
+                "",
+                true,
+            ),
+            (
+                "x.js",
+                "",
+                "const _ = import(\n  'lodash'\n);\n",
+                "",
+                true,
+            ),
+            (
+                "x.ts",
+                "",
+                "import _ = require(\n  'lodash'\n);\n",
+                "",
+                true,
+            ),
+            // The opening parenthesis can be on its own line too.
+            (
+                "x.js",
+                "",
+                "const _ = require\n(\n  'lodash'\n);\n",
+                "",
+                true,
+            ),
+            (
+                "x.js",
+                "",
+                "const _ = import\n(\n  'lodash'\n);\n",
+                "",
+                true,
+            ),
+            (
+                "x.ts",
+                "",
+                "import x from\n// where it comes from\n\n/* still the same import */\n  'lodash';\n",
+                "",
+                true,
+            ),
+            // Changing only the specifier is still adding an import candidate.
+            (
+                "x.ts",
+                "import x from\n  'old-package';\n",
+                "import x from\n  'lodash';\n",
+                "import x from\n  'old-package';\n",
+                true,
+            ),
+            // The introducing line is part of a split candidate's identity.
+            (
+                "x.ts",
+                "import oldName from\n  'lodash';\n",
+                "import newName from\n  'lodash';\n",
+                "import oldName from\n  'lodash';\n",
+                true,
+            ),
+            // A second identical split import must not be hidden by base's copy.
+            ("x.ts", split, duplicate_split.as_str(), split, true),
+            // Base's identical quoted line was not an import.
+            (
+                "x.ts",
+                "const label =\n  'lodash';\n",
+                "import x from\n  'lodash';\n",
+                "const label =\n  'lodash';\n",
+                true,
+            ),
+            // CRLF, no final newline, and Unicode need no special handling.
+            ("x.ts", "", "import x from\r\n  '📦'", "", true),
+            ("x.ts", split, split, split, false),
+            (
+                "x.ts",
+                "",
+                "const label =\n  'lodash';\n",
+                "",
+                false,
+            ),
+            ("x.ts", "", "const label =\n  '📦';", "", false),
+            ("x.ts", "", "import\n// no specifier", "", false),
+            ("x.js", "", "require(\n/* no specifier */", "", false),
+            ("x.py", "", split, "", false),
         ];
         for (path, b, o, t, want) in cases {
             assert_eq!(

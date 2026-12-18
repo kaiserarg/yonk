@@ -136,6 +136,21 @@ export function g() {
   return 1;
 }
 ";
+/// The same import with its quoted specifier on a line of its own.
+const SRC_SPLIT_LODASH: &str = "import {
+  cloneDeep,
+} from
+  'lodash';
+import { a } from './a';
+
+export function f() {
+  return cloneDeep(a);
+}
+
+export function g() {
+  return 1;
+}
+";
 /// The other side's unrelated edit, so both sides change the script.
 const SRC_G2: &str = "import { a } from './a';
 
@@ -186,6 +201,61 @@ fn lodash_removed_on_one_side_and_imported_on_the_other_conflicts() {
     let status =
         String::from_utf8_lossy(&git(&dir, &["status", "--porcelain"]).stdout).into_owned();
     assert!(status.contains("UU lib/w.ts"), "{status}");
+}
+
+#[test]
+fn split_lodash_import_conflicts_against_the_dependency_removal() {
+    let dir = repo(
+        "split-lodash",
+        &[("package.json", PKG), ("lib/w.ts", SRC)],
+        &[("lib/w.ts", SRC_SPLIT_LODASH)],
+        &[("package.json", PKG_NO_LODASH), ("lib/w.ts", SRC_G2)],
+    );
+    let (out, err) = merge(&dir);
+    assert!(!out.status.success(), "must not merge clean: {err}");
+    assert!(
+        err.contains(
+            "lib/w.ts: theirs removed `lodash` from package.json, but ours added an import \
+             of it that the merge kept"
+        ),
+        "stderr: {err}"
+    );
+    let merged = read(&dir, "lib/w.ts");
+    assert!(
+        merged.starts_with("<<<<<<< ours")
+            && merged.contains(
+                "\nimport {\n  cloneDeep,\n} from\n  'lodash';\n=======\n>>>>>>> theirs\n"
+            ),
+        "the conflict must enclose the whole multiline import: {merged}"
+    );
+    assert!(
+        merged.contains("return cloneDeep(a);") && merged.contains("return 2;"),
+        "{merged}"
+    );
+}
+
+#[test]
+fn split_lodash_import_with_a_retained_dependency_merges_cleanly() {
+    let dir = repo(
+        "split-kept",
+        &[("package.json", PKG), ("lib/w.ts", SRC)],
+        &[("lib/w.ts", SRC_SPLIT_LODASH)],
+        &[
+            ("package.json", &PKG.replace("^7.8.0", "^7.8.2")),
+            ("lib/w.ts", SRC_G2),
+        ],
+    );
+    let (out, err) = merge(&dir);
+    assert!(out.status.success(), "clean merge expected: {err}");
+    assert!(!err.contains("lodash"), "stderr: {err}");
+    let merged = read(&dir, "lib/w.ts");
+    assert!(!merged.contains("<<<<<<<"), "{merged}");
+    assert!(
+        merged.contains("import {\n  cloneDeep,\n} from\n  'lodash';")
+            && merged.contains("return cloneDeep(a);")
+            && merged.contains("return 2;"),
+        "{merged}"
+    );
 }
 
 #[test]
