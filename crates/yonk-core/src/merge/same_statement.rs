@@ -18,6 +18,8 @@
 //!   string conflict (except items both sides inserted into a list in that
 //!   string, see `string_list`); an unterminated one (a template literal or docstring
 //!   that runs past the conflict) gives up;
+//! - matching trailing line comments with an extra `// …` or `# …` on one side
+//!   take the longer one;
 //! - an edit of ours and one of theirs must be separated by at least one base
 //!   delimiter (`,`, `;` or a bracket) that neither side changed; edits that
 //!   touch, overlap or sit in one expression (`a.b`, `a + b`) conflict,
@@ -139,7 +141,7 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         }
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
-        let text = merge_tokens(&pb, &po, &pt, lang)
+        let text = merge_tokens(&pb, &po, &pt, lang, &out)
             .or_else(|| string_list::merge(&pb, &po, &pt, lang))?;
         out.push_str(&text);
         merged += 1;
@@ -352,23 +354,106 @@ fn diff(a: &[(&str, Kind)], b: &[(&str, Kind)]) -> Option<Vec<Hunk>> {
     Some(hunks)
 }
 
-/// Token-level three-way merge of one conflict. `None` unless every edit of
-/// ours is cleanly apart from every edit of theirs (see the module doc).
-fn merge_tokens(base: &str, ours: &str, theirs: &str, lang: Language) -> Option<String> {
+fn segments<'a>(comment: &'a str, opener: &str) -> Vec<&'a str> {
+    comment
+        .split(opener)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// True when theirs appended a second line comment, false when ours did.
+fn comment_extension(
+    b: &[(&str, Kind)],
+    x: &[(&str, Kind)],
+    y: &[(&str, Kind)],
+    lang: Language,
+) -> Option<bool> {
+    let opener = if lang == Language::Python { "#" } else { "//" };
+    let ((cx, _), px) = x.split_last()?;
+    let ((cy, _), py) = y.split_last()?;
+    if px != py || !cx.starts_with(opener) || !cy.starts_with(opener) {
+        return None;
+    }
+    let theirs = cy.len() > cx.len();
+    let (short, long) = if theirs { (*cx, *cy) } else { (*cy, *cx) };
+    let rest = long.strip_prefix(short)?;
+    if !rest.starts_with([' ', '\t']) || !rest.trim_start().starts_with(opener) {
+        return None;
+    }
+    // Compare comment content independently of edits to adjacent whitespace.
+    // A missing segment could be a deletion competing with a rewrite.
+    let kept = segments(short, opener);
+    if b.last().is_some_and(|(base, _)| {
+        base.starts_with(opener) && segments(base, opener).len() > kept.len()
+    }) {
+        return None;
+    }
+    segments(long, opener).starts_with(&kept).then_some(theirs)
+}
+
+/// The line tokenizer cannot distinguish regexes from division, nested
+/// templates, or escaped delimiters in Python triple-quoted strings.
+fn unambiguous(text: &str, lang: Language) -> bool {
+    match lang {
+        Language::Go => !text.contains("\\`"),
+        Language::Python => {
+            !text.contains("\"\"\"")
+                && !text.contains("'''")
+                && !["r\"", "r'", "R\"", "R'"]
+                    .iter()
+                    .any(|pat| text.contains(pat))
+        }
+        _ => !text.contains('/') && !text.contains("${"),
+    }
+}
+
+fn merge_tokens(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    lang: Language,
+    prefix: &str,
+) -> Option<String> {
     let b = tokens(base, lang)?;
     let o = tokens(ours, lang)?;
     let t = tokens(theirs, lang)?;
     let ho = diff(&b, &o)?;
     let ht = diff(&b, &t)?;
-    let text = |side: &[(&str, Kind)], h: &Hunk| -> String {
-        side[h.b0..h.b1].iter().map(|x| x.0).collect()
-    };
-    // Theirs' hunks that ours made too, the same way: taken once.
+    let mut in_code = None;
+    // Theirs' hunks that ours made too, the same way: taken once. One side
+    // may instead extend the other's trailing line comment; take the longer.
     let mut same = vec![false; ht.len()];
+    let mut take_theirs: Vec<Option<usize>> = vec![None; ho.len()];
     for (k, y) in ht.iter().enumerate() {
-        same[k] = ho
-            .iter()
-            .any(|x| x.a0 == y.a0 && x.a1 == y.a1 && text(&o, x) == text(&t, y));
+        for (i, x) in ho.iter().enumerate() {
+            if x.a0 != y.a0 || x.a1 != y.a1 {
+                continue;
+            }
+            let (ox, ty) = (&o[x.b0..x.b1], &t[y.b0..y.b1]);
+            if ox == ty {
+                same[k] = true;
+                break;
+            }
+            let Some(theirs_longer) = comment_extension(&b[x.a0..x.a1], ox, ty, lang) else {
+                continue;
+            };
+            let before_comment = |line: &str, toks: &[(&str, Kind)]| {
+                let len: usize = toks.iter().map(|tok| tok.0.len()).sum();
+                unambiguous(&line[..len], lang)
+            };
+            if *in_code
+                .get_or_insert_with(|| unambiguous(prefix, lang) && tokens(prefix, lang).is_some())
+                && before_comment(ours, &o[..x.b1 - 1])
+                && before_comment(theirs, &t[..y.b1 - 1])
+            {
+                same[k] = true;
+                if theirs_longer {
+                    take_theirs[i] = Some(k);
+                }
+                break;
+            }
+        }
     }
     let ho_own: Vec<&Hunk> = ho
         .iter()
@@ -432,7 +517,14 @@ fn merge_tokens(base: &str, ours: &str, theirs: &str, lang: Language) -> Option<
         return None;
     }
     // Apply both sides' hunks to base, in base order.
-    let mut all: Vec<(&Hunk, &[(&str, Kind)])> = ho.iter().map(|h| (h, o.as_slice())).collect();
+    let mut all: Vec<(&Hunk, &[(&str, Kind)])> = ho
+        .iter()
+        .enumerate()
+        .map(|(i, h)| match take_theirs[i] {
+            Some(k) => (&ht[k], t.as_slice()),
+            None => (h, o.as_slice()),
+        })
+        .collect();
     all.extend(ht_own.iter().map(|h| (*h, t.as_slice())));
     all.sort_by_key(|(h, _)| (h.a0, h.a1));
     let mut out = String::with_capacity(base.len() + ours.len().max(theirs.len()));
@@ -511,6 +603,64 @@ mod tests {
             let line = line::merge_lines(b, o, t, &line::Labels::default());
             assert!(!line.is_clean(), "{name}: the line merge must conflict");
             assert_eq!(run(*lang, b, o, t).as_deref(), Some(*want), "{name}");
+        }
+    }
+
+    /// One side may extend the other's trailing line comment with another
+    /// line comment. The merged statement takes the longer comment.
+    #[test]
+    fn merges_a_trailing_comment_one_side_extended() {
+        let cases: &[(&str, Language, &str, &str, &str, &str)] = &[
+            (
+                "go: matching spaces",
+                Language::Go,
+                "f()\n",
+                "f()  // a\n",
+                "f()  // a // b\n",
+                "f()  // a // b\n",
+            ),
+            (
+                "go: theirs extends an added trailing comment",
+                Language::Go,
+                "func f() {\n\tdefer f.Close()\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck // why\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck // why\n}\n",
+            ),
+            (
+                "go: both replace an old comment",
+                Language::Go,
+                "func f() {\n\tdefer f.Close() // old\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck // why\n}\n",
+                "func f() {\n\tdefer f.Close() //nolint:errcheck // why\n}\n",
+            ),
+            (
+                "python: an extended noqa comment",
+                Language::Python,
+                "def f():\n    value = call()\n",
+                "def f():\n    value = call()  # noqa: E501\n",
+                "def f():\n    value = call()  # noqa: E501  # long URL\n",
+                "def f():\n    value = call()  # noqa: E501  # long URL\n",
+            ),
+            (
+                "go: theirs also edits an argument",
+                Language::Go,
+                "func f() {\n\tcheck(f, mode)\n}\n",
+                "func f() {\n\tcheck(f, mode) //nolint:errcheck\n}\n",
+                "func f() {\n\tcheck(f, other) //nolint:errcheck // why\n}\n",
+                "func f() {\n\tcheck(f, other) //nolint:errcheck // why\n}\n",
+            ),
+        ];
+        for (name, lang, b, o, t, want) in cases {
+            let line = line::merge_lines(b, o, t, &line::Labels::default());
+            assert!(!line.is_clean(), "{name}: the line merge must conflict");
+            assert_eq!(run(*lang, b, o, t).as_deref(), Some(*want), "{name}");
+            assert_eq!(
+                run(*lang, b, t, o).as_deref(),
+                Some(*want),
+                "{name} (swapped; ours is longer)"
+            );
         }
     }
 
@@ -631,6 +781,145 @@ mod tests {
             assert!(!line.is_clean(), "{name}: the line merge must conflict");
             assert_eq!(run(*lang, b, o, t), None, "{name}");
             assert_eq!(run(*lang, b, t, o), None, "{name} (swapped)");
+        }
+    }
+
+    /// Comment changes other than a whitespace-separated line-comment
+    /// extension stay conflicts.
+    #[test]
+    fn refuses_comment_changes_that_are_not_extensions() {
+        let cases: &[(&str, Language, &str, &str, &str)] = &[
+            (
+                "spaces",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1  // a\n",
+                "x := 1  // a // c\n",
+            ),
+            (
+                "tabs",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1\t// a\n",
+                "x := 1\t// a // c\n",
+            ),
+            (
+                "opener spacing",
+                Language::Go,
+                "x := 1 //a // b\n",
+                "x := 1 // a\n",
+                "x := 1 // a // c\n",
+            ),
+            (
+                "different spaces",
+                Language::Go,
+                "f()\n",
+                "f() // a\n",
+                "f()  // a // b\n",
+            ),
+            (
+                "go: deletion versus extension",
+                Language::Go,
+                "defer f.Close() //nolint:errcheck\n",
+                "defer f.Close()\n",
+                "defer f.Close() //nolint:errcheck // why\n",
+            ),
+            (
+                "js: different extensions",
+                Language::JavaScript,
+                "f(a);\n",
+                "f(a); //nolint:x // why A\n",
+                "f(a); //nolint:x // why B\n",
+            ),
+            (
+                "js: two edits in one comment",
+                Language::JavaScript,
+                "f(a); // one two\n",
+                "f(a); // uno two\n",
+                "f(a); // one dos\n",
+            ),
+            (
+                "js: a block comment is not a line comment",
+                Language::JavaScript,
+                "f(a);\n",
+                "f(a); /* a */\n",
+                "f(a); /* a */ // b\n",
+            ),
+            (
+                "go: an identifier suffix is not an extension",
+                Language::Go,
+                "defer f.Close()\n",
+                "defer f.Close() //nolint:x\n",
+                "defer f.Close() //nolint:xy\n",
+            ),
+            (
+                "go: another lint name is not an extension",
+                Language::Go,
+                "defer f.Close()\n",
+                "defer f.Close() //nolint:x\n",
+                "defer f.Close() //nolint:x,y\n",
+            ),
+            (
+                "go: different code tokens",
+                Language::Go,
+                "f(a); // old\n",
+                "f(b); // old\n",
+                "f(c); // old // why\n",
+            ),
+            (
+                "go: one side shortens base's comment, other extends the long one",
+                Language::Go,
+                "defer f.Close() //nolint:errcheck // old reason\n",
+                "defer f.Close() //nolint:errcheck\n",
+                "defer f.Close() //nolint:errcheck // old reason // more\n",
+            ),
+            (
+                "go: one side deletes `// b`, other rewrites it",
+                Language::Go,
+                "x := 1 // a // b\n",
+                "x := 1 // a\n",
+                "x := 1 // a // c\n",
+            ),
+        ];
+        for (name, lang, b, o, t) in cases {
+            let line = line::merge_lines(b, o, t, &line::Labels::default());
+            assert!(!line.is_clean(), "{name}: the line merge must conflict");
+            assert_eq!(run(*lang, b, o, t), None, "{name}");
+            assert_eq!(run(*lang, b, t, o), None, "{name} (swapped)");
+        }
+    }
+
+    #[test]
+    fn requires_final_line_comment_tokens() {
+        for (x, y) in [
+            ("/* a */", "/* a */ // why"),
+            ("f(b);", "f(b); // why"),
+            ("//nolint:x", "//nolint:x\n// why"),
+        ] {
+            let lang = Language::Go;
+            let x = tokens(x, lang).unwrap();
+            let y = tokens(y, lang).unwrap();
+            assert_eq!(comment_extension(&[], &x, &y, lang), None);
+            assert_eq!(comment_extension(&[], &y, &x, lang), None);
+        }
+    }
+
+    #[test]
+    fn refuses_comment_extension_inside_multiline_text() {
+        for (lang, start, op, end) in [
+            (Language::Go, "return `", "//", "`"),
+            (Language::JavaScript, "const x = `", "//", "`;"),
+            (Language::JavaScript, "/*", "//", "*/"),
+            (Language::JavaScript, "const x = `${`", "//", "`}`;"),
+            (Language::Python, "\"\"\"", "#", "\"\"\""),
+            (Language::Python, "r\"\"\"", "#", "\"\"\""),
+            (Language::JavaScript, "const re = /abc/;", "//", ""),
+            (Language::Python, "x = r'abc'", "#", ""),
+        ] {
+            let make = |tail: &str| format!("{start}\nvalue {op} {tail}\n{end}\n");
+            let (b, o, t) = (make("old"), make("a"), make(&format!("a {op} b")));
+            assert_eq!(run(lang, &b, &o, &t), None, "{start}");
+            assert_eq!(run(lang, &b, &t, &o), None, "{start}");
         }
     }
 

@@ -1048,6 +1048,30 @@ mod tests {
         assert_entity_merge("g.go", base, &ours, &theirs, &want);
     }
 
+    #[test]
+    fn trailing_nolint_comment_extended_on_one_side_merges() {
+        let base = "package p\n\nfunc closeFile(f *os.File) {\n\tdefer f.Close()\n}\n";
+        let ours = base.replace(
+            "\tdefer f.Close()\n",
+            "\tdefer f.Close() //nolint:errcheck\n",
+        );
+        let theirs = base.replace(
+            "\tdefer f.Close()\n",
+            "\tdefer f.Close() //nolint:errcheck // why\n",
+        );
+        let want = base.replace(
+            "\tdefer f.Close()\n",
+            "\tdefer f.Close() //nolint:errcheck // why\n",
+        );
+        assert_entity_merge("g.go", base, &ours, &theirs, &want);
+        assert_entity_merge("g.go", base, &theirs, &ours, &want);
+
+        // Removing the existing comment on one side is not an extension of
+        // the other side's comment and must remain a conflict.
+        assert_conflicts("g.go", &ours, base, &theirs);
+        assert_conflicts("g.go", &ours, &theirs, base);
+    }
+
     // Struct and interface members (see `Body`).
 
     #[test]
