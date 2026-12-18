@@ -30,7 +30,7 @@ pub struct Explanation {
     /// From the changed entity (first) to a node of the test file (last).
     /// Each hop depends directly on the one before it, except that a
     /// deleted name the walk starts from the users of (a deleted plain
-    /// Python def, a deleted Go name) is followed by the user that noticed.
+    /// Python def, TS/JS function or Go name) is followed by the user that noticed.
     pub hops: Vec<Hop>,
 }
 
@@ -113,7 +113,7 @@ impl TestMap {
     }
 
     /// The graph nodes a change starts from, resolved exactly as
-    /// [`TestMap::affected`] does (a deleted plain Python def seeds the
+    /// [`TestMap::affected`] does (a deleted plain Python def or TS/JS function seeds the
     /// code that can notice it, not its whole file), so explanations cover
     /// the tests `affected` selects. `None` if the path is not in the map.
     fn seed(&self, change: &ChangedEntity) -> Option<Seed> {
@@ -402,6 +402,27 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn deleted_ecma_function_is_explained_like_affected() {
+        let repo = Scratch::new(
+            "jsremoved",
+            &[
+                ("lib.js", "export const kept=1"),
+                ("use.test.ts", "import {gone} from './lib'"),
+                ("load.test.js", "import './lib'"),
+            ],
+        );
+        let map = TestMap::build(&repo.0, None).unwrap();
+        let change = ChangedEntity::removed_plain_def("lib.js", "gone");
+        let tests: Vec<_> = map
+            .explain_all(&change)
+            .into_iter()
+            .map(|e| e.test)
+            .collect();
+        assert_eq!(tests, map.affected(&[change]).tests);
+        assert_eq!(tests.len(), 1);
     }
 
     /// A deleted plain Python def (bead yonk-iedt) is explained from the

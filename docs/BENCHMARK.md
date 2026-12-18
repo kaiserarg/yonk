@@ -139,6 +139,181 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-17: why Luxon revert selection rose from 46% to 93% (yonk-qqy0)
+
+**All seven widened cases changed at `bc111ac`**, which follows forwarded
+parameters across files. I repeated the source-only reverts below with
+debug builds of `yonk verify --base HEAD --json` in detached Luxon
+worktrees at each case commit, keeping its tests. The verify sources at
+`20ecf5d` match those at `bc111ac^`. Each count is out of 58 files.
+
+| Revert | 20ecf5d | bc111ac | 4668b53 | 314def0 |
+|---|---:|---:|---:|---:|
+| `aeb7427a8d` | 5 | 53 | 53 | 53 |
+| `f2e767dbc7` | 5 | 53 | 53 | 53 |
+| `aeb07e3739` | 4 | 53 | 53 | 53 |
+| `8a798d11be` | 9 | 53 | 53 | 53 |
+| `d249e0eda7` | 5 | 53 | 53 | 53 |
+| `b6b9d03709` | 5 | 52 | 52 | 52 |
+| `6b4f7fea97` | 4 | 52 | 52 | 52 |
+
+For `aeb7427a8d`, a scratch `TestMap::explain_all` probe at both
+`bc111ac` and `314def0` found `DateTime.get` on 44 of 53 shortest paths
+from `Interval.hasSame`. The local scan of `this[unit]` returns
+`Key::Forwarded` with entries for `get` and `differ`. The latter comes
+from `end.diff(start, unit).get(unit)` in `diffRelative`.
+`Members::unknown_callers` then matches calls by name across files.
+Two independent matches make the lookup depend on every member,
+including `Interval.hasSame` directly.
+
+- In `src/impl/diff.js:40`, the unrelated `differ(cursor, later)` takes
+  a cursor that can come from `earlier.plus(results)`. The scanner
+  associates `results` by name with the store at line 82. Its right side
+  is a `binary_expression`, `(results[lowestOrder] || 0) + remainingMillis / (highWater - cursor)`.
+  This is arithmetic in Luxon. Neither operand is a number literal, so
+  the scanner allows for string concatenation and marks argument 0 as computed.
+- Renaming that local `differ` in scratch still left all 44 paths.
+  `src/zones/IANAZone.js:68` forwards `IANAZone.create(name)` to
+  `ianaZoneCache.get(name)`. In `src/impl/locale.js:240–241`,
+  `IANAZone.create(offsetZ)` receives a `ternary_expression` with
+  interpolated `template_string` branches. That key really is built.
+
+Changing the cache call's method name as a second scan-only experiment
+removed all 44 paths through `DateTime.get`. **The same 53 files still
+qualified.** For example, `test/datetime/create.test.js` had a path
+through `uncomputeOrdinal` (`table[month0]`), `ordinalToGregorian` and
+`DateTime.fromObject`. Shortest-path frequency alone overstates the
+savings from resolving a receiver.
+
+Neither match establishes a literal-only key. Also, `toRelative` lets
+`options.unit` replace its default array. Ignoring computed arguments
+here could drop real callers elsewhere. Selection and the cache stay
+unchanged. The full-suite results below still apply (7/7 broken reverts
+caught, zero missed). This investigation reran selection only.
+
+## 2026-12-17: luxon after the deleted-helper seed (bead yonk-vmyk)
+
+Release `yonk` at `c9f529e6` (includes `b3e282d`), luxon pinned at
+`f427515a38`, Jest 29.4.3, Node 22.23.5, `TZ=America/New_York`.
+
+```sh
+python3 -I bench/verify/run.py --config bench/verify/repos-js.toml --only luxon --yonk target/release/yonk --out "$S/luxon-revert.json"
+python3 -I bench/verify/run.py --config bench/verify/repos-js.toml --only luxon --kind commit --cases 8 --yonk target/release/yonk --out "$S/luxon-commit.json"
+```
+
+| Case (revert of) | Changed entities | yonk-00ah | Now |
+|---|---|--:|--:|
+| `f427515a38` `src/duration.js`, `src/impl/util.js` | `duration.js` top level (an import), `snapFloatingPoint` | 58/58 | 58/58 |
+| `aeb7427a8d` `src/interval.js` | `Interval.hasSame` | 5/58 | 53/58 |
+| `f2e767dbc7` `src/datetime.js` | `DateTime.toRelative` | 5/58 | 53/58 |
+| `aeb07e3739` `src/impl/tokenParser.js` | `TokenParser.explainFromTokens`, `dateTimeFromMatches` | 4/58 | 53/58 |
+| `8a798d11be` `src/impl/formatter.js` | `Formatter.formatDurationFromString` | 9/58 | 53/58 |
+| `781d962d5e` `src/duration.js` | `Duration.toISO`, `toISONumber` | 58/58 | 53/58 |
+| `d249e0eda7` `src/impl/regexParser.js` | `obsOffsets` | 5/58 | 53/58 |
+| `9ae1ab928b` `src/zones/fixedOffsetZone.js` | `FixedOffsetZone.constructor`, `get isValid` | 54/58 | 54/58 |
+| `b6b9d03709` `src/datetime.js` | `DateTime.fromHTTP` | 5/58 | 52/58 |
+| `6b4f7fea97` `src/datetime.js` | `DateTime.toRelativeCalendar` | 4/58 | 52/58 |
+| `651127dc69` `site/plugins/dark-theme-toggle.js` | outside the test map: full mode | 58/58 | 58/58 |
+| `2ed382ab0a` `src/datetime.js` and 3 more | 8 entities (`guessOffsetForZone`, ...) | 55/58 | 55/58 |
+
+Reverts averaged 93.0% selected, up from 46%
+(46.46 s full, 36.88 s verify, 20.6% saved).
+Of 12 reverts, 7 broke the suite. Verify caught all 7 and missed none.
+
+The 8 commits as landed selected 58, 53, 53, 53, 53, 53, 53, 54
+files, up from 58, 5, 5, 4, 9, 53, 5, 54 in yonk-00ah. The mean rose from
+41.6% to 92.7%
+(23.01 s full, 22.44 s verify, 2.5% saved).
+No commits broke the suite, so there were 0 caught and 0 missed.
+Neither direction had skipped cases, flaky results or missed failing files.
+
+Reverting `781d962d5e` deletes `toISONumber`. Verify now starts from
+its caller, `Duration.toISO`, instead of seeding the entire file.
+Selection falls from 58 to 53 files, matching the commit direction.
+The failing file, `test/duration/format.test.js`, remains selected.
+
+Seven other reverts widened from 4–9 files to 52–53. For example,
+a scratch `TestMap::explain_all` probe on the `aeb7427a8d` revert traced
+44 of 53 shortest paths from `Interval.hasSame` through `DateTime.get`,
+which reads `this[unit]`. Several verify changes landed since yonk-00ah,
+so this comparison does not isolate which one widened selection.
+The repository checks ran concurrently, so timings reflect shared CPU load.
+
+## 2026-12-16: prometheus after the string-list rule (bead yonk-52zh)
+
+Question: yonk-bfca (`a24a6437`) added a rule for insertions into a
+comma-separated list inside one string literal on both sides
+(`crates/yonk-core/src/merge/same_statement/string_list.rs`), targeting
+the two `cmd/prometheus/main.go` `--enable-feature` help conflicts in
+`170b88946182` and `85782d1300bc`. Does re-running prometheus confirm those
+2 conflicts are gone with 0 added and no new false clean?
+
+Setup: same as the prometheus row of the yonk-9edp (`20261214T110444Z`)
+run below (pinned `d1b193ef81`, newest 300 merges), on release `main`
+`e712f819`, which includes yonk-bfca (`a24a6437`) and `e2c4288b` (PR #27,
+header merge with a body-start insert); git 2.54.0, a fresh clone, on a
+12-CPU Apple M6 Mac (another worker building concurrently). This is run
+`20261216T133353Z-prometheus` in `bench/runs/`.
+
+```bash
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+bench/run.sh --why --only prometheus/prometheus --limit 300 \
+  --yonk target/release/yonk --out "bench/runs/$TS-prometheus.json" \
+  --markdown "/tmp/$TS-prometheus.md"
+```
+
+Check the full paths in the raw replay because the summary groups both
+Prometheus and Promtool under `main.go`.
+
+```bash
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+run = json.loads(Path("bench/work/prometheus-prometheus.bench.json").read_text())
+assert len(run["merges"]) == 300
+assert run["summary"]["conflicts_added"] == 0
+for commit in ("170b88946182", "85782d1300bc"):
+    merge, = (m for m in run["merges"] if m["commit"].startswith(commit))
+    path = "cmd/prometheus/main.go"
+    assert path in merge["git_conflicted_files"]
+    assert path not in merge["yonk_conflicted_files"]
+    assert {"path": path, "matches_human": True} in merge["removed_vs_human"]
+PYTHON
+```
+
+| Run | Main | Git conflicts | Removed | Added | Code: git conflicts | Code: removed | Code: still conflicted | False clean candidates |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| 110444Z (yonk-9edp) | `33d2563c` | 34 | 6 | 0 | 22 | 3 | 19 | 4 |
+| this run | `e712f819` | 34 | 9 | 0 | 22 | 6 | 16 | 4 |
+
+- **Confirmed for both `cmd/prometheus/main.go` conflicts, plus 1 more from
+  `e2c4288b`: removed +3 (6 to 9), 0 added, 0 caught breaks, no new false
+  clean.** Both `170b88946182` `cmd/prometheus/main.go` and `85782d1300bc`
+  `cmd/prometheus/main.go` now merge cleanly and match the human merge
+  commit byte-for-byte (`matches_human` rises from 2 to 4 of 9 files
+  compared). Per-file code summary for `main.go`: `git_conflicts` 4,
+  `removed` 0 to 2 (the remaining 2 are `cmd/prometheus/main.go` and
+  `cmd/promtool/main.go` in `f6beddd492fd`).
+- **One other file moved, from `e2c4288b` (PR #27):** `656a8880c958`
+  `promql/engine.go` now merges cleanly as well (`engine.go` `removed` 0 to
+  1). Checked against the human merge commit with `yonk merge`, it matches
+  ignoring whitespace (`matches_human_ws` 0 to 1, `whitespace_only` 0 to 1:
+  one extra blank line after the inserted `if len(floats) == 0` guard in
+  `extendFloats`). No other file changed result.
+- **`--why`, code files:** 16 left (19 before). `same_entity_both_sides`
+  drops from 17 to 14; `delete_vs_edit` 1 (`636ead7947cf`
+  `tsdb/agent/db_test.go`) and `crossfile_kept` 1 (`f6beddd492fd`
+  `cmd/prometheus/features_test.go`) are unchanged. `why.code.examples` for
+  `same_entity_both_sides` no longer lists `85782d1300bc` or `170b88946182`
+  `cmd/prometheus/main.go` (now `6bb984de52e7` `promql/durations.go`,
+  `f6beddd492fd` `cmd/prometheus/main.go`, and `f6beddd492fd`
+  `cmd/promtool/main.go`).
+- **False clean candidates are unchanged (4 of 4):** `170b88946182`
+  `docs/feature_flags.md` (`order_only`), `f6beddd492fd`
+  `promql/parser/ast.go` (`content`), `636ead7947cf` `go.sum` (`content`),
+  and `636ead7947cf` `web/ui/package.json` (`content`).
+
 ## 2026-12-14: luxon after the `simpleParse` and `this.m()` fixes (bead yonk-00ah)
 
 Re-run after yonk-fr6y (#1131: `match[cursor + i]` with a local counter is

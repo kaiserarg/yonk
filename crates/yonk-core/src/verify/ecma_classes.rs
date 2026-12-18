@@ -72,7 +72,7 @@
 //! Residual risk, accepted: a member name that reaches a computed access
 //! from outside the code the test runs (a JSON fixture, an environment
 //! variable), or a built name passed along in a way `forward.rs` doesn't
-//! follow (an anonymous callback, an object); a method called with
+//! follow (see its docs); a method called with
 //! another `this` from another file (`C.prototype.m.call(o)`, `o.f =
 //! c.m; o.f()`), which then reaches `o`'s members; another file
 //! monkeypatching `C.prototype`; a third-party library
@@ -210,11 +210,11 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
                 }
             }
             "subscript_expression" => {
-                // `{ a: 1, b: 2 }[key]`, `[x, y][i]`: a literal has no methods.
+                // A custom __proto__ can expose inherited class members.
                 let literal = n
                     .child_by_field_name("object")
-                    .is_some_and(|o| matches!(o.kind(), "object" | "array"));
-                if !literal && !written(n) {
+                    .is_some_and(|o| plain_literal(o, src));
+                if !literal && !written(n) && !local_dictionary_update(n, src) {
                     lookup(
                         n,
                         n.child_by_field_name("index"),
@@ -625,7 +625,7 @@ fn static_key<'t>(
 ) -> KeyStatus {
     use KeyStatus::{Dynamic, Static};
     match key.kind() {
-        "identifier" => {
+        "identifier" | "member_expression" | "subscript_expression" => {
             variables.push(key);
             Static
         }
@@ -635,8 +635,6 @@ fn static_key<'t>(
         | "null"
         | "undefined"
         | "this"
-        | "member_expression"
-        | "subscript_expression"
         | "update_expression"
         | "private_property_identifier" => Static,
         "string" | "template_string" => {
@@ -862,20 +860,7 @@ impl<'t> LiteralCalls<'t> {
         let mut uses: BTreeMap<String, Vec<Node>> = BTreeMap::new();
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
-            // TypeScript class names also bind values and can shadow a table.
-            if matches!(
-                n.kind(),
-                "identifier"
-                    | "shorthand_property_identifier"
-                    | "shorthand_property_identifier_pattern"
-            ) || (n.kind() == "type_identifier"
-                && n.parent().is_some_and(|p| {
-                    matches!(
-                        p.kind(),
-                        "class" | "class_declaration" | "abstract_class_declaration"
-                    ) && p.child_by_field_name("name") == Some(n)
-                }))
-            {
+            if value_identifier(n) {
                 let raw = text(n, src);
                 let key = identifier_key(raw).unwrap_or_else(|| {
                     identifiers_complete = false;
@@ -1089,19 +1074,28 @@ fn identifier_key(raw: &str) -> Option<String> {
     Some(out)
 }
 
-/// Uses of the variable `name` in `node` (all of it): identifiers, and the
-/// shorthand `{ name }` of an object or a destructuring pattern.
+/// Include shorthand properties and bindings. TypeScript class names bind
+/// values too, even though the grammar marks them as type identifiers.
+fn value_identifier(n: Node) -> bool {
+    matches!(
+        n.kind(),
+        "identifier" | "shorthand_property_identifier" | "shorthand_property_identifier_pattern"
+    ) || (n.kind() == "type_identifier"
+        && n.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "class" | "class_declaration" | "abstract_class_declaration"
+            ) && p.child_by_field_name("name") == Some(n)
+        }))
+}
+
+/// All occurrences of the value name in the subtree, including shadow bindings.
 fn identifiers<'t>(node: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
     let wanted = identifier_key(name);
     let mut out = Vec::new();
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
-        if matches!(
-            n.kind(),
-            "identifier"
-                | "shorthand_property_identifier"
-                | "shorthand_property_identifier_pattern"
-        ) {
+        if value_identifier(n) {
             let raw = text(n, src);
             let same = match (&wanted, identifier_key(raw)) {
                 (Some(wanted), Some(found)) => *wanted == found,
@@ -1516,6 +1510,151 @@ fn literal_value(value: Node, function: Node, src: &str, tables: &Tables, depth:
             declared
         }
         _ => false,
+    }
+}
+
+/// Only exempt direct literal lookups when the prototype is predictable.
+/// Treat escaped keys as possible __proto__ spellings without decoding them.
+fn plain_literal(object: Node, src: &str) -> bool {
+    match object.kind() {
+        "array" => true,
+        "object" => named_children(object).into_iter().all(|child| {
+            let key = match child.kind() {
+                "pair" => child.child_by_field_name("key"),
+                "method_definition" => child.child_by_field_name("name"),
+                "shorthand_property_identifier" => Some(child),
+                "comment" | "spread_element" => return true,
+                _ => return false,
+            };
+            key.is_some_and(|key| {
+                let raw = text(key, src);
+                !raw.contains("__proto__") && !raw.contains('\\')
+            })
+        }),
+        _ => false,
+    }
+}
+
+/// An update reads no class member if its receiver is a fresh function-local
+/// {} that never escapes before return and keeps its original prototype.
+/// Only exempt updates: ordinary reads still go through lookup.
+fn local_dictionary_update(subscript: Node, src: &str) -> bool {
+    let a = unwrapped(subscript);
+    if !a.parent().is_some_and(|p| match p.kind() {
+        "update_expression" => true,
+        "augmented_assignment_expression" => p.child_by_field_name("left") == Some(a),
+        _ => false,
+    }) {
+        return false;
+    }
+    let Some(id) = subscript
+        .child_by_field_name("object")
+        .filter(|n| n.kind() == "identifier")
+    else {
+        return false;
+    };
+    let name = text(id, src);
+    let mut binding = None;
+    let mut current = subscript;
+    while let Some(scope) = current.parent() {
+        current = scope;
+        match scope.kind() {
+            "function_declaration"
+            | "function_expression"
+            | "arrow_function"
+            | "method_definition"
+            | "generator_function"
+            | "generator_function_declaration" => {
+                return binding.is_some_and(|(block, decl)| dictionary_uses(block, decl, src));
+            }
+            "class_body" | "program" | "with_statement" => return false,
+            "statement_block" if binding.is_none() => {
+                for statement in named_children(scope)
+                    .into_iter()
+                    .filter(|n| n.kind() == "lexical_declaration")
+                {
+                    for decl in named_children(statement) {
+                        let Some(key) = decl
+                            .child_by_field_name("name")
+                            .filter(|k| text(*k, src) == name)
+                        else {
+                            continue;
+                        };
+                        if decl.end_byte() > subscript.start_byte()
+                            || !decl
+                                .child_by_field_name("value")
+                                .is_some_and(|v| v.kind() == "object" && v.named_child_count() == 0)
+                        {
+                            return false;
+                        }
+                        binding = Some((scope, key));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Reject aliases, shadow bindings, calls with the dictionary as receiver,
+/// and writes that could install a class instance via __proto__.
+fn dictionary_uses(block: Node, binding: Node, src: &str) -> bool {
+    identifiers(block, text(binding, src), src)
+        .into_iter()
+        .all(|id| {
+            if id == binding {
+                return true;
+            }
+            let id = unwrapped(id);
+            let Some(access) = id.parent() else {
+                return false;
+            };
+            if access.kind() == "return_statement" {
+                return access.parent() == Some(block);
+            }
+            if access.child_by_field_name("object") != Some(id) {
+                return false;
+            }
+            let a = unwrapped(access);
+            if a.parent().is_some_and(|p| {
+                p.kind() == "call_expression" && p.child_by_field_name("function") == Some(a)
+            }) {
+                return false;
+            }
+            match access.kind() {
+                "member_expression" => access.child_by_field_name("property").is_some_and(|key| {
+                    let raw = text(key, src);
+                    !raw.contains("__proto__") && !raw.contains('\\')
+                }),
+                "subscript_expression" => access.child_by_field_name("index").is_some_and(|key| {
+                    key.kind() == "number"
+                        || (matches!(key.kind(), "string" | "template_string")
+                            && mentioned_string(key, src)
+                            && unquote(text(key, src)) != "__proto__")
+                        || !may_store_object(a, src)
+                }),
+                _ => false,
+            }
+        })
+}
+
+fn may_store_object(access: Node, src: &str) -> bool {
+    let Some(p) = access.parent() else {
+        return true;
+    };
+    let left = p.child_by_field_name("left") == Some(access);
+    match p.kind() {
+        "assignment_expression" | "for_in_statement" => left,
+        // Object.prototype is truthy and non-null, so ||= and ??= skip
+        // assignment. Arithmetic and ++/-- only produce primitives.
+        "augmented_assignment_expression" => {
+            left && p
+                .child_by_field_name("operator")
+                .map_or(true, |op| text(op, src) == "&&=")
+        }
+        "type_assertion" => true,
+        kind => kind.contains("pattern"),
     }
 }
 

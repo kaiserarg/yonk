@@ -369,15 +369,15 @@ enum Tok {
 }
 
 /// A compiled glob, matched in O(pattern * text) with no backtracking.
-#[derive(Debug, Clone)]
-struct Glob {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Glob {
     toks: Vec<Tok>,
     /// `Some('/')` for paths; `None` for entity names (`*` matches anything).
     sep: Option<char>,
 }
 
 impl Glob {
-    fn path(pattern: &str) -> Result<Self, String> {
+    pub(crate) fn path(pattern: &str) -> Result<Self, String> {
         let mut p = normalize_path(pattern);
         if p.is_empty() {
             return Err(format!("empty path pattern {pattern:?}"));
@@ -430,7 +430,7 @@ impl Glob {
         Ok(Glob { toks, sep })
     }
 
-    fn matches(&self, text: &str) -> bool {
+    pub(crate) fn matches(&self, text: &str) -> bool {
         let text: Vec<char> = text.chars().collect();
         let n = text.len();
         let is_sep = |c: char| self.sep == Some(c);

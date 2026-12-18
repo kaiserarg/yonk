@@ -879,18 +879,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.417
+            "seconds": 6.532
           },
-          "selection_seconds": 0.036,
+          "selection_seconds": 0.043,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.41
+            "seconds": 5.298
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.584
+            "seconds": 3.657
           },
           "selection": {
             "mode": "selected",
@@ -968,198 +968,23 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.166
+            "seconds": 3.729
           },
-          "selection_seconds": 0.026,
+          "selection_seconds": 0.04,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.953
+            "seconds": 4.027
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 1.131
+            "seconds": 2.689
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 5,
-            "total_tests": 58,
-            "tests": [
-              "test/datetime/misc.test.js",
-              "test/datetime/proto.test.js",
-              "test/duration/proto.test.js",
-              "test/interval/info.test.js",
-              "test/interval/proto.test.js"
-            ]
-          },
-          "failing_units": [
-            "test/interval/info.test.js"
-          ],
-          "missed_units": []
-        },
-        {
-          "commit": "f2e767dbc74f0b037683a362571f6ec26df035db",
-          "kind": "revert",
-          "base": "f2e767dbc74f0b037683a362571f6ec26df035db",
-          "src_files": [
-            "src/datetime.js"
-          ],
-          "test_files": [],
-          "base_full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 2.538
-          },
-          "selection_seconds": 0.037,
-          "full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 2.45
-          },
-          "verify": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 1.098
-          },
-          "selection": {
-            "mode": "selected",
-            "reason": null,
-            "selected": 5,
-            "total_tests": 58,
-            "tests": [
-              "test/datetime/degrade.test.js",
-              "test/datetime/proto.test.js",
-              "test/datetime/relative.test.js",
-              "test/duration/proto.test.js",
-              "test/interval/proto.test.js"
-            ]
-          },
-          "failing_units": [],
-          "missed_units": []
-        },
-        {
-          "commit": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
-          "kind": "revert",
-          "base": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
-          "src_files": [
-            "src/impl/tokenParser.js"
-          ],
-          "test_files": [
-            "test/datetime/tokenParse.test.js"
-          ],
-          "base_full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 2.302
-          },
-          "selection_seconds": 0.029,
-          "full": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 2.48
-          },
-          "verify": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 1.184
-          },
-          "selection": {
-            "mode": "selected",
-            "reason": null,
-            "selected": 4,
-            "total_tests": 58,
-            "tests": [
-              "test/datetime/proto.test.js",
-              "test/datetime/tokenParse.test.js",
-              "test/duration/proto.test.js",
-              "test/interval/proto.test.js"
-            ]
-          },
-          "failing_units": [
-            "test/datetime/tokenParse.test.js"
-          ],
-          "missed_units": []
-        },
-        {
-          "commit": "8a798d11be628373a5f7742391162950e5b222be",
-          "kind": "revert",
-          "base": "8a798d11be628373a5f7742391162950e5b222be",
-          "src_files": [
-            "src/impl/formatter.js"
-          ],
-          "test_files": [
-            "test/duration/format.test.js"
-          ],
-          "base_full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 2.223
-          },
-          "selection_seconds": 0.03,
-          "full": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 2.309
-          },
-          "verify": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 1.511
-          },
-          "selection": {
-            "mode": "selected",
-            "reason": null,
-            "selected": 9,
-            "total_tests": 58,
-            "tests": [
-              "test/datetime/proto.test.js",
-              "test/datetime/toFormat.test.js",
-              "test/datetime/tokenParse.test.js",
-              "test/duration/customMatrix.test.js",
-              "test/duration/format.test.js",
-              "test/duration/invalid.test.js",
-              "test/duration/proto.test.js",
-              "test/interval/format.test.js",
-              "test/interval/proto.test.js"
-            ]
-          },
-          "failing_units": [
-            "test/duration/format.test.js"
-          ],
-          "missed_units": []
-        },
-        {
-          "commit": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
-          "kind": "revert",
-          "base": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
-          "src_files": [
-            "src/duration.js"
-          ],
-          "test_files": [
-            "test/duration/format.test.js"
-          ],
-          "base_full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 2.51
-          },
-          "selection_seconds": 0.035,
-          "full": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 2.269
-          },
-          "verify": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 2.541
-          },
-          "selection": {
-            "mode": "selected",
-            "reason": null,
-            "selected": 58,
+            "selected": 53,
             "total_tests": 58,
             "tests": [
               "test/datetime/create.test.js",
@@ -1200,7 +1025,6 @@
               "test/duration/set.test.js",
               "test/duration/typecheck.test.js",
               "test/duration/units.test.js",
-              "test/impl/english.test.js",
               "test/info/features.test.js",
               "test/info/listers.test.js",
               "test/info/localeWeek.test.js",
@@ -1211,7 +1035,360 @@
               "test/interval/info.test.js",
               "test/interval/localeWeek.test.js",
               "test/interval/many.test.js",
-              "test/interval/parse.test.js"
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/interval/info.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "kind": "revert",
+          "base": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "src_files": [
+            "src/datetime.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.636
+          },
+          "selection_seconds": 0.049,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.362
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.521
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "kind": "revert",
+          "base": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "src_files": [
+            "src/impl/tokenParser.js"
+          ],
+          "test_files": [
+            "test/datetime/tokenParse.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.553
+          },
+          "selection_seconds": 0.039,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.192
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.274
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/datetime/tokenParse.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "8a798d11be628373a5f7742391162950e5b222be",
+          "kind": "revert",
+          "base": "8a798d11be628373a5f7742391162950e5b222be",
+          "src_files": [
+            "src/impl/formatter.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.928
+          },
+          "selection_seconds": 0.04,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.954
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.465
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/duration/format.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "kind": "revert",
+          "base": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "src_files": [
+            "src/duration.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.438
+          },
+          "selection_seconds": 0.046,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.56
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.468
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
             ]
           },
           "failing_units": [
@@ -1232,29 +1409,74 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.312
+            "seconds": 3.612
           },
-          "selection_seconds": 0.032,
+          "selection_seconds": 0.037,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.348
+            "seconds": 3.163
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 1.083
+            "seconds": 2.637
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 5,
+            "selected": 53,
             "total_tests": 58,
             "tests": [
               "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
               "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
               "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
               "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
               "test/interval/proto.test.js"
             ]
           },
@@ -1276,18 +1498,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.15
+            "seconds": 3.571
           },
-          "selection_seconds": 0.031,
+          "selection_seconds": 0.029,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.145
+            "seconds": 4.38
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.153
+            "seconds": 3.111
           },
           "selection": {
             "mode": "selected",
@@ -1363,29 +1585,74 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.164
+            "seconds": 3.635
           },
-          "selection_seconds": 0.042,
+          "selection_seconds": 0.062,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.102
+            "seconds": 5.424
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 1.121
+            "seconds": 3.733
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 5,
+            "selected": 52,
             "total_tests": 58,
             "tests": [
               "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
               "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
               "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
               "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
               "test/interval/proto.test.js"
             ]
           },
@@ -1403,28 +1670,74 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.149
+            "seconds": 3.128
           },
-          "selection_seconds": 0.04,
+          "selection_seconds": 0.05,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.114
+            "seconds": 3.29
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 1.081
+            "seconds": 2.389
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 4,
+            "selected": 52,
             "total_tests": 58,
             "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
               "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
               "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
               "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
               "test/interval/proto.test.js"
             ]
           },
@@ -1442,18 +1755,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.047
+            "seconds": 2.578
           },
-          "selection_seconds": 0.03,
+          "selection_seconds": 0.043,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.099
+            "seconds": 2.544
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.133
+            "seconds": 3.137
           },
           "selection": {
             "mode": "full",
@@ -1530,18 +1843,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.062
+            "seconds": 4.392
           },
-          "selection_seconds": 0.059,
+          "selection_seconds": 0.078,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.077
+            "seconds": 4.266
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.116
+            "seconds": 3.8
           },
           "selection": {
             "mode": "selected",
@@ -1615,22 +1928,22 @@
         "verify_flaky": 0,
         "missed_units": 0,
         "verify_only_failures": 0,
-        "full_seconds": 27.76,
-        "verify_seconds": 19.74,
-        "saved_pct": 28.9,
-        "speedup": 1.41,
-        "median_full_seconds": 2.29,
-        "median_verify_seconds": 1.35,
-        "median_selection_seconds": 0.03,
+        "full_seconds": 46.46,
+        "verify_seconds": 36.88,
+        "saved_pct": 20.6,
+        "speedup": 1.26,
+        "median_full_seconds": 3.76,
+        "median_verify_seconds": 3.12,
+        "median_selection_seconds": 0.04,
         "modes": {
           "full": 1,
           "selected": 11
         },
-        "mean_selected_fraction": 0.46
+        "mean_selected_fraction": 0.93
       },
-      "run": "20261214T201318Z",
+      "run": "20261217T212058Z",
       "yonk": "yonk 0.0.1",
-      "yonk_commit": "1b0a2141"
+      "yonk_commit": "c9f529e6"
     }
   ],
   "totals": {
@@ -1643,17 +1956,17 @@
     "verify_flaky": 0,
     "missed_units": 1,
     "verify_only_failures": 0,
-    "full_seconds": 443.94,
-    "verify_seconds": 188.14,
-    "saved_pct": 57.6,
-    "speedup": 2.36,
-    "median_full_seconds": 2.72,
-    "median_verify_seconds": 2.56,
-    "median_selection_seconds": 0.05,
+    "full_seconds": 462.65,
+    "verify_seconds": 205.28,
+    "saved_pct": 55.6,
+    "speedup": 2.25,
+    "median_full_seconds": 5.36,
+    "median_verify_seconds": 3.56,
+    "median_selection_seconds": 0.07,
     "modes": {
       "full": 5,
       "selected": 17
     },
-    "mean_selected_fraction": 0.469
+    "mean_selected_fraction": 0.725
   }
 }

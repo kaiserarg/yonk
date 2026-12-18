@@ -213,6 +213,60 @@ fn computed_lookups_mention_every_member() {
             "f",
             None,
         ),
+        (
+            "custom prototype",
+            r#"function f(k, X) { return { __proto__: X, a: 1 }[k + 'x']; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "quoted prototype",
+            r#"function f(k, X) { return { '__proto__': X }[k + 'x']; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "later prototype",
+            r#"function f(k, X) { return { a: 1, "__proto__": X }[k + 'x']; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "escaped prototype",
+            r#"function f(k, X) { return { "\u005f_proto__": X }[k + 'x']; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "called inherited member",
+            r#"function f(k, X) { return { __proto__: X }[k + 'x'](); }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "setPrototypeOf result",
+            r#"function f(k, X) { return Object.setPrototypeOf({}, X)[k + 'x']; }"#,
+            "f",
+            Some(&any),
+        ),
+        (
+            "empty object",
+            r#"function f(k, X) { return {}[k + 'x']; }"#,
+            "f",
+            None,
+        ),
+        (
+            "spread object",
+            r#"function f(k, X) { return { a: 1, ...X }[k + 'x']; }"#,
+            "f",
+            None,
+        ),
+        (
+            "literal array",
+            r#"function f(k, X) { return ["a", "b"][k + 'x']; }"#,
+            "f",
+            None,
+        ),
         // A key function returning only string literals names only them
         // (bead yonk-kh18): luxon's `Duration.get`.
         (
@@ -644,6 +698,60 @@ function f(o, u) { return o[norm(u)]; }"#,
             "class C {\n  static *norm(u) { yield 'hours'; }\n  value(u) { return this[C.norm(u)]; }\n}",
             "C.value",
             Some(&class_any),
+        ),
+        (
+            "captured receiver",
+            "const ret = {};\nfunction f(k) { ret['x'+k]++; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "captured in closure",
+            "function f(k) { const ret = {}; return () => ret['x'+k]++; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "shadowed receiver",
+            "function f(k,obj) { const ret = {}; { const ret = obj; ret['x'+k]++; } }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "late declaration",
+            "function f(k) { ret['x'+k]++; const ret = {}; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "parameter update",
+            "function f(o,k) { o['x'+k]++; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "own update",
+            "class C {\n f(k) { this['x'+k] += 1; }\n}",
+            "C.f",
+            Some(&class_any),
+        ),
+        (
+            "ordinary read",
+            "function f(k) { const ret = {}; return ret['x'+k]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "update RHS",
+            "function f(k,o) { const ret = {}; ret[k] += o['x'+k]; }",
+            "f",
+            Some(&any),
+        ),
+        (
+            "update key",
+            "function f(k,o) { const ret = {}; ret[o['x'+k]]++; }",
+            "f",
+            Some(&any),
         ),
         ("written", "function f(o, k) { o['x' + k] = 1; }", "f", None),
         // Bead yonk-fr6y: luxon's `simpleParse` writes into its own `{}`
@@ -1214,6 +1322,228 @@ fn variable_keys_holding_built_names_mention_every_member() {
             false,
         ),
         (
+            "ordinary call",
+            "const api = { call(o,k) { return o[k](); } }; function f(o,u) { return api.call(o,'to'+u); }",
+            "api",
+            true,
+        ),
+        (
+            "ordinary apply",
+            "const api = { apply(o,k) { return o[k](); } }; function f(o,u) { return api.apply(o,'to'+u); }",
+            "api",
+            true,
+        ),
+        (
+            "ordinary bind",
+            "const api = { bind(o,k) { return o[k](); } }; function f(o,u) { return api.bind(o,'to'+u); }",
+            "api",
+            true,
+        ),
+        (
+            "spread includes this",
+            "function get(o,x,k) { return o[k](); } function f(o,u) { return get.call(...[null,o,0,'to'+u]); }",
+            "get",
+            true,
+        ),
+        (
+            "hole in apply array",
+            "function get(o,x,k) { return o[k](); } function f(o,u) { return get.apply(null,[o, , 'to'+u]); }",
+            "get",
+            true,
+        ),
+        (
+            "spread includes apply receiver",
+            "function get(o,x,k) { return o[k](); } function f(o,u) { return get.apply(...[null,[o,0,'to'+u]]); }",
+            "get",
+            true,
+        ),
+        (
+            "spread supplies apply array",
+            "function get(o,x,k) { return o[k](); } function f(o,u) { return get.apply(null,...[[o,0,'to'+u]]); }",
+            "get",
+            true,
+        ),
+        (
+            "trailing comma is not a hole",
+            "function get(o,x,k) { return o[k](); } function f(o,u) { return get.apply(null,[o,0,'toISO',]); }",
+            "get",
+            false,
+        ),
+        (
+            "inline built key",
+            "function f(o,u) {return o[({key:'to'+u}).key]();}",
+            "f",
+            true,
+        ),
+        (
+            "inline literal",
+            "function f(o,u) {return o[({key:'toISO'}).key]();}",
+            "f",
+            false,
+        ),
+        (
+            "arrow result",
+            "function f(o,u) {return [u].map(x=>'to'+x).map(k=>o[k]());}",
+            "f",
+            true,
+        ),
+        (
+            "block result",
+            "function f(o,u) {return [u].map(x=>{return 'to'+x;}).map(k=>o[k]());}",
+            "f",
+            true,
+        ),
+        (
+            "object result",
+            "function f(o,u) {return [u].map(x=>({key:'to'+x})).map(p=>o[p.key]());}",
+            "f",
+            true,
+        ),
+        (
+            "literal result",
+            "function f(o,u) {return [u].map(x=>'toISO').map(k=>o[k]());}",
+            "f",
+            false,
+        ),
+        (
+            "ignore nested returns",
+            "function f(o,u) {return [u].map(function(x){function nested(){return 'to'+x;} return 'toISO';}).map(k=>o[k]());}",
+            "f",
+            false,
+        ),
+        (
+            "assigned callback",
+            "const mk=x=>'to'+x; function f(o,u) {return [u].map(mk).map(k=>o[k]());}",
+            "f",
+            true,
+        ),
+        (
+            "called with .call",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.call(null, o, 'to'+u); }",
+            "get",
+            true,
+        ),
+        (
+            "called with .apply",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.apply(null, [o, 'to'+u]); }",
+            "get",
+            true,
+        ),
+        (
+            "applied with an unknown array",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.apply(null, args); }",
+            "get",
+            true,
+        ),
+        (
+            "bound",
+            "function get(o, k) { return o[k](); }\nfunction f(o, u, args) { return get.bind(null, o); }",
+            "get",
+            true,
+        ),
+        (
+            "a built name in an array mapped by an anonymous callback",
+            "function f(o, u) { return ['to' + u].map((k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "a named callback given a built array",
+            "function cb(k) { return o[k](); } function f(o,u,e) { return ['to'+u].map(cb); }",
+            "cb",
+            true,
+        ),
+        (
+            "a named callback given literals",
+            "function cb(k) { return o[k](); } function f(o,u,e) { return ['a','b'].map(cb); }",
+            "cb",
+            false,
+        ),
+        (
+            "a named callback in parentheses",
+            "function cb(k) { return o[k](); } function f(o,u,e) { return ['to'+u].map((cb)); }",
+            "cb",
+            true,
+        ),
+        (
+            "a named callback also called directly",
+            "function cb(k) { return o[k](); } function f(o,u,e) { cb('x'); return ['to'+u].map(cb); }",
+            "cb",
+            true,
+        ),
+        (
+            "a named callback as a listener",
+            "function cb(k) { return o[k](); } function f(o,u,e) { const n='to'+u; e.on(n,cb); }",
+            "cb",
+            true,
+        ),
+        (
+            "a named callback as a listener with a literal",
+            "function cb(k) { return o[k](); } function f(o,u,e) { e.on('x',cb); }",
+            "cb",
+            false,
+        ),
+        (
+            "a named callback of reduce",
+            "function step(o,k) { return o[k](); } function f(o,u,e) { return ['to'+u].reduce(step,o); }",
+            "step",
+            true,
+        ),
+        (
+            "a built name pushed to an array",
+            "function f(o, u) { const ks = []; ks.push('a' + u); return ks.forEach((k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "an array passed to a function mapping it",
+            "function f(o, ks) { return ks.map((k) => o[k]); }\nfunction g(o, u) { return f(o, ['to' + u]); }",
+            "f",
+            true,
+        ),
+        (
+            "an IIFE",
+            "function f(o, u) { return ((k) => o[k])('a' + u); }",
+            "f",
+            true,
+        ),
+        (
+            "an iterator function given a built array",
+            "function f(o, u) { return each(['a' + u], (k) => o[k]); }",
+            "f",
+            true,
+        ),
+        (
+            "a name in an object",
+            "function get(o, opts) { return o[opts.key](); }\nfunction f(o, u) { return get(o, { key: 'to' + u }); }",
+            "get",
+            true,
+        ),
+        (
+            "a name in a local object",
+            "function f(o, u) { const m = { k: 'to' + u }; return o[m.k]; }",
+            "f",
+            true,
+        ),
+        (
+            "literals in an array",
+            "function f(o) { return ['a', 'b'].map((k) => o[k]); }",
+            "f",
+            false,
+        ),
+        (
+            "literals in an object",
+            "function get(o, opts) { return o[opts.key](); }\nfunction f(o) { return get(o, { key: 'toISO' }); }",
+            "get",
+            false,
+        ),
+        (
+            "called with literals through .call",
+            "function get(o, k) { return o[k](); }\nfunction f(o) { return get.call(null, o, 'toISO'); }",
+            "get",
+            false,
+        ),
+        (
             "an anonymous callback",
             "function f(o, ks) { return ks.map((k) => o[k]); }",
             "f",
@@ -1230,18 +1560,39 @@ fn variable_keys_holding_built_names_mention_every_member() {
         assert_eq!(sym.strs.contains(&any), *want, "{what}: {:?}", sym.strs);
     }
     // TypeScript parameters, `this` included.
-    let scan = scan_file(
-        Language::TypeScript,
+    for src in [
+        "function get(this: Window, o: any, k?: string) { return o[k](); }\nfunction f(o: any, u: string) { return get.call(window, o, 'to' + u); }",
         "function get(this: Window, o: any, k?: string) { return o[k](); }\nfunction f(o: any, u: string) { return get.call(window, o, 'to' + u) || get(o, `to${u}`); }",
-    )
-    .expect("parses");
-    assert!(
-        scan.symbols
-            .iter()
-            .any(|s| s.name == "get" && s.strs.contains(&any)),
-        "{:?}",
-        scan.symbols
-    );
+        "function get(o:any,u:string){const k=('to'+u) as string;return o[k]();}",
+        "function get(o:any,u:string){const k=({key:'to'+u}) satisfies object;return o[k.key]();}",
+    ] {
+        let scan = scan_file(Language::TypeScript, src).expect("parses");
+        assert!(
+            scan.symbols
+                .iter()
+                .any(|s| s.name == "get" && s.strs.contains(&any)),
+            "{:?}",
+            scan.symbols
+        );
+    }
+}
+
+#[test]
+fn imported_calls_preserve_wrapped_parameters() {
+    for arg in ["(k)", "(k as string)!", "<string>k", "k satisfies string"] {
+        let src = format!("import {{ relayed }} from './lookup'; export function relay(o:any,k:string) {{return relayed(o,{arg});}}");
+        let scan = scan_file(Language::TypeScript, &src).expect("parses");
+        assert!(
+            scan.imported_calls.iter().any(|call| call.name == "relayed"
+                && call.via.iter().any(|via| via.index == Some(1)
+                    && via
+                        .entries
+                        .iter()
+                        .any(|e| e.name == "relay" && e.index == Some(1)))),
+            "{arg}: {:?}",
+            scan.imported_calls
+        );
+    }
 }
 
 /// The `ts-forward` fixture: a lookup by a parameter (`call(o, key)`)
@@ -1253,8 +1604,16 @@ fn a_name_built_in_another_file_reaches_every_member() {
     let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-forward");
     let map = TestMap::build(&dir, None).expect("fixture builds");
     let cases: &[(&str, &str, &[&str])] = &[
-        ("src/duration.js", "Duration.toHours", &["hours", "human"]),
-        ("src/duration.js", "Duration.toDays", &["human", "pick"]),
+        (
+            "src/duration.js",
+            "Duration.toHours",
+            &["apply", "each", "hours", "human", "relay", "wrap"],
+        ),
+        (
+            "src/duration.js",
+            "Duration.toDays",
+            &["apply", "each", "human", "pick", "relay", "wrap"],
+        ),
         ("src/lookup.js", "pick", &["pick"]),
     ];
     for (path, entity, want) in cases {
@@ -2315,4 +2674,179 @@ function f(o, u) { return o[norm(u)]; }";
     let scan = scan_file(Language::TypeScript, src).expect("parses");
     let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
     assert!(f.strs.contains(&ANY_MEMBER.to_string()), "{:?}", f.strs);
+}
+
+#[test]
+fn local_dictionary_updates() {
+    for body in [
+        "const ret = {}; ret['x'+k] ||= []; return ret;",
+        "let ret = {}; ret[k] += v;",
+        "const ret = {}; ret[k] ??= 1;",
+        "const ret = {}; for (const k of keys) { ret[k]++; } return ret;",
+        "const ret = {}; --ret['x'+k];",
+        "const ret = {}; ret.a = obj; ret['b'] = obj; ret['x'+k] ||= []; return ret;",
+    ] {
+        let src = format!("function f(k,v) {{ {body} }}");
+        for lang in [Language::JavaScript, Language::TypeScript] {
+            let scan = scan_file(lang, &src).expect("parses");
+            let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+            assert!(!f.strs.iter().any(|s| s.starts_with(ANY_MEMBER)), "{src}");
+            assert!(scan.forwarders.is_empty(), "{src}");
+        }
+    }
+}
+
+#[test]
+fn typescript_literal_can_inherit_members() {
+    let src = "function f(k: string, X: object) { return { __proto__: X }[k + 'x']; }";
+    let scan = scan_file(Language::TypeScript, src).expect("parses");
+    assert!(scan
+        .symbols
+        .iter()
+        .any(|s| s.name == "f" && s.strs.iter().any(|key| key.starts_with(ANY_MEMBER))));
+}
+
+#[test]
+fn uncertain_dictionary_updates_still_read_members() {
+    for body in [
+        "const ret = { __proto__: obj };",
+        "const ret = {}; Object.setPrototypeOf(ret, obj);",
+        "const ret = {}; Reflect.setPrototypeOf(ret, obj);",
+        "var ret = {};",
+        "const ret = obj;",
+        "let ret = {}; ret = obj;",
+        "const ret = {}; const alias = ret;",
+        "const ret = {}; use(ret);",
+        "const ret = {}; ret.m();",
+        "const ret = {}; ret[k]();",
+        "const ret = {}; ret.__proto__ = obj;",
+        "const ret = {}; ret['__proto__'] = obj;",
+        "const ret = {}; try {} catch(ret) {}",
+        "const ret = {}; if(k) { return ret; }",
+        "const ret = {}; ({ret} = obj);",
+        "const ret = {}; for(ret of xs) {}",
+        "const ret = {}; const p = '__proto__'; ret[p] = obj;",
+        "const ret = {}; ret['__pro' + 'to__'] = obj;",
+        "const ret = {}; ret[k] &&= obj;",
+        r"const ret = {}; ret['\u005f_proto__'] = obj;",
+        "const ret = {}; ret[`__proto__`] = obj;",
+        "const ret = {}; [ret[k]] = [obj];",
+        "const ret = {}; for (ret[k] of [obj]) {}",
+        "const ret = {}; for (const s in src) ret[s] = src[s];",
+    ] {
+        let src = format!("function f(k,obj) {{ {body} ret['x'+k] += 1; }}");
+        let scan = scan_file(Language::JavaScript, &src).expect("parses");
+        let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+        assert!(f.strs.iter().any(|s| s.starts_with(ANY_MEMBER)), "{src}");
+    }
+}
+
+#[test]
+fn typescript_classes_shadow_local_dictionaries() {
+    for src in [
+        "function f(k, obj) { const ret = {}; { class ret extends Base {} ret['x'+k] += 1; } }",
+        "function f(k, obj) { const ret = {}; { abstract class ret extends Base {} ret['x'+k] ||= []; } }",
+    ] {
+        let scan = scan_file(Language::TypeScript, src).expect("parses");
+        let f = scan.symbols.iter().find(|s| s.name == "f").expect("f");
+        assert!(f.strs.iter().any(|s| s.starts_with(ANY_MEMBER)), "{src}");
+    }
+}
+
+#[test]
+fn forward_receiver_selection() {
+    let dir = crate::test_support::manifest_dir().join("src/verify/fixtures/ts-forward-receivers");
+    let tmp = crate::test_support::TempDir::new("yonk-forward-receivers");
+    let root = tmp.path();
+    for folder in ["src", "tests"] {
+        std::fs::create_dir(root.join(folder)).expect("fixture directory");
+    }
+    // Widening applies to Clock.get itself, so every test reaching it is
+    // affected. Store can cause widening without depending on Clock.
+    let cases: &[(&[&str], &[&str])] = &[
+        (
+            &[
+                "package.json",
+                "src/clock.js",
+                "src/cache.js",
+                "tests/hours.test.js",
+                "tests/days.test.js",
+                "tests/built.test.js",
+            ],
+            &["hours"],
+        ),
+        (&["src/store.js", "tests/store.test.js"], &["days", "hours"]),
+        (
+            &["src/shadow.js", "tests/shadow.test.js"],
+            &["days", "hours", "shadow"],
+        ),
+    ];
+    for &(files, want) in cases {
+        for file in files {
+            std::fs::copy(dir.join(file), root.join(file)).expect("copy fixture");
+        }
+        let map = TestMap::build(root, None).expect("fixture builds");
+        let sel = map.affected(&[ChangedEntity::entity("src/clock.js", "Clock.hours")]);
+        assert!(sel.unmapped.is_empty());
+        let got: Vec<_> = sel.tests.into_iter().map(|t| t.path).collect();
+        let expected: Vec<_> = want.iter().map(|n| format!("tests/{n}.test.js")).collect();
+        assert_eq!(got, expected, "added {files:?}");
+    }
+}
+
+#[test]
+fn forward_receiver_requires_unambiguous_collection() {
+    let map = "let c = new Map();";
+    for (setup, call, keep) in [
+        (map, "c.get(k)", false),
+        ("const c = new Map();", "c?.get(k)", false),
+        (
+            "let c = new WeakMap(); c.set(a,b); c.clear();",
+            "c.get(k)",
+            false,
+        ),
+        ("export const c = new Set();", "c.get(k)", false),
+        ("var c = new WeakSet();", "c.get(k)", false),
+        ("const c = new URLSearchParams();", "c.get(k)", false),
+        ("const c = new Headers();", "c.get(k)", false),
+        ("const c = new FormData();", "c.get(k)", false),
+        ("let c = new Map(); c = new Map();", "c.get(k)", true),
+        ("let c = new Map(); c.get = g;", "c.get(k)", true),
+        ("let c = new Map(); c.get += g;", "c.get(k)", true),
+        ("let c = new Map(); function h(c,k){c.get(k)}", "k", true),
+        (
+            "import Map from './m'; let c = new Map();",
+            "c.get(k)",
+            true,
+        ),
+        ("class Map{} const c = new Map();", "c.get(k)", true),
+        (
+            "Map.prototype.get = g; let c = new Map();",
+            "c.get(k)",
+            true,
+        ),
+        ("const c = new Store();", "c.get(k)", true),
+        (map, "this.c.get(k)", true),
+        (map, "end.diff().get(k)", true),
+        (map, "(c).get(k)", true),
+        (map, "(c as any).get(k)", true),
+        (map, "c.get.call(o,k)", true),
+        (map, "c.get.apply(o,[k])", true),
+        (map, "c.get.bind(o,k)", true),
+        ("let c = new Map(); f(c);", "c.get(k)", true),
+        ("let c = new Map(); {const {c} = o;}", "c.get(k)", true),
+        ("let c = new Map(); f({c});", "c.get(k)", true),
+        ("let c = new Map(); c[k];", "c.get(k)", true),
+        ("let c = new Map(); export {c};", "c.get(k)", true),
+        ("let c = new Map(); {let c = new Map();}", "c.get(k)", true),
+        ("", "(()=>{let c = new Map(); return c.get(k)})()", true),
+    ] {
+        let src = format!("{setup} export function relay(k) {{return {call};}}");
+        let scan = scan_file(Language::TypeScript, &src).expect("parses");
+        assert_eq!(
+            scan.imported_calls.iter().any(|c| c.name == "get"),
+            keep,
+            "{src}"
+        );
+    }
 }

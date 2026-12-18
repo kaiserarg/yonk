@@ -35,7 +35,9 @@
 //! 4. **Self notes.** The default branch's tip is scanned the same way
 //!    (every file): each use there whose entity this worktree has not changed
 //!    is a caller the agent has not updated yet, and becomes a note for the
-//!    agent itself.
+//!    agent itself. A fields change makes no self note: any use of the type
+//!    counts as a use, so most are code the change does not touch, and the
+//!    sender's own compiler and tests cover its own struct.
 //!
 //! Each hit becomes one [`Note`] per (changed entity, using entity), for the
 //! target's agent: the agent of a live claim on that branch, else the
@@ -121,7 +123,8 @@ pub struct ScanReport {
     /// Notes for other agents, sorted by agent then id.
     pub notes: Vec<Note>,
     /// Notes for this agent: call sites on the default branch's tip that it
-    /// has not updated.
+    /// has not updated. A fields change makes none: any use of the type
+    /// counts as a use, so most are code the change does not touch.
     pub self_notes: Vec<Note>,
     pub targets: Targets,
     /// Targets that could not be checked.
@@ -676,7 +679,9 @@ impl Ctx<'_> {
     }
 
     /// Uses on the default branch's tip in entities this worktree left as
-    /// they are there: callers it has not updated.
+    /// they are there: callers it has not updated, except for a fields
+    /// change, where any use of the type counts and most use nothing the
+    /// change touched.
     fn self_notes(&self) -> Result<Vec<Note>, String> {
         let warn = |e: RadarError| format!("default branch: {e}");
         let names = self.wanted.names();
@@ -707,6 +712,13 @@ impl Ctx<'_> {
             };
             let now = EntityTexts::new(path, Some(&mine));
             for u in uses {
+                // A fields change makes no self note: any use of the type
+                // counts as a use, so most are code the change does not
+                // touch, and this worktree's own compiler and tests cover
+                // its own struct. Other kinds still do.
+                if self.changes[u.change].change.kind == ContractKind::Fields {
+                    continue;
+                }
                 // A caller I changed is one I updated (or removed).
                 if !now.parsed || now.unchanged(&u) {
                     notes.push(self.note(&self.opts.agent, path, &u));
@@ -2300,6 +2312,123 @@ mod tests {
                 "orders/orders.go::Place:6".to_string()
             )]
         );
+    }
+
+    /// Acceptance: a fields change makes no self note (bead yonk-my0l). Any
+    /// use of the type counts as a use, so main's untouched callers — a
+    /// method receiver, a test building the value — are code the change does
+    /// not touch, and this worktree's own compiler and tests cover its own
+    /// struct. Notes to other agents are not affected.
+    #[test]
+    fn fields_change_makes_no_self_notes() {
+        // (label, main's files, a's edits after the base)
+        type Case = (
+            &'static str,
+            &'static [(&'static str, &'static str)],
+            &'static [(&'static str, &'static str)],
+        );
+        let cases: &[Case] = &[
+            (
+                "go",
+                &[
+                    (
+                        "order.go",
+                        "package bench\n\ntype Order struct {\n\tID   int\n\tNote string\n}\n\nfunc (o Order) Summary() string {\n\treturn \"#\"\n}\n",
+                    ),
+                    (
+                        "order_test.go",
+                        "package bench\n\nimport \"testing\"\n\nfunc TestSummary(t *testing.T) {\n\tif got := (Order{ID: 7}).Summary(); got != \"#\" {\n\t\tt.Fatalf(\"Summary() = %q\", got)\n\t}\n}\n",
+                    ),
+                ],
+                &[(
+                    "order.go",
+                    "package bench\n\ntype Order struct {\n\tID int\n}\n\nfunc (o Order) Summary() string {\n\treturn \"#\"\n}\n",
+                )],
+            ),
+            (
+                "python",
+                &[
+                    (
+                        "model.py",
+                        "from dataclasses import dataclass\n\n\n@dataclass\nclass User:\n    name: str\n    email: str\n    nickname: str = \"\"\n",
+                    ),
+                    (
+                        "test_model.py",
+                        "import unittest\n\nfrom model import User\n\n\nclass Model(unittest.TestCase):\n    def test_user(self):\n        self.assertEqual(User(\"Ada\", \"ada@example.com\").email, \"ada@example.com\")\n",
+                    ),
+                ],
+                &[(
+                    "model.py",
+                    "from dataclasses import dataclass\n\n\n@dataclass\nclass User:\n    name: str\n    email: str\n",
+                )],
+            ),
+        ];
+        for (label, base, mine) in cases {
+            let tmp = TempDir::new("headsup-scan");
+            let (_repo, wts) = fixture(&tmp, base, &[("a", &[])]);
+            write(&wts[0], mine);
+            commit(&wts[0], label);
+            let report = scan(&opts(&wts[0])).unwrap();
+            assert_eq!(report.changes.len(), 1, "{label}: {report:#?}");
+            assert_eq!(
+                report.changes[0].change.kind,
+                ContractKind::Fields,
+                "{label}: {report:#?}"
+            );
+            // Main's `Summary`/`TestSummary` and `test_user` use the type
+            // without touching the removed field: no self note.
+            assert!(report.self_notes.is_empty(), "{label}: {report:#?}");
+            assert!(report.warnings.is_empty(), "{label}: {report:#?}");
+        }
+    }
+
+    /// A fields change and a params change in one file: only the params
+    /// change makes a self note, for main's unchanged caller of it.
+    #[test]
+    fn params_change_keeps_self_note_beside_fields_change() {
+        let tmp = TempDir::new("headsup-scan");
+        let (_repo, wts) = fixture(
+            &tmp,
+            &[
+                (
+                    "shop.go",
+                    "package bench\n\ntype Cart struct {\n\tID    int\n\tLabel string\n}\n\nfunc Fee(amount int) int {\n\treturn amount\n}\n",
+                ),
+                (
+                    "use.go",
+                    "package bench\n\nfunc Use() (int, string) {\n\treturn Fee(1), (Cart{ID: 2}).Label\n}\n",
+                ),
+            ],
+            &[("a", &[])],
+        );
+        write(
+            &wts[0],
+            &[(
+                "shop.go",
+                "package bench\n\ntype Cart struct {\n\tID int\n}\n\nfunc Fee(amount int, currency string) int {\n\treturn amount\n}\n",
+            )],
+        );
+        commit(&wts[0], "a");
+        let report = scan(&opts(&wts[0])).unwrap();
+        let kinds: Vec<ContractKind> = report.changes.iter().map(|c| c.change.kind).collect();
+        assert_eq!(report.changes.len(), 2, "{report:#?}");
+        assert!(
+            kinds.contains(&ContractKind::Fields) && kinds.contains(&ContractKind::Params),
+            "{report:#?}"
+        );
+        // `Use` calls `Fee` (params: kept) and builds a `Cart` (fields: no
+        // self note), so exactly one self note remains, for the params one.
+        assert_eq!(
+            summary(&report.self_notes),
+            vec![(
+                "agent-a".to_string(),
+                "shop.go::Fee".to_string(),
+                "params".to_string(),
+                "use.go::Use:4".to_string()
+            )],
+            "{report:#?}"
+        );
+        assert!(report.warnings.is_empty(), "{report:#?}");
     }
 
     /// No contract change: no notes, and targets are not even listed.

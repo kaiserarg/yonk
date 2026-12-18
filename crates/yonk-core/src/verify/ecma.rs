@@ -3,8 +3,9 @@
 
 use super::ecma_config::{self, ConfigRef, Rules};
 use super::scan::{unquote, Import, ImportScan};
-use super::{Framework, LangSupport, Repo};
+use super::{Framework, LangSupport, Repo, TestMap, MAX_FILE_BYTES};
 use crate::parse::{field_text, named_children, text};
+use crate::Language;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use tree_sitter::Node;
@@ -112,35 +113,162 @@ impl LangSupport for Ecma {
     }
 
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
-        if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
-            // Bare specifiers are packages (tsconfig `paths` are a follow-up).
-            return Vec::new();
+        resolve_relative(spec, from, |c| repo.has_file(c))
+            .into_iter()
+            .collect()
+    }
+}
+
+fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
+        // Bare specifiers are packages (tsconfig `paths` are a follow-up).
+        return None;
+    }
+    let base = normalize(&join(parent(from), spec))?;
+    let mut candidates: Vec<String> = vec![base.clone()];
+    // TypeScript ESM imports name the emitted `.js` file.
+    for (js, ts) in [
+        (".js", ".ts"),
+        (".jsx", ".tsx"),
+        (".mjs", ".mts"),
+        (".cjs", ".cts"),
+    ] {
+        if let Some(stem) = base.strip_suffix(js) {
+            candidates.push(format!("{stem}{ts}"));
+            if js == ".js" {
+                candidates.push(format!("{stem}.tsx"));
+            }
         }
-        let Some(base) = normalize(&join(parent(from), spec)) else {
-            return Vec::new();
+    }
+    candidates.extend(EXTS.iter().map(|e| format!("{base}.{e}")));
+    candidates.extend(EXTS.iter().map(|e| join(&base, &format!("index.{e}"))));
+    candidates.into_iter().find(|c| exists(c))
+}
+
+pub(super) fn supports(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    )
+}
+
+/// Function bodies and parameter defaults run only on invocation.
+/// Default exports can be imported without spelling the deleted name.
+pub(super) fn plain_function(lang: Language, src: &str) -> bool {
+    let Ok(parsed) = crate::parse::parse_with_tree(lang, src) else {
+        return false;
+    };
+    let root = parsed.tree.root_node();
+    if root.has_error() {
+        return false;
+    }
+    let mut nodes = named_children(root)
+        .into_iter()
+        .filter(|n| n.kind() != "comment");
+    let Some(mut node) = nodes.next() else {
+        return false;
+    };
+    if nodes.next().is_some() {
+        return false;
+    }
+    if node.kind() == "export_statement" {
+        if node
+            .children(&mut node.walk())
+            .any(|n| n.kind() == "default")
+        {
+            return false;
+        }
+        let Some(decl) = node.child_by_field_name("declaration") else {
+            return false;
         };
-        let mut candidates: Vec<String> = vec![base.clone()];
-        // TypeScript ESM imports name the emitted `.js` file.
-        for (js, ts) in [
-            (".js", ".ts"),
-            (".jsx", ".tsx"),
-            (".mjs", ".mts"),
-            (".cjs", ".cts"),
-        ] {
-            if let Some(stem) = base.strip_suffix(js) {
-                candidates.push(format!("{stem}{ts}"));
-                if js == ".js" {
-                    candidates.push(format!("{stem}.tsx"));
+        node = decl;
+    }
+    matches!(
+        node.kind(),
+        "function_declaration" | "generator_function_declaration"
+    )
+}
+
+impl TestMap {
+    /// Include namespace observers through transitive star exports. Computed
+    /// globalThis[key] in a classic script can still hide a global name.
+    pub(super) fn naming_removed_ecma(&self, removed: &[(u32, &str)], out: &mut Vec<u32>) {
+        let mut barrels: HashMap<u32, Vec<u32>> = HashMap::new();
+        let names: HashSet<_> = removed.iter().map(|&(_, name)| name).collect();
+        for (i, f) in self.files.iter().enumerate() {
+            if !supports(f.lang) {
+                continue;
+            }
+            let id = i as u32;
+            let path = self.root.join(&f.path);
+            let src = std::fs::metadata(&path)
+                .ok()
+                .filter(|m| m.len() <= MAX_FILE_BYTES)
+                .and_then(|_| std::fs::read_to_string(path).ok());
+            let Some(scan) = &f.scan else {
+                if src.is_none() {
+                    self.graph.whole(id, out);
+                } else {
+                    out.push(self.graph.module(id));
+                }
+                continue;
+            };
+            for import in &scan.imports {
+                match import {
+                    Import::Named { name, .. } | Import::ReExport { name, .. }
+                        if names.contains(name.as_str()) =>
+                    {
+                        out.push(self.graph.module(id));
+                    }
+                    Import::ReExportAll { spec } => {
+                        if let Some(target) =
+                            resolve_relative(spec, &f.path, |c| self.index.contains_key(c))
+                                .and_then(|path| self.index.get(&path))
+                        {
+                            barrels.entry(*target).or_default().push(id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(src) = src else {
+                self.graph.whole(id, out);
+                continue;
+            };
+            let dynamic = |refs: &[String]| {
+                refs.iter()
+                    .any(|r| matches!(r.as_str(), "eval" | "Function"))
+            };
+            if dynamic(&scan.module_refs) || scan.symbols.iter().any(|s| dynamic(&s.refs)) {
+                self.graph.whole(id, out);
+                continue;
+            }
+            for &name in &names {
+                let has = |refs: &[String]| refs.binary_search_by(|r| r.as_str().cmp(name)).is_ok();
+                let mut found = has(&scan.module_refs) || has(&scan.module_strs);
+                if found {
+                    out.push(self.graph.module(id));
+                }
+                for sym in &scan.symbols {
+                    if has(&sym.refs) || has(&sym.strs) {
+                        found = true;
+                        out.extend(self.graph.node(id, &sym.name))
+                    }
+                }
+                if !found && super::python::has_word(&src, name) {
+                    self.graph.whole(id, out);
+                    break;
                 }
             }
         }
-        candidates.extend(EXTS.iter().map(|e| format!("{base}.{e}")));
-        candidates.extend(EXTS.iter().map(|e| join(&base, &format!("index.{e}"))));
-        candidates
-            .into_iter()
-            .find(|c| repo.has_file(c))
-            .into_iter()
-            .collect()
+        let mut pending: Vec<_> = removed.iter().map(|&(id, _)| id).collect();
+        let mut seen = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if seen.insert(id) {
+                out.push(self.graph.names(id));
+                pending.extend(barrels.remove(&id).unwrap_or_default());
+            }
+        }
     }
 }
 

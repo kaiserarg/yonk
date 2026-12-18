@@ -22,14 +22,24 @@
 //!
 //! Matching is by name, not by scope (a variable `k` built anywhere in the
 //! file makes every `o[k]` dynamic; a call of any `x.get(...)` counts as a
-//! call of `get`), which can only widen too.
+//! call of `get`). Cross-file matching skips known built-in collection receivers.
 //!
-//! Residual risk, accepted: a name passed through an anonymous callback
-//! (`keys.map((k) => o[k])` fed built names), through `f.call` / `f.apply`
-//! or a spread argument in another file, through an object or array, or
-//! through a parameter of a function in another file that passes it on.
+//! Also followed: `f.call(..)` / `f.apply(..)` (the arguments shift or come
+//! from an array literal; `f.bind(..)` counts as built), names held in
+//! arrays and objects (`['to' + u].map((k) => o[k])`, `{ key: 'to' + u }`,
+//! `ks.push(..)`), anonymous callbacks and functions passed by name
+//! (through the receiver or other arguments of the call, or an IIFE's arguments), and
+//! chains through a parameter of a function in another file (see
+//! [`imported_calls`]). Parentheses and TS assertions are transparent.
+//! Callback results can carry built names. Holes and uncertain spread
+//! positions count as built. We also keep call/apply/bind as method names.
+//!
+//! Residual risk, accepted: destructured or rest parameters; callbacks
+//! called by code in other files or by event emitters; `Reflect.apply`;
+//! names stored in `this` fields; containers passed across files inside
+//! nested calls; prototypes patched in other files or globals replaced via `globalThis`.
 
-use super::super::scan::{ForwardEntry, ImportScan, ImportedCalls};
+use super::super::scan::{ForwardEntry, ImportScan, ImportedCalls, ImportedVia};
 use crate::parse::{named_children, text};
 use std::collections::{BTreeMap, HashMap};
 use tree_sitter::Node;
@@ -53,8 +63,18 @@ pub(super) enum Key {
 /// The calls and assignments of a file by name, collected in one walk.
 pub(super) struct Index<'t, 's> {
     src: &'s str,
+    root: Node<'t>,
+    occurrences: HashMap<&'s str, Vec<Node<'t>>>,
+    builtin: HashMap<&'s str, bool>,
     /// Callee name (`f` in `f(...)`, `x.f(...)`) -> its calls.
-    calls: HashMap<&'s str, Vec<Node<'t>>>,
+    calls: HashMap<&'s str, Vec<(Node<'t>, How)>>,
+    /// Possible callback name -> original argument nodes, including wrappers.
+    passed: HashMap<&'s str, Vec<Node<'t>>>,
+    /// Variable name -> the values stored into it or its members
+    /// (`x.push(v)`, `x[i] = v`, `x.p = v`).
+    stored: HashMap<&'s str, Vec<Node<'t>>>,
+    /// Memo of [`holds_var`](Self::holds_var).
+    held: BTreeMap<&'s str, bool>,
     /// Variable name -> the values assigned to it (`let k = v`, `k = v`);
     /// `None` for a `k += v` with a non-numeric `v`.
     assigned: HashMap<&'s str, Vec<Option<Node<'t>>>>,
@@ -63,22 +83,148 @@ pub(super) struct Index<'t, 's> {
 }
 
 impl<'t, 's> Index<'t, 's> {
+    fn builtin_receiver(&mut self, call: Node, how: How) -> bool {
+        if how != How::Plain {
+            return false;
+        }
+        let Some(object) = call
+            .child_by_field_name("function")
+            .filter(|f| f.kind() == "member_expression")
+            .and_then(|f| f.child_by_field_name("object"))
+            .filter(|o| o.kind() == "identifier")
+        else {
+            return false;
+        };
+        let name = text(object, self.src);
+        if let Some(&known) = self.builtin.get(name) {
+            return known;
+        }
+        let known = self.collection_constructor(name).is_some_and(|ctor| {
+            // TS class declarations use type_identifier. Any possible local
+            // binding or prototype access invalidates the global constructor.
+            self.occurrences.get(ctor).is_some_and(|uses| {
+                uses.iter().all(|&id| {
+                    id.parent().is_some_and(|p| {
+                        p.kind() == "new_expression"
+                            && p.child_by_field_name("constructor") == Some(id)
+                    })
+                })
+            })
+        });
+        self.builtin.insert(name, known);
+        known
+    }
+
+    /// Require one top-level initialization and only non-writing member uses.
+    fn collection_constructor(&self, name: &str) -> Option<&'s str> {
+        const BUILTINS: &[&str] = &[
+            "Map",
+            "WeakMap",
+            "Set",
+            "WeakSet",
+            "URLSearchParams",
+            "Headers",
+            "FormData",
+        ];
+        let mut constructor = None;
+        for &id in self.occurrences.get(name)? {
+            let parent = id.parent()?;
+            match parent.kind() {
+                "variable_declarator"
+                    if constructor.is_none() && parent.child_by_field_name("name") == Some(id) =>
+                {
+                    let decl = parent.parent()?;
+                    let scope = decl.parent()?;
+                    if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration")
+                        || !(scope == self.root
+                            || (scope.kind() == "export_statement"
+                                && scope.parent() == Some(self.root)))
+                    {
+                        return None;
+                    }
+                    let value = parent.child_by_field_name("value")?;
+                    let ctor = value.child_by_field_name("constructor")?;
+                    if value.kind() != "new_expression"
+                        || ctor.kind() != "identifier"
+                        || !BUILTINS.contains(&text(ctor, self.src))
+                    {
+                        return None;
+                    }
+                    constructor = Some(text(ctor, self.src));
+                }
+                "member_expression" if parent.child_by_field_name("object") == Some(id) => {
+                    let usage = parent.parent()?;
+                    if matches!(
+                        usage.kind(),
+                        "assignment_expression" | "augmented_assignment_expression"
+                    ) && usage.child_by_field_name("left") == Some(parent)
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        constructor
+    }
+
     pub(super) fn new(root: Node<'t>, src: &'s str) -> Self {
         let mut index = Index {
             src,
+            root,
+            occurrences: HashMap::new(),
+            builtin: HashMap::new(),
             calls: HashMap::new(),
+            passed: HashMap::new(),
+            stored: HashMap::new(),
+            held: BTreeMap::new(),
             assigned: HashMap::new(),
             built: BTreeMap::new(),
         };
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             match n.kind() {
+                "identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+                | "type_identifier" => {
+                    index.occurrences.entry(text(n, src)).or_default().push(n);
+                }
                 "call_expression" => {
-                    if let Some(name) = n
-                        .child_by_field_name("function")
-                        .and_then(|f| callee(f, src))
-                    {
-                        index.calls.entry(name).or_default().push(n);
+                    if let Some(args) = n.child_by_field_name("arguments") {
+                        for arg in named_children(args) {
+                            let id = unwrapped(arg);
+                            if id.kind() == "identifier" {
+                                index.passed.entry(text(id, src)).or_default().push(arg);
+                            }
+                        }
+                    }
+                    if let Some(f) = n.child_by_field_name("function") {
+                        for (name, how) in callees(f, src) {
+                            index.calls.entry(name).or_default().push((n, how));
+                        }
+                        // `x.push(v)` stores `v` into `x`.
+                        if f.kind() == "member_expression" {
+                            let method = f
+                                .child_by_field_name("property")
+                                .map(|p| text(p, src))
+                                .unwrap_or_default();
+                            let root = f.child_by_field_name("object").and_then(root_ident);
+                            if let (true, Some(root), Some(args)) = (
+                                matches!(
+                                    method,
+                                    "push" | "unshift" | "splice" | "add" | "set" | "concat"
+                                ),
+                                root,
+                                n.child_by_field_name("arguments"),
+                            ) {
+                                index
+                                    .stored
+                                    .entry(text(root, src))
+                                    .or_default()
+                                    .extend(named_children(args));
+                            }
+                        }
                     }
                 }
                 "variable_declarator" => {
@@ -99,6 +245,11 @@ impl<'t, 's> Index<'t, 's> {
                     let left = n.child_by_field_name("left");
                     let right = n.child_by_field_name("right");
                     if let (Some(left), Some(right)) = (left, right) {
+                        if matches!(left.kind(), "member_expression" | "subscript_expression") {
+                            if let Some(root) = root_ident(left) {
+                                index.stored.entry(text(root, src)).or_default().push(right);
+                            }
+                        }
                         if left.kind() == "identifier" {
                             let value = match n.kind() {
                                 "assignment_expression" => Some(right),
@@ -144,8 +295,31 @@ impl<'t, 's> Index<'t, 's> {
     /// a template with substitutions, a variable assigned one, or a call
     /// given or called on one.
     fn builds(&mut self, value: Node<'t>) -> bool {
+        let value = unwrapped(value);
         let src = self.src;
         match value.kind() {
+            "arrow_function" | "function_expression" | "function" => {
+                let Some(body) = value.child_by_field_name("body") else {
+                    return false;
+                };
+                if body.kind() != "statement_block" {
+                    return self.may_build(body);
+                }
+                let mut pending = vec![body];
+                while let Some(node) = pending.pop() {
+                    if node.kind() == "return_statement" {
+                        if named_children(node)
+                            .into_iter()
+                            .any(|expr| self.may_build(expr))
+                        {
+                            return true;
+                        }
+                    } else if !FUNCTIONS.contains(&node.kind()) {
+                        pending.extend(named_children(node));
+                    }
+                }
+                false
+            }
             "template_string" => named_children(value)
                 .iter()
                 .any(|c| c.kind() == "template_substitution"),
@@ -166,15 +340,11 @@ impl<'t, 's> Index<'t, 's> {
             "ternary_expression" => ["consequence", "alternative"]
                 .iter()
                 .any(|f| value.child_by_field_name(f).is_some_and(|v| self.builds(v))),
-            "parenthesized_expression"
-            | "non_null_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "await_expression"
-            | "sequence_expression"
-            | "assignment_expression" => named_children(value)
-                .last()
-                .is_some_and(|v| self.builds(*v)),
+            "await_expression" | "sequence_expression" | "assignment_expression" => {
+                named_children(value)
+                    .last()
+                    .is_some_and(|v| self.builds(*v))
+            }
             // `"a".concat(b)`, `[a, b].join("")`, `("get" + u).toLowerCase()`,
             // `String(` + "`${u}`" + `)`.
             "call_expression" => {
@@ -198,23 +368,167 @@ impl<'t, 's> Index<'t, 's> {
         }
     }
 
-    /// What the variable key `key` (an identifier) of a lookup holds.
+    /// Whether `value` may be, or may hold (in an array, an object, or a
+    /// variable stored into), a name built at run time.
+    fn may_build(&mut self, value: Node<'t>) -> bool {
+        self.builds(value) || self.holds_built(value)
+    }
+
+    /// Whether the variable `name` is assigned, or stored into, something
+    /// that may hold a built name.
+    fn holds_var(&mut self, name: &'s str) -> bool {
+        if let Some(&known) = self.held.get(name) {
+            return known;
+        }
+        // A cycle counts as false while it is open.
+        self.held.insert(name, false);
+        let mut values: Vec<Node<'t>> = self.stored.get(name).cloned().unwrap_or_default();
+        values.extend(
+            self.assigned
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter_map(|v| *v),
+        );
+        let held = values.into_iter().any(|v| self.may_build(v));
+        self.held.insert(name, held);
+        held
+    }
+
+    /// Whether `value` is, or reads from, a container that may hold a
+    /// built name.
+    fn holds_built(&mut self, value: Node<'t>) -> bool {
+        let value = unwrapped(value);
+        let src = self.src;
+        match value.kind() {
+            "array" => named_children(value).into_iter().any(|c| self.may_build(c)),
+            "spread_element" => named_children(value)
+                .last()
+                .is_some_and(|c| self.may_build(*c)),
+            "object" => named_children(value).into_iter().any(|c| match c.kind() {
+                "pair" => {
+                    let key = c.child_by_field_name("key").filter(|k| {
+                        k.kind() == "computed_property_name" && named_children(*k).last().is_some()
+                    });
+                    let key = key.and_then(|k| named_children(k).last().copied());
+                    key.is_some_and(|k| self.may_build(k))
+                        || c.child_by_field_name("value")
+                            .is_some_and(|v| self.may_build(v))
+                }
+                "shorthand_property_identifier" => {
+                    let name = text(c, src);
+                    self.built_var(name) || self.holds_var(name)
+                }
+                "spread_element" => self.may_build(c),
+                _ => false,
+            }),
+            "identifier" => self.holds_var(text(value, src)),
+            "member_expression" | "subscript_expression" => value
+                .child_by_field_name("object")
+                .is_some_and(|o| self.holds_built(o)),
+            "call_expression" => {
+                let receiver = value
+                    .child_by_field_name("function")
+                    .filter(|f| f.kind() == "member_expression")
+                    .and_then(|f| f.child_by_field_name("object"));
+                receiver.is_some_and(|r| self.holds_built(r))
+                    || value
+                        .child_by_field_name("arguments")
+                        .is_some_and(|a| named_children(a).into_iter().any(|a| self.may_build(a)))
+            }
+            "ternary_expression" => ["consequence", "alternative"].iter().any(|f| {
+                value
+                    .child_by_field_name(f)
+                    .is_some_and(|v| self.holds_built(v))
+            }),
+            "binary_expression" => ["left", "right"].iter().any(|f| {
+                value
+                    .child_by_field_name(f)
+                    .is_some_and(|v| self.holds_built(v))
+            }),
+            "await_expression" | "sequence_expression" | "assignment_expression" => {
+                named_children(value)
+                    .last()
+                    .is_some_and(|v| self.holds_built(*v))
+            }
+            _ => false,
+        }
+    }
+
+    /// The arguments of `call` that fill the parameters of the function
+    /// called, from position 0; `Err` when they can't be told (`bind`, an
+    /// `apply` array that isn't a literal), which counts as a spread at 0.
+    fn args(call: Node<'t>, how: How) -> Result<Vec<Node<'t>>, ()> {
+        let all: Vec<Node<'t>> = call
+            .child_by_field_name("arguments")
+            .map(|a| {
+                named_children(a)
+                    .into_iter()
+                    .filter(|a| a.kind() != "comment")
+                    .collect()
+            })
+            .unwrap_or_default();
+        match how {
+            How::Plain => Ok(all),
+            How::Call | How::Apply if all.first().is_some_and(|a| a.kind() == "spread_element") => {
+                Err(())
+            }
+            How::Call => Ok(all.into_iter().skip(1).collect()),
+            How::Apply => match all.get(1) {
+                None => Ok(Vec::new()),
+                Some(a) if a.kind() == "array" => {
+                    // Named children omit holes, shifting later arguments.
+                    let mut values = Vec::new();
+                    let mut expecting_value = true;
+                    for child in a.children(&mut a.walk()) {
+                        match child.kind() {
+                            "," if expecting_value => return Err(()),
+                            "," => expecting_value = true,
+                            "comment" | "[" | "]" => (),
+                            _ => {
+                                expecting_value = false;
+                                values.push(child);
+                            }
+                        }
+                    }
+                    Ok(values)
+                }
+                Some(_) => Err(()),
+            },
+            How::Bind => Err(()),
+        }
+    }
+
+    /// What the key `key` of a lookup holds: an identifier, or a member or
+    /// subscript expression read from one (`opts.key`, `ks[i]`).
     pub(super) fn key(&mut self, key: Node<'t>) -> Key {
         let src = self.src;
-        let name = text(key, src);
-        if self.built_var(name) {
+        if self.may_build(key) {
             return Key::Built;
         }
-        let Some((function, index)) = binding(key, name, src) else {
+        let Some(root) = root_ident(key) else {
             return Key::Written;
         };
+        let name = text(root, src);
+        if self.built_var(name) || self.holds_var(name) {
+            return Key::Built;
+        }
+        let Some((function, index)) = binding(root, name, src) else {
+            return Key::Written;
+        };
+        self.chain(function, index, name)
+    }
+
+    /// What parameter `param` (at `index`) of `function` holds, following
+    /// the calls in this file.
+    fn chain(&mut self, function: Node<'t>, index: usize, param: &'s str) -> Key {
+        let src = self.src;
         let mut entries: Vec<ForwardEntry> = Vec::new();
-        let mut todo = vec![(function, index, name)];
+        let mut todo = vec![(function, index, param)];
         while let Some((function, index, param)) = todo.pop() {
-            // An anonymous function: its callers can't be found.
             let Some(fname) = function_name(function, src) else {
-                if entries.is_empty() {
-                    return Key::Written;
+                if self.follow_callback(function, index, &mut todo) {
+                    return Key::Built;
                 }
                 continue;
             };
@@ -231,14 +545,10 @@ impl<'t, 's> Index<'t, 's> {
             }
             entries.push(entry);
             let calls = self.calls.get(fname).cloned().unwrap_or_default();
-            for call in calls {
-                let Some(args) = call.child_by_field_name("arguments") else {
-                    continue;
+            for (call, how) in calls {
+                let Ok(args) = Self::args(call, how) else {
+                    return Key::Built;
                 };
-                let args: Vec<Node> = named_children(args)
-                    .into_iter()
-                    .filter(|a| a.kind() != "comment")
-                    .collect();
                 if args
                     .iter()
                     .take(index + 1)
@@ -249,21 +559,183 @@ impl<'t, 's> Index<'t, 's> {
                 let Some(&arg) = args.get(index) else {
                     continue;
                 };
-                if self.builds(arg) {
+                if self.follow(arg, &mut todo) {
                     return Key::Built;
                 }
-                if arg.kind() == "identifier" {
-                    let passed = text(arg, src);
-                    if let Some((caller, at)) = binding(arg, passed, src) {
-                        todo.push((caller, at, passed));
-                    }
+            }
+            for arg in self.passed.get(fname).cloned().unwrap_or_default() {
+                if self.follow_callback(arg, index, &mut todo) {
+                    return Key::Built;
                 }
             }
+        }
+        if entries.is_empty() {
+            return Key::Written;
         }
         entries[1..].sort_unstable();
         entries.dedup();
         Key::Forwarded(entries)
     }
+
+    fn follow_callback(
+        &mut self,
+        callback: Node<'t>,
+        index: usize,
+        todo: &mut Vec<(Node<'t>, usize, &'s str)>,
+    ) -> bool {
+        self.sources(callback, index)
+            .into_iter()
+            .any(|source| self.follow(source, todo))
+    }
+
+    /// Report a built name or queue the parameter forwarding this value.
+    fn follow(&mut self, source: Node<'t>, todo: &mut Vec<(Node<'t>, usize, &'s str)>) -> bool {
+        if self.may_build(source) {
+            return true;
+        }
+        let source = unwrapped(source);
+        if source.kind() == "identifier" {
+            let passed = text(source, self.src);
+            if let Some((caller, at)) = binding(source, passed, self.src) {
+                todo.push((caller, at, passed));
+            }
+        }
+        false
+    }
+
+    /// Expressions that may supply parameter `index` of callback `f`.
+    fn sources(&mut self, f: Node<'t>, index: usize) -> Vec<Node<'t>> {
+        let mut outer = f;
+        while let Some(p) = outer.parent() {
+            if p.kind() != "parenthesized_expression" {
+                break;
+            }
+            outer = p;
+        }
+        let Some(parent) = outer.parent() else {
+            return Vec::new();
+        };
+        // `((k) => o[k])(a)`
+        if parent.kind() == "call_expression"
+            && parent.child_by_field_name("function") == Some(outer)
+        {
+            return Self::args(parent, How::Plain)
+                .ok()
+                .and_then(|a| a.get(index).copied())
+                .into_iter()
+                .collect();
+        }
+        let Some(call) = parent
+            .parent()
+            .filter(|c| parent.kind() == "arguments" && c.kind() == "call_expression")
+        else {
+            return Vec::new();
+        };
+        let function = call.child_by_field_name("function");
+        let method = function
+            .filter(|f| f.kind() == "member_expression")
+            .and_then(|f| f.child_by_field_name("property"))
+            .map(|p| text(p, self.src));
+        const ITERATORS: &[&str] = &[
+            "forEach",
+            "map",
+            "flatMap",
+            "filter",
+            "some",
+            "every",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "sort",
+            "toSorted",
+            "reduce",
+            "reduceRight",
+        ];
+        if let Some(m) = method.filter(|m| ITERATORS.contains(m)) {
+            let mut out: Vec<Node<'t>> = function
+                .and_then(|f| f.child_by_field_name("object"))
+                .into_iter()
+                .collect();
+            if index == 0 && matches!(m, "reduce" | "reduceRight") {
+                let args = Self::args(call, How::Plain).unwrap_or_default();
+                out.extend(args.get(1).copied());
+            }
+            return out;
+        }
+        Self::args(call, How::Plain)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| *a != outer)
+            .collect()
+    }
+}
+
+/// How a call reaches the function it names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// `f(a, b)`
+    Plain,
+    /// `f.call(this, a, b)`
+    Call,
+    /// `f.apply(this, [a, b])`
+    Apply,
+    /// `f.bind(this, a)`: the bound function's callers can't be found.
+    Bind,
+}
+
+/// Skip syntax that preserves the expression's value.
+fn unwrapped(mut n: Node) -> Node {
+    loop {
+        let mut parts = named_children(n)
+            .into_iter()
+            .filter(|c| c.kind() != "comment");
+        let inner = match n.kind() {
+            "parenthesized_expression"
+            | "non_null_expression"
+            | "as_expression"
+            | "satisfies_expression" => parts.next(),
+            "type_assertion" => parts.next_back(),
+            _ => return n,
+        };
+        let Some(child) = inner else { return n };
+        n = child;
+    }
+}
+
+/// The identifier at the root of `a.b[c].d` (`a`), looking through calls
+/// and wrappers; `None` for `this` and other roots.
+fn root_ident(mut n: Node) -> Option<Node> {
+    loop {
+        n = unwrapped(n);
+        n = match n.kind() {
+            "identifier" => return Some(n),
+            "member_expression" | "subscript_expression" => n.child_by_field_name("object")?,
+            "call_expression" => n.child_by_field_name("function")?,
+            _ => return None,
+        };
+    }
+}
+
+/// The names a call of `function` calls, and how: `f(..)`, `x.f(..)`, and
+/// `f.call(..)` / `.apply` / `.bind` (which call `f`).
+fn callees<'s>(function: Node, src: &'s str) -> Vec<(&'s str, How)> {
+    let Some(name) = callee(function, src) else {
+        return Vec::new();
+    };
+    let how = match name {
+        "call" => Some(How::Call),
+        "apply" => Some(How::Apply),
+        "bind" => Some(How::Bind),
+        _ => None,
+    };
+    if let Some(inner) = how
+        .filter(|_| function.kind() == "member_expression")
+        .and_then(|h| Some((h, callee(function.child_by_field_name("object")?, src)?)))
+    {
+        return vec![(inner.1, inner.0), (name, How::Plain)];
+    }
+    vec![(name, How::Plain)]
 }
 
 /// The callee name of a call: `f` in `f(...)`, `x.f(...)`, `x?.f(...)`.
@@ -369,38 +841,58 @@ fn function_name<'s>(function: Node, src: &'s str) -> Option<&'s str> {
 /// Calls with a spread argument count as passing one at every position
 /// from the spread on, up to [`MAX_SPREAD`].
 pub(super) fn imported_calls(index: &mut Index, out: &mut ImportScan) {
-    let calls: Vec<(&str, Vec<Node>)> = index
+    let calls: Vec<(&str, Vec<(Node, How)>)> = index
         .calls
         .iter()
         .map(|(name, calls)| (*name, calls.clone()))
         .collect();
     for (name, calls) in calls {
         let mut computed: Vec<u32> = Vec::new();
-        for call in calls {
-            let Some(args) = call.child_by_field_name("arguments") else {
+        let mut via: Vec<ImportedVia> = Vec::new();
+        for (call, how) in calls {
+            if index.builtin_receiver(call, how) {
+                continue;
+            }
+            let Ok(args) = Index::args(call, how) else {
+                computed.extend(0..MAX_SPREAD);
                 continue;
             };
-            let args = named_children(args)
-                .into_iter()
-                .filter(|a| a.kind() != "comment");
             for (i, a) in (0u32..).zip(args) {
+                let a = unwrapped(a);
                 if a.kind() == "spread_element" {
                     computed.extend(i..i.saturating_add(MAX_SPREAD));
                     break;
                 }
-                if index.builds(a) {
+                if index.may_build(a) {
                     computed.push(i);
+                } else if a.kind() == "identifier" {
+                    // A parameter of the caller's own function passed on.
+                    let passed = text(a, index.src);
+                    if let Some((caller, at)) = binding(a, passed, index.src) {
+                        match index.chain(caller, at, passed) {
+                            Key::Forwarded(entries) => via.push(ImportedVia {
+                                index: Some(i),
+                                kw: None,
+                                entries,
+                            }),
+                            Key::Built => computed.push(i),
+                            Key::Written => {}
+                        }
+                    }
                 }
             }
         }
-        if computed.is_empty() {
+        if computed.is_empty() && via.is_empty() {
             continue;
         }
         computed.sort_unstable();
         computed.dedup();
+        via.sort_unstable();
+        via.dedup();
         out.imported_calls.push(ImportedCalls {
             name: name.to_string(),
             computed,
+            via,
             ..ImportedCalls::default()
         });
     }

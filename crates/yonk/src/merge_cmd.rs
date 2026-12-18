@@ -912,18 +912,52 @@ fn merge_head() -> Option<String> {
 /// version lacks it, and left out when every version does.
 fn read_manifests(rel: &str, theirs: &str) -> Result<Vec<(String, [String; 3])>> {
     let paths = npm_deps::manifest_paths(rel);
-    if paths.iter().any(|p| p.contains(char::is_whitespace)) {
-        anyhow::bail!("a path git cat-file cannot name");
-    }
     let repo = Path::new(".");
     let base = crate::gitread::git(repo, &["merge-base", "HEAD", theirs])?;
     let base = base.trim();
     if base.is_empty() || !base.bytes().all(|c| c.is_ascii_hexdigit()) {
         anyhow::bail!("no merge base");
     }
+    let revs = [base, "HEAD", theirs];
+    let mut out = manifest_batch(repo, paths, revs)?;
+    let roots: Vec<_> = out
+        .iter()
+        .flat_map(|(path, versions)| {
+            versions
+                .iter()
+                .filter_map(|text| npm_deps::Workspace::from_manifest(text))
+                .map(move |workspace| (path, workspace))
+        })
+        .collect();
+    if !roots.is_empty() {
+        let mut members = std::collections::BTreeSet::new();
+        for rev in revs {
+            for path in crate::gitread::package_manifests(repo, rev)? {
+                if !out.iter().any(|(p, _)| p == &path)
+                    && roots.iter().any(|(root, w)| w.includes(root, &path))
+                {
+                    members.insert(path);
+                }
+            }
+        }
+        if !members.is_empty() {
+            out.extend(manifest_batch(repo, members.into_iter().collect(), revs)?);
+        }
+    }
+    Ok(out)
+}
+
+fn manifest_batch(
+    repo: &Path,
+    paths: Vec<String>,
+    revs: [&str; 3],
+) -> Result<Vec<(String, [String; 3])>> {
+    if paths.iter().any(|p| p.contains(char::is_whitespace)) {
+        anyhow::bail!("a path git cat-file cannot name");
+    }
     let specs: Vec<String> = paths
         .iter()
-        .flat_map(|p| [base, "HEAD", theirs].map(|rev| format!("{rev}:{p}")))
+        .flat_map(|p| revs.map(|rev| format!("{rev}:{p}")))
         .collect();
     let ids: Vec<&str> = specs.iter().map(String::as_str).collect();
     let mut blobs = crate::gitread::cat_blobs(repo, &ids)?;

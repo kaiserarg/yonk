@@ -333,3 +333,59 @@ fn unreadable_manifests_fall_back_to_gits_line_merge() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn check_and_driver_agree_on_local_and_type_providers() {
+    let typed = format!("import type {{ X }} from 'lodash';\n{SRC}");
+    let inline = format!("import {{ type X }} from 'lodash';\n{SRC}");
+    let types = r#"{"devDependencies":{"@types/lodash":"1"}}"#;
+    let ws = r#"{"workspaces":["libs/*"]}"#;
+    let local = r#"{"name":"lodash"}"#;
+    for (name, root, before, after, member, src, clean) in [
+        ("local", ws, PKG, PKG_NO_LODASH, local, SRC_LODASH, true),
+        (
+            "renamed",
+            ws,
+            "{}",
+            "{}",
+            r#"{"name":"other"}"#,
+            SRC_LODASH,
+            false,
+        ),
+        ("types", "{}", PKG, types, local, typed.as_str(), true),
+        ("inline", "{}", PKG, types, local, inline.as_str(), false),
+        ("runtime", "{}", PKG, types, local, SRC_LODASH, false),
+    ] {
+        let path = "app/main.ts";
+        let dir = repo(
+            name,
+            &[
+                ("package.json", root),
+                ("libs/util/package.json", local),
+                ("app/package.json", before),
+                (path, SRC),
+            ],
+            &[(path, src)],
+            &[
+                (path, SRC_G2),
+                ("app/package.json", after),
+                ("libs/util/package.json", member),
+            ],
+        );
+        let check = Command::new(env!("CARGO_BIN_EXE_yonk"))
+            .current_dir(dir.as_os_str())
+            .args(["check", "--base", "main", "--head", "feature"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            check.status.code(),
+            Some(if clean { 0 } else { 2 }),
+            "{name}: {check:?}"
+        );
+        let (out, err) = merge(&dir);
+        assert_eq!(out.status.success(), clean, "{name}: {err}");
+        let merged = read(&dir, path);
+        assert_eq!(merged.contains("<<<<<<<"), !clean, "{name}: {merged}");
+        assert!(merged.contains("from 'lodash'"));
+    }
+}

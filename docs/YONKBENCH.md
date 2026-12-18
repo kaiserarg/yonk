@@ -264,13 +264,16 @@ Episodes record `headsup` (`on`, `off`, or null in `git` mode), the notes
 queued for and delivered to other agents (`headsup_notes_queued`,
 `headsup_notes_delivered`, read from the repository's heads-up queue, so a
 real agent's hooks count the same as the mock delivery), notes an agent's
-scan addressed to itself (`headsup_self_notes`, not counted as delivered),
-`headsup_hooks` (heads-up hooks left installed, for a real agent), and per
-task `headsup_notes` and `headsup_adapted`. When a run has heads-up on,
-`report` shows those episodes as their own `yonk+headsup` row and adds two
-columns: notes delivered and tokens per task. Reports of runs without
-heads-up on look exactly as before. A pair's `expect` can pin
-`yonk+headsup` too, including `headsup_notes_delivered`.
+scan addressed to itself (`headsup_self_notes`, not counted as delivered: a
+caller on the default branch the agent left unchanged — a fields change
+makes none, since any use of the type counts as a use and most use nothing
+the change touched), `headsup_hooks` (heads-up hooks left installed, for a
+real agent), and per task `headsup_notes` and `headsup_adapted`. When a run
+has heads-up on, `report` shows those episodes as their own `yonk+headsup`
+row and adds two columns: notes delivered and tokens per task. Reports of
+runs without heads-up on look exactly as before. A pair's `expect` can pin
+`yonk+headsup` too, including `headsup_notes_delivered` and
+`headsup_self_notes`.
 
 ```bash
 python3 bench/yonkbench/yonkbench.py run --tasks bench/yonkbench/interface \
@@ -455,33 +458,34 @@ agents fare. Yonk 0.0.1 (debug build); raw episodes are in
 
 | Mode | Pairs | Tasks merged | Conflicts hit | Retries | Broken merges | Wall time (s, total / median) | Tokens | Flagged by yonk check | Merge errors | Heads-up notes delivered | Tokens / task |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| git | 7 | 14 / 14 | 0 | 0 | 7 | 3.9 / 0.4 | ~3,521 (7 episodes) | 5 / 14 (5 broken) | 0 | n/a | ~252 |
-| yonk | 7 | 14 / 14 | 0 | 0 | 7 | 4.4 / 0.5 | ~3,521 (7 episodes) | 5 / 14 (5 broken) | 0 | 0 | ~252 |
-| yonk+headsup | 7 | 14 / 14 | 0 | 0 | 0 | 6.3 / 0.7 | ~4,792 (7 episodes) | 0 / 14 (0 broken) | 0 | 9 | ~342 |
+| git | 7 | 14 / 14 | 0 | 0 | 7 | 0.8 / 0.1 | ~3,521 (7 episodes) | 5 / 14 (5 broken) | 0 | n/a | ~252 |
+| yonk | 7 | 14 / 14 | 0 | 0 | 7 | 0.9 / 0.1 | ~3,521 (7 episodes) | 5 / 14 (5 broken) | 0 | 0 | ~252 |
+| yonk+headsup | 7 | 14 / 14 | 0 | 0 | 0 | 1.4 / 0.1 | ~4,792 (7 episodes) | 0 / 14 (0 broken) | 0 | 9 | ~342 |
 
 | Pair | Mode | Merged | Conflicts | Retries | Broken merges | Final check | Wall (s) | Flagged by yonk check | Merge errors | Heads-up notes delivered | Tokens / task |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| go-add-required-arg | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.986 | 1 / 2 (1 broken) | 0 | n/a | ~274 |
-| go-add-required-arg | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 1.141 | 1 / 2 (1 broken) | 0 | 0 | ~274 |
-| go-add-required-arg | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 1.512 | 0 / 2 (0 broken) | 0 | 1 | ~350 |
-| go-remove-field | git | 2 / 2 | 0 | 0 | 1 | FAIL | 1.022 | 1 / 2 (1 broken) | 0 | n/a | ~222 |
-| go-remove-field | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.938 | 1 / 2 (1 broken) | 0 | 0 | ~222 |
-| go-remove-field | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 1.399 | 0 / 2 (0 broken) | 0 | 2 | ~314 |
-| py-add-required-arg | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.448 | 1 / 2 (1 broken) | 0 | n/a | ~230 |
-| py-add-required-arg | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.52 | 1 / 2 (1 broken) | 0 | 0 | ~230 |
-| py-add-required-arg | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.731 | 0 / 2 (0 broken) | 0 | 1 | ~307 |
-| py-change-return-type | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.333 | 0 / 2 (0 broken) | 0 | n/a | ~282 |
-| py-change-return-type | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.436 | 0 / 2 (0 broken) | 0 | 0 | ~282 |
-| py-change-return-type | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.77 | 0 / 2 (0 broken) | 0 | 1 | ~364 |
-| py-remove-field | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.367 | 1 / 2 (1 broken) | 0 | n/a | ~204 |
-| py-remove-field | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.502 | 1 / 2 (1 broken) | 0 | 0 | ~204 |
-| py-remove-field | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.635 | 0 / 2 (0 broken) | 0 | 2 | ~285 |
-| py-rename-helper | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.279 | 1 / 2 (1 broken) | 0 | n/a | ~260 |
-| py-rename-helper | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.332 | 1 / 2 (1 broken) | 0 | 0 | ~260 |
-| py-rename-helper | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.635 | 0 / 2 (0 broken) | 0 | 1 | ~340 |
-| ts-make-async | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.447 | 0 / 2 (0 broken) | 0 | n/a | ~288 |
-| ts-make-async | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.57 | 0 / 2 (0 broken) | 0 | 0 | ~288 |
-| ts-make-async | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.623 | 0 / 2 (0 broken) | 0 | 1 | ~436 |
+| go-add-required-arg | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.181 | 1 / 2 (1 broken) | 0 | n/a | ~274 |
+| go-add-required-arg | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.223 | 1 / 2 (1 broken) | 0 | 0 | ~274 |
+| go-add-required-arg | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.363 | 0 / 2 (0 broken) | 0 | 1 | ~350 |
+| go-remove-field | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.183 | 1 / 2 (1 broken) | 0 | n/a | ~222 |
+| go-remove-field | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.2 | 1 / 2 (1 broken) | 0 | 0 | ~222 |
+| go-remove-field | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.318 | 0 / 2 (0 broken) | 0 | 2 | ~314 |
+| py-add-required-arg | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.067 | 1 / 2 (1 broken) | 0 | n/a | ~230 |
+| py-add-required-arg | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.091 | 1 / 2 (1 broken) | 0 | 0 | ~230 |
+| py-add-required-arg | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.125 | 0 / 2 (0 broken) | 0 | 1 | ~307 |
+| py-change-return-type | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.064 | 0 / 2 (0 broken) | 0 | n/a | ~282 |
+| py-change-return-type | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.075 | 0 / 2 (0 broken) | 0 | 0 | ~282 |
+| py-change-return-type | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.117 | 0 / 2 (0 broken) | 0 | 1 | ~364 |
+| py-remove-field | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.059 | 1 / 2 (1 broken) | 0 | n/a | ~204 |
+| py-remove-field | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.073 | 1 / 2 (1 broken) | 0 | 0 | ~204 |
+| py-remove-field | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.116 | 0 / 2 (0 broken) | 0 | 2 | ~285 |
+| py-rename-helper | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.056 | 1 / 2 (1 broken) | 0 | n/a | ~260 |
+| py-rename-helper | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.074 | 1 / 2 (1 broken) | 0 | 0 | ~260 |
+| py-rename-helper | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.114 | 0 / 2 (0 broken) | 0 | 1 | ~340 |
+| ts-make-async | git | 2 / 2 | 0 | 0 | 1 | FAIL | 0.144 | 0 / 2 (0 broken) | 0 | n/a | ~288 |
+| ts-make-async | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.17 | 0 / 2 (0 broken) | 0 | 0 | ~288 |
+| ts-make-async | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.203 | 0 / 2 (0 broken) | 0 | 1 | ~436 |
 
 `go-remove-field` and `py-remove-field` deliver two notes each: the caller's
-new function and its new test both use the changed type.
+new function and its new test both use the changed type. No episode queues a
+self note: the two remove-field changes are fields changes, which make none.

@@ -106,7 +106,7 @@ SCRIPTED = ("mock", "fake")
 KEY_AGENTS = (("ANTHROPIC_API_KEY", "claude"), ("OPENAI_API_KEY", "codex"))
 # Metrics a pair's `expect` may pin per mode (checked by the mock-run test).
 EXPECT_KEYS = ("tasks_merged", "conflicts", "retries", "broken_merges", "final_check_passed",
-               "headsup_notes_delivered")
+               "headsup_notes_delivered", "headsup_self_notes")
 
 # Headless agent commands. `{prompt}` is replaced by the task prompt (one argv
 # element, never through a shell). The agent runs with its worktree as cwd.

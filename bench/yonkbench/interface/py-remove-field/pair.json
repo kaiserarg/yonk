@@ -62,7 +62,8 @@
       "retries": 0,
       "broken_merges": 0,
       "final_check_passed": true,
-      "headsup_notes_delivered": 2
+      "headsup_notes_delivered": 2,
+      "headsup_self_notes": 0
     }
   }
 }

@@ -36,7 +36,8 @@
 //! namespace used without a recognizable member, a file that doesn't parse
 //! and an opaque `require()` all make the user depend on the whole file. A
 //! deleted name counts as a change to its whole file too, except in Go
-//! (every use spells it) and for a deleted plain Python `def` (no decorator,
+//! (every use spells it) and for a deleted non-default TS/JS function
+//! declaration or plain Python `def` (no decorator,
 //! no call in its signature; [`ChangedEntity::removed_plain_def`]): loading
 //! its module ran no code for it, so only code that names it, imports it,
 //! spells it in a string, star-imports or introspects the module can notice
@@ -195,7 +196,8 @@ pub struct ChangedEntity {
     /// (`f`, `Class.method`, `T.Method`), or `None` for the whole file.
     pub entity: Option<String>,
     /// The entity was deleted, and its old definition ran no code when its
-    /// module loaded (a Python `def` with no decorator and no call in its
+    /// module loaded (a non-default TS/JS function declaration or a Python
+    /// `def` with no decorator and no call in its
     /// signature), so only code that names it can notice it is gone. Set by
     /// [`diff_entities`]; lets [`TestMap::affected`] select the code that
     /// names it instead of everything that loads its file.
@@ -554,6 +556,7 @@ impl TestMap {
     ) -> Vec<u32> {
         let mut seeds = Vec::new();
         // Deleted plain Python defs: `(file, name)`, resolved in one pass.
+        let mut removed_ecma = Vec::new();
         let mut removed: Vec<(u32, &str)> = Vec::new();
         for change in changes {
             let path = normalize_path(&change.path);
@@ -598,8 +601,16 @@ impl TestMap {
                 {
                     removed.push((file, symbol));
                 }
+                None if change.removed_plain_def
+                    && ecma::supports(self.files[file as usize].lang) =>
+                {
+                    removed_ecma.push((file, symbol))
+                }
                 None => seeds.push(self.graph.module(file)),
             }
+        }
+        if !removed_ecma.is_empty() {
+            self.naming_removed_ecma(&removed_ecma, &mut seeds);
         }
         if !removed.is_empty() {
             // Modules named in a `pytest_plugins` list are loaded by pytest
@@ -924,10 +935,21 @@ pub fn diff_entities(path: &str, old: &str, new: &str) -> Vec<ChangedEntity> {
             return whole();
         }
     }
-    if lang == Language::Python {
+    if lang == Language::Python || ecma::supports(lang) {
         let after_names: BTreeSet<&str> = after_named.keys().map(|k| k.1).collect();
         for ((kind, name), text) in &before_named {
-            if kind == "Function" && !after_names.contains(name) && python::plain_def(text) {
+            if kind != "Function" || after_names.contains(name) {
+                continue;
+            }
+            let plain = if lang == Language::Python {
+                python::plain_def(text)
+            } else {
+                // Nested declarations have qualified keys and overloads have numbered keys.
+                !name.contains(['/', '#'])
+                    && !before_named.contains_key(&(kind.clone(), format!("{name}#2").as_str()))
+                    && ecma::plain_function(lang, text)
+            };
+            if plain {
                 plain_removed.insert(name.to_string());
             }
         }

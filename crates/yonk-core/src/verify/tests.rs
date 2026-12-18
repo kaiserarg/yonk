@@ -1587,9 +1587,6 @@ fn diff_entities_flags_deleted_plain_python_defs() {
     // Still defined under another kind: no flag.
     let got = diff_entities("m.py", "def f():\n    return 1\n", "f = 1\n");
     assert!(got.iter().all(|c| !c.removed_plain_def), "{got:?}");
-    // Other languages: no flag.
-    let got = diff_entities("m.ts", "export function f() {}\n", "");
-    assert!(got.iter().all(|c| !c.removed_plain_def), "{got:?}");
 }
 
 /// The shape of packaging's `tags.py` case (bead yonk-2825): a hub module
@@ -2585,5 +2582,122 @@ fn vitest_glob_projects_zero_matches_and_standard_globs() {
     assert_eq!(
         tests.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
         ["packages/a/std/yes.ts"]
+    );
+}
+
+#[test]
+fn deleted_ecma_function_flags() {
+    for path in ["m.ts", "m.tsx", "m.js"] {
+        for old in [
+            "function gone(){}",
+            "export function gone(){}",
+            "async function gone(){}",
+            "function* gone(){}",
+            "// doc\nexport function gone(x=make()){}",
+        ] {
+            assert_eq!(
+                diff_entities(path, old, ""),
+                [ChangedEntity::removed_plain_def(path, "gone")],
+                "{path} {old}"
+            );
+        }
+        for old in [
+            "export default function gone(){}",
+            "const gone = () => 1",
+            "class Gone {}",
+        ] {
+            assert!(
+                diff_entities(path, old, "")
+                    .iter()
+                    .all(|c| !c.removed_plain_def),
+                "{old}"
+            );
+        }
+        for new in ["function gone(){return 1}", "const gone = 1"] {
+            assert!(diff_entities(path, "function gone(){}", new)
+                .iter()
+                .all(|c| !c.removed_plain_def));
+        }
+    }
+    for old in [
+        "declare function gone():void;",
+        "function gone(x:number):void;\nfunction gone(x:any){}",
+    ] {
+        assert!(diff_entities("m.ts", old, "")
+            .iter()
+            .all(|c| !c.removed_plain_def));
+    }
+}
+
+#[test]
+fn deleted_ecma_helper_does_not_select_hub() {
+    let path = "src/duration.js";
+    let repo=Scratch::new("duration",&[
+(path,"export class Duration { toISO(){return 'iso'} }"),
+("src/datetime.js","import { Duration } from './duration'; export function now(){return new Duration()}"),
+("iso.test.js","import {now} from './src/datetime'; now().toISO()"),
+("other.test.js","import {now} from './src/datetime'; now()"),
+]);
+    let map = TestMap::build(&repo.0, None).unwrap();
+    let method = ChangedEntity::entity(path, "Duration.toISO");
+    let got = selected(
+        &map,
+        &[
+            method.clone(),
+            ChangedEntity::removed_plain_def(path, "toISONumber"),
+        ],
+    );
+    assert_eq!(got, selected(&map, &[method]));
+    assert_eq!(got, ["iso.test.js"]);
+    assert_eq!(selected(&map, &[ChangedEntity::file(path)]).len(), 2);
+}
+
+#[test]
+fn deleted_ecma_function_observers() {
+    let repo = Scratch::new(
+        "observers",
+        &[
+            ("duration.js", "export class Duration {}"),
+            ("index.ts", "export * from './duration'"),
+            ("outer.ts", "export * from './index'"),
+            ("direct.ts", "import {toISONumber as f} from './duration'"),
+            ("direct.test.js", "import './direct'"),
+            ("spy.test.tsx", "jest.spyOn(d, 'toISONumber')"),
+            (
+                "namespace.test.js",
+                "import * as d from './duration'; Object.keys(d)",
+            ),
+            ("barrel.test.ts", "import {toISONumber} from './index'"),
+            (
+                "outer.test.ts",
+                "import * as d from './outer'; Object.keys(d)",
+            ),
+            ("eval.test.js", "eval('toISONumber(1, 2)')"),
+            ("string.test.js", "run('toISONumber(1, 2)')"),
+            ("global.test.js", "globalThis.toISONumber()"),
+            ("load.test.js", "import './duration'"),
+            ("unknown.test.js", "function ("),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    assert_eq!(
+        selected(
+            &map,
+            &[ChangedEntity::removed_plain_def(
+                "duration.js",
+                "toISONumber"
+            )]
+        ),
+        [
+            "barrel.test.ts",
+            "direct.test.js",
+            "eval.test.js",
+            "global.test.js",
+            "namespace.test.js",
+            "outer.test.ts",
+            "spy.test.tsx",
+            "string.test.js",
+            "unknown.test.js"
+        ]
     );
 }
