@@ -3,8 +3,8 @@ package report
 import (
 	"fmt"
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 )
 
 func Read(p string) (string, error) {
