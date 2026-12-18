@@ -3012,12 +3012,12 @@ mod tests {
     }
 
     /// `GET /` through the router with `Host: host`: (status, body);
-    /// status 0 if the router is not listening yet.
+    /// status 0 if no HTTP status was received.
     fn get(router: SocketAddr, host: &str) -> (u16, String) {
         let Ok(mut s) = std::net::TcpStream::connect(router) else {
             return (0, String::new());
         };
-        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         write!(s, "GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
         let mut resp = String::new();
         let _ = std::io::Read::read_to_string(&mut s, &mut resp);
@@ -3030,15 +3030,33 @@ mod tests {
         (code, body.to_string())
     }
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    /// Report the bound address on the first flush and keep the full route log.
+    struct RouterOutput {
+        log: Vec<u8>,
+        ready: Option<std::sync::mpsc::Sender<SocketAddr>>,
     }
 
-    /// Retry `get` until it answers `want` or 10 s pass.
+    impl Write for RouterOutput {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.log.write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            if let Some(ready) = self.ready.take() {
+                let log = std::str::from_utf8(&self.log).unwrap();
+                let addr = log
+                    .lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix("yonk env router on "))
+                    .and_then(|addr| addr.parse().ok())
+                    .unwrap_or_else(|| panic!("missing router address in {log:?}"));
+                ready.send(addr).unwrap();
+            }
+            Ok(())
+        }
+    }
+
+    /// Retry until the expected route is visible or the deadline expires.
     fn wait_for(router: SocketAddr, host: &str, want: (u16, &str)) {
         let start = Instant::now();
         loop {
@@ -3047,7 +3065,7 @@ mod tests {
                 return;
             }
             assert!(
-                start.elapsed() < Duration::from_secs(10),
+                start.elapsed() < Duration::from_secs(30),
                 "{host}: got {code} {body:?}, want {want:?}"
             );
             std::thread::sleep(Duration::from_millis(100));
@@ -3162,10 +3180,9 @@ mod tests {
         let b = backend("app-b");
         write_registry(&reg, &[(&format!("{REPO}#feat/a"), a.port())]);
         let args = RouterArgs {
-            port: free_port(),
+            port: 0,
             ..RouterArgs::default()
         };
-        let router = SocketAddr::from((Ipv4Addr::LOCALHOST, args.port));
         let stop = AtomicBool::new(false);
         /// Stops the router even if an assertion fails, so the scope ends.
         struct StopOnDrop<'a>(&'a AtomicBool);
@@ -3175,12 +3192,23 @@ mod tests {
             }
         }
         std::thread::scope(|s| {
+            let (ready, listening) = std::sync::mpsc::channel();
             let server = s.spawn(|| {
-                let mut out = Vec::new();
-                let code = serve_router(&reg, REPO, &args, &stop, &mut out);
-                (code.map(|_| ()), String::from_utf8(out).unwrap())
+                let mut out = RouterOutput {
+                    log: Vec::new(),
+                    ready: Some(ready),
+                };
+                serve_router(&reg, REPO, &args, &stop, &mut out).unwrap();
+                String::from_utf8(out.log).unwrap()
             });
             let _guard = StopOnDrop(&stop);
+            let router = match listening.recv_timeout(Duration::from_secs(60)) {
+                Ok(addr) => addr,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("router exited before listening: {}", server.join().unwrap());
+                }
+                Err(err) => panic!("waiting for router startup: {err}"),
+            };
             wait_for(router, "feat-a.localhost", (200, "app-a"));
             let (code, _) = get(router, "feat-b.localhost");
             assert_ne!(code, 200, "unrouted branch answered");
@@ -3205,13 +3233,12 @@ mod tests {
             write_registry(&reg, &[(&format!("{REPO}#feat/b"), b.port())]);
             let start = Instant::now();
             while get(router, "feat-a.localhost").0 == 200 {
-                assert!(start.elapsed() < Duration::from_secs(10), "route kept");
+                assert!(start.elapsed() < Duration::from_secs(30), "route kept");
                 std::thread::sleep(Duration::from_millis(100));
             }
 
             stop.store(true, Ordering::SeqCst);
-            let (res, out) = server.join().unwrap();
-            res.unwrap();
+            let out = server.join().unwrap();
             assert!(
                 out.contains(&format!("yonk env router on {router}")),
                 "{out}"
