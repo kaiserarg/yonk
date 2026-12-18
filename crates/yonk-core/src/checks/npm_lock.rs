@@ -552,7 +552,11 @@ fn parse_partial(s: &str) -> Option<Partial> {
         None => (s, None),
     };
     if let Some(b) = build {
-        parse_idents(b, false)?;
+        // Build metadata is never compared: validate the text only, since
+        // numeric identifiers may exceed u64.
+        if !b.split('.').all(is_ident_text) {
+            return None;
+        }
     }
     let (core, pre) = match rest.split_once('-') {
         Some((c, p)) => (c, Some(parse_idents(p, true)?)),
@@ -565,12 +569,13 @@ fn parse_partial(s: &str) -> Option<Partial> {
     if parts.next().is_some() {
         return None;
     }
-    // A wildcard may only be followed by wildcards or nothing.
-    let seen: Vec<&str> = core.split('.').collect();
-    let wild = |i: usize| seen.get(i).map_or(true, |p| parse_part(p) == Some(None));
-    if (wild(0) && !wild(1)) || (wild(1) && !wild(2)) {
-        return None;
-    }
+    // npm ignores whatever follows a wildcard (`1.x.3` is `1.x.x`).
+    let (minor, patch) = if major.is_none() {
+        (None, None)
+    } else {
+        (minor, patch)
+    };
+    let patch = if minor.is_none() { None } else { patch };
     let full = major.is_some() && minor.is_some() && patch.is_some();
     if (pre.is_some() || build.is_some()) && !full {
         return None;
@@ -684,11 +689,12 @@ fn parse_hyphen(lo: &str, hi: &str) -> Option<Comparators> {
 
 fn parse_set(alt: &str) -> Option<Comparators> {
     let alt = alt.trim();
-    if alt.matches(" - ").count() > 1 {
-        return None;
-    }
-    if let Some((lo, hi)) = alt.split_once(" - ") {
-        return parse_hyphen(lo, hi);
+    let words: Vec<&str> = alt.split_whitespace().collect();
+    if words.contains(&"-") {
+        return match words[..] {
+            [lo, "-", hi] => parse_hyphen(lo, hi),
+            _ => None,
+        };
     }
     let mut out = Vec::new();
     let mut pending: Option<Op> = None;
@@ -1347,7 +1353,6 @@ mod tests {
             "1.999999999999999999999999.x",
             "01.2.3",
             "1.2-beta",
-            "1.x.3",
         ] {
             assert_eq!(satisfies(spec, "3.0.0"), None, "{spec}");
         }
@@ -1372,6 +1377,36 @@ mod tests {
             )
             .is_empty());
         }
+    }
+
+    #[test]
+    fn review_regressions() {
+        // Anything after a wildcard is ignored.
+        assert_eq!(satisfies("1.x.3", "2.0.0"), Some(false));
+        assert_eq!(satisfies("1.x.3", "1.9.0"), Some(true));
+        assert_eq!(satisfies("1.x.3", "3.0.0-rc"), Some(false));
+        // Huge numeric build metadata is not a number.
+        assert_eq!(
+            satisfies("1.2.3+202612181531123456789", "2.0.0"),
+            Some(false)
+        );
+        assert_eq!(
+            satisfies("1.2.3+202612181531123456789", "1.2.3"),
+            Some(true)
+        );
+        assert_eq!(
+            satisfies("^1.2.3+99999999999999999999999", "1.5.0"),
+            Some(true)
+        );
+        assert_eq!(
+            satisfies("1.2.3", "1.2.3+99999999999999999999999"),
+            Some(true)
+        );
+        // Hyphen ranges split on any whitespace.
+        assert_eq!(satisfies("1.2.3\t-\t1.3.0", "2.0.0"), Some(false));
+        assert_eq!(satisfies("1.2.3\t-\t1.3.0", "1.2.5"), Some(true));
+        assert_eq!(satisfies("1.2.3  -  1.3.0", "2.0.0"), Some(false));
+        assert_eq!(satisfies("1.2.3 - 1.3.0 - 2", "2.0.0"), None);
     }
 
     #[test]
