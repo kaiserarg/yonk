@@ -486,6 +486,9 @@ agents fare. Yonk 0.0.1 (debug build); raw episodes are in
 | ts-make-async | yonk | 2 / 2 | 0 | 0 | 1 | FAIL | 0.17 | 0 / 2 (0 broken) | 0 | 0 | ~288 |
 | ts-make-async | yonk+headsup | 2 / 2 | 0 | 0 | 0 | pass | 0.203 | 0 / 2 (0 broken) | 0 | 1 | ~436 |
 
-`go-remove-field` and `py-remove-field` deliver two notes each: the caller's
-new function and its new test both use the changed type. No episode queues a
-self note: the two remove-field changes are fields changes, which make none.
+The recorded mock run above predates field filtering.
+
+`go-remove-field` now delivers one note. Only `Describe` reads `Note`, and
+the test builds `Order{ID: 7}` by key. `py-remove-field` still delivers two
+notes because its test constructs `User` positionally. Neither field change
+queues a self note.
