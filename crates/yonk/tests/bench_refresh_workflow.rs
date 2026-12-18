@@ -358,3 +358,69 @@ fn bench_refresh_runs_the_bench_uploads_results_and_opens_a_pr() {
         }
     }
 }
+
+// Recognize literal flags in the workflow's Bash arrays and direct commands.
+fn code_tokens(run: &str) -> Vec<&str> {
+    run.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(|line| line.split(['(', ')', '"', '\'']))
+        .flat_map(str::split_whitespace)
+        .collect()
+}
+
+fn corpus_guard(run: &str) -> Result<(), String> {
+    let tokens = code_tokens(run);
+    if tokens.contains(&"--corpus")
+        && (!tokens.contains(&"--prune")
+            || !tokens
+                .windows(2)
+                .any(|pair| pair == ["--filter", "blob:none"]))
+    {
+        return Err("--corpus requires --prune --filter blob:none".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn corpus_guard_accepts_and_rejects() {
+    for (run, valid) in [
+        (
+            "bash bench/run.sh --corpus --prune --filter blob:none",
+            true,
+        ),
+        ("args+=(--corpus --prune --filter blob:none)", true),
+        ("  # --corpus\nbash bench/run.sh", true),
+        ("--corpus-foo --config corpus.toml", true),
+        ("--corpus", false),
+        ("--corpus --prune", false),
+        ("--corpus --filter blob:none", false),
+        ("--corpus --prune --filter=blob:none", false),
+        ("--corpus --prune --filter tree:0", false),
+        ("# --prune --filter blob:none\nargs+=('--corpus')", false),
+    ] {
+        assert_eq!(corpus_guard(run).is_ok(), valid, "{run}");
+    }
+}
+
+#[test]
+fn bench_refresh_corpus_runs_prune_and_filter_blobless() {
+    let wf = workflow();
+    for step in wf.at(&["jobs", "refresh", "steps"]).seq() {
+        let Some(run) = step.get("run") else { continue };
+        let run = run.str();
+        corpus_guard(run)
+            .unwrap_or_else(|err| panic!("{}: {err}", step.get("name").map_or(run, Yaml::str)));
+        if run.contains("bash bench/run.sh") {
+            assert!(
+                run.lines().any(|line| line.trim_start().starts_with('#')
+                    && line.contains("--corpus")
+                    && line.contains("--prune --filter blob:none")),
+                "keep the corpus guidance beside the bench arguments"
+            );
+            assert!(
+                !code_tokens(run).contains(&"--corpus"),
+                "refresh uses the pinned repos"
+            );
+        }
+    }
+}
