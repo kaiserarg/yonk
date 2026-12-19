@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
@@ -58,54 +59,103 @@ impl JjEnv {
             .filter(|v| !v.is_empty())
     }
 
-    /// `jj config path <scope>`: every path jj prints, in order. `None` if jj
-    /// is missing, fails, or prints nothing.
-    fn jj_config_paths(&self, scope: &str) -> Option<Vec<PathBuf>> {
-        let jj = self.jj.as_ref()?;
-        let out = Command::new(jj)
-            .args(["config", "path", scope])
+    /// `jj config path <scope>`: every path jj prints, in order. With a
+    /// `timeout`, jj is killed when it overruns; without one it is waited for.
+    fn jj_config_paths(&self, scope: &str, timeout: Option<Duration>) -> JjAnswer {
+        let Some(jj) = self.jj.as_ref() else {
+            return JjAnswer::NoAnswer;
+        };
+        let mut cmd = Command::new(jj);
+        cmd.args(["config", "path", scope])
             .current_dir(&self.cwd)
-            .envs(self.vars.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
+            .envs(self.vars.iter().map(|(k, v)| (k, v)));
+        let stdout = match timeout {
+            None => match cmd.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+                Ok(out) if out.status.success() => out.stdout,
+                _ => return JjAnswer::NoAnswer,
+            },
+            Some(t) => match crate::doctor::run_bounded(&mut cmd, t) {
+                crate::doctor::Bounded::Exited {
+                    success: true,
+                    stdout,
+                } => stdout,
+                crate::doctor::Bounded::TimedOut => return JjAnswer::TimedOut,
+                _ => return JjAnswer::NoAnswer,
+            },
+        };
+        let text = String::from_utf8_lossy(&stdout);
         let paths: Vec<PathBuf> = text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(PathBuf::from)
             .collect();
-        (!paths.is_empty()).then_some(paths)
+        if paths.is_empty() {
+            JjAnswer::NoAnswer
+        } else {
+            JjAnswer::Paths(paths)
+        }
     }
 
     /// `jj config path <scope>`; `None` if jj is missing or fails.
     fn jj_config_path(&self, scope: &str) -> Option<PathBuf> {
         // Several user config files are possible (`JJ_CONFIG=a:b`); later
         // ones override earlier ones, so the last is where ours takes effect.
-        self.jj_config_paths(scope)?.pop()
+        match self.jj_config_paths(scope, None) {
+            JjAnswer::Paths(mut p) => p.pop(),
+            _ => None,
+        }
     }
+}
+
+/// What `jj config path` gave.
+enum JjAnswer {
+    Paths(Vec<PathBuf>),
+    /// jj is missing, failed, or printed nothing.
+    NoAnswer,
+    /// jj overran its timeout and was killed.
+    TimedOut,
+}
+
+/// The jj config files doctor should read.
+pub(crate) struct JjConfigFiles {
+    pub files: Vec<PathBuf>,
+    /// `jj config path` hung, so some files are jj's defaults instead.
+    pub jj_timed_out: bool,
 }
 
 /// Every jj config file that could hold yonk's `[merge-tools.yonk]` table,
 /// for `yonk doctor`: the repo config, then the user configs. Each scope is
 /// resolved the way `yonk setup --jj` resolves it: `jj config path` when jj
-/// answers, else jj's documented defaults. A directory entry (allowed in
-/// `$JJ_CONFIG`) expands to the `*.toml` files in it, which jj loads in name
-/// order. Never errors: a scope that cannot be resolved adds nothing.
-pub(crate) fn config_files(env: &JjEnv) -> Vec<PathBuf> {
+/// answers, else jj's documented defaults. Each jj call is bounded by
+/// `timeout`; a scope that times out uses its defaults, and after a `--repo`
+/// timeout jj is not asked again for `--user` (doctor waits about one
+/// timeout, not two). A directory entry (allowed in `$JJ_CONFIG`) expands to
+/// the `*.toml` files in it, which jj loads in name order. Never errors: a
+/// scope that cannot be resolved adds nothing.
+pub(crate) fn config_files(env: &JjEnv, timeout: Duration) -> JjConfigFiles {
     let mut out = Vec::new();
-    match env.jj_config_paths("--repo") {
-        Some(paths) => out.extend(paths),
-        None => out.extend(repo_config_fallback(&env.cwd).ok()),
+    let mut jj_timed_out = false;
+    match env.jj_config_paths("--repo", Some(timeout)) {
+        JjAnswer::Paths(paths) => out.extend(paths),
+        JjAnswer::NoAnswer => out.extend(repo_config_fallback(&env.cwd).ok()),
+        JjAnswer::TimedOut => {
+            jj_timed_out = true;
+            out.extend(repo_config_fallback(&env.cwd).ok());
+        }
     }
-    match env.jj_config_paths("--user") {
-        Some(paths) => out.extend(paths),
-        None => out.extend(user_config_fallbacks(env)),
+    let user = if jj_timed_out {
+        JjAnswer::NoAnswer
+    } else {
+        env.jj_config_paths("--user", Some(timeout))
+    };
+    match user {
+        JjAnswer::Paths(paths) => out.extend(paths),
+        JjAnswer::NoAnswer => out.extend(user_config_fallbacks(env)),
+        JjAnswer::TimedOut => {
+            jj_timed_out = true;
+            out.extend(user_config_fallbacks(env));
+        }
     }
     let mut files = Vec::with_capacity(out.len());
     for p in out {
@@ -122,7 +172,10 @@ pub(crate) fn config_files(env: &JjEnv) -> Vec<PathBuf> {
             files.push(p);
         }
     }
-    files
+    JjConfigFiles {
+        files,
+        jj_timed_out,
+    }
 }
 
 /// jj's user config candidates when jj cannot be asked: every `$JJ_CONFIG`
