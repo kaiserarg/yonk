@@ -704,9 +704,10 @@ mod tests {
         let dir = temp_dir("abandoned");
         let path = os_lock_path(&dir.join(DATA));
         let soon = || Instant::now() + Duration::from_millis(200);
-        let Ok(Some((held, false))) = os_lock::acquire(&path, soon()) else {
+        let Ok(Some((held, contended))) = os_lock::acquire(&path, soon()) else {
             return; // No OS lock on this platform or file system.
         };
+        assert!(!contended, "initial acquisition should be uncontended");
         // A waiter that times out gives up...
         assert!(os_lock::acquire(&path, soon()).is_err());
         drop(held);
@@ -747,42 +748,70 @@ mod tests {
     #[test]
     fn an_old_binary_is_not_starved_by_flock_users() {
         use std::sync::atomic::AtomicBool;
-        use std::sync::Arc;
+        use std::sync::{mpsc, Arc, Barrier};
         let dir = temp_dir("starve");
         let data = dir.join(DATA);
-        if !Lock::acquire(&data).expect("lock").holds_os_lock() {
+        let initial = Lock::acquire(&data).expect("lock");
+        if !initial.holds_os_lock() {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
+        let start = Arc::new(Barrier::new(5));
+        let (ready, handoffs) = mpsc::channel();
         let threads: Vec<_> = (0..4)
             .map(|_| {
                 let (data, stop) = (data.clone(), stop.clone());
+                let (start, ready) = (start.clone(), ready.clone());
                 thread::spawn(move || {
+                    start.wait();
                     while !stop.load(Ordering::Relaxed) {
-                        let _lock = Lock::acquire(&data).expect("lock");
+                        let lock = Lock::acquire(&data).expect("lock");
                         thread::sleep(Duration::from_millis(1));
+                        if lock.contended {
+                            let os = lock.os.as_ref().unwrap();
+                            let last = os.metadata().unwrap().modified().unwrap();
+                            if handoff_due(Some(last), SystemTime::now()) {
+                                // Identify this particular release so a lucky
+                                // create between unrelated holders cannot pass.
+                                let done = Arc::new(AtomicBool::new(false));
+                                ready.send((last, done.clone())).unwrap();
+                                drop(lock);
+                                done.store(true, Ordering::Release);
+                            }
+                        }
                     }
                 })
             })
             .collect();
-        // An older binary: poll the lock file alone.
+        start.wait();
+        drop(initial);
         let path = lock_path(&data);
         let deadline = Instant::now() + LOCK_TIMEOUT;
         let mut got = false;
-        while Instant::now() < deadline {
+        while let Ok((last, done)) =
+            handoffs.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            // An older binary polls every 50 ms. If descheduled through
+            // the entire gap, try again at the next contended release.
+            thread::sleep(Duration::from_millis(50));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(_) => {
-                    got = true;
-                    break;
+                    let modified = fs::metadata(os_lock_path(&data))
+                        .unwrap()
+                        .modified()
+                        .unwrap();
+                    got = modified != last && !done.load(Ordering::Acquire);
+                    fs::remove_file(&path).unwrap();
+                    if got {
+                        break;
+                    }
                 }
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    thread::sleep(Duration::from_millis(50));
-                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                 Err(e) => panic!("{e}"),
             }
-        }
-        if got {
-            let _ = fs::remove_file(&path);
+            if Instant::now() >= deadline {
+                break;
+            }
         }
         stop.store(true, Ordering::Relaxed);
         for t in threads {
