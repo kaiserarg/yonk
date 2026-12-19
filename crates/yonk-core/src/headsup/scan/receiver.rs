@@ -16,7 +16,10 @@
 //! - `this.field` (TS/JS): the field's annotation or initialiser, or a
 //!   constructor parameter property's annotation; a field with no
 //!   declaration, a same-named accessor or method, or a reassignment from
-//!   a value the reader can't type makes it unknown;
+//!   a value the reader can't type makes it unknown. An unannotated field
+//!   also counts writes to a same-named property anywhere in the file
+//!   (subclasses, `a.cart = x`), and a placeholder initialiser (`null`,
+//!   `{}`, a literal) types it unknown; writes from other files are unseen;
 //! - `new T()`, `T()` (Python, a CapWords name), `T{}`/`&T{}` (Go), a
 //!   literal, and `ns.T` with `ns` an imported module (TS/JS, Python).
 //!
@@ -332,17 +335,57 @@ impl<'t> Reader<'t> {
         if !declared {
             return vec![Ty::Unknown];
         }
-        let mut stack = vec![body];
+        let annotated = sites.iter().any(|s| matches!(s, Site::Type(_)));
+        if annotated {
+            self.field_writes(body, name, true, &mut sites);
+        } else {
+            // Without an annotation the file's own writes are all that say
+            // what the field holds, and they may come from anywhere in it
+            // (a subclass, `a.cart = x` outside the class).
+            let mut root = body;
+            while let Some(p) = root.parent() {
+                root = p;
+            }
+            self.field_writes(root, name, false, &mut sites);
+        }
+        let mut tys = self.site_types(&sites);
+        if !annotated {
+            // `null`, `undefined`, `{}`, `0`: a placeholder, not a type.
+            for t in &mut tys {
+                if matches!(t, Ty::Builtin) {
+                    *t = Ty::Unknown;
+                }
+            }
+        }
+        tys
+    }
+
+    /// Writes to `<this>.name` (or `<any>.name` when `this_only` is false)
+    /// under `root`, as binding sites. Nested classes are skipped when
+    /// `this_only`, since their `this` is another object.
+    fn field_writes(&self, root: Node<'t>, name: &str, this_only: bool, sites: &mut Vec<Site<'t>>) {
+        let mut stack = vec![root];
         while let Some(n) = stack.pop() {
-            if matches!(
-                n.kind(),
-                "class" | "class_declaration" | "abstract_class_declaration"
-            ) {
+            if this_only
+                && n.id() != root.id()
+                && matches!(
+                    n.kind(),
+                    "class" | "class_declaration" | "abstract_class_declaration"
+                )
+            {
                 continue;
             }
-            if n.kind() == "member_expression" && this_field_name(n, self.src) == Some(name) {
-                if let Some(p) = n.parent() {
-                    let is = |f: &str| p.child_by_field_name(f).map(|x| x.id()) == Some(n.id());
+            if n.kind() == "member_expression" && self.field_match(n, name, this_only) {
+                let mut t = n;
+                while let Some(p) = t.parent() {
+                    if matches!(p.kind(), "parenthesized_expression" | "non_null_expression") {
+                        t = p;
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(p) = t.parent() {
+                    let is = |f: &str| p.child_by_field_name(f).map(|x| x.id()) == Some(t.id());
                     match p.kind() {
                         "assignment_expression" if is("left") => {
                             match p.child_by_field_name("right") {
@@ -363,7 +406,18 @@ impl<'t> Reader<'t> {
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
-        self.site_types(&sites)
+    }
+
+    fn field_match(&self, n: Node, name: &str, this_only: bool) -> bool {
+        if this_only {
+            return this_field_name(n, self.src) == Some(name);
+        }
+        n.child_by_field_name("property").is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "property_identifier" | "private_property_identifier"
+            ) && self.text(p) == name
+        })
     }
 
     /// Constructor parameters with a modifier declare a field of that name.

@@ -27,7 +27,9 @@
 //!    `x.method` in files that import its class or module, unless the type
 //!    of `x` is known from the file alone (a typed declaration or
 //!    parameter, `new T()`, a literal, `this`/`self`, `this.field` from field and
-//!    parameter-property annotations, see the `receiver` module) and
+//!    parameter-property annotations (an unannotated field also reads every
+//!    write to a same-named property in the file; placeholder initialisers
+//!    like `null` or `{}` leave it unknown), see the `receiver` module) and
 //!    is neither the class nor one of its subtypes or supertypes; those are
 //!    read from the target's files that mention the class (bead
 //!    yonk-vrhj). An unknown type still counts. A removed or retyped field
@@ -3133,6 +3135,15 @@ mod tests {
                 "cart: Card; reset() { this.cart ??= make(); } GO",
                 true,
             ),
+            (
+                "class A",
+                "cart: Card; set(c) { (this.cart) = c; } GO",
+                true,
+            ),
+            ("class A", "cart: Card; set(c) { this.cart! = c; } GO", true),
+            ("class A", "cart = null; GO", true),
+            ("class A", "cart = undefined; GO", true),
+            ("class A", "cart = {}; GO", true),
         ];
         let srcs: Vec<String> = table
             .iter()
@@ -3156,6 +3167,11 @@ mod tests {
                 ("src/use.js", &format!("{js}class A {{ cart = new Card(); go() {{ return this.cart.charge(1); }} }}\n"), &[]),
                 ("src/use.js", &format!("{js}class A {{ cart = new Cart(); go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
                 ("src/use.js", &format!("{js}class A {{ constructor() {{ this.cart = new Cart(); }} go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ cart = null; go() {{ return this.cart.charge(1); }} }}\nconst a = new A();\na.cart = new Cart();\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ cart = null; go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ cart = {{}}; go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ cart = new Card(); go() {{ return this.cart.charge(1); }} }}\nclass B extends A {{ constructor() {{ super(); this.cart = new Cart(); }} }}\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ cart = new Card(); set(c) {{ (this.cart) = c; }} go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
             ],
         );
     }
