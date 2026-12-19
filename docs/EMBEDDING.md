@@ -413,7 +413,10 @@ renamed or deleted), `duplicate-definition` (the same name defined
 differently by both sides), `both-edited` (both sides edited the same
 definition; review it), `arity-mismatch`, `missing-field` or
 `lockfile-mismatch` (a merged npm lockfile that no longer matches the
-merged `package.json`, so `npm ci` rejects it; only from `yonk check`). `side` is
+merged `package.json`, so `npm ci` rejects it; only from `yonk check`) or
+`pin-mismatch` (a Python `name==version` pin that the merge left at different
+versions across `requirements*.txt`, `pyproject.toml`, constraints files and
+`manifest.json`; the symbol is the package; only from `yonk check`). `side` is
 `ours`, `theirs` or `null`. The same finding objects appear in
 `yonk/merge`'s `findings`.
 

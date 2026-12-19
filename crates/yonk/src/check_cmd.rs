@@ -411,6 +411,7 @@ fn title(kind: FindingKind) -> &'static str {
         FindingKind::ArityMismatch => "argument count mismatch",
         FindingKind::MissingField => "struct literal missing a field",
         FindingKind::LockfileMismatch => "lockfile out of step with package.json",
+        FindingKind::PinMismatch => "pins out of step across files",
     }
 }
 
