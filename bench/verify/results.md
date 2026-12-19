@@ -32,6 +32,57 @@ Speedup column was added to the table for this decision; the tables in
 `results-js.md` and `results-commit.md` were re-rendered with it, with no
 other change.
 
+## Click re-run of 2026-12-19 (bead yonk-q1vu)
+
+Confirmation run of click on `main` at `90be27c` (release build, no source
+edits), after the `types.py` self-import fix (yonk-cjxq) and the test-local
+subclass fix (yonk-999a), on the same pinned head (`656c391b60`) and the
+same 20 revert cases as yonk-pr0x and yonk-mcd1. Load was 0.35 on 4 cores at
+the start and 1.0 at the end (1-minute average), with nothing else running;
+no case flaked. One case is skipped (`6c4a77ba24`, whose base really fails).
+
+**Missed failures: 0.** 9 broken cases, 9 caught, every `missed_units`
+empty.
+
+**Selection is unchanged from yonk-mcd1: no narrowing.** Every case that
+ran selects the whole suite (21/21, or 20/20 for the later commits), mean
+100%. The three cases that narrowed in yonk-pr0x are still wide:
+
+| Case | Changed source | pr0x | mcd1 | Now |
+|---|---|---:|---:|---:|
+| `c3535905c7`, `19fd4d6e18` | `shell_completion.py` | 20/21 | 21/21 | 21/21 |
+| `0039359443` | `core.py` | 20/21 | 21/21 | 21/21 |
+| `bb7be1f6a9` | `core.py` | 19/21 | 21/21 | 21/21 |
+| `fc6c7c47ed` | `types.py` | 20/21 | 21/21 | 21/21 |
+| `c5cced7b30` | `_termui_impl.py` | 20/21 | 21/21 | 21/21 |
+| `a1235aacb1` | `shell_completion.py` | 18/20 | 20/20 | 20/20 |
+| the other 12 cases that ran | various | 21/21 or 20/20 | same | same |
+
+| | yonk-mcd1 | Now |
+|---|---:|---:|
+| Cases run | 19 (1 skipped) | 19 (1 skipped) |
+| Broken / caught / missed | 9 / 9 / 0 | 9 / 9 / 0 |
+| Flaky | 0 | 0 |
+| Mean tests selected | 100% | 100% |
+| Full suite (s) | 76.9 | 73.7 |
+| `yonk verify` (s) | 79.2 | 74.9 |
+| Speedup | 1.0x | 1.0x |
+
+`--why` chain, from a kept clone of `a1235aacb1`
+(`yonk verify --base HEAD --why tests/test_basic.py`):
+`ZshComplete.format_completion -> ZshComplete -> _available_shells ->
+get_completion_class -> shell_complete -> Command._main_shell_completion ->
+Command -> tests/test_basic.py:test_help_invalid_default`. As in mcd1, the
+last hop is the hub class `Command`: any test that touches it reaches every
+member, including `_main_shell_completion`. The wider selection is safe (a
+false positive, not a false negative). Why it widened between yonk-pr0x
+(`69455e51`) and yonk-mcd1 (`e7acc0d`) was not bisected here; follow-up
+filed in the PR description.
+
+`results.json` and the summary table at the top are unchanged: mean
+selected is 100%, above the 96% already there, so the replacement rule is
+not met. The G3 total stays 4.8x.
+
 ## Click re-run of 2026-12-19 (bead yonk-mcd1)
 
 Re-ran only click with current `main` (`e7acc0d`, release build), after
