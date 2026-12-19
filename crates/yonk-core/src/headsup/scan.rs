@@ -26,7 +26,8 @@
 //!    import it is never reported. A member (`Class.method`) counts as
 //!    `x.method` in files that import its class or module, unless the type
 //!    of `x` is known from the file alone (a typed declaration or
-//!    parameter, `new T()`, a literal, `this`/`self`, see the `receiver` module) and
+//!    parameter, `new T()`, a literal, `this`/`self`, `this.field` from field and
+//!    parameter-property annotations, see the `receiver` module) and
 //!    is neither the class nor one of its subtypes or supertypes; those are
 //!    read from the target's files that mention the class (bead
 //!    yonk-vrhj). An unknown type still counts. A removed or retyped field
@@ -3058,6 +3059,103 @@ mod tests {
                 ("src/use.js", "import { Cart } from './cart';\nexport function f() { const c = new Card(); return c.charge(1); }\n", &[]),
                 ("src/use.js", "import { Cart } from './cart';\nexport function f() { const c = new Cart(); return c.charge(1); }\n", &["f"]),
                 ("src/use.js", "import { Cart } from './cart';\nexport function f(c, d = 1) { return c.charge(d); }\n", &["f"]),
+            ],
+        );
+    }
+
+    /// Acceptance: `this.field.method` is typed from the class's field and
+    /// constructor parameter-property declarations (bead yonk-r7cd).
+    #[test]
+    fn ts_this_field_receivers_match_the_receiver_type() {
+        const IMP: &str = "import { Cart } from './cart';\nimport { Card } from './card';\nimport { Premium } from './premium';\n";
+        let others = [(
+            "src/premium.ts",
+            "import { Cart } from './cart';\nexport class Premium extends Cart {}\n",
+        )];
+        const GO: &str = "go() { return this.cart.charge(1); }";
+        // (class header, class members, expected notes)
+        let table: &[(&str, &str, bool)] = &[
+            ("class A", "cart: Card; GO", false),
+            ("class A", "cart: Card = new Card(); GO", false),
+            (
+                "class A",
+                "constructor(private readonly cart: Card) {} GO",
+                false,
+            ),
+            ("class A", "constructor(public cart?: Card) {} GO", false),
+            (
+                "class A",
+                "#cart: Card; go() { return this.#cart.charge(1); }",
+                false,
+            ),
+            (
+                "class A",
+                "cart: Card; go() { return this.cart!.charge(1); }",
+                false,
+            ),
+            ("class A", "cart: string[]; GO", false),
+            ("class A", "cart: Cart; GO", true),
+            ("class A", "cart: Premium; GO", true),
+            ("class A", "cart: Card | Cart; GO", true),
+            ("class A", "constructor(private cart: Cart) {} GO", true),
+            ("class A", "cart = new Cart(); GO", true),
+            ("class A", "GO", true),
+            ("class A extends B", "GO", true),
+            ("class A", "cart: any; GO", true),
+            ("class A<T>", "cart: T; GO", true),
+            (
+                "class A",
+                "constructor(cart: Card) { this.cart = cart; } GO",
+                true,
+            ),
+            (
+                "class A",
+                "cart: Card; reset() { this.cart = make(); } GO",
+                true,
+            ),
+            (
+                "class A",
+                "cart: Card; get cart() { return make(); } GO",
+                true,
+            ),
+            (
+                "class A",
+                "cart: Card; go() { return function () { return this.cart.charge(1); }; }",
+                true,
+            ),
+            (
+                "class A",
+                "cart: Card; go() { return this.a.cart.charge(1); }",
+                true,
+            ),
+            (
+                "class A",
+                "cart: Card; reset() { this.cart ??= make(); } GO",
+                true,
+            ),
+        ];
+        let srcs: Vec<String> = table
+            .iter()
+            .map(|(h, b, _)| format!("{IMP}{h} {{ {} }}\n", b.replace("GO", GO)))
+            .collect();
+        let cases: Vec<MemberCase> = srcs
+            .iter()
+            .zip(table)
+            .map(|(s, (_, _, note))| {
+                let want: &[&str] = if *note { &["A.go"] } else { &[] };
+                ("src/use.ts", s.as_str(), want)
+            })
+            .collect();
+        check_members("src/cart.ts", "Cart.charge", &others, &cases);
+        let js = "import { Cart } from './cart';\n";
+        check_members(
+            "src/cart.js",
+            "Cart.charge",
+            &[],
+            &[
+                ("src/use.js", &format!("{js}class A {{ cart = new Card(); go() {{ return this.cart.charge(1); }} }}\n"), &[]),
+                ("src/use.js", &format!("{js}class A {{ cart = new Cart(); go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
+                ("src/use.js", &format!("{js}class A {{ constructor() {{ this.cart = new Cart(); }} go() {{ return this.cart.charge(1); }} }}\n"), &["A.go"]),
             ],
         );
     }
