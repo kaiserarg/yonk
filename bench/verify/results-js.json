@@ -1,5 +1,5 @@
 {
-  "run": "20261214T073104Z",
+  "run": "20261219T012453Z",
   "yonk": "yonk 0.0.1",
   "kind": "revert",
   "repos": [
@@ -29,26 +29,28 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 148.857
+            "seconds": 21.973
           },
-          "selection_seconds": 0.25,
+          "selection_seconds": 0.075,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 49.507
+            "seconds": 9.859
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 4.317
+            "seconds": 2.686
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 2,
-            "total_tests": 181,
+            "selected": 4,
+            "total_tests": 354,
             "tests": [
+              "packages/remeda/src/toTitleCase.test-d.ts",
               "packages/remeda/src/toTitleCase.test.ts",
+              "packages/remeda/src/truncate.test-d.ts",
               "packages/remeda/src/truncate.test.ts"
             ]
           },
@@ -66,75 +68,75 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 42.551
+            "seconds": 10.2
           },
-          "selection_seconds": 0.121,
+          "selection_seconds": 0.054,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 36.933
+            "seconds": 7.796
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 37.639
+            "seconds": 9.322
           },
           "selection": {
             "mode": "full",
             "reason": "changed code reaches no test",
-            "selected": 181,
-            "total_tests": 181,
+            "selected": 354,
+            "total_tests": 354,
             "tests": [
               "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
               "packages/remeda/src/addProp.test.ts",
               "packages/remeda/src/allPass.test.ts",
               "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
               "packages/remeda/src/capitalize.test.ts",
               "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
               "packages/remeda/src/chunk.test.ts",
               "packages/remeda/src/clamp.test.ts",
               "packages/remeda/src/clone.test.ts",
               "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
               "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
               "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
               "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
               "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
               "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
               "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
               "packages/remeda/src/differenceWith.test.ts",
               "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
               "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
               "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
               "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
               "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
               "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
               "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
               "packages/remeda/src/entries.test.ts",
-              "packages/remeda/src/evolve.test.ts",
-              "packages/remeda/src/filter.test.ts",
-              "packages/remeda/src/find.test.ts",
-              "packages/remeda/src/findIndex.test.ts",
-              "packages/remeda/src/findLast.test.ts",
-              "packages/remeda/src/findLastIndex.test.ts",
-              "packages/remeda/src/first.test.ts",
-              "packages/remeda/src/firstBy.test.ts",
-              "packages/remeda/src/flat.test.ts",
-              "packages/remeda/src/flatMap.test.ts",
-              "packages/remeda/src/floor.test.ts",
-              "packages/remeda/src/forEach.test.ts",
-              "packages/remeda/src/forEachObj.test.ts",
-              "packages/remeda/src/fromEntries.test.ts",
-              "packages/remeda/src/fromKeys.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle.test.ts",
-              "packages/remeda/src/funnel.reference-batch.test.ts",
-              "packages/remeda/src/funnel.remeda-debounce.test.ts",
-              "packages/remeda/src/funnel.test.ts",
-              "packages/remeda/src/groupBy.test.ts",
-              "packages/remeda/src/groupByProp.test.ts"
+              "packages/remeda/src/evolve.test-d.ts"
             ]
           },
           "failing_units": [],
@@ -154,79 +156,10 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 36.22
+            "seconds": 10.626
           },
-          "selection_seconds": 0.18,
-          "full": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 34.299
-          },
-          "verify": {
-            "passed": true,
-            "exit": 0,
-            "seconds": 37.366
-          },
-          "selection": {
-            "mode": "full",
-            "reason": "changed code reaches no test",
-            "selected": 181,
-            "total_tests": 181,
-            "tests": [
-              "packages/remeda/src/add.test.ts",
-              "packages/remeda/src/addProp.test.ts",
-              "packages/remeda/src/allPass.test.ts",
-              "packages/remeda/src/anyPass.test.ts",
-              "packages/remeda/src/capitalize.test.ts",
-              "packages/remeda/src/ceil.test.ts",
-              "packages/remeda/src/chunk.test.ts",
-              "packages/remeda/src/clamp.test.ts",
-              "packages/remeda/src/clone.test.ts",
-              "packages/remeda/src/concat.test.ts",
-              "packages/remeda/src/conditional.test.ts",
-              "packages/remeda/src/constant.test.ts",
-              "packages/remeda/src/countBy.test.ts",
-              "packages/remeda/src/debounce.test.ts",
-              "packages/remeda/src/defaultTo.test.ts",
-              "packages/remeda/src/difference.test.ts",
-              "packages/remeda/src/differenceWith.test.ts",
-              "packages/remeda/src/divide.test.ts",
-              "packages/remeda/src/doNothing.test.ts",
-              "packages/remeda/src/drop.test.ts",
-              "packages/remeda/src/dropFirstBy.test.ts",
-              "packages/remeda/src/dropLast.test.ts",
-              "packages/remeda/src/dropLastWhile.test.ts",
-              "packages/remeda/src/dropWhile.test.ts",
-              "packages/remeda/src/endsWith.test.ts",
-              "packages/remeda/src/entries.test.ts",
-              "packages/remeda/src/evolve.test.ts",
-              "packages/remeda/src/filter.test.ts",
-              "packages/remeda/src/find.test.ts",
-              "packages/remeda/src/findIndex.test.ts",
-              "packages/remeda/src/findLast.test.ts",
-              "packages/remeda/src/findLastIndex.test.ts",
-              "packages/remeda/src/first.test.ts",
-              "packages/remeda/src/firstBy.test.ts",
-              "packages/remeda/src/flat.test.ts",
-              "packages/remeda/src/flatMap.test.ts",
-              "packages/remeda/src/floor.test.ts",
-              "packages/remeda/src/forEach.test.ts",
-              "packages/remeda/src/forEachObj.test.ts",
-              "packages/remeda/src/fromEntries.test.ts",
-              "packages/remeda/src/fromKeys.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle.test.ts",
-              "packages/remeda/src/funnel.reference-batch.test.ts",
-              "packages/remeda/src/funnel.remeda-debounce.test.ts",
-              "packages/remeda/src/funnel.test.ts",
-              "packages/remeda/src/groupBy.test.ts",
-              "packages/remeda/src/groupByProp.test.ts"
-            ]
-          },
-          "failing_units": [],
-          "missed_units": []
+          "skipped": "build fails on the working tree",
+          "build_tail": "`cd packages/remeda && rm -rf dist && npm run build`: -BSagzUEu.cjs       0.75 kB \u2502 gzip: 0.27 kB\n\u2139 [CJS] dist/makeReducing-BgJdF6QD.cjs                 0.52 kB \u2502 gzip: 0.33 kB\n\u2139 [CJS] dist/swapInPlace-Bs31yGO2.cjs                  0.31 kB \u2502 gzip: 0.23 kB\n\u2139 [CJS] 180 files, total: 173.89 kB\n\u2714 Build complete in 102ms\n\u2714 Build complete in 102ms\n\u2714 [attw] No problems found (646ms)\n\u2714 [publint] No issues found (661ms)\n\n ERROR  The `emitDtsOnly` option is deprecated. Use `dtsOnly` instead.\n\n\n ERROR  The `emitDtsOnly` option is deprecated. Use `dtsOnly` instead.\n\nnpm error Lifecycle script `build` failed with error:\nnpm error code 1\nnpm error path /tmp/yonk-verify-bench/remeda/src/packages/remeda\nnpm error workspace remeda@2.0.0\nnpm error location /tmp/yonk-verify-bench/remeda/src/packages/remeda\nnpm error command failed\nnpm error command sh -c tsdown"
         },
         {
           "commit": "b7d47c0acee6a7ae55f1e2312d275e50a0612e73",
@@ -244,12 +177,84 @@
             "packages/remeda/src/prop.test.ts"
           ],
           "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 24.015
+          },
+          "selection_seconds": 0.071,
+          "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 33.906
+            "seconds": 10.138
           },
-          "skipped": "full suite fails at the base",
-          "base_tail": "nged: run `npm run build`, then `npm run test:size -- -u` to update the snapshot: Snapshot `bundle sizes 1` mismatched\n\n- Expected\n+ Received\n\n@@ -3,7 +3,7 @@\n    \"filter + map: 477 B minified, 285 B gzip\",\n    \"pipe: 2232 B minified, 1016 B gzip\",\n    \"pipe + map + filter + take: 3056 B minified, 1387 B gzip\",\n    \"top 15: 4626 B minified, 1671 B gzip\",\n    \"pipe + top 15: 6850 B minified, 2516 B gzip\",\n-   \"whole library: 35781 B minified, 10999 B gzip\",\n+   \"whole library: 35777 B minified, 10998 B gzip\",\n  ]\n\n \u276f test/size.test.ts:141:3\n    139|     ),\n    140|     \"Bundle sizes changed: run `npm run build`, then `npm run test:siz\u2026\n    141|   ).resolves.toMatchInlineSnapshot(`\n       |   ^\n    142|     [\n    143|       \"map: 270 B minified, 202 B gzip\",\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 9.539
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: packages/remeda/src/internal/types/WidePropertyKey.ts",
+            "selected": 354,
+            "total_tests": 354,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/internal/types/WidePropertyKey.test-d.ts",
+            "packages/remeda/src/prop.test-d.ts"
+          ],
+          "missed_units": []
         },
         {
           "commit": "9428d359d430fa7092c3c943a906b5d6418aa376",
@@ -262,12 +267,81 @@
             "packages/remeda/test/size.test.ts"
           ],
           "base_full": {
-            "passed": false,
-            "exit": 1,
-            "seconds": 45.02
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.683
           },
-          "skipped": "full suite fails at the base",
-          "base_tail": "nged: run `npm run build`, then `npm run test:size -- -u` to update the snapshot: Snapshot `bundle sizes 1` mismatched\n\n- Expected\n+ Received\n\n@@ -3,7 +3,7 @@\n    \"filter + map: 477 B minified, 285 B gzip\",\n    \"pipe: 2232 B minified, 1016 B gzip\",\n    \"pipe + map + filter + take: 3056 B minified, 1387 B gzip\",\n    \"top 15: 4626 B minified, 1671 B gzip\",\n    \"pipe + top 15: 6850 B minified, 2516 B gzip\",\n-   \"whole library: 35781 B minified, 10999 B gzip\",\n+   \"whole library: 35777 B minified, 10998 B gzip\",\n  ]\n\n \u276f test/size.test.ts:141:3\n    139|     ),\n    140|     \"Bundle sizes changed: run `npm run build`, then `npm run test:siz\u2026\n    141|   ).resolves.toMatchInlineSnapshot(`\n       |   ^\n    142|     [\n    143|       \"map: 270 B minified, 202 B gzip\",\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
+          "selection_seconds": 0.053,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.192
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 8.925
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed code reaches no test",
+            "selected": 353,
+            "total_tests": 353,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
         },
         {
           "commit": "7d731022208fb26734d291439fc52b47f6506b98",
@@ -309,75 +383,75 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 104.244
+            "seconds": 22.2
           },
-          "selection_seconds": 0.273,
+          "selection_seconds": 0.103,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 61.119
+            "seconds": 12.846
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 6.927
+            "seconds": 3.479
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 118,
-            "total_tests": 180,
+            "selected": 212,
+            "total_tests": 352,
             "tests": [
               "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
               "packages/remeda/src/capitalize.test.ts",
               "packages/remeda/src/chunk.test.ts",
               "packages/remeda/src/clamp.test.ts",
               "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
               "packages/remeda/src/conditional.test.ts",
               "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
               "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
               "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
               "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
               "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
               "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
               "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
               "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
               "packages/remeda/src/endsWith.test.ts",
               "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts",
               "packages/remeda/src/evolve.test.ts",
               "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test-d.ts",
               "packages/remeda/src/find.test.ts",
               "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test-d.ts",
               "packages/remeda/src/findLast.test.ts",
               "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test-d.ts",
               "packages/remeda/src/first.test.ts",
               "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test-d.ts",
+              "packages/remeda/src/flatMap.test-d.ts",
               "packages/remeda/src/flatMap.test.ts",
-              "packages/remeda/src/forEach.test.ts",
-              "packages/remeda/src/forEachObj.test.ts",
-              "packages/remeda/src/fromEntries.test.ts",
-              "packages/remeda/src/fromKeys.test.ts",
-              "packages/remeda/src/groupBy.test.ts",
-              "packages/remeda/src/groupByProp.test.ts",
-              "packages/remeda/src/hasAtLeast.test.ts",
-              "packages/remeda/src/hasProp.test.ts",
-              "packages/remeda/src/hasSubObject.test.ts",
-              "packages/remeda/src/identity.test.ts",
-              "packages/remeda/src/indexBy.test.ts",
-              "packages/remeda/src/internal/fusedSequence.test.ts",
-              "packages/remeda/src/internal/iterableDataFirst.test.ts",
-              "packages/remeda/src/internal/purryWithLazyByArity.test.ts",
-              "packages/remeda/src/internal/requireData.test.ts",
-              "packages/remeda/src/intersection.test.ts",
-              "packages/remeda/src/intersectionWith.test.ts",
-              "packages/remeda/src/invert.test.ts",
-              "packages/remeda/src/isDeepEqual.test.ts",
-              "packages/remeda/src/isIncludedIn.test.ts",
-              "packages/remeda/src/isShallowEqual.test.ts",
-              "packages/remeda/src/join.test.ts",
-              "packages/remeda/src/keys.test.ts",
-              "packages/remeda/src/last.test.ts"
+              "packages/remeda/src/forEach.test-d.ts"
             ]
           },
           "failing_units": [
@@ -408,40 +482,53 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 36.897
+            "seconds": 9.399
           },
-          "selection_seconds": 0.317,
+          "selection_seconds": 0.09,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 51.164
+            "seconds": 10.448
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 5.28
+            "seconds": 2.253
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 15,
-            "total_tests": 180,
+            "selected": 28,
+            "total_tests": 352,
             "tests": [
+              "packages/remeda/src/conditional.test-d.ts",
               "packages/remeda/src/conditional.test.ts",
               "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/groupBy.test-d.ts",
               "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/indexBy.test-d.ts",
               "packages/remeda/src/indexBy.test.ts",
+              "packages/remeda/src/isEmptyish.test-d.ts",
               "packages/remeda/src/isEmptyish.test.ts",
               "packages/remeda/src/meanBy.test.ts",
+              "packages/remeda/src/nthBy.test-d.ts",
               "packages/remeda/src/nthBy.test.ts",
               "packages/remeda/src/pipe.test.ts",
+              "packages/remeda/src/prop.test-d.ts",
               "packages/remeda/src/prop.test.ts",
               "packages/remeda/src/pullObject.test.ts",
+              "packages/remeda/src/rankBy.test-d.ts",
               "packages/remeda/src/rankBy.test.ts",
+              "packages/remeda/src/sortBy.test-d.ts",
               "packages/remeda/src/sortBy.test.ts",
+              "packages/remeda/src/sortedIndexBy.test-d.ts",
+              "packages/remeda/src/sortedLastIndexBy.test-d.ts",
+              "packages/remeda/src/splice.test-d.ts",
               "packages/remeda/src/splice.test.ts",
-              "packages/remeda/src/sumBy.test.ts"
+              "packages/remeda/src/sumBy.test.ts",
+              "packages/remeda/src/takeFirstBy.test-d.ts"
             ]
           },
           "failing_units": [],
@@ -463,39 +550,40 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 31.715
+            "seconds": 6.912
           },
-          "base_flaky": {
-            "exit": 1,
-            "seconds": 38.013,
-            "rerun_seconds": 31.715,
-            "failing_units": [
-              "packages/remeda/src/funnel.lodash-debounce.test.ts"
-            ],
-            "tail": "nternal/types/Not.test-d.ts (3 tests)\n \u2713 |types|  TS  src/internal/types/StringLength.test-d.ts (7 tests)\n \u2713 |types|  TS  src/internal/types/ToString.test-d.ts (16 tests)\n \u2713 |types|  TS  src/internal/types/TupleParts.test-d.ts (22 tests)\n \u2713 |types|  TS  src/internal/types/TupleSplits.test-d.ts (12 tests)\n\n Test Files  1 failed | 350 passed (351)\n      Tests  1 failed | 5735 passed | 9 expected fail | 1 todo (5746)\nType Errors  no errors\n   Start at  07:02:14\n   Duration  35.18s (tests 50%, typecheck 20%, import 18%, transform 12%)\n\nJSON report written to /tmp/jpf4-work/remeda/report.json\nTesting types with tsc and vue-tsc is an experimental feature.\nBreaking changes might not follow SemVer, please pin Vitest's version when using it.\n[tsconfig-paths] An error occurred while parsing \"/tmp/jpf4-work/remeda/src/packages/docs/tsconfig.json\". See below for details. To disable this message, set the `ignoreConfigErrors` option to true.\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af Failed Tests 1 \u23af\u23af\u23af\u23af\u23af\u23af\u23af\n\n FAIL  |runtime| src/funnel.lodash-debounce.test.ts > https://github.com/lodash/lodash/blob/4.17.21/test/test.js#L4187 > should support `maxWait` in a tight loop\nAssertionError: expected \"vi.fn()\" to be called +0 times, but got 1 times\n \u276f src/funnel.lodash-debounce.test.ts:256:25\n    254|     await yieldExecution();\n    255|\n    256|     expect(mockWithout).toHaveBeenCalledTimes(0);\n       |                         ^\n    257|     expect(mockWith).toHaveBeenCalledTimes(1);\n    258|   });\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
-          },
-          "selection_seconds": 0.12,
+          "selection_seconds": 0.054,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 38.649
+            "seconds": 8.212
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.271
+            "seconds": 1.822
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 6,
-            "total_tests": 180,
+            "selected": 16,
+            "total_tests": 352,
             "tests": [
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/firstBy.test-d.ts",
               "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/map.test-d.ts",
+              "packages/remeda/src/nthBy.test-d.ts",
               "packages/remeda/src/nthBy.test.ts",
+              "packages/remeda/src/prop.test-d.ts",
+              "packages/remeda/src/rankBy.test-d.ts",
               "packages/remeda/src/rankBy.test.ts",
+              "packages/remeda/src/sortBy.test-d.ts",
               "packages/remeda/src/sortBy.test.ts",
+              "packages/remeda/src/takeFirstBy.test-d.ts",
               "packages/remeda/src/takeFirstBy.test.ts"
             ]
           },
@@ -515,25 +603,26 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 25.75
+            "seconds": 7.234
           },
-          "selection_seconds": 0.163,
+          "selection_seconds": 0.05,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 27.201
+            "seconds": 6.174
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.57
+            "seconds": 1.62
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 1,
-            "total_tests": 180,
+            "selected": 2,
+            "total_tests": 352,
             "tests": [
+              "packages/remeda/src/isShallowEqual.test-d.ts",
               "packages/remeda/src/isShallowEqual.test.ts"
             ]
           },
@@ -592,75 +681,75 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 25.138
+            "seconds": 6.475
           },
-          "selection_seconds": 0.511,
+          "selection_seconds": 0.12,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 44.768
+            "seconds": 11.021
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 27.821
+            "seconds": 7.289
           },
           "selection": {
             "mode": "full",
             "reason": "changed paths outside the test map: packages/remeda/src/internal/isDeepEqual.ts, packages/remeda/src/internal/lazyEvaluator.ts",
-            "selected": 180,
-            "total_tests": 180,
+            "selected": 352,
+            "total_tests": 352,
             "tests": [
               "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
               "packages/remeda/src/addProp.test.ts",
               "packages/remeda/src/allPass.test.ts",
               "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
               "packages/remeda/src/capitalize.test.ts",
               "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
               "packages/remeda/src/chunk.test.ts",
               "packages/remeda/src/clamp.test.ts",
               "packages/remeda/src/clone.test.ts",
               "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
               "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
               "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
               "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
               "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
               "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
               "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
               "packages/remeda/src/differenceWith.test.ts",
               "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
               "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
               "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
               "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
               "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
               "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
               "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
               "packages/remeda/src/entries.test.ts",
-              "packages/remeda/src/evolve.test.ts",
-              "packages/remeda/src/filter.test.ts",
-              "packages/remeda/src/find.test.ts",
-              "packages/remeda/src/findIndex.test.ts",
-              "packages/remeda/src/findLast.test.ts",
-              "packages/remeda/src/findLastIndex.test.ts",
-              "packages/remeda/src/first.test.ts",
-              "packages/remeda/src/firstBy.test.ts",
-              "packages/remeda/src/flat.test.ts",
-              "packages/remeda/src/flatMap.test.ts",
-              "packages/remeda/src/floor.test.ts",
-              "packages/remeda/src/forEach.test.ts",
-              "packages/remeda/src/forEachObj.test.ts",
-              "packages/remeda/src/fromEntries.test.ts",
-              "packages/remeda/src/fromKeys.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle.test.ts",
-              "packages/remeda/src/funnel.reference-batch.test.ts",
-              "packages/remeda/src/funnel.remeda-debounce.test.ts",
-              "packages/remeda/src/funnel.test.ts",
-              "packages/remeda/src/groupBy.test.ts",
-              "packages/remeda/src/groupByProp.test.ts"
+              "packages/remeda/src/evolve.test-d.ts"
             ]
           },
           "failing_units": [
@@ -699,84 +788,75 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 35.841
+            "seconds": 6.778
           },
-          "flaky": {
-            "exit": 1,
-            "seconds": 70.537,
-            "rerun_seconds": 36.64,
-            "failing_units": [
-              "packages/remeda/src/funnel.remeda-debounce.test.ts"
-            ],
-            "tail": "ernal/types/NonEmptyPrefix.test-d.ts (14 tests)\n \u2713 |types|  TS  src/internal/types/Not.test-d.ts (3 tests)\n \u2713 |types|  TS  src/internal/types/StringLength.test-d.ts (7 tests)\n \u2713 |types|  TS  src/internal/types/ToString.test-d.ts (16 tests)\n \u2713 |types|  TS  src/internal/types/TupleParts.test-d.ts (22 tests)\n \u2713 |types|  TS  src/internal/types/TupleSplits.test-d.ts (12 tests)\n\n Test Files  1 failed | 350 passed (351)\n      Tests  1 failed | 5721 passed | 9 expected fail | 1 todo (5732)\nType Errors  no errors\n   Start at  07:08:07\n   Duration  68.29s (typecheck 53%, tests 26%, transform 10%, import 10%)\n\nJSON report written to /tmp/jpf4-work/remeda/report.json\nTesting types with tsc and vue-tsc is an experimental feature.\nBreaking changes might not follow SemVer, please pin Vitest's version when using it.\n[tsconfig-paths] An error occurred while parsing \"/tmp/jpf4-work/remeda/src/packages/docs/tsconfig.json\". See below for details. To disable this message, set the `ignoreConfigErrors` option to true.\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af Failed Tests 1 \u23af\u23af\u23af\u23af\u23af\u23af\u23af\n\n FAIL  |runtime| src/funnel.remeda-debounce.test.ts > optional param maxWaitMs > should queue a trailing call for subsequent debounced calls after `maxWait`\nAssertionError: expected \"vi.fn()\" to be called 2 times, but got 1 times\n \u276f src/funnel.remeda-debounce.test.ts:296:20\n    294|     await sleep(500);\n    295|\n    296|     expect(mockFn).toHaveBeenCalledTimes(2);\n       |                    ^\n    297|   });\n    298|\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
-          },
-          "selection_seconds": 0.281,
+          "selection_seconds": 0.067,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 36.64
+            "seconds": 11.099
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 39.481
+            "seconds": 6.915
           },
           "selection": {
             "mode": "full",
             "reason": "changed paths outside the test map: .agents/skills/shadcn/assets/showcase/color-pair.tsx, .agents/skills/shadcn/assets/showcase/state-matrix.tsx, .agents/skills/shadcn/scripts/showcase-coverage.mjs and 1 more",
-            "selected": 180,
-            "total_tests": 180,
+            "selected": 352,
+            "total_tests": 352,
             "tests": [
               "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
               "packages/remeda/src/addProp.test.ts",
               "packages/remeda/src/allPass.test.ts",
               "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
               "packages/remeda/src/capitalize.test.ts",
               "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
               "packages/remeda/src/chunk.test.ts",
               "packages/remeda/src/clamp.test.ts",
               "packages/remeda/src/clone.test.ts",
               "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
               "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
               "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
               "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
               "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
               "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
               "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
               "packages/remeda/src/differenceWith.test.ts",
               "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
               "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
               "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
               "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
               "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
               "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
               "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
               "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
               "packages/remeda/src/entries.test.ts",
-              "packages/remeda/src/evolve.test.ts",
-              "packages/remeda/src/filter.test.ts",
-              "packages/remeda/src/find.test.ts",
-              "packages/remeda/src/findIndex.test.ts",
-              "packages/remeda/src/findLast.test.ts",
-              "packages/remeda/src/findLastIndex.test.ts",
-              "packages/remeda/src/first.test.ts",
-              "packages/remeda/src/firstBy.test.ts",
-              "packages/remeda/src/flat.test.ts",
-              "packages/remeda/src/flatMap.test.ts",
-              "packages/remeda/src/floor.test.ts",
-              "packages/remeda/src/forEach.test.ts",
-              "packages/remeda/src/forEachObj.test.ts",
-              "packages/remeda/src/fromEntries.test.ts",
-              "packages/remeda/src/fromKeys.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-debounce.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
-              "packages/remeda/src/funnel.lodash-throttle.test.ts",
-              "packages/remeda/src/funnel.reference-batch.test.ts",
-              "packages/remeda/src/funnel.remeda-debounce.test.ts",
-              "packages/remeda/src/funnel.test.ts",
-              "packages/remeda/src/groupBy.test.ts",
-              "packages/remeda/src/groupByProp.test.ts"
+              "packages/remeda/src/evolve.test-d.ts"
             ]
           },
           "failing_units": [],
@@ -797,34 +877,26 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 29.856
+            "seconds": 8.191
           },
-          "base_flaky": {
-            "exit": 1,
-            "seconds": 40.626,
-            "rerun_seconds": 29.856,
-            "failing_units": [
-              "packages/remeda/src/funnel.remeda-debounce.test.ts"
-            ],
-            "tail": "ernal/types/NonEmptyPrefix.test-d.ts (14 tests)\n \u2713 |types|  TS  src/internal/types/Not.test-d.ts (3 tests)\n \u2713 |types|  TS  src/internal/types/StringLength.test-d.ts (7 tests)\n \u2713 |types|  TS  src/internal/types/ToString.test-d.ts (16 tests)\n \u2713 |types|  TS  src/internal/types/TupleParts.test-d.ts (22 tests)\n \u2713 |types|  TS  src/internal/types/TupleSplits.test-d.ts (12 tests)\n\n Test Files  1 failed | 350 passed (351)\n      Tests  1 failed | 5721 passed | 9 expected fail | 1 todo (5732)\nType Errors  no errors\n   Start at  07:10:34\n   Duration  37.92s (tests 40%, transform 21%, typecheck 21%, import 17%)\n\nJSON report written to /tmp/jpf4-work/remeda/report.json\nTesting types with tsc and vue-tsc is an experimental feature.\nBreaking changes might not follow SemVer, please pin Vitest's version when using it.\n[tsconfig-paths] An error occurred while parsing \"/tmp/jpf4-work/remeda/src/packages/docs/tsconfig.json\". See below for details. To disable this message, set the `ignoreConfigErrors` option to true.\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af Failed Tests 1 \u23af\u23af\u23af\u23af\u23af\u23af\u23af\n\n FAIL  |runtime| src/funnel.remeda-debounce.test.ts > optional param maxWaitMs > should queue a trailing call for subsequent debounced calls after `maxWait`\nAssertionError: expected \"vi.fn()\" to be called 2 times, but got 1 times\n \u276f src/funnel.remeda-debounce.test.ts:296:20\n    294|     await sleep(500);\n    295|\n    296|     expect(mockFn).toHaveBeenCalledTimes(2);\n       |                    ^\n    297|   });\n    298|\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n"
-          },
-          "selection_seconds": 0.174,
+          "selection_seconds": 0.055,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 35.909
+            "seconds": 6.988
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.73
+            "seconds": 1.649
           },
           "selection": {
             "mode": "selected",
             "reason": null,
-            "selected": 1,
-            "total_tests": 180,
+            "selected": 2,
+            "total_tests": 352,
             "tests": [
+              "packages/remeda/src/purry.test-d.ts",
               "packages/remeda/src/purry.test.ts"
             ]
           },
@@ -832,32 +904,35 @@
             "packages/remeda/src/purry.test-d.ts",
             "packages/remeda/src/purry.test.ts"
           ],
-          "missed_units": [
-            "packages/remeda/src/purry.test-d.ts"
-          ]
+          "missed_units": []
         }
       ],
       "summary": {
-        "cases": 10,
-        "skipped": 2,
-        "broken": 4,
-        "caught": 4,
+        "cases": 11,
+        "skipped": 1,
+        "broken": 5,
+        "caught": 5,
         "missed": 0,
-        "flaky": 1,
-        "missed_units": 1,
+        "flaky": 0,
+        "verify_flaky": 0,
+        "missed_units": 0,
         "verify_only_failures": 0,
-        "full_seconds": 416.19,
-        "verify_seconds": 168.4,
-        "saved_pct": 59.5,
-        "median_full_seconds": 37.79,
-        "median_verify_seconds": 6.1,
-        "median_selection_seconds": 0.21,
+        "full_seconds": 104.77,
+        "verify_seconds": 55.5,
+        "saved_pct": 47.0,
+        "speedup": 1.89,
+        "median_full_seconds": 10.14,
+        "median_verify_seconds": 3.48,
+        "median_selection_seconds": 0.07,
         "modes": {
-          "full": 4,
+          "full": 5,
           "selected": 6
         },
-        "mean_selected_fraction": 0.479
-      }
+        "mean_selected_fraction": 0.523
+      },
+      "run": "20261219T012453Z",
+      "yonk": "yonk 0.0.1",
+      "yonk_commit": "b01d4e2b"
     },
     {
       "name": "luxon",
@@ -1947,26 +2022,26 @@
     }
   ],
   "totals": {
-    "cases": 22,
-    "skipped": 2,
-    "broken": 11,
-    "caught": 11,
+    "cases": 23,
+    "skipped": 1,
+    "broken": 12,
+    "caught": 12,
     "missed": 0,
-    "flaky": 1,
+    "flaky": 0,
     "verify_flaky": 0,
-    "missed_units": 1,
+    "missed_units": 0,
     "verify_only_failures": 0,
-    "full_seconds": 462.65,
-    "verify_seconds": 205.28,
-    "saved_pct": 55.6,
-    "speedup": 2.25,
-    "median_full_seconds": 5.36,
-    "median_verify_seconds": 3.56,
-    "median_selection_seconds": 0.07,
+    "full_seconds": 151.23,
+    "verify_seconds": 92.38,
+    "saved_pct": 38.9,
+    "speedup": 1.64,
+    "median_full_seconds": 5.42,
+    "median_verify_seconds": 3.14,
+    "median_selection_seconds": 0.05,
     "modes": {
-      "full": 5,
+      "full": 6,
       "selected": 17
     },
-    "mean_selected_fraction": 0.725
+    "mean_selected_fraction": 0.735
   }
 }
