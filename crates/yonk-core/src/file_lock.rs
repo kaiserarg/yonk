@@ -23,12 +23,19 @@
 //! - Drop removes the lock file only while it still holds this lock's token:
 //!   a slow holder whose lock was broken as stale must not delete the live
 //!   lock of whoever took it next.
+//! - Fair handoff to older binaries: a holder that had to wait for the OS
+//!   lock keeps it for `HANDOFF_GAP` (60 ms) after removing the lock file (at most
+//!   once per `HANDOFF_EVERY` (1 s)). Current binaries are all queued on the OS
+//!   lock and would re-create the lock file within microseconds, starving an
+//!   older binary that polls the lock file every few milliseconds; during
+//!   the gap the poller gets it. Exclusion still rests on the lock file.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long [`Lock::acquire`] waits before giving up.
@@ -37,6 +44,26 @@ pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STALE_LOCK: Duration = Duration::from_secs(30);
 /// Token prefix of a lock file taken while holding the OS lock.
 pub const UNDER_OS_LOCK: &str = "os-locked ";
+
+/// How long a contended holder keeps the OS lock after removing the lock
+/// file, so a binary that only polls the lock file can take it. Longer than
+/// the slowest retry interval of older binaries (50 ms).
+const HANDOFF_GAP: Duration = Duration::from_millis(60);
+/// The handoff gap is left at most this often (tracked through the mtime of
+/// the `.flock` file), which bounds its cost to a few percent of throughput.
+const HANDOFF_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether a handoff gap is due: the last one (`None` if unknown) was at
+/// least [`HANDOFF_EVERY`] before `now`, or lies in the future (clock set back).
+fn handoff_due(last: Option<SystemTime>, now: SystemTime) -> bool {
+    match last {
+        None => true,
+        Some(last) => match now.duration_since(last) {
+            Ok(age) => age >= HANDOFF_EVERY,
+            Err(_) => true,
+        },
+    }
+}
 
 /// The wait [`Lock::acquire`] allows: [`LOCK_TIMEOUT`], except in this
 /// crate's unit tests. Those hammer one lock from many threads and helper
@@ -87,10 +114,28 @@ pub fn os_lock_path(data: &Path) -> PathBuf {
 /// the lock file. Released on drop.
 #[derive(Debug)]
 pub struct Lock {
-    // Field order is drop order: remove the lock file before releasing the
-    // OS lock, so the next holder of the OS lock finds no lock file.
+    // The lock file is removed (by `Drop for Lock`) before the OS lock is
+    // released, so the next holder of the OS lock finds no lock file.
     file: FileLock,
     os: Option<File>,
+    /// The OS lock was not free at once: other current binaries are queued.
+    contended: bool,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.file.release();
+        if !self.contended {
+            return;
+        }
+        let Some(os) = &self.os else { return };
+        let now = SystemTime::now();
+        let last = os.metadata().and_then(|m| m.modified()).ok();
+        if handoff_due(last, now) {
+            let _ = os.set_modified(now);
+            thread::sleep(HANDOFF_GAP);
+        }
+    }
 }
 
 impl Lock {
@@ -104,10 +149,18 @@ impl Lock {
     pub fn acquire_within(data: &Path, timeout: Duration) -> Result<Self, LockError> {
         let deadline = Instant::now() + timeout;
         let lock_path = lock_path(data);
-        let os = os_lock::acquire(&os_lock_path(data), deadline)
-            .map_err(|()| LockError::Timeout(lock_path.clone()))?;
+        let (os, contended) = match os_lock::acquire(&os_lock_path(data), deadline)
+            .map_err(|()| LockError::Timeout(lock_path.clone()))?
+        {
+            Some((f, c)) => (Some(f), c),
+            None => (None, false),
+        };
         let file = FileLock::acquire(&lock_path, deadline, os.is_some())?;
-        Ok(Lock { file, os })
+        Ok(Lock {
+            file,
+            os,
+            contended,
+        })
     }
 
     /// Whether the OS lock is held too (false where `flock` is unavailable).
@@ -142,8 +195,9 @@ mod os_lock {
     /// Take the OS lock on `path` by `deadline`. `Ok(None)` means no OS
     /// lock is available here (the file cannot be opened, or its file
     /// system does not support `flock`): the caller relies on the lock file
-    /// alone. `Err(())` means the deadline passed while waiting.
-    pub(super) fn acquire(path: &Path, deadline: Instant) -> Result<Option<File>, ()> {
+    /// alone. `Err(())` means the deadline passed while waiting. The `bool`
+    /// is true when the lock was held by someone else and we had to wait.
+    pub(super) fn acquire(path: &Path, deadline: Instant) -> Result<Option<(File, bool)>, ()> {
         let Ok(file) = OpenOptions::new()
             .read(true)
             .write(true)
@@ -154,7 +208,7 @@ mod os_lock {
             return Ok(None);
         };
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(Some(file)),
+            Ok(()) => return Ok(Some((file, false))),
             Err(e) if std::io::Error::from(e).kind() == ErrorKind::WouldBlock => {}
             Err(_) => return Ok(None),
         }
@@ -173,7 +227,7 @@ mod os_lock {
             return Ok(None);
         }
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Ok(file)) => Ok(Some(file)),
+            Ok(Ok(file)) => Ok(Some((file, true))),
             Ok(Err(_)) => Ok(None),
             Err(_) => Err(()),
         }
@@ -195,7 +249,7 @@ mod os_lock {
     use std::path::Path;
     use std::time::Instant;
 
-    pub(super) fn acquire(_path: &Path, _deadline: Instant) -> Result<Option<File>, ()> {
+    pub(super) fn acquire(_path: &Path, _deadline: Instant) -> Result<Option<(File, bool)>, ()> {
         Ok(None)
     }
 }
@@ -205,6 +259,7 @@ mod os_lock {
 struct FileLock {
     path: PathBuf,
     token: String,
+    released: bool,
 }
 
 /// A token no other lock acquisition (in this or another process) shares:
@@ -262,6 +317,7 @@ impl FileLock {
                     }
                     return Ok(FileLock {
                         path: path.to_path_buf(),
+                        released: false,
                         token,
                     });
                 }
@@ -315,15 +371,24 @@ impl FileLock {
     fn still_owned(&self) -> bool {
         read_token(&self.path).as_deref() == Some(self.token.as_str())
     }
-}
 
-impl Drop for FileLock {
-    fn drop(&mut self) {
+    /// Remove the lock file if it is still ours. Idempotent.
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
         // Only remove our own lock. If a waiter broke it as stale (we held it
         // past STALE_LOCK) and re-created it, the file is theirs now.
         if self.still_owned() {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -639,7 +704,7 @@ mod tests {
         let dir = temp_dir("abandoned");
         let path = os_lock_path(&dir.join(DATA));
         let soon = || Instant::now() + Duration::from_millis(200);
-        let Ok(Some(held)) = os_lock::acquire(&path, soon()) else {
+        let Ok(Some((held, false))) = os_lock::acquire(&path, soon()) else {
             return; // No OS lock on this platform or file system.
         };
         // A waiter that times out gives up...
@@ -649,6 +714,80 @@ mod tests {
         // lets it go again instead of keeping it.
         // (A generous wait: the helper thread may be slow to run under load.)
         let again = os_lock::acquire(&path, Instant::now() + ACQUIRE_TIMEOUT);
-        assert!(matches!(again, Ok(Some(_))));
+        assert!(matches!(again, Ok(Some((_, _)))));
+    }
+
+    #[test]
+    fn handoff_due_table() {
+        let now = SystemTime::now();
+        let ago = |d: Duration| now.checked_sub(d);
+        let cases = [
+            (None, true),
+            (ago(Duration::from_millis(10)), false),
+            (ago(HANDOFF_EVERY + Duration::from_millis(1)), true),
+            (Some(now + Duration::from_secs(5)), true),
+        ];
+        for (last, want) in cases {
+            assert_eq!(handoff_due(last, now), want, "{last:?}");
+        }
+    }
+
+    #[test]
+    fn an_uncontended_release_does_not_wait() {
+        let dir = temp_dir("uncontended");
+        let data = dir.join(DATA);
+        let start = Instant::now();
+        for _ in 0..20 {
+            drop(Lock::acquire(&data).expect("lock"));
+        }
+        assert!(start.elapsed() < HANDOFF_GAP, "{:?}", start.elapsed());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_binary_is_not_starved_by_flock_users() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let dir = temp_dir("starve");
+        let data = dir.join(DATA);
+        if !Lock::acquire(&data).expect("lock").holds_os_lock() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (data, stop) = (data.clone(), stop.clone());
+                thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _lock = Lock::acquire(&data).expect("lock");
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                })
+            })
+            .collect();
+        // An older binary: poll the lock file alone.
+        let path = lock_path(&data);
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        let mut got = false;
+        while Instant::now() < deadline {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => {
+                    got = true;
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        if got {
+            let _ = fs::remove_file(&path);
+        }
+        stop.store(true, Ordering::Relaxed);
+        for t in threads {
+            t.join().expect("thread");
+        }
+        assert!(got, "older binary starved");
     }
 }
