@@ -168,8 +168,8 @@ pub(crate) trait LanguagePack: Sync {
     /// differ, say TS/JS test cases pinning rival behaviour. The rest of
     /// the file merges as usual. Both empty by default; `None` when such
     /// code can't be pinned to units, so the line merge decides.
-    fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        let _ = versions;
+    fn rival_adds(&self, versions: &[&[Entity]], sources: [&str; 3]) -> Option<[Vec<String>; 2]> {
+        let _ = (versions, sources);
         Some([Vec::new(), Vec::new()])
     }
 

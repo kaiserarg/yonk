@@ -139,6 +139,23 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     // of the work tree.
     let order =
         crate::changelog_order::driver_order(Path::new("."), args.path.as_deref(), &b, &o, &t);
+    // Entities in conflict in other files of this git merge (bead
+    // yonk-rs7l): rival test cases calling one conflict on their own.
+    let elsewhere: std::collections::BTreeSet<String> = match (&args.path, &args.output) {
+        (Some(path), None) => {
+            let rel = path.to_string_lossy().replace('\\', "/");
+            run_log_for(&rel)
+                .map(|(_, log)| {
+                    log.conflicts
+                        .iter()
+                        .filter(|(p, _)| *p != rel)
+                        .filter_map(|(_, n)| crossfile_conflicts::short_name(n).map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        _ => Default::default(),
+    };
     let merge = |style, policy| {
         let opts = MergeOptions {
             line: line::MergeOptions {
@@ -149,9 +166,12 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             },
             ..MergeOptions::default()
         };
-        let ((report, trace), bumps) = with_side_order(order, || {
-            with_bump_policy(policy, || merge_one(logical, &b, &o, &t, &opts))
-        });
+        let ((report, trace), bumps) =
+            crossfile_conflicts::with_conflicted_elsewhere(elsewhere.clone(), || {
+                with_side_order(order, || {
+                    with_bump_policy(policy, || merge_one(logical, &b, &o, &t, &opts))
+                })
+            });
         (report, trace, bumps)
     };
     // jj (`--output`) can only parse git-style markers that carry the base

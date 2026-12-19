@@ -432,7 +432,10 @@ fn entity_merge(
     }
     // Code both sides added at one place that likely clashes (rival test
     // cases): those units conflict, the rest merges (bead yonk-ysd4).
-    let Some(rivals) = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]) else {
+    let Some(rivals) = lang.rival_adds(
+        &[&pb.entities, &po.entities, &pt.entities],
+        [base, ours, theirs],
+    ) else {
         return git_fallback(FallbackReason::Ambiguous);
     };
     // The merge folds copies of the entities into units.

@@ -1466,3 +1466,72 @@ fn clean_cherry_pick_and_ordinary_commits_are_silent() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(!text(&out.stderr).contains("yonk"), "{}", text(&out.stderr));
 }
+
+/// Bead yonk-rs7l: `z_lib.js` merges before `a.test.js` and conflicts in
+/// `clearCookie`; both sides of `a.test.js` add cases at one place whose
+/// titles share no word but that call it. Just those cases conflict (an
+/// entity conflict, no `kept git's conflict`); the unrelated case merges.
+#[test]
+fn rival_cases_calling_a_conflicted_function_conflict_alone() {
+    let r = Repo::new("rival-cases-crossfile");
+    r.setup();
+    let lib = |body: &str| {
+        format!(
+            "function clearCookie(res, name) {{\n  {body}\n}}\n\nmodule.exports = clearCookie;\n"
+        )
+    };
+    let tests = |ours_extra: &str, case: &str| {
+        format!(
+            "describe('res', function(){{\n  describe('.send(body)', function(){{\n    it('should send a string', function(){{\n      send('a');\n    }})\n{case}  }})\n\n  describe('.other()', function(){{\n    it('should exist', function(){{\n      ok();\n    }})\n{ours_extra}  }})\n}})\n"
+        )
+    };
+    let case = |title: &str, call: &str| {
+        format!("\n    it('{title}', function(){{\n      {call};\n    }})\n")
+    };
+    r.write("z_lib.js", &lib("res.clear(name);"));
+    r.write("a.test.js", &tests("", ""));
+    r.commit("base");
+    r.git(&["checkout", "-q", "-b", "theirs"]);
+    r.write("z_lib.js", &lib("res.clear(name, {path: '/'});"));
+    r.write(
+        "a.test.js",
+        &tests(
+            "",
+            &case("should ignore user options", "res.clearCookie('a', opts)"),
+        ),
+    );
+    r.commit("theirs");
+    r.git(&["checkout", "-q", "main"]);
+    r.write("z_lib.js", &lib("res.clear(name, {expires: 1});"));
+    let unrelated = "\n    it('should be quick', function(){\n      quick();\n    })\n";
+    r.write(
+        "a.test.js",
+        &tests(
+            unrelated,
+            &case(
+                "should set the expiry date",
+                "res.clearCookie('a', {expires: 1})",
+            ),
+        ),
+    );
+    r.commit("ours");
+    let out = r.git_out(&["merge", "--no-edit", "theirs"]);
+    let err = text(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(r.read("z_lib.js").contains("<<<<<<<"), "{err}");
+    let merged = r.read("a.test.js");
+    assert_eq!(merged.matches("<<<<<<<").count(), 1, "{merged}");
+    assert!(merged.contains("should be quick"), "{merged}");
+    assert!(!err.contains("a.test.js: kept git's conflict"), "{err}");
+    // The unrelated case sits outside the conflict block.
+    let block = merged
+        .split("<<<<<<<")
+        .nth(1)
+        .and_then(|b| b.split(">>>>>>>").next())
+        .unwrap_or_default();
+    assert!(
+        block.contains("expiry date") && block.contains("user options"),
+        "{merged}"
+    );
+    assert!(!block.contains("should be quick"), "{merged}");
+}

@@ -119,6 +119,11 @@ can be merged before the conflict it depends on (`foo_test.go` before
 `foo.go`); its result is final by then, so files Yonk merged cleanly where git
 conflicts are recorded too, and the later conflict names them on stderr
 instead. Any error reading or writing the record leaves the merge as it is.
+Rival test cases use the record too (bead yonk-rs7l): when both sides add cases at
+one place in one suite, and each side's cases call an entity in conflict in a
+file merged earlier, those cases conflict on their own (the title-word rule
+is the other trigger), while the rest of the test file merges. A test file
+merged before the code file gets no such context.
 The record is written on any git merge where Yonk merges a file cleanly that
 git conflicts, opted in or not, and is replaced by the next merge (its key
 also holds the git process id on Linux, and elsewhere the time git made

@@ -29,7 +29,34 @@
 //! Everything here is pure text handling; the driver (`yonk merge`) owns the
 //! file under `.git/yonk/` and the merge key.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+
+thread_local! {
+    /// Short names of entities in conflict in other files of this git merge.
+    static CONFLICTED_ELSEWHERE: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Run `f` with `names` (short names of entities in conflict in other files
+/// of the same merge) visible to `conflicted_elsewhere`. Per thread, and
+/// restored when `f` returns or unwinds, so scopes nest.
+pub fn with_conflicted_elsewhere<R>(names: BTreeSet<String>, f: impl FnOnce() -> R) -> R {
+    /// Puts the outer set back, also on unwind.
+    struct Restore(BTreeSet<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = std::mem::take(&mut self.0);
+            CONFLICTED_ELSEWHERE.with(|c| *c.borrow_mut() = outer);
+        }
+    }
+    let _restore = Restore(CONFLICTED_ELSEWHERE.with(|c| c.replace(names)));
+    f()
+}
+
+/// Read the names set by `with_conflicted_elsewhere` (empty outside one).
+pub(crate) fn conflicted_elsewhere<R>(f: impl FnOnce(&BTreeSet<String>) -> R) -> R {
+    CONFLICTED_ELSEWHERE.with(|c| f(&c.borrow()))
+}
 
 /// The record one merge keeps in `.git/yonk/merge-run`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -275,6 +302,23 @@ mod tests {
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn conflicted_elsewhere_scopes_nest_and_restore() {
+        assert!(conflicted_elsewhere(|n| n.is_empty()));
+        with_conflicted_elsewhere(set(&["outer"]), || {
+            with_conflicted_elsewhere(set(&["inner"]), || {
+                assert!(conflicted_elsewhere(|n| n.contains("inner")));
+            });
+            assert!(conflicted_elsewhere(|n| n.contains("outer") && n.len() == 1));
+        });
+        assert!(conflicted_elsewhere(|n| n.is_empty()));
+        let r = std::panic::catch_unwind(|| {
+            with_conflicted_elsewhere(set(&["boom"]), || panic!("x"));
+        });
+        assert!(r.is_err());
+        assert!(conflicted_elsewhere(|n| n.is_empty()));
     }
 
     #[test]

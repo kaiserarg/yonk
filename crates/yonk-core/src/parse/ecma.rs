@@ -6,8 +6,9 @@ use super::{
     push_class_nested, push_statement, statement_key, text, Item, LanguagePack, BLOCK_SEP,
     CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
+use crate::checks::crossfile_conflicts;
 use crate::{Entity, EntityKind, Language};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tree_sitter::Node;
 
 pub(super) const PACKS: &[&dyn LanguagePack] = &[&TypeScript, &Tsx, &JavaScript];
@@ -38,8 +39,12 @@ impl LanguagePack for TypeScript {
     fn form_changed(&self, versions: &[&[Entity]]) -> bool {
         suite_form_changed(versions)
     }
-    fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+    fn rival_adds(
+        &self,
+        versions: &[&[Entity]],
+        sources: [&str; 3],
+    ) -> Option<[Vec<String>; 2]> {
+        rival_adds(versions, sources)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -75,8 +80,12 @@ impl LanguagePack for Tsx {
     fn form_changed(&self, versions: &[&[Entity]]) -> bool {
         suite_form_changed(versions)
     }
-    fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+    fn rival_adds(
+        &self,
+        versions: &[&[Entity]],
+        sources: [&str; 3],
+    ) -> Option<[Vec<String>; 2]> {
+        rival_adds(versions, sources)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -111,8 +120,12 @@ impl LanguagePack for JavaScript {
     fn form_changed(&self, versions: &[&[Entity]]) -> bool {
         suite_form_changed(versions)
     }
-    fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+    fn rival_adds(
+        &self,
+        versions: &[&[Entity]],
+        sources: [&str; 3],
+    ) -> Option<[Vec<String>; 2]> {
+        rival_adds(versions, sources)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -1047,14 +1060,19 @@ fn push_suite(stmt: Node, start: usize, src: &str, items: &mut Vec<Item>) {
 /// Include split suites and their descendants. The merge pins their
 /// closer units alongside those names.
 /// `versions` are (base, ours, theirs).
-fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
+fn rival_adds(versions: &[&[Entity]], sources: [&str; 3]) -> Option<[Vec<String>; 2]> {
     let [base, ours, theirs] = versions else {
         return Some([Vec::new(), Vec::new()]);
     };
     let in_base: std::collections::HashSet<&str> = base.iter().map(|e| e.name.as_str()).collect();
-    // Per side: (suite, the base entity the case follows) -> its name words.
-    type Adds<'a> = HashMap<(&'a str, &'a str), Vec<String>>;
-    fn adds<'a>(side: &'a [Entity], in_base: &std::collections::HashSet<&str>) -> Adds<'a> {
+    // Per side: (suite, the base entity the case follows) -> its name words
+    // and the identifiers its code uses.
+    type Adds<'a> = HashMap<(&'a str, &'a str), (Vec<String>, BTreeSet<String>)>;
+    fn adds<'a>(
+        side: &'a [Entity],
+        src: &str,
+        in_base: &std::collections::HashSet<&str>,
+    ) -> Adds<'a> {
         let mut out = Adds::new();
         let mut anchor = "";
         for e in side {
@@ -1063,16 +1081,20 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
                 continue;
             }
             if let Some((suite, title)) = test_case_title(e) {
-                out.entry((suite, anchor)).or_default().extend(title_words(&title));
+                let slot = out.entry((suite, anchor)).or_default();
+                slot.0.extend(title_words(&title));
+                if let Some(text) = src.get(e.span.clone()) {
+                    slot.1.extend(crossfile_conflicts::added_identifiers("", text));
+                }
             }
         }
         out
     }
-    let (o, t) = (adds(ours, &in_base), adds(theirs, &in_base));
+    let (o, t) = (adds(ours, sources[1], &in_base), adds(theirs, sources[2], &in_base));
     // The places with rivals: anchor -> suite.
     let mut places: HashMap<&str, &str> = HashMap::new();
-    for (&(suite, anchor), words) in &o {
-        let Some(theirs) = t.get(&(suite, anchor)) else {
+    for (&(suite, anchor), (words, used)) in &o {
+        let Some((theirs, their_used)) = t.get(&(suite, anchor)) else {
             continue;
         };
         // Words the suite already uses ("send" in `.send(body)` or in
@@ -1083,7 +1105,13 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
                 known.extend(title_words(&title));
             }
         }
-        if words.iter().any(|w| !known.contains(w) && theirs.contains(w))
+        // Or both sides' cases call code in conflict in another file.
+        let shared_code = crossfile_conflicts::conflicted_elsewhere(|names| {
+            !names.is_empty()
+                && used.iter().any(|n| names.contains(n))
+                && their_used.iter().any(|n| names.contains(n))
+        });
+        if (shared_code || words.iter().any(|w| !known.contains(w) && theirs.contains(w)))
             && *places.entry(anchor).or_insert(suite) != suite
         {
             return None;
@@ -1733,6 +1761,51 @@ describe('res', function(){
                         "{o}\n---\n{t}\n---\n{}",
                         r.outcome.text()
                     );
+                }
+            }
+        }
+    }
+
+    /// Rival cases whose titles share no new word still conflict when the
+    /// code both call is in conflict in another file (bead yonk-rs7l).
+    #[test]
+    fn rival_cases_calling_conflicted_code_conflict() {
+        use crate::checks::crossfile_conflicts::with_conflicted_elsewhere;
+        use std::collections::BTreeSet;
+        let case = |title: &str, body: &str| {
+            format!("\n    it('{title}', function(){{\n      {body};\n    }})\n")
+        };
+        let at_top = |c: &str| {
+            SUITE.replace(
+                "    ok(res);\n  })\n",
+                &format!("    ok(res);\n  }})\n{}", c.replace("\n    ", "\n  ")),
+            )
+        };
+        let a = case("should set the expiry date", "res.clearCookie('a', {expires: 1})");
+        let b = case("should ignore user options", "res.clearCookie('a', opts)");
+        let b_other = case("should ignore user options", "res.other('a', opts)");
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        // (ours, theirs, scope, conflicts)
+        let rows: Vec<(String, String, BTreeSet<String>, bool)> = vec![
+            (with_case(&a), with_case(&b), names(&[]), false),
+            (with_case(&a), with_case(&b), names(&["clearCookie"]), true),
+            (with_case(&a), with_case(&b), names(&["other"]), false),
+            (with_case(&a), with_case(&b_other), names(&["clearCookie"]), false),
+            (with_case(&a), at_top(&b), names(&["clearCookie"]), false),
+        ];
+        for (ours, theirs, scope, conflicts) in rows {
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let r = with_conflicted_elsewhere(scope.clone(), || {
+                    merge_files_report(Path::new("t.js"), SUITE, o, t, &MergeOptions::default())
+                        .unwrap()
+                });
+                if conflicts {
+                    assert_eq!(r.strategy, crate::merge::MergeStrategy::Entity);
+                    let text = r.outcome.text();
+                    assert_eq!(&take_side(text, true), o, "{text}");
+                    assert_eq!(&take_side(text, false), t, "{text}");
+                } else {
+                    assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{}", r.outcome.text());
                 }
             }
         }

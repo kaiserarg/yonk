@@ -118,9 +118,14 @@ impl Language {
 
     /// Added units the merge must conflict, per side (see
     /// [`LanguagePack::rival_adds`]).
-    pub(crate) fn rival_adds(self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        self.pack()
-            .map_or(Some([Vec::new(), Vec::new()]), |p| p.rival_adds(versions))
+    pub(crate) fn rival_adds(
+        self,
+        versions: &[&[Entity]],
+        sources: [&str; 3],
+    ) -> Option<[Vec<String>; 2]> {
+        self.pack().map_or(Some([Vec::new(), Vec::new()]), |p| {
+            p.rival_adds(versions, sources)
+        })
     }
 
     /// Display only: a finer label for an entity of `kind` with source
