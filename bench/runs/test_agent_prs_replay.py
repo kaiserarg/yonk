@@ -1,6 +1,9 @@
 """Offline tests for agent_prs_replay.py: python3 -m unittest discover -s bench/runs"""
 
+import contextlib
+import io
 import json
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -72,6 +75,41 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         with open(os.path.join(cache, "agent-prs.repos.toml"), "rb") as f:
             return tomllib.load(f)["repo"]
+
+    def test_restacked_column(self):
+        root = Path(HERE).parents[1]
+        yonk = Path(os.environ.get("CARGO_TARGET_DIR", root / "target")) / "debug/yonk"
+        if not yonk.exists():
+            self.skipTest("build yonk first")
+        fixture = root / "tests/fixtures/stacked_pr_nested_insert_reverted_ts"
+        base = self.shas["merge"]
+
+        def side(version, parent, msg):
+            return commit(self.remote, {"next.config.ts": (fixture / version).read_text()}, msg, [parent])
+
+        tip = side("ours.ts", base, "parent")
+        ours = side("ours.ts", base, "squash")
+        theirs = side("theirs.ts", tip, "delete workaround")
+        merged = side("resolved.ts", ours, "human")
+        changed = commit(self.remote, {"next.config.ts": "export default { compress: true }\n"},
+                         "target edited parent", [ours])
+        changed_merge = side("resolved.ts", changed, "human after edit")
+        with open(self.corpus, "a") as f:
+            f.write(f'[[merge]]\nrepo = "owner/repo"\nlang = "ts"\nagent = "codex"\n'
+                    f'kind = "squash"\npr = 4\nmerge = "{merged}"\n'
+                    f'parents = ["{ours}", "{theirs}"]\nbase = "{base}"\n')
+            f.write(f'[[merge]]\nrepo = "owner/repo"\nlang = "ts"\nagent = "codex"\n'
+                    f'kind = "squash"\npr = 5\nmerge = "{changed_merge}"\n'
+                    f'parents = ["{changed}", "{theirs}"]\nbase = "{base}"\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            agent_prs_replay.main(["--cache", self.tmp.name, "--corpus", self.corpus,
+                                   "--url", self.url, "--restacked", "--yonk", str(yonk),
+                                   "--include", "owner/repo#1,owner/repo#4,owner/repo#5"])
+        self.assertIn(f"| owner/repo#4 | {tip} | 1 | 0 |", output.getvalue())
+        self.assertIn("| owner/repo#1 | recorded base | 0 | 0 |", output.getvalue())
+        self.assertIn("| owner/repo#5 | recorded base | 1 | 1 |", output.getvalue())
+        self.assertNotIn("owner/repo#2", output.getvalue())
 
     def test_synthetic_history_replays_every_entry(self):
         cache = os.path.join(self.tmp.name, "c1")

@@ -626,6 +626,37 @@ Tokens: o200k_base. Cases: merges where git or Yonk left a conflict and the huma
   `tests/fixtures/go_blank_line_vs_struct_field`). Yonk's fix step reads
   it (3,873 fix tokens against git's 3,416).
 
+## Comparing recorded and restacked agent PRs
+
+Run both columns with the same Yonk binary and Git with
+`merge-tree --merge-base` support. To replay the five stacks from the
+305-merge comparison below, run
+
+```sh
+cargo build -p yonk
+python3 -I bench/runs/agent_prs_replay.py --cache /tmp/agent-prs \
+  --restacked --yonk target/debug/yonk \
+  --include grafana/grafana#138976,grafana/grafana#139233,vercel/next.js#102103,vercel/next.js#102113,vercel/next.js#102278
+```
+
+Each column counts conflicted files. The script checks up to 200 PR
+commits in topological order, fetching deeper history when needed. It
+uses the first nonempty change that Git merges into the target over the
+recorded base without changing the target tree. This follows the
+[absorbed-tip experiment](bench/STACKED_PR_RESTACK.md), including
+single-commit parents. With no such tip the row repeats the recorded
+result. Only the base changes in the second Yonk replay.
+
+| Offline fixture | Yonk recorded conflicts | Yonk restacked conflicts |
+|---|---:|---:|
+| next.js #102278, `next.config.ts` only | 1 | 0 |
+
+The offline test reconstructs the parent from the target file before
+the PR deleted the workaround. The historical 305-merge run left 24
+files conflicted with Yonk. The five full PRs were previously clean
+after restacking with Git's line merge. A full restacked Yonk run is
+still pending.
+
 ## 2026-12-14: the full agent-PR corpus through `bench/run.sh --corpus` (bead yonk-wvgu)
 
 The agent-PR head-to-head below (bead yonk-slg.7.3) replayed a synthetic

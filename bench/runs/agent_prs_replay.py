@@ -27,6 +27,8 @@ last S and `max_merges` its entry count. Run the benchmark with:
 
     bash bench/run.sh --config DIR/agent-prs.repos.toml --tools git,yonk,weave,mergiraf ...
 
+With --restacked, also benchmark both bases with yonk bench and print a
+Markdown comparison. Use --include REPO#PR,... to bound history downloads.
 Only the fetch touches the network; a rerun with DIR in place is offline.
 Entries whose commits cannot be fetched are dropped and listed in
 DIR/agent-prs.dropped.json. Stop-gap until `yonk bench` replays a merge list
@@ -40,6 +42,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import tempfile
 
 LANG = {"ts": "typescript", "js": "javascript", "python": "python", "go": "go"}
 ENV = {
@@ -90,6 +93,51 @@ def slug(name):
     return re.sub(r"[^A-Za-z0-9._-]", "-", name)
 
 
+def absorbed_tip(repo, url, base, target, head):
+    # Depth-one corpus snapshots hide the stack. Require a connected path
+    # to the recorded base before treating any commit as a candidate.
+    def connected():
+        return git(repo, "merge-base", "--is-ancestor", base, head, check=False).returncode == 0
+
+    if not connected():
+        git(repo, "fetch", "--quiet", "--no-tags", "--depth=201", url, head)
+        if not connected():
+            raise RuntimeError(f"{head}: recorded base unreachable, deepen the cached history")
+    commits = git(repo, "rev-list", "--topo-order", "--ancestry-path",
+                  "--max-count=200", f"{base}..{head}").stdout.splitlines()
+    target_tree = git(repo, "rev-parse", target + "^{tree}").stdout.strip()
+    base_tree = git(repo, "rev-parse", base + "^{tree}").stdout.strip()
+    for tip in commits:
+        if git(repo, "rev-parse", tip + "^{tree}").stdout.strip() == base_tree:
+            continue
+        result = git(repo, "merge-tree", "--write-tree", "--no-messages",
+                     "--merge-base=" + base, target, tip, check=False)
+        if result.returncode not in (0, 1):
+            raise RuntimeError(result.stderr)
+        if result.returncode == 0 and result.stdout.strip() == target_tree:
+            return tip
+    return None
+
+
+def compare(repo, url, entry, recorded, yonk):
+    ours, theirs = entry["parents"]
+    tip = absorbed_tip(repo, url, entry["base"], ours, theirs)
+    revisions = [recorded]
+    if tip:
+        # Give both sides exactly one common ancestor, even if the fetched
+        # history has other merge bases. Keep the human tree unchanged.
+        o = commit_tree(repo, ours, [tip], 0, "restacked ours")
+        t = commit_tree(repo, theirs, [tip], 1, "restacked theirs")
+        revisions.append(commit_tree(repo, entry["merge"], [o, t], 2, "restacked merge"))
+    with tempfile.NamedTemporaryFile(mode="w") as merges:
+        print(*revisions, sep="\n", file=merges, flush=True)
+        output = subprocess.check_output([yonk, "bench", "--merges", merges.name,
+                                          "--json", "--jobs", "1"], cwd=repo)
+    counts = {m["commit"]: len(m["yonk_conflicted_files"]) for m in json.loads(output)["merges"]}
+    # A skipped replay must never count as a clean merge.
+    return tip, counts[recorded], counts[revisions[-1]]
+
+
 def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -102,7 +150,14 @@ def main(argv):
         help="REPO#PR,... entries to leave out (each one listed with the reason in DIR/agent-prs.dropped.json)",
     )
     ap.add_argument("--url", default="https://github.com/{repo}.git", help="clone URL template (tests use a local path)")
+    ap.add_argument("--restacked", action="store_true", help="compare conflicted files with Yonk over both bases")
+    ap.add_argument("--yonk", default="yonk", help="Yonk executable for --restacked")
+    ap.add_argument("--include", help="only these REPO#PR,... entries")
     a = ap.parse_args(argv)
+    if os.path.dirname(a.yonk):
+        a.yonk = os.path.abspath(a.yonk)
+    include = set(a.include.split(",")) if a.include else set()
+    rows = []
     with open(a.corpus, "rb") as f:
         merges = tomllib.load(f)["merge"]
     only = {s for s in a.only.split(",") if s}
@@ -112,6 +167,8 @@ def main(argv):
     repos = {}
     out, dropped = [], []
     for m in merges:
+        if include and f"{m['repo']}#{m['pr']}" not in include:
+            continue
         if f"{m['repo']}#{m['pr']}" in exclude:
             dropped.append({"repo": m["repo"], "pr": m["pr"], "merge": m["merge"], "excluded": True})
         elif not only or m["repo"] in only:
@@ -140,6 +197,8 @@ def main(argv):
             o = commit_tree(src, m["parents"][0], [b], n + 1, f"ours of {tag}")
             t = commit_tree(src, m["parents"][1], [b], n + 1, f"theirs of {tag}")
             prev = commit_tree(src, m["merge"], [o, t], n + 2, f"Merge {tag}")
+            if a.restacked:
+                rows.append((f"{name}#{m['pr']}", *compare(src, url, m, prev, a.yonk)))
             n += 3
             kept += 1
         if prev is None:
@@ -160,6 +219,11 @@ def main(argv):
     with open(os.path.join(cache, "agent-prs.dropped.json"), "w") as f:
         json.dump(dropped, f, indent=1)
     print(f"wrote {toml} ({sum(r[4] for r in out)} entries, {len(dropped)} dropped)", file=sys.stderr)
+    if a.restacked:
+        print("| PR | Absorbed tip | Yonk recorded conflicts | Yonk restacked conflicts |")
+        print("|---|---|---:|---:|")
+        for pr, tip, recorded, restacked in rows:
+            print(f"| {pr} | {tip or 'recorded base'} | {recorded} | {restacked} |")
     return 0
 
 
