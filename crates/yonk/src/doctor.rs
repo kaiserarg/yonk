@@ -24,7 +24,9 @@
 //!   killed and reported as a warning (it would hang every merge too).
 //! - `jj`: when a `.jj` directory exists, the `[merge-tools.yonk]` table is in
 //!   jj's repo or user config, located like `yonk setup --jj` does (`jj config
-//!   path --repo|--user`, else jj's documented defaults).
+//!   path --repo|--user`, else jj's documented defaults). Each `jj config
+//!   path` call gets [`JJ_TIMEOUT`]; a hung jj is killed and doctor checks
+//!   the default paths instead.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -575,14 +577,40 @@ pub(crate) enum Probe {
     TimedOut,
 }
 
-/// Runs `bin --version`, killing it (and, on Unix, its process group) once
-/// `timeout` passes. stdout is read on a helper thread so a chatty binary
-/// cannot block on a full pipe; a grandchild that keeps the pipe open only
-/// leaves that thread behind, never `yonk doctor` waiting.
+/// Runs `bin --version` under [`run_bounded`].
 pub(crate) fn probe_version(bin: &Path, timeout: Duration) -> Probe {
     let mut cmd = Command::new(bin);
-    cmd.arg("--version")
-        .stdin(Stdio::null())
+    cmd.arg("--version");
+    match run_bounded(&mut cmd, timeout) {
+        Bounded::Failed | Bounded::Exited { success: false, .. } => Probe::Done(None),
+        Bounded::TimedOut => Probe::TimedOut,
+        Bounded::Exited { stdout, .. } => {
+            Probe::Done(parse_version(&String::from_utf8_lossy(&stdout)))
+        }
+    }
+}
+
+/// How long doctor waits for each `jj config path` call.
+pub(crate) const JJ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What running a bounded command gave.
+#[derive(Debug)]
+pub(crate) enum Bounded {
+    /// It exited in time, with the first 64 KiB of its stdout.
+    Exited { success: bool, stdout: Vec<u8> },
+    /// It could not be spawned or waited on.
+    Failed,
+    /// It was still running (or holding its output open) at the timeout.
+    TimedOut,
+}
+
+/// Runs `cmd` with no stdin, piped stdout and no stderr, killing it (and, on
+/// Unix, its process group) once `timeout` passes. stdout is read on a helper
+/// thread so a chatty binary cannot block on a full pipe; a grandchild that
+/// keeps the pipe open only leaves that thread behind, never `yonk doctor`
+/// waiting.
+pub(crate) fn run_bounded(cmd: &mut Command, timeout: Duration) -> Bounded {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
@@ -591,15 +619,15 @@ pub(crate) fn probe_version(bin: &Path, timeout: Duration) -> Probe {
         cmd.process_group(0);
     }
     let start = Instant::now();
-    let Some(mut child) = spawn_retrying_busy(&mut cmd, start, timeout) else {
-        return Probe::Done(None);
+    let Some(mut child) = spawn_retrying_busy(cmd, start, timeout) else {
+        return Bounded::Failed;
     };
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some(mut stdout) = child.stdout.take() {
         std::thread::spawn(move || {
             use std::io::Read;
             let mut buf = Vec::new();
-            // Cap what we keep: a version is one short line.
+            // Cap what we keep: callers want a few short lines.
             let _ = (&mut stdout).take(64 * 1024).read_to_end(&mut buf);
             let _ = tx.send(buf);
         });
@@ -611,31 +639,31 @@ pub(crate) fn probe_version(bin: &Path, timeout: Duration) -> Probe {
             Ok(None) => {}
             Err(_) => {
                 kill_group(&mut child);
-                return Probe::Done(None);
+                return Bounded::Failed;
             }
         }
         let elapsed = start.elapsed();
         if elapsed >= timeout {
             kill_group(&mut child);
-            return Probe::TimedOut;
+            return Bounded::TimedOut;
         }
         std::thread::sleep(pause.min(timeout - elapsed));
         pause = (pause * 2).min(Duration::from_millis(50));
     };
     let left = timeout.saturating_sub(start.elapsed());
-    let out = match rx.recv_timeout(left) {
+    let stdout = match rx.recv_timeout(left) {
         Ok(out) => out,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             // The binary exited but something it started still holds stdout.
             kill_group(&mut child);
-            return Probe::TimedOut;
+            return Bounded::TimedOut;
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
     };
-    if !status.success() {
-        return Probe::Done(None);
+    Bounded::Exited {
+        success: status.success(),
+        stdout,
     }
-    Probe::Done(parse_version(&String::from_utf8_lossy(&out)))
 }
 
 /// Spawns `cmd`, retrying while exec fails with ETXTBSY ("Text file busy")
@@ -698,17 +726,23 @@ pub(crate) fn parse_version(out: &str) -> Option<String> {
 }
 
 fn check_jj(cwd: &Path) -> Check {
-    check_jj_with(&crate::jj::JjEnv {
-        cwd: cwd.to_path_buf(),
-        vars: Vec::new(),
-        jj: Some("jj".into()),
-    })
+    check_jj_with(
+        &crate::jj::JjEnv {
+            cwd: cwd.to_path_buf(),
+            vars: Vec::new(),
+            jj: Some("jj".into()),
+        },
+        JJ_TIMEOUT,
+    )
 }
 
 /// The `jj` check against `env`. The config files are resolved like
 /// `yonk setup --jj` resolves them (`jj config path`, else jj's defaults), so
 /// doctor looks exactly where setup writes.
-fn check_jj_with(env: &crate::jj::JjEnv) -> Check {
+///
+/// Each `jj config path` call is bounded by `timeout`; when jj hangs, doctor
+/// falls back to jj's default paths and says so if none has the table.
+fn check_jj_with(env: &crate::jj::JjEnv, timeout: Duration) -> Check {
     const NAME: &str = "jj";
     const FIX: &str = "run `yonk setup --jj`";
     let Some(dot_jj) = env
@@ -719,7 +753,8 @@ fn check_jj_with(env: &crate::jj::JjEnv) -> Check {
     else {
         return Check::ok(NAME, "no .jj directory; jj check skipped");
     };
-    for f in crate::jj::config_files(env) {
+    let found = crate::jj::config_files(env, timeout);
+    for f in found.files {
         if std::fs::read_to_string(&f).is_ok_and(|t| has_jj_table(&t)) {
             return Check::ok(
                 NAME,
@@ -727,15 +762,19 @@ fn check_jj_with(env: &crate::jj::JjEnv) -> Check {
             );
         }
     }
-    Check::bad(
-        NAME,
-        Status::Warn,
+    let missing = format!(
+        "{} exists but no jj config has [merge-tools.yonk]",
+        dot_jj.display()
+    );
+    let detail = if found.jj_timed_out {
         format!(
-            "{} exists but no jj config has [merge-tools.yonk]",
-            dot_jj.display()
-        ),
-        FIX,
-    )
+            "`jj config path` did not finish within {}s and was killed; checked jj's default config paths: {missing}",
+            timeout.as_secs_f64().ceil()
+        )
+    } else {
+        missing
+    };
+    Check::bad(NAME, Status::Warn, detail, FIX)
 }
 
 /// True when a jj TOML config defines the `yonk` merge tool, by the same
@@ -1142,7 +1181,7 @@ mod tests {
                     std::fs::write(&f, text).unwrap();
                 }
             }
-            let c = check_jj_with(&env);
+            let c = check_jj_with(&env, Duration::from_secs(20));
             match want {
                 Some(file) => {
                     assert_eq!(c.status, Status::Ok, "{name}: {}", c.detail);
@@ -1157,6 +1196,70 @@ mod tests {
         }
     }
 
+    /// A hung `jj config path` is killed at the timeout and doctor falls back
+    /// to jj's default paths; a timeout alone never gives Ok.
+    #[cfg(unix)]
+    #[test]
+    fn jj_check_times_out_a_hung_jj() {
+        const TABLE: &str = "[merge-tools.yonk]\nprogram = \"yonk\"\n";
+        let timeout = Duration::from_millis(500);
+        // (name, jj body, `$S` is the sandbox; table in the XDG default?, want ok)
+        let cases: [(&str, &str, bool, bool); 4] = [
+            ("a: hang, table in default", "sleep 30", true, true),
+            ("b: hang, no table", "sleep 30", false, false),
+            (
+                "c: grandchild holds the pipe",
+                "sleep 30 &\necho \"$S/x.toml\"",
+                false,
+                false,
+            ),
+            (
+                "d: repo answers, user hangs",
+                "case \"$3\" in --repo) echo \"$S/plain.toml\";; *) sleep 30;; esac",
+                true,
+                true,
+            ),
+        ];
+        for (i, (name, body, table, ok)) in cases.iter().enumerate() {
+            let s = Scripts::new(&format!("jj-hang-{i}"));
+            let body = body.replace("$S", &s.0.display().to_string());
+            let bin = s.write("jj", &body, 0o755);
+            let env = jj_env(&s, Some(&bin));
+            std::fs::write(s.0.join("plain.toml"), "[ui]\n").unwrap();
+            let f = s.0.join("home/.config/jj/config.toml");
+            std::fs::write(&f, if *table { TABLE } else { "[ui]\n" }).unwrap();
+            let start = Instant::now();
+            let c = check_jj_with(&env, timeout);
+            assert!(
+                start.elapsed() < timeout + Duration::from_secs(5),
+                "{name}: took {:?}",
+                start.elapsed()
+            );
+            if *ok {
+                assert_eq!(c.status, Status::Ok, "{name}: {}", c.detail);
+                assert!(c.detail.ends_with(&f.display().to_string()), "{name}");
+            } else {
+                assert_eq!(c.status, Status::Warn, "{name}: {}", c.detail);
+                assert!(c.detail.contains("did not finish"), "{name}: {}", c.detail);
+                assert_eq!(c.fix.as_deref(), Some("run `yonk setup --jj`"), "{name}");
+            }
+        }
+    }
+
+    /// After `--repo` times out, jj is not asked about `--user`.
+    #[cfg(unix)]
+    #[test]
+    fn jj_check_skips_user_scope_after_a_repo_timeout() {
+        let s = Scripts::new("jj-hang-log");
+        let log = s.0.join("calls.log");
+        let body = format!("echo \"$3\" >> '{}'\nsleep 30", log.display());
+        let bin = s.write("jj", &body, 0o755);
+        let env = jj_env(&s, Some(&bin));
+        let c = check_jj_with(&env, Duration::from_millis(500));
+        assert_eq!(c.status, Status::Warn, "{}", c.detail);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "--repo");
+    }
+
     #[cfg(unix)]
     #[test]
     fn jj_check_skips_without_a_jj_dir() {
@@ -1166,7 +1269,7 @@ mod tests {
             vars: Vec::new(),
             jj: None,
         };
-        let c = check_jj_with(&env);
+        let c = check_jj_with(&env, Duration::from_secs(20));
         assert_eq!(c.status, Status::Ok);
         assert!(c.detail.contains("skipped"), "{}", c.detail);
     }
@@ -1181,13 +1284,17 @@ mod tests {
             let repo = s.0.join("custom/repo.toml");
             let bin = fake_jj(&s, &[&user], Some(&repo));
             let env = jj_env(&s, Some(&bin));
-            assert_eq!(check_jj_with(&env).status, Status::Warn, "global={global}");
+            assert_eq!(
+                check_jj_with(&env, Duration::from_secs(20)).status,
+                Status::Warn,
+                "global={global}"
+            );
             let args = crate::jj::JjArgs {
                 global,
                 ..Default::default()
             };
             crate::jj::execute(&args, &env, &mut Vec::new()).unwrap();
-            let c = check_jj_with(&env);
+            let c = check_jj_with(&env, Duration::from_secs(20));
             let want = if global { &user } else { &repo };
             assert_eq!(c.status, Status::Ok, "global={global}: {}", c.detail);
             assert!(
