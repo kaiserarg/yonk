@@ -42,8 +42,7 @@ fn similar_schema() -> Value {
         "properties": {
             "code": { "type": "string" },
             "path": { "type": "string" },
-            "target": { "type": "string" },
-            "threshold": { "type": "number" }
+            "target": { "type": "string" }
         }
     })
 }
@@ -201,9 +200,14 @@ mod tests {
     fn schema_and_description_tell_agents_when_to_call_it() {
         let t = &tools()[0];
         let schema = (t.input_schema)();
-        for key in ["code", "path", "target", "threshold"] {
+        for key in ["code", "path", "target"] {
             assert!(schema["properties"][key].is_object(), "{key}");
         }
+        // Unlisted but still read and validated.
+        assert!(schema["properties"]["threshold"].is_null());
+        let code = "function f() { return 1; }";
+        assert!(similar_tool(&json!({"code": code, "path": "a.ts", "threshold": 0.95})).is_ok());
+        assert!(similar_tool(&json!({"code": code, "path": "a.ts", "threshold": 2})).is_err());
         assert!(t
             .description
             .contains("Call it before writing a new helper"));

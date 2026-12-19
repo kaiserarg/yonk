@@ -25,11 +25,11 @@ pub fn tools() -> Vec<Tool> {
     }]
 }
 
-// Loaded into every session, so one short line: `tools/list` has room for
-// about 40 bytes (`mcp::tests::tools_list_fits_the_footprint_budget`).
+// Loaded into every session, so keep it short: the whole `tools/list` must fit
+// the budget (`mcp::tests::tools_list_fits_the_footprint_budget`).
 // `peek` keeps the notes pending; `impact` takes `<path>::<entity>`
 // (`docs/mcp.md`).
-const DESCRIPTION: &str = "Notes: others changed functions you call.";
+const DESCRIPTION: &str = "Call it at task start: notes on functions you call that other agents changed; impact=`<path>::<entity>` before a change.";
 
 fn schema() -> Value {
     json!({
@@ -147,6 +147,8 @@ mod tests {
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, "headsup");
         assert!(tools[0].description.chars().count() < 300);
+        assert!(tools[0].description.contains("Call it at task start"));
+        assert!(tools[0].description.contains("impact"));
         let schema = (tools[0].input_schema)();
         assert_eq!(schema["properties"]["peek"]["type"], "boolean");
         assert_eq!(schema["properties"]["impact"]["type"], "string");

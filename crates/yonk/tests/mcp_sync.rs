@@ -358,7 +358,7 @@ fn tools_list_advertises_sync_and_remote() {
             .unwrap();
         let props = &tool["inputSchema"]["properties"];
         assert_eq!(props["sync"]["type"], "boolean", "{name}");
-        assert_eq!(props["remote"]["type"], "string", "{name}");
+        assert!(props["remote"].is_null(), "{name}");
         assert!(tool["description"].as_str().unwrap().contains("sync=true"));
     }
 }

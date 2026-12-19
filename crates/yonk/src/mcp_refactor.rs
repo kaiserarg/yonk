@@ -25,7 +25,7 @@ pub fn tools() -> Vec<Tool> {
 
 // One short sentence, and only the main arguments in the schema: tool
 // definitions load into every session (budget in `mcp::tests`). `commit`
-// and `message` still work; the `changes` forms and the trailer live in `docs/mcp.md` and
+// `message` and `dry_run` still work; the `changes` forms and the trailer live in `docs/mcp.md` and
 // in the error a malformed call gets.
 const DESCRIPTION: &str =
     "Rename a function or change its parameters at every caller; commit its Yonk-Refactor line.";
@@ -38,8 +38,7 @@ fn schema() -> Value {
             "file": { "type": "string" },
             "symbol": { "type": "string" },
             "to": { "type": "string" },
-            "changes": { "type": "array" },
-            "dry_run": { "type": "boolean" }
+            "changes": { "type": "array" }
         },
         "required": ["op", "file", "symbol"]
     })
@@ -192,6 +191,7 @@ mod tests {
         assert_eq!(t.name, "refactor");
         assert!(t.description.contains("Yonk-Refactor"));
         let s = (t.input_schema)();
+        assert!(s["properties"]["dry_run"].is_null());
         assert_eq!(s["required"], json!(["op", "file", "symbol"]));
     }
 }
