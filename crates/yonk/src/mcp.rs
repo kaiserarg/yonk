@@ -158,8 +158,8 @@ pub fn registry() -> Vec<Tool> {
 // still work; they, the examples and the edge cases live in `docs/mcp.md`
 // and in the tools' error messages.
 
-const CLAIM_DESCRIPTION: &str = "Call it before editing: claim `<path>[::<symbol>]` so other \
-agents avoid it; release=true frees, sync=true shares via Git.";
+const CLAIM_DESCRIPTION: &str = "Call it before editing: claim `<path>[::<symbol>]` so others \
+avoid it; release=true frees, sync=true shares via Git.";
 
 const WHO_DESCRIPTION: &str =
     "Call it before editing: list live claims on `target` (or all); sync=true adds remote ones.";
@@ -171,8 +171,7 @@ fn claim_schema() -> Value {
             "targets": { "type": "array", "items": { "type": "string" } },
             "ttl": { "type": "string" },
             "release": { "type": "boolean" },
-            "sync": { "type": "boolean" },
-            "remote": { "type": "string" }
+            "sync": { "type": "boolean" }
         }
     })
 }
@@ -182,8 +181,7 @@ fn who_schema() -> Value {
         "type": "object",
         "properties": {
             "target": { "type": "string" },
-            "sync": { "type": "boolean" },
-            "remote": { "type": "string" }
+            "sync": { "type": "boolean" }
         }
     })
 }
@@ -1301,7 +1299,8 @@ mod tests {
             "tools/list is {bytes} bytes, budget 3,000 (name description+schema: {sizes:?})"
         );
         // `yonk_version` is unlisted (the version is in `serverInfo`) but
-        // still callable, which frees its ~100 bytes for the heads-up tool.
+        // still callable, which frees its ~100 bytes for the heads-up tool; `remote` (claim, who),
+        // `threshold` (similar) and `dry_run` (refactor) are likewise callable but unlisted.
         let names: Vec<&str> = list["tools"]
             .as_array()
             .unwrap()

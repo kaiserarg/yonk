@@ -350,8 +350,8 @@
       {
         "harness": "claude-code",
         "always": {
-          "bytes": 3183,
-          "tokens": 796,
+          "bytes": 3143,
+          "tokens": 786,
           "parts": [
             {
               "what": "skill frontmatter",
@@ -366,7 +366,7 @@
             {
               "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2985
+              "bytes": 2945
             }
           ]
         },
@@ -390,8 +390,8 @@
       {
         "harness": "codex",
         "always": {
-          "bytes": 3896,
-          "tokens": 974,
+          "bytes": 3856,
+          "tokens": 964,
           "parts": [
             {
               "what": "instructions",
@@ -401,7 +401,7 @@
             {
               "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2985
+              "bytes": 2945
             }
           ]
         },
@@ -414,8 +414,8 @@
       {
         "harness": "cursor",
         "always": {
-          "bytes": 3963,
-          "tokens": 991,
+          "bytes": 3923,
+          "tokens": 981,
           "parts": [
             {
               "what": "instructions",
@@ -425,7 +425,7 @@
             {
               "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2985
+              "bytes": 2945
             }
           ]
         },
@@ -438,8 +438,8 @@
       {
         "harness": "opencode",
         "always": {
-          "bytes": 3845,
-          "tokens": 962,
+          "bytes": 3805,
+          "tokens": 952,
           "parts": [
             {
               "what": "instructions",
@@ -449,7 +449,7 @@
             {
               "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2985
+              "bytes": 2945
             }
           ]
         },
