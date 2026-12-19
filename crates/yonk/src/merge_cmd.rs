@@ -274,6 +274,8 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         );
     } else if report.breaks > 0 && report.outcome.conflicts() == 0 {
         warn_breaks(logical, [&b, &o, &t, text]);
+    } else if let Some(w) = config_break_warning(logical, &report) {
+        eprintln!("{w}");
     } else if let Some(line) = config_clash_warning(logical, &report) {
         eprintln!("{line}");
     }
@@ -423,6 +425,19 @@ fn warn_breaks(path: &Path, versions: [&str; 4]) {
         eprintln!("  {}: {}", f.kind.label(), f.message);
     }
     eprintln!("  review it, or run `yonk check` after the merge");
+}
+
+/// For a TOML file whose clean git line merge defines a key twice
+/// (`MergeReport::config_break`): Yonk kept a conflict; name the key on
+/// stderr like `warn_breaks` does for code. `None` otherwise.
+fn config_break_warning(path: &Path, report: &MergeReport) -> Option<String> {
+    let f = report.config_break_finding()?;
+    let shown = path.to_string_lossy().replace('\\', "/");
+    Some(format!(
+        "yonk merge: {shown}: git merges this cleanly, but its result is not valid TOML, so Yonk kept a conflict:\n  {}: {}",
+        f.kind.label(),
+        f.message
+    ))
 }
 
 /// For a config file whose key-level merge found a key both sides changed
@@ -755,6 +770,7 @@ fn cross_file_links(
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             };
         } else {
             eprintln!(
@@ -922,6 +938,7 @@ fn git_line_report(
         breaks: 0,
         refused_clean: false,
         config_clash: None,
+        config_break: None,
     }
 }
 
@@ -1276,6 +1293,7 @@ fn merge_one(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> (Me
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             }
         }
     };
@@ -1425,12 +1443,43 @@ mod tests {
             breaks: 0,
             refused_clean: false,
             config_clash: None,
+            config_break: None,
         }
     }
 
     /// Bead yonk-xb7k: a config key clash git merged cleanly is warned
     /// about, by key when the format names it; nothing for a conflict or a
     /// merge without a clash.
+    #[test]
+    fn config_break_is_warned_on_a_conflict_only() {
+        let path = Path::new("a\\Cargo.toml");
+        let mut r = MergeReport {
+            outcome: MergeOutcome::Conflict {
+                merged: String::new(),
+                conflicts: 1,
+            },
+            strategy: MergeStrategy::Entity,
+            entities: None,
+            import_sets: 0,
+            line_conflicts: Some(0),
+            breaks: 1,
+            refused_clean: false,
+            config_clash: None,
+            config_break: None,
+        };
+        assert_eq!(config_break_warning(path, &r), None);
+        r.config_break = Some("a.z".into());
+        let w = config_break_warning(path, &r).unwrap();
+        assert!(w.contains("a/Cargo.toml") && w.contains("`a.z`"), "{w}");
+        assert!(w.contains("duplicate-definition"), "{w}");
+        r.config_break = Some(String::new());
+        assert!(config_break_warning(path, &r)
+            .unwrap()
+            .contains("a TOML key"));
+        r.outcome = MergeOutcome::Clean(String::new());
+        assert_eq!(config_break_warning(path, &r), None);
+    }
+
     #[test]
     fn config_clash_is_warned_on_a_clean_merge_only() {
         let path = Path::new("cfg/tsconfig.json");

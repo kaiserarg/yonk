@@ -199,6 +199,7 @@ fn merge_report(input: &MergeInput, opts: &MergeOptions) -> MergeReport {
         breaks: 0,
         refused_clean: false,
         config_clash: None,
+        config_break: None,
     }
 }
 

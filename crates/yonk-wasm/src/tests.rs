@@ -249,6 +249,30 @@ fn git_breaks_stay_empty_without_a_break() {
     // A clean merge.
     let r = merge(&input("a.py", base, ours, base));
     assert!(r.git_breaks.is_empty());
+    // A TOML real conflict that is no break.
+    let r = merge(&input(
+        "Cargo.toml",
+        "[a]\nv = 1\n",
+        "[a]\nv = 2\n",
+        "[a]\nv = 3\n",
+    ));
+    assert!(r.conflicts > 0);
+    assert!(r.git_breaks.is_empty(), "{:?}", r.git_breaks);
+}
+
+#[test]
+fn toml_break_is_named_in_git_breaks() {
+    let base = "[\"a b\"]\nx = 1\ny = 1\nw = 1\n";
+    let ours = "[\"a b\"]\nz.\"q r\" = 1\nx = 1\ny = 1\nw = 1\n";
+    let theirs = "[\"a b\"]\nx = 1\ny = 1\nw = 1\nz.\"q r\" = 2\n";
+    let r = merge(&input("Cargo.toml", base, ours, theirs));
+    assert_eq!(r.conflicts, 1);
+    assert_eq!(r.git_breaks.len(), 1, "{:?}", r.git_breaks);
+    assert_eq!(
+        r.git_breaks[0].kind,
+        checks::FindingKind::DuplicateDefinition
+    );
+    assert_eq!(r.git_breaks[0].symbol, "\"a b\".z.\"q r\"");
 }
 
 #[test]

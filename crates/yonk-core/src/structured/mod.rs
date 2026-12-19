@@ -486,6 +486,7 @@ pub(crate) fn merge_report(
         }
     };
     let mut breaks = 0;
+    let mut config_break = None;
     let (outcome, line_conflicts) = match structured {
         Structured::Unsupported if format == Format::Toml => {
             let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
@@ -493,6 +494,7 @@ pub(crate) fn merge_report(
                 return line_kept(path, lm, None);
             };
             breaks = 1;
+            config_break = Some(key.clone());
             labels.ours = toml_break_label(&labels.ours, &key);
             let merged = whole_file_conflict(base, ours, theirs, &labels, &opts.line);
             (
@@ -509,6 +511,7 @@ pub(crate) fn merge_report(
             let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
             if let Some(key) = toml_break(&lm) {
                 breaks = 1;
+                config_break = Some(key.clone());
                 labels.ours = toml_break_label(&labels.ours, &key);
             } else if lm.is_clean() && matches!(format, Format::JsonConfig | Format::Toml) {
                 // Never worse than git: a config key both sides changed in
@@ -540,6 +543,7 @@ pub(crate) fn merge_report(
         breaks,
         refused_clean: false,
         config_clash: None,
+        config_break,
     })
 }
 
@@ -575,6 +579,7 @@ fn line_kept(
         breaks: 0,
         refused_clean: false,
         config_clash,
+        config_break: None,
     })
 }
 
@@ -1395,6 +1400,7 @@ mod tests {
             let g = git(b, ours, theirs);
             let r = crate::merge::merge_files_report(path, b, ours, theirs, &o).unwrap();
             assert_eq!(r.config_clash.as_deref(), clash, "{b:?}: {r:?}");
+            assert_eq!(r.config_break, None, "{b:?}: {r:?}");
             if clash.is_some() {
                 assert!(g.is_clean(), "{b:?}");
                 assert!(merge(Format::JsonConfig, b, ours, theirs).is_conflict());
