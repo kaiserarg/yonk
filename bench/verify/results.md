@@ -32,6 +32,66 @@ Speedup column was added to the table for this decision; the tables in
 `results-js.md` and `results-commit.md` were re-rendered with it, with no
 other change.
 
+## Click re-run of 2026-12-19 (bead yonk-mcd1)
+
+Re-ran only click with current `main` (`e7acc0d`, release build), after
+the test-local subclass fix (yonk-999a, #1044) and the own-directory
+absolute-import fix (yonk-cjxq, `from types import TracebackType`), on the
+same pinned head (`656c391b60`) and the same 20 revert cases. Load was
+normal: 0.4 on 4 cores at the start, 1.0 at the end, so `test_echo_via_pager`
+did not flake and only one case is skipped (`6c4a77ba24`, whose base really
+fails, as before).
+
+**Missed failures: 0.** 9 broken cases, 9 caught, no `missed_units`.
+
+**Selection did not narrow; it got slightly wider.** Every case that ran
+selects the whole suite (21/21, or 20/20 for the later commits), mean 100%.
+Three cases that narrowed in yonk-pr0x no longer do:
+
+| Case | Changed source | Selected (yonk-pr0x) | Selected now |
+|---|---|---:|---:|
+| `c3535905c7`, `19fd4d6e18` | `shell_completion.py` | 20/21 | 21/21 |
+| `0039359443` | `core.py` | 20/21 | 21/21 |
+| `bb7be1f6a9` | `core.py` | 19/21 | 21/21 |
+| `fc6c7c47ed` | `types.py` | 20/21 | 21/21 |
+| `d2e4a42ff4` | `types.py` | 21/21 | 21/21 |
+| `c5cced7b30` | `_termui_impl.py` | 20/21 | 21/21 |
+| `2468b70997` | `termui.py` | 21/21 | 21/21 |
+| five multi-file cases (`5b9630f50f`, `73e1550065`, `831c8f0948`, `c69643b60c`, `ddede2147c`) | `core.py` and others | 21/21 | 21/21 |
+| `a1235aacb1` | `shell_completion.py` | 18/20 | 20/20 |
+| `28650344c5` | `docs/conf.py` | full 20/20 | full 20/20 |
+
+Four cases that pr0x skipped under load now run and also select everything
+(`701b313160` 20/20, `d1a80aa95c` 20/20, `f14b75063f` 20/20,
+`4ece17a107` 20/20).
+
+| | yonk-pr0x (15 cases) | Now |
+|---|---:|---:|
+| Cases run | 15 | 19 (1 skipped) |
+| Broken / caught / missed | 8 / 8 / 0 | 9 / 9 / 0 |
+| Flaky | 1 | 0 |
+| Mean tests selected | 97% | 100% |
+| Full suite (s) | 116.0 | 76.9 |
+| `yonk verify` (s) | 121.3 | 79.2 |
+| Speedup | 1.0x | 1.0x |
+
+Why no narrowing: in a kept clone of `a1235aacb1`, `yonk verify --why
+tests/test_basic.py` gives `FishComplete.format_completion -> FishComplete
+-> _available_shells -> get_completion_class -> shell_complete ->
+Command._main_shell_completion -> Command -> tests/test_basic.py`. The last
+two hops are the hub-class family: any test that touches `Command` reaches
+every member of it, including `_main_shell_completion`. Neither fix breaks
+that hop. I did not bisect which change (999a, cjxq, or something between
+the pr0x build and now) widened the three previously narrowed cases; that
+is filed as a follow-up. The wider selection is safe (a false positive, not
+a false negative).
+
+`results.json` and the summary table at the top are unchanged: although
+load was normal and nothing was missed, this run selects more than the
+numbers already there and covers different cases (19 against 15), so
+replacing click's entry would not show an improvement; its speedup there
+(1.0x) is the same either way.
+
 ## Click re-run of 2026-12-14 (bead yonk-pr0x)
 
 Re-ran only click with current `main` (`69455e51`, release build), after
