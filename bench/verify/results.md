@@ -199,6 +199,11 @@ numbers: this run has fewer cases and twice-as-slow seconds, so it would
 make the pooled G3 total incomparable. Since selection is identical, click's
 speedup there (1.0x) is unchanged anyway.
 
+Note (2026-12-19, yonk-qzsc): click's `test_echo_via_pager` is now
+deselected on both sides (`deselect` in `repos.toml`), so later click runs
+no longer lose base cases to it. The numbers above predate the change; the
+bench was not re-run.
+
 Why click stays at 1.0x: as #1001 found, after its fix no library symbol
 mentions every hub-class member, but the `types.py` self-import and the
 test-local subclasses still join the families, and beyond those the paths

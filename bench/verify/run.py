@@ -331,6 +331,9 @@ class Repo:
         self.clone = self.dir / "src"
         self.yonk = yonk
         self.timeout = int(cfg.get("timeout", DEFAULT_TIMEOUT))
+        self.deselect = list(cfg.get("deselect", []))
+        if self.deselect and self.framework != "pytest":
+            raise ValueError(f"{self.name}: `deselect` needs framework = \"pytest\"")
 
     def subst(self, s: str) -> str:
         return s.replace("{clone}", str(self.clone)).replace("{dir}", str(self.dir))
@@ -345,7 +348,10 @@ class Repo:
             env[k] = self.subst(v)
         # Same rules for both sides: no result caches, no pytest cache files.
         env.setdefault("GOFLAGS", "-count=1")
-        env["PYTEST_ADDOPTS"] = (env.get("PYTEST_ADDOPTS", "") + " -p no:cacheprovider").strip()
+        # `deselect` goes through PYTEST_ADDOPTS so the full suite and
+        # `yonk verify` drop the same tests (pytest splits it with shlex).
+        skip = "".join(f" --deselect {shlex.quote(d)}" for d in self.deselect)
+        env["PYTEST_ADDOPTS"] = (env.get("PYTEST_ADDOPTS", "") + skip + " -p no:cacheprovider").strip()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return env
 
@@ -524,8 +530,13 @@ class Repo:
 
 
 def run_repo(cfg: dict, args, yonk: str) -> dict:
-    repo = Repo(cfg, args.work, yonk)
+    try:
+        repo = Repo(cfg, args.work, yonk)
+    except ValueError as e:
+        return {"name": cfg.get("name", "?"), "url": cfg.get("url") or cfg.get("path"), "error": f"config: {e}"}
     out = {"name": repo.name, "url": cfg.get("url") or cfg.get("path"), "framework": repo.framework}
+    if repo.deselect:
+        out["deselect"] = repo.deselect
     try:
         want = args.cases or int(cfg.get("cases", 20))
         scan = int(cfg.get("scan", 200))

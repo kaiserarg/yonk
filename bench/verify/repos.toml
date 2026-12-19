@@ -15,6 +15,9 @@
 #                build output the tests read; a failing build skips the case
 #   env          extra environment; `{clone}` is the clone's path
 #   cases, scan  cases wanted, and how many first-parent commits to look at
+#   deselect     pytest only: node IDs left out of BOTH the full suite and
+#                `yonk verify` (via PYTEST_ADDOPTS `--deselect`, a prefix
+#                match), for tests that are flaky under load
 #   timeout      seconds per suite run (default 900)
 #
 # Picked for suites that run with no services and few dependencies, and for
@@ -30,6 +33,12 @@ full_cmd = "pytest -q"
 venv = true
 setup = ["python -m pip install -q 'pytest<9'"]
 env = { PYTHONPATH = "{clone}/src" }
+# test_echo_via_pager races on the pager subprocess's output and fails under
+# load ("Exception in generator argument"): bead yonk-qzsc, results.md
+# (four base skips and one false broken in the yonk-85m.16 re-run). Bare
+# function ID: the parameter IDs shift between commits. Not checked at the
+# pinned head whether `test_echo_via_pager_*` siblings exist (no network).
+deselect = ["tests/test_utils.py::test_echo_via_pager"]
 cases = 20
 
 [[repo]]
