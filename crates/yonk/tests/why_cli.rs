@@ -609,3 +609,73 @@ fn deeper_unspecified_merge_is_repo_attribute() {
     assert_eq!(doc["files"][0]["detail"], "!merge");
     assert_eq!(doc["files"][1]["reason"], "unsupported_file");
 }
+
+const BODY: &str = "def f(x):\n    a = 1\n    b = 2\n    c = 3\n    return x\n";
+
+/// `a` (two commits) and `b` stacked on it; `main` squash-merges `a`.
+/// `b` inserts X then Y where `a` inserted X.
+fn stacked(name: &str, squash: bool) -> Repo {
+    let r = Repo::new(name);
+    r.write("f.py", BODY);
+    r.commit("body");
+    r.git(&["checkout", "-q", "-b", "a"]);
+    let x = "    x1 = 10\n    x2 = 11\n";
+    let with_x = BODY.replace("    b = 2\n", &format!("    b = 2\n{x}"));
+    r.write("f.py", &with_x);
+    r.commit("a1");
+    r.write("g.py", "def g():\n    return 1\n");
+    r.commit("a2");
+    r.git(&["checkout", "-q", "-b", "b"]);
+    let with_y = BODY.replace(
+        "    b = 2\n",
+        &format!("    b = 2\n{x}    y1 = 20\n    y2 = 21\n"),
+    );
+    r.write("f.py", &with_y);
+    r.commit("b1");
+    r.git(&["checkout", "-q", "main"]);
+    if squash {
+        r.git(&["merge", "--squash", "a"]);
+        r.git(&["commit", "-q", "-m", "squash a"]);
+    } else {
+        r.write("f.py", &with_x);
+        r.commit("main inserts x");
+    }
+    r
+}
+
+fn why_next(r: &Repo) -> (Value, String) {
+    let v: Value = serde_json::from_str(&r.yonk(&["why", "--json"])).unwrap();
+    let f = &v["files"][0];
+    (f.clone(), f["next"].as_str().unwrap().to_string())
+}
+
+#[test]
+fn nested_insert_over_squashed_parent_points_to_restack() {
+    let r = stacked("nest-restack", true);
+    assert!(!r.git_out(&["merge", "b"]).status.success());
+    let (f, next) = why_next(&r);
+    assert_eq!(f["detail"], "nested_insert", "{f}");
+    assert!(next.contains("yonk restack b --onto main"), "{next}");
+    assert!(!next.contains("longer side"), "{next}");
+}
+
+#[test]
+fn nested_insert_without_stack_leaves_it_to_a_person() {
+    let r = stacked("nest-plain", false);
+    assert!(!r.git_out(&["merge", "b"]).status.success());
+    let (f, next) = why_next(&r);
+    assert_eq!(f["detail"], "nested_insert", "{f}");
+    assert!(!next.contains("restack"), "{next}");
+    assert!(!next.contains("longer side"), "{next}");
+    assert!(next.contains("deleted lines on purpose"), "{next}");
+}
+
+#[test]
+fn nested_insert_merging_the_base_into_the_stack_points_to_restack() {
+    let r = stacked("nest-dir2", true);
+    r.git(&["checkout", "-q", "b"]);
+    assert!(!r.git_out(&["merge", "main"]).status.success());
+    let (f, next) = why_next(&r);
+    assert_eq!(f["detail"], "nested_insert", "{f}");
+    assert!(next.contains("yonk restack b --onto main"), "{next}");
+}

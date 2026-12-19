@@ -34,7 +34,12 @@
 //! (or is gone), a leftover packet is stale and the step is the usual one
 //! (bead yonk-onhw).
 //!
-//! Read-only: it changes nothing.
+//! A `nested_insert` conflict points to `yonk restack` when the merge is of a
+//! stacked branch and its base already holds the parent as a squash merge
+//! (an absorbed parent tip, bead yonk-mips); otherwise a person decides.
+//!
+//! Read-only: it moves no ref and does not touch the index or the worktree
+//! (`git merge-tree --write-tree` may write loose objects).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -135,6 +140,9 @@ fn explain(top: &Path, prefix: &str, wanted: &[String]) -> Result<Vec<Explained>
         .and_then(|out| String::from_utf8(out).ok())
         .map(|s| PathBuf::from(s.trim_end_matches(['\n', '\r'])));
     let none = Stages::default();
+    // The restack hint costs up to 200 `git merge-tree` runs: at most once,
+    // and only when some file is a nested insertion.
+    let mut hint: Option<Option<RestackHint>> = None;
     Ok(paths
         .into_iter()
         .map(|path| {
@@ -173,6 +181,11 @@ fn explain(top: &Path, prefix: &str, wanted: &[String]) -> Result<Vec<Explained>
             let packet = git_dir
                 .as_deref()
                 .is_some_and(|g| crate::conflicts_cmd::has_packet(g, top, path));
+            let restack = if why.detail.as_deref() == Some(why::NESTED_INSERT) {
+                hint.get_or_insert_with(|| restack_hint(top)).as_ref()
+            } else {
+                None
+            };
             let next = next_step(
                 &shown,
                 &why,
@@ -180,6 +193,7 @@ fn explain(top: &Path, prefix: &str, wanted: &[String]) -> Result<Vec<Explained>
                 entity.as_deref(),
                 decider.as_deref(),
                 packet,
+                restack,
             );
             Explained {
                 path: shown,
@@ -190,6 +204,91 @@ fn explain(top: &Path, prefix: &str, wanted: &[String]) -> Result<Vec<Explained>
             }
         })
         .collect())
+}
+
+/// A stacked branch whose parent `onto` already holds as a squash merge.
+struct RestackHint {
+    branch: String,
+    onto: String,
+    parent: String,
+}
+
+fn git_line(top: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.to_string())
+}
+
+/// First (sorted) local branch pointing at `sha`.
+fn branch_at(top: &Path, sha: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args([
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "--points-at",
+            sha,
+            "refs/heads/",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let mut names: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.first().map(|n| n.to_string())
+}
+
+/// When the merge in progress joins a stacked branch and the branch it is
+/// stacked on, whose parent the base side already holds as a squash merge
+/// (bead yonk-mips). Never fails: any git error is `None`.
+fn restack_hint(top: &Path) -> Option<RestackHint> {
+    let merge_head = git_line(top, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?;
+    let head_sha = git_line(top, &["rev-parse", "-q", "--verify", "HEAD"])?;
+    let current = git_line(top, &["symbolic-ref", "--short", "-q", "HEAD"]);
+    // On the base branch, merging the stacked one.
+    if let Ok(Some(tip)) = crate::absorbed::absorbed_tip(top, "HEAD", &merge_head) {
+        if tip != merge_head {
+            if let Some(branch) = branch_at(top, &merge_head) {
+                return Some(RestackHint {
+                    branch,
+                    onto: current.unwrap_or(head_sha),
+                    parent: tip,
+                });
+            }
+        }
+        return None;
+    }
+    // On the stacked branch, merging the base.
+    let branch = current?;
+    match crate::absorbed::absorbed_tip(top, &merge_head, "HEAD") {
+        Ok(Some(tip)) if tip != head_sha => Some(RestackHint {
+            branch,
+            onto: branch_at(top, &merge_head).unwrap_or(merge_head),
+            parent: tip,
+        }),
+        _ => None,
+    }
 }
 
 /// The first named entity a conflict block of the worktree file lies in.
@@ -212,8 +311,20 @@ fn next_step(
     entity: Option<&str>,
     decider: Option<&str>,
     packet: bool,
+    restack: Option<&RestackHint>,
 ) -> String {
     let q = shell_quote(path);
+    if let (Reason::SameEntityBothSides, Some(h)) = (&why.reason, restack) {
+        if why.detail.as_deref() == Some(why::NESTED_INSERT) {
+            let short = &h.parent[..h.parent.len().min(7)];
+            let (b, o) = (shell_quote(&h.branch), shell_quote(&h.onto));
+            return format!(
+                "{}: {b} is stacked on {short}, which {o} already holds as a squash merge: \
+                 run `git merge --abort`, then `yonk restack {b} --onto {o}`",
+                nested_insert_start(entity)
+            );
+        }
+    }
     if packet {
         let read = format!("read the blocks with `yonk conflicts {q}`, then edit by hand");
         let keep =
@@ -374,13 +485,20 @@ fn clash_key(why: &FileWhy) -> Option<&str> {
 
 /// The step's start for a `nested_insert` block (bead yonk-mkxc): both
 /// sides inserted the same lines, one inserted more. Usually a PR stacked on
-/// one already squash-merged, whose merge base predates both; the longer
-/// side is then most often right, but the shorter may have dropped lines on
-/// purpose, so a person decides.
+/// one already squash-merged; `next_step` then points to `yonk restack` when
+/// it finds the absorbed parent (bead yonk-mips). Without that, the shorter
+/// side may have dropped lines on purpose, so a person decides.
 fn nested_insert(entity: Option<&str>) -> String {
     format!(
-        "both sides inserted the same lines in {}, one side more (often a PR stacked on one \
-         already merged): keep the longer side unless the shorter one dropped lines on purpose",
+        "{} (often a PR stacked on one already merged): the shorter side may have deleted \
+         lines on purpose, so decide by hand which to keep",
+        nested_insert_start(entity)
+    )
+}
+
+fn nested_insert_start(entity: Option<&str>) -> String {
+    format!(
+        "both sides inserted the same lines in {}, one side more",
         entity.unwrap_or("the same function")
     )
 }
@@ -703,18 +821,43 @@ mod tests {
             keys: Vec::new(),
         };
         let same_why = w(Reason::SameEntityBothSides, None);
-        let same = next_step("a b.py", &same_why, true, Some("f"), None, false);
+        let same = next_step("a b.py", &same_why, true, Some("f"), None, false, None);
         assert!(same.contains("yonk show 'a b.py::f' --rev :2"), "{same}");
         // Bead yonk-mkxc: a nested insertion says which side to look at.
         let nested_why = w(Reason::SameEntityBothSides, Some(why::NESTED_INSERT));
         for packet in [false, true] {
-            let nested = next_step("t.ts", &nested_why, true, Some("build"), None, packet);
+            let nested = next_step("t.ts", &nested_why, true, Some("build"), None, packet, None);
             assert!(
                 nested.contains("inserted the same lines in build"),
                 "{nested}"
             );
-            assert!(nested.contains("keep the longer side"), "{nested}");
+            assert!(!nested.contains("longer side"), "{nested}");
+            assert!(nested.contains("deleted lines on purpose"), "{nested}");
             assert_eq!(nested.contains("yonk conflicts t.ts"), packet, "{nested}");
+            let hint = RestackHint {
+                branch: "b".into(),
+                onto: "main".into(),
+                parent: "abc1234def5678".into(),
+            };
+            let r = next_step(
+                "t.ts",
+                &nested_why,
+                true,
+                Some("build"),
+                None,
+                packet,
+                Some(&hint),
+            );
+            assert!(r.contains("yonk restack b --onto main"), "{r}");
+            assert!(r.contains("git merge --abort"), "{r}");
+            assert!(r.contains("abc1234"), "{r}");
+            assert!(!r.contains("yonk conflicts"), "{r}");
+            let hint = RestackHint {
+                branch: "my branch".into(),
+                ..hint
+            };
+            let r = next_step("t.ts", &nested_why, true, None, None, packet, Some(&hint));
+            assert!(r.contains("yonk restack 'my branch' --onto main"), "{r}");
         }
         let lock = next_step(
             "web/package-lock.json",
@@ -723,6 +866,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert!(
             lock.contains("yonk lock fix web/package-lock.json"),
@@ -735,6 +879,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert!(unrouted.contains("yonk setup"), "{unrouted}");
         let txt = next_step(
@@ -744,6 +889,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert!(txt.contains("edit by hand"), "{txt}");
         let dve = next_step(
@@ -753,6 +899,7 @@ mod tests {
             Some("f"),
             None,
             false,
+            None,
         );
         assert!(dve.contains("deleted lines of f"), "{dve}");
         let caught = next_step(
@@ -762,6 +909,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert!(caught.contains("edit by hand"), "{caught}");
         let kept = next_step(
@@ -771,6 +919,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         assert!(
             kept.contains("uses `run`, which conflicts in a.go: resolve a.go first"),
@@ -799,13 +948,13 @@ mod tests {
             (Reason::ParseError, None),
         ] {
             let why = w(reason);
-            let with = next_step("a b.py", &why, true, entity, None, true);
+            let with = next_step("a b.py", &why, true, entity, None, true, None);
             assert!(with.contains("`yonk conflicts 'a b.py'`"), "{with}");
             assert!(with.ends_with("by hand"), "{with}");
             if let Some(e) = entity {
                 assert!(with.contains(e), "{with}");
             }
-            let without = next_step("a b.py", &why, true, entity, None, false);
+            let without = next_step("a b.py", &why, true, entity, None, false, None);
             assert!(!without.contains("yonk conflicts"), "{without}");
         }
         let same = next_step(
@@ -815,6 +964,7 @@ mod tests {
             Some("f"),
             None,
             true,
+            None,
         );
         assert!(same.starts_with("both sides changed f: "), "{same}");
         for reason in [
@@ -822,7 +972,7 @@ mod tests {
             Reason::UnsupportedFile,
             Reason::RepoAttribute,
         ] {
-            let step = next_step("a.py", &w(reason), false, None, None, true);
+            let step = next_step("a.py", &w(reason), false, None, None, true, None);
             assert!(!step.contains("yonk conflicts"), "{step}");
         }
         let lock = next_step(
@@ -832,19 +982,20 @@ mod tests {
             None,
             None,
             true,
+            None,
         );
         assert!(lock.contains("yonk lock fix"), "{lock}");
         assert!(!lock.contains("yonk conflicts"), "{lock}");
         // yonk-9m6a: a kept `-merge` is the repo's request for a conflict.
         let mut kept = w(Reason::RepoAttribute);
         kept.detail = Some("-merge".to_owned());
-        let lock = next_step("package-lock.json", &kept, false, None, None, false);
+        let lock = next_step("package-lock.json", &kept, false, None, None, false, None);
         assert!(
             lock.contains("`-merge` asks git to always conflict"),
             "{lock}"
         );
         assert!(lock.contains("yonk lock fix package-lock.json"), "{lock}");
-        let code = next_step("a.py", &kept, false, None, None, false);
+        let code = next_step("a.py", &kept, false, None, None, false, None);
         assert!(code.ends_with("edit by hand"), "{code}");
         assert!(!code.contains("yonk setup"), "{code}");
     }
@@ -928,8 +1079,11 @@ mod tests {
             ),
         ];
         for (path, why, routed, with, without) in &cases {
-            assert_eq!(next_step(path, why, *routed, None, None, true), *with);
-            assert_eq!(next_step(path, why, *routed, None, None, false), *without);
+            assert_eq!(next_step(path, why, *routed, None, None, true, None), *with);
+            assert_eq!(
+                next_step(path, why, *routed, None, None, false, None),
+                *without
+            );
         }
     }
 
@@ -972,7 +1126,7 @@ mod tests {
             detail: Some("merge=mydriver".to_owned()),
             keys: Vec::new(),
         };
-        let next = next_step("a.py", &why, false, None, None, false);
+        let next = next_step("a.py", &why, false, None, None, false, None);
         assert!(next.contains("`merge=mydriver`"), "{next}");
         assert!(!next.contains("yonk setup"), "{next}");
         // Bead yonk-uczi: a built-in setting from a file read after Yonk's
@@ -988,6 +1142,7 @@ mod tests {
             None,
             Some("vendor/.gitattributes"),
             false,
+            None,
         );
         assert!(
             next.contains("`-merge` in `vendor/.gitattributes`"),
