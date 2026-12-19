@@ -469,6 +469,7 @@ fn restack_over_a_squash_merged_parent_is_one_merge_over_its_tip() {
     let out = r.yonk(&["restack", "--json", "b"]);
     assert!(out.status.success(), "{}", both(&out));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["check"].is_null(), "{v}");
     let b = &v["branches"][0];
     assert_eq!(b["action"], "squash-restacked", "{v}");
     assert_eq!(b["squash_parent"], old_a.as_str(), "{v}");
@@ -527,6 +528,83 @@ fn restack_with_the_parent_listed_restacks_the_child_over_its_tip() {
     // Checked out here: the work tree follows.
     assert_eq!(r.read("config.ts"), CONFIG_B);
     assert_eq!(r.ok(&["symbolic-ref", "--short", "HEAD"]), "b");
+    r.assert_clean();
+}
+
+/// `b` gains a caller of `add`; main then renames `add` to `plus` (a BASE
+/// function, away from the parent's lines).
+fn broken_caller_repo(name: &str) -> Repo {
+    let r = squashed_parent_repo(name);
+    r.ok(&["checkout", "-q", "b"]);
+    r.commit(
+        "use.ts",
+        "import { add } from \"./math\";\nexport const three = add(1, 2);\n",
+        "b3: use add",
+    );
+    r.ok(&["checkout", "-q", "main"]);
+    let renamed = BASE.replace("function add", "function plus");
+    r.commit("math.ts", &format!("{renamed}{MUL}"), "main: rename add");
+    r
+}
+
+fn restack_check_failed_json(r: &Repo, args: &[&str]) -> serde_json::Value {
+    let out = r.yonk(args);
+    assert_eq!(out.status.code(), Some(1), "{}", both(&out));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn restack_over_a_squash_merged_parent_stops_on_a_semantic_break() {
+    let r = broken_caller_repo("squash-break");
+    let (main, old_a, old_b) = (r.tip("main"), r.tip("a"), r.tip("b"));
+
+    let dry = r.yonk(&["restack", "--dry-run", "--json", "b"]);
+    let v: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(v["branches"][0]["action"], "would-squash-restack", "{v}");
+
+    let v = restack_check_failed_json(&r, &["restack", "--json", "b"]);
+    assert_eq!(v["status"], "check-failed", "{v}");
+    assert_eq!(v["branches"][0]["action"], "check-failed", "{v}");
+    assert!(v["branches"][0]["new_tip"].is_null(), "{v}");
+    let findings = v["check"]["findings"].as_array().unwrap();
+    assert!(!findings.is_empty(), "{v}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["symbol"] == "add"
+                || f["message"].as_str().is_some_and(|m| m.contains("add"))),
+        "{v}"
+    );
+    assert_eq!(v["check"]["branch"], "b");
+    assert!(v["check"]["commit"].is_string());
+    assert_eq!(
+        (r.tip("b"), r.tip("main"), r.tip("a")),
+        (old_b, main, old_a)
+    );
+    r.assert_clean();
+
+    let out = r.yonk(&["restack", "b"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = both(&out);
+    assert!(
+        text.contains("check failed") && text.contains("left unchanged"),
+        "{text}"
+    );
+    r.assert_clean();
+}
+
+#[test]
+fn restack_check_failure_leaves_the_branches_above_pending() {
+    let r = broken_caller_repo("squash-break-above");
+    r.ok(&["checkout", "-q", "-b", "c", "b"]);
+    r.commit("c.txt", "c\n", "c1");
+    r.ok(&["checkout", "-q", "main"]);
+    let (old_b, old_c) = (r.tip("b"), r.tip("c"));
+
+    let v = restack_check_failed_json(&r, &["restack", "--json", "b", "c"]);
+    assert_eq!(v["branches"][0]["action"], "check-failed", "{v}");
+    assert_eq!(v["branches"][1]["action"], "pending", "{v}");
+    assert_eq!((r.tip("b"), r.tip("c")), (old_b, old_c));
     r.assert_clean();
 }
 

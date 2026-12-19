@@ -1449,7 +1449,7 @@
       "dry_run_note": "lists the rebases it would do and changes nothing",
       "exit_codes": {
         "0": "restacked (or nothing to do)",
-        "1": "stopped on a real conflict; the conflicting branch is left at its old tip",
+        "1": "stopped on a real conflict, or `yonk check` found a break in a squash-restacked result; that branch is left at its old tip",
         "2": "error (a `yonk/error` document with --json)"
       },
       "flags": [

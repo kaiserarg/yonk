@@ -29,7 +29,14 @@
 //! is absorbed, and the branch is rebased as before (and may conflict). A
 //! branch whose own tip is absorbed is already merged and is left alone.
 //!
-//! Exit codes: 0 done (or dry run), 1 stopped on a conflict, 2 on error.
+//! That restacked commit is checked with `yonk check`'s three-way scan (base =
+//! the parent's tip, ours = `--onto`, theirs = the old tip) before the branch
+//! moves (bead yonk-nahh, decision 2 of the design note). A semantic break, or
+//! a check that could not run, leaves the branch and every branch above it at
+//! their old tips (`check-failed`); this fails closed, unlike the hooks.
+//!
+//! Exit codes: 0 done (or dry run), 1 stopped on a conflict or a semantic
+//! break in a squash-restacked result, 2 on error.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -97,11 +104,13 @@ pub fn run(args: RestackArgs) -> Result<ExitCode> {
     } else {
         print!("{}", report.to_text());
     }
-    Ok(if report.conflict.is_some() {
-        ExitCode::from(EXIT_CONFLICT)
-    } else {
-        ExitCode::SUCCESS
-    })
+    Ok(
+        if report.conflict.is_some() || report.check_failure.is_some() {
+            ExitCode::from(EXIT_CONFLICT)
+        } else {
+            ExitCode::SUCCESS
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -119,6 +128,8 @@ enum Action {
     /// The branch's own tip is already in `--onto` (squash-merged); left as is.
     Absorbed,
     Conflict,
+    /// A squash-restacked result failed `yonk check`; the branch did not move.
+    CheckFailed,
     /// Not attempted: a branch below it stopped on a conflict.
     Pending,
 }
@@ -133,6 +144,7 @@ impl Action {
             Action::WouldSquashRestack => "would-squash-restack",
             Action::Absorbed => "absorbed",
             Action::Conflict => "conflict",
+            Action::CheckFailed => "check-failed",
             Action::Pending => "pending",
         }
     }
@@ -176,6 +188,17 @@ struct Conflict {
     resume: Vec<String>,
 }
 
+/// A squash-restacked commit that `yonk check` rejected (or could not check).
+#[derive(Debug, Clone)]
+struct CheckFailure {
+    branch: String,
+    /// The restacked commit that was not adopted, so it can be inspected.
+    commit: String,
+    /// `(path, kind, symbol, message)`.
+    findings: Vec<(String, String, Option<String>, String)>,
+    error: Option<String>,
+}
+
 #[derive(Debug)]
 struct Report {
     onto_ref: String,
@@ -183,6 +206,7 @@ struct Report {
     dry_run: bool,
     steps: Vec<Step>,
     conflict: Option<Conflict>,
+    check_failure: Option<CheckFailure>,
 }
 
 impl Report {
@@ -216,13 +240,34 @@ impl Report {
                 "resume": c.resume,
             })
         });
+        let check = self.check_failure.as_ref().map(|c| {
+            json!({
+                "branch": c.branch,
+                "commit": c.commit,
+                "findings": c.findings.iter().map(|(path, kind, symbol, message)| json!({
+                    "path": path,
+                    "kind": kind,
+                    "symbol": symbol,
+                    "message": message,
+                })).collect::<Vec<_>>(),
+                "error": c.error,
+            })
+        });
+        let status = if self.conflict.is_some() {
+            "conflict"
+        } else if self.check_failure.is_some() {
+            "check-failed"
+        } else {
+            "ok"
+        };
         json!({
             "version": 1,
-            "status": if self.conflict.is_some() { "conflict" } else { "ok" },
+            "status": status,
             "dry_run": self.dry_run,
             "onto": { "ref": self.onto_ref, "commit": self.onto },
             "branches": steps,
             "conflict": conflict,
+            "check": check,
             "pushed": false,
         })
     }
@@ -299,6 +344,29 @@ impl Report {
             for cmd in &c.resume {
                 let _ = writeln!(s, "  {cmd}");
             }
+        }
+        if let Some(c) = &self.check_failure {
+            let n = c.findings.len();
+            let _ = writeln!(
+                s,
+                "check failed: {}: yonk check found {n} break{} in the restacked commit {}; {} left unchanged",
+                c.branch,
+                plural(n),
+                short(&c.commit),
+                c.branch
+            );
+            for (path, kind, _, message) in &c.findings {
+                let _ = writeln!(s, "  {path}: {kind}: {message}");
+            }
+            if let Some(e) = &c.error {
+                let _ = writeln!(s, "  the check could not run: {e}");
+            }
+            let _ = writeln!(s, "inspect with: git show {}", short(&c.commit));
+            let _ = writeln!(
+                s,
+                "fix it on {}, then run the same yonk restack again",
+                c.branch
+            );
         }
         if !self.dry_run {
             let _ = writeln!(s, "nothing was pushed");
@@ -391,6 +459,7 @@ fn restack(git: &Git, args: &RestackArgs) -> Result<Report> {
         dry_run: args.dry_run,
         steps,
         conflict: None,
+        check_failure: None,
     };
     if args.dry_run {
         plan_dry_run(&git, &mut report)?;
@@ -581,6 +650,42 @@ fn execute(git: &Git, top: &Path, checkouts: &Checkouts, report: &mut Report) ->
         };
         match result {
             RebaseResult::Done(new_tip) => {
+                if let Some(p) = &squash_parent {
+                    // Fail closed: a break, or a check that could not run,
+                    // keeps the branch (and everything above) where it was.
+                    let (findings, error) = match crate::check::check_three_way(
+                        &git.dir,
+                        p,
+                        &base,
+                        &report.steps[i].old_tip,
+                        &new_tip,
+                    ) {
+                        Ok(f) => (f, None),
+                        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+                    };
+                    if !findings.is_empty() || error.is_some() {
+                        let step = &mut report.steps[i];
+                        step.action = Action::CheckFailed;
+                        step.base = Some(base.clone());
+                        report.check_failure = Some(CheckFailure {
+                            branch: step.branch.clone(),
+                            commit: new_tip,
+                            findings: findings
+                                .iter()
+                                .map(|f| {
+                                    (
+                                        f.path.clone().unwrap_or_default(),
+                                        f.kind.label().to_string(),
+                                        Some(f.symbol.clone()).filter(|s| !s.is_empty()),
+                                        f.message.clone(),
+                                    )
+                                })
+                                .collect(),
+                            error,
+                        });
+                        break;
+                    }
+                }
                 let step = &report.steps[i];
                 move_branch(git, checkouts, &step.branch, &step.old_tip, &new_tip, &base)?;
                 let step = &mut report.steps[i];
