@@ -408,6 +408,30 @@ mod tests {
         (state == 0).then_some(out)
     }
 
+    /// The (ours, theirs) sections of the one conflict block in `text`.
+    fn hunk(text: &str) -> (String, String) {
+        let (mut ours, mut theirs) = (String::new(), String::new());
+        let mut state = 0;
+        for line in text.split_inclusive('\n') {
+            let marker = |c: &str| line.starts_with(&c.repeat(7));
+            state = match state {
+                0 if marker("<") => 1,
+                1 if marker("|") => 2,
+                1 | 2 if marker("=") => 3,
+                3 if marker(">") => 4,
+                s => {
+                    match s {
+                        1 => ours.push_str(line),
+                        3 => theirs.push_str(line),
+                        _ => {}
+                    }
+                    s
+                }
+            };
+        }
+        (ours, theirs)
+    }
+
     struct Case {
         name: &'static str,
         path: &'static str,
@@ -854,13 +878,91 @@ function z() {}
                 let r = run(path, base, o, t);
                 let text = r.outcome.text();
                 let ctx = format!("{name} (ours deletes: {deleter_is_ours}):\n{text}");
-                assert!(r.outcome.conflicts() >= 1, "{ctx}");
+                assert_eq!(r.outcome.conflicts(), 1, "{ctx}");
                 assert_eq!(r.strategy, MergeStrategy::Entity, "{ctx}");
+                assert_eq!(r.entities.map(|e| e.conflicted), Some(1), "{ctx}");
                 assert!(r.refused_clean, "{ctx}");
                 for (ours, want) in [(true, o), (false, t)] {
                     let got = pick(text, ours).unwrap_or_else(|| panic!("markers: {ctx}"));
                     assert!(parse_entities(*lang, &got).is_ok(), "{ctx}\n{got}");
                     assert_eq!(got, want, "pick ours={ours}: {ctx}");
+                }
+                // The block: the deleter's side holds none of the container,
+                // the keeper's holds its header and the new member.
+                let (h_ours, h_theirs) = hunk(text);
+                let (del, keep) = if deleter_is_ours {
+                    (h_ours, h_theirs)
+                } else {
+                    (h_theirs, h_ours)
+                };
+                for gone in ["describe('b'", "class C", "  it('p'"] {
+                    assert!(!del.contains(gone), "{gone} in deleter side: {ctx}");
+                }
+                let (header, member) = match *lang {
+                    Language::JavaScript => ("describe('b'", "it('y'"),
+                    Language::Python => ("class C", "def g("),
+                    _ => ("class C", "g()"),
+                };
+                assert!(keep.contains(header), "header in keeper side: {ctx}");
+                assert!(keep.contains(member), "member in keeper side: {ctx}");
+            }
+        }
+    }
+
+    /// The deleter edits the container's *next* neighbour; the keeper's own
+    /// edit outside the container still merges around the one block.
+    #[test]
+    fn deleter_edits_next_neighbour_is_one_block() {
+        let add_y = |s: &str| {
+            s.replace(
+                "    foo()\n  })\n",
+                "    foo()\n  })\n\n  it('y', function(){\n    bar()\n  })\n",
+            )
+        };
+        let deleter = SUITE_NO_B.replace("it('q', function(){\n", "it('q', function(){\n    q()\n");
+        let keeper = add_y(SUITE);
+        // The second keeper also edits outside the container.
+        let keeper_out = keeper.replace("describe('a'", "describe('A'");
+        for (keeper, outside) in [(keeper.as_str(), false), (keeper_out.as_str(), true)] {
+            for deleter_is_ours in [true, false] {
+                let (o, t) = if deleter_is_ours {
+                    (deleter.as_str(), keeper)
+                } else {
+                    (keeper, deleter.as_str())
+                };
+                let r = run("t.js", SUITE, o, t);
+                let text = r.outcome.text();
+                let ctx = format!("ours deletes: {deleter_is_ours}:\n{text}");
+                assert_eq!(r.outcome.conflicts(), 1, "{ctx}");
+                assert_eq!(r.entities.map(|e| e.conflicted), Some(1), "{ctx}");
+                let (h_ours, h_theirs) = hunk(text);
+                let (del, keep) = if deleter_is_ours {
+                    (h_ours, h_theirs)
+                } else {
+                    (h_theirs, h_ours)
+                };
+                assert!(!del.contains("describe('b'"), "{ctx}");
+                assert!(
+                    keep.contains("describe('b'") && keep.contains("it('y'"),
+                    "{ctx}"
+                );
+                if outside {
+                    // The keeper's outside edit merged around the block.
+                    assert!(!keep.contains("describe('A'"), "{ctx}");
+                    assert!(text.contains("describe('A'"), "{ctx}");
+                }
+                // The deleter's edit to the next container merges outside
+                // the block, so each pick is its side's file plus that edit.
+                for ours in [true, false] {
+                    let got = pick(text, ours).unwrap_or_else(|| panic!("markers: {ctx}"));
+                    assert!(parse_entities(Language::JavaScript, &got).is_ok(), "{ctx}");
+                    assert!(got.contains("    q()\n"), "{ctx}");
+                    assert_eq!(
+                        got.contains("describe('b'"),
+                        ours != deleter_is_ours,
+                        "{ctx}"
+                    );
+                    assert_eq!(got.contains("describe('A'"), outside, "{ctx}");
                 }
             }
         }
