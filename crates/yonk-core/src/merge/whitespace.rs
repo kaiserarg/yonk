@@ -49,8 +49,8 @@
 //! yonk-o9vv, see [`slide_deletions`]): deleting the empty line of
 //! `\t\t\n\n` is deleting its tab line, give or take whitespace. A pure
 //! insertion slides the same way (bead yonk-d0ai, see
-//! [`slide_insertions`]), more strictly: only over keyed lines, and never
-//! past a line the other side changed.
+//! [`slide_insertions`]), more strictly: only over keyed lines. Neither
+//! slide passes a line the other side changed.
 //!
 //! Among clean alignments that preserve the first result's ordered content
 //! lines, prefer one with ours plus theirs minus base blank lines. Otherwise
@@ -329,7 +329,10 @@ fn merge_aligned<'a>(
 /// to the nearest place where it either deletes exactly the base lines a
 /// deletion of `other` deletes or touches no change of `other`. The slid
 /// side holds, line for line, lines with the same keys as `side` (only
-/// whitespace changes), so merging it means the same. The replacements
+/// whitespace changes), so merging it means the same. The slide never
+/// passes over a base line `other` changed, nor over a point inside the
+/// window where `other` inserts (which of the equal lines `other` meant is
+/// unknowable), except for the exact matching deletion. The replacements
 /// for `side`'s lines ([`splice`]); empty when no deletion needs or allows
 /// a slide.
 fn slide_deletions(
@@ -341,6 +344,21 @@ fn slide_deletions(
     let fits = |r: &std::ops::Range<usize>| {
         !other.iter().any(|(oa, _)| touches(r, oa))
             || other.iter().any(|(oa, os)| oa == r && os.is_empty())
+    };
+    // Sliding `a` to `r` passes over base lines `a.start.min(r.start)..
+    // a.end.max(r.end)`: `other` must not change any of them nor insert
+    // strictly inside, except by the exact matching deletion.
+    let clear = |a: &std::ops::Range<usize>, r: &std::ops::Range<usize>| {
+        let (lo, hi) = (a.start.min(r.start), a.end.max(r.end));
+        other.iter().all(|(oa, os)| {
+            if oa == r && os.is_empty() {
+                true
+            } else if oa.is_empty() {
+                oa.start <= lo || oa.start >= hi
+            } else {
+                oa.end <= lo || oa.start >= hi
+            }
+        })
     };
     let mut repl: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     for (i, (a, s)) in hunks.iter().enumerate() {
@@ -358,12 +376,16 @@ fn slide_deletions(
             if !down && !up {
                 break;
             }
-            if down && fits(&(a.start + k..a.end + k)) {
+            let (dr, ur) = (
+                a.start + k..a.end + k,
+                a.start.wrapping_sub(k)..a.end.wrapping_sub(k),
+            );
+            if down && fits(&dr) && clear(a, &dr) {
                 let lines = &b[a.start..a.start + k];
                 found = Some((s.start..s.start + k, lines));
                 break;
             }
-            if up && fits(&(a.start - k..a.end - k)) {
+            if up && fits(&ur) && clear(a, &ur) {
                 let lines = &b[a.end - k..a.end];
                 found = Some((s.start - k..s.start, lines));
                 break;
@@ -1505,6 +1527,37 @@ mod tests {
         let o = "def f():\n    a(2)\n    x(1)\n    x( 1 )\n    b()\n";
         let t = "def f():\n    a()\n    x( 1 )\n    b()\n";
         assert_eq!(run([b, o, t], Language::Python), None);
+    }
+
+    /// Bead yonk-n4eh: a deletion never slides over a base line the other
+    /// side changed or inserted inside.
+    #[test]
+    fn deletions_do_not_slide_over_changed_lines() {
+        // Equal keys, different bytes, so a slide really rewrites theirs.
+        let x = ["  x(1);\n", "  x( 1 );\n", "  x(  1 );\n", "  x(   1 );\n"];
+        let wrap = |body: &str| format!("function f() {{\n  a();\n{body}  b();\n}}\n");
+        // (lines, deleted by theirs, changed by ours, ours inserts after it
+        // instead of editing): before the fix each merged cleanly.
+        let cases = [
+            (3, 2, 1, true),
+            (4, 0, 1, false),
+            (4, 3, 2, false),
+            (4, 3, 2, true),
+        ];
+        for (n, (k, d, e, ins)) in cases.into_iter().enumerate() {
+            let b = wrap(&x[..k].concat());
+            let t = wrap(&(0..k).filter(|j| *j != d).map(|j| x[j]).collect::<String>());
+            let o = (0..k)
+                .map(|j| match (j == e, ins) {
+                    (false, _) => x[j].to_string(),
+                    (true, true) => format!("{}  y();\n", x[j]),
+                    (true, false) => "  x(2);\n".to_string(),
+                })
+                .collect::<String>();
+            let o = wrap(&o);
+            assert_eq!(run([&b, &o, &t], Language::JavaScript), None, "case {n}");
+            assert_eq!(run([&b, &t, &o], Language::JavaScript), None, "case {n}");
+        }
     }
 
     /// Bead yonk-d0ai: theirs inserts an empty line before a tab-only
