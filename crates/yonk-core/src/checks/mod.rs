@@ -432,7 +432,7 @@ const THREAD_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// How many threads [`check_merge`] should analyze `files` on: one per
 /// core, at most one per file in a supported language and
-/// [`MAX_THREADS`], and 1 for a small merge.
+/// [`MAX_THREADS`], and 1 for a small merge or an overloaded machine.
 fn analysis_threads(files: &[FileVersions]) -> usize {
     let (mut parsed, mut bytes) = (0usize, 0usize);
     for f in files {
@@ -447,10 +447,15 @@ fn analysis_threads(files: &[FileVersions]) -> usize {
     if parsed < 2 || bytes < PARALLEL_MIN_BYTES {
         return 1;
     }
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(MAX_THREADS)
-        .min(parsed)
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    analysis_workers(parsed, cores)
+}
+
+fn analysis_workers(parsed: usize, cores: usize) -> usize {
+    if cores <= 1 || !crate::parse::load_allows_threads(cores, crate::parse::load_average()) {
+        return 1;
+    }
+    cores.min(MAX_THREADS).min(parsed)
 }
 
 /// One file's analysis: `None` for an unsupported language, an oversized
@@ -1561,6 +1566,16 @@ mod parallel_tests {
         assert_eq!(analysis_threads(&big_files), 1, "one parsable file");
         let empty: [FileVersions; 0] = [];
         assert!(analyze_files(&empty, 4).is_empty());
+    }
+
+    #[test]
+    fn analysis_load_guard_uses_all_available_cores() {
+        let workers = |load| crate::parse::with_load_average(load, || analysis_workers(2, 4));
+        assert_eq!(workers(Some(4.0)), 1);
+        assert_eq!(workers(Some(8.0)), 1);
+        assert_eq!(workers(Some(3.9)), 2);
+        assert_eq!(workers(None), 2);
+        assert_eq!(workers(Some(f64::NAN)), 2);
     }
 
     /// Timing for the PR: `cargo test -p yonk-core --release
