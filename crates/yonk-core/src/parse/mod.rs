@@ -540,7 +540,12 @@ fn threads_pay(
     let Some(cores) = cores.filter(|&n| n > 1) else {
         return false;
     };
-    match load().filter(|l| l.is_finite() && *l >= 0.0) {
+    load_allows_threads(cores, load())
+}
+
+/// Compare load to available cores before applying any worker caps.
+pub(crate) fn load_allows_threads(cores: usize, load: Option<f64>) -> bool {
+    match load.filter(|l| l.is_finite() && *l >= 0.0) {
         // Precision loss only past 2^52 cores.
         #[allow(clippy::cast_precision_loss)]
         Some(load) => load < cores as f64 * MAX_LOAD_PER_CORE,
@@ -551,7 +556,7 @@ fn threads_pay(
 /// The machine's 1-minute load average, or `None` where it cannot be read
 /// cheaply: read from `/proc/loadavg` on Linux and Android (one small file,
 /// no new dependency), `None` elsewhere. Never panics.
-fn load_average() -> Option<f64> {
+pub(crate) fn load_average() -> Option<f64> {
     #[cfg(test)]
     if let Some(load) = LOAD_OVERRIDE.with(std::cell::Cell::get) {
         return load;
