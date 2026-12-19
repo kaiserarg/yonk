@@ -307,6 +307,30 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
                             member.label = label;
                             display(lang, &mut member);
                         }
+                        if class.label == "suite" {
+                            // A split suite's closers come after its last
+                            // member: close each enclosing nested suite, then
+                            // the suite itself.
+                            let mut levels: Vec<usize> = (0..class.members.len())
+                                .filter(|&k| {
+                                    short
+                                        .strip_prefix(class.members[k].short.as_str())
+                                        .is_some_and(|rest| rest.starts_with('.'))
+                                })
+                                .collect();
+                            levels
+                                .sort_by_key(|&k| std::cmp::Reverse(class.members[k].short.len()));
+                            let ends = suite_closers(entities.get(i + 1), src, levels.len() + 1);
+                            for (j, end) in ends.into_iter().enumerate() {
+                                match levels.get(j) {
+                                    Some(&k) => extend(&mut class.members[k], end, src, index),
+                                    None => extend(class, end, src, index),
+                                }
+                            }
+                            class.members.push(member);
+                            extend(class, e.span.end, src, index);
+                            continue;
+                        }
                         // An arm of a method's match (`run.Cmd::A`): the
                         // method's range runs to its own closing brace.
                         if let Some(method) = class.members.iter_mut().rev().find(|m| {
@@ -407,6 +431,44 @@ fn balanced_close(mut open: i64, next: Option<&Entity>, src: &str) -> Option<usi
         }
     }
     None
+}
+
+/// Whether `t` is a non-empty line of only closers and separators.
+fn closer_only(t: &str) -> bool {
+    let t = t.trim();
+    !t.is_empty() && t.chars().all(|c| "})];, \t".contains(c))
+}
+
+/// Line ends of the first `levels` closing braces in the interstitial `next`,
+/// innermost first. Stops at the first line that is not only closers.
+fn suite_closers(next: Option<&Entity>, src: &str, levels: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let Some(next) = next.filter(|n| n.kind == EntityKind::Interstitial) else {
+        return out;
+    };
+    let Some(text) = src.get(next.span.clone()) else {
+        return out;
+    };
+    let mut pos = next.span.start;
+    for l in text.split_inclusive('\n') {
+        pos += l.len();
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if !closer_only(t) {
+            break;
+        }
+        for _ in t.bytes().filter(|&b| b == b'}') {
+            if out.len() < levels {
+                out.push(pos);
+            }
+        }
+        if out.len() >= levels {
+            break;
+        }
+    }
+    out
 }
 
 /// The end of the first non-blank line of `next` when it is an interstitial
@@ -523,6 +585,58 @@ mod tests {
         let mut out = String::new();
         outline(Language::from_path(Path::new(path)), src).render(path, false, &mut out);
         out
+    }
+
+    #[test]
+    fn split_suite_reaches_own_closer() {
+        let src = "describe('res', function(){\n  it('a', function(){\n  })\n  describe('inner', function(){\n    it('b', function(){\n    })\n  })\n})\n";
+        for path in ["a.js", "a.ts"] {
+            assert_eq!(
+                render(path, src),
+                "suite describe('res') 1-8\n  case it('a') 2-3\n  suite describe('inner') 4-7\n  case describe('inner').it('b') 5-6\n",
+                "{path}"
+            );
+            let Outline::Entities { items, .. } =
+                outline(Language::from_path(Path::new(path)), src)
+            else {
+                panic!("no outline");
+            };
+            assert_eq!(&src[items[0].bytes.clone()], src);
+        }
+    }
+
+    #[test]
+    fn split_suite_three_levels_and_odd_closers() {
+        let src = "describe('a', function(){\n  describe('b', function(){\n    describe('c', function(){\n      it('d', function(){\n      });\n    });\n\n  });\n});\n";
+        for path in ["a.js", "a.ts"] {
+            let out = render(path, src);
+            assert!(out.starts_with("suite describe('a') 1-9\n"), "{out}");
+            assert!(out.contains("suite describe('b') 2-8\n"), "{out}");
+            assert!(
+                out.contains("suite describe('b').describe('c') 3-6\n"),
+                "{out}"
+            );
+        }
+        // Two closers on one line: both levels end on that line.
+        let text = "  }) })\n})\n";
+        let inter = Entity {
+            kind: EntityKind::Interstitial,
+            name: String::new(),
+            span: 0..text.len(),
+        };
+        assert_eq!(suite_closers(Some(&inter), text, 3), [8, 8, 11]);
+        assert_eq!(suite_closers(Some(&inter), text, 1), [8]);
+        // A non-closer line stops the walk.
+        let text = "  })\n  // c\n})\n";
+        let inter = Entity {
+            span: 0..text.len(),
+            ..inter
+        };
+        assert_eq!(suite_closers(Some(&inter), text, 2), [5]);
+        // A comment between closers: no level extended past it.
+        let src = "describe('a', function(){\n  describe('b', function(){\n    it('d', function(){\n    })\n  })\n  // c\n})\n";
+        let out = render("a.js", src);
+        assert!(out.contains("suite describe('b') 2-5\n"), "{out}");
     }
 
     #[test]
