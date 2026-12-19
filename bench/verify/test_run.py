@@ -308,7 +308,6 @@ def git(repo, *args):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-@unittest.skipUnless(find_yonk() and shutil.which("pytest"), "needs a built yonk and pytest")
 class Deselect(unittest.TestCase):
     def repo(self, **extra):
         return run.Repo({"name": "r", **extra}, Path("/tmp/x"), "yonk")
@@ -341,6 +340,7 @@ class Deselect(unittest.TestCase):
         self.assertIn("tests/test_utils.py::test_echo_via_pager", click["deselect"])
 
 
+@unittest.skipUnless(find_yonk() and shutil.which("pytest"), "needs a built yonk and pytest")
 class EndToEnd(unittest.TestCase):
     """A two-module repo whose last commit adds `mul` with its test: the
     revert case breaks `tests/test_calc.py` only, and verify must catch it
