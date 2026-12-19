@@ -535,6 +535,72 @@ changed member to nearly every test. Shortest paths, taken from
 - `FixedOffsetZone.constructor` and an accessor with a setter stay with the
   class by design, so that case is a whole-class change (54/58).
 
+## 2026-12-19: end to end with narrowed conflict hunks (bead yonk-qaab)
+
+The 2026-12-14 o200k run again, now that Yonk shows only the lines that
+differ in a conflict hunk (beads yonk-h5zr and yonk-pl0z). This run:
+`bench/e2e/results-narrowed.json` (`results.json` and `results-o200k.json`
+stay as older sections cite them).
+
+Setup: release `yonk` built from `main` `819deb2`, git 2.43.0, go 1.24.7,
+Python 3.13, a shared 4-CPU container, o200k_base tokens
+(`bench/tokens/node_modules` installed), one `run.py` per repo joined with
+`--combine`. Same settings as the 12-14 run: prometheus `--cases 5`, etcd
+`--scan 850`, containerd `--scan 400`, terraform `--scan 750 --cases 2`, the
+others at their `repos.toml` defaults. prometheus was cloned with
+`--shallow-since=2024-01-01` (all its merges measured are newer). Every repo
+was re-run; none is left out.
+
+Tokens: o200k_base. Cases: merges where git or Yonk left a conflict and the human merge builds green.
+
+| Repo | Cases | Median time to green, git / Yonk (s) | Total time, git / Yonk (s) | Median tokens, git / Yonk | Total tokens, git / Yonk | Tokens saved | Red first builds, git / Yonk | Caught breaks | Yonk breaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| all repos | 27 | 5.94 / 6.95 | 189.71 / 200.04 | 1,088 / 608 | 81,147 / 37,908 | 53.3% | 2 / 2 | 0 | 0 |
+| pallets/click | 8 | 5.53 / 5.98 | 46.75 / 46.97 | 634.5 / 425.5 | 11,641 / 9,221 | 20.8% | 0 / 0 | 0 | 0 |
+| docker/compose | 1 | 3.84 / 3.53 | 3.84 / 3.53 | 3,876 / 751 | 3,876 / 751 | 80.6% | 0 / 0 | 0 | 0 |
+| containerd/containerd | 1 | 6.68 / 7.97 | 6.68 / 7.97 | 5,824 / 0 | 5,824 / 0 | 100.0% | 0 / 0 | 0 | 0 |
+| etcd-io/etcd | 1 | 4.59 / 3.99 | 4.59 / 3.99 | 726 / 703 | 726 / 703 | 3.2% | 0 / 0 | 0 | 0 |
+| pallets/flask | 5 | 0.11 / 0.28 | 1.05 / 1.46 | 714 / 483 | 6,388 / 1,926 | 69.8% | 0 / 0 | 0 | 0 |
+| helm/helm | 4 | 8.04 / 9.6 | 37.05 / 39.89 | 1,260 / 433.5 | 7,495 / 1,787 | 76.2% | 0 / 0 | 0 | 0 |
+| prometheus/prometheus | 5 | 8.58 / 11.22 | 50.67 / 60.45 | 3,669 / 1,391 | 29,665 / 23,280 | 21.5% | 2 / 2 | 0 | 0 |
+| hashicorp/terraform | 2 | 19.54 / 17.89 | 39.08 / 35.78 | 7,766 / 120 | 15,532 / 240 | 98.5% | 0 / 0 | 0 | 0 |
+
+- pallets/flask: 22 merges skipped (human merge builds red 22).
+- helm/helm: 1 merge skipped (human merge builds red 1).
+
+- **Totals: git is unchanged at 81,147 tokens; Yonk goes from 38,596 to
+  37,908 (-688), so tokens saved move from 52.4% to 53.3%.** The whole gain
+  is in flask (Yonk 2,614 to 1,926, 59.1% to 69.8%): `153433f61258` 163 to 0
+  (its file now merges cleanly), `97c830190ff8` 789 to 616, `73739a29f4c1`
+  659 to 483, `ed5b24041741` 489 to 313. All 4 are green first time with
+  nothing differing from the human's merge. In 153433f61258 Yonk used to
+  leave one file conflicted and now merges it; its result is identical to
+  the human's file (`differs_from_human` is empty) and the build is green. I
+  did not diff the other three by hand: their conflicted-file counts also fell
+  by one, and each is the same kind of case.
+- **Every other case is token-for-token identical to the 12-14 run**,
+  including conflicted files and hunks (click, compose, containerd, etcd,
+  helm, terraform, prometheus). Narrowing did not move their totals, so
+  those hunks were already minimal, or the cost is dominated by the human's
+  answer that the agent writes, which narrowing doesn't shrink.
+- **prometheus `f6beddd492fd`, before and after: no change.** git 14 files,
+  32 hunks, 19,664 tokens; Yonk 13 files, 29 hunks, 18,117 tokens, both runs.
+  The per-file token split is not stored in the results, so I can't report
+  new Yonk tokens for `promql/engine_test.go` and `unquoted_utf8_test.go`;
+  the case total being unchanged means their narrowing did not lower this
+  case's cost. `cmd/prometheus/features_test.go` is not in the stored
+  per-case data either; `bench/smoke/thresholds.toml` still carries it as the
+  known false clean merge. prometheus overall: 29,665 / 23,280, 21.5% saved.
+- **Median tokens:** 1,088 git / 608 Yonk over all 27 cases (620 before).
+- **Breaks:** 2 red first builds each way (both prometheus), 0 caught
+  breaks, 0 Yonk breaks. No Yonk break, no case where Yonk left fewer
+  conflicted files other than the four flask ones above, all green.
+- **Tokens vs git:** no repo costs more with Yonk than with git. Smallest
+  gains: helm `a6179d0dd1f5` (608 vs 618), etcd (703 vs 726) and
+  prometheus `6bb984de52e7` (1,079 vs 1,088), where both tools leave the
+  same hunk.
+- Times are not comparable with 12-14 (a lighter machine, warm caches): Yonk is 5.4% slower in total (200.04 vs 189.71 s; median 6.95 vs 5.94 s), time to green is the build, as before.
+
 ## 2026-12-14: end to end with o200k tokens, plus etcd, terraform, containerd (bead yonk-5ml7)
 
 The yonk-slg.68 run below again, this time with o200k_base token counts
