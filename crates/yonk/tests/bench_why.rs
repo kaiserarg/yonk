@@ -633,3 +633,46 @@ fn kept_repo_driver_is_its_own_reason() {
     assert_eq!(v["why"]["counts"]["repo_attribute"], 1);
     assert_eq!(v["why"]["counts"]["unsupported_file"], 0);
 }
+
+#[test]
+fn ipython_repeated_imports_resolve_only_the_safe_file() {
+    // Trimmed 79c9bc8 plus a control with incompatible edits to the same assertion.
+    let mut sb = Sandbox::new("ipython");
+    let safe = "test_magic.py";
+    let clash = "clash.py";
+    let base = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/base.py");
+    let ours = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/ours.py");
+    let theirs = include_str!("../../../tests/fixtures/py_imports_repeated_from_key/theirs.py");
+    let expected =
+        include_bytes!("../../../tests/fixtures/py_imports_repeated_from_key/expected.py");
+    let commit_pair = |sb: &mut Sandbox, text: &str, assertion: &str, msg: &str| {
+        let changed = text.replace("assert actual == expected", assertion);
+        sb.apply(
+            &[
+                (safe, Some(text.as_bytes())),
+                (clash, Some(changed.as_bytes())),
+            ],
+            msg,
+        );
+    };
+    commit_pair(&mut sb, base, "assert actual == expected", "base");
+    sb.git(&["checkout", "-q", "-b", "side"]);
+    commit_pair(&mut sb, theirs, "assert actual == []", "theirs");
+    sb.git(&["checkout", "-q", "main"]);
+    commit_pair(&mut sb, ours, "assert actual == [1]", "ours");
+    let out = sb.git_out(&["merge", "--no-edit", "side"]);
+    assert_eq!(out.status.code(), Some(1));
+    sb.apply(
+        &[(safe, Some(expected)), (clash, Some(expected))],
+        "resolve",
+    );
+
+    let report = sb.bench_json();
+    let replay = &report["merges"][0];
+    assert_eq!(
+        replay["removed_vs_human"],
+        serde_json::json!([{"path": safe, "matches_human": true}])
+    );
+    assert_eq!(report["why"]["files"], 1);
+    assert_eq!(replay["why"][0]["path"], clash);
+}
