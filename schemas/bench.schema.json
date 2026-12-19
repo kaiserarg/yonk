@@ -42,7 +42,7 @@
         "removed_differ_human": { "$ref": "#/$defs/count" },
         "by_kind": {
           "type": "object",
-          "required": ["code", "lockfile", "changelog", "config", "docs", "other"],
+          "required": ["code", "lockfile", "changelog", "config", "docs", "generated", "other"],
           "additionalProperties": false,
           "properties": {
             "code": { "$ref": "#/$defs/kind_counts" },
@@ -50,13 +50,14 @@
             "changelog": { "$ref": "#/$defs/kind_counts" },
             "config": { "$ref": "#/$defs/kind_counts" },
             "docs": { "$ref": "#/$defs/kind_counts" },
+            "generated": { "$ref": "#/$defs/kind_counts" },
             "other": { "$ref": "#/$defs/kind_counts" }
           }
         },
         "by_file": {
           "type": "object",
           "description": "Per kind, the conflicted files by name (every GitHub Actions workflow counts as `.github/workflows/*`), most git conflicts first; each kind's entries sum to its by_kind counts.",
-          "required": ["code", "lockfile", "changelog", "config", "docs", "other"],
+          "required": ["code", "lockfile", "changelog", "config", "docs", "generated", "other"],
           "additionalProperties": false,
           "properties": {
             "code": { "$ref": "#/$defs/file_counts" },
@@ -64,6 +65,7 @@
             "changelog": { "$ref": "#/$defs/file_counts" },
             "config": { "$ref": "#/$defs/file_counts" },
             "docs": { "$ref": "#/$defs/file_counts" },
+            "generated": { "$ref": "#/$defs/file_counts" },
             "other": { "$ref": "#/$defs/file_counts" }
           }
         },
