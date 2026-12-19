@@ -1026,10 +1026,17 @@ it "differs from the human", so it is left out (`--exclude`).
   `--why` run below says why: `same_entity_both_sides` (both sides edit the
   same function) is Yonk's biggest fixable bucket, and Mergiraf merges inside
   a function at the syntax-tree level.
+  [`bench/STACKED_PRS_AND_MERGIRAF.md`](bench/STACKED_PRS_AND_MERGIRAF.md#human-merges-the-45-code-files-mergiraf-merges-and-yonk-leaves)
+  sorts the 45 code files Mergiraf merges and Yonk leaves into buckets: 18 of
+  them differ from the human merge, and only bucket B (delete vs
+  whitespace-only edit) is a safe fix for Yonk.
 - **On the agent PRs, weave removes 11 to Yonk's 2.** 8 are next.js
   stacked-PR files (Go `decide_test.go`, TS `switchyard-route-table.ts`,
   JSON test data), 3 grafana test files: files both sides of a PR stack
-  edited, which Yonk leaves conflicted. Not yet triaged with `--why`. Weave
+  edited, which Yonk leaves conflicted. [Triaged](bench/STACKED_PRS_AND_MERGIRAF.md#agent-prs-the-9-files-weave-merges-and-yonk-leaves):
+  all 9 files share one shape, a PR stacked on a squash-merged parent, where
+  weave takes the longer side. The fix is a restack step, not a driver rule
+  ([`bench/STACKED_PR_RESTACK.md`](bench/STACKED_PR_RESTACK.md)). Weave
   also adds 6 conflicts and has 1 differing result there; Yonk has none.
 - **Speed is a wash.** All three run in about the same time per repo (the
   replay, not the driver, dominates: worktrees and git's own merge), so this
