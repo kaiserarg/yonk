@@ -723,12 +723,8 @@ fn normalize_test_call(body: String, name: &str) -> String {
     if callee.is_empty() || !callee.bytes().all(|b| is_ident_byte(b) || b == b'%') {
         return body;
     }
-    let callee = callee.replace("%2E", ".");
-    let lit = lit
-        .replace("%2E", ".")
-        .replace("%2F", "/")
-        .replace("%2523", "#")
-        .replace("%25", "%");
+    let callee = crate::parse::unescape_key(callee);
+    let lit = crate::parse::unescape_key(lit);
     for q in ['\'', '"', '`'] {
         let head = format!("{callee}({q}{lit}{q}");
         if let Some(pos) = body.find(&head) {
@@ -1643,6 +1639,19 @@ describe('new_t1', function(){
                 "describe('x').it%2Eonly('a%2Fb')"
             ),
             "  \u{0}, () => {\n"
+        );
+        // `#` and a literal `%23` in a title are different keys.
+        assert_eq!(
+            n("it('a#b', f)\n", "describe('s').it('a%23b')"),
+            "\u{0}, f)\n"
+        );
+        assert_eq!(
+            n("it('a%23b', f)\n", "describe('s').it('a%2523b')"),
+            "\u{0}, f)\n"
+        );
+        assert_eq!(
+            n("it('a%23b', f)\n", "describe('s').it('a%23b')"),
+            "it('a%23b', f)\n"
         );
         // Not the head of that call, or not a test key: unchanged.
         for (body, name) in [

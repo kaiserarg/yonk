@@ -198,11 +198,14 @@ pub(crate) trait LanguagePack: Sync {
     /// Display only: how `outline`, `find` and `show` print the name of an
     /// entity keyed `name` and labelled `label` (its
     /// [`LanguagePack::container_label`], [`LanguagePack::member_label`] or
-    /// kind's own label), when it differs from the key. TS/JS test suites
-    /// and cases escape `.` and `/` in their keys; this undoes it. `None`
+    /// kind's own label), when it differs from the key. Statement keys escape
+    /// `%` and `#` (`%25`, `%23`), and TS/JS test suites and cases also `.`
+    /// and `/`; this undoes it (see [`unescape_key`]). `None`
     /// keeps the key. Never consulted by the merge.
     fn display_name(&self, label: &str, name: &str) -> Option<String> {
-        let _ = (label, name);
+        if label == "stmt" && name.contains('%') {
+            return Some(unescape_key(name));
+        }
         None
     }
 
@@ -1077,7 +1080,8 @@ fn number_repeated_statements(items: &mut [Item], seen: &HashMap<String, usize>)
 }
 
 /// Normalize the key of a top-level statement: whitespace runs collapse to
-/// one space, and `#` is escaped so a key never looks like the parser's `#n`
+/// one space, `%` is escaped as `%25` and `#` as `%23` (in that order, so the
+/// escaping is one-to-one) so a key never looks like the parser's `#n`
 /// duplicate suffix. `None` for an empty or multi-line key, which is not
 /// stable enough to match by.
 pub(crate) fn statement_key(raw: &str) -> Option<String> {
@@ -1086,9 +1090,32 @@ pub(crate) fn statement_key(raw: &str) -> Option<String> {
     }
     let words: Vec<String> = raw
         .split_whitespace()
-        .map(|w| w.replace('#', "%23"))
+        .map(|w| w.replace('%', "%25").replace('#', "%23"))
         .collect();
     Some(words.join(" "))
+}
+
+/// Undo the key escapes (`%23` `#`, `%25` `%`, `%2E` `.`, `%2F` `/`) in one
+/// left-to-right pass, so an escaped `%` is never read as the start of
+/// another escape. Any other `%` stays as written.
+pub(crate) fn unescape_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let mut rest = key;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let (ch, skip) = match tail.get(1..3) {
+            Some("23") => ('#', 3),
+            Some("25") => ('%', 3),
+            Some("2E") => ('.', 3),
+            Some("2F") => ('/', 3),
+            _ => ('%', 1),
+        };
+        out.push(ch);
+        rest = &tail[skip..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Push a [`EntityKind::Statement`] item for `node` (spanning `start..` its

@@ -743,36 +743,15 @@ fn test_call_label(text: &str) -> Option<&'static str> {
 
 /// Display name of an entity labelled `label` keyed `name`
 /// ([`LanguagePack::display_name`]): a split suite or case's key with the
-/// [`test_key`] escapes undone (`describe('%2Esend(body)')` reads
+/// [`test_key`] escapes undone (a statement's `%23` and `%25` too) (`describe('%2Esend(body)')` reads
 /// `describe('.send(body)')`). Every part of such a key is a test key, so
 /// the whole name unescapes. `None` for any other entity or a name with
 /// nothing escaped.
 fn display_name(label: &str, name: &str) -> Option<String> {
-    if !matches!(label, "suite" | "case") || !name.contains('%') {
+    if !matches!(label, "suite" | "case" | "stmt") || !name.contains('%') {
         return None;
     }
-    Some(unescape_test_key(name))
-}
-
-/// Undo [`test_key`]'s escapes (`%2E`, `%2F`, `%25`) in one left-to-right
-/// pass, so an escaped `%` is never read as the start of another escape.
-fn unescape_test_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len());
-    let mut rest = key;
-    while let Some(i) = rest.find('%') {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i..];
-        let (ch, skip) = match tail.get(1..3) {
-            Some("2E") => ('.', 3),
-            Some("2F") => ('/', 3),
-            Some("25") => ('%', 3),
-            _ => ('%', 1),
-        };
-        out.push(ch);
-        rest = &tail[skip..];
-    }
-    out.push_str(rest);
-    out
+    Some(super::unescape_key(name))
 }
 
 /// `field` or `method` for an interface or object type member's source.
@@ -955,7 +934,7 @@ fn test_key(stmt: Node, src: &str) -> Option<String> {
     if key.ends_with(CALLEE_GROUP) {
         return None;
     }
-    Some(key.replace('%', "%25").replace('.', "%2E").replace('/', "%2F"))
+    Some(key.replace('.', "%2E").replace('/', "%2F"))
 }
 
 /// The statements of a suite call's callback body (the last argument, a
@@ -1077,7 +1056,7 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
         };
         // Words the suite already uses ("send" in `.send(body)` or in
         // "should send a string") say nothing about a rivalry.
-        let mut known = title_words(&unescape_key(suite));
+        let mut known = title_words(&super::unescape_key(suite));
         for e in base.iter() {
             if let Some((_, title)) = test_case_title(e).filter(|(s, _)| *s == suite) {
                 known.extend(title_words(&title));
@@ -1137,12 +1116,7 @@ fn test_case_title(e: &Entity) -> Option<(&str, String)> {
     if !(SUITES.contains(&callee) || CASES.contains(&callee)) {
         return None;
     }
-    Some((suite, unescape_key(rest.strip_suffix("')")?)))
-}
-
-/// Undo [`test_key`]'s escaping.
-fn unescape_key(key: &str) -> String {
-    key.replace("%2E", ".").replace("%2F", "/").replace("%25", "%")
+    Some((suite, super::unescape_key(rest.strip_suffix("')")?)))
 }
 
 /// The words of a test title that can name what it tests: lowercased
@@ -2029,12 +2003,14 @@ describe('res', function(){
             // `%` not followed by one of the escapes stays.
             ("case", "it('%2')", Some("it('%2')")),
             ("case", "it('%')", Some("it('%')")),
-            ("case", "it('%23')", Some("it('%23')")),
+            ("case", "it('%23')", Some("it('#')")),
+            ("case", "it('%2523')", Some("it('%23')")),
+            ("stmt", "app.get('%23x')", Some("app.get('#x')")),
+            ("stmt", "app.use(…)#1", None),
             ("case", "it('é%2E')", Some("it('é.')")),
             // Nothing escaped.
             ("suite", "describe('res')", None),
-            // Not a suite or case: a statement keeps its key as written.
-            ("stmt", "app.get('%2E')", None),
+            ("stmt", "app.get('%2E')", Some("app.get('.')")),
             ("class", "A", None),
         ];
         for &(label, name, want) in cases {
@@ -2055,5 +2031,13 @@ describe('res', function(){
             })
             .collect();
         assert_eq!(shown, ["describe('a.b/c%d')", "describe('a.b/c%d').it('x.y')"]);
+        let src = "describe('s', function(){\n  it('x#y', function(){})\n  it('x%23y', function(){})\n})\n";
+        let e = parse_entities(JS, src).unwrap();
+        let shown: Vec<_> = e
+            .iter()
+            .filter(|e| e.kind == Method)
+            .map(|e| JS.display_name("case", &e.name).unwrap())
+            .collect();
+        assert_eq!(shown, ["describe('s').it('x#y')", "describe('s').it('x%23y')"]);
     }
 }

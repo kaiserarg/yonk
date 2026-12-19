@@ -169,6 +169,30 @@ fn show_test_suites_and_cases() {
     );
 }
 
+/// A `#` in a statement title prints as `#`, not `%23`, and `show` finds it by
+/// either spelling; a literal `%23` stays distinct.
+#[test]
+fn show_hash_in_test_title() {
+    let dir = Temp::new("hash");
+    dir.write(
+        "a.test.js",
+        "it('issue #12', () => {});\nit('issue %2312', () => {});\n",
+    );
+    let out = stdout_ok(&yonk(&dir.0, &["outline", "a.test.js"]));
+    assert!(out.contains("it('issue #12')"), "{out}");
+    assert!(out.contains("it('issue %2312')"), "{out}");
+    for (target, line) in [
+        ("it('issue #12')", "it('issue #12', () => {});"),
+        ("it('issue %252312')", "it('issue %2312', () => {});"),
+    ] {
+        let shown = stdout_ok(&yonk(&dir.0, &["show", &format!("a.test.js::{target}")]));
+        assert!(shown.contains(line), "{target}: {shown}");
+    }
+    // The second title's display name equals the first's key: ambiguous, and says so.
+    let amb = yonk(&dir.0, &["show", "a.test.js::it('issue %2312')"]);
+    assert!(!amb.status.success());
+}
+
 #[test]
 fn show_missing_suggests_names() {
     let dir = Temp::new("missing");

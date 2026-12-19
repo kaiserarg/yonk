@@ -2029,3 +2029,45 @@ fn a_set_abort_flag_cancels_a_running_parse() {
         );
     }
 }
+
+#[test]
+fn hash_and_literal_percent_23_keep_distinct_keys() {
+    let js = "it('a#1', () => {});\nit('a%231', () => {});\n";
+    for lang in [Language::JavaScript, Language::TypeScript] {
+        assert_eq!(
+            named(lang, js),
+            [
+                (Statement, "it('a%231')".to_string()),
+                (Statement, "it('a%25231')".to_string())
+            ],
+            "{lang:?}"
+        );
+    }
+    let py = "log('#')\nlog('%23')\n";
+    assert_eq!(
+        named(Language::Python, py),
+        [
+            (Statement, "log('%23')".to_string()),
+            (Statement, "log('%2523')".to_string())
+        ]
+    );
+}
+
+#[test]
+fn unescape_key_inverts_the_escapes() {
+    for (raw, want) in [
+        ("%", "%"),
+        ("%2", "%2"),
+        ("%2523", "%23"),
+        ("é%23", "é#"),
+        ("a%", "a%"),
+        ("%é", "%é"),
+        ("%2E%2F%25", "./%"),
+    ] {
+        assert_eq!(unescape_key(raw), want, "{raw}");
+    }
+    for orig in ["a#b", "%23", "%", "100%25", "é%#", "%2E", "#%", "50%"] {
+        let esc = orig.replace('%', "%25").replace('#', "%23");
+        assert_eq!(unescape_key(&esc), orig);
+    }
+}
