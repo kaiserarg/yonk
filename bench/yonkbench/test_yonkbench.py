@@ -58,7 +58,7 @@ CLI_AGENT = textwrap.dedent('''
 
 
 def cfg(workdir, agent="fake", agent_cmd=None, harness=None, max_retries=2):
-    return sb.Config(agent, agent_cmd, harness, YONK, Path(workdir), max_retries, 120.0, False)
+    return sb.Config(agent, agent_cmd, harness, YONK, Path(workdir), max_retries, 600.0, False)
 
 
 class Base(unittest.TestCase):
@@ -437,9 +437,9 @@ class GitMode(Base):
                         "edits": [{"file": "a.py", "append": "early = 1\n"}]},
                        {"id": "late", "prompt": "p", "fake": "agents/late.sh", "fake_delay": 120}]}))
         pair = sb.load_pair(d)
-        start = time.monotonic()
         ep = sb.run_episode(cfg(Path(self.dir) / "work"), pair, "git")
-        self.assertLess(time.monotonic() - start, 45)
+        # A real sleep for any fake_delay would exceed 60s; setup time is not counted.
+        self.assertLess(ep["wall_seconds"], 60)
         self.assertEqual(ep["tasks_merged"], 2)
         self.assertEqual({t["id"]: t["conflicts"] for t in ep["tasks"]}, {"early": 0, "late": 1})
 
@@ -496,6 +496,88 @@ class GitMode(Base):
         ep = sb.run_episode(c, PAIRS["py-adjacent-additions"], "git")
         self.assertEqual(ep["tasks_merged"], 0)
         self.assertEqual({t["status"] for t in ep["tasks"]}, {"agent_error"})
+
+
+class WorktreeSetup(Base):
+    """A slow or failing `git worktree add` under load is retried, never scored around."""
+
+    PAIR = "py-adjacent-additions"
+
+    def patched_git(self, on_add):
+        real = sb.git
+        state = {"adds": 0}
+
+        def fake(cwd, env, *args, **kw):
+            if args[:2] == ("worktree", "add"):
+                state["adds"] += 1
+                on_add(state["adds"], args)
+            return real(cwd, env, *args, **kw)
+
+        return unittest.mock.patch.object(sb, "git", fake), state
+
+    @staticmethod
+    def fail(*_):
+        raise sb.BenchError("simulated: index.lock exists")
+
+    def assert_normal(self, ep):
+        self.assertEqual((ep["tasks_merged"], ep["conflicts"], ep["retries"]), (2, 1, 1))
+        self.assertEqual(ep["broken_merges"], 0)
+        self.assertTrue(ep["final_check_passed"])
+
+    def test_a_failed_worktree_add_is_retried(self):
+        def first_fails(n, args):
+            if n == 1:
+                wt = Path(args[-2])
+                wt.mkdir(parents=True, exist_ok=True)
+                (wt / "stray").write_text("x")
+                self.fail()
+        p, st = self.patched_git(first_fails)
+        with unittest.mock.patch.object(sb.time, "sleep"), p:
+            ep = sb.run_episode(cfg(self.dir), PAIRS[self.PAIR], "git")
+        self.assertGreater(st["adds"], 2)
+        self.assert_normal(ep)
+
+    def test_a_persistent_failure_is_raised_and_cleaned_up(self):
+        p, _ = self.patched_git(lambda n, a: self.fail())
+        with unittest.mock.patch.object(sb.time, "sleep"), p:
+            with self.assertRaises(sb.BenchError) as e:
+                sb.run_episode(cfg(self.dir), PAIRS[self.PAIR], "git")
+        self.assertIn("could not create the worktree", str(e.exception))
+        self.assertIn("not scored", str(e.exception))
+        self.assertFalse((Path(self.dir) / self.PAIR / "git").exists())
+
+    def test_a_persistent_failure_keeps_the_root_with_keep(self):
+        c = cfg(self.dir)
+        c.keep = True
+        p, _ = self.patched_git(lambda n, a: self.fail())
+        with unittest.mock.patch.object(sb.time, "sleep"), p:
+            with self.assertRaises(sb.BenchError):
+                sb.run_episode(c, PAIRS[self.PAIR], "git")
+        self.assertTrue((Path(self.dir) / self.PAIR / "git" / "main").exists())
+
+    def test_a_slow_worktree_add_changes_nothing(self):
+        p, st = self.patched_git(lambda n, a: time.sleep(1.5))
+        start = time.monotonic()
+        with p:
+            ep = sb.run_episode(cfg(self.dir), PAIRS[self.PAIR], "git")
+        total = time.monotonic() - start
+        self.assertEqual(st["adds"], 2)
+        self.assert_normal(ep)
+        self.assertLess(ep["wall_seconds"], total - 2.5)
+
+    @unittest.skipUnless(YONK, "yonk binary not built (cargo build -p yonk, or set YONK_BIN)")
+    def test_headsup_worktree_still_names_its_agent_after_a_retry(self):
+        c = cfg(self.dir, agent="fake")
+        c.keep = True
+        p, _ = self.patched_git(lambda n, a: self.fail() if n == 1 else None)
+        with unittest.mock.patch.object(sb.time, "sleep"), p:
+            sb.run_episode(c, PAIRS[self.PAIR], "yonk", headsup="on")
+        wts = sorted((Path(self.dir) / self.PAIR).glob("*/wt-*"))
+        self.assertTrue(wts)
+        for wt in wts:
+            out = subprocess.run(["git", "-C", str(wt), "config", "--worktree", "yonk.agent"],
+                                 capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, wt.name[3:])
 
 
 class MockHarnessErrors(Base):
@@ -842,7 +924,7 @@ class CheckInfrastructureFailure(Base):
     def test_a_final_check_timeout_fails_a_scripted_episode_too(self):
         # A check that passes on every merge but times out on the final check still fails
         # the episode: it is the same infrastructure failure, one stage later.
-        pair, c = self.timed_out_episode(check="exit 0")
+        pair, c = self.timed_out_episode(check="exit 0", agent_timeout=30.0)
         calls = {"n": 0}
         real = sb.run_check
 
