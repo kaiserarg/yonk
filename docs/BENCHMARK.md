@@ -2211,6 +2211,53 @@ load than the wall time does.
   keeps the case in small. No merge was skipped and no false clean suspect
   was reported.
 
+## 2026-12-19: re-timing yonk bench on 1,000 flask merges on an idle machine (bead yonk-s1mh)
+
+Question: yonk-onpr estimated, from 106 CPU-seconds, that `yonk bench
+--limit 1000` on flask takes 30 to 60 s on a free 4-CPU machine, under the 2
+minutes yonk-5nv asked for. Does it?
+
+Setup: Yonk `0fa933e` (release build, built before any timing), git 2.43.0.
+The machine is a 4-CPU Intel Xeon @ 2.30 GHz (KVM virtual machine) with 15 GB
+of RAM. No other cargo, rustc, git or yonk process ran during the timing. It
+is a cloud sandbox, not bare metal, so it is not a perfect dedicated machine.
+Same repo as yonk-onpr: full clone of pallets/flask at the pinned
+`49943b5a94`, 1,734 two-parent merges, `--limit 1000`. One untimed warm-up
+(`--limit 50`) first. Timed with a small Python wrapper (wall clock plus
+`getrusage` for children), because `/usr/bin/time` is missing here:
+
+```bash
+yonk bench --limit 1000 --json > d1.json   # three times, default --jobs: 4 here
+yonk bench --limit 1000 --jobs 1 --json > j1.json
+```
+
+| Run | Merges | Wall time | User + sys CPU | CPU per merge | Max RSS | Load (1 min), start / end |
+|---|---:|---:|---:|---:|---:|---:|
+| default 1 | 1,000 | 46.0 s | 93.5 + 32.8 = 126.3 s | 0.13 s | 147 MB | 0.43 / 1.85 |
+| default 2 | 1,000 | 47.1 s | 94.6 + 34.1 = 128.7 s | 0.13 s | 141 MB | 0.95 / 1.97 |
+| default 3 | 1,000 | 44.4 s | 90.3 + 31.8 = 122.1 s | 0.12 s | 147 MB | 0.98 / 1.92 |
+| **median of 3** | 1,000 | **46.0 s** | 126.3 s | 0.13 s | 147 MB | |
+| `--jobs 1` | 1,000 | 118.2 s | 87.4 + 31.5 = 118.9 s | 0.12 s | 82 MB | 1.16 / 1.06 |
+
+The end load of the default runs is the run's own load (4 busy jobs), not
+other work. The `--jobs 1` run started at a load of 1.16, a little above the
+1.0 limit, left over from the previous run's decay; nothing else was running.
+
+- **Verdict: the estimate held.** Wall time is 44 to 47 s (median 46 s) with
+  the default `--jobs`, inside the 30 to 60 s estimate and well under 120 s.
+  The CPU time was about 20% higher than yonk-onpr's 106 s (this CPU is a
+  little slower, or newer code does more), which does not change the verdict.
+- **Speedup**: `--jobs` default (4) is 2.6 times faster than `--jobs 1`
+  (118.2 s against 46.0 s). Even single-threaded, the run is just under 120 s.
+- **Results match**: the three default runs and the `--jobs 1` run have an
+  identical `.summary` (same hash of the sorted JSON), and `git worktree
+  list` shows only the main worktree afterwards.
+- **Against the yonk-0s3p run (`b55a76df`)**: 0 skipped, 201 git conflicts,
+  0 added, 0 false clean suspects, all as before. "Removed" is 60, not 24;
+  `main` has moved since that run. Yonk conflicts: 141.
+- No bead filed: nothing was added, no false clean suspect was reported, and
+  the runs agree.
+
 ## 2026-12-13: the 169 config conflicts, file by file (bead yonk-clig)
 
 Question: an earlier run found 169 conflicted config files in the five-repo run of
