@@ -40,6 +40,11 @@
 //!    recorded specs or installed versions (including v1) disagree with the merged
 //!    `package.json`, which `npm ci` rejects (see the `npm_lock` module).
 //!
+//! 7. [`FindingKind::PinMismatch`]: a Python package pinned to one version
+//!    in every file before and on both sides, but to different versions
+//!    across `requirements*.txt`, `pyproject.toml`, constraints files and
+//!    `manifest.json` after the merge (see the `py_pins` module).
+//!
 //! Findings are warnings: they never change a merge result. The merge driver
 //! does not run these checks; `yonk check` does, after a merge or on a PR, and
 //! exits 2 on a broken reference or duplicate definition (`--strict` adds
@@ -100,6 +105,7 @@ pub(crate) mod fields;
 mod imports;
 pub mod npm_deps;
 mod npm_lock;
+mod py_pins;
 #[cfg(test)]
 mod tests;
 
@@ -126,6 +132,8 @@ pub enum FindingKind {
     /// An npm lockfile whose recorded dependencies no longer match the
     /// merged `package.json`.
     LockfileMismatch,
+    /// A Python pin the merged files no longer agree on.
+    PinMismatch,
 }
 
 impl FindingKind {
@@ -138,6 +146,7 @@ impl FindingKind {
             FindingKind::ArityMismatch => "arity-mismatch",
             FindingKind::MissingField => "missing-field",
             FindingKind::LockfileMismatch => "lockfile-mismatch",
+            FindingKind::PinMismatch => "pin-mismatch",
         }
     }
 }
@@ -412,6 +421,7 @@ fn check_merge_threads(
         npm_deps::missing_dependencies(m, &npm_repo, repo, &analyses, &mut out);
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
+    py_pins::pin_mismatches(files, &mut out);
     out.sort();
     out.dedup();
     out

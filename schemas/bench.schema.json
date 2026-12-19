@@ -91,7 +91,7 @@
         "properties": {
           "commit": { "type": "string" },
           "path": { "type": "string" },
-          "kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] },
+          "kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch", "pin-mismatch"] },
           "symbol": { "type": "string" },
           "message": { "type": "string" }
         }

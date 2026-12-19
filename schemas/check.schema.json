@@ -78,6 +78,6 @@
         "line": { "type": ["integer", "null"], "minimum": 1, "description": "Best-effort 1-based line in the merged file." }
       }
     },
-    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] }
+    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch", "pin-mismatch"] }
   }
 }

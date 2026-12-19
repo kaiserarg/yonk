@@ -35,6 +35,6 @@
         "message": { "type": "string" }
       }
     },
-    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch"] }
+    "finding_kind": { "enum": ["broken-reference", "duplicate-definition", "both-edited", "arity-mismatch", "missing-field", "lockfile-mismatch", "pin-mismatch"] }
   }
 }
