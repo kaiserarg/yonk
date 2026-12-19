@@ -953,6 +953,34 @@ def episode_variant(mode: str, headsup: Optional[str]) -> str:
     return HEADSUP_VARIANT if mode == "yonk" and headsup == "on" else mode
 
 
+WORKTREE_ATTEMPTS = 3
+
+
+def add_worktree(cfg: Config, pair: Pair, mode: str, root: Path, main: Path,
+                 env: Dict[str, str], aid: str, wt: Path) -> None:
+    """Create agent `aid`'s worktree, retrying a failed `git worktree add` (slow or
+    contended disk, a stale index.lock). The branch is made once, so a retry never fails
+    with "branch already exists". If every attempt fails the episode is raised, never
+    scored without its worktree."""
+    git(main, env, "branch", "-f", f"agent/{aid}", "main")
+    last: Optional[Exception] = None
+    for attempt in range(1, WORKTREE_ATTEMPTS + 1):
+        try:
+            git(main, env, "worktree", "add", "-q", str(wt), f"agent/{aid}")
+            return
+        except (BenchError, OSError) as e:
+            last = e
+            git(main, env, "worktree", "remove", "--force", "--force", str(wt), check=False)
+            shutil.rmtree(wt, ignore_errors=True)
+            git(main, env, "worktree", "prune", check=False)
+            if attempt < WORKTREE_ATTEMPTS:
+                time.sleep(0.25 * attempt)
+    if not cfg.keep:
+        shutil.rmtree(root, ignore_errors=True)
+    raise BenchError(f"{pair.id} [{mode}]: could not create the worktree for agent {aid} after "
+                     f"{WORKTREE_ATTEMPTS} attempts, so the episode is not scored: {last}")
+
+
 def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = None,
                 diag: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One episode of `pair` in `mode`. `headsup` (yonk mode only; default off): with "on",
@@ -985,13 +1013,14 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
     worktrees: Dict[str, Path] = {}
     for a in pair.agents:
         wt = root / f"wt-{a.id}"
-        git(main, env, "worktree", "add", "-q", "-b", f"agent/{a.id}", str(wt), "main")
+        add_worktree(cfg, pair, mode, root, main, env, a.id, wt)
         if headsup_on:
             git(wt, env, "config", "--worktree", "yonk.agent", a.id)
         worktrees[a.id] = wt
 
     results = {a.id: TaskResult(a.id) for a in pair.agents}
     specs = {a.id: a for a in pair.agents}
+    # `wall_seconds` deliberately excludes repo and worktree setup.
     start = time.monotonic()
     pool = cf.ThreadPoolExecutor(max_workers=len(pair.agents))
     pending: Dict[cf.Future, str] = {}
