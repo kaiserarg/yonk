@@ -308,6 +308,38 @@ def git(repo, *args):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
+class Deselect(unittest.TestCase):
+    def repo(self, **extra):
+        return run.Repo({"name": "r", **extra}, Path("/tmp/x"), "yonk")
+
+    def test_addopts(self):
+        r = self.repo(deselect=["t/x.py::f", "t/y.py::g[a b]"], env={"PYTEST_ADDOPTS": "-x"})
+        self.assertEqual(
+            r.env()["PYTEST_ADDOPTS"],
+            "-x --deselect t/x.py::f --deselect 't/y.py::g[a b]' -p no:cacheprovider",
+        )
+
+    def test_none(self):
+        old = os.environ.copy()
+        try:
+            os.environ.pop("PYTEST_ADDOPTS", None)
+            self.assertEqual(self.repo().env()["PYTEST_ADDOPTS"], "-p no:cacheprovider")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_non_pytest_rejected(self):
+        with self.assertRaises(ValueError):
+            self.repo(framework="go", deselect=["x"])
+
+    def test_real_config(self):
+        import tomllib
+
+        cfg = tomllib.loads((Path(run.__file__).parent / "repos.toml").read_text())
+        [click] = [r for r in cfg["repo"] if r["name"] == "click"]
+        self.assertIn("tests/test_utils.py::test_echo_via_pager", click["deselect"])
+
+
 @unittest.skipUnless(find_yonk() and shutil.which("pytest"), "needs a built yonk and pytest")
 class EndToEnd(unittest.TestCase):
     """A two-module repo whose last commit adds `mul` with its test: the
@@ -315,6 +347,16 @@ class EndToEnd(unittest.TestCase):
     while selecting 1 of 2 test files."""
 
     def test_revert_case_is_caught(self):
+        self.revert_case()
+
+    def test_deselect_both_sides(self):
+        self.revert_case(deselect=True)
+
+    def test_without_deselect_base_fails(self):
+        self.revert_case(bad_test=True)
+
+    def revert_case(self, deselect=False, bad_test=False):
+        bad = bad_test or deselect
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             repo = tmp / "fixture"
@@ -324,7 +366,8 @@ class EndToEnd(unittest.TestCase):
             git(repo, "config", "user.name", "bench")
             (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n")
             (repo / "other.py").write_text("def hello():\n    return 'hi'\n")
-            (repo / "tests/test_calc.py").write_text("from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+            pager = "\n\ndef test_echo_via_pager():\n    assert False\n" if bad else ""
+            (repo / "tests/test_calc.py").write_text("from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n" + pager)
             (repo / "tests/test_other.py").write_text("from other import hello\n\ndef test_hello():\n    assert hello() == 'hi'\n")
             git(repo, "add", "-A")
             git(repo, "commit", "-q", "-m", "base")
@@ -332,7 +375,7 @@ class EndToEnd(unittest.TestCase):
                 f.write("\n\ndef mul(a, b):\n    return a * b\n")
             (repo / "tests/test_calc.py").write_text(
                 "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n\n"
-                "def test_mul():\n    from calc import mul\n    assert mul(2, 3) == 6\n"
+                "def test_mul():\n    from calc import mul\n    assert mul(2, 3) == 6\n" + pager
             )
             git(repo, "commit", "-q", "-am", "add mul")
             config = tmp / "repos.toml"
@@ -344,7 +387,8 @@ class EndToEnd(unittest.TestCase):
                 'framework = "pytest"\n'
                 'full_cmd = "python3 -m pytest -q"\n'
                 'env = { PYTHONPATH = "{clone}" }\n'
-                "cases = 5\n"
+                + ('deselect = ["tests/test_calc.py::test_echo_via_pager"]\n' if deselect else "")
+                + "cases = 5\n"
             )
             out = tmp / "out.json"
             md = tmp / "out.md"
@@ -357,6 +401,11 @@ class EndToEnd(unittest.TestCase):
             repo_res = res["repos"][0]
             self.assertNotIn("error", repo_res, repo_res.get("error"))
             [c] = repo_res["cases"]
+            if bad_test and not deselect:
+                self.assertEqual(c["skipped"], "full suite fails at the base")
+                return
+            if deselect:
+                self.assertEqual(repo_res["deselect"], ["tests/test_calc.py::test_echo_via_pager"])
             self.assertNotIn("skipped", c, c)
             self.assertEqual(c["src_files"], ["calc.py"])
             self.assertFalse(c["full"]["passed"])
