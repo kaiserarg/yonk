@@ -56,7 +56,7 @@ ran selects the whole suite (21/21, or 20/20 for the later commits), mean
 | `fc6c7c47ed` | `types.py` | 20/21 | 21/21 | 21/21 |
 | `c5cced7b30` | `_termui_impl.py` | 20/21 | 21/21 | 21/21 |
 | `a1235aacb1` | `shell_completion.py` | 18/20 | 20/20 | 20/20 |
-| the other 11 cases that ran | various | 21/21 or 20/20 | same | same |
+| the other 12 cases that ran | various | 21/21 or 20/20 | same | same |
 
 | | yonk-mcd1 | Now |
 |---|---:|---:|
