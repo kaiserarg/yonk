@@ -13,6 +13,13 @@
 //!   [`Ty::Unknown`], and so does a name the file never binds;
 //! - `this` (TS/JS) in a class body, and a method's `self`/`cls` (Python):
 //!   the enclosing class;
+//! - `this.field` (TS/JS): the field's annotation or initialiser, or a
+//!   constructor parameter property's annotation; a field with no
+//!   declaration, a same-named accessor or method, or a reassignment from
+//!   a value the reader can't type makes it unknown. An unannotated field
+//!   also counts writes to a same-named property anywhere in the file
+//!   (subclasses, `a.cart = x`), and a placeholder initialiser (`null`,
+//!   `{}`, a literal) types it unknown; writes from other files are unseen;
 //! - `new T()`, `T()` (Python, a CapWords name), `T{}`/`&T{}` (Go), a
 //!   literal, and `ns.T` with `ns` an imported module (TS/JS, Python).
 //!
@@ -184,6 +191,7 @@ pub(super) fn receiver_types<'t>(
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
+    let mut fields: HashMap<(usize, &str), Vec<Ty>> = HashMap::new();
     objects
         .iter()
         .map(|&obj| {
@@ -200,22 +208,24 @@ pub(super) fn receiver_types<'t>(
                     }
                 }
                 (_, "identifier") => {}
-                (Fam::Ts, "member_expression") | (Fam::Py, "attribute") => {
-                    return vec![reader.namespaced(obj, modules)]
+                (Fam::Ts, "member_expression") => {
+                    if let Some(name) = this_field_name(obj, src) {
+                        let Some(body) = ts_this_class(obj) else {
+                            return vec![Ty::Unknown];
+                        };
+                        return fields
+                            .entry((body.id(), name))
+                            .or_insert_with(|| reader.this_field(body, name))
+                            .clone();
+                    }
+                    return vec![reader.namespaced(obj, modules)];
                 }
+                (Fam::Py, "attribute") => return vec![reader.namespaced(obj, modules)],
                 _ => return vec![reader.value_ty(obj)],
             }
             match sites.get(t) {
                 Some(list) => {
-                    let mut tys = Vec::new();
-                    for s in list {
-                        match s {
-                            Site::Unknown => tys.push(Ty::Unknown),
-                            Site::Class(c) => tys.push(Ty::Named((*c).to_string())),
-                            Site::Type(n) => tys.extend(reader.type_ty(*n)),
-                            Site::Value(n) => tys.push(reader.value_ty(*n)),
-                        }
-                    }
+                    let mut tys = reader.site_types(list);
                     // A local that shadows a module in some scope.
                     if module {
                         tys.push(Ty::Module);
@@ -266,6 +276,177 @@ impl<'t> Reader<'t> {
             Ty::Unknown
         } else {
             Ty::Named(name.to_string())
+        }
+    }
+
+    /// The types of a name's binding sites.
+    fn site_types(&self, list: &[Site<'t>]) -> Vec<Ty> {
+        let mut tys = Vec::new();
+        for s in list {
+            match s {
+                Site::Unknown => tys.push(Ty::Unknown),
+                Site::Class(c) => tys.push(Ty::Named((*c).to_string())),
+                Site::Type(n) => tys.extend(self.type_ty(*n)),
+                Site::Value(n) => tys.push(self.value_ty(*n)),
+            }
+        }
+        tys
+    }
+
+    /// The types of `this.<name>` in the class whose body is `body`.
+    fn this_field(&self, body: Node<'t>, name: &str) -> Vec<Ty> {
+        let mut sites: Vec<Site> = Vec::new();
+        let mut declared = false;
+        let mut c = body.walk();
+        for m in body.named_children(&mut c) {
+            match m.kind() {
+                "public_field_definition" | "field_definition" => {
+                    let key = m
+                        .child_by_field_name("name")
+                        .or_else(|| m.child_by_field_name("property"));
+                    if key.map(|k| self.text(k)) != Some(name) {
+                        continue;
+                    }
+                    declared = true;
+                    let ty = m.child_by_field_name("type");
+                    let val = m.child_by_field_name("value");
+                    sites.push(match (ty, val) {
+                        (Some(t), _) => Site::Type(t),
+                        (None, Some(v)) => Site::Value(v),
+                        _ => Site::Unknown,
+                    });
+                }
+                "method_definition" | "method_signature" | "abstract_method_signature" => {
+                    let Some(k) = m.child_by_field_name("name") else {
+                        continue;
+                    };
+                    if self.text(k) == name {
+                        sites.push(Site::Unknown);
+                    }
+                    if m.kind() == "method_definition" && self.text(k) == "constructor" {
+                        if let Some(ps) = m.child_by_field_name("parameters") {
+                            self.param_properties(ps, name, &mut sites, &mut declared);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !declared {
+            return vec![Ty::Unknown];
+        }
+        let annotated = sites.iter().any(|s| matches!(s, Site::Type(_)));
+        if annotated {
+            self.field_writes(body, name, true, &mut sites);
+        } else {
+            // Without an annotation the file's own writes are all that say
+            // what the field holds, and they may come from anywhere in it
+            // (a subclass, `a.cart = x` outside the class).
+            let mut root = body;
+            while let Some(p) = root.parent() {
+                root = p;
+            }
+            self.field_writes(root, name, false, &mut sites);
+        }
+        let mut tys = self.site_types(&sites);
+        if !annotated {
+            // `null`, `undefined`, `{}`, `0`: a placeholder, not a type.
+            for t in &mut tys {
+                if matches!(t, Ty::Builtin) {
+                    *t = Ty::Unknown;
+                }
+            }
+        }
+        tys
+    }
+
+    /// Writes to `<this>.name` (or `<any>.name` when `this_only` is false)
+    /// under `root`, as binding sites. Nested classes are skipped when
+    /// `this_only`, since their `this` is another object.
+    fn field_writes(&self, root: Node<'t>, name: &str, this_only: bool, sites: &mut Vec<Site<'t>>) {
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if this_only
+                && n.id() != root.id()
+                && matches!(
+                    n.kind(),
+                    "class" | "class_declaration" | "abstract_class_declaration"
+                )
+            {
+                continue;
+            }
+            if n.kind() == "member_expression" && self.field_match(n, name, this_only) {
+                let mut t = n;
+                while let Some(p) = t.parent() {
+                    if matches!(p.kind(), "parenthesized_expression" | "non_null_expression") {
+                        t = p;
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(p) = t.parent() {
+                    let is = |f: &str| p.child_by_field_name(f).map(|x| x.id()) == Some(t.id());
+                    match p.kind() {
+                        "assignment_expression" if is("left") => {
+                            match p.child_by_field_name("right") {
+                                Some(r) => sites.push(Site::Value(r)),
+                                None => sites.push(Site::Unknown),
+                            }
+                        }
+                        "augmented_assignment_expression" if is("left") => {
+                            sites.push(Site::Unknown)
+                        }
+                        "for_in_statement" if is("left") => sites.push(Site::Unknown),
+                        "update_expression" if is("argument") => sites.push(Site::Unknown),
+                        k if k.ends_with("_pattern") => sites.push(Site::Unknown),
+                        _ => {}
+                    }
+                }
+            }
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+        }
+    }
+
+    fn field_match(&self, n: Node, name: &str, this_only: bool) -> bool {
+        if this_only {
+            return this_field_name(n, self.src) == Some(name);
+        }
+        n.child_by_field_name("property").is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "property_identifier" | "private_property_identifier"
+            ) && self.text(p) == name
+        })
+    }
+
+    /// Constructor parameters with a modifier declare a field of that name.
+    fn param_properties(
+        &self,
+        params: Node<'t>,
+        name: &str,
+        sites: &mut Vec<Site<'t>>,
+        declared: &mut bool,
+    ) {
+        let mut c = params.walk();
+        for p in params.named_children(&mut c) {
+            if !matches!(p.kind(), "required_parameter" | "optional_parameter") {
+                continue;
+            }
+            let mut k = p.walk();
+            let modifier = p.children(&mut k).any(|x| {
+                matches!(x.kind(), "accessibility_modifier" | "override_modifier")
+                    || (!x.is_named() && x.kind() == "readonly")
+            });
+            let pat = p.child_by_field_name("pattern");
+            if !modifier || !pat.is_some_and(|x| x.kind() == "identifier" && self.text(x) == name) {
+                continue;
+            }
+            *declared = true;
+            sites.push(match p.child_by_field_name("type") {
+                Some(t) => Site::Type(t),
+                None => Site::Unknown,
+            });
         }
     }
 
@@ -521,27 +702,45 @@ fn cap_words(name: &str) -> bool {
 /// `this` in a TS/JS class body (also inside arrow functions there): the
 /// class. Inside a `function` or an object literal: unknown.
 fn ts_this(node: Node, src: &str) -> Ty {
+    ts_this_class(node)
+        .and_then(|p| p.parent())
+        .and_then(|c| c.child_by_field_name("name"))
+        .and_then(|name| src.get(name.byte_range()))
+        .map_or(Ty::Unknown, |s| Ty::Named(s.to_string()))
+}
+
+/// The `class_body` that `this` at `node` refers to, if any.
+fn ts_this_class(node: Node) -> Option<Node> {
     let mut n = node.parent();
     while let Some(p) = n {
         match p.kind() {
-            "class_body" => {
-                return p
-                    .parent()
-                    .and_then(|c| c.child_by_field_name("name"))
-                    .and_then(|name| src.get(name.byte_range()))
-                    .map_or(Ty::Unknown, |s| Ty::Named(s.to_string()));
-            }
+            "class_body" => return Some(p),
             "function_declaration"
             | "function_expression"
             | "function"
             | "generator_function"
             | "generator_function_declaration"
             | "object"
-            | "program" => return Ty::Unknown,
+            | "program" => return None,
             _ => n = p.parent(),
         }
     }
-    Ty::Unknown
+    None
+}
+
+/// `x` of `this.x` / `this.#x` (the receiver node `n`, a member expression).
+fn this_field_name<'s>(n: Node, src: &'s str) -> Option<&'s str> {
+    let obj = n.child_by_field_name("object")?;
+    let prop = n.child_by_field_name("property")?;
+    if unwrap(Fam::Ts, obj).kind() != "this"
+        || !matches!(
+            prop.kind(),
+            "property_identifier" | "private_property_identifier"
+        )
+    {
+        return None;
+    }
+    src.get(prop.byte_range())
 }
 
 /// `self`/`cls` as the first parameter of a method directly in a Python
