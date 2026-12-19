@@ -324,11 +324,11 @@ fn short(commit: &str) -> &str {
 ///     `clean_diffs_yonk_matches_human`: of those, files where git's / Yonk's
 ///     result equals the human resolution;
 ///   - `by_kind` (object): per file kind (`code`, `lockfile`, `changelog`,
-///     `config`, `docs`, `other`, always all six, in that order; see
+///     `config`, `docs`, `generated`, `other`, always all seven, in that order; see
 ///     `bench/kinds.rs`), `{git_conflicts, removed, added}`, counted like
 ///     `git_conflicts`, `conflicts_removed` and `conflicts_added` (caught
 ///     breaks are not `added`).
-///   - `by_file` (object): the same six kinds, each an array of
+///   - `by_file` (object): the same seven kinds, each an array of
 ///     `{file, git_conflicts, removed, added}`, one entry per file name
 ///     (`package.json`, `go.mod`; every GitHub Actions workflow counts as
 ///     `.github/workflows/*`, see `kinds::file_group`), most git conflicts
@@ -564,13 +564,13 @@ impl BumpRemovals {
 
     /// The total over `records`, and per [`kinds::Kind`] in
     /// [`kinds::Kind::ALL`] order.
-    pub fn totals(&self, records: &[MergeRecord]) -> (usize, [usize; 6]) {
-        let mut per_kind = [0usize; 6];
+    pub fn totals(&self, records: &[MergeRecord]) -> (usize, [usize; kinds::Kind::COUNT]) {
+        let mut per_kind = [0usize; kinds::Kind::COUNT];
         let mut total = 0;
         for r in records {
             for f in self.files(&r.commit) {
                 total += 1;
-                let kind = kinds::classify(f);
+                let kind = kinds::classify_in(f, r);
                 if let Some(i) = kinds::Kind::ALL.iter().position(|k| *k == kind) {
                     per_kind[i] += 1;
                 }
@@ -735,7 +735,7 @@ mod tests {
         let (records, _) = fixture();
         let b = BumpRemovals::default();
         assert_eq!(b.render_text(&records), "");
-        assert_eq!(b.totals(&records), (0, [0; 6]));
+        assert_eq!(b.totals(&records), (0, [0; kinds::Kind::COUNT]));
         let mut doc = json_document(&BenchSummary::from_records(&records, 0), &records);
         b.add_to_json(&mut doc, &records);
         assert_eq!(doc["summary"]["removed_by_bump"], 0);
@@ -908,6 +908,11 @@ code    8        6      1  75%
         "removed": 0,
         "added": 0
       },
+      "generated": {
+        "git_conflicts": 0,
+        "removed": 0,
+        "added": 0
+      },
       "other": {
         "git_conflicts": 0,
         "removed": 0,
@@ -975,6 +980,7 @@ code    8        6      1  75%
       "changelog": [],
       "config": [],
       "docs": [],
+      "generated": [],
       "other": []
     }
   },
@@ -1180,7 +1186,15 @@ code    8        6      1  75%
         let keys: Vec<&str> = by_kind.keys().map(String::as_str).collect();
         assert_eq!(
             keys,
-            ["code", "lockfile", "changelog", "config", "docs", "other"]
+            [
+                "code",
+                "lockfile",
+                "changelog",
+                "config",
+                "docs",
+                "generated",
+                "other"
+            ]
         );
         // (kind, git_conflicts, removed, added)
         let expected = [
@@ -1189,6 +1203,7 @@ code    8        6      1  75%
             ("changelog", 1, 1, 0),
             ("config", 1, 1, 1),
             ("docs", 1, 0, 0),
+            ("generated", 0, 0, 0),
             ("other", 0, 0, 0),
         ];
         for (kind, git, removed, added) in expected {
@@ -1207,7 +1222,7 @@ code    8        6      1  75%
         // No records: every kind is present, at zero.
         let v = json_document(&BenchSummary::default(), &[]);
         assert_eq!(v["summary"]["by_kind"]["lockfile"]["git_conflicts"], 0);
-        assert_eq!(v["summary"]["by_kind"].as_object().unwrap().len(), 6);
+        assert_eq!(v["summary"]["by_kind"].as_object().unwrap().len(), 7);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! File kinds for `yonk bench`: where Yonk removes and adds conflicts, per
-//! kind of file (code, lockfile, changelog, config, docs, other). The first
+//! kind of file (code, lockfile, changelog, config, docs, generated, other). The first
 //! benchmark found most conflicted files were lockfiles, changelogs and
 //! config, not code, so the report breaks the counts down by kind.
 //!
@@ -28,20 +28,27 @@ pub enum Kind {
     Config,
     /// Prose documentation (`README.md`, `*.rst`, `LICENSE`, ...).
     Docs,
+    /// Built output (`dist/`, `*.min.js`, `*.bundle.js`, a top-level bundle
+    /// next to its `.min.js`), not source.
+    Generated,
     /// Anything else.
     Other,
 }
 
 impl Kind {
     /// Every kind, in report order.
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Code,
         Kind::Lockfile,
         Kind::Changelog,
         Kind::Config,
         Kind::Docs,
+        Kind::Generated,
         Kind::Other,
     ];
+
+    /// The number of kinds.
+    pub const COUNT: usize = Kind::ALL.len();
 
     /// The lower-case label used in the report and the JSON (`"lockfile"`).
     pub fn label(self) -> &'static str {
@@ -51,6 +58,7 @@ impl Kind {
             Kind::Changelog => "changelog",
             Kind::Config => "config",
             Kind::Docs => "docs",
+            Kind::Generated => "generated",
             Kind::Other => "other",
         }
     }
@@ -173,6 +181,47 @@ fn in_docs_dir(path: &str) -> bool {
     })
 }
 
+/// Is `path` built output by its path alone: under a directory named exactly
+/// `dist`, or a minified or bundled file name?
+fn generated_by_path(path: &str) -> bool {
+    let (dirs, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if dirs.split('/').any(|d| d == "dist") {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    [".min.js", ".min.mjs", ".min.cjs", ".min.css", ".bundle.js"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
+/// Like [`classify`], but a top-level bundle (`Chart.js`) is Generated when
+/// its minified sibling (`Chart.min.js`, same directory) is among the
+/// conflicted files of `record`.
+pub fn classify_in(path: &str, record: &MergeRecord) -> Kind {
+    let kind = classify(path);
+    if kind != Kind::Code {
+        return kind;
+    }
+    let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return kind;
+    };
+    if !matches!(ext, "js" | "mjs" | "cjs") || stem.is_empty() {
+        return kind;
+    }
+    let sibling = if dir.is_empty() {
+        format!("{stem}.min.{ext}")
+    } else {
+        format!("{dir}/{stem}.min.{ext}")
+    };
+    let has = |files: &[String]| files.contains(&sibling);
+    if has(&record.git_conflicted_files) || has(&record.yonk_conflicted_files) {
+        Kind::Generated
+    } else {
+        kind
+    }
+}
+
 /// The kind of the file at `path` (a repository-relative path, `/`
 /// separated, as git prints it), from its file name alone.
 pub fn classify(path: &str) -> Kind {
@@ -212,6 +261,9 @@ pub fn classify(path: &str) -> Kind {
     }
     if EXTRA_LOCKFILES.contains(&name) {
         return Kind::Lockfile;
+    }
+    if generated_by_path(path) {
+        return Kind::Generated;
     }
     if yonk_core::Language::from_path(std::path::Path::new(name)).is_some() {
         return Kind::Code;
@@ -267,11 +319,11 @@ pub struct KindCounts {
 }
 
 /// Per-kind counts over `records`, indexed in [`Kind::ALL`] order.
-pub fn by_kind(records: &[MergeRecord]) -> [KindCounts; 6] {
-    let mut counts = [KindCounts::default(); 6];
+pub fn by_kind(records: &[MergeRecord]) -> [KindCounts; Kind::COUNT] {
+    let mut counts = [KindCounts::default(); Kind::COUNT];
     for r in records {
         for f in &r.git_conflicted_files {
-            let c = &mut counts[classify(f).index()];
+            let c = &mut counts[classify_in(f, r).index()];
             c.git_conflicts += 1;
             if !r.yonk_conflicted_files.contains(f) {
                 c.removed += 1;
@@ -279,7 +331,7 @@ pub fn by_kind(records: &[MergeRecord]) -> [KindCounts; 6] {
         }
         for f in &r.yonk_conflicted_files {
             if !r.git_conflicted_files.contains(f) && !r.caught_break_files.contains(f) {
-                counts[classify(f).index()].added += 1;
+                counts[classify_in(f, r).index()].added += 1;
             }
         }
     }
@@ -288,7 +340,7 @@ pub fn by_kind(records: &[MergeRecord]) -> [KindCounts; 6] {
 
 /// The `by_kind` JSON object: every kind, in [`Kind::ALL`] order, as
 /// `{git_conflicts, removed, added}`.
-pub fn to_json(counts: &[KindCounts; 6]) -> Value {
+pub fn to_json(counts: &[KindCounts; Kind::COUNT]) -> Value {
     let mut map = Map::new();
     for (kind, c) in Kind::ALL.iter().zip(counts) {
         map.insert(
@@ -325,12 +377,14 @@ pub fn file_group(path: &str) -> &str {
 /// order: each kind's files ([`file_group`]) with their counts, counted
 /// exactly like [`by_kind`] (so each kind's rows sum to its `by_kind`
 /// entry), most git conflicts first, then by name.
-pub fn by_file(records: &[MergeRecord]) -> [Vec<(String, KindCounts)>; 6] {
+pub fn by_file(records: &[MergeRecord]) -> [Vec<(String, KindCounts)>; Kind::COUNT] {
     use std::collections::BTreeMap;
-    let mut maps: [BTreeMap<&str, KindCounts>; 6] = Default::default();
+    let mut maps: [BTreeMap<&str, KindCounts>; Kind::COUNT] = Default::default();
     for r in records {
         for f in &r.git_conflicted_files {
-            let c = maps[classify(f).index()].entry(file_group(f)).or_default();
+            let c = maps[classify_in(f, r).index()]
+                .entry(file_group(f))
+                .or_default();
             c.git_conflicts += 1;
             if !r.yonk_conflicted_files.contains(f) {
                 c.removed += 1;
@@ -338,7 +392,7 @@ pub fn by_file(records: &[MergeRecord]) -> [Vec<(String, KindCounts)>; 6] {
         }
         for f in &r.yonk_conflicted_files {
             if !r.git_conflicted_files.contains(f) && !r.caught_break_files.contains(f) {
-                maps[classify(f).index()]
+                maps[classify_in(f, r).index()]
                     .entry(file_group(f))
                     .or_default()
                     .added += 1;
@@ -356,7 +410,7 @@ pub fn by_file(records: &[MergeRecord]) -> [Vec<(String, KindCounts)>; 6] {
 
 /// The `by_file` JSON object: every kind, in [`Kind::ALL`] order, as an
 /// array of `{file, git_conflicts, removed, added}` (see [`by_file`]).
-pub fn by_file_to_json(rows: &[Vec<(String, KindCounts)>; 6]) -> Value {
+pub fn by_file_to_json(rows: &[Vec<(String, KindCounts)>; Kind::COUNT]) -> Value {
     let mut map = Map::new();
     for (kind, files) in Kind::ALL.iter().zip(rows) {
         let files: Vec<Value> = files
@@ -444,6 +498,17 @@ mod tests {
             ("src/index.html", Kind::Code),
             ("index.html", Kind::Code),
             ("samples.html", Kind::Code),
+            // Generated output; look-alikes stay as they were.
+            ("dist/chart.js", Kind::Generated),
+            ("packages/x/dist/index.mjs", Kind::Generated),
+            ("Chart.min.js", Kind::Generated),
+            ("vendor/app.bundle.js", Kind::Generated),
+            ("a.min.css", Kind::Generated),
+            ("src/dist.ts", Kind::Code),
+            ("distribution/a.js", Kind::Code),
+            ("index.js", Kind::Code),
+            ("build/x.js", Kind::Code),
+            ("dist/package.json", Kind::Config),
             // Other.
             ("assets/logo.png", Kind::Other),
             ("data.bin", Kind::Other),
@@ -485,11 +550,35 @@ mod tests {
         let labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert_eq!(
             labels,
-            ["code", "lockfile", "changelog", "config", "docs", "other"]
+            [
+                "code",
+                "lockfile",
+                "changelog",
+                "config",
+                "docs",
+                "generated",
+                "other"
+            ]
         );
         for (i, k) in Kind::ALL.iter().enumerate() {
             assert_eq!(k.index(), i);
         }
+    }
+
+    #[test]
+    fn sibling_min_marks_bundle_generated() {
+        let r = record(&["Chart.js", "Chart.min.js", "src/core.js"], &[], &[]);
+        let k = by_kind(std::slice::from_ref(&r));
+        assert_eq!(k[Kind::Generated.index()].git_conflicts, 2);
+        assert_eq!(k[Kind::Code.index()].git_conflicts, 1);
+        let r = record(&["Chart.js", "src/core.js"], &[], &[]);
+        let k = by_kind(&[r]);
+        assert_eq!(k[Kind::Generated.index()].git_conflicts, 0);
+        assert_eq!(k[Kind::Code.index()].git_conflicts, 2);
+        let r = record(&["Chart.js", "lib/Chart.min.js"], &[], &[]);
+        assert_eq!(classify_in("Chart.js", &r), Kind::Code);
+        let r = record(&[], &["lib/a.js", "lib/a.min.js"], &[]);
+        assert_eq!(classify_in("lib/a.js", &r), Kind::Generated);
     }
 
     #[test]
@@ -595,7 +684,15 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            ["code", "lockfile", "changelog", "config", "docs", "other"]
+            [
+                "code",
+                "lockfile",
+                "changelog",
+                "config",
+                "docs",
+                "generated",
+                "other"
+            ]
         );
         assert_eq!(
             json["config"][0],
