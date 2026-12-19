@@ -1,8 +1,0 @@
-{
-  "hook_event_name": "PostToolUse",
-  "cwd": "$CWD",
-  "tool_name": "Bash",
-  "tool_input": {
-    "command": "cd x && git -C . pull --rebase"
-  }
-}

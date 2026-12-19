@@ -441,6 +441,19 @@ impl<'t, 's> Index<'t, 's> {
                     .child_by_field_name(f)
                     .is_some_and(|v| self.holds_built(v))
             }),
+            // Comparisons return a boolean, never either operand. In particular,
+            // a predicate like `i => i < ordinal` cannot pass a computed name
+            // through the result of the call that takes it.
+            "binary_expression"
+                if value.child_by_field_name("operator").is_some_and(|op| {
+                    matches!(
+                        text(op, src),
+                        "<" | ">" | "<=" | ">=" | "==" | "!=" | "===" | "!==" | "in" | "instanceof"
+                    )
+                }) =>
+            {
+                false
+            }
             "binary_expression" => ["left", "right"].iter().any(|f| {
                 value
                     .child_by_field_name(f)

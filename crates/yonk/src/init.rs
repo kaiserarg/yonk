@@ -1,5 +1,3 @@
-//! Claude Code and Codex also report unresolved conflicts after Bash sync commands.
-//! Heads-up hooks scan successful edits and deliver notes on the next turn.
 //! `yonk init`: adopt Yonk in one command. Bead yonk-dff.6.
 //!
 //! Always registers the merge driver (the same git config and `.gitattributes`
@@ -657,87 +655,9 @@ fn merge_check_hooks(run: &mut Run, ctx: &Ctx) -> Result<()> {
 /// Value of [`setup::INSTALLED_BY_KEY`] when `yonk init` installed the driver.
 const INSTALLED_BY_INIT: &str = "init";
 
-// --- Heads-up hooks ---------------------------------------------------------
-
-const HEADSUP_MARK: &str = "yonk-headsup.py";
-const HEADSUP_EVENTS: [&str; 3] = ["PostToolUse", "PreToolUse", "UserPromptSubmit"];
-fn add_headsup(
-    m: &mut Map<String, Value>,
-    local: Option<&Map<String, Value>>,
-    config: Value,
-) -> std::result::Result<bool, String> {
-    let mut changed = false;
-    for event in HEADSUP_EVENTS {
-        if !local.is_some_and(|l| has_hook(l, event, HEADSUP_MARK)) {
-            changed |= add_hook(m, event, HEADSUP_MARK, config["hooks"][event][0].clone())?;
-        }
-    }
-    Ok(changed)
-}
-
-fn remove_headsup(m: &mut Map<String, Value>) -> bool {
-    let mut changed = false;
-    for event in HEADSUP_EVENTS {
-        changed |= remove_hook(m, event, HEADSUP_MARK);
-    }
-    changed
-}
-
-fn headsup_group(command: &str, matcher: Option<&str>) -> Value {
-    let mut group = json!({});
-    if let Some(matcher) = matcher {
-        group["matcher"] = json!(matcher);
-    }
-    group["hooks"] = json!([{"type":"command","command":command,"timeout":10}]);
-    group
-}
-
-fn claude_headsup() -> Value {
-    let cmd = r#"python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/yonk-headsup.py""#;
-    json!({"hooks":{
-        "PostToolUse": [headsup_group(cmd, Some("Edit|MultiEdit|Write"))],
-        "PreToolUse": [headsup_group(cmd, Some("*"))],
-        "UserPromptSubmit": [headsup_group(cmd, None)]
-    }})
-}
-
-fn codex_headsup() -> Value {
-    let cmd = r#"python3 "$(git rev-parse --show-toplevel)/.codex/hooks/yonk-headsup.py""#;
-    json!({"hooks":{
-        "PostToolUse": [headsup_group(cmd, Some("apply_patch"))],
-        "PreToolUse": [headsup_group(cmd, None)],
-        "UserPromptSubmit": [headsup_group(cmd, None)]
-    }})
-}
-
-fn cursor_headsup() -> Value {
-    let entry = json!({"command":"python3 .cursor/hooks/yonk-headsup.py","timeout":10});
-    json!({"version":1,"hooks":{"preToolUse":[entry],"afterFileEdit":[entry]}})
-}
-
-fn grok_headsup() -> Value {
-    let cmd = r#"python3 "$(git rev-parse --show-toplevel)/.grok/hooks/yonk-headsup.py""#;
-    json!({"hooks":{
-        "PostToolUse": [headsup_group(cmd, Some("search_replace|hashline_edit|write|edit|apply_patch"))],
-        "PreToolUse": [headsup_group(cmd, None)]
-    }})
-}
-
 // --- Claude Code ------------------------------------------------------------
 
 const HOOK_SCRIPT_PATH: &str = ".claude/hooks/yonk-radar.py";
-const CONFLICT_HOOK_MARK: &str = "yonk conflicts --from-hook";
-
-fn conflict_hook_group() -> Value {
-    json!({"matcher":"Bash","hooks":[{"type":"command","command":CONFLICT_HOOK_MARK,"timeout":30}]})
-}
-
-fn codex_conflict_hook_group() -> Value {
-    let mut group = conflict_hook_group();
-    group["hooks"][0]["statusMessage"] = json!("Checking for Yonk conflicts");
-    group
-}
-
 /// Identifies Yonk's radar hook entry in a settings file.
 const HOOK_MARK: &str = "yonk-radar.py";
 /// Identifies Yonk's auto-claim hook entry in a settings file.
@@ -845,12 +765,6 @@ fn yonk_mcp_server() -> Value {
 }
 
 fn claude_code(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".claude/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
         run.put("hook", HOOK_SCRIPT_PATH, None, false)?;
         for rel in [CLAUDE_SETTINGS, CLAUDE_LOCAL_SETTINGS] {
@@ -875,24 +789,15 @@ fn claude_code(run: &mut Run) -> Result<()> {
     let want_radar = !local.as_ref().is_some_and(has_claude_hook);
     let want_autoclaim = !local.as_ref().is_some_and(has_autoclaim_hook);
     let want_dupes = !local.as_ref().is_some_and(has_dupes_hook);
-    let want_conflicts = !local
-        .as_ref()
-        .is_some_and(|l| has_hook(l, "PostToolUse", CONFLICT_HOOK_MARK));
     let want_orient = run.orient && !local.as_ref().is_some_and(has_orient_hook);
-    let want_headsup = HEADSUP_EVENTS
-        .iter()
-        .any(|e| !local.as_ref().is_some_and(|l| has_hook(l, e, HEADSUP_MARK)));
-    if want_conflicts || want_headsup || want_radar || want_autoclaim || want_dupes || want_orient {
+    if want_radar || want_autoclaim || want_dupes || want_orient {
         run.edit_json("hook", CLAUDE_SETTINGS, Map::new(), |m| {
             let radar = want_radar && add_claude_hook(m)?;
             let autoclaim = want_autoclaim && add_autoclaim_hook(m)?;
-            let conflicts = want_conflicts
-                && add_hook(m, "PostToolUse", CONFLICT_HOOK_MARK, conflict_hook_group())?;
             let dupes = want_dupes && add_dupes_hook(m)?;
             let orient =
                 want_orient && add_hook(m, "SessionStart", ORIENT_MARK, orient_hook_group())?;
-            let headsup = add_headsup(m, local.as_ref(), claude_headsup())?;
-            Ok(conflicts || headsup || radar || autoclaim || dupes || orient)
+            Ok(radar || autoclaim || dupes || orient)
         })?;
     } else {
         run.record("hook", CLAUDE_LOCAL_SETTINGS, Action::Unchanged);
@@ -1012,10 +917,9 @@ fn add_hook(
 fn remove_claude_hooks(settings: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = remove_hook(settings, "PreToolUse", HOOK_MARK);
     let autoclaim = remove_hook(settings, "PostToolUse", AUTOCLAIM_MARK);
-    let conflicts = remove_hook(settings, "PostToolUse", CONFLICT_HOOK_MARK);
     let dupes = remove_hook(settings, "PreToolUse", DUPES_MARK);
     let orient = remove_hook(settings, "SessionStart", ORIENT_MARK);
-    Ok(remove_headsup(settings) || conflicts || radar || autoclaim || dupes || orient)
+    Ok(radar || autoclaim || dupes || orient)
 }
 
 /// Removes the hooks matching `mark` from `hooks.<event>`, then any group,
@@ -1132,31 +1036,18 @@ fn codex_dupes_hook_group() -> Value {
 fn add_codex_hooks(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = add_hook_group(m, codex_hook_group())?;
     let dupes = add_hook(m, "PreToolUse", DUPES_MARK, codex_dupes_hook_group())?;
-    let conflicts = add_hook(
-        m,
-        "PostToolUse",
-        CONFLICT_HOOK_MARK,
-        codex_conflict_hook_group(),
-    )?;
-    Ok(conflicts || radar || dupes)
+    Ok(radar || dupes)
 }
 
-/// Removes the Codex hooks installed by Yonk.
+/// Removes the Codex radar, drift radar and orient session-start hooks.
 fn remove_codex_hooks(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = remove_hook(m, "PreToolUse", HOOK_MARK);
-    let conflicts = remove_hook(m, "PostToolUse", CONFLICT_HOOK_MARK);
     let dupes = remove_hook(m, "PreToolUse", DUPES_MARK);
     let orient = remove_hook(m, "SessionStart", ORIENT_MARK);
-    Ok(remove_headsup(m) || conflicts || radar || dupes || orient)
+    Ok(radar || dupes || orient)
 }
 
 fn codex(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".codex/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
         run.put("hook", CODEX_HOOK_SCRIPT, None, false)?;
         run.edit_json("hook", CODEX_HOOKS, Map::new(), remove_codex_hooks)?;
@@ -1178,9 +1069,8 @@ fn codex(run: &mut Run) -> Result<()> {
     let orient = run.orient;
     run.edit_json("hook", CODEX_HOOKS, Map::new(), |m| {
         let hooks = add_codex_hooks(m)?;
-        let headsup = add_headsup(m, None, codex_headsup())?;
         let orient = orient && add_hook(m, "SessionStart", ORIENT_MARK, codex_orient_hook_group())?;
-        Ok(headsup || hooks || orient)
+        Ok(hooks || orient)
     })?;
     run.notes.push(CODEX_HOOK_NOTE.to_owned());
     run.skip(
@@ -1266,71 +1156,41 @@ fn cursor_hook_entry() -> Value {
     })
 }
 
-/// Adds missing Cursor radar and heads-up entries.
+/// Adds the radar entry to `hooks.preToolUse` unless one is there.
 fn add_cursor_hook(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
-    let mut changed = add_cursor_entry(m, CURSOR_EVENT, HOOK_MARK, cursor_hook_entry())?;
-    for event in [CURSOR_EVENT, "afterFileEdit"] {
-        changed |= add_cursor_entry(
-            m,
-            event,
-            HEADSUP_MARK,
-            cursor_headsup()["hooks"][event][0].clone(),
-        )?;
-    }
-    Ok(changed)
-}
-
-fn add_cursor_entry(
-    m: &mut Map<String, Value>,
-    event: &str,
-    mark: &str,
-    entry: Value,
-) -> std::result::Result<bool, String> {
     let hooks = m
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or("`hooks` is not an object")?;
     let list = hooks
-        .entry(event)
+        .entry(CURSOR_EVENT)
         .or_insert_with(|| json!([]))
         .as_array_mut()
-        .ok_or_else(|| format!("`hooks.{event}` is not an array"))?;
-    if list.iter().any(|h| is_hook(h, mark)) {
+        .ok_or_else(|| format!("`hooks.{CURSOR_EVENT}` is not an array"))?;
+    if list.iter().any(|h| is_hook(h, HOOK_MARK)) {
         return Ok(false);
     }
-    list.push(entry);
+    list.push(cursor_hook_entry());
     Ok(true)
 }
 
-/// Removes the radar and heads-up entries, then whatever that leaves empty (and the
+/// Removes the radar entry, then whatever that leaves empty (and the
 /// `version` key when nothing else is left, so undo deletes a file init made).
 fn remove_cursor_hook(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
-    let mut changed = remove_cursor_entry(m, CURSOR_EVENT, HOOK_MARK)?;
-    for event in [CURSOR_EVENT, "afterFileEdit"] {
-        changed |= remove_cursor_entry(m, event, HEADSUP_MARK)?;
-    }
-    Ok(changed)
-}
-
-fn remove_cursor_entry(
-    m: &mut Map<String, Value>,
-    event: &str,
-    mark: &str,
-) -> std::result::Result<bool, String> {
     let Some(hooks) = m.get_mut("hooks").and_then(Value::as_object_mut) else {
         return Ok(false);
     };
-    let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
+    let Some(list) = hooks.get_mut(CURSOR_EVENT).and_then(Value::as_array_mut) else {
         return Ok(false);
     };
     let before = list.len();
-    list.retain(|h| !is_hook(h, mark));
+    list.retain(|h| !is_hook(h, HOOK_MARK));
     if list.len() == before {
         return Ok(false);
     }
     if list.is_empty() {
-        hooks.shift_remove(event);
+        hooks.shift_remove(CURSOR_EVENT);
     }
     if hooks.is_empty() {
         m.shift_remove("hooks");
@@ -1342,12 +1202,6 @@ fn remove_cursor_entry(
 }
 
 fn cursor(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".cursor/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
         run.put("hook", CURSOR_HOOK_SCRIPT, None, false)?;
         run.edit_json("hook", CURSOR_HOOKS, Map::new(), remove_cursor_hook)?;
@@ -1476,7 +1330,7 @@ const GROK_HOOK_NOTE: &str = "Grok Build's hooks are provisional: their edit too
      toolInput fields come from Grok Build's source, not its public docs, and the hooks have \
      not yet been seen firing in a live session (integrations/grok-build/README.md); the radar \
      hook matches the edit tools of every Grok tool set, and an edit a hook does not \
-     recognise is let through. Heads-up delivery is advisory. The drift radar answers with \
+     recognise is let through. The drift radar answers with \
      hookSpecificOutput.additionalContext, which Grok Build hands the model";
 
 /// `integrations/grok-build/hooks/yonk.json`, a file Yonk owns whole.
@@ -1531,18 +1385,6 @@ fn pretty(config: &Value) -> Result<String> {
 }
 
 fn grok_build(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".grok/hooks/yonk-headsup.json",
-        (!run.undo).then_some(pretty(&grok_headsup())?.as_bytes()),
-        false,
-    )?;
-    run.put(
-        "hook",
-        ".grok/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
         run.put("hook", GROK_HOOK_SCRIPT, None, false)?;
         run.put("hook", GROK_HOOKS, None, false)?;
@@ -1568,7 +1410,7 @@ fn grok_build(run: &mut Run) -> Result<()> {
     )?;
     run.notes.push(GROK_HOOK_NOTE.to_owned());
     let reason = "no confirmed Grok Build format for instructions or MCP servers \
-                  (integrations/README.md); only provisional hooks are installed";
+                  (integrations/README.md); only the provisional radar hook is installed";
     for what in ["instructions", "mcp"] {
         run.skip(what, reason);
     }
@@ -1599,13 +1441,10 @@ const LEAN_SNIPPET_MAX: usize = 1_200;
 /// keeps `assets/` in step with `integrations/` and regenerates both
 /// ([`REGENERATE`]).
 mod assets {
-    /// `integrations/hooks/yonk-headsup.py`
-    pub const HEADSUP: &str = include_str!("../assets/yonk-headsup.py");
     /// `integrations/claude-code/hooks/yonk-radar.py`
     pub const HOOK_SCRIPT: &str = include_str!("../assets/yonk-radar.py");
     /// `integrations/claude-code/skills/yonk/SKILL.md`
     pub const SKILL: &str = include_str!("../assets/SKILL.md");
-    /// `integrations/claude-code/skills/yonk/reference.md`
     pub const SKILL_REFERENCE: &str = include_str!("../assets/reference.md");
     /// `integrations/codex/AGENTS.snippet.md`
     pub const CODEX_SNIPPET: &str = include_str!("../assets/AGENTS.snippet.md");
@@ -1915,51 +1754,6 @@ mod tests {
     }
 
     #[test]
-    fn headsup_configs_match_integrations() {
-        assert_eq!(
-            pretty(&claude_headsup()).unwrap(),
-            include_str!("../../../integrations/claude-code/hooks/headsup.json")
-        );
-        assert_eq!(
-            pretty(&codex_headsup()).unwrap(),
-            include_str!("../../../integrations/codex/hooks/headsup.json")
-        );
-        assert_eq!(
-            pretty(&cursor_headsup()).unwrap(),
-            include_str!("../../../integrations/cursor/hooks/headsup.json")
-        );
-        assert_eq!(
-            pretty(&grok_headsup()).unwrap(),
-            include_str!("../../../integrations/grok-build/hooks/headsup.json")
-        );
-    }
-    #[test]
-    fn headsup_hooks_join_user_hooks_and_undo_keeps_them() {
-        let (_tmp, ctx) = sandbox();
-        let user = json!({"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"lint"}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"audit"}]}]}});
-        for file in [CLAUDE_SETTINGS, CODEX_HOOKS] {
-            write(&ctx, file, &user.to_string());
-        }
-        init(&ctx, &agent());
-        for file in [CLAUDE_SETTINGS, CODEX_HOOKS] {
-            let settings = json_of(&ctx, file);
-            for event in HEADSUP_EVENTS {
-                assert!(has_hook(settings.as_object().unwrap(), event, HEADSUP_MARK));
-            }
-        }
-        init(
-            &ctx,
-            &InitArgs {
-                undo: true,
-                ..agent()
-            },
-        );
-        for file in [CLAUDE_SETTINGS, CODEX_HOOKS] {
-            assert_eq!(json_of(&ctx, file), user);
-        }
-    }
-
-    #[test]
     fn all_harnesses_together_and_undo_restores_the_repo() {
         let (_tmp, ctx) = sandbox();
         write(&ctx, "AGENTS.md", "# Agents\n\nBe careful.\n");
@@ -1987,11 +1781,7 @@ mod tests {
         assert_eq!(settings["model"], "opus");
         assert_eq!(
             settings["hooks"]["PreToolUse"],
-            json!([
-                claude_hook_group(),
-                dupes_hook_group(),
-                claude_headsup()["hooks"]["PreToolUse"][0]
-            ])
+            json!([claude_hook_group(), dupes_hook_group()])
         );
         assert_eq!(settings["hooks"]["PostToolUse"][0], autoclaim_hook_group());
         let cursor = json_of(&ctx, ".cursor/mcp.json");
@@ -2016,12 +1806,6 @@ mod tests {
             harnesses: Harness::ALL.to_vec(),
             ..InitArgs::default()
         };
-        for harness in ["claude", "codex", "cursor", "grok"] {
-            assert_eq!(
-                read(&ctx, &format!(".{harness}/hooks/{HEADSUP_MARK}")).as_deref(),
-                Some(assets::HEADSUP)
-            );
-        }
         let u = init(&ctx, &undo);
         assert_eq!(u["changed"], true);
         // JSON files are re-serialized, so compare them as values.
@@ -2064,7 +1848,6 @@ mod tests {
             ".claude/settings.json",
             ".claude/hooks/yonk-radar.py",
             ".claude/skills/yonk/SKILL.md",
-            ".claude/hooks/yonk-headsup.py",
             ".claude/skills/yonk/reference.md",
             ".gitattributes",
         ] {
@@ -2352,9 +2135,8 @@ mod tests {
         // All hooks in the personal file: the shared file is not created.
         let (_tmp, ctx) = sandbox();
         let local = json!({ "hooks": {
-            "PreToolUse": [claude_hook_group(), dupes_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
-            "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
-"UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
+            "PreToolUse": [claude_hook_group(), dupes_hook_group()],
+            "PostToolUse": [autoclaim_hook_group()],
         } });
         write(&ctx, CLAUDE_LOCAL_SETTINGS, &local.to_string());
         init(&ctx, &agent());
@@ -2370,9 +2152,8 @@ mod tests {
         assert_eq!(
             json_of(&ctx, CLAUDE_SETTINGS),
             json!({ "hooks": {
-                "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
-"UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
-                "PreToolUse": [dupes_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
+                "PostToolUse": [autoclaim_hook_group()],
+                "PreToolUse": [dupes_hook_group()],
             } })
         );
         assert_idempotent(&ctx, &agent());
@@ -2387,35 +2168,6 @@ mod tests {
         );
         assert!(!ctx.cwd.join(CLAUDE_SETTINGS).exists());
         assert!(!ctx.cwd.join(CLAUDE_LOCAL_SETTINGS).exists());
-    }
-
-    #[test]
-    fn init_installs_conflict_hook_and_undo_removes_it() {
-        for manual in [false, true] {
-            let (_tmp, ctx) = sandbox();
-            let theirs = json!({"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"fmt"}]}]}});
-            let mut settings = theirs.clone();
-            if manual {
-                settings["hooks"]["PostToolUse"][0]["hooks"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"type":"command","command":format!("X=1 {CONFLICT_HOOK_MARK}")}));
-            }
-            write(&ctx, CLAUDE_SETTINGS, &settings.to_string());
-            init(&ctx, &agent());
-            assert_idempotent(&ctx, &agent());
-            let installed = json_of(&ctx, CLAUDE_SETTINGS).to_string();
-            assert_eq!(installed.matches(CONFLICT_HOOK_MARK).count(), 1);
-            assert_eq!(installed.contains("X=1 "), manual);
-            init(
-                &ctx,
-                &InitArgs {
-                    undo: true,
-                    ..agent()
-                },
-            );
-            assert_eq!(json_of(&ctx, CLAUDE_SETTINGS), theirs);
-        }
     }
 
     /// Bead yonk-7sfp: `yonk init --agent` installs the auto-claim
@@ -2437,20 +2189,11 @@ mod tests {
         assert_eq!(settings["model"], "opus");
         assert_eq!(
             settings["hooks"]["PreToolUse"],
-            json!([
-                claude_hook_group(),
-                dupes_hook_group(),
-                claude_headsup()["hooks"]["PreToolUse"][0]
-            ])
+            json!([claude_hook_group(), dupes_hook_group()])
         );
         assert_eq!(
             settings["hooks"]["PostToolUse"],
-            json!([
-                theirs["hooks"]["PostToolUse"][0],
-                autoclaim_hook_group(),
-                conflict_hook_group(),
-                claude_headsup()["hooks"]["PostToolUse"][0]
-            ])
+            json!([theirs["hooks"]["PostToolUse"][0], autoclaim_hook_group()])
         );
         // One step for the settings file, covering both hooks.
         let steps: Vec<_> = actions(&r)
@@ -2538,8 +2281,7 @@ mod tests {
             json!([
                 theirs["hooks"]["PreToolUse"][0],
                 claude_hook_group(),
-                dupes_hook_group(),
-                claude_headsup()["hooks"]["PreToolUse"][0]
+                dupes_hook_group()
             ])
         );
         assert_idempotent(&ctx, &agent());
@@ -2557,9 +2299,8 @@ mod tests {
         // file gets just that one.
         let (_tmp, ctx) = sandbox();
         let local = json!({ "hooks": {
-            "PreToolUse": [claude_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
-            "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
-"UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
+            "PreToolUse": [claude_hook_group()],
+            "PostToolUse": [autoclaim_hook_group()],
         } });
         write(&ctx, CLAUDE_LOCAL_SETTINGS, &local.to_string());
         init(&ctx, &agent());
@@ -2840,18 +2581,11 @@ mod tests {
         assert_eq!(hooks["version"], 1);
         assert_eq!(
             hooks["hooks"]["preToolUse"],
-            json!([
-                theirs["hooks"]["preToolUse"][0],
-                cursor_hook_entry(),
-                cursor_headsup()["hooks"]["preToolUse"][0]
-            ])
+            json!([theirs["hooks"]["preToolUse"][0], cursor_hook_entry()])
         );
         assert_eq!(
             hooks["hooks"]["afterFileEdit"],
-            json!([
-                theirs["hooks"]["afterFileEdit"][0],
-                cursor_headsup()["hooks"]["afterFileEdit"][0]
-            ])
+            theirs["hooks"]["afterFileEdit"]
         );
         assert_idempotent(&ctx, &args);
 
@@ -2899,43 +2633,20 @@ mod tests {
         ];
         for (start, added, after_add, removed, after_remove) in cases {
             let mut m = start.as_object().unwrap().clone();
-            assert_eq!(
-                add_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK, cursor_hook_entry()),
-                Ok(added),
-                "{start}"
-            );
+            assert_eq!(add_cursor_hook(&mut m), Ok(added), "{start}");
             assert_eq!(Value::Object(m.clone()), after_add, "{start}");
-            assert_eq!(
-                add_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK, cursor_hook_entry()),
-                Ok(false),
-                "{start}: idempotent"
-            );
-            assert_eq!(
-                remove_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK),
-                Ok(removed),
-                "{start}"
-            );
+            assert_eq!(add_cursor_hook(&mut m), Ok(false), "{start}: idempotent");
+            assert_eq!(remove_cursor_hook(&mut m), Ok(removed), "{start}");
             assert_eq!(Value::Object(m.clone()), after_remove, "{start}");
-            assert_eq!(
-                remove_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK),
-                Ok(false),
-                "{start}: twice"
-            );
+            assert_eq!(remove_cursor_hook(&mut m), Ok(false), "{start}: twice");
         }
         for bad in [
             json!({ "hooks": [] }),
             json!({ "hooks": { "preToolUse": {} } }),
         ] {
             let mut m = bad.as_object().unwrap().clone();
-            assert!(
-                add_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK, cursor_hook_entry()).is_err(),
-                "{bad}"
-            );
-            assert_eq!(
-                remove_cursor_entry(&mut m, CURSOR_EVENT, HOOK_MARK),
-                Ok(false),
-                "{bad}"
-            );
+            assert!(add_cursor_hook(&mut m).is_err(), "{bad}");
+            assert_eq!(remove_cursor_hook(&mut m), Ok(false), "{bad}");
         }
     }
 
@@ -2988,8 +2699,7 @@ mod tests {
             json!([
                 theirs["hooks"]["PreToolUse"][0],
                 codex_hook_group(),
-                codex_dupes_hook_group(),
-                codex_headsup()["hooks"]["PreToolUse"][0]
+                codex_dupes_hook_group()
             ])
         );
         assert_eq!(
@@ -3030,7 +2740,7 @@ mod tests {
         init(&ctx, &agent());
         assert_eq!(
             json_of(&ctx, CODEX_HOOKS),
-            json!({ "hooks": { "PreToolUse": [codex_hook_group(), codex_dupes_hook_group(), codex_headsup()["hooks"]["PreToolUse"][0]], "PostToolUse":[codex_conflict_hook_group(),codex_headsup()["hooks"]["PostToolUse"][0]],"UserPromptSubmit":codex_headsup()["hooks"]["UserPromptSubmit"] } })
+            json!({ "hooks": { "PreToolUse": [codex_hook_group(), codex_dupes_hook_group()] } })
         );
         init(
             &ctx,
@@ -3105,7 +2815,7 @@ mod tests {
         init(&ctx, &codex);
         let hooks = json_of(&ctx, CODEX_HOOKS);
         let groups = hooks["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(groups.len(), 3, "{hooks:#}");
+        assert_eq!(groups.len(), 2, "{hooks:#}");
         assert_eq!(groups[1], codex_dupes_hook_group());
         assert_eq!(groups[1]["matcher"], "apply_patch");
         assert_idempotent(&ctx, &codex);
@@ -3121,11 +2831,7 @@ mod tests {
         init(&ctx, &codex);
         assert_eq!(
             json_of(&ctx, CODEX_HOOKS)["hooks"]["PreToolUse"],
-            json!([
-                theirs["hooks"]["PreToolUse"][0],
-                codex_hook_group(),
-                codex_headsup()["hooks"]["PreToolUse"][0]
-            ])
+            json!([theirs["hooks"]["PreToolUse"][0], codex_hook_group()])
         );
 
         // Only the radar was there (an older `yonk init`): the drift hook is
@@ -3137,11 +2843,7 @@ mod tests {
         assert!(actions(&r).contains(&("codex".into(), CODEX_HOOKS.into(), "updated".into())));
         assert_eq!(
             json_of(&ctx, CODEX_HOOKS)["hooks"]["PreToolUse"],
-            json!([
-                codex_hook_group(),
-                codex_dupes_hook_group(),
-                codex_headsup()["hooks"]["PreToolUse"][0]
-            ])
+            json!([codex_hook_group(), codex_dupes_hook_group()])
         );
         init(
             &ctx,
@@ -3269,7 +2971,6 @@ mod tests {
     /// Always-loaded instruction files: no command table, installed as they
     /// are, so `assets/` holds an exact copy (and `agent_docs` keeps it so).
     const COPIED: &[(&str, &str)] = &[
-        ("integrations/hooks/yonk-headsup.py", "yonk-headsup.py"),
         ("integrations/codex/AGENTS.snippet.md", "AGENTS.snippet.md"),
         ("integrations/cursor/rules/yonk.mdc", "yonk.mdc"),
         ("integrations/opencode/yonk.md", "yonk.md"),
@@ -3386,7 +3087,6 @@ mod tests {
     #[test]
     fn embedded_assets_are_the_files_in_assets_dir() {
         for (embedded, name) in [
-            (assets::HEADSUP, "yonk-headsup.py"),
             (assets::HOOK_SCRIPT, "yonk-radar.py"),
             (assets::SKILL, "SKILL.md"),
             (assets::SKILL_REFERENCE, "reference.md"),

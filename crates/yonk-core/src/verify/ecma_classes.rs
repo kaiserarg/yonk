@@ -166,6 +166,7 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
     let mut all: Vec<Node> = Vec::new();
     let mut keys = LiteralCalls::new(root, src);
     out.literal_functions = keys.literal_functions();
+    let mut plain_tables = BTreeMap::new();
     let mut forward_index = forward::Index::new(root, src);
     // Classes whose `prototype` the file touches: their methods may run
     // with another `this` (`C.prototype.m.call(o)`, borrowed methods).
@@ -211,9 +212,25 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
             }
             "subscript_expression" => {
                 // A custom __proto__ can expose inherited class members.
-                let literal = n
-                    .child_by_field_name("object")
-                    .is_some_and(|o| plain_literal(o, src));
+                let literal = n.child_by_field_name("object").is_some_and(|o| {
+                    if o.kind() != "identifier" {
+                        return plain_literal(o, src);
+                    }
+                    // A private read-only table cannot inherit class members.
+                    // Its values need not themselves be literal keys.
+                    let name = text(o, src);
+                    *plain_tables.entry(name).or_insert_with(|| {
+                        let tables = Tables {
+                            root,
+                            uses: &keys.uses,
+                            complete: keys.identifiers_complete,
+                        };
+                        read_only_table(&tables, name, src, |object| {
+                            // A getter can leak or mutate its receiver on a read.
+                            plain_literal(object, src) && !has_child(object, "method_definition")
+                        })
+                    })
+                });
                 if !literal && !written(n) && !local_dictionary_update(n, src) {
                     lookup(
                         n,
@@ -1265,6 +1282,26 @@ fn inner_expression(mut node: Node) -> Node {
 /// literals which is only read. Every binding of the name in the file is
 /// checked, so a shadow or second declaration rejects the table too.
 fn const_table(tables: &Tables, raw_name: &str, src: &str) -> bool {
+    read_only_table(tables, raw_name, src, |object| {
+        named_children(object)
+            .into_iter()
+            .filter(|child| child.kind() != "comment")
+            .all(|pair| {
+                pair.kind() == "pair"
+                    && pair.child_by_field_name("value").is_some_and(|value| {
+                        let v = inner_expression(value);
+                        v.kind() == "string" && mentioned_string(v, src)
+                    })
+            })
+    })
+}
+
+fn read_only_table(
+    tables: &Tables,
+    raw_name: &str,
+    src: &str,
+    accepts: impl FnOnce(Node) -> bool,
+) -> bool {
     if !tables.complete {
         return false;
     }
@@ -1302,21 +1339,9 @@ fn const_table(tables: &Tables, raw_name: &str, src: &str) -> bool {
         return false;
     };
     let object = inner_expression(value);
-    if object.kind() != "object"
-        || !named_children(object)
-            .into_iter()
-            .filter(|child| child.kind() != "comment")
-            .all(|pair| {
-                pair.kind() == "pair"
-                    && pair.child_by_field_name("value").is_some_and(|value| {
-                        let v = inner_expression(value);
-                        v.kind() == "string" && mentioned_string(v, src)
-                    })
-            })
-    {
+    if object.kind() != "object" || !accepts(object) {
         return false;
     }
-
     uses.iter().copied().all(|id| {
         if id == own_name {
             return true;

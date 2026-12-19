@@ -86,9 +86,3 @@ never blocks the agent; it only means that edit goes unchecked. When the hook
 blocks, it exits 2 and also prints Cursor's answer on stdout
 (`{"permission": "deny", "user_message": ..., "agent_message": <radar report>}`).
 The rule in `rules/yonk.mdc` still tells the agent to run `yonk radar` itself.
-
-## Heads-up notes
-
-The provisional `afterFileEdit` hook scans the edited file in the background.
-The provisional `preToolUse` hook returns pending notes in `agent_message`
-with permission set to `allow`. Both event formats await live confirmation.

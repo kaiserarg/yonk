@@ -1,1 +1,0 @@
-{"hook_event_name":"PostToolUse","cwd":"$CWD","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: src/billing.ts\n@@\n-export function charge(amount: number): number {\n+export function charge(amount: number, currency: string): number {\n*** End Patch"}}

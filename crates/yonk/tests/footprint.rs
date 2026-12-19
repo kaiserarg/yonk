@@ -13,8 +13,10 @@ use std::process::Command;
 use serde_json::Value;
 use test_support::TempDir;
 
-/// The cap on what any harness loads every session, in bytes.
-const CAP_BYTES: u64 = 4000;
+/// Cursor was largest after the cut. Keep the baseline fixed so growth
+/// cannot raise its own allowance.
+const BASELINE_BYTES: u64 = 3_963;
+const CAP_BYTES: u64 = 4_000;
 const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "opencode", "grok-build"];
 
 fn git(dir: &Path, args: &[&str]) {
@@ -90,6 +92,7 @@ fn always(per_session: &Value) -> Vec<(String, u64)> {
 #[test]
 fn the_bench_reports_a_per_session_cost_for_every_harness() {
     let ps = per_session();
+    assert_eq!(CAP_BYTES, (BASELINE_BYTES * 120 / 100).min(4_000));
     assert_eq!(ps["cap_bytes"], CAP_BYTES, "the bench and this test agree");
     let rows = always(&ps);
     let names: Vec<&str> = rows.iter().map(|(h, _)| h.as_str()).collect();
@@ -144,20 +147,29 @@ fn every_harness_loads_at_most_4000_bytes_per_session() {
     );
 }
 
-/// The harnesses whose whole instruction file loads every session (yonk-8y2d)
-/// are under the cap now, so this part of the cap is on in CI already.
+/// The generated report must reflect the installed text for every harness.
 #[test]
-fn codex_cursor_and_opencode_load_at_most_4000_bytes_per_session() {
-    let rows = always(&per_session());
-    for h in ["codex", "cursor", "opencode"] {
-        let (_, bytes) = rows
-            .iter()
-            .find(|(name, _)| name == h)
-            .unwrap_or_else(|| panic!("{h} missing from {rows:?}"));
+fn published_footprints_match_the_bench() {
+    let run: Value =
+        serde_json::from_str(include_str!("../../../bench/tokens/agent-tokens.json")).unwrap();
+    let live = per_session();
+    let published = &run["per_session"];
+    assert_eq!(always(&live), always(published));
+    for (i, name) in HARNESSES.iter().enumerate() {
+        let row = &live["harnesses"][i];
+        assert_eq!(
+            row["on_trigger"]["bytes"], published["harnesses"][i]["on_trigger"]["bytes"],
+            "{name}"
+        );
+        let comparison = format!("| {name} | ");
         assert!(
-            *bytes <= CAP_BYTES,
-            "{h} loads {bytes} bytes per session, over the {CAP_BYTES}-byte cap; \
-             see the Per-session cost section of docs/AGENT_TOKENS.md"
+            include_str!("../../../docs/AGENT_TOKENS.md")
+                .split_once("### Before and after the footprint cut")
+                .unwrap()
+                .1
+                .lines()
+                .any(|line| line.starts_with(&comparison) && !line.contains("unknown")),
+            "{name}"
         );
     }
 }

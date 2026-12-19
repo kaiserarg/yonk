@@ -66,8 +66,6 @@ jobs:
           case "$LIMIT" in
             ''|*[!0-9]*) echo "limit must be a whole number, got '$LIMIT'" >&2; exit 2 ;;
           esac
-          # Any --corpus run must pass --prune --filter blob:none to limit disk use.
-          # Keep the filter and its value separate: args+=(--filter blob:none)
           args=(--limit "$LIMIT" --prune --yonk target/release/yonk --work "$RUNNER_TEMP/bench-work")
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           echo "bench/run.sh ${args[*]}" >"$RUNNER_TEMP/bench-command"

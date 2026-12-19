@@ -52,6 +52,10 @@ pub struct VerifyArgs {
     /// Print the affected test ids, one per line, instead of running them.
     #[arg(long)]
     pub list: bool,
+    /// Show the shortest dependency chain from each reaching change to a
+    /// repo-relative test path or --list id. Runs nothing.
+    #[arg(long, value_name = "TEST", conflicts_with = "list")]
+    pub why: Option<String>,
     /// Print the selection as one JSON object (for harnesses), with known
     /// flaky tests under `flaky` (still selected). Runs nothing.
     #[arg(long)]
@@ -142,7 +146,45 @@ pub fn run(args: VerifyArgs) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let plan = plan(&root, &base)?;
+    let map = crate::daemon::test_map(&root)
+        .with_context(|| format!("building the test map for {}", root.display()))?;
+    let plan = plan_with_map(&root, &base, &map)?;
+    let mut explanations = Vec::new();
+    if let Some(target) = &args.why {
+        let matches = |test: &TestFile| test.path == *target || test_id(&root, test) == *target;
+        if !map.tests().iter().any(matches) {
+            bail!("unknown test: {target}");
+        }
+        for change in &plan.changed {
+            explanations.extend(
+                map.explain_all(change)
+                    .into_iter()
+                    .filter(|e| matches(&e.test)),
+            );
+        }
+        if !args.json {
+            if !plan.tests.iter().any(matches) {
+                println!("{target}: not selected");
+            } else if plan.mode == Mode::Full {
+                println!("{target}: {}", summary(&plan));
+            }
+            for explanation in explanations {
+                let chain = explanation
+                    .hops
+                    .iter()
+                    .map(|hop| {
+                        format!(
+                            "{}:{}",
+                            hop.path,
+                            hop.entity.as_deref().unwrap_or("<module>")
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                println!("{}", chain.join(" -> "));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     let ids: Vec<String> = plan
         .tests
         .iter()
@@ -158,12 +200,14 @@ pub fn run(args: VerifyArgs) -> Result<ExitCode> {
         .flaky_among(&flaky_ids(&ids, &cmds), &FlakyPolicy::default());
 
     if args.json {
+        let mut report = plan_json(&root, &plan, &flaky);
+        if let Some(target) = args.why {
+            report["why"] = json!(target);
+            report["explanations"] = json!(explanations);
+        }
         println!(
             "{}",
-            serde_json::to_string_pretty(&crate::json_out::stamp(
-                "verify",
-                plan_json(&root, &plan, &flaky)
-            ))?
+            serde_json::to_string_pretty(&crate::json_out::stamp("verify", report))?
         );
         return Ok(ExitCode::SUCCESS);
     }
@@ -215,6 +259,12 @@ pub(crate) fn summary(plan: &Plan) -> String {
 
 /// Select the tests the changes between `base` and the working tree reach.
 pub(crate) fn plan(root: &Path, base: &str) -> Result<Plan> {
+    let map = crate::daemon::test_map(root)
+        .with_context(|| format!("building the test map for {}", root.display()))?;
+    plan_with_map(root, base, &map)
+}
+
+fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
     let paths = changed_paths(root, base)?;
     let mut changed = Vec::new();
     let mut code_changed = false;
@@ -233,8 +283,6 @@ pub(crate) fn plan(root: &Path, base: &str) -> Result<Plan> {
         changed.extend(diff_path(root, base, &path));
     }
 
-    let map = crate::daemon::test_map(root)
-        .with_context(|| format!("building the test map for {}", root.display()))?;
     let all = map.tests();
     let total_tests = all.len();
     let full = |changed, unmapped, reason: String| Plan {
@@ -267,7 +315,7 @@ pub(crate) fn plan(root: &Path, base: &str) -> Result<Plan> {
         return Ok(full(changed, selection.unmapped, reason));
     }
     if selection.tests.is_empty() && code_changed && !changed.is_empty() {
-        match unreachable_tooling(root, &considered, &map) {
+        match unreachable_tooling(root, &considered, map) {
             Some(reason) => {
                 return Ok(Plan {
                     base: base.to_string(),

@@ -1232,6 +1232,55 @@ fn variable_keys_holding_built_names_mention_every_member() {
     // (what, source, symbol, whether its mentions hold `*`)
     let cases: &[(&str, &str, &str, bool)] = &[
         (
+            "Luxon macro lookup on a private format table",
+            "import * as Formats from './formats.js';
+             const macroTokenToFormatOpts = { D: Formats.DATE_SHORT };
+             export default class Formatter {
+               static macroTokenToFormatOpts(token) { return macroTokenToFormatOpts[token]; }
+             }
+             function format(n) { return Formatter.macroTokenToFormatOpts('D' + n); }",
+            "Formatter.macroTokenToFormatOpts",
+            false,
+        ),
+        (
+            "table with inherited members",
+            "const table = { __proto__: new C() }; function f(n) { const k = 'get' + n; return table[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "getter can leak its receiver",
+            "const table = { get D() { return this; } }; function f(n) { const k = 'get' + n; return table[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "table that escapes",
+            "const table = { D: opts }; mutate(table); function f(n) { const k = 'get' + n; return table[k]; }",
+            "f",
+            true,
+        ),
+        (
+            "Luxon: a same-named ordinal in another function cannot escape a comparison",
+            "function weekToGregorian(a,b) { let ordinal = a + b; return ordinal; }
+             function uncomputeOrdinal(table, ordinal) {
+               const month0 = table.findIndex(i => i < ordinal);
+               return table[month0];
+             }",
+            "uncomputeOrdinal",
+            false,
+        ),
+        (
+            "a logical operator can return the computed operand through a callback",
+            "function f(table, n) {
+               const key = 'get' + n;
+               const result = table.pick(i => i && key);
+               return table[result];
+             }",
+            "f",
+            true,
+        ),
+        (
             "built into a local",
             "function f(o, n) { const k = 'get' + n; return o[k](); }",
             "f",

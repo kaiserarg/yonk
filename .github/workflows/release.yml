@@ -31,7 +31,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  opencode:
+    name: OpenCode radar compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Check every tag so a new major or minor cannot reuse a previous pass.
+      - name: Exercise edit, write and patch with the latest stable CLI
+        run: |
+          prefix=$(mktemp -d)
+          npm install --prefix "$prefix" --no-audit --no-fund @opencode/cli@latest
+          export OPENCODE_TEST_BIN="$prefix/node_modules/.bin/opencode"
+          "$OPENCODE_TEST_BIN" --version
+          node --test integrations/opencode/plugin-v2/yonk-radar.test.mjs
+
   check-version:
+    needs: opencode
     name: check tag matches Cargo.toml
     # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest

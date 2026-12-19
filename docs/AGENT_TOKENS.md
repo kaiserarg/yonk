@@ -65,8 +65,20 @@ The cap on always-loaded text is 4000 bytes per harness, checked by `crates/yonk
 
 | Harness | Always loaded (bytes) | Tokens | What | Skill body (bytes) | Tokens | Under cap |
 |---|---:|---:|---|---:|---:|---|
-| claude-code | 3169 | 793 | skill frontmatter `.claude/skills/yonk/SKILL.md` 361, MCP tools/list (11 tools) 2808 | 11632 | 2908 | yes |
-| codex | 3664 | 916 | instructions `AGENTS.md` 856, MCP tools/list (11 tools) 2808 | 0 | 0 | yes |
-| cursor | 3786 | 947 | instructions `.cursor/rules/yonk.mdc` 978, MCP tools/list (11 tools) 2808 | 0 | 0 | yes |
-| opencode | 3664 | 916 | instructions `.opencode/yonk.md` 856, MCP tools/list (11 tools) 2808 | 0 | 0 | yes |
+| claude-code | 3183 | 796 | skill frontmatter `.claude/skills/yonk/SKILL.md` 198, skill frontmatter `.claude/skills/yonk/reference.md` 0, MCP tools/list (12 tools) 2985 | 13504 | 3376 | yes |
+| codex | 3896 | 974 | instructions `AGENTS.md` 911, MCP tools/list (12 tools) 2985 | 0 | 0 | yes |
+| cursor | 3963 | 991 | instructions `.cursor/rules/yonk.mdc` 978, MCP tools/list (12 tools) 2985 | 0 | 0 | yes |
+| opencode | 3845 | 962 | instructions `.opencode/yonk.md` 860, MCP tools/list (12 tools) 2985 | 0 | 0 | yes |
 | grok-build | 0 | 0 | nothing (hooks only) | 0 | 0 | yes |
+
+### Before and after the footprint cut
+
+The Dec 14 estimates cover individual components. For Cursor and OpenCode we estimate instructions from the shared Codex snippet, excluding Cursor's rules header. The Claude Code skill body loads on demand.
+
+| Harness | Dec 14 (approximate tokens) | Now (tokens per session) | Now on trigger |
+|---|---|---:|---:|
+| claude-code | 3,100 MCP + 2,900 on trigger | 796 | 3376 |
+| codex | 2,600 instructions + 3,100 with MCP | 974 | 0 |
+| cursor | 2,600 instructions + 3,100 with MCP | 991 | 0 |
+| opencode | 2,600 instructions + 3,100 with MCP | 962 | 0 |
+| grok-build | 0 (hooks only) | 0 | 0 |

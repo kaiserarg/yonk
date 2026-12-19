@@ -307,13 +307,22 @@ test('real yonk radar (V2): a change in another worktree blocks the edit', { ski
   }
 });
 
+test('release builds require the real OpenCode test against the latest stable CLI', () => {
+  const workflow = readFileSync(path.resolve(here, '../../../.github/workflows/release.yml'), 'utf8');
+  const job = workflow.match(/^  opencode:\n((?:    .*\n|\n)+)/m)?.[1] ?? '';
+  assert.match(job, /npm install .*@opencode\/cli@latest\s/);
+  assert.match(job, /export OPENCODE_TEST_BIN=.*\/opencode"\s/);
+  assert.match(job, /node --test integrations\/opencode\/plugin-v2\/yonk-radar\.test\.mjs/);
+  assert.match(workflow, /^  check-version:\n    needs: opencode$/m);
+});
+
 // Opt-in end to end with a real OpenCode 2 (yonk-215m): set OPENCODE_TEST_BIN
 // to an `opencode` 2.x binary (`npm install @opencode/cli`; checked with
 // 2.5.1). OpenCode runs standalone with a throwaway HOME and a local mock
 // OpenAI-compatible model that asks for one tool call, so it needs no account,
 // API key or network. The plugin is installed in `.opencode/plugins/`, and the
 // stubbed `yonk` reports a clash: the real edit, write and patch tools must
-// fail with radar's message and leave the file alone. Not run in CI.
+// fail with radar's message and leave the file alone. Required on release tags.
 const opencodeBin = process.env.OPENCODE_TEST_BIN;
 test('real OpenCode 2 (OPENCODE_TEST_BIN): edit, write and patch are blocked', { skip: (!unix && 'needs a POSIX shell') || (!opencodeBin && 'OPENCODE_TEST_BIN not set'), timeout: 300_000 }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'yonk-opencode-v2-real-'));

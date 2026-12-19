@@ -139,6 +139,30 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
+
+I compared debug builds of `f38f98a` and its child `df9ca03` (yonk-enbp)
+on Luxon at `f427515a38` with `TZ=America/New_York`. For each Luxon case
+in `bench/verify/results-js.json` and `results-commit.json`, I used the
+benchmark's `Repo.reset` and `Repo.apply` to revert only source files at
+the commit or apply the entire commit to its parent. I compared the mode
+and sorted test paths from `yonk verify --base <base> --json` directly
+because the saved reports retain only the first 50 paths.
+
+**All 20 cases kept the same mode and file set.** The formatter fix
+removed a dependency on every member from the private macro table
+lookup, but it saved no test files in these cases.
+
+| Cases | Before | After | Mean selected | Full-suite fallbacks |
+|---|---:|---:|---:|---:|
+| 12 source reverts | 647/696 | 647/696 | 92.96% | 1 |
+| 8 commits | 430/464 | 430/464 | 92.67% | 0 |
+
+Each case contributes 58 files to the denominator. The only fallback
+was the revert of `651127dc69`. Both builds covered every previously
+recorded failing file. This selection-only replay did not run Jest,
+so the published timings and failure results remain from the prior run.
+
 ## 2026-12-17: why Luxon revert selection rose from 46% to 93% (yonk-qqy0)
 
 **All seven widened cases changed at `bc111ac`**, which follows forwarded
@@ -1092,9 +1116,9 @@ bench/run.sh --why --only pallets/flask --limit 300
   wrote `click.ParamType[t.Any]`, the other added `# type: ignore[type-arg]`
   to the same line. Yonk keeps both, and the human kept only the first, so
   the ignore comment Yonk keeps is redundant. It does not break the code.
-- **`removed_by_bump` stays 12.** That counter only re-merges structured
-  files (manifests) with the bump rule off, so it does not count the
-  version-constant rule in code files.
+- **`removed_by_bump` stayed at 12 in this run.** The counter then replayed
+  only structured files with the bump rule off. Since yonk-c9m3 it also
+  counts conflicts resolved solely by the version-constant rule in code.
 
 ## 2026-12-14: `--why` rerun after the deleted-parent fix (bead yonk-9edp)
 

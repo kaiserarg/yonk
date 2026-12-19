@@ -483,6 +483,29 @@ pub fn render_markdown(per_session: &Value) -> Result<String> {
             verdict(r.always, cap)
         )?;
     }
+    out.push_str(
+        "\n### Before and after the footprint cut\n\n\
+         The Dec 14 estimates \
+         cover individual components. For Cursor and OpenCode we estimate instructions from the shared Codex snippet, \
+         excluding Cursor's rules header. The Claude Code skill body loads on demand.\n\n\
+         | Harness | Dec 14 (approximate tokens) | Now (tokens per session) | Now on trigger |\n\
+         |---|---|---:|---:|\n",
+    );
+    for r in &rows {
+        let before = match r.harness {
+            "claude-code" => "3,100 MCP + 2,900 on trigger",
+            "codex" | "cursor" | "opencode" => "2,600 instructions + 3,100 with MCP",
+            "grok-build" => "0 (hooks only)",
+            _ => "unknown",
+        };
+        writeln!(
+            out,
+            "| {} | {before} | {} | {} |",
+            r.harness,
+            r.always.div_ceil(4),
+            r.trigger.div_ceil(4)
+        )?;
+    }
     Ok(out)
 }
 

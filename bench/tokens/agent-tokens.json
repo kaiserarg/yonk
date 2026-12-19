@@ -350,29 +350,39 @@
       {
         "harness": "claude-code",
         "always": {
-          "bytes": 3169,
-          "tokens": 793,
+          "bytes": 3183,
+          "tokens": 796,
           "parts": [
             {
               "what": "skill frontmatter",
               "source": ".claude/skills/yonk/SKILL.md",
-              "bytes": 361
+              "bytes": 198
             },
             {
-              "what": "MCP tools/list (11 tools)",
+              "what": "skill frontmatter",
+              "source": ".claude/skills/yonk/reference.md",
+              "bytes": 0
+            },
+            {
+              "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2808
+              "bytes": 2985
             }
           ]
         },
         "on_trigger": {
-          "bytes": 11632,
-          "tokens": 2908,
+          "bytes": 13504,
+          "tokens": 3376,
           "parts": [
             {
               "what": "skill body",
               "source": ".claude/skills/yonk/SKILL.md",
-              "bytes": 11632
+              "bytes": 1559
+            },
+            {
+              "what": "skill body",
+              "source": ".claude/skills/yonk/reference.md",
+              "bytes": 11945
             }
           ]
         }
@@ -380,18 +390,18 @@
       {
         "harness": "codex",
         "always": {
-          "bytes": 3664,
-          "tokens": 916,
+          "bytes": 3896,
+          "tokens": 974,
           "parts": [
             {
               "what": "instructions",
               "source": "AGENTS.md",
-              "bytes": 856
+              "bytes": 911
             },
             {
-              "what": "MCP tools/list (11 tools)",
+              "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2808
+              "bytes": 2985
             }
           ]
         },
@@ -404,8 +414,8 @@
       {
         "harness": "cursor",
         "always": {
-          "bytes": 3786,
-          "tokens": 947,
+          "bytes": 3963,
+          "tokens": 991,
           "parts": [
             {
               "what": "instructions",
@@ -413,9 +423,9 @@
               "bytes": 978
             },
             {
-              "what": "MCP tools/list (11 tools)",
+              "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2808
+              "bytes": 2985
             }
           ]
         },
@@ -428,18 +438,18 @@
       {
         "harness": "opencode",
         "always": {
-          "bytes": 3664,
-          "tokens": 916,
+          "bytes": 3845,
+          "tokens": 962,
           "parts": [
             {
               "what": "instructions",
               "source": ".opencode/yonk.md",
-              "bytes": 856
+              "bytes": 860
             },
             {
-              "what": "MCP tools/list (11 tools)",
+              "what": "MCP tools/list (12 tools)",
               "source": "tools/list",
-              "bytes": 2808
+              "bytes": 2985
             }
           ]
         },

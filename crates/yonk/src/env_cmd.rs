@@ -655,8 +655,24 @@ pub fn serve_router(
     stop: &AtomicBool,
     out: &mut dyn Write,
 ) -> Result<ExitCode> {
-    let service = args.service.as_deref();
-    let mut table = router_table(registry, repo, service)?;
+    let (handle, table) = start_router(registry, repo, args)?;
+    run_router(
+        handle,
+        table,
+        registry,
+        repo,
+        args.service.as_deref(),
+        stop,
+        out,
+    )
+}
+
+fn start_router(
+    registry: &Path,
+    repo: &str,
+    args: &RouterArgs,
+) -> Result<(router::RouterHandle, RouteTable)> {
+    let table = router_table(registry, repo, args.service.as_deref())?;
     let addr = SocketAddr::new(args.bind, args.port);
     let handle = match Router::bind(addr, table.clone()) {
         Ok(r) => r.spawn()?,
@@ -675,6 +691,18 @@ pub fn serve_router(
              network can reach every branch's app"
         );
     }
+    Ok((handle, table))
+}
+
+fn run_router(
+    handle: router::RouterHandle,
+    mut table: RouteTable,
+    registry: &Path,
+    repo: &str,
+    service: Option<&str>,
+    stop: &AtomicBool,
+    out: &mut dyn Write,
+) -> Result<ExitCode> {
     let port = handle.local_addr().port();
     writeln!(out, "yonk env router on {}", handle.local_addr())?;
     print_routes(out, &table, port, false)?;
@@ -2999,8 +3027,22 @@ mod tests {
         let addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
             for mut s in l.incoming().flatten() {
-                let mut buf = [0u8; 4096];
-                let _ = std::io::Read::read(&mut s, &mut buf);
+                // Closing with unread request bytes can reset the connection.
+                if s.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
+                    continue;
+                }
+                let mut buf = [0u8; 64 * 1024];
+                let mut used: usize = 0;
+                while used < buf.len() {
+                    let start = used.saturating_sub(3);
+                    match std::io::Read::read(&mut s, &mut buf[used..]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => used += n,
+                    }
+                    if buf[start..used].windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
                 let _ = write!(
                     s,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{name}",
@@ -3031,35 +3073,6 @@ mod tests {
             .unwrap_or(0);
         let body = resp.split_once("\r\n\r\n").map_or("", |(_, b)| b);
         (code, body.to_string())
-    }
-
-    /// Report the bound address on the first flush and keep the full route log.
-    struct RouterOutput {
-        log: Vec<u8>,
-        ready: Option<std::sync::mpsc::Sender<SocketAddr>>,
-    }
-
-    impl Write for RouterOutput {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.log.write(buf)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            if self.ready.is_some() {
-                let log = String::from_utf8_lossy(&self.log);
-                if let Some(addr) = log
-                    .lines()
-                    .next()
-                    .and_then(|line| line.strip_prefix("yonk env router on "))
-                    .and_then(|addr| addr.parse().ok())
-                {
-                    if let Some(ready) = self.ready.take() {
-                        let _ = ready.send(addr);
-                    }
-                }
-            }
-            Ok(())
-        }
     }
 
     /// Retry until the expected route is visible or the deadline expires.
@@ -3197,26 +3210,24 @@ mod tests {
                 self.0.store(true, Ordering::SeqCst);
             }
         }
+        let (handle, table) = start_router(&reg, REPO, &args).unwrap();
+        let router = handle.local_addr();
         std::thread::scope(|s| {
-            let (ready, listening) = std::sync::mpsc::channel();
             let server = s.spawn(|| {
-                let mut out = RouterOutput {
-                    log: Vec::new(),
-                    ready: Some(ready),
-                };
-                let res =
-                    serve_router(&reg, REPO, &args, &stop, &mut out).map_err(|e| format!("{e:#}"));
-                (res, String::from_utf8_lossy(&out.log).into_owned())
+                let mut log = Vec::new();
+                let res = run_router(
+                    handle,
+                    table,
+                    &reg,
+                    REPO,
+                    args.service.as_deref(),
+                    &stop,
+                    &mut log,
+                )
+                .map_err(|e| format!("{e:#}"));
+                (res, String::from_utf8_lossy(&log).into_owned())
             });
             let _guard = StopOnDrop(&stop);
-            let router = match listening.recv_timeout(Duration::from_secs(60)) {
-                Ok(addr) => addr,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    let (res, out) = server.join().unwrap();
-                    panic!("router exited before listening: {res:?}\n{out}");
-                }
-                Err(err) => panic!("waiting for router startup: {err}"),
-            };
             wait_for(router, "feat-a.localhost", (200, "app-a"));
             let (code, _) = get(router, "feat-b.localhost");
             assert_ne!(code, 200, "unrouted branch answered");
@@ -3240,8 +3251,15 @@ mod tests {
             // `yonk env down --release`: the route goes away.
             write_registry(&reg, &[(&format!("{REPO}#feat/b"), b.port())]);
             let start = Instant::now();
-            while get(router, "feat-a.localhost").0 == 200 {
-                assert!(start.elapsed() < Duration::from_secs(30), "route kept");
+            loop {
+                let (code, body) = get(router, "feat-a.localhost");
+                if code == 404 {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "feat-a.localhost: got {code} {body:?}, want 404"
+                );
                 std::thread::sleep(Duration::from_millis(100));
             }
 

@@ -274,3 +274,22 @@ fn removed_by_bump_is_zero_without_bumps() {
     let md = sb.bench(&["--markdown", run.to_str().unwrap()]);
     assert!(!md.contains("bump rule"), "{md}");
 }
+
+#[test]
+fn counts_code_version_merge_forward() {
+    let mut sb = Sandbox::new("code-version");
+    let path = "__init__.py";
+    sb.apply(&[(path, b"__version__ = '2.3.2'\n")], "base");
+    let commit = sb.conflict(
+        "release",
+        &[(path, b"__version__ = '2.3.3'\n")],
+        &[(path, b"__version__ = '3.0.0.dev'\n")],
+    );
+    let doc = sb.bench_json();
+    let summary = &doc["summary"];
+    assert_eq!(summary["removed_by_bump"], 1, "{doc:#}");
+    assert_eq!(summary["by_kind"]["code"]["removed_by_bump"], 1, "{doc:#}");
+    let record = merge(&doc, &commit);
+    assert_eq!(record["removed_by_bump"], 1);
+    assert_eq!(record["removed_by_bump_files"], serde_json::json!([path]));
+}

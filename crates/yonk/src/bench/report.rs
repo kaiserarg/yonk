@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use yonk_core::line;
 use yonk_core::merge::merge_files_traced;
 use yonk_core::structured::{self, bump::BumpPolicy, with_bump_policy};
-use yonk_core::{MergeOptions, MergeOutcome};
+use yonk_core::{Language, MergeOptions, MergeOutcome};
 
 use super::kinds;
 use super::replay::{self, BenchSummary, MergeRecord, MergeView, ReplayOptions, Run};
@@ -510,8 +510,8 @@ pub fn replay_with_progress(
 ///
 /// Collected through [`BumpRemovals::inspect`] on the Yonk run of each
 /// merge. A conflict Yonk removed (a file git conflicted on and the Yonk run
-/// merged cleanly) counts when the path has a structured format
-/// (`package.json`, `Cargo.lock`, ...), and merging the file's base, ours
+/// merged cleanly) counts for structured files and supported code files
+/// when merging the file's base, ours
 /// and theirs again in-process, the way the merge driver does, is clean
 /// with at least one resolved bump under [`BumpPolicy::Higher`] but not
 /// clean under [`BumpPolicy::Conflict`]. A merge with several merge bases
@@ -524,7 +524,7 @@ pub struct BumpRemovals {
 }
 
 impl BumpRemovals {
-    /// Re-merge the conflicts this Yonk run removed from structured files,
+    /// Re-merge the conflicts this Yonk run removed from structured files and code,
     /// with the bump rule off, and keep those that conflict then. Reads
     /// only (`git merge-base`, `git cat-file`); a file that can't be read
     /// is not counted.
@@ -536,7 +536,8 @@ impl BumpRemovals {
         let mut files = Vec::new();
         for path in view.git_conflicted {
             if view.conflicted.binary_search(path).is_ok()
-                || structured::format_for(Path::new(path)).is_none()
+                || (structured::format_for(Path::new(path)).is_none()
+                    && Language::from_path(Path::new(path)).is_none())
             {
                 continue;
             }
@@ -618,7 +619,7 @@ impl BumpRemovals {
         }
         let removed: usize = records.iter().map(MergeRecord::conflicts_removed).sum();
         format!(
-            "\n{total} of the {removed} conflicts Yonk removed were removed only by the version-bump rule (merge.yonk.bumps=higher: a dependency bumped on both sides takes the higher version).\n"
+            "\n{total} of the {removed} conflicts Yonk removed were removed only by the version-bump rule (merge.yonk.bumps=higher: take the higher version for eligible bumps in structured files and code).\n"
         )
     }
 }
@@ -724,7 +725,7 @@ mod tests {
             &pj("^4.18.2", ""),
             &pj("~4.21.0", "")
         ));
-        // Code has no bumps.
+        // An ordinary assignment is not a version bump.
         let py = Path::new("m.py");
         assert!(!clean_only_by_bump(py, "x = 1\n", "x = 2\n", "x = 3\n"));
     }

@@ -87,10 +87,11 @@ node --test integrations/opencode/plugin/yonk-radar.test.mjs \
 An opt-in V2 test runs a real OpenCode 2 (`npm install @opencode/cli`) with a
 throwaway HOME and a local mock model, so it needs no account or API key
 and works offline. It checks that the real `edit`, `write` and `patch` tools are
-blocked. Set `OPENCODE_TEST_BIN` to the `opencode` binary to run it (CI does
-not):
+blocked. The release workflow runs this check against `@opencode/cli@latest`
+before building each Yonk tag, including when OpenCode changes major or minor
+version. For a local run, use an absolute path because the test changes directories.
 
 ```bash
-OPENCODE_TEST_BIN=node_modules/.bin/opencode \
+OPENCODE_TEST_BIN="$PWD"/node_modules/.bin/opencode \
   node --test integrations/opencode/plugin-v2/yonk-radar.test.mjs
 ```

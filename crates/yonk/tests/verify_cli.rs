@@ -268,6 +268,11 @@ fn go_selects_packages_and_runs_go_test() {
         "return p.Scale(1 + 1)",
     );
     assert_eq!(repo.list(), ["./render"]);
+    let why = repo.yonk(&["--why", "./render"]);
+    assert!(why.status.success(), "{}", stderr(&why));
+    assert!(String::from_utf8(why.stdout)
+        .unwrap()
+        .contains("render/show_test.go:"));
     let json = repo.json();
     assert_eq!(json["tests"][0]["path"], "render/show_test.go");
     assert_eq!(json["tests"][0]["framework"], "go-test");
@@ -843,4 +848,40 @@ fn go_run_flaky_history_is_per_test_function() {
         err.contains("a failing run includes known flaky tests (./render#TestShow)"),
         "{err}"
     );
+}
+
+#[test]
+fn why_explains_selection_without_running_tests() {
+    let repo = Repo::new("ts", "why");
+    #[cfg(unix)]
+    repo.shim("vitest");
+    let test = "tests/fmt.spec.ts";
+    let out = repo.yonk(&["--why", test]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(out.stdout, b"tests/fmt.spec.ts: not selected\n");
+
+    repo.edit("src/math.ts", "let r = 0;", "let r = 1;");
+    let out = repo.yonk(&["--why", test]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let chain = String::from_utf8(out.stdout).unwrap();
+    assert!(chain.starts_with("src/math.ts:mul -> "), "{chain}");
+    assert!(chain.contains(" -> tests/fmt.spec.ts:"), "{chain}");
+
+    let out = repo.yonk(&["--why", test, "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["why"], test);
+    let paths = report["explanations"].as_array().unwrap();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0]["test"]["path"], test);
+    assert_eq!(paths[0]["hops"][0]["entity"], "mul");
+
+    repo.edit("src/math.ts", "let r = 1;", "let r = 0;");
+    repo.write("config.xyz", "changed");
+    let out = repo.yonk(&["--why", test]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("mode full"));
+    assert!(!repo.yonk(&["--why", "missing"]).status.success());
+    assert!(!repo.yonk(&["--why", test, "--list"]).status.success());
+    assert!(repo.runner_log().is_empty());
 }

@@ -215,9 +215,10 @@ source files Yonk merged cleanly would have cost an agent only 15k tokens to
 resolve). `yonk show` saves nothing against an agent that already reads just
 the right line range. For a small edit inside a function, plain
 search-and-replace is cheaper. The drift radar buys less duplicated code,
-not cheaper sessions. And Yonk's agent setup adds up to about 5,400 tokens a
-session (skill, `AGENTS.md` snippet, MCP tools), about one whole-file read.
+not cheaper sessions.
 Reproduce it with `bench/tokens/run.sh`.
+
+[Session overhead](docs/AGENT_TOKENS.md#per-session-cost) fell from about 2,600 tokens for Codex instructions alone on Dec 14 to 974 including MCP, and from about 3,100 for Claude Code MCP to 796 including skill metadata. The on-demand skill grew from about 2,900 to 3,374 tokens.
 
 ## What you get
 
