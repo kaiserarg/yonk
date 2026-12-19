@@ -154,13 +154,9 @@ fn published_footprints_match_the_bench() {
         serde_json::from_str(include_str!("../../../bench/tokens/agent-tokens.json")).unwrap();
     let live = per_session();
     let published = &run["per_session"];
-    assert_eq!(always(&live), always(published));
-    for (i, name) in HARNESSES.iter().enumerate() {
-        let row = &live["harnesses"][i];
-        assert_eq!(
-            row["on_trigger"]["bytes"], published["harnesses"][i]["on_trigger"]["bytes"],
-            "{name}"
-        );
+    // Check individual parts too, since changes can cancel out in the totals.
+    assert_eq!(&live, published);
+    for name in HARNESSES {
         let comparison = format!("| {name} | ");
         assert!(
             include_str!("../../../docs/AGENT_TOKENS.md")
