@@ -1173,6 +1173,10 @@ mod tests {
         ] {
             let r = report(base, ours, theirs, style);
             assert_eq!((r.outcome.conflicts(), r.breaks), (1, 1), "{style:?}");
+            assert_eq!(r.config_break.as_deref(), Some("\"a b\".z.\"q r\""));
+            let f = r.config_break_finding().unwrap();
+            assert_eq!(f.kind, crate::checks::FindingKind::DuplicateDefinition);
+            assert_eq!(f.symbol, "\"a b\".z.\"q r\"");
             let text = r.outcome.text();
             let first = text.lines().next().unwrap_or_default();
             assert_eq!(
@@ -1192,6 +1196,7 @@ mod tests {
             crate::line::ConflictStyle::Merge,
         );
         assert_eq!((r.outcome.conflicts(), r.breaks), (1, 0));
+        assert!(r.config_break.is_none() && r.config_break_finding().is_none());
         assert!(!r.outcome.text().contains("(yonk:"), "{:?}", r.outcome);
     }
 

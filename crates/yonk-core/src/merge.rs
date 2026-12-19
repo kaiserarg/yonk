@@ -225,6 +225,33 @@ pub struct MergeReport {
     /// `compilerOptions.target`), or an empty string when the format cannot
     /// name it. `None` for every other merge.
     pub config_clash: Option<String>,
+    /// For a TOML file whose clean git line merge defines a key twice (a
+    /// break Yonk kept as a conflict, `breaks == 1`): the dotted key. `None`
+    /// for every other merge. See [`Self::config_break_finding`].
+    pub config_break: Option<String>,
+}
+
+impl MergeReport {
+    /// The break [`Self::config_break`] names as a finding, for the CLI and
+    /// wasm to print alike. `None` unless the merge is still a conflict.
+    pub fn config_break_finding(&self) -> Option<crate::checks::Finding> {
+        let key = self.config_break.as_deref()?;
+        if self.outcome.conflicts() == 0 {
+            return None;
+        }
+        let what = if key.is_empty() {
+            "a TOML key".to_owned()
+        } else {
+            format!("TOML key `{key}`")
+        };
+        Some(crate::checks::Finding {
+            path: None,
+            kind: crate::checks::FindingKind::DuplicateDefinition,
+            symbol: key.to_owned(),
+            side: None,
+            message: format!("git's line merge defines {what} twice (not valid TOML)"),
+        })
+    }
 }
 
 /// How many entities an entity-level merge saw and how each was touched.
@@ -595,6 +622,7 @@ fn entity_merge(
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             });
         }
         line_conflicts = Some(lm.conflicts);
@@ -656,6 +684,7 @@ fn entity_merge(
         breaks: 0,
         refused_clean: false,
         config_clash: None,
+        config_break: None,
     };
 
     if merged.conflicts == 0 {
@@ -719,6 +748,7 @@ fn entity_merge(
                         breaks: 0,
                         refused_clean: false,
                         config_clash: None,
+                        config_break: None,
                     })
                 }
                 _ => rivals_fall_back(),
@@ -780,6 +810,7 @@ fn entity_merge(
                 breaks: dangling,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             });
         }
         if let Some(tr) = trace.as_deref_mut() {
@@ -840,6 +871,7 @@ fn entity_merge(
         breaks: caught,
         refused_clean: refused && caught == 0,
         config_clash: None,
+        config_break: None,
     })
 }
 
@@ -1181,6 +1213,7 @@ fn report(outcome: MergeOutcome, strategy: MergeStrategy) -> MergeReport {
         breaks: 0,
         refused_clean: false,
         config_clash: None,
+        config_break: None,
     }
 }
 

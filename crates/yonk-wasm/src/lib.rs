@@ -106,7 +106,8 @@ pub fn merge(input: &MergeInput) -> MergeResult {
         .unwrap_or_else(|| git_merge().conflicts);
     // Only when the merge counted a break and still conflicts: a plain merge
     // runs no extra line merge or check.
-    let git_breaks = match lang {
+    let mut git_breaks: Vec<checks::Finding> = report.config_break_finding().into_iter().collect();
+    git_breaks.extend(match lang {
         Some(lang) if report.breaks > 0 && report.outcome.conflicts() > 0 => {
             let git = git_merge();
             match git.conflicts {
@@ -118,7 +119,7 @@ pub fn merge(input: &MergeInput) -> MergeResult {
             }
         }
         _ => Vec::new(),
-    };
+    });
     MergeResult {
         conflicts: report.outcome.conflicts(),
         git_conflicts,
@@ -175,6 +176,7 @@ fn merge_one(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> Mer
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             }
         }
     }

@@ -476,6 +476,7 @@ fn yonk_merge(path: &Path, b: &str, o: &str, t: &str) -> MergeReport {
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
             }
         }
     }

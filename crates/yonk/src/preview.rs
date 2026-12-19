@@ -777,6 +777,7 @@ fn merge_one(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> Mer
                 breaks: 0,
                 refused_clean: false,
                 config_clash: None,
+                config_break: None,
                 line_conflicts: Some(conflicts),
             }
         }
