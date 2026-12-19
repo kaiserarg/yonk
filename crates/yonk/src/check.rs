@@ -169,6 +169,31 @@ impl Report {
     }
 }
 
+/// Checks one merge commit given its three sides, in process (`yonk restack`
+/// over a squash-merged parent: base = the parent's tip, ours = `--onto`,
+/// theirs = the old branch tip). Returns only the breaking findings (not
+/// `both-edited`, as `yonk check` without `--strict`).
+pub(crate) fn check_three_way(
+    top: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    merged: &str,
+) -> Result<Vec<yonk_core::checks::Finding>> {
+    let report = scan_three(
+        top,
+        Some(base.to_string()),
+        ours.to_string(),
+        theirs.to_string(),
+        Merged::Commit(merged.to_string()),
+    )?;
+    Ok(report
+        .findings
+        .into_iter()
+        .filter(|f| f.kind != FindingKind::BothEdited)
+        .collect())
+}
+
 pub fn run(args: CheckArgs) -> Result<ExitCode> {
     if let Some(hook) = args.hook {
         return Ok(match run_hook(hook) {

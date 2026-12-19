@@ -575,7 +575,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             (0, "restacked (or nothing to do)"),
             (
                 1,
-                "stopped on a real conflict; the conflicting branch is left at its old tip",
+                "stopped on a real conflict, or `yonk check` found a break in a squash-restacked result; that branch is left at its old tip",
             ),
             ERR,
         ],

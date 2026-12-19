@@ -13,6 +13,7 @@
     "onto",
     "branches",
     "conflict",
+    "check",
     "pushed"
   ],
   "additionalProperties": false,
@@ -29,9 +30,10 @@
     "status": {
       "enum": [
         "ok",
-        "conflict"
+        "conflict",
+        "check-failed"
       ],
-      "description": "Exit 0 for ok, 1 for conflict."
+      "description": "Exit 0 for ok, 1 for conflict or check-failed."
     },
     "dry_run": {
       "type": "boolean",
@@ -70,12 +72,79 @@
         }
       ]
     },
+    "check": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/check_failure"
+        }
+      ],
+      "description": "Set when `yonk check` rejected (or could not check) a squash-restacked result; the branch did not move."
+    },
     "pushed": {
       "const": false,
       "description": "Restack never pushes."
     }
   },
   "$defs": {
+    "check_failure": {
+      "type": "object",
+      "required": [
+        "branch",
+        "commit",
+        "findings",
+        "error"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "description": "The restacked commit that was not adopted."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "kind",
+              "symbol",
+              "message"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the check could not run, if it could not."
+        }
+      }
+    },
     "branch": {
       "type": "object",
       "required": [
@@ -102,6 +171,7 @@
             "would-squash-restack",
             "absorbed",
             "conflict",
+            "check-failed",
             "pending"
           ],
           "description": "`pending`: above a conflict, left at its old tip. `squash-restacked`: restacked as one 3-way merge over `squash_parent`. `absorbed`: the branch's own tip is already in the base (squash-merged); left unchanged."
