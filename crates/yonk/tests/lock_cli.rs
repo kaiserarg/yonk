@@ -2,8 +2,13 @@
 //! several directories (one ignored, one conflicted). Local git only, no
 //! network; the printed commands are never run.
 
-use std::path::{Path, PathBuf};
+#[path = "../src/test_support.rs"]
+mod test_support;
+
+use std::path::Path;
 use std::process::{Command, Output};
+
+use test_support::TempDir;
 
 fn yonk(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_yonk"))
@@ -24,26 +29,27 @@ fn stdout_ok(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()
 }
 
-fn write_lockfiles(dir: &Temp) {
-    dir.write("Cargo.lock", "version = 3\n");
-    dir.write("web/package-lock.json", "{}\n");
-    dir.write("web/package.json", "{}\n");
-    dir.write("ui/yarn.lock", "__metadata:\n  version: 8\n");
-    dir.write("go/svc/go.sum", "a v1 h1:x=\n");
-    dir.write(
+fn write_lockfiles(dir: &Path) {
+    write(dir, "Cargo.lock", "version = 3\n");
+    write(dir, "web/package-lock.json", "{}\n");
+    write(dir, "web/package.json", "{}\n");
+    write(dir, "ui/yarn.lock", "__metadata:\n  version: 8\n");
+    write(dir, "go/svc/go.sum", "a v1 h1:x=\n");
+    write(
+        dir,
         "py/uv.lock",
         "version = 1\n<<<<<<< ours\na = 1\n=======\na = 2\n>>>>>>> theirs\n",
     );
-    dir.write("node_modules/dep/package-lock.json", "{}\n");
+    write(dir, "node_modules/dep/package-lock.json", "{}\n");
 }
 
-fn git_repo(name: &str) -> Temp {
-    let dir = Temp::new(name);
+fn git_repo(name: &str) -> TempDir {
+    let dir = TempDir::new(&format!("lock-{name}"));
     write_lockfiles(&dir);
-    dir.write(".gitignore", "node_modules/\n");
+    write(&dir, ".gitignore", "node_modules/\n");
     let st = Command::new("git")
         .args(["init", "-q"])
-        .current_dir(&dir.0)
+        .current_dir(dir.path())
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .status()
@@ -61,7 +67,7 @@ web/package-lock.json  cd web && npm install --package-lock-only\n";
 #[test]
 fn lock_fix_prints_one_regenerate_command_per_lockfile() {
     let dir = git_repo("all");
-    let out = yonk(&dir.0, &["lock", "fix"]);
+    let out = yonk(dir.path(), &["lock", "fix"]);
     // Ignored node_modules lockfile is skipped; package.json is not a lockfile.
     assert_eq!(stdout_ok(&out), ALL);
 }
@@ -88,7 +94,7 @@ fn lock_fix_limits_to_paths_and_is_relative_to_cwd() {
         ("go", &[], "svc/go.sum  cd svc && go mod tidy\n"),
     ];
     for (cwd, paths, want) in cases {
-        let out = yonk(&dir.0.join(cwd), &[&["lock", "fix"], *paths].concat());
+        let out = yonk(&dir.path().join(cwd), &[&["lock", "fix"], *paths].concat());
         assert_eq!(stdout_ok(&out), *want, "in {cwd}: yonk lock fix {paths:?}");
     }
 }
@@ -96,7 +102,7 @@ fn lock_fix_limits_to_paths_and_is_relative_to_cwd() {
 #[test]
 fn lock_fix_without_lockfiles_exits_1() {
     let dir = git_repo("none");
-    let out = yonk(&dir.0, &["lock", "fix", "web/package.json"]);
+    let out = yonk(dir.path(), &["lock", "fix", "web/package.json"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no lockfile found"));
@@ -105,7 +111,7 @@ fn lock_fix_without_lockfiles_exits_1() {
 #[test]
 fn lock_fix_json_matches_the_text_output() {
     let dir = git_repo("json");
-    let out = yonk(&dir.0, &["lock", "fix", "--json"]);
+    let out = yonk(dir.path(), &["lock", "fix", "--json"]);
     let text = stdout_ok(&out);
     assert_eq!(text.lines().count(), 1, "one line of JSON: {text}");
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -149,7 +155,7 @@ fn lock_fix_json_matches_the_text_output() {
 #[test]
 fn lock_fix_json_without_lockfiles_prints_an_empty_list_and_exits_1() {
     let dir = git_repo("json-none");
-    let out = yonk(&dir.0, &["lock", "fix", "--json", "web/package.json"]);
+    let out = yonk(dir.path(), &["lock", "fix", "--json", "web/package.json"]);
     assert_eq!(out.status.code(), Some(1));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["schema"], "yonk/lock-fix");
@@ -158,13 +164,13 @@ fn lock_fix_json_without_lockfiles_prints_an_empty_list_and_exits_1() {
 
 #[test]
 fn lock_fix_outside_git_walks_the_directory() {
-    let dir = Temp::new("nogit");
+    let dir = TempDir::new("lock-nogit");
     write_lockfiles(&dir);
     // Make sure no enclosing repository is picked up.
     let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
         .args(["lock", "fix"])
-        .current_dir(&dir.0)
-        .env("GIT_CEILING_DIRECTORIES", dir.0.parent().unwrap())
+        .current_dir(dir.path())
+        .env("GIT_CEILING_DIRECTORIES", dir.path().parent().unwrap())
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .output()
@@ -173,25 +179,8 @@ fn lock_fix_outside_git_walks_the_directory() {
     assert_eq!(stdout_ok(&out), ALL);
 }
 
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("yonk-lock-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Temp(dir)
-    }
-
-    fn write(&self, rel: &str, text: &str) {
-        let p = self.0.join(rel);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, text).unwrap();
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn write(dir: &Path, rel: &str, text: &str) {
+    let p = dir.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
 }

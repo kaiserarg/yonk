@@ -401,8 +401,7 @@ mod tests {
 
     #[test]
     fn conflict_markers_are_detected_only_at_line_start() {
-        let dir = std::env::temp_dir().join(format!("yonk-lock-unit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::TempDir::new("lock-unit");
         let cases = [
             (
                 "a",
@@ -419,6 +418,5 @@ mod tests {
             assert_eq!(has_conflict_markers(&p), want, "{name}");
         }
         assert!(!has_conflict_markers(&dir.join("missing")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

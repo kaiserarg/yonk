@@ -1,15 +1,17 @@
 //! Spawns `yonk mcp` inside a scratch git repo and calls the claim and who tools.
 
+#[path = "../src/test_support.rs"]
+mod test_support;
+
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
+use test_support::TempDir;
 
-fn scratch_repo(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("yonk-mcp-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn scratch_repo(name: &str) -> TempDir {
+    let dir = TempDir::new(&format!("mcp-{name}"));
     let ok = Command::new("git")
         .args(["init", "-q"])
         .current_dir(&dir)
@@ -115,8 +117,6 @@ fn initialize_list_and_claim_over_stdio() {
     assert_eq!(a[0]["agent"], "agent-a");
     assert!(a[0]["expires_in_secs"].as_u64().unwrap() <= 1800);
     assert_eq!(payload(&resp[5]), json!([]));
-
-    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]
@@ -156,8 +156,6 @@ fn overlapping_claim_is_refused_then_release_frees_it() {
         &[call(1, "claim", json!({"targets":["src/a.ts::foo"]}))],
     );
     assert_eq!(payload(&third[0])["claimed"], true);
-
-    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]
@@ -183,13 +181,11 @@ fn bad_arguments_are_tool_errors_not_crashes() {
         assert_eq!(r["result"]["isError"], true, "{r}");
         assert!(r["result"]["content"][0]["text"].is_string());
     }
-    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]
 fn outside_a_git_repo_tools_report_an_error() {
-    let dir = std::env::temp_dir().join(format!("yonk-mcp-nogit-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new("mcp-nogit");
     let mut child = Command::new(env!("CARGO_BIN_EXE_yonk"))
         .arg("mcp")
         .current_dir(&dir)
@@ -206,7 +202,6 @@ fn outside_a_git_repo_tools_report_an_error() {
     assert!(out.status.success());
     let r: Value = serde_json::from_str(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
     assert_eq!(r["result"]["isError"], true, "{r}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -274,5 +269,4 @@ fn intents_decide_clashes_and_are_reported() {
     for r in &second[5..] {
         assert_eq!(r["result"]["isError"], true, "{r}");
     }
-    let _ = std::fs::remove_dir_all(&repo);
 }
