@@ -1,4 +1,5 @@
 vercel/next.js PR #102278 (squash 2d316fa3f30e), file test/production/app-dir/switchyard-go/next.config.ts, from the agent-PR corpus (bench/agent-prs/corpus.toml, bead yonk-mkxc).
 A PR stacked on #102113: both sides added the file since the corpus merge base, so the base is empty. Ours (the target branch, with #102113 squashed in) has `compress: false` and its comment; theirs (the PR) removed them again. resolved.ts is the upstream squash result: theirs.
 Every line of theirs is in ours, so a "keep the longer side" rule (weave 0.7.1 does this) merges it cleanly to ours, which brings back the setting the PR removed. Yonk must keep the conflict: an empty base cannot tell a deletion from an insertion.
+The sibling `stacked_pr_restacked_deletion_ts` merges the same file over #102113's tip and must merge cleanly to theirs.
 expect: conflict
