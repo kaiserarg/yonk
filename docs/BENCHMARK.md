@@ -139,6 +139,122 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-20: `--why` rerun on main 6dd7e54a, after the learned order (bead yonk-v7ap)
+
+Question: the `20261214T110444Z` run (yonk-9edp, main `33d2563c`) predates the
+learned order (#978) and the other merge changes since. What did they move
+over all 20 repos, and did anything get added or merge falsely?
+
+Setup: same 20 repos and pinned commits, newest 300 merges each, main
+`6dd7e54a`, git 2.43, a 4-CPU shared sandbox, a fresh clone per repo. This is
+run `20261220T051813Z` in `bench/runs/`.
+
+```bash
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+bench/run.sh --why --limit 300 --prune --yonk target/release/yonk
+cp bench/results.json "bench/runs/$TS.json"
+```
+
+Totals (110444Z in brackets):
+
+- Removed 284 of 849 (328), **added 0**, caught breaks 4 (4), clean merges
+  refused 0. Merges 5,989 (5,988): the matplotlib merge skipped for disk in
+  110444Z is replayed (matplotlib 299 to 300); 11 merges skipped (12).
+  No panic or crash in `yonk bench` on any merge. `yonk bench compare` flags
+  nest, express and socket.io as "removed fell"; the causes are below.
+- Code files: 61 of 339 removed (50), 282 still conflicted (293).
+- The total falls by 44 because of non-code files: nest `package-lock.json`
+  went from 55 removed of 56 to 0 of 56. This is yonk-9ql8 and yonk-9m6a
+  (keep a repo's own `-merge`; nest marks the lockfile `-merge`), already
+  documented in the 2026-12-14 note on the headline table. 110444Z carried
+  the nest entry from before it. Not a regression from #978. The
+  `8f2d169be5ff` lockfile candidate is gone with it.
+
+| Reason (`--why`), code files | 110444Z | 20261220T051813Z |
+| --- | --- | --- |
+| same_entity_both_sides | 126 | 121 |
+| delete_vs_change | 73 | 73 |
+| delete_vs_edit | 49 | 45 |
+| toplevel_region | 38 | 37 |
+| caught_break | 4 | 4 |
+| crossfile_kept | 1 | 1 |
+| parse_error | 1 | 1 |
+| other | 1 | 0 |
+| **Total** | **293** | **282** |
+| real (delete_vs_change + delete_vs_edit) | 122 | 118 |
+| fixable | 166 | 159 |
+
+The 11 fewer conflicted code files are 11 net more removed (50 to 61), by
+file (the summary groups by file name, not path):
+
+- flask `__init__.py` 0 to 4 of 6 and `test_basic.py` 0 to 1 (flask removed
+  19 to 24).
+- prometheus `client.go` 0 to 3, `main.go` 0 to 2, `engine.go` 0 to 1
+  (6 to 12).
+- ipython `test_magic.py` 0 to 1 (`79c9bc87ddbd`).
+- Chart.js `core.legend.js` and `core.title.js` 0 to 1 each
+  (`924a5d0abcc6`, `148c66fe957e`).
+- express: `index.js` 4 to 6 of 26, but `app.param.js` 2 to 1,
+  `res.sendfile.js` 2 to 1, `res.clearCookie.js` 1 to 0 (`dde1f7d6e8d8`).
+  Net 162 to 161.
+- Back to git's conflict: nest `sse-stream.spec.ts` (`5d1b19bca65c`) and
+  socket.io `test/socket.io.js` (`91c7bde34b19`), both earlier "content"
+  candidates. Chart.js `Chart.js` and `Chart.min.js` and its `other`
+  (`no_entities`) reason leave the code count: built bundles are now in the
+  generated bucket.
+- Learned order (changelogs): removals are unchanged: typeorm `CHANGELOG.md`
+  14 of 14, express `History.md` 72 of 75, flask `CHANGES.rst` 6 of 6, click
+  `CHANGES.rst` 16 of 24. What moved is the comparison with the human merge:
+  typeorm order_only 6 to 5 and whitespace_only 1 to 2 (one merge now matches
+  the human ignoring whitespace; none matches byte for byte that did not
+  before), express order_only 6 to 7 (`c96c690dc087` `History.md`).
+
+False clean candidates (files Yonk merges cleanly that differ from the human
+merge, 44 merges, 42 in 110444Z; the per-repo candidate lists are capped, so
+the sets below are the listed ones). **Five new code files, checked by
+`yonk merge` against the human commit:**
+
+- **flask `daca74d93a0e` `tests/test_basic.py`: a real semantic break,
+  merged silently.** Ours deprecated `flask.globals.request_ctx` (a module
+  `__getattr__` that warns "merged with `app_ctx`" and returns `app_ctx`).
+  Theirs (`stable`) added 9 more uses of it in tests. Yonk keeps theirs'
+  `from flask.globals import request_ctx` and the `request_ctx._session`
+  lines; the human merge switched them all to `app_ctx`:
+
+  ```diff
+  -from flask.globals import request_ctx
+  +from flask.globals import app_ctx
+  -        assert not request_ctx._session.accessed
+  +        assert not app_ctx._session.accessed
+  ```
+
+  flask's `pyproject.toml` sets `filterwarnings = ["error"]`, so the import
+  would fail the module under pytest. I did not run the flask suite here;
+  this is read from the code. Filed as a follow-up (P0).
+- ipython `79c9bc87ddbd` `test_magic.py` (human_only_edit): the human merge
+  left duplicate `from time import sleep` and `from threading import Thread`
+  lines; Yonk has them once. Benign.
+- Chart.js `148c66fe957e` `core.title.js` (content): only a comment and
+  whitespace differ (`// Update Lifecycle` against the human's longer
+  comment). Benign.
+- Chart.js `924a5d0abcc6` `core.legend.js` (content): ours kept
+  `legendHeight = me.height`, theirs removed the unused variable and
+  split the declarations; Yonk follows theirs, the human kept it. The
+  variable is not used in the merged file. Benign.
+- express `c96c690dc087` `History.md` (order_only): release-note order only.
+
+Gone from the list: nest `8f2d169be5ff` `package-lock.json`,
+`5d1b19bca65c` `sse-stream.spec.ts`, express `dde1f7d6e8d8`
+`res.clearCookie.js`, socket.io `91c7bde34b19` `socket.io.js`, typeorm
+`CHANGELOG.md` in `5c5a1b53c3ae`, `7dc76f88daf8`, `b40de5ea0333` (replaced by
+`1aed3d2a411d` and `7e11165685e8`, also order_only).
+
+Time: 1,441 s against 2,845 s, not comparable (a shared box, a different
+load, and nest's lockfile merge no longer runs).
+
+`bench/latest.json` and the headline table are unchanged; they could be moved
+to this run (with `UPDATE_BENCH_TABLE`).
+
 ## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
 
 I compared debug builds of `f38f98a` and its child `df9ca03` (yonk-enbp)
