@@ -19,8 +19,15 @@ struct Repo {
 }
 
 fn fixture(lang: &str) -> PathBuf {
-    test_support::manifest_dir()
+    let core = test_support::manifest_dir()
         .join("../yonk-core/src/verify/fixtures")
+        .join(lang);
+    if core.is_dir() {
+        return core;
+    }
+    // CLI-only fixtures, e.g. `go/collide`.
+    test_support::manifest_dir()
+        .join("tests/fixtures")
         .join(lang)
 }
 
@@ -884,4 +891,38 @@ fn why_explains_selection_without_running_tests() {
     assert!(!repo.yonk(&["--why", "missing"]).status.success());
     assert!(!repo.yonk(&["--why", test, "--list"]).status.success());
     assert!(repo.runner_log().is_empty());
+}
+
+/// Colliding Go `-run` groups (bead `yonk-uqt1`): `./q` has a `TestC` that
+/// is not selected, so `./p` and `./q` cannot share one `-run` command. Both
+/// commands run (concurrently) and either failing fails verify.
+#[cfg(unix)]
+#[test]
+fn go_colliding_run_groups_run_and_fail_together() {
+    let repo = Repo::new("go/collide", "go-collide");
+    repo.shim("go");
+    repo.edit(
+        "p/c_test.go",
+        "TestC(t *testing.T) {}",
+        "TestC(t *testing.T) { _ = 1 }",
+    );
+    repo.edit(
+        "q/a_test.go",
+        "TestA1(t *testing.T) {}",
+        "TestA1(t *testing.T) { _ = 1 }",
+    );
+    let out = repo.yonk(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let mut log = repo.runner_log();
+    log.sort();
+    assert_eq!(
+        log,
+        [
+            "go <repo> test ./p -run ^(TestC)$",
+            "go <repo> test ./q -run ^(TestA1|TestA2)$",
+        ]
+    );
+    let out = repo.yonk_env(&[], &[("FAKE_EXIT", "1")]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(repo.runner_log().len(), 4);
 }

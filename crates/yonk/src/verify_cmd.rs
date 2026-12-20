@@ -18,6 +18,9 @@
 //!    function (`./pkg#TestA`, bead `yonk-wl62`), so subset runs never mix
 //!    with whole-package runs in one history.
 //!
+//!    A module's Go commands (whole-package and `-run` groups) run
+//!    concurrently, output printed per command in order (bead `yonk-uqt1`).
+//!
 //! # Recall first
 //!
 //! A test skipped that would have failed is the worst bug here, so anything
@@ -31,6 +34,8 @@
 //! that is itself tooling no test reaches (bead `yonk-7go5`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -906,7 +911,8 @@ type GoPackages = BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>;
 /// `TestMain`, when a selected file holds suite methods or `var _ =`
 /// registrations, or when anything is uncertain (a file that can't be
 /// listed, read or parsed, or a selection with no test functions): those
-/// share one plain `go test` command, run first. Test ids stay per package
+/// share one plain `go test` command. A module's Go commands run
+/// concurrently (bead yonk-uqt1), their output printed one command at a time. Test ids stay per package
 /// either way; a `-run` command also carries its function names
 /// ([`RunCmd::funcs`]), the unit of its flaky history.
 ///
@@ -1085,6 +1091,55 @@ fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
+/// Split `cmds` into batches that run together: consecutive `go` commands in
+/// one directory (a module's whole-package and `-run` commands, bead
+/// yonk-uqt1). Each package is in exactly one of them, so running them at
+/// once is no riskier than `go test` running packages in parallel. Every
+/// other command is a batch of its own.
+fn parallel_batches(cmds: &[RunCmd]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for (i, cmd) in cmds.iter().enumerate() {
+        if let Some(last) = out.last_mut() {
+            let prev = &cmds[last.end - 1];
+            if cmd.program == "go" && prev.program == "go" && prev.dir == cmd.dir {
+                last.end = i + 1;
+                continue;
+            }
+        }
+        out.push(i..i + 1);
+    }
+    out
+}
+
+/// Run every command at once, capturing output; results are in command
+/// order. A thread panic becomes an error, never a success.
+fn run_parallel(root: &Path, cmds: &[RunCmd]) -> Vec<io::Result<std::process::Output>> {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = cmds
+            .iter()
+            .map(|cmd| {
+                // Fallible spawn: running out of threads is an error for
+                // that command, not a panic.
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    Command::new(&cmd.program)
+                        .args(&cmd.args)
+                        .current_dir(root.join(&cmd.dir))
+                        .output()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| match h {
+                Ok(h) => h
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("runner thread panicked"))),
+                Err(e) => Err(e),
+            })
+            .collect()
+    })
+}
+
 /// Run every runner command; the exit code is 0 only if all pass, flaky
 /// tests included. Each command's outcome goes into the flaky history.
 fn run_tests(
@@ -1097,23 +1152,11 @@ fn run_tests(
     let fingerprint = worktree_fingerprint(root);
     let mut failed = false;
     let mut failed_flaky: BTreeSet<&str> = BTreeSet::new();
-    for cmd in cmds {
-        let dir = root.join(&cmd.dir);
-        eprintln!(
-            "yonk verify: running `{} {}` in {}",
-            cmd.program,
-            cmd.args.join(" "),
-            if cmd.dir.is_empty() { "." } else { &cmd.dir }
-        );
-        let status = Command::new(&cmd.program)
-            .args(&cmd.args)
-            .current_dir(&dir)
-            .status()
-            .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+    let mut note = |cmd: &RunCmd, success: bool, history: &mut History| {
         if let Some(fp) = &fingerprint {
-            record_outcome(&mut log.history, &cmd, status.success(), fp);
+            record_outcome(history, cmd, success, fp);
         }
-        if !status.success() {
+        if !success {
             failed = true;
             let ran = cmd.history_ids();
             failed_flaky.extend(
@@ -1123,6 +1166,56 @@ fn run_tests(
                     .map(|f| f.id.as_str()),
             );
         }
+    };
+    let announce = |cmd: &RunCmd| {
+        eprintln!(
+            "yonk verify: running `{} {}` in {}",
+            cmd.program,
+            cmd.args.join(" "),
+            if cmd.dir.is_empty() { "." } else { &cmd.dir }
+        );
+    };
+    let mut start_error: Option<anyhow::Error> = None;
+    for batch in parallel_batches(&cmds) {
+        let group = &cmds[batch];
+        if let [cmd] = group {
+            announce(cmd);
+            let status = Command::new(&cmd.program)
+                .args(&cmd.args)
+                .current_dir(root.join(&cmd.dir))
+                .status()
+                .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+            note(cmd, status.success(), &mut log.history);
+            continue;
+        }
+        for cmd in group {
+            announce(cmd);
+        }
+        let results = run_parallel(root, group);
+        for (cmd, result) in group.iter().zip(results) {
+            match result {
+                Ok(output) => {
+                    let _ = io::stdout().write_all(&output.stdout);
+                    let _ = io::stderr().write_all(&output.stderr);
+                    note(cmd, output.status.success(), &mut log.history);
+                }
+                Err(e) => {
+                    start_error.get_or_insert_with(|| {
+                        anyhow::Error::new(e)
+                            .context(format!("starting {} (is it installed?)", cmd.program))
+                    });
+                }
+            }
+        }
+        if start_error.is_some() {
+            break;
+        }
+    }
+    if let Some(e) = start_error {
+        if fingerprint.is_some() {
+            log.save();
+        }
+        return Err(e);
     }
     if fingerprint.is_some() {
         log.save();
@@ -1732,6 +1825,82 @@ mod tests {
         // Full mode runs whole suites: never exact.
         assert!(got(Mode::Full).iter().all(|(_, _, exact)| !exact));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn rc(program: &str, dir: &str, args: &[&str]) -> RunCmd {
+        RunCmd {
+            dir: dir.into(),
+            program: program.into(),
+            args: strs(args),
+            tests: vec![],
+            exact: false,
+            funcs: vec![],
+            run_ids: vec![],
+        }
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn parallel_batches_table() {
+        let go = |d| rc("go", d, &["test"]);
+        let other = |p| rc(p, "", &[]);
+        let cases: Vec<(Vec<RunCmd>, Vec<Range<usize>>)> = vec![
+            (vec![go(""), go("")], vec![0..2]),
+            (vec![go("a"), go("b")], vec![0..1, 1..2]),
+            (
+                vec![other("vitest"), other("pytest"), other("cargo")],
+                vec![0..1, 1..2, 2..3],
+            ),
+            (
+                vec![go(""), other("vitest"), go("")],
+                vec![0..1, 1..2, 2..3],
+            ),
+            (vec![], vec![]),
+        ];
+        for (cmds, want) in cases {
+            assert_eq!(parallel_batches(&cmds), want);
+        }
+    }
+
+    /// A new empty directory, so marker files never leak between runs.
+    #[cfg(unix)]
+    fn fresh_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("yonk-uqt1-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_parallel_runs_commands_concurrently() {
+        let dir = fresh_dir("concurrent");
+        let wait = |mine: &str, theirs: &str| {
+            let script = format!(
+                "touch {mine}; i=0; while [ ! -e {theirs} ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -e {theirs} ]"
+            );
+            rc("sh", "", &["-c", &script])
+        };
+        let cmds = [wait("a", "b"), wait("b", "a")];
+        let results = run_parallel(&dir, &cmds);
+        for r in results {
+            assert!(r.unwrap().status.success());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_parallel_keeps_each_status_in_order() {
+        let dir = fresh_dir("status");
+        let cmds = [
+            rc("sh", "", &["-c", "exit 0"]),
+            rc("sh", "", &["-c", "exit 3"]),
+            rc("yonk-no-such-program-uqt1", "", &[]),
+        ];
+        let results = run_parallel(&dir, &cmds);
+        assert!(results[0].as_ref().unwrap().status.success());
+        assert_eq!(results[1].as_ref().unwrap().status.code(), Some(3));
+        assert!(results[2].is_err());
     }
 
     #[test]
