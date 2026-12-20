@@ -427,7 +427,7 @@ impl Graph {
 /// the rest are not peers of that file (their fixtures are not resolved by
 /// name), but each plugin still loads the plugins it lists itself, so a
 /// whole-file change to one still reaches the file.
-const MAX_PLUGINS: usize = 256;
+pub(super) const MAX_PLUGINS: usize = 256;
 
 /// The repo files the test runner loads by name for `f` (see
 /// [`FileScan::plugins`](super::scan::FileScan::plugins)): the plugins `f`
