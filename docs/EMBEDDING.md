@@ -261,7 +261,7 @@ against its schema, and the exact shapes are pinned by snapshot tests in
 | `output` | Where the merged text was written. |
 | `language` | `typescript`, `tsx`, `javascript`, `python`, `go` or `other`. |
 | `strategy` | `trivial` (one side unchanged), `entity` (merged function by function), `git-identical` (no structural change; git's own clean result) or `line` (whole-file line merge). |
-| `fallback_reason` | For `line`: `unsupported-language`, `too-large`, `parse-error`, `parse-cancelled` (a parse over its time or work budget), `invalid-result`, `ambiguous` or `entity-conflict`; otherwise `null`. |
+| `fallback_reason` | For `line`: `unsupported-language`, `too-large`, `parse-error`, `parse-cancelled` (a parse over its time or work budget), `invalid-result`, `ambiguous`, `entity-conflict` or `cross-file-conflict`; otherwise `null`. |
 | `clean` | `true` when no conflict markers remain. |
 | `conflicts` | Number of conflict blocks left. |
 | `findings` | Semantic-check findings (see `yonk check --json`); always `[]` when the merge left conflicts. |

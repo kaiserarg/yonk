@@ -40,7 +40,8 @@
             "line:parse-cancelled",
             "line:invalid-result",
             "line:ambiguous",
-            "line:entity-conflict"
+            "line:entity-conflict",
+            "line:cross-file-conflict"
           ]
         },
         "decision": { "$ref": "#/$defs/decision" },

@@ -111,7 +111,7 @@ driver run records the entities it leaves in conflict in
 `.git/yonk/merge-run`. A file that merges cleanly, where a side's added lines
 name an entity (its last name segment) in conflict in another file of the
 merge, keeps git's own line-merge conflict when git conflicts it (reported
-as an ambiguous line fallback, with `kept git's conflict` on stderr), and is
+as a `line:cross-file-conflict` fallback, with `kept git's conflict` on stderr), and is
 reported on stderr when git's merge is clean too. Yonk never adds a conflict
 git would not write, and never keeps a clean merge git would not make while
 the code it uses is in conflict. git merges paths in reverse order, so a file

@@ -763,7 +763,7 @@ fn cross_file_links(
                     merged: merged.text,
                     conflicts: merged.conflicts.max(1),
                 },
-                strategy: MergeStrategy::Line(FallbackReason::Ambiguous),
+                strategy: MergeStrategy::Line(FallbackReason::CrossFileConflict),
                 entities: None,
                 import_sets: 0,
                 line_conflicts: Some(merged.conflicts),

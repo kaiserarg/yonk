@@ -390,6 +390,7 @@ to the local stats file `.git/yonk/stats.jsonl` as `strategy`
 | `Ambiguous` | Entity identity is unclear: duplicate names (overloads, repeated top-level calls) that moved, a class member that would land outside its class, one side wrapped code in a block or moved it while the other deleted it and Git's line merge conflicts there too, or one side deleted a unit that the other swapped with a neighbour. |
 | `InvalidResult` | The entity merge was clean but failed validation (step 7): the result does not parse, a statement between entities was lost or doubled, or a definition left its block. |
 | `EntityConflict` | The entity merge conflicted but Git's line merge was clean and not a false clean merge Yonk caught (step 8), so Git's result was used. |
+| `CrossFileConflict` | Yonk merged the file cleanly but kept Git's line conflict because added code uses an entity in conflict in another file of the same merge. |
 
 Two more ways a file ends up merged line by line, without a `FallbackReason`:
 

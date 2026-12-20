@@ -134,6 +134,31 @@ impl Repo {
     }
 }
 
+// Stats omit paths. Check the records alongside each fixture's file assertions.
+fn assert_cross_file_stats(r: &Repo, kept: usize) {
+    let stats = r.read(".git/yonk/stats.jsonl");
+    let records: Vec<yonk_core::stats::Record> = stats
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut count = 0;
+    for record in &records {
+        if record.strategy == "line:cross-file-conflict" {
+            assert_eq!(record.outcome, "conflict", "{stats}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, kept, "{stats}");
+    if kept == 0 {
+        assert!(
+            records
+                .iter()
+                .any(|record| record.outcome == "clean" && record.strategy == "entity"),
+            "{stats}"
+        );
+    }
+}
+
 const TEST_GO: &str = "cmd/prometheus/features_test.go";
 const MAIN_GO: &str = "cmd/prometheus/main.go";
 const PARSE_GO: &str = "promql/parser/parse.go";
@@ -274,6 +299,7 @@ fn prometheus_test_file_using_a_conflicted_function_keeps_gits_conflict() {
     assert!(!out.status.success(), "{err}");
     let unmerged = r.git(&["diff", "--name-only", "--diff-filter=U"]);
     assert!(unmerged.lines().any(|l| l == TEST_GO), "{unmerged}\n{err}");
+    assert_cross_file_stats(&r, 1);
     assert!(unmerged.lines().any(|l| l == MAIN_GO), "{unmerged}");
     let merged = r.read(TEST_GO);
     assert!(
@@ -366,6 +392,7 @@ fn new_code_using_only_non_conflicted_entities_stays_clean() {
     assert!(merged.contains("UnquotedUTF8Names(t *testing.T)"));
     assert!(merged.contains("OTLPDeltaToCumulativeDeprecated"));
     assert!(!err.contains("kept git's conflict"), "{err}");
+    assert_cross_file_stats(&r, 0);
     // Nothing links to main.go's conflict.
     assert!(linked_to(&r, MAIN_GO).is_empty());
 }
@@ -549,18 +576,15 @@ fn merge_line_fallback(r: &Repo, lib: &str, test: &str) -> String {
     let err = text(&out.stderr);
     assert!(!out.status.success(), "{lib} conflicts: {err}");
     assert!(r.read(lib).contains("<<<<<<<"), "{err}");
-    // The conflicted file went through the line merge, not the entity
-    // merge: no conflict in the stats came from an entity merge.
+    // Only the library fell back because of ambiguity.
     let stats = r.read(".git/yonk/stats.jsonl");
-    let conflicts: Vec<_> = stats
-        .lines()
-        .filter(|l| l.contains(r#""outcome":"conflict""#))
-        .collect();
-    assert!(
-        !conflicts.is_empty()
-            && conflicts
-                .iter()
-                .all(|l| l.contains(r#""strategy":"line:ambiguous""#)),
+    assert_eq!(
+        stats
+            .lines()
+            .filter(|l| l.contains(r#""outcome":"conflict""#)
+                && l.contains(r#""strategy":"line:ambiguous""#))
+            .count(),
+        1,
         "{stats}"
     );
     err
@@ -576,6 +600,7 @@ fn a_line_fallback_conflict_links_a_later_file_that_uses_it() {
     let r = Repo::new("crossfile-line-later");
     r.setup();
     let err = merge_line_fallback(&r, "z_lib.go", "a_test.go");
+    assert_cross_file_stats(&r, 1);
     assert!(
         err.contains("a_test.go: kept git's conflict: its new code uses `Parse`, which conflicts in z_lib.go"),
         "{err}"
@@ -605,6 +630,7 @@ fn a_line_fallback_conflict_reports_an_earlier_clean_file_that_uses_it() {
     let r = Repo::new("crossfile-line-earlier");
     r.setup();
     let err = merge_line_fallback(&r, "a_lib.go", "b_test.go");
+    assert_cross_file_stats(&r, 0);
     assert!(
         err.contains(
             "b_test.go: merged cleanly, but its new code uses `Parse`, which conflicts in a_lib.go"

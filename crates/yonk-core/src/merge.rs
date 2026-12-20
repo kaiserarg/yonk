@@ -175,6 +175,11 @@ pub enum FallbackReason {
     /// docs), so git's result was used: Yonk never conflicts where git
     /// would not. Benchmarks count this as "line-preferred".
     EntityConflict,
+    /// The file merged cleanly, but a side's added code uses an entity
+    /// another file of the same git merge left in conflict, and git's line
+    /// merge conflicts here too, so git's conflict was kept (bead
+    /// yonk-slg.60, `checks::crossfile_conflicts`).
+    CrossFileConflict,
 }
 
 /// A merge result plus the path that produced it.

@@ -15,7 +15,7 @@
     "strategy": { "enum": ["trivial", "entity", "git-identical", "line"] },
     "fallback_reason": {
       "description": "Why a line merge was used; null unless `strategy` is `line`.",
-      "enum": [null, "unsupported-language", "too-large", "parse-error", "parse-cancelled", "invalid-result", "ambiguous", "entity-conflict"]
+      "enum": [null, "unsupported-language", "too-large", "parse-error", "parse-cancelled", "invalid-result", "ambiguous", "entity-conflict", "cross-file-conflict"]
     },
     "clean": { "type": "boolean" },
     "conflicts": { "type": "integer", "minimum": 0 },
