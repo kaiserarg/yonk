@@ -148,6 +148,8 @@ commit, where `restack` already works.
    `stacked_pr_nested_insert_reverted_ts` keeps pinning that. This applies
    to JSON add/add too: no base-less structured merge that keeps keys only
    one side has.
+   The sibling `stacked_pr_restacked_deletion_ts` pins the clean deletion
+   when the same file is restacked over #102113's tip.
 2. **Stacked PRs are fixed one level up, where history is known.** Yonk
    finds the absorbed parent tip (above) and merges over it. A restack, a
    sync and a land all go through that. The result still runs `yonk check`,
@@ -180,7 +182,6 @@ commit, where `restack` already works.
 - [P3] Agent-PR replay (`bench/runs/agent_prs_replay.py`): add a restacked
   column (merge over the absorbed parent tip, with the Yonk driver), and
   publish it next to the recorded-base numbers in `docs/BENCHMARK.md`.
-- [P3] Fixture for the restacked shape: `next.config.ts` with #102113's
-  tip as base must merge cleanly to theirs (a one-sided deletion). Add it
-  next to the existing conflict fixture, so the pair documents the
-  decision.
+- [P3] Done in `stacked_pr_restacked_deletion_ts` (yonk-zcu5). With
+  #102113's tip as base, `next.config.ts` merges cleanly to theirs
+  because only the PR deleted the setting and its comment.

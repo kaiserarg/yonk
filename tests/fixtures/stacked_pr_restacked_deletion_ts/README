@@ -1,0 +1,4 @@
+vercel/next.js PR #102278 (squash 2d316fa3f30e), file test/production/app-dir/switchyard-go/next.config.ts, from the agent-PR corpus (bench/agent-prs/corpus.toml, bead yonk-zcu5).
+Restacking over #102113 uses its tip (3a5a1cdd) as the base. Ours, the target after the parent squash (5f3076cc), has the same file. Theirs, the PR head (8c153283), removes `compress: false` and its comment. This one-sided deletion must merge cleanly to theirs, matching the upstream squash byte for byte.
+The sibling `stacked_pr_nested_insert_reverted_ts` uses an empty base and must stay a conflict because that base cannot distinguish a deletion from an insertion.
+expect: clean
