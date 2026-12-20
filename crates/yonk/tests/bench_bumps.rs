@@ -293,3 +293,72 @@ fn counts_code_version_merge_forward() {
     assert_eq!(record["removed_by_bump"], 1);
     assert_eq!(record["removed_by_bump_files"], serde_json::json!([path]));
 }
+
+#[test]
+fn counts_bump_removals_criss_cross() {
+    let mut sb = Sandbox::new("cross");
+    sb.apply(
+        &[
+            ("package.json", &package_json("^4.17.1")),
+            ("m.py", PY_BASE),
+        ],
+        "base",
+    );
+    sb.git(&["branch", "side"]);
+    sb.apply(&[("a.txt", b"a")], "A1");
+    let a1 = sb.git(&["rev-parse", "HEAD"]);
+    sb.git(&["checkout", "-q", "side"]);
+    sb.apply(&[("b.txt", b"b")], "B1");
+    let b1 = sb.git(&["rev-parse", "HEAD"]);
+    sb.git(&["merge", "--no-ff", "--no-edit", &a1]);
+    let b2 = sb.git(&["rev-parse", "HEAD"]);
+    sb.apply(
+        &[
+            ("package.json", &package_json("^4.21.0")),
+            ("m.py", PY_THEIRS),
+        ],
+        "B3",
+    );
+    sb.git(&["checkout", "-q", "main"]);
+    sb.git(&["merge", "--no-ff", "--no-edit", &b1]);
+    let a2 = sb.git(&["rev-parse", "HEAD"]);
+    sb.apply(
+        &[
+            ("package.json", &package_json("^4.18.2")),
+            ("m.py", PY_OURS),
+        ],
+        "A3",
+    );
+    assert_eq!(
+        sb.git(&["merge-base", "--all", "HEAD", "side"])
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(
+        sb.git_out(&["merge", "--no-ff", "--no-edit", "side"])
+            .status
+            .code(),
+        Some(1)
+    );
+    let merged = [PY_OURS, &PY_THEIRS[PY_BASE.len()..]].concat();
+    sb.apply(
+        &[
+            ("package.json", &package_json("^4.21.0")),
+            ("m.py", &merged),
+        ],
+        "resolve",
+    );
+    let doc = sb.bench_json();
+    let record = merge(&doc, &sb.git(&["rev-parse", "HEAD"]));
+    assert_eq!(record["conflicts_removed"], 2);
+    assert_eq!(record["removed_by_bump"], 1);
+    assert_eq!(
+        record["removed_by_bump_files"],
+        serde_json::json!(["package.json"])
+    );
+    assert_eq!(doc["summary"]["by_kind"]["config"]["removed_by_bump"], 1);
+    for commit in [a2, b2] {
+        assert!(zero(&merge(&doc, &commit)["removed_by_bump"]));
+    }
+}

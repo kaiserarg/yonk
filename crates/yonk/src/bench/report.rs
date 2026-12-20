@@ -514,9 +514,9 @@ pub fn replay_with_progress(
 /// when merging the file's base, ours
 /// and theirs again in-process, the way the merge driver does, is clean
 /// with at least one resolved bump under [`BumpPolicy::Higher`] but not
-/// clean under [`BumpPolicy::Conflict`]. A merge with several merge bases
-/// (criss-cross) is not re-merged, as git hands the driver a virtual base
-/// the replay cannot rebuild; its removals are not counted here.
+/// clean under [`BumpPolicy::Conflict`]. Criss-cross merges with two bases
+/// use a reconstructed virtual base. Paths that conflicted while building
+/// it and merges with three or more bases are excluded.
 #[derive(Debug, Default)]
 pub struct BumpRemovals {
     /// Merge commit -> files removed only by a bump resolution, sorted.
@@ -525,14 +525,14 @@ pub struct BumpRemovals {
 
 impl BumpRemovals {
     /// Re-merge the conflicts this Yonk run removed from structured files and code,
-    /// with the bump rule off, and keep those that conflict then. Reads
-    /// only (`git merge-base`, `git cat-file`); a file that can't be read
-    /// is not counted.
+    /// with the bump rule off, and keep those that conflict then. Rebuilding a
+    /// virtual base with `git merge-tree` may write scratch objects but
+    /// leaves refs and the worktree untouched. Skip unreadable files.
     pub fn inspect(&mut self, view: &MergeView<'_>) {
         if view.run != Run::Yonk {
             return;
         }
-        let mut base: Option<Option<String>> = None;
+        let mut base = None;
         let mut files = Vec::new();
         for path in view.git_conflicted {
             if view.conflicted.binary_search(path).is_ok()
@@ -541,10 +541,14 @@ impl BumpRemovals {
             {
                 continue;
             }
-            let base_rev = base.get_or_insert_with(|| single_merge_base(view));
-            let Some(base_rev) = base_rev.as_deref() else {
+            let base_rev = base.get_or_insert_with(|| merge_base_tree(view));
+            let Some(base_rev) = base_rev.as_ref() else {
                 break;
             };
+            if matches!(base_rev, BaseRev::Virtual { conflicted, .. } if conflicted.contains(path))
+            {
+                continue;
+            }
             if let Some([b, o, t]) = versions(view, base_rev, path) {
                 if clean_only_by_bump(Path::new(path), &b, &o, &t) {
                     files.push(path.clone());
@@ -624,34 +628,79 @@ impl BumpRemovals {
     }
 }
 
-/// The one merge base of the view's two parents, `""` for none (git merges
-/// unrelated histories against an empty base), or `None` when there are
-/// several or git fails.
-fn single_merge_base(view: &MergeView<'_>) -> Option<String> {
+enum BaseRev {
+    Empty,
+    Commit(String),
+    Virtual {
+        tree: String,
+        conflicted: Vec<String>,
+        bases: [String; 2],
+    },
+}
+
+fn merge_base_tree(view: &MergeView<'_>) -> Option<BaseRev> {
     let out = view
-        .git_stdout(
-            &[
-                "merge-base",
-                "--all",
-                &view.merge.parent1,
-                &view.merge.parent2,
-            ],
-            "finding the merge base",
-        )
+        .git()
+        .args([
+            "merge-base",
+            "--all",
+            &view.merge.parent1,
+            &view.merge.parent2,
+        ])
+        .output()
         .ok()?;
-    let text = String::from_utf8(out).ok()?;
-    let mut bases = text.split_whitespace();
-    match (bases.next(), bases.next()) {
-        (None, _) => Some(String::new()),
-        (Some(b), None) => Some(b.to_owned()),
-        (Some(_), Some(_)) => None,
+    match out.status.code()? {
+        1 if out.stdout.is_empty() => return Some(BaseRev::Empty),
+        0 => (),
+        _ => return None,
     }
+    let text = std::str::from_utf8(&out.stdout).ok()?;
+    let mut bases = text.split_whitespace();
+    let first = bases.next()?;
+    let Some(second) = bases.next() else {
+        return Some(BaseRev::Commit(first.to_owned()));
+    };
+    // More bases would require intermediate virtual commits.
+    if bases.next().is_some() {
+        return None;
+    }
+    let merged = view
+        .run_attr_git()
+        .args(["merge-tree", "--write-tree", "--name-only", first, second])
+        .output()
+        .ok()?;
+    let (tree, conflicted) = parse_merge_tree(
+        merged.status.code(),
+        std::str::from_utf8(&merged.stdout).ok()?,
+    )?;
+    Some(BaseRev::Virtual {
+        tree,
+        conflicted,
+        bases: [first.to_owned(), second.to_owned()],
+    })
+}
+
+fn parse_merge_tree(code: Option<i32>, stdout: &str) -> Option<(String, Vec<String>)> {
+    let mut lines = stdout.lines();
+    let tree = lines.next()?.trim();
+    if tree.is_empty() || !tree.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut paths = Vec::new();
+    match code? {
+        0 => (),
+        1 => {
+            paths.extend(lines.take_while(|line| !line.is_empty()).map(str::to_owned));
+            paths.sort();
+            paths.dedup();
+        }
+        _ => return None,
+    }
+    Some((tree.to_owned(), paths))
 }
 
 /// Base, ours and theirs of `path` as UTF-8 text (the driver reads text).
-/// A path missing from the base is an empty base (both added it); missing
-/// from ours or theirs, or not UTF-8, is `None`.
-fn versions(view: &MergeView<'_>, base: &str, path: &str) -> Option<[String; 3]> {
+fn versions(view: &MergeView<'_>, base: &BaseRev, path: &str) -> Option<[String; 3]> {
     let blob = |rev: &str| -> Option<String> {
         let spec = format!("{rev}:{path}");
         let bytes = view
@@ -659,10 +708,28 @@ fn versions(view: &MergeView<'_>, base: &str, path: &str) -> Option<[String; 3]>
             .ok()?;
         String::from_utf8(bytes).ok()
     };
-    let b = if base.is_empty() {
-        String::new()
-    } else {
-        blob(base).unwrap_or_default()
+    let b = match base {
+        BaseRev::Empty => String::new(),
+        BaseRev::Commit(commit) => blob(commit).unwrap_or_default(),
+        BaseRev::Virtual { tree, bases, .. } => match blob(tree) {
+            Some(text) => text,
+            None => {
+                // Only infer both-added if the path was absent throughout.
+                // A failed read or an inner rename/delete is ambiguous.
+                for rev in [tree, &bases[0], &bases[1]] {
+                    let entries = view
+                        .git_stdout(
+                            &["--literal-pathspecs", "ls-tree", rev, "--", path],
+                            "checking for a base path",
+                        )
+                        .ok()?;
+                    if !entries.is_empty() {
+                        return None;
+                    }
+                }
+                String::new()
+            }
+        },
     };
     Some([b, blob(&view.merge.parent1)?, blob(&view.merge.parent2)?])
 }
@@ -698,6 +765,21 @@ pub fn clean_only_by_bump(path: &Path, base: &str, ours: &str, theirs: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_merge_tree_cases() {
+        assert_eq!(
+            parse_merge_tree(Some(0), "abc123\n"),
+            Some(("abc123".into(), vec![]))
+        );
+        assert_eq!(
+            parse_merge_tree(Some(1), "abc123\na\nb\na\n\nmessage\n"),
+            Some(("abc123".into(), vec!["a".into(), "b".into()]))
+        );
+        for (code, stdout) in [(2, "abc123"), (0, ""), (1, "invalid")] {
+            assert!(parse_merge_tree(Some(code), stdout).is_none());
+        }
+    }
 
     /// Only a clean merge that needs a bump resolution counts.
     #[test]
