@@ -998,14 +998,9 @@ function z() {}
         }
     }
 
-    /// Bead yonk-dnna: the deleting side also added a member to another
-    /// container, its body close to (or the same as) a member of the
-    /// deleted one, and the matcher paired the two as a rename. The keeping
-    /// side's new member then landed next to the renamed member, in the
-    /// other container, so its side of the conflict was not its file. Now
-    /// the conflict stands and either pick is exactly that side's file.
-    #[test]
-    fn member_renamed_out_of_a_deleted_container_keeps_the_keepers_side() {
+    type MoveCase = (&'static str, &'static str, Language, String, String, String);
+
+    fn move_cases() -> Vec<MoveCase> {
         const PY: &str = "\
 class A:
     def a(self):
@@ -1049,7 +1044,7 @@ function z() {}
                 &format!("{after}\n  it('y', function(){{\n    bar()\n  }})\n"),
             )
         };
-        let cases: Vec<(&str, &str, Language, String, String, String)> = vec![
+        vec![
             (
                 "js renamed, same body",
                 "t.js",
@@ -1102,7 +1097,91 @@ function z() {}
                     "    return compute(1, 2);\n  }\n\n  h() {\n    return 3;\n  }\n",
                 ),
             ),
-        ];
+        ]
+    }
+
+    #[test]
+    fn member_moved_out_of_a_deleted_container_and_edited_is_one_block() {
+        let mut cases = move_cases();
+        let py = "class A:
+    def a(self):
+        return 0
+
+
+class C:
+    def f(self):
+        return compute(1, 2)
+
+
+def z():
+    pass
+";
+        cases.push((
+            "py top level",
+            "f.py",
+            Language::Python,
+            py.into(),
+            py.replace("class C:\n    def f(self):\n        ", "def f():\n    "),
+            String::new(),
+        ));
+        for (name, path, lang, base, deleter, _) in cases {
+            let (header, edit, keeper) = if lang == Language::JavaScript {
+                let keeper = if base.contains("foo()") {
+                    base.replace("foo()", "foo(1)")
+                } else {
+                    base.replace("it('p', function(){\n", "it('p', function(){\n    foo(1)\n")
+                };
+                ("describe('b'", "foo(1)", keeper)
+            } else {
+                (
+                    "class C",
+                    "compute(1, 3)",
+                    base.replace("compute(1, 2)", "compute(1, 3)"),
+                )
+            };
+            let carried = name == "js moved with its name"
+                && crate::line::merge_lines(&base, &deleter, &keeper, &Default::default())
+                    .is_clean();
+            for gone in [true, false] {
+                let (o, t) = if gone {
+                    (&deleter, &keeper)
+                } else {
+                    (&keeper, &deleter)
+                };
+                let r = run(path, &base, o, t);
+                let text = r.outcome.text();
+                let ctx = format!("{name} (ours deletes: {gone}):\n{text}");
+                if carried {
+                    assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{ctx}");
+                    assert_eq!(text.matches(edit).count(), 1, "{ctx}");
+                    assert!(!text.contains(header), "{ctx}");
+                    continue;
+                }
+                assert_eq!(r.outcome.conflicts(), 1, "{ctx}");
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{ctx}");
+                assert_eq!(r.entities.map(|e| e.conflicted), Some(1), "{ctx}");
+                let (left, right) = hunk(text);
+                let (deleted, kept) = if gone { (left, right) } else { (right, left) };
+                assert!(!deleted.contains(header), "{ctx}");
+                assert!(kept.contains(header) && kept.contains(edit), "{ctx}");
+                for (ours, want) in [(true, o), (false, t)] {
+                    let got = pick(text, ours).unwrap_or_else(|| panic!("markers: {ctx}"));
+                    assert!(parse_entities(lang, &got).is_ok(), "{ctx}");
+                    assert_eq!(&got, want, "{ctx}");
+                }
+            }
+        }
+    }
+
+    /// Bead yonk-dnna: the deleting side also added a member to another
+    /// container, its body close to (or the same as) a member of the
+    /// deleted one, and the matcher paired the two as a rename. The keeping
+    /// side's new member then landed next to the renamed member, in the
+    /// other container, so its side of the conflict was not its file. Now
+    /// the conflict stands and either pick is exactly that side's file.
+    #[test]
+    fn member_renamed_out_of_a_deleted_container_keeps_the_keepers_side() {
+        let cases = move_cases();
         for (name, path, lang, base, deleter, keeper) in &cases {
             assert_ne!(deleter, base, "{name}: deleter unchanged");
             assert_ne!(keeper, base, "{name}: keeper unchanged");
