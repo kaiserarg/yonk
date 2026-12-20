@@ -1,6 +1,6 @@
 //! Fuzz `yonk_core::merge_files`: it must never panic, whatever the input.
 //!
-//! Input layout: the first byte picks the path (and so the language), the
+//! Input layout: the low 4 bits of the first byte pick the path. The
 //! rest is split on NUL bytes into base, ours and theirs (missing parts are
 //! empty). Bytes are decoded lossily, since git hands the driver files that
 //! need not be UTF-8 and the CLI decodes them the same way.
@@ -11,8 +11,10 @@ use libfuzzer_sys::fuzz_target;
 use std::path::Path;
 use yonk_core::{merge_files, MergeOptions, MergeOutcome};
 
-const PATHS: [&str; 8] = [
-    "f.ts", "f.tsx", "f.js", "f.jsx", "f.py", "f.go", "f.txt", "f.mjs",
+// Keep 16 entries so sel % len uses only the low 4 bits. Preserve indices for saved seeds.
+const PATHS: [&str; 16] = [
+    "f.ts", "f.tsx", "f.js", "f.jsx", "f.py", "f.go", "f.txt", "f.mjs", "f.rs", "f.java", "f.mts",
+    "f.cts", "f.pyi", "f.cjs", "f.rs", "f.java",
 ];
 
 fuzz_target!(|data: &[u8]| {
