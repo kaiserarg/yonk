@@ -14,6 +14,10 @@
 //!   quote, backslash, `$`, `{`, `}`, `%` or comma) before a base word;
 //! - the list is a list: base holds at least two items, and every insertion
 //!   sits next to one (before an item or after one);
+//! - if base already has a multi-word item between two separators, inserted
+//!   items may also contain safe words separated by single spaces. Insertions
+//!   then require a preceding separator, and sorting requires both neighbours
+//!   to have known boundaries (including a separator before the left one);
 //! - no item is new on both sides except one both inserted the very same way
 //!   at the same place (taken once), and no inserted word is a base word (the
 //!   alignment is then unique);
@@ -112,14 +116,45 @@ fn words(s: &str) -> Vec<&str> {
 
 /// The name of a list item word `name, `.
 fn item(word: &str) -> Option<&str> {
-    let name = word.strip_suffix(", ")?;
+    safe_name(word.strip_suffix(", ")?)
+}
+
+fn inner(word: &str) -> Option<&str> {
+    safe_name(word.strip_suffix(' ')?)
+}
+
+fn safe_name(name: &str) -> Option<&str> {
     let ok = !name.is_empty() && !name.contains(char::is_whitespace) && !name.contains(UNSAFE);
     ok.then_some(name)
 }
 
-/// One side's insertions: runs of item words, each with the index of the
-/// base word it comes before. `None` unless `side` is `base` with only item
-/// words inserted, none of them a base word, none after the last word.
+/// Only separators on both sides distinguish a phrase from surrounding prose.
+fn multi_word(bw: &[&str]) -> bool {
+    let mut start = None;
+    for (i, w) in bw.iter().enumerate() {
+        if item(w).is_some() {
+            if start.is_some_and(|first| first < i) {
+                return true;
+            }
+            start = Some(i + 1);
+        } else if inner(w).is_none() {
+            start = None;
+        }
+    }
+    false
+}
+
+fn groups<'a>(run: &'a [&'a str]) -> Option<Vec<&'a [&'a str]>> {
+    run.split_inclusive(|w| item(w).is_some())
+        .map(|group| {
+            let (last, prefix) = group.split_last()?;
+            item(last)?;
+            prefix.iter().all(|w| inner(w).is_some()).then_some(group)
+        })
+        .collect()
+}
+
+/// Align words first. Validate complete items once each run is known.
 fn insertions<'a>(base: &[&str], side: &[&'a str]) -> Option<Vec<(usize, Vec<&'a str>)>> {
     let mut runs: Vec<(usize, Vec<&'a str>)> = Vec::new();
     let mut k = 0;
@@ -131,7 +166,6 @@ fn insertions<'a>(base: &[&str], side: &[&'a str]) -> Option<Vec<(usize, Vec<&'a
         if k == base.len() || base.contains(&w) {
             return None;
         }
-        item(w)?;
         match runs.last_mut() {
             Some((g, ws)) if *g == k => ws.push(w),
             _ => runs.push((k, vec![w])),
@@ -151,17 +185,30 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
     if ro.is_empty() || rt.is_empty() {
         return None;
     }
-    // Every insertion next to a list item.
-    let listed = |g: usize| item(bw[g]).is_some() || (g > 0 && item(bw[g - 1]).is_some());
+    let multi = multi_word(&bw);
+    let listed = |g: usize| {
+        let after = g > 0 && item(bw[g - 1]).is_some();
+        after || (!multi && item(bw[g]).is_some())
+    };
     if !ro.iter().chain(&rt).all(|(g, _)| listed(*g)) {
         return None;
     }
-    // An item new on both sides only as the same run at the same place.
-    let new_ours: HashSet<&str> = ro.iter().flat_map(|r| r.1.iter().copied()).collect();
+    // Word slices compare by full item text because splitting is deterministic.
+    let mut new_ours = HashSet::new();
+    for (_, run) in &ro {
+        for group in groups(run)? {
+            if !multi && group.len() != 1 {
+                return None;
+            }
+            new_ours.insert(group);
+        }
+    }
     for (g, ws) in &rt {
         let same = ro.iter().any(|(go, wo)| go == g && wo == ws);
-        if !same && ws.iter().any(|w| new_ours.contains(w)) {
-            return None;
+        for group in groups(ws)? {
+            if (!multi && group.len() != 1) || (!same && new_ours.contains(group)) {
+                return None;
+            }
         }
     }
     let mut out = String::with_capacity(o.len() + t.len());
@@ -171,8 +218,25 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
         let y = rt.next_if(|r| r.0 == g).map(|r| r.1.as_slice());
         match (x, y) {
             (Some(x), Some(y)) if x == y => x.iter().for_each(|w| out.push_str(w)),
+            (Some(x), Some(y)) if multi => {
+                let (prev, next) = neighbours(&bw, g)?;
+                let joined = |run: &[&str]| -> Option<Vec<String>> {
+                    Some(
+                        groups(run)?
+                            .into_iter()
+                            .map(|group| group.concat())
+                            .collect(),
+                    )
+                };
+                let (x, y) = (joined(x)?, joined(y)?);
+                for name in sorted_union(&prev, &next, &x, &y)? {
+                    out.push_str(name);
+                }
+            }
             (Some(x), Some(y)) => {
-                let prev = g.checked_sub(1).map(|p| bw[p]);
+                let prev = bw.get(g.checked_sub(1)?)?;
+                item(prev)?;
+                item(w)?;
                 sorted_union(prev, w, x, y)?
                     .iter()
                     .for_each(|w| out.push_str(w));
@@ -185,24 +249,65 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
     Some(out)
 }
 
+/// Prose punctuation: a word ending in it may belong to text around the list.
+fn prose_end(w: &str) -> bool {
+    w.trim_end_matches([',', ' ']).ends_with([':', '.'])
+}
+
+/// Find complete items on either side of a separator in multi-word mode.
+/// Each must be certain to start and end on an item boundary: the left one
+/// may not run back through leading text, and neither may run through words
+/// that end prose (`:` or `.`).
+fn neighbours(bw: &[&str], g: usize) -> Option<(String, String)> {
+    let mut start = g.checked_sub(1)?;
+    item(bw.get(start)?)?;
+    loop {
+        let before = start.checked_sub(1)?;
+        let w = bw.get(before)?;
+        if item(w).is_some() {
+            break;
+        }
+        inner(w)?;
+        if prose_end(w) {
+            return None;
+        }
+        start = before;
+    }
+    let mut end = g;
+    while inner(bw.get(end)?).is_some() {
+        if prose_end(bw.get(end)?) {
+            return None;
+        }
+        end += 1;
+    }
+    item(bw.get(end)?)?;
+    Some((bw.get(start..g)?.concat(), bw.get(g..=end)?.concat()))
+}
+
+/// Insertions are already validated. Compare names without the separator.
+fn name(w: &str) -> &str {
+    w.strip_suffix(", ").unwrap_or(w)
+}
+
 /// Both sides' items inserted between base words `prev` and `next`, in
 /// sorted order, when the list is sorted there: `prev` and `next` are items,
 /// each side's run is ascending, and the union fits strictly between them.
-fn sorted_union<'a>(
-    prev: Option<&str>,
+fn sorted_union<'a, S: AsRef<str>>(
+    prev: &str,
     next: &str,
-    x: &[&'a str],
-    y: &[&'a str],
+    x: &'a [S],
+    y: &'a [S],
 ) -> Option<Vec<&'a str>> {
-    let (lo, hi) = (item(prev?)?, item(next)?);
-    let ascending = |ws: &[&str]| ws.windows(2).all(|p| item(p[0]) < item(p[1]));
-    if !ascending(x) || !ascending(y) {
+    let (lo, hi) = (prev.strip_suffix(", ")?, next.strip_suffix(", ")?);
+    let ascending = |ws: &[&str]| ws.windows(2).all(|p| name(p[0]) < name(p[1]));
+    let mut all: Vec<&str> = x.iter().chain(y).map(AsRef::as_ref).collect();
+    let (left, right) = all.split_at(x.len());
+    if !ascending(left) || !ascending(right) {
         return None;
     }
-    let mut all: Vec<&str> = x.iter().chain(y).copied().collect();
-    all.sort_unstable_by_key(|w| item(w));
-    let first = item(all.first()?)?;
-    let last = item(all.last()?)?;
+    all.sort_unstable_by_key(|w| name(w));
+    let first = name(all.first()?);
+    let last = name(all.last()?);
     (ascending(&all) && lo < first && last < hi).then_some(all)
 }
 
@@ -423,6 +528,106 @@ mod tests {
             ),
             None,
             "triple-quoted string"
+        );
+    }
+
+    #[test]
+    fn merges_multi_word_items() {
+        let base = "a b, c d, e f, g h";
+        for (b, o, t, want) in [
+            (
+                base,
+                "a b, x y, c d, e f, g h",
+                "a b, c d, p q, e f, g h",
+                "a b, x y, c d, p q, e f, g h",
+            ),
+            (
+                "a, alpha one, kappa four, zeta six",
+                "a, alpha one, beta two, kappa four, zeta six",
+                "a, alpha one, gamma three, kappa four, zeta six",
+                "a, alpha one, beta two, gamma three, kappa four, zeta six",
+            ),
+            (
+                base,
+                "a b, c d, dog, e f, g h",
+                "a b, c d, dog house, e f, g h",
+                "a b, c d, dog, dog house, e f, g h",
+            ),
+            (
+                base,
+                "a b, x y, c d, e f, g h",
+                "a b, x y, c d, p q, e f, g h",
+                "a b, x y, c d, p q, e f, g h",
+            ),
+            (
+                base,
+                "a b, native foo, c d, e f, g h",
+                "a b, c d, native bar, e f, g h",
+                "a b, native foo, c d, native bar, e f, g h",
+            ),
+        ] {
+            let (b, o, t) = (help(b), help(o), help(t));
+            assert!(
+                !crate::line::merge_lines(&b, &o, &t, &crate::line::Labels::default()).is_clean()
+            );
+            assert_eq!(go(&b, &o, &t), Some(help(want)));
+        }
+    }
+
+    #[test]
+    fn refuses_ambiguous_multi_word_items() {
+        let b = help("alpha one, delta four, zeta six");
+        let after_first = "alpha one, beta two, delta four, zeta six";
+        let after_second = "alpha one, delta four, omega five, zeta six";
+        for (o, t) in [
+            ("alpha one, delta x, four, zeta six", after_second),
+            ("x, alpha one, delta four, zeta six", after_second),
+            (
+                after_first,
+                "alpha one, charlie three, delta four, zeta six",
+            ),
+            (after_second, "alpha one, delta four, theta seven, zeta six"),
+            (after_first, "alpha one, delta four, beta two, zeta six"),
+            (
+                after_first,
+                "alpha one, beta two, charlie three, delta four, zeta six",
+            ),
+        ] {
+            assert_eq!(go(&b, &help(o), &help(t)), None, "{o} vs {t}");
+        }
+        for bad in [
+            "{x} y, ",
+            "%d y, ",
+            "\\\" y, ",
+            "$ y, ",
+            "x  y, ",
+            "alpha y, ",
+            "new ",
+        ] {
+            let o = help(&format!("alpha one, {bad}delta four, zeta six"));
+            assert_eq!(go(&b, &o, &help(after_second)), None, "{bad}");
+        }
+        for (b, o, t) in [
+            (
+                "Comma separated, Options: zz top, zzz end, q r",
+                "Comma separated, Options: zz top, b c, zzz end, q r",
+                "Comma separated, Options: zz top, d e, zzz end, q r",
+            ),
+            (
+                "x, aa bb, cc dd, g h. See the docs, ee ff",
+                "x, aa bb, cc dd, g0 h0, g h. See the docs, ee ff",
+                "x, aa bb, cc dd, g1 h1, g h. See the docs, ee ff",
+            ),
+        ] {
+            assert_eq!(go(&help(b), &help(o), &help(t)), None, "{b}");
+        }
+        assert_eq!(
+            go(
+                &help("a, b c, f g, z"),
+                &help("a, b c, e x, d y, f g, z"),
+                &help("a, b c, e q, f g, z")
+            ),
+            None
         );
     }
 }
