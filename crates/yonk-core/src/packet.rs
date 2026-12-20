@@ -24,7 +24,9 @@
 //! changed, then the first one at or after the previous block's entity. A
 //! block that matches no entity (a top-level statement, or a file in a
 //! language with no entity parser) becomes an entry with no entity that
-//! carries the block's own lines. So every conflict block is in
+//! carries the block's own lines. A side made only of punctuation (`}`,
+//! `});`), or shorter than `MIN_OVERLAP_CHARS`, does not tie a block by
+//! itself: it counts as empty. So every conflict block is in
 //! the packet, attributed or not.
 //!
 //! # Size
@@ -726,14 +728,35 @@ impl<'a> Parsed<'a> {
     }
 }
 
+/// The fewest non-whitespace characters an overlap needs to tie a block to
+/// an entity. Kept small: sides like `a = 10` must still attribute.
+const MIN_OVERLAP_CHARS: usize = 3;
+
+/// Whether trimmed `s` is enough text to tie a block by: at least one
+/// identifier character and `MIN_OVERLAP_CHARS` non-whitespace characters.
+fn substantive(s: &str) -> bool {
+    s.chars().any(is_ident_char)
+        && s.chars().filter(|c| !c.is_whitespace()).count() >= MIN_OVERLAP_CHARS
+}
+
 /// Whether one side of a block and that side of an entity overlap: one
-/// holds the other, ignoring surrounding blank space. An empty side never
-/// overlaps.
+/// holds the other, ignoring surrounding blank space, and the shared text
+/// is `substantive`. An empty side never overlaps.
 fn overlaps(entity: Option<&str>, side: &str) -> bool {
     let (Some(e), s) = (entity.map(str::trim), side.trim()) else {
         return false;
     };
-    !e.is_empty() && !s.is_empty() && (e.contains(s) || s.contains(e))
+    if e.is_empty() || s.is_empty() {
+        return false;
+    }
+    let inner = if e.contains(s) {
+        s
+    } else if s.contains(e) {
+        e
+    } else {
+        return false;
+    };
+    substantive(inner)
 }
 
 /// How many blocks with this `side` the entity's text can hold: the copies
@@ -951,15 +974,82 @@ mod tests {
     #[test]
     fn copies_counts_room_for_a_block() {
         for (entity, side, want) in [
-            (Some("a\nx\nb\nx\n"), "x\n", 2),
-            (Some("a\nx\n"), "x\n", 1),
-            (Some("x"), "  x\ny\n", 1),
+            (Some("a\nxyz\nb\nxyz\n"), "xyz\n", 2),
+            (Some("a\nxyz\n"), "xyz\n", 1),
+            (Some("xyz"), "  xyz\ny\n", 1),
+            (Some("a\n}\n"), "}\n", 0),
+            (Some("f()\n}\n"), "  })\n", 0),
+            (Some("x"), "x = 1\n", 0),
+            (Some("a = 10\n"), "a = 10\n", 1),
             (Some("a\n"), "x\n", 0),
             (None, "x\n", 0),
             (Some("a\n"), "\n", 0),
         ] {
             assert_eq!(copies(entity, side), want, "{entity:?} {side:?}");
         }
+    }
+
+    #[test]
+    fn substantive_needs_an_identifier_and_min_chars() {
+        for (s, want) in [
+            ("}", false),
+            ("});", false),
+            (")", false),
+            ("]", false),
+            ("x", false),
+            ("ab", false),
+            ("a = 1", true),
+            ("return", true),
+            ("foo()", true),
+        ] {
+            assert_eq!(substantive(s), want, "{s:?}");
+        }
+    }
+
+    const TS_BASE: &str = "function f() {\n  x = 1;\n}\n\nfunction g() {\n  y = 2;\n}\n";
+    const TS_OURS: &str = "function f() {\n  x = 10;\n}\n\nfunction g() {\n  y = 2;\n}\n";
+    const TS_THEIRS: &str = "function f() {\n  x = 11;\n}\n\nfunction g() {\n  y = 22;\n}\n";
+
+    fn ts_attribute(b: Block) -> Vec<EntityConflict> {
+        let input = PacketInput {
+            path: "a.ts",
+            base: TS_BASE,
+            ours: TS_OURS,
+            theirs: TS_THEIRS,
+            merged: "",
+            marker_size: 7,
+        };
+        let parsed = Parsed::new(Language::TypeScript, &input).expect("parses");
+        let mut out = Vec::new();
+        parsed.attribute(&[b], &mut out);
+        out
+    }
+
+    #[test]
+    fn tiny_side_does_not_tie_a_block_to_the_wrong_entity() {
+        let out = ts_attribute(Block {
+            line: 1,
+            ours: "}\n".into(),
+            base: None,
+            theirs: "  y = 22;\n}\n".into(),
+        });
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].entity.as_deref(), Some("g"));
+    }
+
+    #[test]
+    fn two_weak_sides_become_loose_lines() {
+        let out = ts_attribute(Block {
+            line: 3,
+            ours: "}\n".into(),
+            base: None,
+            theirs: "});\n".into(),
+        });
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].entity, None);
+        assert_eq!(out[0].kind, "lines");
+        assert_eq!(out[0].lines, vec![3]);
+        assert_eq!(out[0].ours.as_deref(), Some("}\n"));
     }
 
     /// The opening-marker tags of `merged` annotated with `p`.
