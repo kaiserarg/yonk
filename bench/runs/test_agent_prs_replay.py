@@ -1,5 +1,7 @@
 """Offline tests for agent_prs_replay.py: python3 -m unittest discover -s bench/runs"""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -72,6 +74,36 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         with open(os.path.join(cache, "agent-prs.repos.toml"), "rb") as f:
             return tomllib.load(f)["repo"]
+
+    def test_restacked_summary(self):
+        # The target squashed the parent and the child edited its line.
+        base = self.shas["theirs"]
+        tip = commit(self.remote, {"a.py": "parent\n"}, "parent", [base])
+        target = commit(self.remote, {"b.py": "target\n"}, "squash", [base])
+        child = commit(self.remote, {"a.py": "child\n", "b.py": "child\n"}, "child", [tip])
+        git(self.remote, "update-ref", "refs/heads/child", child)
+        with open(self.corpus, "a") as f:
+            f.write(
+                '[[merge]]\nrepo = "owner/repo"\nlang = "python"\nagent = "codex"\n'
+                f'kind = "squash"\npr = 4\nmerge = "{child}"\n'
+                f'parents = ["{target}", "{child}"]\nbase = "{base}"\n'
+            )
+        driver = os.path.join(self.tmp.name, "stub yonk")
+        with open(driver, "w") as f:
+            f.write('#!/bin/sh\necho "$1 $7" >> "$0.log"\ntest "$7" = b.py\n')
+        os.chmod(driver, 0o755)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            agent_prs_replay.main(["--cache", os.path.join(self.tmp.name, "comparison"),
+                                   "--corpus", self.corpus, "--url", self.url, "--yonk", driver])
+        self.assertEqual(output.getvalue().splitlines(), [
+            "case\trecorded\trestacked",
+            "owner/repo#1\t0\t-",
+            "owner/repo#2\t0\t-",
+            "owner/repo#4\t1\t0",
+        ])
+        with open(driver + ".log") as f:
+            self.assertCountEqual(f.read().splitlines(), ["merge a.py", "merge b.py", "merge b.py"])
 
     def test_synthetic_history_replays_every_entry(self):
         cache = os.path.join(self.tmp.name, "c1")
