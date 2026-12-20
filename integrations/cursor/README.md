@@ -1,5 +1,7 @@
 # Yonk for Cursor
 
+For optional session context, [install the `yonk orient --from-hook` hook](../README.md#cursor) from [`hooks/orient.json`](hooks/orient.json).
+
 `rules/yonk.mdc` is a Cursor project rule (`alwaysApply: true`). It teaches
 Cursor's agent to check `yonk who`, claim symbols with `yonk claim` before
 editing, and confirm the merge driver is installed. `mcp.json` registers the

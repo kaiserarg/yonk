@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "yonk-orient",
+            "type": "command",
+            "command": "yonk orient --from-hook 2>/dev/null || echo '{}'",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

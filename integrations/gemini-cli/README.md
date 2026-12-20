@@ -1,5 +1,7 @@
 # Yonk for Gemini CLI
 
+For optional session context, [install the `yonk orient --from-hook` hook](../README.md#gemini-cli) from [`hooks/orient.json`](hooks/orient.json).
+
 `GEMINI.snippet.md` teaches Gemini CLI to check `yonk who`, claim symbols with
 `yonk claim` before editing, and confirm the merge driver is installed. Gemini
 CLI loads `GEMINI.md` context files from the project (and `~/.gemini/GEMINI.md`

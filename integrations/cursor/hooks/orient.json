@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "yonk orient --from-hook 2>/dev/null || echo '{}'",
+        "timeout": 10
+      }
+    ]
+  }
+}

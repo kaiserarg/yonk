@@ -1525,6 +1525,7 @@
       },
       "flags": [
         "--json",
+        "--from-hook",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",

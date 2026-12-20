@@ -1,5 +1,5 @@
 //! `yonk orient` as a harness session-start hook (bead yonk-cm1v): the
-//! shipped Claude Code and Codex configs, the docs that describe them, and
+//! shipped configs, the docs that describe them, and
 //! the hook command itself, run through `sh` the way the harness runs it.
 
 #[path = "../src/test_support.rs"]
@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use test_support::TempDir;
 
-/// The command both configs run, and the one `integrations/README.md` shows.
+/// The command both plain-text configs run, and the one `integrations/README.md` shows.
 const HOOK_COMMAND: &str = "yonk orient --budget 300 2>/dev/null || true";
 
 /// (config file, `SessionStart` matcher).
@@ -25,6 +25,39 @@ const CONFIGS: &[(&str, &str)] = &[
         "startup|resume|clear",
     ),
 ];
+
+const JSON_COMMAND: &str = "yonk orient --from-hook 2>/dev/null || echo '{}'";
+const JSON_CONFIGS: &[(&str, &str, u64)] = &[
+    (
+        "integrations/gemini-cli/hooks/orient.json",
+        "SessionStart",
+        30000,
+    ),
+    ("integrations/cursor/hooks/orient.json", "sessionStart", 30),
+];
+
+#[test]
+fn json_configs_register_session_start() {
+    for &(rel, event, max_timeout) in JSON_CONFIGS {
+        let config: Value = serde_json::from_str(&read(rel)).unwrap();
+        assert_eq!(config["hooks"].as_object().unwrap().len(), 1);
+        let entries = config["hooks"][event].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let hook = if event == "SessionStart" {
+            assert!(entries[0].get("matcher").is_none());
+            let commands = entries[0]["hooks"].as_array().unwrap();
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0]["name"], "yonk-orient");
+            assert_eq!(commands[0]["type"], "command");
+            &commands[0]
+        } else {
+            assert_eq!(config["version"], 1);
+            &entries[0]
+        };
+        assert_eq!(hook["command"], JSON_COMMAND);
+        assert!((1..=max_timeout).contains(&hook["timeout"].as_u64().unwrap()));
+    }
+}
 
 /// Instruction files that tell the agent to run `yonk orient` itself.
 const INSTRUCTIONS: &[&str] = &[
@@ -80,6 +113,10 @@ fn readme_documents_the_hook() {
         section.contains(HOOK_COMMAND),
         "the section shows the exact hook command"
     );
+    assert!(section.contains(JSON_COMMAND));
+    for (rel, _, _) in JSON_CONFIGS {
+        assert!(section.contains(rel.trim_start_matches("integrations/")));
+    }
     for (rel, _) in CONFIGS {
         let name = rel.trim_start_matches("integrations/");
         assert!(section.contains(name), "the section links {name}");
@@ -112,10 +149,10 @@ fn instructions_tell_the_agent_to_orient_first() {
 
 /// Runs the hook command with `sh -c` in `dir`, with `path` as `PATH`.
 #[cfg(unix)]
-fn run_hook(dir: &Path, path: &str) -> Output {
+fn run_hook(command: &str, dir: &Path, path: &str) -> Output {
     Command::new("/bin/sh")
         .arg("-c")
-        .arg(HOOK_COMMAND)
+        .arg(command)
         .current_dir(dir)
         .env("PATH", path)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -174,7 +211,31 @@ fn hook_prints_the_brief_in_a_repo() {
     git(&repo, &["commit", "-q", "-m", "add hello"]);
     std::fs::write(repo.join("a.py"), "def hello():\n    return 2\n").unwrap();
 
-    let out = run_hook(&repo, &path_with_yonk(&tmp));
+    let path = path_with_yonk(&tmp);
+    use std::os::unix::ffi::OsStrExt;
+    std::fs::write(
+        repo.join(std::ffi::OsStr::from_bytes(b"odd\"\n\xff.py")),
+        "x",
+    )
+    .unwrap();
+    git(&repo, &["add", "-A"]);
+    for command in [JSON_COMMAND, "yonk orient --from-hook --budget 1"] {
+        let out = run_hook(command, &repo, &path);
+        assert!(out.status.success() && out.stderr.is_empty());
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1);
+        assert!(stdout.ends_with('\n'));
+        let v: Value = serde_json::from_str(&stdout).unwrap();
+        let hook = &v["hookSpecificOutput"];
+        assert_eq!(hook["hookEventName"], "SessionStart");
+        assert_eq!(hook["additionalContext"], v["additional_context"]);
+        let text = v["additional_context"].as_str().unwrap();
+        assert!(
+            text.starts_with("main ") && text.contains("a.py") && text.contains("add hello"),
+            "{text}"
+        );
+    }
+    let out = run_hook(HOOK_COMMAND, &repo, &path);
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.starts_with("main "), "brief header: {stdout}");
@@ -200,7 +261,10 @@ fn hook_fails_open() {
         ("no yonk on PATH", empty_bin.display().to_string()),
     ];
     for (label, path) in cases {
-        let out = run_hook(&plain, &path);
+        let json = run_hook(JSON_COMMAND, &plain, &path);
+        assert!(json.status.success() && json.stderr.is_empty());
+        assert_eq!(json.stdout, b"{}\n");
+        let out = run_hook(HOOK_COMMAND, &plain, &path);
         assert!(out.status.success(), "{label}: exit 0");
         assert!(out.stdout.is_empty(), "{label}: no stdout");
         assert!(
@@ -209,4 +273,27 @@ fn hook_fails_open() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[test]
+fn hook_conflicts_with_json() {
+    let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .args(["orient", "--from-hook", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_without_git_returns_empty_object() {
+    let tmp = TempDir::new("orient-no-git");
+    let path = path_with_yonk(&tmp);
+    let out = run_hook(
+        "yonk orient --from-hook",
+        &tmp,
+        path.split(':').next().unwrap(),
+    );
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert_eq!(out.stdout, b"{}\n");
 }

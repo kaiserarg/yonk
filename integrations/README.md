@@ -222,7 +222,7 @@ log:
   1a2b3c4 main: change hello
 ```
 
-Both configs run the same command:
+Claude Code and Codex run the same command:
 
 ```bash
 yonk orient --budget 300 2>/dev/null || true
@@ -248,7 +248,35 @@ Or add it by hand, as below.
 | --- | --- | --- | --- | --- |
 | Claude Code | [`claude-code/hooks/orient.json`](claude-code/hooks/orient.json), into `.claude/settings.json` | `SessionStart`, `startup\|resume\|clear\|compact` | stdout of a `SessionStart` hook that exits 0 is added to Claude's context | Confirmed (https://code.claude.com/docs/en/hooks) |
 | Codex | [`codex/hooks/orient.json`](codex/hooks/orient.json), into `.codex/hooks.json` | `SessionStart`, `startup\|resume\|clear` | plain-text stdout of a `SessionStart` hook is added as extra developer context | Confirmed (https://developers.openai.com/codex/hooks) |
-| Gemini CLI, Cursor, Grok Build, OpenCode | none shipped | | Gemini CLI and Cursor expect JSON from session-start hooks, not plain text; OpenCode has plugins, not hooks | The instruction file tells the agent to run `yonk orient` itself |
+| Gemini CLI | [`gemini-cli/hooks/orient.json`](gemini-cli/hooks/orient.json) | `SessionStart`, all sources | `hookSpecificOutput.additionalContext` | [Confirmed](https://geminicli.com/docs/hooks/reference/) |
+| Cursor | [`cursor/hooks/orient.json`](cursor/hooks/orient.json) | `sessionStart` | `additional_context` | Provisional |
+| Grok Build, OpenCode | none shipped | | The instruction file asks the agent to run `yonk orient` | |
+
+Gemini CLI and Cursor use the following command. `yonk init --orient-hook`
+does not install these two hooks yet.
+
+```bash
+yonk orient --from-hook 2>/dev/null || echo '{}'
+```
+
+The command wraps about 300 tokens of context in one line of JSON. If the
+brief is truncated, resume with `yonk orient --cursor <c>` using the cursor
+on its last line. Outside a repository or without Yonk installed, the hook
+returns `{}` so the harness can still parse stdout.
+
+### Gemini CLI
+
+Append the `hooks.SessionStart` group from
+[`gemini-cli/hooks/orient.json`](gemini-cli/hooks/orient.json) to
+`hooks.SessionStart` in `.gemini/settings.json`. Leave the matcher unset
+to cover every session source. The timeout is 10,000 milliseconds.
+
+### Cursor
+
+Append the `hooks.sessionStart` entry from
+[`cursor/hooks/orient.json`](cursor/hooks/orient.json) to
+`hooks.sessionStart` in `.cursor/hooks.json`, keeping any existing hooks.
+The timeout is 10 seconds.
 
 ### Claude Code
 

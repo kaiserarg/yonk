@@ -28,7 +28,8 @@
 //!
 //! `--json` prints the same as a `yonk/orient` document; the global
 //! `--budget` caps the text like any command's. Read-only: it writes
-//! nothing. Meant as the command of a harness session-start hook (its
+//! nothing. `--from-hook` wraps about 300 tokens of context in one JSON line
+//! for Gemini CLI and Cursor, returning `{}` on failure. Meant as the command of a harness session-start hook (its
 //! output becomes the agent's first context); nothing here installs one.
 
 use std::io::Write;
@@ -48,6 +49,9 @@ pub struct OrientArgs {
     /// Print the brief as a `yonk/orient` JSON document.
     #[arg(long)]
     pub json: bool,
+    /// Emit session-start hook JSON for Gemini CLI and Cursor.
+    #[arg(long, conflicts_with = "json")]
+    pub from_hook: bool,
 }
 
 /// The upstream of the current branch and the distance to it.
@@ -72,12 +76,50 @@ struct Brief {
     log: Vec<(String, String)>,
 }
 
-pub fn run(args: OrientArgs) -> Result<ExitCode> {
+fn current_brief() -> Result<Brief> {
     let cwd = std::env::current_dir().context("reading the current directory")?;
     let top =
         git(&cwd, &["rev-parse", "--show-toplevel"]).context("not inside a git repository")?;
     let top = PathBuf::from(top);
-    let brief = collect(&top)?;
+    collect(&top)
+}
+
+const HOOK_TOKENS: u64 = 300;
+
+fn envelope(text: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text},
+        "additional_context": text,
+    })
+}
+
+fn hook_text(brief: &Brief) -> String {
+    // Resume with plain `yonk orient --cursor ...`.
+    crate::agent_out::page(
+        &render(brief),
+        0,
+        HOOK_TOKENS * 4,
+        crate::agent_out::args_key(&["orient".into()]),
+    )
+}
+
+fn hook_run() -> ExitCode {
+    let line = current_brief()
+        .ok()
+        .and_then(|brief| serde_json::to_string(&envelope(&hook_text(&brief))).ok());
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        line.as_deref().unwrap_or("{}")
+    );
+    ExitCode::SUCCESS
+}
+
+pub fn run(args: OrientArgs) -> Result<ExitCode> {
+    if args.from_hook {
+        return Ok(hook_run());
+    }
+    let brief = current_brief()?;
     let out = if args.json {
         crate::json_out::stamp("orient", to_json(&brief)).to_string()
     } else {
@@ -421,6 +463,40 @@ mod tests {
             packets: Vec::new(),
             log: Vec::new(),
         }
+    }
+
+    #[test]
+    fn hook_envelope_round_trips_on_one_line() {
+        let text = "main\nM \"quoted\"\n";
+        let line = serde_json::to_string(&envelope(text)).unwrap();
+        assert!(!line.contains('\n'));
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            parsed,
+            json!({
+                "hookSpecificOutput": {"hookEventName":"SessionStart","additionalContext":text},
+                "additional_context":text
+            })
+        );
+    }
+
+    #[test]
+    fn hook_caps_large_briefs_with_a_plain_orient_cursor() {
+        let files: Vec<_> = (0..100)
+            .map(|i| {
+                json!({
+                    "path":format!("test/a_rather_long_generated_name_number_{i}.js"),
+                    "status":"modified","entities":[]
+                })
+            })
+            .collect();
+        let b = brief(json!({"branch":"main","head":"1234567890","clean":false,"files":files}));
+        let text = hook_text(&b);
+        assert!(text.len() <= 1300);
+        let last = text.lines().last().unwrap();
+        assert!(last.starts_with("... truncated, "));
+        let key = crate::agent_out::args_key(&["orient".into()]);
+        assert!(last.contains("next: --cursor ") && last.ends_with(&format!(".{key:08x}")));
     }
 
     #[test]
