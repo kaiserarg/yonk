@@ -1,9 +1,9 @@
-//! `-p` plugins named in pytest config files (bead `yonk-tzn5`).
+//! `-p` plugins in pytest config and autoloaded `pytest11` entry points.
 //!
 //! pytest loads every `-p X` of `addopts` before collection, like a
 //! `pytest_plugins` entry in the root `conftest.py`. This reads the specs
-//! textually (no real INI or TOML parser): a spec we miss only selects fewer
-//! tests, as before; nothing here can panic on odd input.
+//! and packaging declarations textually. Missing a plugin can select fewer
+//! tests, while matching an extra declaration can widen selection.
 
 use super::graph::MAX_PLUGINS;
 
@@ -20,8 +20,10 @@ pub(super) const CONFIG_FILES: [&str; 5] = [
 /// `file_name` (its last path component) with contents `text`, in order.
 pub(super) fn addopts_plugins(file_name: &str, text: &str) -> Vec<String> {
     let value = match file_name {
-        "pytest.ini" | ".pytest.ini" | "tox.ini" => ini_addopts(text, "[pytest]"),
-        "setup.cfg" => ini_addopts(text, "[tool:pytest]"),
+        "pytest.ini" | ".pytest.ini" | "tox.ini" => {
+            ini_value(text, "[pytest]", "addopts").join(" ")
+        }
+        "setup.cfg" => ini_value(text, "[tool:pytest]", "addopts").join(" "),
         "pyproject.toml" => toml_addopts(text),
         _ => String::new(),
     };
@@ -32,11 +34,84 @@ fn is_comment(line: &str) -> bool {
     line.starts_with('#') || line.starts_with(';')
 }
 
-/// The `addopts` value of `section` of an INI file, continuation lines
-/// joined by spaces.
-fn ini_addopts(text: &str, section: &str) -> String {
+/// Read static packaging declarations without executing setup.py.
+pub(super) fn entry_point_plugins(file_name: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut add = |value: &str| {
+        let module = value.split([':', '[']).next().unwrap_or_default().trim();
+        if out.len() < MAX_PLUGINS && is_dotted(module) {
+            out.push(module.to_owned());
+        }
+    };
+    match file_name {
+        "pyproject.toml" => {
+            let mut section = "";
+            for line in text.lines().map(str::trim) {
+                if is_comment(line) {
+                    continue;
+                }
+                if line.starts_with('[') {
+                    section = line
+                        .trim_start_matches('[')
+                        .split('#')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .strip_suffix(']')
+                        .unwrap_or_default();
+                    continue;
+                }
+                let Some((key, value)) = line.split_once('=') else {
+                    continue;
+                };
+                let value = value.trim_start();
+                if section == "project.entry-points"
+                    && key.trim().trim_matches(['"', '\'']) == "pytest11"
+                    && value.starts_with('{')
+                {
+                    for lit in literals(&value.chars().collect::<Vec<_>>(), true) {
+                        add(&lit);
+                    }
+                } else if let Some((prefix, group)) = section.rsplit_once('.') {
+                    if matches!(
+                        prefix,
+                        "project.entry-points" | "tool.poetry.plugins" | "tool.flit.entrypoints"
+                    ) && group.trim_matches(['"', '\'']) == "pytest11"
+                    {
+                        for lit in literals(&value.chars().collect::<Vec<_>>(), false) {
+                            add(&lit);
+                        }
+                    }
+                }
+            }
+        }
+        "setup.cfg" => {
+            for line in ini_value(text, "[options.entry_points]", "pytest11") {
+                if let Some((_, value)) = line.split_once('=') {
+                    add(value);
+                }
+            }
+        }
+        "setup.py" => {
+            // Skip the key's closing quote. Later groups can only widen selection.
+            if let Some((_, rest)) = text.split_once("pytest11") {
+                let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
+                for lit in literals(&rest.chars().collect::<Vec<_>>(), true) {
+                    if let Some((_, value)) = lit.split_once('=') {
+                        add(value);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Keep continuation lines separate for entry points.
+fn ini_value<'a>(text: &'a str, section: &str, option: &str) -> Vec<&'a str> {
     let mut in_section = false;
-    let mut value = String::new();
+    let mut value = Vec::new();
     let mut found = false;
     for line in text.lines() {
         let trimmed = line.trim();
@@ -49,8 +124,7 @@ fn ini_addopts(text: &str, section: &str) -> String {
                 continue;
             }
             if indented {
-                value.push(' ');
-                value.push_str(trimmed);
+                value.push(trimmed);
                 continue;
             }
             break;
@@ -66,9 +140,9 @@ fn ini_addopts(text: &str, section: &str) -> String {
             continue;
         }
         if let Some((key, rest)) = trimmed.split_once(['=', ':']) {
-            if key.trim().eq_ignore_ascii_case("addopts") {
+            if key.trim().eq_ignore_ascii_case(option) {
                 found = true;
-                value.push_str(rest.trim());
+                value.push(rest.trim());
             }
         }
     }
@@ -102,16 +176,17 @@ fn toml_addopts(text: &str) -> String {
             src.push('\n');
             src.extend(more.chars());
         }
-        return literals(&src).join(" ");
+        return literals(&src, false).join(" ");
     }
     String::new()
 }
 
 /// The string literals of a TOML string or array value (`"…"`, `'…'`, and
 /// the triple-quoted forms), up to the array's closing `]`.
-fn literals(src: &[char]) -> Vec<String> {
+/// With `all`, scan the entire input regardless of delimiters.
+fn literals(src: &[char], all: bool) -> Vec<String> {
     let mut out = Vec::new();
-    let array = src.first() == Some(&'[');
+    let array = !all && src.first() == Some(&'[');
     let mut i = 0;
     while i < src.len() {
         let c = src[i];
@@ -141,7 +216,7 @@ fn literals(src: &[char]) -> Vec<String> {
             }
             out.push(lit);
             i = j + quote_len;
-            if !array {
+            if !all && !array {
                 break;
             }
             continue;
@@ -155,7 +230,7 @@ fn literals(src: &[char]) -> Vec<String> {
         if c == ']' && array {
             break;
         }
-        if !array && !c.is_whitespace() {
+        if !all && !array && !c.is_whitespace() {
             break;
         }
         i += 1;
@@ -263,5 +338,39 @@ mod tests {
         let value: String = (0..MAX_PLUGINS + 50).map(|i| format!(" -p m{i}")).collect();
         let got = addopts_plugins("pytest.ini", &format!("[pytest]\naddopts ={value}\n"));
         assert_eq!(got.len(), MAX_PLUGINS);
+    }
+
+    #[test]
+    fn reads_entry_points() {
+        for prefix in [
+            "project.entry-points",
+            "tool.poetry.plugins",
+            "tool.flit.entrypoints",
+        ] {
+            for group in ["pytest11", "'pytest11'", "\"pytest11\""] {
+                let text =
+                    format!("[{prefix}.{group}]\na = 'é.x:obj [extra]'\nb = \"m.y [extras]\"");
+                assert_eq!(entry_point_plugins("pyproject.toml", &text), ["é.x", "m.y"]);
+            }
+        }
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("pyproject.toml", "[project.entry-points]\npytest11 = { a = 'm.x', b = \"m.y:obj\" }", &["m.x", "m.y"]),
+            ("pyproject.toml", "[project.scripts]\na = 'x'\n[project.entry-points.console_scripts]\nb = 'y'", &[]),
+            ("pyproject.toml", "[project.entry-points.pytest11]\na = '../x'\nb =\nc = ''\nd = 'bad-name", &[]),
+            ("pyproject.toml", "[project.entry-points.pytest11\na = 'x'", &[]),
+            ("setup.cfg", "[options.entry_points]\npytest11 =\n  a = m.a\n  # ignored\n  b = m.b:obj\nconsole_scripts = c = skip", &["m.a", "m.b"]),
+            ("setup.cfg", "[options.entry_points]\npytest11 = a = m.a [extra]", &["m.a"]),
+            ("setup.cfg", "[other]\npytest11 = a = m.a", &[]),
+            ("setup.py", "{'console_scripts':['x=y'], 'pytest11':['a = é.x', 'b=m.y:obj','c=']}", &["é.x", "m.y"]),
+            ("setup.py", "{'console_scripts':['x=y']}", &[]),
+        ];
+        for &(name, text, expected) in cases {
+            assert_eq!(entry_point_plugins(name, text), expected, "{text}");
+        }
+        let text = format!(
+            "[options.entry_points]\npytest11 =\n{}",
+            "  a = m.x\n".repeat(MAX_PLUGINS + 1)
+        );
+        assert_eq!(entry_point_plugins("setup.cfg", &text).len(), MAX_PLUGINS);
     }
 }

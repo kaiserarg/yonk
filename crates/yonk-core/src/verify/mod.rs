@@ -17,7 +17,8 @@
 //!    plus one `<module>` node per file for its top-level code. A symbol
 //!    depends on the symbols its identifiers resolve to (same file, same Go
 //!    package, `conftest.py` fixtures and those of the `pytest_plugins`
-//!    modules and config `-p` plugins, imports, re-exports), and on its own file's `<module>`,
+//!    modules, config `-p` plugins and `pytest11` entry points, imports,
+//!    re-exports), and on its own file's `<module>`,
 //!    which depends on the `<module>` of every file it imports or lists in
 //!    `pytest_plugins` (loading runs that code).
 //! 4. [`TestMap::affected`] walks the graph backwards from the changed
@@ -53,8 +54,7 @@
 //! Known blind spots: name-based reference matching (a local variable that
 //! shadows an import still counts as a use, which only widens), dynamic
 //! imports with computed specifiers, tsconfig `paths` and package
-//! self-imports, and `pytest_plugins` set outside Python code (`pytest11`
-//! entry points; `-p` in a pytest config is read, see `pytest_config`).
+//! self-imports, and dynamically generated pytest plugin declarations.
 
 mod cache;
 pub mod coverage;
@@ -398,6 +398,8 @@ pub(crate) struct Repo {
     ecma_configs: ecma::ConfigCache,
     /// Plugin files named by `-p` in the pytest configs of each directory.
     pytest_configs: Mutex<HashMap<String, Arc<[String]>>>,
+    /// Autoloaded by pytest across directory boundaries.
+    pytest_entry_points: Arc<[String]>,
 }
 
 impl Repo {
@@ -424,6 +426,16 @@ impl Repo {
         &self.go_modules
     }
 
+    /// Resolve relative to the declaration, then try suffixes for src layouts.
+    fn resolve_pytest_plugin(&self, spec: &str, from: &str) -> Vec<String> {
+        let hits = python::Python.resolve(spec, from, self);
+        if hits.is_empty() {
+            self.files_ending_with(spec)
+        } else {
+            hits
+        }
+    }
+
     /// The repo files the pytest configs of `dir` load with `-p` (in
     /// `addopts`), cached per directory.
     pub(crate) fn pytest_config_plugins(&self, dir: &str) -> Arc<[String]> {
@@ -442,11 +454,7 @@ impl Repo {
                 continue;
             };
             for spec in pytest_config::addopts_plugins(name, &text) {
-                let mut hits = python::Python.resolve(&spec, &from, self);
-                if hits.is_empty() {
-                    hits = self.files_ending_with(&spec);
-                }
-                for h in hits {
+                for h in self.resolve_pytest_plugin(&spec, &from) {
                     if !found.contains(&h) {
                         found.push(h);
                     }
@@ -478,13 +486,16 @@ impl Repo {
 
     /// Read a small repo file (a `package.json`), if present.
     pub(crate) fn read(&self, path: &str) -> Option<String> {
-        let full = self.root.join(path);
-        let meta = std::fs::metadata(&full).ok()?;
-        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-            return None;
-        }
-        std::fs::read_to_string(full).ok()
+        read_small_file(&self.root.join(path))
     }
+}
+
+fn read_small_file(full: &Path) -> Option<String> {
+    let meta = std::fs::metadata(full).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(full).ok()
 }
 
 /// One indexed source file.
@@ -503,7 +514,7 @@ pub struct TestMap {
     files: Vec<FileRec>,
     index: HashMap<String, u32>,
     graph: graph::Graph,
-    /// Plugin files some pytest config loads with `-p`.
+    /// Plugins loaded through `-p` or `pytest11`.
     config_plugins: BTreeSet<u32>,
 }
 
@@ -513,7 +524,7 @@ impl TestMap {
     /// is updated; a missing, stale or corrupt cache is ignored and failing to
     /// write it is not an error.
     pub fn build(root: &Path, cache: Option<&Path>) -> io::Result<TestMap> {
-        let (paths, go_modules, cargo_crates) = walk(root)?;
+        let (paths, go_modules, cargo_crates, entry_points) = walk(root)?;
         let mut repo = Repo {
             root: root.to_path_buf(),
             files: paths.iter().map(|(p, _)| p.clone()).collect(),
@@ -524,7 +535,14 @@ impl TestMap {
             rust_mod_parents: HashMap::new(),
             ecma_configs: Default::default(),
             pytest_configs: Default::default(),
+            pytest_entry_points: Default::default(),
         };
+        let mut plugins = BTreeSet::new();
+        for (spec, dir) in entry_points {
+            let from = ecma::join(&dir, "conftest.py");
+            plugins.extend(repo.resolve_pytest_plugin(&spec, &from));
+        }
+        repo.pytest_entry_points = plugins.into_iter().collect();
         let old_cache = cache.map(cache::load).unwrap_or_default();
         let scanned = scan_all(root, &paths, &old_cache);
 
@@ -562,6 +580,7 @@ impl TestMap {
             .map(|c| {
                 c.values()
                     .flat_map(|v| v.iter())
+                    .chain(repo.pytest_entry_points.iter())
                     .filter_map(|p| index.get(p).copied())
                     .collect()
             })
@@ -1087,7 +1106,7 @@ fn normalize_path(path: &str) -> String {
 }
 
 /// Every supported source file under `root` (sorted, repo-relative), and the
-/// `go.mod` modules and `Cargo.toml` crates found on the way.
+/// `go.mod` modules, `Cargo.toml` crates and pytest entry points found on the way.
 #[allow(clippy::type_complexity)]
 fn walk(
     root: &Path,
@@ -1095,10 +1114,12 @@ fn walk(
     Vec<(String, Language)>,
     Vec<(String, String)>,
     Vec<(String, String)>,
+    Vec<(String, String)>,
 )> {
     let mut files = Vec::new();
     let mut go_modules = Vec::new();
     let mut cargo_crates = Vec::new();
+    let mut entry_points = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -1125,6 +1146,13 @@ fn walk(
                     stack.push((entry.path(), child_rel));
                 }
             } else if kind.is_file() {
+                if matches!(name.as_str(), "pyproject.toml" | "setup.cfg" | "setup.py") {
+                    if let Some(text) = read_small_file(&entry.path()) {
+                        for spec in pytest_config::entry_point_plugins(&name, &text) {
+                            entry_points.push((spec, rel.clone()));
+                        }
+                    }
+                }
                 if name == "go.mod" {
                     if let Some(module) = go_module(&entry.path()) {
                         go_modules.push((module, rel.clone()));
@@ -1144,7 +1172,7 @@ fn walk(
     files.sort_by(|a, b| a.0.cmp(&b.0));
     go_modules.sort();
     cargo_crates.sort();
-    Ok((files, go_modules, cargo_crates))
+    Ok((files, go_modules, cargo_crates, entry_points))
 }
 
 /// The module path a `go.mod` declares.

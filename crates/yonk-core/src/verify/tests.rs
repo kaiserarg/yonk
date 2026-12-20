@@ -2003,10 +2003,28 @@ fn pytest_config_plugins_are_linked_into_the_graph() {
 /// A def deleted from a plugin only a config names is a whole-file change.
 #[test]
 fn deleted_def_of_a_config_plugin_is_a_whole_file_change() {
-    let repo = Scratch::new(
+    check_deleted_plugin(
         "pyconfigdeleted",
+        ("pytest.ini", "[pytest]\naddopts = -p pkg.plugin\n"),
+    );
+}
+
+#[test]
+fn deleted_def_of_an_entry_point_plugin_is_a_whole_file_change() {
+    check_deleted_plugin(
+        "pyentrydeleted",
+        (
+            "pyproject.toml",
+            "[project.entry-points.pytest11]\np = 'pkg.plugin'",
+        ),
+    );
+}
+
+fn check_deleted_plugin(name: &str, config: (&str, &str)) {
+    let repo = Scratch::new(
+        name,
         &[
-            ("pytest.ini", "[pytest]\naddopts = -p pkg.plugin\n"),
+            config,
             ("pkg/__init__.py", ""),
             ("pkg/plugin.py", "def ios():\n    return 1\n"),
             ("pkg/helpers.py", "def ios():\n    return 1\n"),
@@ -2784,4 +2802,35 @@ fn deleted_ecma_function_observers() {
             "unknown.test.js"
         ]
     );
+}
+
+#[test]
+fn pytest_entry_points_are_linked_into_the_graph() {
+    let repo = Scratch::new("entrypoints", &[
+        ("pyproject.toml", "[project.entry-points.pytest11]\nroot = 'plugs.root'\n[project.entry-points.console_scripts]\ncli = 'plugs.cli:main'"),
+        ("sub/setup.cfg", "[options.entry_points]\npytest11 =\n    x = subplug.x"),
+        ("setup.py", "setup(entry_points={'pytest11': ['sp = plugs.sp']})"),
+        ("plugs/root.py", "import pytest\n@pytest.fixture\ndef db():\n    return 1\n"),
+        ("src/subplug/x.py", "X = 1\n"),
+        ("plugs/sp.py", "P = 1\n"),
+        ("plugs/cli.py", "C = 1\n"),
+        ("plugs/unlisted.py", "U = 1\n"),
+        ("tests/test_db.py", "def test_db(db):\n    assert db\n"),
+        ("sub/test_s.py", "def test_s():\n    pass\n"),
+    ]);
+    let map = TestMap::build(&repo.0, None).unwrap();
+    for path in ["plugs/root.py", "src/subplug/x.py", "plugs/sp.py"] {
+        assert_eq!(
+            selected(&map, &[ChangedEntity::file(path)]),
+            ["sub/test_s.py", "tests/test_db.py"],
+            "{path}"
+        );
+    }
+    assert_eq!(
+        selected(&map, &[ChangedEntity::entity("plugs/root.py", "db")]),
+        ["tests/test_db.py"]
+    );
+    for path in ["plugs/cli.py", "plugs/unlisted.py"] {
+        assert!(selected(&map, &[ChangedEntity::file(path)]).is_empty());
+    }
 }

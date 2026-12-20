@@ -234,6 +234,11 @@ impl LangSupport for Python {
             dir = parent(dir);
         }
         if self.is_test(path) {
+            for p in repo.pytest_entry_points.iter() {
+                if p != path && !out.contains(p) {
+                    out.push(p.clone());
+                }
+            }
             // `-p` plugins of pytest configs from the test's directory up:
             // the union of all, which only selects more tests.
             let mut dir = parent(path);
