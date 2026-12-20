@@ -14,7 +14,9 @@
 //!
 //! The value is `new C(...)`, or `C.m(...)` where `m` is a plain static
 //! method of a class declared in this file whose every `return` is `new
-//! C(...)` or `new this(...)`. An imported factory keeps its plain mention:
+//! C(...)` or `new this(...)`. A return may also call another such
+//! factory via `C.other(...)`, transitively up to eight methods without cycles.
+//! An imported factory keeps its plain mention:
 //! only the class's own source can establish that factory's return value.
 //! Anything that may bind `inst` or `C` to something else in the function
 //! (a parameter, an inner declaration, a destructuring, any use this module
@@ -215,9 +217,20 @@ pub(super) fn instance_of<'s>(
     }
 }
 
-/// Whether `class` has a plain static method `method` whose every `return`
-/// (at least one) is `new C(...)` or `new this(...)`, `C` being `class`.
+const MAX_FACTORY_DEPTH: usize = 8;
+
+/// Whether every explicit return of this static method constructs a class instance.
 fn factory(class: Node, method: &str, src: &str) -> bool {
+    factory_in(class, method, src, &mut vec![method], &mut BTreeMap::new())
+}
+
+fn factory_in<'s>(
+    class: Node,
+    method: &'s str,
+    src: &'s str,
+    path: &mut Vec<&'s str>,
+    memo: &mut BTreeMap<(&'s str, usize), bool>,
+) -> bool {
     let Some(name) = class.child_by_field_name("name").map(|n| text(n, src)) else {
         return false;
     };
@@ -255,20 +268,56 @@ fn factory(class: Node, method: &str, src: &str) -> bool {
             continue;
         }
         if n.kind() == "return_statement" {
-            let made = named_children(n).first().is_some_and(|v| {
-                v.kind() == "new_expression"
-                    && v.child_by_field_name("constructor").is_some_and(|c| {
-                        c.kind() == "this" || (c.kind() == "identifier" && text(c, src) == name)
-                    })
-            });
-            if !made {
+            let Some(value) = n.named_child(0) else {
                 return false;
+            };
+            match value.kind() {
+                "new_expression"
+                    if value.child_by_field_name("constructor").is_some_and(|c| {
+                        c.kind() == "this" || (c.kind() == "identifier" && text(c, src) == name)
+                    }) => {}
+                "call_expression" => {
+                    let Some(other) = static_call(value, name, src) else {
+                        return false;
+                    };
+                    if path.len() >= MAX_FACTORY_DEPTH || path.contains(&other) {
+                        return false;
+                    }
+                    // A shared suffix may fit the depth limit on only one branch.
+                    let key = (other, path.len());
+                    let valid = if let Some(&cached) = memo.get(&key) {
+                        cached
+                    } else {
+                        path.push(other);
+                        let result = factory_in(class, other, src, path, memo);
+                        path.pop();
+                        memo.insert(key, result);
+                        result
+                    };
+                    if !valid {
+                        return false;
+                    }
+                }
+                _ => return false,
             }
             returns += 1;
         }
         stack.extend(named_children(n));
     }
     returns > 0
+}
+
+fn static_call<'s>(call: Node, name: &str, src: &'s str) -> Option<&'s str> {
+    let member = call.child_by_field_name("function")?;
+    if member.kind() != "member_expression" {
+        return None;
+    }
+    let object = member.child_by_field_name("object")?;
+    if object.kind() != "identifier" || text(object, src) != name {
+        return None;
+    }
+    let property = member.child_by_field_name("property")?;
+    (property.kind() == "property_identifier").then(|| text(property, src))
 }
 
 fn is_function(n: Node) -> bool {

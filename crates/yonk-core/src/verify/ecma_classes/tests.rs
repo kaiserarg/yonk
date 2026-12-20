@@ -2195,6 +2195,124 @@ fn local_receiver_mentions_name_their_class() {
     }
 }
 
+#[test]
+fn static_factories_may_return_other_factories() {
+    let js = Language::JavaScript;
+    let ts = Language::TypeScript;
+    let cases: &[(&str, Language, &str, &[&str])] = &[
+        (
+            "luxon",
+            js,
+            r#"
+            class DateTime {
+                static invalid(r) { return new DateTime(r); }
+                static fromObject(o) {
+                    if (!o) return DateTime.invalid("bad");
+                    return new DateTime(o);
+                }
+                toISO() {}
+            }
+            class Duration { toISO() {} }
+            function f(o) { const d = DateTime.fromObject(o); return d.toISO(); }
+        "#,
+            &["DateTime.toISO"],
+        ),
+        (
+            "typed factory",
+            ts,
+            r#"
+            class DateTime {
+                static invalid(r: string): DateTime { return new DateTime(); }
+                static fromObject(o: object): DateTime {
+                    if (!o) return DateTime.invalid("bad");
+                    return new DateTime();
+                }
+                toISO() {}
+            }
+            function f(o: object) { const d = DateTime.fromObject(o); return d.toISO(); }
+        "#,
+            &["DateTime.toISO"],
+        ),
+        (
+            "transitive",
+            js,
+            "class C {
+            static a() { return C.b(); }
+            static b() { return C.c(); }
+            static c() { return new this(); }
+            toISO() {}
+        }
+        function f() { const d = C.a(); return d.toISO(); }",
+            &["C.toISO"],
+        ),
+        (
+            "different class",
+            js,
+            "class D { static make() { return new D(); } }
+        class C { static make() { return D.make(); } toISO() {} }
+        function f() { const d = C.make(); return d.toISO(); }",
+            &[],
+        ),
+    ];
+    let check = |what: &str, lang, src: &str, want: &[&str]| {
+        let scan = scan_file(lang, src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == "f")
+            .expect("function f");
+        assert_eq!(sym.this_refs, want, "{what}");
+        assert!(
+            sym.refs.iter().any(|r| r == "toISO"),
+            "{what}: {:?}",
+            sym.refs
+        );
+    };
+    for (what, lang, src, want) in cases {
+        check(what, *lang, src, want);
+    }
+    for (what, methods) in [
+        (
+            "non-factory",
+            "static a(x) { if (x) return C.b(); return new C(); } static b() { return {}; }",
+        ),
+        (
+            "instance",
+            "static a() { return C.b(); } b() { return new C(); }",
+        ),
+        (
+            "mutual recursion",
+            "static a(x) { return C.b(x); } static b(x) { return C.a(x); }",
+        ),
+        (
+            "self recursion",
+            "static a(x) { if (x) return new C(); return C.a(x); }",
+        ),
+        (
+            "this call",
+            "static a() { return this.b(); } static b() { return new C(); }",
+        ),
+        (
+            "shadowed",
+            "static a(C) { return C.b(); } static b() { return new C(); }",
+        ),
+        (
+            "too deep",
+            "static a(x) { if (x) return C.b(); return C.h(); }
+            static b() { return C.c(); } static c() { return C.d(); }
+            static d() { return C.e(); } static e() { return C.f(); }
+            static f() { return C.g(); } static g() { return C.h(); }
+            static h() { return C.i(); } static i() { return new C(); }",
+        ),
+    ] {
+        let src = format!(
+            "class C {{ {methods} toISO() {{}} }}
+            function f() {{ const d = C.a(1); return d.toISO(); }}"
+        );
+        check(what, js, &src, &[]);
+    }
+}
+
 /// The `ts-local-receivers` fixture (bead yonk-88k3): luxon's
 /// `DateTime.fromObject` calls `inst.toISO()` on `const inst = new
 /// DateTime(...)`, which is never `Duration.toISO`, though the test reaches
