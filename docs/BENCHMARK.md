@@ -1425,8 +1425,9 @@ about 1.5 GB of disk per repo for two cached installs, `keep = 2`).
 
 ### TypeScript at 8 cases per repo, release build, three more repos (bead yonk-ivaw)
 
-Release build of `main` at `69455e51`, node 22, npm 10, 8 cases per repo,
-one `bench/e2e/run.py --only <repo>` run per repo joined with `--combine`
+Release build of `main` at `af1e47c` (bench commit `068dce0`, which only adds a
+test), re-run for bead yonk-tbdl with `deps.relock` on (bead yonk-qleb), node 22, npm 10, 8 cases per repo,
+one `bench/e2e/run.py --only <repo> --estimate-tokens` run per repo joined with `--combine`
 into `bench/e2e/results-ts-release.json`. Three repos are new in
 `bench/e2e/repos.toml`, all npm with `package-lock.json` and merge commits
 from 2026: nestjs/swagger (`tsc -p tsconfig.build.json`, `npm ci
@@ -1436,9 +1437,28 @@ they fit where nest's does not. nestjs/nest was not re-run: on this shared
 machine its clone, two installs and npm's cache passed a 1.5 GB disk budget
 after the second merge (nest's 4-case run above stands). The swagger run
 kept 2 installs cached, the others 1 (`keep` only changes cache hits).
+The run before bead yonk-qleb (at `69455e51`) had one more Yonk break,
+nestjs/typeorm `6444bb995ac0`; relock removes it.
 
+Tokens: bytes/4. Cases: merges where git or Yonk left a conflict and the human merge builds green.
 
-- **3 Yonk breaks, none of them a wrong merge of the code that both sides
+| Repo | Cases | Median time to green, git / Yonk (s) | Total time, git / Yonk (s) | Median tokens, git / Yonk | Total tokens, git / Yonk | Tokens saved | Red first builds, git / Yonk | Caught breaks | Yonk breaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| all repos | 32 | 1.95 / 2.21 | 144.61 / 151.73 | 711.5 / 285 | 1,013,604 / 874,357 | 13.7% | 2 / 3 | 0 | 2 |
+| typeorm/typeorm | 8 | 12.3 / 11.81 | 97.03 / 97.36 | 289.5 / 0 | 5,211 / 1,730 | 66.8% | 0 / 0 | 0 | 0 |
+| nestjs/swagger | 8 | 2.56 / 3.08 | 24.15 / 28.3 | 2,871.5 / 2,526 | 108,922 / 105,391 | 3.2% | 1 / 3 | 0 | 2 |
+| nestjs/typeorm | 8 | 1.62 / 1.52 | 12.62 / 14.55 | 901 / 285 | 126,091 / 3,304 | 97.4% | 1 / 0 | 0 | 0 |
+| nestjs/config | 8 | 1.29 / 1.48 | 10.81 / 11.52 | 48,471 / 47,846.5 | 773,380 / 763,932 | 1.2% | 0 / 0 | 0 | 0 |
+
+- nestjs/typeorm: 2 merges skipped (dependency install failed 2).
+- nestjs/config: 3 merges skipped (dependency install failed 1, human merge builds red 2).
+- typeorm/typeorm: dependencies installed 6 times (50.1 s, not in time to green), reused from the cache 18 times.
+- nestjs/swagger: dependencies installed 8 times (43.06 s, not in time to green), reused from the cache 19 times.
+- nestjs/typeorm: dependencies installed 10 times (102.63 s, not in time to green), reused from the cache 14 times.
+- nestjs/config: dependencies installed 12 times (75.87 s, not in time to green), reused from the cache 14 times.
+- nestjs/typeorm: conflicted lockfiles regenerated against the merged package.json, git 0, yonk 1.
+
+- **2 Yonk breaks, neither a wrong merge of the code that both sides
   changed, but one is a real semantic break git only caught by chance.**
   - nestjs/swagger `0b244611a479` (`master` into `v12.0.0`): v12 replaced
     `lodash` with `es-toolkit` in package.json; master added
@@ -1457,23 +1477,25 @@ kept 2 installs cached, the others 1 (`keep` only changes cache hits).
     that parent alone fails; Yonk merges both files cleanly and faithfully,
     and `npm ci` rejects the result. git conflicts on both and takes the
     human's files.
-  - nestjs/typeorm `6444bb995ac0`: a bench artifact. Yonk merges package.json
-    cleanly with the other side's `@types/node` bump (`24.12.2`), which the
-    human dropped, and leaves package-lock.json conflicted; the bench takes
-    the human's lockfile (`24.12.0`), so `npm ci` fails. An agent would
-    regenerate the lockfile, and the bench now does (bead yonk-qleb, below);
-    this table is the run from before that change.
-- Tokens saved: 66.8% on typeorm/typeorm and 69.8% on nestjs/typeorm, where
-  most conflicts are one lockfile or one source file Yonk resolves. On
+  - nestjs/typeorm `6444bb995ac0` is no longer a break. Yonk merges
+    package.json cleanly with the other side's `@types/node` bump
+    (`24.12.2`) and leaves package-lock.json conflicted; the bench now
+    regenerates it (`yonk.relocked` is `["package-lock.json"]`, no
+    `relock_failed`), the first `tsc` build is green, and git, which
+    conflicts on both files, takes the human's. No case in the run has a
+    `relock_failed`.
+- Tokens saved: 66.8% on typeorm/typeorm and 97.4% on nestjs/typeorm, where
+  most conflicts are one lockfile or one source file Yonk resolves (13.7%
+  over all 32 cases). On
   nestjs/config both modes leave a conflicted package-lock.json of 100k to
   250k tokens, so the totals barely move (1.2%).
 - Time to green is the same within noise (`tsc` takes 1 to 12 s); install
-  time (59 to 155 s per repo) is reported apart.
+  time (43 to 103 s per repo) is reported apart.
 - Skipped: human merges whose own lockfile fails `npm ci` (3) or whose
   `tsc` build is red (2, one with a committed conflict marker).
 
 Reproduce: `python3 -I bench/e2e/run.py --only nestjs/swagger --cases 8
---yonk target/release/yonk --out swagger.json`, one run per repo, then
+--yonk target/release/yonk --estimate-tokens --out swagger.json`, one run per repo, then
 `python3 -I bench/e2e/run.py --combine *.json --out results-ts-release.json`.
 
 
@@ -1500,7 +1522,7 @@ Checked on nestjs/typeorm `6444bb995ac0` alone (release build, one case): the
 Yonk break is gone. Yonk leaves only the lockfile conflicted, regenerates it
 against the merged package.json (`@types/node` `24.12.2`, 4.8 s), and its
 first `tsc` build is green; git conflicts on package.json and the lockfile
-and takes the human's. The 8-case table above was not re-run.
+and takes the human's.
 
 ## 2026-12-14: cross-file links, no open false clean merge
 
