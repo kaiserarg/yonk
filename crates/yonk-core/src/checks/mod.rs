@@ -1602,20 +1602,44 @@ mod parallel_tests {
             .iter()
             .map(|(_, f)| f.iter().map(String::len).sum::<usize>())
             .sum();
-        let threads = analysis_threads(&v);
-        for (label, t) in [("serial", 1), ("parallel", threads)] {
-            let runs = 10;
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = std::env::var("YONK_TIMING_THREADS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(cores)
+            .min(MAX_THREADS)
+            .min(v.len());
+        assert!(threads > 1, "parallel timing requires at least two threads");
+        let load = crate::parse::load_average();
+        let measure = |label: &str, t| {
+            for _ in 0..3 {
+                check_merge_threads(&v, None, t);
+            }
+            let runs = 30;
             let mut best = std::time::Duration::MAX;
+            let mut last = Vec::new();
             for _ in 0..runs {
                 let start = std::time::Instant::now();
-                let n = check_merge_threads(&v, None, t).len();
+                let findings = check_merge_threads(&v, None, t);
                 best = best.min(start.elapsed());
+                let n = findings.len();
                 assert!(n > 0);
+                last = findings;
             }
             println!(
                 "{label}: {} files, {bytes} bytes, {t} threads: best of {runs} {best:?}",
                 v.len()
             );
-        }
+            (best, last)
+        };
+        let (serial, serial_findings) = measure("serial", 1);
+        let (parallel, parallel_findings) = measure("parallel", threads);
+        assert_eq!(serial_findings, parallel_findings);
+        println!(
+            "{cores} cores, load {load:?}, {} files, {bytes} bytes, serial {serial:?}, parallel ({threads} threads) {parallel:?}, speedup {:.4}x",
+            v.len(),
+            serial.as_secs_f64() / parallel.as_secs_f64()
+        );
     }
 }
