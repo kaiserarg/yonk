@@ -31,5 +31,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "structured"
+path = "fuzz_targets/structured.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
