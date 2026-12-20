@@ -202,9 +202,10 @@ pub fn match_entities_with(
     );
 
     // A member renamed out of a container its side deleted, while the
-    // other side added to that container: not a rename (bead yonk-dnna).
+    // other side changed that container.
     unpair_out_of_deleted(
         &mut groups,
+        src,
         base,
         ours,
         theirs,
@@ -341,53 +342,34 @@ impl Group {
     }
 }
 
-/// Undo the renames that took a member out of a container its side
-/// deleted (`describe('b').it('p')` paired with `describe('a').it('w')`
-/// on the side that lost `describe('b')`) when the other side added a
-/// member to that container.
-///
-/// The other side's new member then has to conflict with the delete, and
-/// the conflict reads right only with the whole container in one block
-/// (see `merge::deleted_parent`): its header, its members and the new
-/// member on the keeping side, nothing on the deleting side. A rename
-/// that took one of the container's members elsewhere splits that block,
-/// and the keeping side's new member lands next to the renamed member, in
-/// the other container (bead yonk-dnna). With short bodies (an empty
-/// `it`), similarity alone pairs any two members, so the rename is weak
-/// evidence anyway: the base member reads as deleted, the side's as added.
-/// The other side's new member conflicts with the delete either way, and
-/// a lost rename only errs toward a conflict (an edit the other side made
-/// to the member then meets a delete), never toward a false clean merge.
+/// Undo a rename out of a deleted container when the other side added
+/// a member or edited the container or any member, including the moved
+/// one (yonk-dnna, yonk-zi69). Similarity alone can pair unrelated short
+/// bodies. Treat the destination as an addition so the original member
+/// conflicts with the deletion in the same block as its parent.
 fn unpair_out_of_deleted(
     groups: &mut [Group],
+    src: Sources,
     base: &[Entity],
     ours: &[Entity],
     theirs: &[Entity],
     ours_group: &mut [Option<usize>],
     theirs_group: &mut [Option<usize>],
 ) {
-    // Whether `name` lies under (`C.m`, `C.D.m`) a name in `set`.
-    fn under(name: &str, set: &HashSet<&str>) -> bool {
-        let mut s = name;
-        while let Some((outer, _)) = s.rsplit_once('.') {
-            if set.contains(outer) {
-                return true;
-            }
-            s = outer;
-        }
-        false
+    fn ancestors(name: &str) -> impl Iterator<Item = &str> {
+        std::iter::successors(Some(name), |s| s.rsplit_once('.').map(|(parent, _)| parent)).skip(1)
     }
-    // Per side, the containers it lost that the other side added a member
-    // to, all found before any rename is undone.
+    // Per side, the containers it lost that the other side changed,
+    // all found before any rename is undone.
     let plans = [SideSel::Ours, SideSel::Theirs].map(|sel| {
-        let mut added_to: HashSet<&str> = HashSet::new();
+        let mut changed: HashSet<&str> = HashSet::new();
         // Cheap test first: a rename on this side.
         if !groups.iter().any(|g| g.renamed(sel)) {
-            return added_to;
+            return changed;
         }
-        let (other, other_group) = match sel {
-            SideSel::Ours => (theirs, &*theirs_group),
-            SideSel::Theirs => (ours, &*ours_group),
+        let (other, other_group, other_sel, other_src) = match sel {
+            SideSel::Ours => (theirs, &*theirs_group, SideSel::Theirs, src.theirs),
+            SideSel::Theirs => (ours, &*ours_group, SideSel::Ours, src.ours),
         };
         // Named base entities this side lost.
         let lost: HashSet<&str> = groups
@@ -398,25 +380,33 @@ fn unpair_out_of_deleted(
             .map(|e| e.name.as_str())
             .collect();
         if lost.is_empty() {
-            return added_to;
+            return changed;
         }
         let added = other
             .iter()
             .zip(other_group)
             .filter(|(e, g)| g.is_none() && is_named(e));
-        for (e, _) in added {
-            let mut s = e.name.as_str();
-            while let Some((outer, _)) = s.rsplit_once('.') {
-                if lost.contains(outer) {
-                    added_to.insert(outer);
-                }
-                s = outer;
+        let edited = groups.iter().filter_map(|g| {
+            let was = base.get(g.base?)?;
+            let kept = other.get(g.side(other_sel)?)?;
+            (is_named(was) && text(src.base, was) != text(other_src, kept))
+                .then_some(was.name.as_str())
+        });
+        // Edits count at the container itself too. Additions count only
+        // under an existing container.
+        for name in edited {
+            if lost.contains(name) {
+                changed.insert(name);
             }
+            changed.extend(ancestors(name).filter(|parent| lost.contains(parent)));
         }
-        added_to
+        for (e, _) in added {
+            changed.extend(ancestors(&e.name).filter(|parent| lost.contains(parent)));
+        }
+        changed
     });
-    for (sel, added_to) in [SideSel::Ours, SideSel::Theirs].into_iter().zip(plans) {
-        if added_to.is_empty() {
+    for (sel, changed) in [SideSel::Ours, SideSel::Theirs].into_iter().zip(plans) {
+        if changed.is_empty() {
             continue;
         }
         let side_group = match sel {
@@ -425,7 +415,9 @@ fn unpair_out_of_deleted(
         };
         for g in groups.iter_mut() {
             let was = g.base.and_then(|bi| base.get(bi));
-            if !g.renamed(sel) || !was.is_some_and(|e| under(&e.name, &added_to)) {
+            if !g.renamed(sel)
+                || !was.is_some_and(|e| ancestors(&e.name).any(|parent| changed.contains(parent)))
+            {
                 continue;
             }
             if let Some(slot) = g.side(sel).and_then(|si| side_group.get_mut(si)) {
@@ -1029,11 +1021,8 @@ mod tests {
         );
     }
 
-    /// Bead yonk-dnna: a member renamed out of a class its side deleted
-    /// stays a rename unless the other side added a member to that class;
-    /// then it is a delete and an add, so the class conflicts as one block.
     #[test]
-    fn rename_out_of_a_deleted_class_is_undone_only_when_the_other_side_added_to_it() {
+    fn rename_out_of_a_deleted_class_is_undone_only_when_the_other_side_changed_it() {
         let base = "\
 class A:
     def a(self):
@@ -1043,6 +1032,9 @@ class A:
 class C:
     def f(self):
         return compute(1, 2)
+
+    def h(self):
+        return 4
 ";
         let deleter = "\
 class A:
@@ -1053,7 +1045,7 @@ class A:
         return compute(1, 2)
 ";
         let edited = base.replace("compute(1, 2)", "compute(1, 3)");
-        let added = format!("{base}\n    def h(self):\n        return 3\n");
+        let added = format!("{base}\n    def j(self):\n        return 3\n");
         for deleter_is_ours in [true, false] {
             let pair = |keeper: &str| {
                 let out = if deleter_is_ours {
@@ -1074,9 +1066,9 @@ class A:
                 assert!(kept.index.is_some(), "{out:#?}");
                 gone.index.is_some()
             };
-            // The other side only edited the member: it follows the rename.
-            assert!(pair(&edited), "ours deletes: {deleter_is_ours}");
-            // The other side added to the class: no rename.
+            assert!(pair(&base.replace("return 0", "return 1")));
+            assert!(!pair(&base.replace("return 4", "return 5")));
+            assert!(!pair(&edited), "ours deletes: {deleter_is_ours}");
             assert!(!pair(&added), "ours deletes: {deleter_is_ours}");
         }
     }
