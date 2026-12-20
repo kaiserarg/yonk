@@ -2,7 +2,6 @@
 # Branches that each add a CLI command append a row at the same spot; a union
 # merge keeps both rows instead of conflicting. The `agent_docs` unit test in
 # crates/yonk/src/init.rs ignores row order and catches anything else.
-# Union can restore deleted rows. scripts/agent-docs.sh or the optional hooks repair them.
 # Only files that still carry a table belong here: union silently
 # concatenates two edits of any other file, a false clean merge.
 integrations/claude-code/skills/yonk/reference.md merge=union
