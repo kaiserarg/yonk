@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+git rev-parse --verify -q ORIG_HEAD >/dev/null || exit 0
+
+repair() {
+    local paths diff
+    paths=$(bash scripts/agent-docs.sh --list-paths) || return 1
+    [[ -n "$paths" ]] || return 0
+    local files=()
+    while IFS= read -r path; do files+=("$path"); done <<< "$paths"
+    diff=$(git diff --name-only ORIG_HEAD HEAD -- "${files[@]}") || return 1
+    [[ -z "$diff" ]] || YONK_POST_MERGE=1 bash scripts/agent-docs.sh --commit
+}
+
+repair || echo 'Agent docs repair failed. Check markers and local edits, then run UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs' >&2
+exit 0

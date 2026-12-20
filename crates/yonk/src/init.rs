@@ -1502,20 +1502,27 @@ fn command_table() -> String {
 fn table_span(text: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
     let mut start = None;
+    let mut end = None;
     for line in text.split_inclusive('\n') {
         let t = line.trim_end();
-        if t == COMMANDS_BEGIN && start.is_none() {
+        if t == COMMANDS_BEGIN {
+            if start.is_some() {
+                return None;
+            }
             start = Some(offset + line.len());
         } else if t == COMMANDS_END {
-            return start.map(|s| (s, offset));
+            if start.is_none() || end.is_some() {
+                return None;
+            }
+            end = Some(offset);
         }
         offset += line.len();
     }
-    None
+    start.zip(end)
 }
 
 /// `text` with the lines between the markers replaced by `table`; `None`
-/// when `text` has no complete marker pair.
+/// when `text` lacks a unique, ordered marker pair.
 fn fill_table(text: &str, table: &str) -> Option<String> {
     let (s, e) = table_span(text)?;
     Some(format!("{}{table}{}", &text[..s], &text[e..]))
@@ -3054,7 +3061,7 @@ mod tests {
                 text = reference.clone();
             }
             let filled = fill_table(&text, &table)
-                .unwrap_or_else(|| panic!("{rel}: no {COMMANDS_BEGIN} ... {COMMANDS_END} block"));
+                .unwrap_or_else(|| panic!("{rel}: missing or duplicated {COMMANDS_BEGIN} ... {COMMANDS_END} markers; fix by hand"));
             if let Some(name) = asset {
                 check(
                     format!("crates/yonk/assets/{name}"),
@@ -3156,6 +3163,9 @@ mod tests {
             ),
             (format!("a\n{b}\nno end\n"), None),
             (format!("{e}\n{b}\n"), None),
+            (format!("{b}\n{b}\n{e}\n"), None),
+            (format!("{b}\n{e}\n{e}\n"), None),
+            (format!("{b}\n{e}\nold rows\n{e}\n"), None),
             ("plain\n".to_owned(), None),
         ];
         for (text, want) in cases {

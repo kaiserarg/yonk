@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+[[ ${1:-} == rebase ]] || exit 0
+exec scripts/githooks/post-merge </dev/null

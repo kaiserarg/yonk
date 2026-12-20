@@ -44,6 +44,21 @@ The rules:
   or language feature we want needs it. Never hold back a security fix to
   keep an old MSRV.
 
+## Generated agent docs
+
+Git's union merge can bring back command rows removed on main. Run
+`bash scripts/agent-docs.sh` to regenerate the tables and their copies and
+list changed files. Add `--commit` to commit just the repairs. This mode
+refuses to run with local changes in the generated paths.
+
+To run this automatically after merges and rebases that change union files,
+enable the repository hooks with `git config core.hooksPath scripts/githooks`.
+This replaces any existing hooks path. The hooks can create a local commit,
+even after a fast-forward. If repair fails, the merge or rebase still stands.
+Check for duplicate or missing table markers, correct them by hand and rerun
+the script without `--commit`. Review prose outside the tables separately,
+since regeneration can leave restored prose in place.
+
 ## Code layout: one module per feature
 
 - `crates/yonk-core` is the library: parsing, matching, merge, checks, claims.
