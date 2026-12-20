@@ -19,14 +19,15 @@ struct Repo {
 }
 
 fn fixture(lang: &str) -> PathBuf {
-    let local = test_support::manifest_dir()
-        .join("tests/fixtures")
-        .join(lang);
-    if local.is_dir() {
-        return local;
-    }
-    test_support::manifest_dir()
+    let core = test_support::manifest_dir()
         .join("../yonk-core/src/verify/fixtures")
+        .join(lang);
+    if core.is_dir() {
+        return core;
+    }
+    // CLI-only fixtures, e.g. `go/collide`.
+    test_support::manifest_dir()
+        .join("tests/fixtures")
         .join(lang)
 }
 
@@ -898,7 +899,7 @@ fn why_explains_selection_without_running_tests() {
 #[cfg(unix)]
 #[test]
 fn go_colliding_run_groups_run_and_fail_together() {
-    let repo = Repo::new("go-collide", "go-collide");
+    let repo = Repo::new("go/collide", "go-collide");
     repo.shim("go");
     repo.edit(
         "p/c_test.go",

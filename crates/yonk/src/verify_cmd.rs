@@ -1118,7 +1118,9 @@ fn run_parallel(root: &Path, cmds: &[RunCmd]) -> Vec<io::Result<std::process::Ou
         let handles: Vec<_> = cmds
             .iter()
             .map(|cmd| {
-                scope.spawn(move || {
+                // Fallible spawn: running out of threads is an error for
+                // that command, not a panic.
+                std::thread::Builder::new().spawn_scoped(scope, move || {
                     Command::new(&cmd.program)
                         .args(&cmd.args)
                         .current_dir(root.join(&cmd.dir))
@@ -1128,9 +1130,11 @@ fn run_parallel(root: &Path, cmds: &[RunCmd]) -> Vec<io::Result<std::process::Ou
             .collect();
         handles
             .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(io::Error::other("runner thread panicked")))
+            .map(|h| match h {
+                Ok(h) => h
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("runner thread panicked"))),
+                Err(e) => Err(e),
             })
             .collect()
     })
@@ -1858,10 +1862,19 @@ mod tests {
         }
     }
 
+    /// A new empty directory, so marker files never leak between runs.
+    #[cfg(unix)]
+    fn fresh_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("yonk-uqt1-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[cfg(unix)]
     #[test]
     fn run_parallel_runs_commands_concurrently() {
-        let dir = std::env::temp_dir();
+        let dir = fresh_dir("concurrent");
         let wait = |mine: &str, theirs: &str| {
             let script = format!(
                 "touch {mine}; i=0; while [ ! -e {theirs} ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -e {theirs} ]"
@@ -1878,7 +1891,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_parallel_keeps_each_status_in_order() {
-        let dir = std::env::temp_dir();
+        let dir = fresh_dir("status");
         let cmds = [
             rc("sh", "", &["-c", "exit 0"]),
             rc("sh", "", &["-c", "exit 3"]),
