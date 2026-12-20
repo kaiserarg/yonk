@@ -314,6 +314,14 @@ class Config(unittest.TestCase):
             {r["name"]: len(r["cases"]) for r in doc["repos"]},
             {"typeorm/typeorm": 8, "nestjs/swagger": 8, "nestjs/typeorm": 8, "nestjs/config": 8},
         )
+        # The release run was made with deps.relock on: every case records a
+        # `relocked` list for both sides, and the lockfile-only false break is gone.
+        for r in doc["repos"]:
+            for c in r["cases"]:
+                for side in ("git", "yonk"):
+                    self.assertIsInstance(c[side].get("relocked"), list, (r["name"], c["commit"], side))
+                if r["name"] == "nestjs/typeorm" and c["commit"].startswith("6444bb995ac0"):
+                    self.assertFalse(c["yonk_break"], c["commit"])
 
     def test_bad_deps_are_an_error(self):
         good = 'install = "npm ci", key = ["package-lock.json"], dirs = ["node_modules"]'
