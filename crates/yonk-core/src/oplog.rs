@@ -1399,7 +1399,8 @@ mod tests {
         assert!(discard_if_unchanged(&d, &op).unwrap());
         assert!(list(&d).unwrap().is_empty());
         let op = record(&d, "save").unwrap().unwrap();
-        std::fs::write(d.join("a.txt"), "two\n").unwrap();
+        // Change size so mtime need not advance. a_racily_clean_edit_is_still_seen covers same-size edits.
+        std::fs::write(d.join("a.txt"), "changed\n").unwrap();
         assert!(!discard_if_unchanged(&d, &op).unwrap());
         assert_eq!(list(&d).unwrap().len(), 1);
     }
