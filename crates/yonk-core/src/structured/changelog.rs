@@ -71,6 +71,14 @@
 //! (`[2.0.0]: ...` against `[1.1.1]: ...`) are ordered the same way, unless
 //! a release link around them shows the block lists the oldest first
 //! (yonk-6gcb).
+//! The same holds at the end of the file, where no shared section follows
+//! the new releases, unless the release above them is lower than or equal
+//! to a new one: a changelog listing the oldest first keeps the side order
+//! (yonk-uo6b). A side that also added a subsection under the release above
+//! (`### Fixed` under `[Unreleased]`) keeps it there: ours' subsections,
+//! then theirs', then the releases. Each placed section is read back, and
+//! the merge is [`Structured::Unsupported`] when any is under another
+//! heading than the one it was put under.
 //! This only orders: the same lines are kept.
 //!
 //! Anything left over (an entry edited on both sides, a section edited on
@@ -302,7 +310,11 @@ fn union_insertions(text: &str, marks: &[String; 4]) -> Option<String> {
                     || t.is_empty()
                     || shares_text(&o, &t)
                     || shares_release(&o, &t)
+                    || lead_then_release(&o)
+                    || lead_then_release(&t)
                 {
+                    // A subsection and a release in one insertion: step 2
+                    // keeps each lead under the release above (yonk-uo6b).
                     return None;
                 }
                 // The two insertions end with different numbers of blank
@@ -357,6 +369,17 @@ fn union_insertions(text: &str, marks: &[String; 4]) -> Option<String> {
         }
     }
     (at == At::Outside).then_some(out)
+}
+
+/// Does an insertion start with a Markdown heading and later have a
+/// shallower one (`### Fixed` then `## 1.2.0`)? Appended after or before
+/// another insertion, its subsection would land under the wrong release.
+fn lead_then_release(lines: &[&str]) -> bool {
+    let hs = headings(lines);
+    match hs.first().map(|h| h.style) {
+        Some(Style::Atx(f)) => hs.iter().any(|h| matches!(h.style, Style::Atx(n) if n < f)),
+        _ => false,
+    }
 }
 
 /// Where both sides inserted at the same place, the conflict is followed by
@@ -794,36 +817,15 @@ fn merge_sections(
             pending.push(t);
         } else if !pending.is_empty() {
             if let Some(pos) = out.iter().position(|(k, _)| *k == t.key) {
-                // Ours' new releases right before that place, when theirs'
-                // are all higher: theirs go above them (yonk-c0tl).
-                let run = out[..pos]
-                    .iter()
-                    .rev()
-                    .take_while(|(k, _)| !ib.contains_key(*k) && !it.contains_key(*k))
-                    .count();
-                let ours_run: Vec<&Section> = out[pos - run..pos]
-                    .iter()
-                    .filter_map(|(k, _)| io.get(*k).map(|&i| &so[i]))
-                    .collect();
-                let newer = run > 0
-                    && ours_run.len() == run
-                    && match (section_releases(&ours_run), section_releases(&pending)) {
-                        (Some((po, or)), Some((pt, tr))) => po == pt && all_newer(&tr, &or),
-                        _ => false,
-                    };
-                let pos = if newer { pos - run } else { pos };
-                let new = pending
-                    .drain(..)
-                    .map(|s| (s.key.as_str(), Cow::Borrowed(s.text)));
-                out.splice(pos..pos, new);
+                place(&mut out, pos, &mut pending, (&ib, &io, &it), &so, false);
             }
         }
     }
-    out.extend(
-        pending
-            .into_iter()
-            .map(|s| (s.key.as_str(), Cow::Borrowed(s.text))),
-    );
+    if !pending.is_empty() {
+        let pos = out.len();
+        place(&mut out, pos, &mut pending, (&ib, &io, &it), &so, true);
+    }
+    separate(&mut out, &ib, &so, &st);
     // The result keeps theirs' order too.
     let in_out: HashSet<&str> = out.iter().map(|(k, _)| *k).collect();
     let theirs_order = st
@@ -835,7 +837,144 @@ fn merge_sections(
     }
     let mut text = String::with_capacity(ours.len() + theirs.len().saturating_sub(base.len()));
     out.iter().for_each(|(_, t)| text.push_str(t));
+    // Read the result back: every section must be where it was put, under
+    // the heading it was put under. Never a false clean merge (yonk-uo6b).
+    let lr = split(&text);
+    let hr = headings(&lr);
+    let sr = sections(&text, &lr, hr, &levels)?;
+    if !sr
+        .iter()
+        .map(|s| s.key.as_str())
+        .eq(out.iter().map(|(k, _)| *k))
+    {
+        return None;
+    }
     Some(text)
+}
+
+/// Where in `v` the releases start: everything before is a lead of new
+/// subsections (and other non-release sections). `v.len()` when the run
+/// does not end in whole releases.
+fn split_lead(v: &[&Section]) -> usize {
+    (0..v.len())
+        .find(|&k| section_releases(&v[k..]).is_some())
+        .unwrap_or(v.len())
+}
+
+/// The key without its last title.
+fn parent_key(k: &str) -> &str {
+    k.rsplit_once('\u{1f}').map_or("", |(p, _)| p)
+}
+
+/// The section indexes of base, ours and theirs, by key.
+type Idx<'m> = (
+    &'m HashMap<String, usize>,
+    &'m HashMap<String, usize>,
+    &'m HashMap<String, usize>,
+);
+
+/// Put the sections only theirs added (`pending`) into `out` at `pos`,
+/// after the sections only ours added there: ours' lead (subsections under
+/// the release above), theirs' lead, then the two runs of releases, theirs'
+/// first when all higher (yonk-c0tl). At the end of the file (`eof`) that
+/// needs the release above to be lower than the new ones, so a changelog
+/// that lists the oldest first keeps the side order (yonk-uo6b).
+fn place<'a>(
+    out: &mut Vec<(&'a str, Cow<'a, str>)>,
+    pos: usize,
+    pending: &mut Vec<&'a Section<'a>>,
+    (ib, io, it): Idx,
+    so: &'a [Section<'a>],
+    eof: bool,
+) {
+    let run = out[..pos]
+        .iter()
+        .rev()
+        .take_while(|(k, _)| !ib.contains_key(*k) && !it.contains_key(*k))
+        .count();
+    let start = pos - run;
+    let ours_run: Vec<&Section> = out[start..pos]
+        .iter()
+        .filter_map(|(k, _)| io.get(*k).map(|&i| &so[i]))
+        .collect();
+    let new = |s: &&'a Section<'a>| (s.key.as_str(), Cow::Borrowed(s.text));
+    if ours_run.len() != run {
+        let items: Vec<_> = pending.drain(..).map(|s| new(&s)).collect();
+        out.splice(pos..pos, items);
+        return;
+    }
+    let (ko, kt) = (split_lead(&ours_run), split_lead(pending));
+    let theirs_first = match (
+        section_releases(&ours_run[ko..]),
+        section_releases(&pending[kt..]),
+    ) {
+        (Some((po, or)), Some((pt, tr))) if po == pt && all_newer(&tr, &or) => {
+            // The nearest release above, at the same level.
+            let above = out[..start]
+                .iter()
+                .rev()
+                .find(|(k, _)| parent_key(k) == po)
+                .and_then(|(k, _)| io.get(*k))
+                .and_then(|&i| Release::parse(so[i].title));
+            !eof || !above
+                .is_some_and(|a| tr.iter().chain(&or).any(|r| a.cmp(r) != Ordering::Greater))
+        }
+        _ => false,
+    };
+    let mut ours_items: Vec<_> = out.drain(start..pos).collect();
+    let rel_o = ours_items.split_off(ko);
+    let mut theirs_items: Vec<_> = pending.drain(..).map(|s| new(&s)).collect();
+    let rel_t = theirs_items.split_off(kt);
+    let mut at = ours_items;
+    at.extend(theirs_items);
+    if theirs_first {
+        at.extend(rel_t);
+        at.extend(rel_o);
+    } else {
+        at.extend(rel_o);
+        at.extend(rel_t);
+    }
+    out.splice(start..start, at);
+}
+
+/// A section that was last in its version has no blank line after it, or
+/// fewer than the file uses. When something now follows it, add the blank
+/// lines: as many as the nearest section of the base above it ends with,
+/// at least one (yonk-uo6b).
+fn separate(
+    out: &mut [(&str, Cow<str>)],
+    ib: &HashMap<String, usize>,
+    so: &[Section],
+    st: &[Section],
+) {
+    let blanks = |t: &str| {
+        split(t)
+            .iter()
+            .rev()
+            .take_while(|l| bare(l).trim().is_empty())
+            .count()
+    };
+    let lasts: Vec<&str> = [so.last(), st.last()]
+        .into_iter()
+        .flatten()
+        .map(|s| s.key.as_str())
+        .collect();
+    let mut want = 1;
+    for i in 0..out.len().saturating_sub(1) {
+        let (k, t) = (out[i].0, &out[i].1);
+        let n = blanks(t);
+        if ib.contains_key(k) && n > 0 {
+            want = n;
+        }
+        if n == 0 && lasts.contains(&k) && t.ends_with('\n') && !t.is_empty() {
+            let nl = if t.ends_with("\r\n") { "\r\n" } else { "\n" };
+            let mut s = t.to_string();
+            for _ in 0..want {
+                s.push_str(nl);
+            }
+            out[i].1 = Cow::Owned(s);
+        }
+    }
 }
 
 /// A link reference definition (`[1.1.0]: https://...`) on one line.
@@ -2778,5 +2917,95 @@ Version 8.2.1
         });
         assert!(unwound.is_err());
         assert_eq!(side_order(), SideOrder::OursFirst);
+    }
+
+    /// Every side order, diff algorithm and side swap gives `want` for the
+    /// swap-independent cases (`want_swapped` when ours and theirs differ).
+    fn all_merges(base: &str, ours: &str, theirs: &str, want: &str, swapped: &str) {
+        for alg in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            for order in [SideOrder::OursFirst, SideOrder::TheirsFirst] {
+                for (o, t, w) in [(ours, theirs, want), (theirs, ours, swapped)] {
+                    let got = with_side_order(order, || merge_with(base, o, t, alg));
+                    assert_eq!(got, Structured::Clean(w.into()), "{alg:?} {order:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn end_of_file_releases_go_higher_first() {
+        let base = "# Changelog\n\n## Unreleased\n\n- a\n";
+        let ours = format!("{base}\n## 1.0.1\n\n- x\n");
+        let theirs = format!("{base}\n## 1.1.0\n\n- y\n");
+        let want = format!("{base}\n## 1.1.0\n\n- y\n\n## 1.0.1\n\n- x\n");
+        assert_eq!(sec(base, &ours, &theirs), Some(want.clone()));
+        all_merges(base, &ours, &theirs, &want, &want);
+    }
+
+    #[test]
+    fn end_of_file_oldest_first_keeps_the_side_order() {
+        let base = "# Changelog\n\n## 1.0.0\n\n- a\n";
+        let ours = format!("{base}\n## 1.1.0\n\n- x\n");
+        let theirs = format!("{base}\n## 1.2.0\n\n- y\n");
+        let want = format!("{base}\n## 1.1.0\n\n- x\n\n## 1.2.0\n\n- y\n");
+        assert_eq!(sec(base, &ours, &theirs), Some(want));
+    }
+
+    #[test]
+    fn subsection_under_the_previous_release_stays_there() {
+        let ours = MD.replace(
+            "## [1.1.0]",
+            "### Fixed\n\n- f\n\n## [1.2.0]\n\n- y\n\n## [1.1.0]",
+        );
+        let theirs = MD.replace("## [1.1.0]", "## [2.0.0]\n\n- x\n\n## [1.1.0]");
+        let want = MD.replace(
+            "## [1.1.0]",
+            "### Fixed\n\n- f\n\n## [2.0.0]\n\n- x\n\n## [1.2.0]\n\n- y\n\n## [1.1.0]",
+        );
+        assert_eq!(sec(MD, &ours, &theirs), Some(want.clone()));
+        assert_eq!(sec(MD, &theirs, &ours), Some(want.clone()));
+        all_merges(MD, &ours, &theirs, &want, &want);
+    }
+
+    #[test]
+    fn both_add_subsections_ours_first_then_releases() {
+        let ours = MD.replace(
+            "## [1.1.0]",
+            "### Fixed\n\n- f\n\n## [1.2.0]\n\n- y\n\n## [1.1.0]",
+        );
+        let theirs = MD.replace(
+            "## [1.1.0]",
+            "### Changed\n\n- c2\n\n## [2.0.0]\n\n- x\n\n## [1.1.0]",
+        );
+        let want = MD.replace(
+            "## [1.1.0]",
+            "### Fixed\n\n- f\n\n### Changed\n\n- c2\n\n## [2.0.0]\n\n- x\n\n## [1.2.0]\n\n- y\n\n## [1.1.0]",
+        );
+        assert_eq!(sec(MD, &ours, &theirs), Some(want));
+    }
+
+    #[test]
+    fn subsection_never_ends_up_under_the_wrong_release() {
+        let ours = MD.replace("## [1.1.0]", "## [1.2.0]\n\n- y\n\n## [1.1.0]");
+        let theirs = MD.replace(
+            "## [1.1.0]",
+            "### Changed\n\n- c2\n\n## Next\n\n- n\n\n## [1.1.0]",
+        );
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            if let Some(got) = sec(MD, o, t) {
+                let (l, h) = (split(&got), headings(&split(&got)));
+                let levels = Levels::new(&[&h]);
+                let keys: Vec<String> = sections(&got, &l, h, &levels)
+                    .unwrap()
+                    .into_iter()
+                    .map(|s| s.key)
+                    .collect();
+                assert!(
+                    keys.iter()
+                        .any(|k| k == "Changelog\u{1f}[Unreleased]\u{1f}Changed"),
+                    "{keys:?}"
+                );
+            }
+        }
     }
 }
