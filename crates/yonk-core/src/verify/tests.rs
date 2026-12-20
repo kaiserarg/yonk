@@ -1944,6 +1944,71 @@ fn pytest_plugins_entries_are_linked_into_the_graph() {
     assert_eq!(entity("plugs/deep.py", "deep_fix"), ["tests/test_deep.py"]);
 }
 
+/// `-p` plugins of pytest config files load like `pytest_plugins` entries.
+#[test]
+fn pytest_config_plugins_are_linked_into_the_graph() {
+    let repo = Scratch::new(
+        "pyconfigplugins",
+        &[
+            ("pytest.ini", "[pytest]\naddopts = -q -p plugs.root -p no:plugs.unlisted\n"),
+            ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = [\"-p\", \"plugs.py\"]\n"),
+            ("sub/setup.cfg", "[tool:pytest]\naddopts =\n    -p plugs.sub\n"),
+            ("plugs/__init__.py", ""),
+            (
+                "plugs/root.py",
+                "import pytest\n\npytest_plugins = [\"plugs.deep\"]\n\n\n@pytest.fixture\ndef db():\n    return 1\n\n\n@pytest.fixture\ndef other():\n    return 2\n",
+            ),
+            ("plugs/deep.py", "D = 1\n"),
+            ("plugs/py.py", "P = 1\n"),
+            ("plugs/sub.py", "S = 1\n"),
+            ("plugs/unlisted.py", "U = 1\n"),
+            ("plugs/nobody.py", "N = 1\n"),
+            ("tests/test_db.py", "def test_db(db):\n    assert db\n"),
+            ("sub/test_s.py", "def test_s():\n    pass\n"),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    let all = ["sub/test_s.py", "tests/test_db.py"];
+    let file = |p: &str| selected(&map, &[ChangedEntity::file(p)]);
+    let entity = |p: &str, e: &str| selected(&map, &[ChangedEntity::entity(p, e)]);
+    assert_eq!(file("plugs/root.py"), all);
+    assert_eq!(file("plugs/py.py"), all);
+    assert_eq!(file("plugs/deep.py"), all);
+    assert_eq!(file("plugs/sub.py"), ["sub/test_s.py"]);
+    assert!(file("plugs/unlisted.py").is_empty());
+    assert!(file("plugs/nobody.py").is_empty());
+    assert_eq!(entity("plugs/root.py", "db"), ["tests/test_db.py"]);
+    assert!(entity("plugs/root.py", "other").is_empty());
+}
+
+/// A def deleted from a plugin only a config names is a whole-file change.
+#[test]
+fn deleted_def_of_a_config_plugin_is_a_whole_file_change() {
+    let repo = Scratch::new(
+        "pyconfigdeleted",
+        &[
+            ("pytest.ini", "[pytest]\naddopts = -p pkg.plugin\n"),
+            ("pkg/__init__.py", ""),
+            ("pkg/plugin.py", "def ios():\n    return 1\n"),
+            ("pkg/helpers.py", "def ios():\n    return 1\n"),
+            ("tests/test_a.py", "def test_x():\n    pass\n"),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    let path = "pkg/plugin.py";
+    let got = selected(&map, &[ChangedEntity::removed_plain_def(path, "gone")]);
+    for t in selected(&map, &[ChangedEntity::file(path)]) {
+        assert!(got.contains(&t), "{path}: {t}");
+    }
+    assert!(!got.is_empty());
+    // A module no config names keeps the narrowing.
+    assert!(selected(
+        &map,
+        &[ChangedEntity::removed_plain_def("pkg/helpers.py", "gone")]
+    )
+    .is_empty());
+}
+
 /// The forms of `pytest_plugins` the Python scanner reads, and the ones it
 /// leaves out (computed names, a local variable of the same name).
 #[test]

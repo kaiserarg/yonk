@@ -17,7 +17,7 @@
 //!    plus one `<module>` node per file for its top-level code. A symbol
 //!    depends on the symbols its identifiers resolve to (same file, same Go
 //!    package, `conftest.py` fixtures and those of the `pytest_plugins`
-//!    modules, imports, re-exports), and on its own file's `<module>`,
+//!    modules and config `-p` plugins, imports, re-exports), and on its own file's `<module>`,
 //!    which depends on the `<module>` of every file it imports or lists in
 //!    `pytest_plugins` (loading runs that code).
 //! 4. [`TestMap::affected`] walks the graph backwards from the changed
@@ -53,8 +53,8 @@
 //! Known blind spots: name-based reference matching (a local variable that
 //! shadows an import still counts as a use, which only widens), dynamic
 //! imports with computed specifiers, tsconfig `paths` and package
-//! self-imports, and `pytest_plugins` set outside Python code (`-p` in
-//! config, `pytest11` entry points).
+//! self-imports, and `pytest_plugins` set outside Python code (`pytest11`
+//! entry points; `-p` in a pytest config is read, see `pytest_config`).
 
 mod cache;
 pub mod coverage;
@@ -67,6 +67,7 @@ pub mod flaky; // bead yonk-85m.4
 pub mod go; // `test_functions`: bead yonk-85m.12
 mod graph;
 mod langpacks;
+mod pytest_config;
 mod python;
 mod python_classes;
 mod scan;
@@ -81,6 +82,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tree_sitter::Node;
 
 /// Python names that look attributes or globals up by a computed name
@@ -392,6 +394,8 @@ pub(crate) struct Repo {
     /// Vitest/Jest configs read per directory, for plain files a config's
     /// globs name (`ecma::Ecma::config_test`).
     ecma_configs: ecma::ConfigCache,
+    /// Plugin files named by `-p` in the pytest configs of each directory.
+    pytest_configs: Mutex<HashMap<String, Arc<[String]>>>,
 }
 
 impl Repo {
@@ -416,6 +420,58 @@ impl Repo {
 
     pub(crate) fn go_modules(&self) -> &[(String, String)] {
         &self.go_modules
+    }
+
+    /// The repo files the pytest configs of `dir` load with `-p` (in
+    /// `addopts`), cached per directory.
+    pub(crate) fn pytest_config_plugins(&self, dir: &str) -> Arc<[String]> {
+        if let Some(hit) = self
+            .pytest_configs
+            .lock()
+            .ok()
+            .and_then(|c| c.get(dir).cloned())
+        {
+            return hit;
+        }
+        let mut found: Vec<String> = Vec::new();
+        let from = ecma::join(dir, "conftest.py");
+        for name in pytest_config::CONFIG_FILES {
+            let Some(text) = self.read(&ecma::join(dir, name)) else {
+                continue;
+            };
+            for spec in pytest_config::addopts_plugins(name, &text) {
+                let mut hits = python::Python.resolve(&spec, &from, self);
+                if hits.is_empty() {
+                    hits = self.files_ending_with(&spec);
+                }
+                for h in hits {
+                    if !found.contains(&h) {
+                        found.push(h);
+                    }
+                }
+            }
+        }
+        let found: Arc<[String]> = found.into();
+        if let Ok(mut cache) = self.pytest_configs.lock() {
+            cache.insert(dir.to_string(), found.clone());
+        }
+        found
+    }
+
+    /// Indexed `.py` files whose path ends with the module `spec`
+    /// (`a/b.py` or `a/b/__init__.py`) at a `/` boundary.
+    fn files_ending_with(&self, spec: &str) -> Vec<String> {
+        let rel = spec.replace('.', "/");
+        let (m, p) = (format!("{rel}.py"), format!("{rel}/__init__.py"));
+        let at_boundary = |f: &str, suffix: &str| {
+            f.strip_suffix(suffix)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+        };
+        self.files
+            .iter()
+            .filter(|f| at_boundary(f, &m) || at_boundary(f, &p))
+            .cloned()
+            .collect()
     }
 
     /// Read a small repo file (a `package.json`), if present.
@@ -445,6 +501,8 @@ pub struct TestMap {
     files: Vec<FileRec>,
     index: HashMap<String, u32>,
     graph: graph::Graph,
+    /// Plugin files some pytest config loads with `-p`.
+    config_plugins: BTreeSet<u32>,
 }
 
 impl TestMap {
@@ -463,6 +521,7 @@ impl TestMap {
             rust_mod_paths: HashMap::new(),
             rust_mod_parents: HashMap::new(),
             ecma_configs: Default::default(),
+            pytest_configs: Default::default(),
         };
         let old_cache = cache.map(cache::load).unwrap_or_default();
         let scanned = scan_all(root, &paths, &old_cache);
@@ -490,16 +549,27 @@ impl TestMap {
         repo.java_roots = langpacks::java_roots(&files);
         (repo.rust_mod_paths, repo.rust_mod_parents) = langpacks::rust_mod_paths(&files, &repo);
         let graph = graph::Graph::build(&files, &repo);
-        let index = files
+        let index: HashMap<String, u32> = files
             .iter()
             .enumerate()
             .map(|(i, f)| (f.path.clone(), i as u32))
             .collect();
+        let config_plugins = repo
+            .pytest_configs
+            .lock()
+            .map(|c| {
+                c.values()
+                    .flat_map(|v| v.iter())
+                    .filter_map(|p| index.get(p).copied())
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(TestMap {
             root: root.to_path_buf(),
             files,
             index,
             graph,
+            config_plugins,
         })
     }
 
@@ -621,6 +691,10 @@ impl TestMap {
             // match also covers the ones it can't).
             let plugins = self.pytest_plugin_names();
             removed.retain(|&(file, _)| {
+                if self.config_plugins.contains(&file) {
+                    seeds.push(self.graph.module(file));
+                    return false;
+                }
                 let stem = python_module_stem(&self.files[file as usize].path);
                 let Some(listers) = plugins.get(stem) else {
                     return true;

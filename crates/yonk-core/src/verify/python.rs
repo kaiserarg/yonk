@@ -229,10 +229,27 @@ impl LangSupport for Python {
                 out.push(conftest);
             }
             if dir.is_empty() {
-                return out;
+                break;
             }
             dir = parent(dir);
         }
+        if self.is_test(path) {
+            // `-p` plugins of pytest configs from the test's directory up:
+            // the union of all, which only selects more tests.
+            let mut dir = parent(path);
+            loop {
+                for p in repo.pytest_config_plugins(dir).iter() {
+                    if p != path && !out.contains(p) {
+                        out.push(p.clone());
+                    }
+                }
+                if dir.is_empty() {
+                    break;
+                }
+                dir = parent(dir);
+            }
+        }
+        out
     }
 }
 
