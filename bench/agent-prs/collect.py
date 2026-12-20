@@ -350,17 +350,68 @@ def changed_files(d: Path, a: str, b: str) -> int | None:
     return sum(1 for line in r.stdout.splitlines() if line)
 
 
-def looks_like_backport(d: Path, ours: str, theirs: str, base: str, merge: str) -> bool:
-    """Backport check for one squash entry. Reads trees only when the PR side
-    has many commits, so the commit-only clone fetches trees rarely."""
-    count = git(d, "rev-list", "--count", f"{base}..{theirs}", check=False).strip()
-    if not count.isdigit() or int(count) < BACKPORT_MIN_SIDE_COMMITS:
-        return False
+def backport_stats(d: Path, ours: str, theirs: str, base: str, merge: str,
+                   *, min_commits: int = 0) -> dict | None:
+    """Measure both diffs unless the caller skips short histories."""
+    try:
+        count = git(d, "rev-list", "--count", f"{base}..{theirs}").strip()
+    except RuntimeError:
+        return None
+    if not count.isdigit() or int(count) < min_commits:
+        return None
     side = changed_files(d, base, theirs)
     squash = changed_files(d, ours, merge)
     if side is None or squash is None:
-        return False
-    return is_backport(squash, side)
+        return None
+    return dict(side_commits=int(count), side_files=side, squash_files=squash)
+
+
+def looks_like_backport(d: Path, ours: str, theirs: str, base: str, merge: str) -> bool:
+    stats = backport_stats(d, ours, theirs, base, merge, min_commits=BACKPORT_MIN_SIDE_COMMITS)
+    return stats is not None and is_backport(stats["squash_files"], stats["side_files"])
+
+
+def audit_backports(entries: list[dict], cache: Path, since: str,
+                    exclude: set[tuple[str, int]], *, clone=ensure_clone) -> list[dict]:
+    """Check pinned squash entries, including short histories and known exclusions."""
+    groups: dict[str, list[dict]] = {}
+    for entry in entries:
+        if entry["kind"] == "squash":
+            groups.setdefault(entry["repo"], []).append(entry)
+
+    rows = []
+    for repo, group in groups.items():
+        d = clone(repo, cache, since)
+
+        # Probing a partial clone with cat-file first can trigger a separate
+        # lazy fetch per missing SHA. Let fetch negotiate the whole batch.
+        shas = [sha for e in group for sha in (e["parents"][1], e["merge"])]
+        git(d, "fetch", "-q", "origin", *shas, check=False)
+        for e in group:
+            ours, theirs = e["parents"]
+            if git(d, "cat-file", "-t", theirs, check=False).strip() != "commit":
+                git(d, "fetch", "-q", "origin", f"refs/pull/{e['pr']}/head", check=False)
+            stats = backport_stats(d, ours, theirs, e["base"], e["merge"])
+            if stats is None:
+                verdict = "unknown"
+                stats = dict(side_commits=None, side_files=None, squash_files=None)
+            else:
+                side, squash = stats["side_files"], stats["squash_files"]
+                if is_backport(squash, side):
+                    verdict = "backport"
+                elif side >= 50 and side >= 5 * max(1, squash):
+                    verdict = "near"
+                else:
+                    verdict = "ok"
+            rows.append(dict(repo=repo, pr=e["pr"], excluded=(repo, e["pr"]) in exclude,
+                             verdict=verdict, **stats))
+    return rows
+
+
+def audit_exit_code(rows: list[dict], exclude: set[tuple[str, int]]) -> int:
+    return int(any(r["verdict"] == "unknown" or
+                   (r["verdict"] == "backport" and (r["repo"], r["pr"]) not in exclude)
+                   for r in rows))
 
 
 def load_excludes(path: Path) -> set[tuple[str, int]]:
@@ -585,7 +636,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--agents", default=",".join(AGENTS),
                     help="comma list; with --append --source api, agents to search for")
     ap.add_argument("--add-limit", type=int, default=10, help="--append: most new entries per repo")
+    ap.add_argument("--check-backports", action="store_true",
+                    help="audit pinned squash entries in --out without rewriting it")
     args = ap.parse_args(argv)
+
+    if args.check_backports:
+        exclude = load_excludes(args.exclude)
+        rows = audit_backports(load_corpus(args.out), args.cache, args.since, exclude)
+        columns = ("repo", "pr", "side_commits", "side_files", "squash_files", "excluded", "verdict")
+        print(*columns, sep="\t")
+        for row in rows:
+            print(*(row[k] for k in columns), sep="\t")
+        verdicts = [r["verdict"] for r in rows]
+        print(f"{len(rows)} squash entries,", *(f"{v}={verdicts.count(v)}"
+              for v in ("backport", "near", "unknown", "ok")), file=sys.stderr)
+        return audit_exit_code(rows, exclude)
 
     with open(args.repos, "rb") as f:
         repos = tomllib.load(f)["repo"]

@@ -59,6 +59,20 @@ trees, so the commit-only clone fetches few of them. Anything the heuristic
 misses goes in `exclude.toml` (`[[exclude]]` with `repo`, `pr` and `reason`;
 `--exclude PATH` reads another list).
 
+On 2026-12-20, all 230 pinned squash entries passed the audit. Only the
+already excluded home-assistant/core #191783 triggered the heuristic when
+checked separately (5,080 paths versus 3 with rename detection disabled).
+To repeat the pinned audit from the repository root, run
+
+```sh
+python3 bench/agent-prs/collect.py --check-backports --cache "${TMPDIR:-/tmp}/yonk-agent-prs"
+```
+
+The audit reads every squash diff in `--out`, including short histories,
+and writes TSV to stdout. It exits 1 for any unknown result or unexcluded
+backport. A `near` match (at least 50 PR-side paths and a ratio of at least
+5 to 1) is for manual review only.
+
 `bench/run.sh --corpus` does all of that: it clones each repo, fetches the
 merges and PR heads the clone lacks, and replays exactly the listed merges
 with `yonk bench --merges` (bead yonk-m0fk). Add `--prune` to keep one clone

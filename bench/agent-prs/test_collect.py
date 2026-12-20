@@ -142,6 +142,51 @@ def _commit_files(d, msg, files):
 
 
 class Backports(unittest.TestCase):
+    def audit_fixture(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        _git(d, "init", "-q", "-b", "main")
+        base = _commit_files(d, "root", {"a": "a"})
+        real = _commit_files(d, "work", {"b": "b"})
+        near = _commit_files(d, "more", {f"f{i}": "x" for i in range(49)})
+        dev = _commit_files(d, "dev", {f"g{i}": "x" for i in range(50)})
+        _git(d, "checkout", "-q", "-b", "target", base)
+        merge = _commit_files(d, "squash", {"b": "b"})
+        entries = [dict(repo="o/r", pr=i, kind="squash", parents=[base, head],
+                        base=base, merge=merge) for i, head in enumerate((dev, real, near), 1)]
+        return d, entries
+
+    def test_backport_stats_counts_both_sides(self):
+        d, entries = self.audit_fixture()
+        for e, commits, files in zip(entries, (3, 1, 2), (100, 1, 50)):
+            stats = collect.backport_stats(d, *e["parents"], e["base"], e["merge"])
+            self.assertEqual(stats, dict(side_commits=commits, side_files=files, squash_files=1))
+            self.assertFalse(collect.looks_like_backport(d, *e["parents"], e["base"], e["merge"]))
+
+    def test_audit_rows_flag_backport_and_keep_real_squash(self):
+        d, entries = self.audit_fixture()
+        entries.append(dict(entries[0], kind="merge"))
+        rows = collect.audit_backports(entries, d, "", set(), clone=lambda *_: d)
+        self.assertEqual([r["verdict"] for r in rows], ["backport", "ok", "near"])
+
+    def test_audit_missing_object_is_unknown(self):
+        d, entries = self.audit_fixture()
+        entries[0]["parents"][1] = "f" * 40
+        rows = collect.audit_backports(entries[:1], d, "", set(), clone=lambda *_: d)
+        self.assertEqual(rows[0]["verdict"], "unknown")
+        self.assertIsNone(rows[0]["side_files"])
+        self.assertEqual(collect.audit_exit_code(rows, {("o/r", 1)}), 1)
+
+    def test_audit_exit_code_table(self):
+        for verdict, exclude, expected in [
+            ("backport", {("o/r", 1)}, 0), ("backport", set(), 1),
+            ("near", set(), 0), ("ok", set(), 0),
+        ]:
+            with self.subTest(verdict=verdict, exclude=exclude):
+                row = dict(repo="o/r", pr=1, verdict=verdict)
+                self.assertEqual(collect.audit_exit_code([row], exclude), expected)
+
     def test_is_backport_table(self):
         table = [
             # (squash files, PR-side files since base, backport?)
