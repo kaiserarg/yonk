@@ -175,6 +175,9 @@ pub enum FallbackReason {
     /// docs), so git's result was used: Yonk never conflicts where git
     /// would not. Benchmarks count this as "line-preferred".
     EntityConflict,
+    /// The file merged cleanly, but added code uses an entity in conflict
+    /// in another file. The driver kept Git’s line conflict in `cross_file_links`.
+    CrossFileConflict,
 }
 
 /// A merge result plus the path that produced it.

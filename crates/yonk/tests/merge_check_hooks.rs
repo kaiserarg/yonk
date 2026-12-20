@@ -288,6 +288,14 @@ fn prometheus_test_file_using_a_conflicted_function_keeps_gits_conflict() {
     );
     // parse.go (only ours changed it) stays clean.
     assert!(!r.read(PARSE_GO).contains("<<<<<<<"));
+    let stats = r.read(".git/yonk/stats.jsonl");
+    assert_eq!(
+        stats
+            .matches(r#""strategy":"line:cross-file-conflict""#)
+            .count(),
+        1,
+        "{stats}"
+    );
     // `yonk conflicts` lists the test file next to main.go's conflict
     // (bead yonk-0hko).
     let linked = linked_to(&r, MAIN_GO);
@@ -549,18 +557,15 @@ fn merge_line_fallback(r: &Repo, lib: &str, test: &str) -> String {
     let err = text(&out.stderr);
     assert!(!out.status.success(), "{lib} conflicts: {err}");
     assert!(r.read(lib).contains("<<<<<<<"), "{err}");
-    // The conflicted file went through the line merge, not the entity
-    // merge: no conflict in the stats came from an entity merge.
+    // The library itself fell back because of ambiguity.
     let stats = r.read(".git/yonk/stats.jsonl");
-    let conflicts: Vec<_> = stats
-        .lines()
-        .filter(|l| l.contains(r#""outcome":"conflict""#))
-        .collect();
-    assert!(
-        !conflicts.is_empty()
-            && conflicts
-                .iter()
-                .all(|l| l.contains(r#""strategy":"line:ambiguous""#)),
+    assert_eq!(
+        stats
+            .lines()
+            .filter(|l| l.contains(r#""outcome":"conflict""#)
+                && l.contains(r#""strategy":"line:ambiguous""#))
+            .count(),
+        1,
         "{stats}"
     );
     err
@@ -576,6 +581,14 @@ fn a_line_fallback_conflict_links_a_later_file_that_uses_it() {
     let r = Repo::new("crossfile-line-later");
     r.setup();
     let err = merge_line_fallback(&r, "z_lib.go", "a_test.go");
+    let stats = r.read(".git/yonk/stats.jsonl");
+    assert_eq!(
+        stats
+            .matches(r#""strategy":"line:cross-file-conflict""#)
+            .count(),
+        1,
+        "{stats}"
+    );
     assert!(
         err.contains("a_test.go: kept git's conflict: its new code uses `Parse`, which conflicts in z_lib.go"),
         "{err}"
