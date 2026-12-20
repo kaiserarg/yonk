@@ -1004,9 +1004,74 @@ fn merge_members<'a>(
     Ok(out)
 }
 
+pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
+    fn visit(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>, parent: Option<&str>) -> bool {
+        let (Kind::Object(b), Kind::Object(o), Kind::Object(t)) = (&b.kind, &o.kind, &t.kind)
+        else {
+            return false;
+        };
+        let mut left = false;
+        let mut right = false;
+        for (key, b) in b {
+            let Some(name) = unquote(key) else { continue };
+            if !matches!(b.kind, Kind::Object(_))
+                && !crate::merge::version_parts::is_part_in(name, parent)
+            {
+                continue;
+            }
+            let (Some((_, o)), Some((_, t))) = (
+                o.iter().find(|(k, _)| k == key),
+                t.iter().find(|(k, _)| k == key),
+            ) else {
+                continue;
+            };
+            match (&b.kind, &o.kind, &t.kind) {
+                (Kind::Object(_), _, _) if visit(b, o, t, Some(name)) => return true,
+                (Kind::Scalar(b), Kind::Scalar(o), Kind::Scalar(t)) => {
+                    left |= o != b && t == b;
+                    right |= t != b && o == b;
+                }
+                _ => {}
+            }
+        }
+        left && right
+    }
+    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
+        return false;
+    };
+    visit(&b.root, &o.root, &t.root, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_requires_shared_scalar_keys_in_one_object() {
+        let b = r#"{"version":{"minor":1,"patch":2},"appVersion":{"patch":2}}"#;
+        let o = b.replace('1', "3");
+        for t in [
+            "{",
+            r#"{"version":{"minor":4,"patch":2}}"#,
+            r#"{"version":{"minor":1,"patch":[4]}}"#,
+            r#"{"version":{"minor":1,"major":4}}"#,
+            r#"{"version":{"minor":1,"patch":2},"appVersion":{"patch":4}}"#,
+        ] {
+            assert!(!version_parts_split(b, &o, t), "{t}");
+        }
+    }
+
+    #[test]
+    fn one_sided_version_parts() {
+        let b =
+            "{\n  \"version\": {\n    \"minor\": 1,\n    \"patch\": 2\n  },\n  \"other\": 3\n}\n";
+        let o = b.replace('1', "4").replace('2', "5");
+        let t = b.replace('3', "6");
+        assert!(matches!(
+            crate::structured::merge(crate::structured::Format::Json, b, &o, &t),
+            Structured::Clean(_)
+        ));
+    }
 
     fn clean(base: &str, ours: &str, theirs: &str) -> String {
         match merge(base, ours, theirs) {

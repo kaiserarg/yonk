@@ -38,3 +38,9 @@ Yonk used to merge them cleanly into `2026.12.1`, a version neither side has.
 The parts now conflict (`crates/yonk-core/src/merge/version_parts.rs`).
 `guard_split_parts_one_side`: one side bumps all the parts it bumps and the
 other side edits the line next to them; that still merges cleanly.
+
+The Go fixtures cover prefixed names in a const group (`split_parts_go_const`)
+and bare names (`split_parts_go_bare`). Bare names require two distinct parts
+among major, minor, patch and micro. In `guard_go_bare_one_side` only one
+side changes the version, so the adjacent timeout edit merges cleanly.
+The structured fixtures cover JSON objects and TOML tables or dotted keys.
