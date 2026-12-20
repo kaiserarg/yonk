@@ -197,6 +197,89 @@ class Backports(unittest.TestCase):
             self.assertFalse(collect.looks_like_backport(d, sha, "f" * 40, sha, sha))
 
 
+class SearchAgentPrs(unittest.TestCase):
+    def fake(self):
+        fx = json.loads((HERE / "fixtures" / "api_search.json").read_text())
+        pulls = {pr["number"]: pr for pr in api_fixture() + fx["extra_pulls"]}
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            if "/search/issues" in url:
+                return {"items": fx["items"]}
+            return pulls[int(url.rsplit("/", 1)[1])]
+
+        return fetch, urls
+
+    def test_keeps_agent_prs_drops_human_unmerged_and_dedups(self):
+        fetch, urls = self.fake()
+        got = collect.search_agent_prs("o/r", fetch, ["codex", "devin"], pages=2)
+        self.assertEqual(sorted((c["pr"], c["agent"]) for c in got), [(103, "devin"), (104, "codex"), (105, "codex")])
+        pulls = [u for u in urls if "/pulls/" in u]
+        self.assertEqual(len(pulls), len(set(pulls)))  # each PR read once across the 6 queries
+        self.assertEqual(sum("/search/issues" in u for u in urls), 6)
+        self.assertTrue(any("author:app/devin-ai-integration" in u for u in urls))
+        self.assertTrue(any("head:codex" in u for u in urls))
+
+    def test_agent_filter(self):
+        fetch, _ = self.fake()
+        got = collect.search_agent_prs("o/r", fetch, ["devin"])
+        self.assertEqual([c["pr"] for c in got], [103])
+
+
+class RebaseGuard(unittest.TestCase):
+    def test_only_matching_pr_number_counts_as_squash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            _git(d, "init", "-q", "-b", "main")
+            _commit_files(d, "root", {"a": "a"})
+            ok = _commit_files(d, "Add b (#30)", {"b": "b"})
+            rebased = _commit_files(d, "Add c", {"c": "c"})
+            other = _commit_files(d, "Add d (#99)", {"d": "d"})
+            _git(d, "checkout", "-q", "-b", "side", "HEAD~3")
+            _commit_files(d, "side", {"s": "s"})
+            _git(d, "checkout", "-q", "main")
+            _git(d, "merge", "-q", "--no-ff", "side", "-m", "Merge pull request #33 from o/codex/x")
+            merge_ok = _git(d, "rev-parse", "HEAD")
+            _git(d, "checkout", "-q", "-b", "side2", "HEAD~1")
+            _commit_files(d, "side2", {"t": "t"})
+            _git(d, "checkout", "-q", "main")
+            _git(d, "merge", "-q", "--no-ff", "side2", "-m", "Merge pull request #35 from o/codex/y")
+            merge_bad = _git(d, "rev-parse", "HEAD")
+            head = "f" * 40
+            mk = lambda pr, sha: {"kind": "api", "pr": pr, "merge": sha, "head": head, "agent": "codex", "signal": "x"}
+            cands = [mk(30, ok), mk(31, rebased), mk(30, other), mk(33, merge_ok), mk(34, merge_bad)]
+            got = collect.api_to_git_candidates(d, cands)
+            self.assertEqual([(c["pr"], c["kind"], c["merge"]) for c in got], [(30, "squash", ok), (33, "merge", merge_ok)])
+            self.assertEqual(got[0]["parents"][1], head)
+
+
+class AppendMode(unittest.TestCase):
+    def entry(self, pr, merge, repo="o/r"):
+        return collect.Entry(repo, "go", "codex", "squash", pr, merge * 40, ["a" * 40, "b" * 40], "c" * 40, "x")
+
+    def test_existing_kept_in_order_and_new_deduped(self):
+        x = self.entry(1, "1")
+        existing = [x.__dict__]
+        new = [self.entry(1, "2"), self.entry(5, "1"), self.entry(2, "3"), self.entry(3, "4"),
+               self.entry(4, "5"), self.entry(9, "6", "p/q")]
+        got = collect.append_entries(existing, new, add_limit=2, exclude={("p/q", 9)})
+        self.assertEqual([(e.repo, e.pr) for e in got], [("o/r", 2), ("o/r", 3)])
+
+    def test_main_append_round_trips_existing_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "corpus.toml"
+            x = self.entry(1, "1")
+            out.write_text(collect.dump_corpus([x], collect.HEADER))
+            before = out.read_text()
+            kept = [collect.Entry(**{k: e[k] for k in ("repo", "lang", "agent", "kind", "pr", "merge", "parents", "base", "signal")})
+                    for e in collect.load_corpus(out)]
+            self.assertEqual(collect.dump_corpus(kept, collect.HEADER), before)
+            collect.write_atomic(out, "x = 1\n")
+            self.assertEqual(out.read_text(), "x = 1\n")
+            self.assertFalse((Path(tmp) / "corpus.toml.tmp").exists())
+
+
 class Excludes(unittest.TestCase):
     def test_load_excludes(self):
         with tempfile.TemporaryDirectory() as tmp:

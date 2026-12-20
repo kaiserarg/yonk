@@ -9,7 +9,8 @@ Two sources:
       (branch prefix) or whose merged-in commits carry an agent marker, and
     - squash merges ``... (#N)`` whose message or author carries an agent
       marker; the PR head is read from ``refs/pull/N/head`` with plain git.
-* ``api`` (run by hand only, needs GITHUB_TOKEN): list merged PRs through the
+* ``api`` (run by hand only, needs GITHUB_TOKEN): list merged PRs (or, with
+  ``--append``, search for Codex and Devin PRs) through the
   GitHub REST API, classify them with ``classify_pr`` and resolve them with
   the same git code.
 
@@ -25,7 +26,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -415,14 +419,40 @@ def resolve(repo: str, lang: str, d: Path, cands: list[dict], limit: int,
 # ---------------------------------------------------------------- API mode (by hand)
 
 
-def api_get(url: str, token: str) -> list | dict:  # pragma: no cover - network
+MAX_WAIT = 120  # longest single sleep for a rate limit, seconds
+
+
+def api_get(url: str, token: str, retries: int = 5) -> list | dict:  # pragma: no cover - network
+    """GET one API url. Sleeps (capped) when rate limited, then retries."""
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "User-Agent": "yonk-bench-collector",
     })
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    if "/search/" in url:
+        time.sleep(2.2)  # the search API allows 30 requests a minute
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if r.headers.get("X-RateLimit-Remaining") == "0":
+                    reset = int(r.headers.get("X-RateLimit-Reset", "0")) - int(time.time())
+                    time.sleep(max(1, min(reset + 1, MAX_WAIT)))
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            limited = e.headers.get("Retry-After") is not None or e.headers.get("X-RateLimit-Remaining") == "0"
+            if e.code in (403, 429) and limited and attempt < retries:  # a plain 403 is access denied: no retry
+                wait = e.headers.get("Retry-After")
+                if wait is None:
+                    reset = int(e.headers.get("X-RateLimit-Reset", "0")) - int(time.time())
+                    wait = reset + 1
+                print(f"rate limited ({e.code}), sleeping", file=sys.stderr)
+                time.sleep(max(5, min(int(wait), MAX_WAIT)))  # at least 5s: secondary limits
+                continue
+            raise
+        except TimeoutError:
+            if attempt >= retries:
+                raise
+    raise RuntimeError("unreachable")
 
 
 def api_candidates(repo: str, fetch: Callable[[str], list], pages: int) -> list[dict]:
@@ -433,24 +463,102 @@ def api_candidates(repo: str, fetch: Callable[[str], list], pages: int) -> list[
         if not prs:
             break
         for pr in prs:
-            if not pr.get("merged_at") or not pr.get("merge_commit_sha"):
-                continue
-            r = classify_pr(pr)
-            if r:
-                cands.append({"kind": "api", "pr": pr["number"], "merge": pr["merge_commit_sha"],
-                              "head": pr["head"]["sha"], "agent": r[0], "signal": r[1]})
+            cands.append(c) if (c := _api_cand(pr)) else None
     return cands
 
 
+def _api_cand(pr: dict) -> dict | None:
+    if not pr.get("merged_at") or not pr.get("merge_commit_sha"):
+        return None
+    r = classify_pr(pr)
+    if not r:
+        return None
+    return {"kind": "api", "pr": pr["number"], "merge": pr["merge_commit_sha"],
+            "head": pr["head"]["sha"], "agent": r[0], "signal": r[1]}
+
+
+# Search qualifiers per agent. Search is fuzzy (a title that merely mentions
+# the URL matches), so every hit is re-read and re-checked by classify_pr.
+SEARCH_QUALIFIERS = {
+    "codex": ("author:app/chatgpt-codex-connector", "head:codex", '"chatgpt.com/codex/tasks"'),
+    "devin": ("author:app/devin-ai-integration", "head:devin", '"app.devin.ai/sessions"'),
+}
+
+
+def search_agent_prs(repo: str, fetch: Callable[[str], dict | list], agents: Iterable[str],
+                     pages: int = 3) -> list[dict]:
+    """Merged agent PRs found with targeted issue-search queries, newest first
+    within a query; same dict shape as api_candidates. Deduplicated by number."""
+    cands: dict[int, dict] = {}
+    seen: set[int] = set()
+    for agent in agents:
+        for qual in SEARCH_QUALIFIERS.get(agent, ()):
+            q = urllib.parse.quote(f"repo:{repo} is:pr is:merged {qual}", safe=':"/')
+            for page in range(1, pages + 1):
+                res = fetch(f"https://api.github.com/search/issues?q={q}&sort=created&order=desc"
+                            f"&per_page=100&page={page}")
+                items = res.get("items", []) if isinstance(res, dict) else []
+                for it in items:
+                    n = it["number"]
+                    if n in seen:
+                        continue
+                    seen.add(n)
+                    pr = fetch(f"https://api.github.com/repos/{repo}/pulls/{n}")
+                    c = _api_cand(pr) if isinstance(pr, dict) else None
+                    if c and c["agent"] in agents:
+                        cands[n] = c
+                if len(items) < 100:
+                    break
+    return list(cands.values())
+
+
 def api_to_git_candidates(d: Path, cands: list[dict]) -> list[dict]:
+    """Pair each API candidate with its parents. Narrow beats wrong: a one-parent
+    commit counts as a squash merge only when its subject ends in `(#<pr>)`;
+    otherwise it may be a rebase merge (its parent is the previous rebased
+    commit, not the target branch) or have an edited title, and is dropped. A
+    two-parent commit must be `Merge pull request #<pr> from ...`."""
     out = []
     for c in cands:
         parents = git(d, "rev-list", "--parents", "-n", "1", c["merge"], check=False).split()[1:]
+        if not parents:
+            continue
+        subject = git(d, "log", "-1", "--format=%s", c["merge"], check=False).strip()
         if len(parents) == 2:
-            out.append({**c, "kind": "merge", "parents": parents})
-        elif len(parents) == 1:  # squash or rebase merge: pair the target with the PR head
-            out.append({**c, "kind": "squash", "parents": [parents[0], c["head"]]})
+            m = MERGE_SUBJECT_RE.match(subject)
+            if m and int(m.group(1)) == c["pr"]:
+                out.append({**c, "kind": "merge", "parents": parents})
+        elif len(parents) == 1:
+            m = SQUASH_SUBJECT_RE.search(subject)
+            if m and int(m.group(1)) == c["pr"]:
+                out.append({**c, "kind": "squash", "parents": [parents[0], c["head"]]})
     return out
+
+
+def append_entries(existing: list[dict], new: list[Entry], add_limit: int,
+                   exclude: set[tuple[str, int]] = frozenset()) -> list[Entry]:
+    """New entries to add after `existing`: both (repo, pr) and (repo, merge)
+    must be unseen, excluded PRs stay out, at most add_limit per repo."""
+    prs = {(e["repo"], e["pr"]) for e in existing}
+    merges = {(e["repo"], e["merge"]) for e in existing}
+    added: dict[str, int] = {}
+    out = []
+    for e in new:
+        if (e.repo, e.pr) in prs or (e.repo, e.merge) in merges or (e.repo, e.pr) in exclude:
+            continue
+        if added.get(e.repo, 0) >= add_limit:
+            continue
+        added[e.repo] = added.get(e.repo, 0) + 1
+        prs.add((e.repo, e.pr))
+        merges.add((e.repo, e.merge))
+        out.append(e)
+    return out
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------- main
@@ -472,6 +580,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exclude", type=Path, default=HERE / "exclude.toml",
                     help="TOML list of [[exclude]] repo, pr, reason to leave out")
     ap.add_argument("--pages", type=int, default=5, help="API pages of 100 PRs per repo")
+    ap.add_argument("--append", action="store_true",
+                    help="keep the existing corpus unchanged and add only new entries (api: targeted search)")
+    ap.add_argument("--agents", default=",".join(AGENTS),
+                    help="comma list; with --append --source api, agents to search for")
+    ap.add_argument("--add-limit", type=int, default=10, help="--append: most new entries per repo")
     args = ap.parse_args(argv)
 
     with open(args.repos, "rb") as f:
@@ -481,19 +594,41 @@ def main(argv: list[str] | None = None) -> int:
         print("--source api needs GITHUB_TOKEN", file=sys.stderr)
         return 2
 
+    agents = [a for a in args.agents.split(",") if a]
+    bad = [a for a in agents if a not in AGENTS]
+    if bad:
+        print(f"unknown agents: {bad}", file=sys.stderr)
+        return 2
     exclude = load_excludes(args.exclude)
+    existing = load_corpus(args.out) if args.append and args.out.exists() else []
     entries: list[Entry] = []
     for r in repos:
         name, lang, limit = r["name"], r["lang"], int(r.get("limit", 30))
-        d = ensure_clone(name, args.cache, args.since)
-        if args.source == "git":
-            cands = find_candidates(d, read_log(d, "HEAD"))
-        else:  # pragma: no cover - network
-            cands = api_to_git_candidates(d, api_candidates(name, lambda u: api_get(u, token), args.pages))
-        got = resolve(name, lang, d, cands, limit, exclude)
+        try:
+            d = ensure_clone(name, args.cache, args.since)
+            if args.source == "git":
+                cands = find_candidates(d, read_log(d, "HEAD"))
+            else:  # pragma: no cover - network
+                fetch = lambda u: api_get(u, token)  # noqa: E731
+                raw = (search_agent_prs(name, fetch, [a for a in agents if a in SEARCH_QUALIFIERS], args.pages)
+                       if args.append else api_candidates(name, fetch, args.pages))
+                cands = api_to_git_candidates(d, raw)
+            got = resolve(name, lang, d, cands, 10**6 if args.append else limit, exclude)
+        except (urllib.error.URLError, TimeoutError, subprocess.CalledProcessError, RuntimeError) as e:
+            print(f"{name}: skipped ({e})", file=sys.stderr)
+            continue
+        if args.append:
+            got = [e for e in got if e.agent in agents]
         print(f"{name}: {len(cands)} candidates, {len(got)} kept", file=sys.stderr)
         entries += got
-    args.out.write_text(dump_corpus(entries, HEADER))
+    if args.append:
+        new = append_entries(existing, entries, args.add_limit, exclude)
+        kept = [Entry(**{k: e[k] for k in ("repo", "lang", "agent", "kind", "pr", "merge", "parents", "base", "signal")})
+                for e in existing]
+        write_atomic(args.out, dump_corpus(kept + new, HEADER))
+        print(f"appended {len(new)} merges to {args.out} ({len(kept)} kept)", file=sys.stderr)
+        return 0
+    write_atomic(args.out, dump_corpus(entries, HEADER))
     print(f"wrote {len(entries)} merges to {args.out}", file=sys.stderr)
     return 0
 
