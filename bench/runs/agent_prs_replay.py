@@ -3,7 +3,11 @@
 bench/run.sh, which only replays a repo's own merge history (bead yonk-slg.7.3).
 
     python3 -I bench/runs/agent_prs_replay.py --cache DIR [--corpus FILE] [--only REPO,REPO]
-        [--exclude REPO#PR,...] [--url TEMPLATE]
+        [--exclude REPO#PR,...] [--url TEMPLATE] [--yonk PATH]
+
+With --yonk, deepen PR histories as needed and print per-PR conflicted file
+counts for the recorded base and the newest absorbed parent (- if absent).
+This comparison requires git merge-tree with --merge-base support.
 
 For each repo of the corpus this fetches, at depth 1, the four commits every
 entry names (merge, both parents, base) from https://github.com/<repo>.git
@@ -37,6 +41,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -90,6 +96,55 @@ def slug(name):
     return re.sub(r"[^A-Za-z0-9._-]", "-", name)
 
 
+def merge_result(repo, base, ours, theirs, yonk=None):
+    config = []
+    if yonk:
+        driver = f"{shlex.quote(yonk)} merge --marker-size %L %O %A %B %P"
+        config = ["-c", "merge.default=yonk", "-c", f"merge.yonk.driver={driver}"]
+    result = git(repo, *config, "merge-tree", "--write-tree", "--name-only",
+                 "--no-messages", "-z", f"--merge-base={base}", ours, theirs, check=False)
+    if result.returncode not in (0, 1):
+        raise RuntimeError(result.stderr.strip())
+    tree, *paths = result.stdout.split("\0")
+    return tree, sum(bool(path) for path in paths)
+
+
+def absorbed_parent(repo, url, base, ours, head):
+    # The synthetic history only needs snapshots. Deepen the original PR
+    # until its range has no shallow boundary, or reach Yonk's walk limit.
+    shallow = os.path.join(repo, ".git", "shallow")
+    depth = 1
+    while True:
+        commits = git(repo, "rev-list", "--topo-order", "--max-count=201",
+                      f"{base}..{head}").stdout.splitlines()
+        if depth >= 201 or not os.path.exists(shallow):
+            break
+        with open(shallow) as f:
+            if set(commits).isdisjoint(f.read().splitlines()):
+                break
+        depth = min(201, depth * 2)
+        git(repo, "fetch", "--quiet", "--no-tags", f"--depth={depth}", url, head)
+
+    def tree(sha):
+        return git(repo, "rev-parse", sha + "^{tree}").stdout.strip()
+
+    target, original = tree(ours), tree(base)
+    # Only proper ancestors can be parents. A revert to base proves nothing.
+    for tip in commits[1:]:
+        if tree(tip) != original and merge_result(repo, base, ours, tip) == (target, 0):
+            return tip
+    return None
+
+
+def compare(repo, url, entry, yonk):
+    ours, head = entry["parents"]
+    base = entry["base"]
+    recorded = merge_result(repo, base, ours, head, yonk)[1]
+    tip = absorbed_parent(repo, url, base, ours, head)
+    restacked = merge_result(repo, tip, ours, head, yonk)[1] if tip else "-"
+    return recorded, restacked
+
+
 def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -102,7 +157,14 @@ def main(argv):
         help="REPO#PR,... entries to leave out (each one listed with the reason in DIR/agent-prs.dropped.json)",
     )
     ap.add_argument("--url", default="https://github.com/{repo}.git", help="clone URL template (tests use a local path)")
+    ap.add_argument("--yonk", help="compare conflicted file counts using this Yonk executable")
     a = ap.parse_args(argv)
+    if a.yonk:
+        binary = shutil.which(a.yonk)
+        if not binary:
+            ap.error(f"cannot find executable {a.yonk}")
+        yonk = os.path.abspath(binary)
+        print("case\trecorded\trestacked")
     with open(a.corpus, "rb") as f:
         merges = tomllib.load(f)["merge"]
     only = {s for s in a.only.split(",") if s}
@@ -135,6 +197,9 @@ def main(argv):
             if lost:
                 dropped.append({"repo": name, "pr": m["pr"], "merge": m["merge"], "missing": lost})
                 continue
+            if a.yonk:
+                recorded, restacked = compare(src, url, m, yonk)
+                print(f"{name}#{m['pr']}\t{recorded}\t{restacked}")
             tag = f"{name}#{m['pr']} {m['kind']} {m['agent']} {m['merge']}"
             b = commit_tree(src, m["base"], [prev] if prev else [], n, f"base of {tag}")
             o = commit_tree(src, m["parents"][0], [b], n + 1, f"ours of {tag}")
