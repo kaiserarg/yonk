@@ -236,7 +236,32 @@ fn merge_region(b: &Region<'_>, o: &Region<'_>, t: &Region<'_>) -> Result<String
         body.push_str(text);
     }
     body.push_str(tail);
+    // Concurrent insertions after the same comment can each inherit it.
+    // Fall back if combining entries creates more copies than either input.
+    if body.contains("<!--") {
+        let ours = comment_counts(o.entries.iter().map(|e| e.text).chain([o.tail]));
+        let theirs = comment_counts(t.entries.iter().map(|e| e.text).chain([t.tail]));
+        for (comment, count) in comment_counts([body.as_str()]) {
+            if count > ours.get(comment).copied().unwrap_or(0)
+                && count > theirs.get(comment).copied().unwrap_or(0)
+            {
+                return Err(Structured::Unsupported);
+            }
+        }
+    }
     Ok(body)
+}
+
+fn comment_counts<'a>(parts: impl IntoIterator<Item = &'a str>) -> HashMap<&'a str, usize> {
+    let mut counts = HashMap::new();
+    for part in parts {
+        for rest in part.split("<!--").skip(1) {
+            if let Some((comment, _)) = rest.split_once("-->") {
+                *counts.entry(comment).or_default() += 1;
+            }
+        }
+    }
+    counts
 }
 
 /// A conflict on the dependency `key`, named for people: Maven's
@@ -706,6 +731,19 @@ mod tests {
     /// `POM` with `extra` inserted before `</dependencies>`.
     fn pom_with(extra: &str) -> String {
         POM.replace("  </dependencies>", &format!("{extra}  </dependencies>"))
+    }
+
+    #[test]
+    fn concurrent_insertions_after_one_comment_do_not_duplicate_it() {
+        let file = |addition: &str| {
+            pom_with(&format!(
+                "    <!-- c2 -->\n{addition}{}",
+                dep("g2", "a2", "2.0")
+            ))
+        };
+        let ours = file(&dep("g100", "a100", "100.1"));
+        let theirs = file(&dep("g200", "a200", "200.1"));
+        assert_eq!(merge(&file(""), &ours, &theirs), Structured::Unsupported);
     }
 
     #[test]
