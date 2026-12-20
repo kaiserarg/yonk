@@ -19,7 +19,7 @@
 //! Only plain block YAML is merged: tabs in indentation, anchors, aliases,
 //! merge keys (`<<`), complex keys (`?`), directives, more than one
 //! document, keep-chomping block scalars (`|+`), flow mappings at key level,
-//! duplicate keys, or a missing final newline give
+//! an unclosed quoted scalar (multi-line quoted strings), duplicate keys, or a missing final newline give
 //! [`Structured::Unsupported`], and the line merge runs instead. The split
 //! is a slice of the input and must print back byte for byte. The merged
 //! text is parsed again; if it no longer parses the merge is a conflict.
@@ -295,7 +295,8 @@ fn parse(text: &str) -> Option<Body<'_>> {
 
 /// Line checks for constructs a key-wise merge can't handle safely.
 fn lines_ok(text: &str) -> bool {
-    keyed::lines(text).iter().all(|(_, l)| {
+    let mut block = None;
+    for (_, l) in keyed::lines(text) {
         if l.trim_start_matches(' ').starts_with('\t') {
             return false;
         }
@@ -315,7 +316,7 @@ fn lines_ok(text: &str) -> bool {
             // An anchor or alias inside a flow collection (`[*p]`,
             // `{a: &p 1}`): rejected wherever it could be, since a merge
             // could keep the alias and drop its anchor.
-            let flow_ref = (v.starts_with('[') || v.starts_with('{')) && flow_has_ref(v);
+            let flow_ref = (v.starts_with('[') || v.starts_with('{')) && unsafe_flow(v, false);
             !(flow_ref
                 || sigil('&')
                 || sigil('*')
@@ -324,16 +325,70 @@ fn lines_ok(text: &str) -> bool {
         if s == "?" || s.starts_with("? ") || s.starts_with("<<") || !node(s) {
             return false;
         }
-        match s.find(": ") {
-            Some(p) => node(s[p + 2..].trim_start()),
-            None => true,
+        let value = s.split_once(": ").map(|(_, v)| v.trim_start());
+        if value.is_some_and(|v| !node(v)) {
+            return false;
         }
-    })
+
+        // Keep the checks above even in scripts, but allow arbitrary quotes
+        // in block content. A sibling of "- run: |" ends the block.
+        if block.is_some_and(|col| s.is_empty() || indent(l) > col) {
+            continue;
+        }
+        block = None;
+        if is_trivia(l) {
+            continue;
+        }
+        let col = l.trim_end().len() - s.len();
+        let Some(v) = checked_scalar(s, value) else {
+            return false;
+        };
+        if v.starts_with(['|', '>']) {
+            block = Some(col);
+        }
+    }
+    true
 }
 
-/// A flow collection `v` holds an anchor or alias (`&x`, `*x`) outside
-/// quoted strings. Errs on the side of `true`.
-fn flow_has_ref(v: &str) -> bool {
+/// Return the value after checking that quotes close on this line. Only
+/// plain keys can use the first ": " as their separator.
+fn checked_scalar<'a>(mut v: &'a str, mut plain_value: Option<&'a str>) -> Option<&'a str> {
+    loop {
+        if v.starts_with('!') {
+            v = v
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, r)| r.trim_start());
+        }
+        match v.as_bytes().first() {
+            Some(b'[' | b'{') => return (!unsafe_flow(v, true)).then_some(v),
+            Some(q @ (b'"' | b'\'')) => {
+                let mut bytes = v.bytes().enumerate().skip(1).peekable();
+                let rest = loop {
+                    let (i, c) = bytes.next()?;
+                    if (*q == b'"' && c == b'\\')
+                        || (*q == b'\'' && c == *q && bytes.peek().is_some_and(|(_, c)| c == q))
+                    {
+                        bytes.next()?;
+                    } else if c == *q {
+                        break v[i + 1..].trim_start();
+                    }
+                };
+                if rest.is_empty() || rest.starts_with('#') || rest == ":" {
+                    return Some(v);
+                }
+                v = rest.strip_prefix(": ")?.trim_start();
+            }
+            _ => match plain_value {
+                Some(value) => v = value,
+                None => return Some(v),
+            },
+        }
+        plain_value = None;
+    }
+}
+
+/// Reject references outside quotes, and optionally unclosed quotes.
+fn unsafe_flow(v: &str, check_quotes: bool) -> bool {
     let b = v.as_bytes();
     let mut quote = None;
     let mut i = 0;
@@ -354,7 +409,7 @@ fn flow_has_ref(v: &str) -> bool {
         }
         i += 1;
     }
-    false
+    check_quotes && quote.is_some()
 }
 
 /// The block mapping at indent `n` in lines `lo..hi`. At the document level
@@ -539,6 +594,18 @@ mod tests {
             "a: 1\n  b: 2\nc\n",      // not a key
             "a:\n    b: 1\n  c: 2\n", // ragged nested map
             "a: 1\n...\n",            // document end
+            "a: \"x\nb: 1\"\n",
+            "a: 'x\nb: 1'\n",
+            "j:\n  a: \"x\n  b: 1\"\n",
+            "a:\n- \"x\nb: 1\"\n",
+            "a: !!str \"x\nb: 1\"\n",
+            "a: [\"x\nb: 1\"]\n",
+            "\"k\": \"x\nb: 1\"\n",
+            "\"a: b\": \"c\n",
+            "a: \"x\\\"\nb: 1\"\n",
+            "a: 'it''s\nb: 1'\n",
+            "a: \"x\" junk\n",
+            "a:\n- run: |\n    echo\n  name: \"x\nb: 1\"\n",
         ] {
             assert!(parse(bad).is_none(), "{bad}");
             assert_eq!(
@@ -550,6 +617,39 @@ mod tests {
         assert!(parse("").is_some());
         assert!(parse("# only a comment\n").is_some());
         assert!(parse("run: a && b\nx: \"*.txt\"\n").is_some());
+    }
+
+    #[test]
+    fn closed_quotes_and_block_scalars_still_parse() {
+        for good in [
+            "a: \"x\" # c\n",
+            "b: 'it''s'\n",
+            "c: \"q\\\"z\"\n",
+            "d: [\"x, y\", 'z'] # 'open\n",
+            "\"k: v\": 1\n",
+            "run: echo \"a: b\n",
+            "steps:\n- run: |\n    python -c '\n    print(1)\n    '\n\n    echo \"hi\n",
+            "script: >\n  \"open\n",
+        ] {
+            assert!(parse(good).is_some(), "{good}");
+        }
+    }
+
+    #[test]
+    fn unclosed_quote_never_merges_clean() {
+        let b = "a: \"x\nb: 1\"\n";
+        let o = "a: \"x\nb: 2\"\n";
+        let t = "a: \"x\nb: 1\"\nc: 3\n";
+        assert_eq!(merge(b, o, t), Structured::Unsupported);
+        assert_eq!(
+            merge_config(b, o, t, line::DiffAlgorithm::default()),
+            Structured::Unsupported
+        );
+        if let Structured::Clean(text) = gha(b, o, t) {
+            let lines = git(b, o, t);
+            assert!(lines.is_clean());
+            assert_eq!(text, lines.text);
+        }
     }
 
     #[test]
