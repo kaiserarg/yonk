@@ -139,6 +139,35 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-20: check_merge parallel analysis, release, idle machine (bead yonk-zeqa)
+
+Commit `ba283664fbcde49a7f1b01f2b4a8ef58f268d4ac` ran on an Intel(R) Xeon(R)
+Processor @ 2.30GHz with `nproc` reporting 4. The release build finished
+before timing. No other Cargo build ran during measurement. The one-minute
+load from `/proc/loadavg` stayed below 2.0 at the start of each run.
+
+```sh
+# Run three times
+cargo test -p yonk-core --release --lib parallel_timing -- --ignored --nocapture --test-threads=1
+# Run once
+YONK_TIMING_THREADS=2 cargo test -p yonk-core --release --lib parallel_timing -- --ignored --nocapture --test-threads=1
+```
+
+Each run used 234 fixture files (5,472,901 bytes), with three warm-ups
+and 30 timed calls per configuration. Speedup divides the best serial
+time by the best parallel time in the same run. Final findings matched
+in every run.
+
+| Run | Pre-run load | Threads | Best serial | Best parallel | Speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.07 | 4 | 1397.82 ms | 988.95 ms | 1.4134× |
+| 2 | 1.23 | 4 | 1419.45 ms | 1062.15 ms | 1.3364× |
+| 3 | 1.37 | 4 | 1396.16 ms | 991.53 ms | 1.4081× |
+| 4 | 1.51 | 2 | 1390.17 ms | 1068.41 ms | 1.3012× |
+
+Four threads gave a **median speedup of 1.4081×** over serial analysis,
+a modest gain over the single two-thread result of 1.3012×.
+
 ## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
 
 I compared debug builds of `f38f98a` and its child `df9ca03` (yonk-enbp)
