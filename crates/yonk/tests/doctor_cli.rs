@@ -135,6 +135,13 @@ struct Case {
     expect: &'static [(&'static str, &'static str, &'static [&'static str])],
 }
 
+fn stale_global(s: &Sandbox) {
+    assert!(s.yonk(&["setup", "--global"]).status.success());
+    let path = s.root.join("home/.config/git/attributes");
+    let block = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, format!("package-lock.json -merge\n{block}")).unwrap();
+}
+
 const CASES: &[Case] = &[
     Case {
         name: "fresh repo",
@@ -244,6 +251,73 @@ const CASES: &[Case] = &[
         expect: &[("attributes", "ok", &[])],
     },
     Case {
+        name: "info block overrides a root exclusion",
+        prepare: |s| {
+            s.setup();
+            s.write(".git/info/attributes", &s.read(".gitattributes"));
+            s.write(".gitattributes", "package-lock.json -merge\n");
+        },
+        exit: 0,
+        expect: &[(
+            "attributes",
+            "warn",
+            &[
+                "stale",
+                "info/attributes",
+                "package-lock.json -merge",
+                "update or remove",
+            ],
+        )],
+    },
+    Case {
+        name: "stale global block",
+        prepare: stale_global,
+        exit: 0,
+        expect: &[("attributes", "warn", &["stale", "yonk setup --global"])],
+    },
+    Case {
+        name: "global setup repairs stale block",
+        prepare: |s| {
+            stale_global(s);
+            assert!(s.yonk(&["setup", "--global"]).status.success());
+        },
+        exit: 0,
+        expect: &[("attributes", "ok", &[])],
+    },
+    Case {
+        name: "configured global attributes",
+        prepare: |s| {
+            s.setup();
+            s.git(&[
+                "config",
+                "--global",
+                "core.attributesFile",
+                "~/custom-attrs",
+            ]);
+            s.write(
+                "../home/custom-attrs",
+                &format!("package-lock.json -merge\n{}", s.read(".gitattributes")),
+            );
+        },
+        exit: 0,
+        expect: &[("attributes", "warn", &["stale", "home/custom-attrs"])],
+    },
+    Case {
+        name: "non UTF-8 global attributes",
+        prepare: |s| {
+            s.setup();
+            s.git(&[
+                "config",
+                "--global",
+                "core.attributesFile",
+                "~/custom-attrs",
+            ]);
+            std::fs::write(s.root.join("home/custom-attrs"), [0xff]).unwrap();
+        },
+        exit: 0,
+        expect: &[("attributes", "ok", &[])],
+    },
+    Case {
         name: "driver points at a missing binary",
         prepare: |s| {
             s.setup();
@@ -322,6 +396,47 @@ const CASES: &[Case] = &[
         expect: &[("jj", "ok", &["config.toml"])],
     },
 ];
+
+#[test]
+fn stale_blocks_and_fixes_follow_file_order() {
+    let s = Sandbox::new("multiple");
+    stale_global(&s);
+    s.setup();
+    let stale = format!("package-lock.json -merge\n{}", s.read(".gitattributes"));
+    s.write(".gitattributes", &stale);
+    s.write(".git/info/attributes", &stale);
+    let (_, checks) = s.doctor_json();
+    let attrs = find(&checks, "attributes");
+    let detail = attrs["detail"].as_str().unwrap();
+    assert_eq!(detail.matches("is stale").count(), 3, "{detail}");
+    assert!(detail.find(".gitattributes").unwrap() < detail.find("info/attributes").unwrap());
+    assert!(detail.find("info/attributes").unwrap() < detail.find("git/attributes").unwrap());
+    let fix = attrs["fix"].as_str().unwrap();
+    assert!(
+        fix.starts_with("rerun `yonk setup`; update or remove"),
+        "{fix}"
+    );
+    assert!(fix.ends_with("; rerun `yonk setup --global`"), "{fix}");
+}
+
+#[test]
+fn global_alias_of_repo_attributes_is_reported_once() {
+    let s = Sandbox::new("alias");
+    s.setup();
+    s.git(&[
+        "config",
+        "--global",
+        "core.attributesFile",
+        "../repo/.gitattributes",
+    ]);
+    s.write(
+        ".gitattributes",
+        &format!("package-lock.json -merge\n{}", s.read(".gitattributes")),
+    );
+    let (_, checks) = s.doctor_json();
+    let detail = find(&checks, "attributes")["detail"].as_str().unwrap();
+    assert_eq!(detail.matches("is stale").count(), 1, "{detail}");
+}
 
 #[test]
 fn doctor_scenarios() {

@@ -266,7 +266,7 @@ fn global_attributes_path(ctx: &Ctx) -> Result<PathBuf> {
 
 /// Yonk's block for an attributes file whose lines before the block are
 /// `before`.
-fn block(before: &str) -> String {
+pub(crate) fn block(before: &str) -> String {
     let mut s = String::with_capacity(704);
     s.push_str(BLOCK_START);
     s.push('\n');
