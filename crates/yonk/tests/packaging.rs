@@ -9,7 +9,7 @@
 mod test_support;
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 
 fn repo_root() -> PathBuf {
     test_support::manifest_dir().join("../..")
@@ -519,6 +519,99 @@ fn step_script(job: &str, step: &str) -> String {
     script
 }
 
+/// Write in a child so another test's fork cannot inherit a writable
+/// descriptor and cause ETXTBSY when we immediately execute the script.
+fn write_fake(bin: &std::path::Path, name: &str, body: &str) {
+    let out = Command::new("sh")
+        .args(["-c", r#"printf "%s" "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(bin.join(name))
+        .arg(format!("#!/bin/sh\n{body}"))
+        .output()
+        .expect("run sh to write fake");
+    assert!(
+        out.status.success(),
+        "write fake {name}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// How often [`run_retrying_etxtbsy`] runs a command that hit ETXTBSY
+/// before it gives up and returns the failure.
+const ETXTBSY_ATTEMPTS: u32 = 20;
+
+/// Whether running a process failed with ETXTBSY ("Text file busy"):
+/// either the spawn itself (errno 26 on Linux and macOS) or, for a shell
+/// that execs the binary, the shell's error message.
+fn text_file_busy(res: &std::io::Result<Output>) -> bool {
+    match res {
+        Err(e) => e.raw_os_error() == Some(26),
+        Ok(out) => {
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Text file busy")
+        }
+    }
+}
+
+/// Retry only replayable commands and return the last failure on exhaustion.
+fn run_retrying_etxtbsy(mut make: impl FnMut() -> Command) -> (std::io::Result<Output>, u32) {
+    let mut attempt = 1;
+    loop {
+        let res = make().output();
+        if attempt >= ETXTBSY_ATTEMPTS || !text_file_busy(&res) {
+            return (res, attempt);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10 * u64::from(attempt)));
+        attempt += 1;
+    }
+}
+
+#[test]
+fn fake_scripts_run_while_other_threads_spawn() {
+    let dir = test_support::TempDir::new("fake-spawn");
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let bin = dir.path();
+            scope.spawn(move || {
+                for i in 0..25 {
+                    let name = format!("fake-{worker}-{i}");
+                    write_fake(bin, &name, "echo ok\n");
+                    let out = Command::new(bin.join(name)).output().unwrap();
+                    assert!(out.status.success(), "{out:?}");
+                    assert_eq!(out.stdout, b"ok\n");
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retry_outlasts_a_busy_script() {
+    let dir = test_support::TempDir::new("busy-script");
+    write_fake(&dir, "busy", "echo ok\n");
+    let path = dir.join("busy");
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let busy = Command::new(&path).output();
+    assert!(text_file_busy(&busy), "{busy:?}");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(file);
+    });
+    let (res, attempts) = run_retrying_etxtbsy(|| {
+        let mut cmd = Command::new("bash");
+        cmd.args(["-c", r#""$1""#, "bash"]).arg(&path);
+        cmd
+    });
+    release.join().unwrap();
+    let out = res.unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"ok\n");
+    assert!(attempts > 1);
+
+    let (res, attempts) = run_retrying_etxtbsy(|| Command::new("false"));
+    assert!(!res.unwrap().status.success());
+    assert_eq!(attempts, 1);
+}
+
 /// Runs a workflow step `script` under bash in a scratch directory, with each
 /// `(name, body)` in `fakes` as an executable on PATH (`$FAKE_LOG` is the log
 /// file they can append to) and `envs` set. Returns the log lines and what the
@@ -530,7 +623,6 @@ fn run_step(
     envs: &[(&str, &str)],
     setup: impl FnOnce(&std::path::Path),
 ) -> (Vec<String>, String) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!(
         "yonk-step-{}-{}",
         std::process::id(),
@@ -545,9 +637,7 @@ fn run_step(
     let log = dir.join("fake.log");
     let outputs = dir.join("github_output");
     for (name, body) in fakes {
-        let p = bin.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}")).expect("write fake");
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_fake(&bin, name, body);
     }
     let path = format!(
         "{}:{}",
@@ -584,7 +674,6 @@ fn run_step(
 /// Runs the crates job's publish script for `tag` with fake `cargo` and
 /// `rustup` on PATH and a token set; returns every cargo command line.
 fn crates_commands_for_tag(tag: &str) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
     let release = read(".github/workflows/release.yml");
     let script = step_script(
         workflow_job(&release, "crates"),
@@ -603,24 +692,32 @@ fn crates_commands_for_tag(tag: &str) -> Vec<String> {
         ("cargo", "echo \"$*\" >> \"$FAKE_LOG\"\n"),
         ("rustup", "exit 0\n"),
     ] {
-        let p = bin.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}")).expect("write fake");
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_fake(&bin, name, body);
     }
     let path = format!(
         "{}:{}",
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let out = Command::new("bash")
-        .arg("-c")
-        .arg(&script)
-        .env("PATH", path)
-        .env("FAKE_LOG", &log)
-        .env("TAG", tag)
-        .env("CARGO_REGISTRY_TOKEN", "fake-token")
-        .output()
-        .expect("run bash");
+    let (out, _) = run_retrying_etxtbsy(|| {
+        // Fake cargo appends, so discard any commands from a partial run.
+        if let Err(err) = std::fs::remove_file(&log) {
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::NotFound,
+                "remove cargo log: {err}"
+            );
+        }
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg(&script)
+            .env("PATH", &path)
+            .env("FAKE_LOG", &log)
+            .env("TAG", tag)
+            .env("CARGO_REGISTRY_TOKEN", "fake-token");
+        cmd
+    });
+    let out = out.expect("run bash");
     assert!(
         out.status.success(),
         "crates script failed for {tag}:\n{}",
