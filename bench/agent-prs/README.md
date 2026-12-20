@@ -116,15 +116,50 @@ repo's `limit`, so rare agents are not crowded out by the common one.
 # Git only, no GitHub API: commit-only clones (--filter=tree:0) of every repo.
 python3 bench/agent-prs/collect.py --cache /tmp/yonk-agent-prs
 
-# By hand, with the REST API (lists PRs by author, branch and body):
+# By hand, with the REST API (lists the newest closed PRs and classifies them).
+# This REWRITES corpus.toml from API candidates alone: do not use it to grow the corpus.
 GITHUB_TOKEN=... python3 bench/agent-prs/collect.py --source api --pages 5
+
+# Grow Codex and Devin without touching existing entries (needs GITHUB_TOKEN;
+# search allows 30 requests a minute, the script paces itself):
+GITHUB_TOKEN=... python3 bench/agent-prs/collect.py --source api --append \
+    --agents codex,devin --pages 3 [--add-limit 10]
 ```
+
+`--append` loads the current `corpus.toml` and keeps every entry unchanged and in
+order. New entries go after them, only when both `(repo, pr)` and `(repo, merge)`
+are new, at most `--add-limit` (default 10) per repo, and never for a PR in
+`exclude.toml`. The file is written to `corpus.toml.tmp` and renamed, so a crash
+leaves no partial corpus. A repo whose API calls fail (403, 422, timeout) is
+reported and skipped. Rate limits are waited out (`Retry-After`, or until
+`X-RateLimit-Reset`, capped at 2 minutes); a plain 403 is not retried.
+
+With `--append`, candidates come from issue search, one query per qualifier:
+
+| Agent | Queries (`repo:<r> is:pr is:merged` plus) |
+| --- | --- |
+| Codex | `author:app/chatgpt-codex-connector`, `head:codex`, `"chatgpt.com/codex/tasks"` |
+| Devin | `author:app/devin-ai-integration`, `head:devin`, `"app.devin.ai/sessions"` |
+
+Search is fuzzy, so each hit is re-read with `GET /repos/<r>/pulls/<n>` and
+must pass `classify_pr`; a human PR whose title only mentions an agent, or
+whose branch is `codex-chat-fix`, is dropped. The usual safeguards still apply
+(excludes, shallow-cut check, backport check, `validate_entry`).
+
+Rebase guard: API mode reads a PR's `merge_commit_sha` from git. A one-parent
+commit counts as a squash merge only when its subject ends in `(#<pr>)` for
+that same PR; otherwise it may be a rebase merge (its parent is the previous
+rebased commit, not the target branch) or an edited title, and is dropped. A
+two-parent commit must be `Merge pull request #<pr> from ...`. Narrow beats wrong.
 
 Git mode needs about 3 minutes and a few hundred MB of cache. The clones are
 shallow (`--since`, default 2025-01-01). An entry whose base sits on the
 shallow cut is dropped, because its true merge-base could be older.
 
 Limits of git mode: Codex and Devin PRs are often squash-merged under the
-human's name with no trailer, so the API mode (rule 1, branch names of squash
-merges) finds more of them. That is why those two agents are the smallest
-groups here.
+human's name with no trailer, so git history alone misses many of them. That is
+why those two agents are the smallest groups here. `--source api --append
+--agents codex,devin` (above) targets them by author, branch and PR-body link;
+run it from an environment that can reach `api.github.com/repos/*` (the swarm
+sandbox proxy only allows the session's own repo) and then update the counts in
+"Current mix".
