@@ -5,6 +5,7 @@
 //!   (`self` and its form count), its generics and `where` clause, and its
 //!   return: the return type together with `async`, `const`, `unsafe` and
 //!   `extern` (an `async fn` returns a future).
+//! - Types, including aliases, track their type parameters and `where` clauses.
 //! - A `struct` or `union`: its fields that are visible outside the item
 //!   (`pub`, `pub(crate)`, `pub(super)`, `pub(in ..)`), tuple fields named
 //!   `0`, `1`, ... Every field of a struct is required, since a struct
@@ -16,7 +17,7 @@
 //!   implementation must provide it. A method's parameters are also its own
 //!   contract (`Store.get`), so a changed required method is reported on
 //!   both: implementations and callers both break.
-//! - `const`, `static`, `type`, `mod`, `macro_rules!`: removal, rename and
+//! - `const`, `static`, `mod`, `macro_rules!`: removal, rename and
 //!   visibility only.
 //!
 //! Visibility: `pub` is above `pub(crate)`/`pub(super)`/`pub(in ..)`, which
@@ -55,6 +56,9 @@ pub(super) fn item(node: Node, src: &str, inherited: Inherited, out: &mut Vec<Co
             let required = node.kind() == "struct_item";
             let fields = body.map_or_else(Vec::new, |b| fields(b, src, required));
             push(out, name, src, h, exposure, Shape::Fields(fields));
+            if let Some(c) = out.last_mut() {
+                c.generics = type_generics(node, src);
+            }
         }
         "enum_item" => {
             let Some(name) = name else { return };
@@ -62,6 +66,9 @@ pub(super) fn item(node: Node, src: &str, inherited: Inherited, out: &mut Vec<Co
             let h = head(node, body, src);
             let variants = body.map_or_else(Vec::new, |b| variants(b, src));
             push(out, name, src, h, exposure, Shape::Fields(variants));
+            if let Some(c) = out.last_mut() {
+                c.generics = type_generics(node, src);
+            }
         }
         "trait_item" => {
             let Some(name) = name else { return };
@@ -75,6 +82,9 @@ pub(super) fn item(node: Node, src: &str, inherited: Inherited, out: &mut Vec<Co
                 item(m, src, Some(exposure), out);
             }
             push(out, name, src, h, exposure, Shape::Fields(members));
+            if let Some(c) = out.last_mut() {
+                c.generics = type_generics(node, src);
+            }
         }
         "impl_item" => {
             // A trait impl's methods are as public as the trait; we can't
@@ -105,6 +115,11 @@ pub(super) fn item(node: Node, src: &str, inherited: Inherited, out: &mut Vec<Co
             if let Some(name) = name {
                 let h = head(node, None, src);
                 push(out, name, src, h, exposure, Shape::Value);
+                if node.kind() == "type_item" {
+                    if let Some(c) = out.last_mut() {
+                        c.generics = type_generics(node, src);
+                    }
+                }
             }
         }
         "macro_definition" => {
@@ -115,6 +130,20 @@ pub(super) fn item(node: Node, src: &str, inherited: Inherited, out: &mut Vec<Co
         }
         _ => {}
     }
+}
+
+fn type_generics(node: Node, src: &str) -> Option<String> {
+    let parts: Vec<_> = node
+        .child_by_field_name("type_parameters")
+        .into_iter()
+        .chain(
+            named_children(node)
+                .into_iter()
+                .filter(|ch| ch.kind() == "where_clause"),
+        )
+        .map(|ch| tokens(ch, src))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" ; "))
 }
 
 /// `pub` -> public, `pub(crate)` and the like -> crate, none or
@@ -296,6 +325,66 @@ mod tests {
 
     /// (case, base, tip, expected changes)
     const CASES: &[Case] = &[
+        (
+            "struct parameter",
+            "pub struct S<T> {}\n",
+            "pub struct S<T, U> {}\n",
+            &[("S", Params)],
+        ),
+        (
+            "struct bound",
+            "pub struct S<T> {}\n",
+            "pub struct S<T: Clone> {}\n",
+            &[("S", Params)],
+        ),
+        (
+            "struct where",
+            "pub struct S<T> {}\n",
+            "pub struct S<T> where T: Copy {}\n",
+            &[("S", Params)],
+        ),
+        (
+            "tuple where",
+            "pub struct S<T>(pub T);\n",
+            "pub struct S<T>(pub T) where T: Copy;\n",
+            &[("S", Params)],
+        ),
+        (
+            "enum parameter",
+            "pub enum E<T> { A(T) }\n",
+            "pub enum E<T, U> { A(T) }\n",
+            &[("E", Params)],
+        ),
+        (
+            "trait parameter",
+            "pub trait T { fn f(); }\n",
+            "pub trait T<A> { fn f(); }\n",
+            &[("T", Params)],
+        ),
+        (
+            "alias parameter",
+            "pub type R<T> = T;\n",
+            "pub type R<T, X> = T;\n",
+            &[("R", Params)],
+        ),
+        (
+            "union bound",
+            "pub union U<T> { pub x: T }\n",
+            "pub union U<T: Copy> { pub x: T }\n",
+            &[("U", Params)],
+        ),
+        (
+            "lifetime and field",
+            "pub struct S { pub a: &'static str }\n",
+            "pub struct S<'a> { pub a: &'a str }\n",
+            &[("S", Params), ("S", Fields)],
+        ),
+        (
+            "generic formatting",
+            "pub struct S<T,U> {}\n",
+            "pub struct S< T /*x*/, U > {}\n",
+            &[],
+        ),
         (
             "param added",
             "pub fn f(a: u8) -> u8 {\n    a\n}\n",
@@ -483,6 +572,24 @@ mod tests {
         assert_eq!(got[0].kind, Renamed);
         assert_eq!(got[0].entity, "compute_total");
         assert_eq!(got[0].new_name.as_deref(), Some("sum_items"));
+    }
+
+    #[test]
+    fn generic_signatures() {
+        let got = contract_changes(
+            "lib.rs",
+            "pub struct S<T> {}\n",
+            "pub struct S<T, U> {}\n",
+            None,
+        )
+        .unwrap_or_else(|e| match e {});
+        let [change] = got.as_slice() else {
+            panic!("{got:?}")
+        };
+        assert_eq!(change.kind, Params);
+        assert_eq!(change.before.as_deref(), Some("pub struct S<T> {}"));
+        assert_eq!(change.after.as_deref(), Some("pub struct S<T, U> {}"));
+        assert_eq!(change.fields, None);
     }
 
     #[test]

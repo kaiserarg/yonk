@@ -68,7 +68,7 @@ pub const MAX_SIGNATURE_CHARS: usize = 160;
 #[serde(rename_all = "snake_case")]
 pub enum ContractKind {
     /// Parameters: count, names, types, required/optional or defaults (and
-    /// type parameters).
+    /// type parameters of a function or type).
     Params,
     /// The return type annotation.
     ReturnType,
@@ -336,7 +336,11 @@ fn compare_group(
             })
             .collect()
     };
-    if params(&old) != params(&new) {
+    let generics_changed = old
+        .iter()
+        .map(|c| &c.generics)
+        .ne(new.iter().map(|c| &c.generics));
+    if params(&old) != params(&new) || generics_changed {
         push(ContractKind::Params, after.clone());
     }
     if rets(&old) != rets(&new) {
@@ -367,6 +371,12 @@ fn compare(
         })
     };
     if !o_ambiguous && !n_ambiguous {
+        if oc.generics != nc.generics
+            && !matches!(oc.shape, Shape::Callable { .. })
+            && !matches!(nc.shape, Shape::Callable { .. })
+        {
+            push(ContractKind::Params, None);
+        }
         match (&oc.shape, &nc.shape) {
             (
                 Shape::Callable {
@@ -503,6 +513,8 @@ struct Contract {
     /// How visible it is; higher is more visible. Only a drop is reported.
     exposure: u8,
     positional: bool,
+    /// Type parameters and `where` clause of a type, as tokens.
+    generics: Option<String>,
     shape: Shape,
 }
 
@@ -661,6 +673,7 @@ fn push(out: &mut Vec<Contract>, name: Node, src: &str, head: String, exposure: 
         head,
         exposure,
         positional: false,
+        generics: None,
         shape,
     });
 }
