@@ -1,0 +1,8 @@
+pallets/flask merge 6a2f545 (https://github.com/pallets/flask/commit/6a2f545bfd8ed31e19066a299296917e034aca58), file src/flask/cli.py
+
+Base 1d4974726455, ours 36e4a824, theirs 30d1c5d6.
+
+Git conflicts only on the CertParamType class header. Yonk keeps the
+[t.Any] subscript from ours and the type ignore comment from theirs.
+The ignore is redundant, but no code is lost or duplicated. The human
+merge kept the header from theirs. Both results otherwise match ours.
