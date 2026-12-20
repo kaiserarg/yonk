@@ -358,6 +358,11 @@ lives on a throwaway branch and only the tag points at it.
 VERSION=0.0.1-rc.1
 ```
 
+Use the next unused rc (`git ls-remote --tags origin 'v0.0.1-rc*'`); never
+reuse one (8.5). The tag must contain `-rc`: both npm jobs only dry-run for
+`*-rc*` tags, so any other pre-release suffix (`-beta`, say) or a typo such as
+`v0.0.1rc1` would really publish to npm (the `next` dist-tag).
+
 ### 8.1 crates.io is not published
 
 crates.io versions are permanent (they can only be yanked), so the `crates`
@@ -394,6 +399,16 @@ before `yonk-core` is on crates.io. Each `npm pack` must list 3 files
 (`package.json`, `README.md`, and `bin/yonk` or `bin/yonk.js`) at version
 `0.0.1-rc.1`.
 
+Dry-run the `yonk-node` staging too (build the addon first with
+`cargo build --release -p yonk-node --features napi`, then point the key at
+the built library, `target/release/libyonk_node.so` on Linux):
+
+```sh
+node --test npm/test/yonk-node.test.mjs
+rm -rf /tmp/yonk-node-dry && node npm/scripts/stage-node.mjs --version "$VERSION" --out /tmp/yonk-node-dry linux-x64-gnu=target/release/libyonk_node.so
+for d in /tmp/yonk-node-dry/*/; do (cd "$d" && npm pack --dry-run); done
+```
+
 ### 8.3 Bump on a throwaway branch, tag it, push the tag
 
 ```sh
@@ -427,8 +442,21 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    nothing (8.1); `publish to npm` passes with the release-candidate notice
    and seven `npm publish ... --tag next --dry-run` runs, platform packages
    first and `yonk-cli` last (or with the missing-`NPM_TOKEN` warning), and
-   publishes nothing (8.1); `publish the runner image` passes with the
+   publishes nothing (8.1); the seven `yonk-node (<key>)` jobs pass (below);
+   `publish yonk-node to npm` passes with the release-candidate notice and
+   runs `npm publish --dry-run --tag next` on every `@yonk-cli/node-*`
+   package first and `yonk-node` last (or ends with the missing-`NPM_TOKEN`
+   warning); `publish the runner image` passes with the
    pre-release notice and its smoke test prints `yonk 0.0.1-rc.1`.
+
+   The `yonk-node` legs are the point of the tag for two keys that nothing
+   outside a tag run has ever executed: `linux-x64-musl` (built in
+   `rust:1-alpine` on `ubuntu-latest`) and `linux-arm64-musl` (built in Alpine
+   on `ubuntu-24.04-arm`, the only native arm64 Linux runner). Each leg with a
+   smoke test must print `yonk-node smoke test: <strategy>`. `linux-arm64-gnu`
+   is cross-compiled on x86_64 and has no smoke test. `node-build` uses
+   `fail-fast: true`, so one failing leg cancels the others; re-run only the
+   failed jobs with `gh run rerun --failed`.
 2. **Release page.** It is marked *Pre-release*, titled `Yonk v0.0.1-rc.1`,
    and has exactly 11 assets: five archives (`yonk-<target>.tar.gz` for the
    four Unix targets, `yonk-x86_64-pc-windows-msvc.zip`), one `.sha256`
@@ -442,7 +470,24 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    unzip -l "/tmp/yonk-v$VERSION/yonk-x86_64-pc-windows-msvc.zip"     # yonk.exe at the root
    ```
 
-3. **Binaries.** On each machine you have, the archive for it runs and prints
+   `node-addon-<key>` are workflow artifacts, not release assets, so the
+   asset count stays 11.
+
+3. **yonk-node addons.** Download the seven `node-addon-<key>` artifacts and
+   check each `.node`:
+
+   ```sh
+   rm -rf /tmp/yonk-node-addons && gh run download <run-id> --repo kaiserarg/yonk --pattern 'node-addon-*' --dir /tmp/yonk-node-addons
+   file /tmp/yonk-node-addons/*/yonk.*.node
+   ```
+
+   `file` must show the right architecture for each key (x86-64, ARM aarch64,
+   Mach-O, PE32+) and, on Linux, musl vs glibc (the musl ones name
+   `ld-musl-*` as interpreter). Each must be a *dynamic* library ("shared
+   object"/"dynamically linked"): the musl legs build with `-crt-static`, and
+   a static or wrong-architecture library would fail to load.
+
+4. **Binaries.** On each machine you have, the archive for it runs and prints
    `yonk 0.0.1-rc.1`. At least Linux x86_64 and one macOS; `file` shows the
    right architecture for the rest:
 
@@ -450,7 +495,7 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    mkdir -p /tmp/yonk-rc-bin && for f in "/tmp/yonk-v$VERSION"/*.tar.gz; do t=$(basename "$f" .tar.gz); mkdir -p "/tmp/yonk-rc-bin/$t" && tar -xzf "$f" -C "/tmp/yonk-rc-bin/$t" && file "/tmp/yonk-rc-bin/$t/yonk"; done
    ```
 
-4. **install.sh** with an explicit version (the default `latest` must not see
+5. **install.sh** with an explicit version (the default `latest` must not see
    the pre-release):
 
    ```sh
@@ -458,7 +503,7 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    "/tmp/yonk-install-$VERSION/yonk" --version
    ```
 
-5. **crates.io and npm** have no `0.0.1-rc.1` (8.1); `npm view` must fail
+6. **crates.io and npm** have no `0.0.1-rc.1` (8.1); `npm view` must fail
    with `E404`. The runner image is pushed as `0.0.1-rc.1` and `latest` does
    not move (delete the package version afterwards under Packages >
    `yonk-runner` on GitHub):
@@ -469,7 +514,7 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    docker run --rm --network none --entrypoint yonk "ghcr.io/kaiserarg/yonk-runner:$VERSION" --version
    ```
 
-6. **Homebrew formula renders** from the real `SHA256SUMS` (do not push it to
+7. **Homebrew formula renders** from the real `SHA256SUMS` (do not push it to
    the tap):
 
    ```sh
