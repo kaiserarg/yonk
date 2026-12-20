@@ -144,8 +144,7 @@ mod tests {
 
     #[test]
     fn tool_edits_a_file() {
-        let dir = std::env::temp_dir().join(format!("yonk-mcp-edit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::TempDir::new("mcp-edit");
         let file = dir.join("a.py");
         std::fs::write(&file, "def f():\n    return 1\n").unwrap();
         let target = format!("{}::f", file.display());
@@ -161,13 +160,11 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "def f():\n    return 1\n"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn tool_patches_with_drift() {
-        let dir = std::env::temp_dir().join(format!("yonk-mcp-patch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::TempDir::new("mcp-patch");
         let file = dir.join("a.go");
         let src = "package p\n\nfunc F() int {\n\tx := 1\n\treturn x\n}\n";
         std::fs::write(&file, src).unwrap();
@@ -184,6 +181,5 @@ mod tests {
         let err = edit_tool(&json!({"target": target, "op": "patch", "old": "x", "new": "y"}))
             .unwrap_err();
         assert!(err.contains("places"), "{err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -122,9 +122,7 @@ fn fake_brew(dir: &Path) -> PathBuf {
 #[cfg(unix)]
 #[test]
 fn audit_script_audits_a_copy_of_the_formula_from_a_temp_tap() {
-    let dir = std::env::temp_dir().join(format!("yonk-hbcore-audit-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_support::TempDir::new("hbcore-audit");
     let brew = fake_brew(&dir);
 
     let out = Command::new("sh")
@@ -169,15 +167,12 @@ fn audit_script_audits_a_copy_of_the_formula_from_a_temp_tap() {
         placeholder,
         "placeholder note mismatch:\n{stdout}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
 #[test]
 fn audit_script_fails_when_brew_audit_fails() {
-    let dir = std::env::temp_dir().join(format!("yonk-hbcore-auditfail-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_support::TempDir::new("hbcore-auditfail");
     // A stand-in whose `brew audit` reports a problem.
     let brew = dir.join("brew");
     std::fs::write(
@@ -202,5 +197,4 @@ fn audit_script_fails_when_brew_audit_fails() {
         "audit.sh passed a failing brew audit"
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("brew audit failed"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
