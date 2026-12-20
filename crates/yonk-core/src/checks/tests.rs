@@ -1236,3 +1236,119 @@ fn rebound_import_not_reported_by_check_merge() {
         }
     }
 }
+
+fn express_rival_cases() -> [String; 3] {
+    let dir = crate::test_support::manifest_dir()
+        .join("../../tests/fixtures/js_describe_rival_case_adds_conflict");
+    ["base", "ours", "theirs"]
+        .map(|v| std::fs::read_to_string(dir.join(format!("{v}.js"))).expect("Express fixture"))
+}
+
+#[test]
+fn rival_test_adds_linked_to_a_cross_file_conflict() {
+    use super::crossfile_conflicts::{RivalTests, RunLog};
+    let [base, ours, theirs] = express_rival_cases();
+    let fixture = [base.as_str(), ours.as_str(), theirs.as_str()];
+    let path = "test/res.clearCookie.js";
+    let entity = "res.clearCookie";
+    let conflict = "lib/response.js";
+    let code: &[(&str, &str)] = &[(conflict, entity)];
+    let edits = [
+        "context('cookies', () => {\ntest('café', () => clearCookie(0))\n})",
+        "context('cookies', () => {\ntest('café', () => clearCookie(1))\n})",
+        "context('cookies', () => {\ntest('café', () => clearCookie(2))\n})",
+    ];
+    for (name, file, conflicts, [base, ours, theirs], expected) in [
+        (
+            "express",
+            path,
+            code,
+            fixture,
+            Some((
+                ".clearCookie(name, options)",
+                "should set expires when passed",
+                "should ignore maxAge",
+            )),
+        ),
+        ("clean", path, &[][..], fixture, None),
+        (
+            "unrelated",
+            path,
+            &[("lib/router.js", "Router.handle")][..],
+            fixture,
+            None,
+        ),
+        ("same file", path, &[(path, entity)][..], fixture, None),
+        ("one side", path, code, [&base, &ours, &base], None),
+        ("identical", path, code, [&base, &ours, &ours], None),
+        (
+            "different blocks",
+            path,
+            code,
+            [
+                "",
+                edits[1],
+                "context('other', () => {\nit('other', () => clearCookie())\n})",
+            ],
+            None,
+        ),
+        (
+            "one reference",
+            path,
+            code,
+            [
+                "",
+                edits[1],
+                "context('cookies', () => {\nit('other', () => noop())\n})",
+            ],
+            None,
+        ),
+        ("docs", "History.md", code, fixture, None),
+        ("go", "x.go", code, fixture, None),
+        (
+            "changed",
+            "x.ts",
+            code,
+            edits,
+            Some(("cookies", "café", "café")),
+        ),
+        (
+            "unterminated",
+            "x.tsx",
+            code,
+            [
+                "",
+                edits[1],
+                "context('cookies', () => {\nit('abc\nclearCookie()",
+            ],
+            None,
+        ),
+        ("empty", path, code, ["", "", ""], None),
+    ] {
+        let log = RunLog {
+            conflicts: conflicts
+                .iter()
+                .map(|&(p, e)| (p.into(), e.into()))
+                .collect(),
+            ..Default::default()
+        };
+        let result = log.rival_tests(file, base, ours, theirs);
+        assert_eq!(
+            result,
+            expected.map(|(block, ours, theirs)| RivalTests {
+                block: block.into(),
+                ours: ours.into(),
+                theirs: theirs.into(),
+                conflict: conflict.into(),
+                entity: entity.into(),
+            }),
+            "{name}"
+        );
+        if let Some(pair) = result {
+            let message = pair.message(file);
+            for part in [file, &pair.ours, &pair.theirs, entity, conflict] {
+                assert!(message.contains(part), "{name}: {message}");
+            }
+        }
+    }
+}

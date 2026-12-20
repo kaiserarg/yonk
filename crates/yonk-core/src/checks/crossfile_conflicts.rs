@@ -436,3 +436,139 @@ mod tests {
         assert_eq!(RunLog::parse(&junk), Some(log));
     }
 }
+
+/// Two tests whose added lines use the same conflicted entity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RivalTests {
+    pub block: String,
+    pub ours: String,
+    pub theirs: String,
+    pub conflict: String,
+    pub entity: String,
+}
+
+impl RivalTests {
+    /// Describe the pair for review alongside the implementation conflict.
+    pub fn message(&self, path: &str) -> String {
+        format!("{path}: ours adds test `{}` and theirs adds test `{}` in `{}`; both use `{}`, which conflicts in {}: review them together",
+            self.ours, self.theirs, self.block, self.entity, self.conflict)
+    }
+}
+
+impl RunLog {
+    /// Find the first rival pair in source order, independent of how the test file merged.
+    pub fn rival_tests(
+        &self,
+        path: &str,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Option<RivalTests> {
+        use crate::Language;
+        if self.conflicts.is_empty()
+            || ours == theirs
+            || !matches!(
+                Language::from_path(std::path::Path::new(path)),
+                Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
+            )
+        {
+            return None;
+        }
+        let old = base.lines().map(str::trim).collect();
+        let theirs = side_tests(&old, theirs);
+        for a in side_tests(&old, ours) {
+            for b in &theirs {
+                if a.block != b.block || (a.title == b.title && a.lines == b.lines) {
+                    continue;
+                }
+                let used = a.ids.intersection(&b.ids).cloned().collect();
+                if let Some((file, entity)) = self.conflict_used_by(path, &used) {
+                    return Some(RivalTests {
+                        block: a.block.into(),
+                        ours: a.title.into(),
+                        theirs: b.title.into(),
+                        conflict: file.into(),
+                        entity: entity.into(),
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+struct SideTest<'a> {
+    block: &'a str,
+    title: &'a str,
+    // Literal-only edits can have identical identifiers.
+    lines: Vec<&'a str>,
+    ids: BTreeSet<String>,
+}
+
+fn side_tests<'a>(old: &std::collections::HashSet<&str>, side: &'a str) -> Vec<SideTest<'a>> {
+    let mut tests = Vec::new();
+    let mut block = None;
+    let mut current: Option<&mut SideTest> = None;
+    let mut test_indent = 0;
+    for raw in side.lines() {
+        let line = raw.trim();
+        if let Some(call) = ["describe(", "context(", "suite("]
+            .into_iter()
+            .find_map(|p| line.strip_prefix(p))
+        {
+            block = call_title(call);
+            current = None;
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        let declaration = line
+            .strip_prefix("it(")
+            .or_else(|| line.strip_prefix("test("));
+        if let Some(call) = declaration {
+            current = None;
+            if let Some((block, title)) = block.zip(call_title(call)) {
+                tests.push(SideTest {
+                    block,
+                    title,
+                    lines: Vec::new(),
+                    ids: BTreeSet::new(),
+                });
+                current = tests.last_mut();
+                test_indent = indent;
+            }
+        }
+        let Some(test) = current.as_mut() else {
+            continue;
+        };
+        if !line.is_empty() && !old.contains(line) {
+            test.lines.push(line);
+            identifiers(line, &mut test.ids);
+        }
+        // A deeper closing line can belong to a nested callback.
+        let inline = declaration.is_some() && line.trim_end_matches(';').ends_with(')');
+        if inline || (indent <= test_indent && line.starts_with("})")) {
+            current = None;
+        }
+    }
+    tests.retain(|test| !test.ids.is_empty());
+    tests
+}
+
+fn call_title(args: &str) -> Option<&str> {
+    let mut chars = args.trim_start().chars();
+    let quote = chars.next()?;
+    if !matches!(quote, '\'' | '"' | '`') {
+        return None;
+    }
+    let title = chars.as_str();
+    let mut chars = title.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == quote {
+            return title.get(..i);
+        }
+        if c == '\\' {
+            chars.next();
+        }
+    }
+    None
+}
