@@ -6,6 +6,7 @@
 //!   the return type together with its `throws` clause (a new checked
 //!   exception breaks callers like a new return type). Overloads are
 //!   numbered by the tiler (`get`, `get#2`) and compared as a group.
+//! - Classes, records and interfaces also track their type parameters.
 //! - A class: its non-private fields, keyed by `static`, type and name. A
 //!   field is never required: a constructor, not the caller, sets it.
 //! - A record: its components, all required (the canonical constructor
@@ -79,6 +80,9 @@ pub(super) fn decl(node: Node, src: &str, scope: Scope, out: &mut Vec<Contract>)
             push(out, name, src, h, exposure, Shape::Fields(fields));
             if let Some(c) = out.last_mut() {
                 c.positional = node.kind() == "record_declaration";
+                c.generics = node
+                    .child_by_field_name("type_parameters")
+                    .map(|tp| tokens(tp, src));
             }
         }
         "interface_declaration" | "annotation_type_declaration" => {
@@ -88,6 +92,11 @@ pub(super) fn decl(node: Node, src: &str, scope: Scope, out: &mut Vec<Contract>)
                 member(m, src, Scope::Interface, &mut fields, out);
             }
             push(out, name, src, h, exposure, Shape::Fields(fields));
+            if let Some(c) = out.last_mut() {
+                c.generics = node
+                    .child_by_field_name("type_parameters")
+                    .map(|tp| tokens(tp, src));
+            }
         }
         _ => {}
     }
@@ -387,6 +396,30 @@ mod tests {
 
     /// (case, whole base file, whole tip file, expected changes)
     const FILE_CASES: &[Case] = &[
+        (
+            "class parameter",
+            "class Box<T> {}\n",
+            "class Box<T, U> {}\n",
+            &[("Box", Params)],
+        ),
+        (
+            "interface bound",
+            "interface I<T> {}\n",
+            "interface I<T extends Number> {}\n",
+            &[("I", Params)],
+        ),
+        (
+            "record parameter",
+            "record P<T>(T x) {}\n",
+            "record P<T, U>(T x) {}\n",
+            &[("P", Params)],
+        ),
+        (
+            "generic formatting",
+            "class Box<T,U> {}\n",
+            "class Box< T /*x*/, U > {}\n",
+            &[],
+        ),
         (
             "interface abstract method added",
             "interface I {\n    int f(int a);\n}\n",
