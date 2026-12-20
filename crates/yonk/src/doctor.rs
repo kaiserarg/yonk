@@ -14,11 +14,9 @@
 //! - `attributes`: `git check-attr merge` maps every MVP extension to `yonk`,
 //!   which covers `.gitattributes`, `info/attributes` and the global file, and
 //!   reports extensions that are missing or overridden by a later line. It
-//!   also warns when yonk's block in the root `.gitattributes` is stale: it
-//!   differs from what `yonk setup` would write now for the repo's own lines
-//!   above it (bead yonk-saz0). A block from before yonk-9m6a, for one, does
-//!   not repeat the repo's `-merge` lines, so Yonk still merges those files
-//!   until `yonk setup` is re-run.
+//!   also checks for stale yonk blocks in the root `.gitattributes`,
+//!   `info/attributes` and the global attributes file (yonk-saz0, yonk-yb0d).
+//!   An info block must repeat the repo's merge exclusions or it overrides them.
 //! - `version`: this binary's version, and the driver binary's when it differs.
 //!   The driver's `--version` gets [`VERSION_TIMEOUT`]; one that hangs is
 //!   killed and reported as a warning (it would hang every merge too).
@@ -370,7 +368,7 @@ fn check_attributes(top: Option<&Path>) -> Check {
     };
     let git = Git { cwd: top };
     // Probe a file per extension at the top of the work tree; check-attr
-    // applies .gitattributes, info/attributes and the global file in order.
+    // applies the global file, .gitattributes and info/attributes in order.
     let probes: Vec<String> = MVP_EXTS
         .iter()
         .map(|e| format!("yonk-doctor-probe.{e}"))
@@ -403,13 +401,43 @@ fn check_attributes(top: Option<&Path>) -> Check {
             Mapping::Overridden(v) => overridden.push(format!("*.{ext} (merge={v})")),
         }
     }
-    // A file that cannot be read (absent, not UTF-8) has no block to judge.
-    let stale = std::fs::read_to_string(top.join(".gitattributes"))
-        .ok()
-        .and_then(|text| stale_block(&text));
+    let mut stale = Vec::new();
+    let mut fixes = Vec::new();
+    let root = top.join(".gitattributes");
+    let inherited = std::fs::read_to_string(&root).unwrap_or_default();
+    if let Some(detail) = stale_block(".gitattributes", "", &inherited) {
+        stale.push(detail);
+        fixes.push("rerun `yonk setup`".to_owned());
+    }
+    let mut checked = vec![root];
+    if let Some((0, label)) = git.run(&["rev-parse", "--git-path", "info/attributes"]) {
+        let path = top.join(&label);
+        if let Some(detail) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| stale_block(&label, &inherited, &text))
+        {
+            stale.push(detail);
+            fixes.push(format!("update or remove the yonk block in {label} (`yonk setup` writes .gitattributes, not this file)"));
+        }
+        checked.push(path);
+    }
+    if let Some(label) = global_attributes_path(&git) {
+        let path = top.join(&label);
+        let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+        let global = canonical(&path);
+        if !checked.iter().any(|p| canonical(p) == global) {
+            if let Some(detail) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| stale_block(&label.to_string_lossy(), "", &text))
+            {
+                stale.push(detail);
+                fixes.push("rerun `yonk setup --global`".to_owned());
+            }
+        }
+    }
     if missing.is_empty() && overridden.is_empty() {
-        if let Some(stale) = stale {
-            return Check::bad(NAME, Status::Warn, stale, "rerun `yonk setup`");
+        if !stale.is_empty() {
+            return Check::bad(NAME, Status::Warn, stale.join("; "), fixes.join("; "));
         }
         return Check::ok(
             NAME,
@@ -443,23 +471,34 @@ fn check_attributes(top: Option<&Path>) -> Check {
 /// How many lines of each kind a stale-block detail names before `and N more`.
 const STALE_LIST_MAX: usize = 5;
 
-/// Why yonk's block in the root attributes file `text` is stale, or `None`
-/// when there is no block or it is exactly what `yonk setup` would write
-/// now. The block depends on the repo's lines above it (their `-merge`,
-/// `merge=binary`, union and custom-driver lines are repeated after Yonk's
-/// lines so they still win) and on this yonk's routing lines, so a block
-/// written before either changed no longer says what setup means.
-pub(crate) fn stale_block(text: &str) -> Option<String> {
+fn global_attributes_path(git: &Git<'_>) -> Option<PathBuf> {
+    if let Some((0, path)) = git.run(&["config", "--path", "--get", "core.attributesFile"]) {
+        if !path.is_empty() {
+            return Some(path.into());
+        }
+    }
+    let dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let config = dir("XDG_CONFIG_HOME").or_else(|| dir("HOME").map(|home| home.join(".config")))?;
+    Some(config.join("git/attributes"))
+}
+
+/// Compare a complete block with setup's output for all preceding rules.
+pub(crate) fn stale_block(file: &str, inherited: &str, text: &str) -> Option<String> {
     let (before, after) = crate::setup::split_block(text)?;
-    let expected = crate::setup::install_block(text);
-    if expected == text {
+    let mut ctx = inherited.to_owned();
+    if !ctx.is_empty() && !ctx.ends_with('\n') {
+        ctx.push('\n');
+    }
+    ctx.push_str(before);
+    let expected = crate::setup::block(&ctx);
+    let installed = &text[before.len()..text.len() - after.len()];
+    if installed == expected {
         return None;
     }
-    // `install_block` replaces the block in place, keeping `before` and `after`.
-    let installed = &text[before.len()..text.len() - after.len()];
-    let expected = expected
-        .get(before.len()..expected.len().saturating_sub(after.len()))
-        .unwrap_or_default();
     let lines = |block: &str| -> Vec<String> {
         block
             .lines()
@@ -468,8 +507,8 @@ pub(crate) fn stale_block(text: &str) -> Option<String> {
             .map(str::to_owned)
             .collect()
     };
-    let (installed, expected) = (lines(installed), lines(expected));
-    let kept = crate::bench::attrs::MergeAttrs::parse(before).kept_lines();
+    let (installed, expected) = (lines(installed), lines(&expected));
+    let kept = crate::bench::attrs::MergeAttrs::parse(&ctx).kept_lines();
     let kept: Vec<&str> = kept.lines().collect();
     let (mut unrepeated, mut lacking) = (Vec::new(), Vec::new());
     for line in expected.iter().filter(|l| !installed.contains(l)) {
@@ -505,7 +544,7 @@ pub(crate) fn stale_block(text: &str) -> Option<String> {
         parts.push("its lines differ in order or layout".to_owned());
     }
     Some(format!(
-        "the yonk block in .gitattributes is stale against the lines above it ({})",
+        "the yonk block in {file} is stale against the lines above it ({})",
         parts.join("; ")
     ))
 }
@@ -848,6 +887,29 @@ mod tests {
         // A block written by a yonk before yonk-9m6a: Yonk's routing lines only.
         let old_block = install_block("");
         let current = install_block("package-lock.json -merge\n*.png binary\n");
+        let info = ".git/info/attributes";
+        let rule = "package-lock.json -merge\n";
+        let detail = stale_block(info, rule, &old_block).unwrap();
+        for needle in [info, "does not repeat", rule.trim()] {
+            assert!(detail.contains(needle), "{detail}");
+        }
+        for inherited in [rule, &current] {
+            assert_eq!(
+                stale_block(info, inherited, &crate::setup::block(inherited)),
+                None
+            );
+        }
+        assert_eq!(
+            stale_block(
+                info,
+                rule.trim(),
+                &format!(
+                    "*.png binary\n{}",
+                    crate::setup::block("package-lock.json -merge\n*.png binary\n")
+                )
+            ),
+            None
+        );
         // (name, attributes file, Some(needles in the detail) or None for fresh)
         let cases: Vec<(&str, String, Option<&[&str]>)> = vec![
             ("no file content", String::new(), None),
@@ -898,7 +960,7 @@ mod tests {
             ),
         ];
         for (name, text, want) in cases {
-            let got = stale_block(&text);
+            let got = stale_block(".gitattributes", "", &text);
             match (want, got) {
                 (None, None) => {}
                 (Some(needles), Some(detail)) => {
