@@ -63,6 +63,8 @@ mod ecma_classes; // bead yonk-gcah
 mod ecma_config;
 mod ecma_glob;
 mod explain;
+#[cfg(test)]
+mod fingerprint; // bead yonk-uftk: unit tests only; build.rs includes the file
 pub mod flaky; // bead yonk-85m.4
 pub mod go; // `test_functions`: bead yonk-85m.12
 mod graph;

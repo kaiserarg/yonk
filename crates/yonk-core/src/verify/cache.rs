@@ -8,9 +8,11 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-/// Bump when the scan format or the scanners' output changes, so stale
-/// scans are never reused.
-const VERSION: u32 = 34;
+/// The cache version: a fingerprint of the scanner, parser and manifest
+/// sources, computed by `build.rs` (see `fingerprint.rs`). There is nothing to
+/// bump: any change to those sources, a tree-sitter grammar bump included,
+/// invalidates the cache, and parallel changes never share a version.
+pub(super) const VERSION: &str = env!("YONK_SCAN_FINGERPRINT");
 
 /// Entries kept from earlier builds (other worktrees, other branches) on top
 /// of the ones the current build used.
@@ -18,7 +20,7 @@ const MAX_ENTRIES: usize = 50_000;
 
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
-    version: u32,
+    version: String,
     entries: HashMap<String, Option<FileScan>>,
 }
 
@@ -59,7 +61,7 @@ pub(super) fn save(
         used.entry(k).or_insert(v);
     }
     let file = CacheFile {
-        version: VERSION,
+        version: VERSION.to_string(),
         entries: used,
     };
     let text = serde_json::to_string(&file).map_err(io::Error::other)?;

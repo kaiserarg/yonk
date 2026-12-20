@@ -915,6 +915,25 @@ fn skips_dependency_and_hidden_dirs() {
 }
 
 #[test]
+fn cache_version_is_a_fingerprint_and_other_versions_load_empty() {
+    let (pkg, hash) = cache::VERSION.rsplit_once('-').expect("<pkg>-<hash>");
+    assert_eq!(pkg, env!("CARGO_PKG_VERSION"));
+    assert!(hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    let dir = std::env::temp_dir().join(format!("yonk-cache-version-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("cache.json");
+    for old in ["34", "\"other\""] {
+        std::fs::write(&file, format!("{{\"version\":{old},\"entries\":{{}}}}")).unwrap();
+        assert!(cache::load(&file).is_empty());
+    }
+    let entries = HashMap::from([("k".to_string(), None)]);
+    cache::save(&file, entries, HashMap::new()).unwrap();
+    assert_eq!(cache::load(&file).len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cache_is_reused_and_survives_corruption() {
     let repo = Scratch::new(
         "cache",
