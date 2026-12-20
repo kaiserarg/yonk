@@ -249,7 +249,15 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
     Some(out)
 }
 
+/// Prose punctuation: a word ending in it may belong to text around the list.
+fn prose_end(w: &str) -> bool {
+    w.trim_end_matches([',', ' ']).ends_with([':', '.'])
+}
+
 /// Find complete items on either side of a separator in multi-word mode.
+/// Each must be certain to start and end on an item boundary: the left one
+/// may not run back through leading text, and neither may run through words
+/// that end prose (`:` or `.`).
 fn neighbours(bw: &[&str], g: usize) -> Option<(String, String)> {
     let mut start = g.checked_sub(1)?;
     item(bw.get(start)?)?;
@@ -260,10 +268,16 @@ fn neighbours(bw: &[&str], g: usize) -> Option<(String, String)> {
             break;
         }
         inner(w)?;
+        if prose_end(w) {
+            return None;
+        }
         start = before;
     }
     let mut end = g;
     while inner(bw.get(end)?).is_some() {
+        if prose_end(bw.get(end)?) {
+            return None;
+        }
         end += 1;
     }
     item(bw.get(end)?)?;
@@ -592,6 +606,20 @@ mod tests {
         ] {
             let o = help(&format!("alpha one, {bad}delta four, zeta six"));
             assert_eq!(go(&b, &o, &help(after_second)), None, "{bad}");
+        }
+        for (b, o, t) in [
+            (
+                "Comma separated, Options: zz top, zzz end, q r",
+                "Comma separated, Options: zz top, b c, zzz end, q r",
+                "Comma separated, Options: zz top, d e, zzz end, q r",
+            ),
+            (
+                "x, aa bb, cc dd, g h. See the docs, ee ff",
+                "x, aa bb, cc dd, g0 h0, g h. See the docs, ee ff",
+                "x, aa bb, cc dd, g1 h1, g h. See the docs, ee ff",
+            ),
+        ] {
+            assert_eq!(go(&help(b), &help(o), &help(t)), None, "{b}");
         }
         assert_eq!(
             go(
