@@ -196,6 +196,9 @@ fn strategy_label(s: MergeStrategy) -> String {
                 FallbackReason::InvalidResult(_) => "merged result did not parse",
                 FallbackReason::Ambiguous => "ambiguous entities",
                 FallbackReason::EntityConflict => "git's line merge was clean",
+                FallbackReason::CrossFileConflict => {
+                    "new code uses an entity in conflict in another file"
+                }
             };
             format!("line ({reason})")
         }

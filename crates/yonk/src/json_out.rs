@@ -321,6 +321,7 @@ fn strategy_parts(s: MergeStrategy) -> (&'static str, Option<&'static str>) {
                 FallbackReason::InvalidResult(_) => "invalid-result",
                 FallbackReason::Ambiguous => "ambiguous",
                 FallbackReason::EntityConflict => "entity-conflict",
+                FallbackReason::CrossFileConflict => "cross-file-conflict",
             }),
         ),
     }
@@ -466,6 +467,10 @@ mod tests {
             (
                 MergeStrategy::Line(FallbackReason::EntityConflict),
                 ("line", Some("entity-conflict")),
+            ),
+            (
+                MergeStrategy::Line(FallbackReason::CrossFileConflict),
+                ("line", Some("cross-file-conflict")),
             ),
         ];
         for (s, want) in table {

@@ -758,20 +758,7 @@ fn cross_file_links(
                 "yonk merge: {rel}: kept git's conflict: its new code uses `{name}`, \
                  which conflicts in {other}"
             );
-            *report = MergeReport {
-                outcome: MergeOutcome::Conflict {
-                    merged: merged.text,
-                    conflicts: merged.conflicts.max(1),
-                },
-                strategy: MergeStrategy::Line(FallbackReason::Ambiguous),
-                entities: None,
-                import_sets: 0,
-                line_conflicts: Some(merged.conflicts),
-                breaks: 0,
-                refused_clean: false,
-                config_clash: None,
-                config_break: None,
-            };
+            *report = kept_link_report(merged);
         } else {
             eprintln!(
                 "yonk merge: {rel}: merged cleanly, as git does, but its new code uses \
@@ -798,6 +785,23 @@ fn cross_file_links(
         save_run_log(&file, &log);
     }
     kept
+}
+
+fn kept_link_report(merged: line::LineMerge) -> MergeReport {
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: merged.text,
+            conflicts: merged.conflicts.max(1),
+        },
+        strategy: MergeStrategy::Line(FallbackReason::CrossFileConflict),
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(merged.conflicts),
+        breaks: 0,
+        refused_clean: false,
+        config_clash: None,
+        config_break: None,
+    }
 }
 
 /// The cross-file npm dependency break at merge time (bead yonk-jmjg; the
@@ -1389,6 +1393,29 @@ fn git_conflict_style() -> ConflictStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_link_reports_cross_file_conflict_in_json() {
+        let report = kept_link_report(line::LineMerge {
+            text: "conflicted".into(),
+            conflicts: 1,
+        });
+        assert_eq!(
+            report.strategy,
+            MergeStrategy::Line(FallbackReason::CrossFileConflict)
+        );
+        assert_eq!(report.outcome.conflicts(), 1);
+        let path = Path::new("features_test.go");
+        let doc = crate::json_out::merge(&crate::json_out::MergeDoc {
+            path,
+            output: path,
+            strategy: report.strategy,
+            conflicts: report.outcome.conflicts(),
+            findings: &[],
+            dry_run: false,
+        });
+        assert_eq!(doc["fallback_reason"], "cross-file-conflict");
+    }
 
     #[test]
     fn only_a_record_of_this_git_run_is_current() {
