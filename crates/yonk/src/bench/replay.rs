@@ -215,7 +215,7 @@ pub struct MergeRecord {
     pub yonk_matches_human: Option<bool>,
     /// File merges whose clean entity result validation rejected, so Yonk
     /// returned the line merge instead.
-    pub validation_rejected: usize,
+    pub validation_rejections: Vec<Rejected>,
     /// Each conflict Yonk removed (a file git conflicted on that Yonk merged
     /// cleanly), sorted, with whether Yonk's result equals the committed
     /// (human) resolution of that file. Checked per file, so it is filled
@@ -239,7 +239,30 @@ pub struct MergeRecord {
     pub refused_clean_files: Vec<String>,
 }
 
+/// One driver log entry. Repeated paths represent separate invocations.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Rejected {
+    pub path: String,
+    pub reason: String,
+}
+
+fn parse_rejections(log: &str) -> Vec<Rejected> {
+    log.lines()
+        .map(|line| {
+            let (reason, path) = line.split_once('\t').unwrap_or(("?", line));
+            Rejected {
+                path: path.into(),
+                reason: reason.into(),
+            }
+        })
+        .collect()
+}
+
 impl MergeRecord {
+    pub fn validation_rejected(&self) -> usize {
+        self.validation_rejections.len()
+    }
+
     /// Files git conflicted on that Yonk merged cleanly.
     pub fn conflicts_removed(&self) -> usize {
         self.git_conflicted_files
@@ -330,6 +353,8 @@ pub struct BenchSummary {
     pub differs_from_human: usize,
     /// File merges whose clean entity result validation rejected, summed.
     pub validation_rejected: usize,
+    /// Driver rejections sorted by commit, path and reason.
+    pub validation_rejections: Vec<(String, Rejected)>,
     /// Removed conflicts (files) whose Yonk result equals the human
     /// resolution, counted per file, whether or not the merge turned clean.
     pub removed_match_human: usize,
@@ -356,7 +381,12 @@ impl BenchSummary {
             s.git_conflicts += r.git_conflicted_files.len();
             s.yonk_conflicts += r.yonk_conflicted_files.len();
             s.conflicts_removed += r.conflicts_removed();
-            s.validation_rejected += r.validation_rejected;
+            s.validation_rejected += r.validation_rejected();
+            s.validation_rejections.extend(
+                r.validation_rejections
+                    .iter()
+                    .map(|v| (r.commit.clone(), v.clone())),
+            );
             s.conflicts_added += r.conflicts_added();
             s.caught_breaks += r.caught_breaks();
             s.clean_merges_refused += r.clean_merges_refused();
@@ -373,6 +403,7 @@ impl BenchSummary {
                 }
             }
         }
+        s.validation_rejections.sort();
         s
     }
 
@@ -818,7 +849,7 @@ pub fn replay_merge_inspect(
         git_conflicted,
         git_clean,
         yonk_conflicted,
-        validation_rejected,
+        validation_rejections,
     } = result?;
     let yonk_clean = clean_entries(&wt.path, &scratch.hooks)?;
 
@@ -886,7 +917,7 @@ pub fn replay_merge_inspect(
         git_conflicted_files: git_conflicted,
         yonk_conflicted_files: yonk_conflicted,
         yonk_matches_human,
-        validation_rejected,
+        validation_rejections,
         removed_vs_human,
         caught_break_files: verdicts.caught_breaks,
         refused_clean_files: if external_driver_set() {
@@ -921,7 +952,7 @@ struct RunsDone {
     /// Plain git's cleanly merged entries (see [`clean_entries`]).
     git_clean: BTreeMap<String, String>,
     yonk_conflicted: Vec<String>,
-    validation_rejected: usize,
+    validation_rejections: Vec<Rejected>,
 }
 
 impl BothRuns<'_> {
@@ -1017,9 +1048,9 @@ impl BothRuns<'_> {
             Some(self.rejections),
         )?;
         // Missing file: nothing was rejected.
-        let validation_rejected = std::fs::read_to_string(self.rejections)
-            .map(|t| t.lines().count())
-            .unwrap_or(0);
+        let validation_rejections = std::fs::read_to_string(self.rejections)
+            .map(|t| parse_rejections(&t))
+            .unwrap_or_default();
         inspect(&MergeView {
             run: Run::Yonk,
             merge: m,
@@ -1035,7 +1066,7 @@ impl BothRuns<'_> {
             git_conflicted,
             git_clean,
             yonk_conflicted,
-            validation_rejected,
+            validation_rejections,
         })
     }
 }
@@ -1535,7 +1566,7 @@ mod tests {
             git_conflicted_files: git.iter().map(|s| s.to_string()).collect(),
             yonk_conflicted_files: yonk.iter().map(|s| s.to_string()).collect(),
             yonk_matches_human: human,
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_vs_human: Vec::new(),
             caught_break_files: Vec::new(),
             refused_clean_files: Vec::new(),
@@ -1543,9 +1574,20 @@ mod tests {
     }
 
     #[test]
+    fn rejection_log_preserves_entries() {
+        let entries = parse_rejections("x\tb\ny\ta\tmore\nx\tb\nbroken\n");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|v| (v.reason.as_str(), v.path.as_str()))
+                .collect::<Vec<_>>(),
+            [("x", "b"), ("y", "a\tmore"), ("x", "b"), ("?", "broken")]
+        );
+    }
+    #[test]
     fn summary_totals() {
         let mut rejected = rec(&[], &[], None);
-        rejected.validation_rejected = 2;
+        rejected.validation_rejections = parse_rejections("x\tb\ny\ta");
         let records = [
             rejected,
             rec(&["a.py", "b.py"], &[], Some(true)),
@@ -1574,6 +1616,10 @@ mod tests {
                 matches_human: 1,
                 differs_from_human: 1,
                 validation_rejected: 2,
+                validation_rejections: parse_rejections("y\ta\nx\tb")
+                    .into_iter()
+                    .map(|v| ("c".into(), v))
+                    .collect(),
                 removed_match_human: 0,
                 removed_differ_human: 0,
             }
@@ -1773,7 +1819,11 @@ mod tests {
             "{:?}",
             done.yonk_conflicted
         );
-        assert_eq!(done.validation_rejected, 0, "a stale log must not count");
+        assert_eq!(
+            done.validation_rejections.len(),
+            0,
+            "a stale log must not count"
+        );
         assert_eq!(seen.last(), Some(&Run::Yonk));
         // The merge really happened: theirs' a.txt and ours' b.txt.
         assert_eq!(

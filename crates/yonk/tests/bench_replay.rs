@@ -243,7 +243,7 @@ fn replays_three_merges_and_counts_conflicts() {
                 git_conflicted_files: vec![],
                 yonk_conflicted_files: vec![],
                 yonk_matches_human: None,
-                validation_rejected: 0,
+                validation_rejections: Vec::new(),
                 removed_vs_human: vec![],
                 caught_break_files: vec![],
                 refused_clean_files: vec![],
@@ -254,7 +254,7 @@ fn replays_three_merges_and_counts_conflicts() {
                 git_conflicted_files: files(&["r.py"]),
                 yonk_conflicted_files: files(&["r.py"]),
                 yonk_matches_human: None,
-                validation_rejected: 0,
+                validation_rejections: Vec::new(),
                 removed_vs_human: vec![],
                 caught_break_files: vec![],
                 refused_clean_files: vec![],
@@ -265,7 +265,7 @@ fn replays_three_merges_and_counts_conflicts() {
                 git_conflicted_files: files(&["m.py"]),
                 yonk_conflicted_files: vec![],
                 yonk_matches_human: Some(true),
-                validation_rejected: 0,
+                validation_rejections: Vec::new(),
                 removed_vs_human: vec![("m.py".into(), true)],
                 caught_break_files: vec![],
                 refused_clean_files: vec![],
@@ -291,6 +291,7 @@ fn replays_three_merges_and_counts_conflicts() {
             matches_human: 1,
             differs_from_human: 0,
             validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_match_human: 1,
             removed_differ_human: 0,
         }
@@ -457,7 +458,12 @@ fn counts_merges_validation_rejected() {
 
     let (records, summary) = replay_ok(&sb.options());
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].validation_rejected, 1);
+    assert_eq!(records[0].validation_rejected(), 1);
+    assert_eq!(records[0].validation_rejections[0].path, "m.py");
+    assert_eq!(
+        records[0].validation_rejections[0].reason,
+        "unresolved-name"
+    );
     assert_eq!(summary.validation_rejected, 1);
 
     let out = sb.yonk_bench(&[]);
@@ -714,7 +720,7 @@ fn structured_files_are_routed_to_yonk() {
             // A text file is still merged by git's text merge.
             yonk_conflicted_files: files(&["notes.txt"]),
             yonk_matches_human: None,
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_vs_human: vec![("go.sum".into(), true), ("sub/go.sum".into(), true)],
             caught_break_files: vec![],
             refused_clean_files: vec![],

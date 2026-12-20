@@ -611,7 +611,7 @@ mod tests {
             commit: String::new(),
             clean_diffs: Vec::new(),
             yonk_matches_human: None,
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_vs_human: Vec::new(),
             refused_clean_files: Vec::new(),
         }

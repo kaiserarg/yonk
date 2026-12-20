@@ -90,8 +90,17 @@ pub fn render_text(summary: &BenchSummary, records: &[MergeRecord]) -> String {
         ));
     }
     if s.validation_rejected > 0 {
+        let mut counts = std::collections::BTreeMap::new();
+        for (_, v) in &s.validation_rejections {
+            *counts.entry(&v.reason).or_insert(0usize) += 1;
+        }
+        let reasons = counts
+            .into_iter()
+            .map(|(reason, n)| format!("{n} {reason}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         out.push_str(&format!(
-            "; {} file merges rejected by validation",
+            "; {} file merges rejected by validation ({reasons})",
             s.validation_rejected
         ));
     }
@@ -314,6 +323,7 @@ fn short(commit: &str) -> &str {
 ///     `null` when git had no conflicts;
 ///   - `matches_human` / `differs_from_human`: merges whose clean Yonk
 ///     result equals / differs from the committed human resolution;
+///   - `validation_rejections`: sorted {commit, path, reason} entries;
 ///   - `validation_rejected`: file merges whose clean entity result
 ///     validation rejected;
 ///   - `removed_match_human` / `removed_differ_human`: conflicts (files)
@@ -351,6 +361,7 @@ fn short(commit: &str) -> &str {
 ///   - `yonk_matches_human` (bool or `null`): `null` when there was nothing
 ///     to compare (git merged cleanly, or Yonk still conflicted);
 ///   - `validation_rejected` (int);
+///   - `validation_rejections`: {path, reason} entries in log order;
 ///   - `removed_vs_human` (array, sorted by path): each conflict Yonk
 ///     removed, as `{path, matches_human}`;
 ///   - `clean_diffs` (array, sorted by path): files both merged cleanly but
@@ -380,6 +391,9 @@ pub fn json_document(summary: &BenchSummary, records: &[MergeRecord]) -> Value {
             "matches_human": s.matches_human,
             "differs_from_human": s.differs_from_human,
             "validation_rejected": s.validation_rejected,
+            "validation_rejections": s.validation_rejections.iter().map(|(commit, v)| json!({
+                "commit": commit, "path": v.path, "reason": v.reason,
+            })).collect::<Vec<_>>(),
             "removed_match_human": s.removed_match_human,
             "removed_differ_human": s.removed_differ_human,
             "by_kind": kinds::to_json(&kinds::by_kind(records)),
@@ -396,7 +410,10 @@ pub fn json_document(summary: &BenchSummary, records: &[MergeRecord]) -> Value {
             "clean_merges_refused": r.clean_merges_refused(),
             "refused_clean_files": r.refused_clean_files,
             "yonk_matches_human": r.yonk_matches_human,
-            "validation_rejected": r.validation_rejected,
+            "validation_rejected": r.validation_rejected(),
+            "validation_rejections": r.validation_rejections.iter().map(|v| json!({
+                "path": v.path, "reason": v.reason,
+            })).collect::<Vec<_>>(),
             "removed_vs_human": r.removed_vs_human.iter().map(|(path, same)| json!({
                 "path": path,
                 "matches_human": same,
@@ -751,7 +768,7 @@ mod tests {
             git_conflicted_files: git.iter().map(|s| s.to_string()).collect(),
             yonk_conflicted_files: yonk.iter().map(|s| s.to_string()).collect(),
             yonk_matches_human: human,
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             // Each removed file matches unless the whole merge differs.
             removed_vs_human: git
                 .iter()
@@ -815,6 +832,30 @@ mod tests {
         (records, summary)
     }
 
+    #[test]
+    fn rejection_details() {
+        let mut records = [rec("b", &[], &[], None), rec("a", &[], &[], None)];
+        for (index, path, reason) in [(0, "z", "x"), (1, "y", "w"), (1, "a", "x")] {
+            records[index]
+                .validation_rejections
+                .push(crate::bench::replay::Rejected {
+                    path: path.into(),
+                    reason: reason.into(),
+                });
+        }
+        let summary = BenchSummary::from_records(&records, 0);
+        let doc = json_document(&summary, &records);
+        assert_eq!(
+            doc["summary"]["validation_rejections"],
+            json!([{"commit":"a","path":"a","reason":"x"},{"commit":"a","path":"y","reason":"w"},{"commit":"b","path":"z","reason":"x"}])
+        );
+        assert_eq!(
+            doc["merges"][1]["validation_rejections"],
+            json!([{"path":"y","reason":"w"},{"path":"a","reason":"x"}])
+        );
+        assert!(render_text(&summary, &records)
+            .contains("3 file merges rejected by validation (1 w, 2 x)"));
+    }
     #[test]
     fn text_report_snapshot() {
         let (records, summary) = fixture();
@@ -880,6 +921,7 @@ code    8        6      1  75%
     "matches_human": 1,
     "differs_from_human": 1,
     "validation_rejected": 0,
+    "validation_rejections": [],
     "removed_match_human": 4,
     "removed_differ_human": 2,
     "by_kind": {
@@ -997,6 +1039,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": null,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [],
       "clean_diffs": [
         {
@@ -1020,6 +1063,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": true,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [
         {
           "path": "src/m.py",
@@ -1044,6 +1088,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": null,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [],
       "clean_diffs": []
     },
@@ -1061,6 +1106,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": false,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [
         {
           "path": "app.ts",
@@ -1089,6 +1135,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": null,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [
         {
           "path": "a.py",
@@ -1123,6 +1170,7 @@ code    8        6      1  75%
       "refused_clean_files": [],
       "yonk_matches_human": null,
       "validation_rejected": 0,
+      "validation_rejections": [],
       "removed_vs_human": [],
       "clean_diffs": []
     }

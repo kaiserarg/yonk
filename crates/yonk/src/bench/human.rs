@@ -596,7 +596,7 @@ mod tests {
             git_conflicted_files: vec!["a.js".into(), "b.js".into()],
             yonk_conflicted_files: Vec::new(),
             yonk_matches_human: Some(false),
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_vs_human: Vec::new(),
             caught_break_files: Vec::new(),
             refused_clean_files: Vec::new(),

@@ -351,7 +351,7 @@ yonk merge: some other note
             git_conflicted_files: vec!["main.go".into(), "main_test.go".into()],
             yonk_conflicted_files: vec!["main.go".into(), "main_test.go".into()],
             yonk_matches_human: None,
-            validation_rejected: 0,
+            validation_rejections: Vec::new(),
             removed_vs_human: vec![],
             caught_break_files: vec![],
             refused_clean_files: vec![],

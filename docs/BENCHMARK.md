@@ -64,6 +64,18 @@ numbers (128 conflicts, 59 conflicted merges) and the 3 caught breaks are
 unchanged. The spliced file is frozen as
 `bench/runs/20261214T010530Z-nest-rerun.json`, the run the second launch
 post is checked against.
+
+Nest's `validation_rejected` rose from 0 to 6. Each rejection sends a
+clean entity merge back to the line merger, which can still merge cleanly.
+The count measures driver log entries, so a path can appear more than once.
+The frozen run kept only the count. It cannot establish whether
+`5d1b19bca65c` was among the six or distinguish the effect of the new
+build from that of the partial clone. To check, replay the same commits
+with the same build on full and `blob:none` clones and compare
+`repos[].summary.validation_rejections`. New runs list each commit, path
+and reason there, sorted in that order. The per-merge array in
+`yonk bench --json` preserves log order and uses `?` for a missing reason.
+
 `20261213T224155Z` reran them on main `6b2ad9f0`; see
 [its section](#2026-12-13-rerun-on-main-6b2ad9f0).
 `20261213T182944Z` was the first over all 20; see

@@ -38,6 +38,19 @@
         "matches_human": { "$ref": "#/$defs/count" },
         "differs_from_human": { "$ref": "#/$defs/count" },
         "validation_rejected": { "$ref": "#/$defs/count" },
+        "validation_rejections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["commit", "path", "reason"],
+            "properties": {
+              "commit": { "type": "string" },
+              "path": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
         "removed_match_human": { "$ref": "#/$defs/count" },
         "removed_differ_human": { "$ref": "#/$defs/count" },
         "by_kind": {
@@ -266,6 +279,18 @@
         "refused_clean_files": { "type": "array", "items": { "type": "string" }, "description": "Sorted: the conflicts added that are refused clean merges." },
         "yonk_matches_human": { "type": ["boolean", "null"], "description": "Null when there was nothing to compare." },
         "validation_rejected": { "$ref": "#/$defs/count" },
+        "validation_rejections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {
+              "path": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
         "removed_vs_human": {
           "type": "array",
           "items": {
