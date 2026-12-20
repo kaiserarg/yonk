@@ -390,3 +390,12 @@ fn releasing_doc_describes_the_node_jobs() {
     }
     assert!(!read("npm/README.md").contains("No release job publishes them yet"));
 }
+
+/// yonk-4lst: the pre-publish npm name check is documented and present.
+#[test]
+fn releasing_documents_npm_name_check() {
+    let doc = read("docs/RELEASING.md");
+    assert!(doc.contains("npm/scripts/check-names.mjs"));
+    assert!(doc.contains("npm org"));
+    assert!(repo_root().join("npm/scripts/check-names.mjs").is_file());
+}

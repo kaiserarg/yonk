@@ -103,6 +103,29 @@ Do not tag before the `grep` prints its line: the tag must point at a commit
 whose `Cargo.toml` carries the same version, or the crates.io publish fails
 after the GitHub Release already exists.
 
+## Before the first publish: npm names
+
+Check that every npm name is free (read-only; it talks to the registry, so
+`verify.sh` never runs it):
+
+```bash
+node npm/scripts/check-names.mjs
+```
+
+It checks `yonk-cli`, `yonk-node` and every `@yonk-cli/node-*` package, the
+`@yonk-cli` scope, and npm's similar-name rule (names that differ only by
+`-`, `_` or `.`). A failed request counts as `unknown`, never as free.
+
+Results on 2026-12-20: `yonk-node`, `yonk-cli`, `@yonk-cli/node-darwin-arm64`
+and `@yonk-cli/node-linux-x64-gnu` returned 404 (free), and so did the
+punctuation-free variants (`yonknode`, `yonkcli`). **The `@yonk-cli` scope does
+not exist yet.** The first publish of every `@yonk-cli/*` package fails until
+the release owner creates the npm org `yonk-cli` (npmjs.com/org/create) under
+the release account, and then creates `NPM_TOKEN`.
+
+After the first release, re-run with `--owner <account>` to confirm we own
+every name: each should print `ours`.
+
 ## 4. What the release workflow does
 
 `.github/workflows/release.yml` runs on `push: tags: ['v*']`:
