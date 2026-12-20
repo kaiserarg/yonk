@@ -3845,7 +3845,7 @@ mod split_end;
 mod statements; // bead yonk-he0h
 mod unbound;
 mod version; // bead yonk-slg.64
-mod version_parts; // bead yonk-d95h
+pub(crate) mod version_parts; // bead yonk-d95h
 mod whitespace; // bead yonk-4h9e
 
 #[cfg(test)]

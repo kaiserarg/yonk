@@ -756,9 +756,84 @@ fn union_appends(b: &str, o: &str, t: &str, kind: Kind) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
+    // parse encodes dotted paths with a unit separator and tags root keys.
+    fn parts<'a>(doc: &Body<'a>) -> HashMap<String, &'a str> {
+        let mut values = HashMap::new();
+        let mut add = |path: String, text: &'a str| {
+            let mut segments = path.rsplit('\u{1f}');
+            let Some(name) = segments.next() else { return };
+            if !crate::merge::version_parts::is_part_in(name, segments.next()) {
+                return;
+            }
+            let Some(line) = text
+                .lines()
+                .map(str::trim_start)
+                .find(|l| !l.is_empty() && !l.starts_with('#'))
+            else {
+                return;
+            };
+            if let Some((_, rest)) = parse_key(line) {
+                if let Some(value) = rest.strip_prefix('=') {
+                    if !value.trim_start().starts_with(['[', '{']) {
+                        values.insert(path, text);
+                    }
+                }
+            }
+        };
+        for e in &doc.members {
+            if let Some(key) = e.key.strip_prefix('=') {
+                add(key.to_owned(), e.text)
+            } else if let (Some(table), Some(body)) = (e.key.strip_prefix('['), &e.body) {
+                for item in &body.members {
+                    add(format!("{table}\u{1f}{}", item.key), item.text)
+                }
+            }
+        }
+        values
+    }
+    let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
+        return false;
+    };
+    let (o, t) = (parts(&o), parts(&t));
+    let mut groups = HashMap::new();
+    for (path, b) in parts(&b) {
+        let (Some(&o), Some(&t)) = (o.get(&path), t.get(&path)) else {
+            continue;
+        };
+        let parent = path.rsplit_once('\u{1f}').map_or("", |(p, _)| p);
+        let (left, right) = groups.entry(parent.to_owned()).or_insert((false, false));
+        *left |= o != b && t == b;
+        *right |= t != b && o == b;
+        if *left && *right {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_tables_and_arrays_do_not_split() {
+        let b = "version.minor = 1\nappVersion.patch = 2\nversion.build = [3]\n";
+        let o = b.replace('1', "4");
+        let t = b.replace('2', "5").replace('3', "6");
+        assert!(!version_parts_split(b, &o, &t));
+        assert!(!version_parts_split(b, &o, "["));
+    }
+
+    #[test]
+    fn dotted_version_parts() {
+        let b = "version.minor = 1\nversion.patch = 2\n";
+        assert!(version_parts_split(
+            b,
+            &b.replace('1', "3"),
+            &b.replace('2', "4")
+        ));
+    }
 
     fn clean(base: &str, ours: &str, theirs: &str) -> String {
         match merge(base, ours, theirs) {

@@ -1,5 +1,6 @@
 //! Structured merges for well-known non-code files: package manifests and
 //! lockfiles, `go.sum`, and changelogs.
+//! Split version bumps in strict JSON and TOML defer to line merge.
 //!
 //! The benchmark (`yonk bench` over 24 popular repositories) found that most
 //! textual conflicts are not in code at all: `package.json`,
@@ -357,7 +358,7 @@ pub fn merge_with(
     theirs: &str,
     diff_algorithm: line::DiffAlgorithm,
 ) -> Structured {
-    match format {
+    let result = match format {
         Format::Json => json::merge(base, ours, theirs),
         Format::NpmLock => json::merge_lock(base, ours, theirs),
         Format::JsonConfig => match json::merge_config_with(base, ours, theirs, diff_algorithm) {
@@ -378,7 +379,20 @@ pub fn merge_with(
         Format::GhaPins => yaml::merge_gha(base, ours, theirs, diff_algorithm),
         Format::YamlConfig => yaml::merge_config(base, ours, theirs, diff_algorithm),
         Format::PreCommit => precommit::merge(base, ours, theirs),
+    };
+    // Check after the JSONC fallback so it cannot undo this decision.
+    if matches!(result, Structured::Clean(_))
+        && match format {
+            Format::Json | Format::JsonConfig | Format::NpmLock => {
+                json::version_parts_split(base, ours, theirs)
+            }
+            Format::Toml => toml::version_parts_split(base, ours, theirs),
+            _ => false,
+        }
+    {
+        return Structured::Unsupported;
     }
+    result
 }
 
 /// [`merge_with`] under `policy`, with the bumps it resolved by taking the
