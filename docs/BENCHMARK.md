@@ -139,6 +139,93 @@ Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/fla
 | **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
 <!-- /bench-table -->
 
+## 2026-12-20: how much the cross-file bare-name match widens TS/JS selection (yonk-ujdy)
+
+Since yonk-liyg, a computed lookup such as `this[unit]` counts as naming
+every member when another file calls a function in the lookup's forwarder
+chain with a built name. Those calls are matched by callee name only
+(`Members::forwarders`, `crates/yonk-core/src/verify/graph.rs`). I measured
+what that costs on Luxon and date-fns. This history is squashed, so the
+commit before liyg can't be built. I compared two release builds of `071ec3f`
+instead:
+
+- **A** is `071ec3f` as it stands.
+- **B** is `071ec3f` plus one temporary scratch edit: TS/JS files no longer
+  contribute calls to another file's lookups (the non-Python branch of the
+  `named_elsewhere` loop becomes `continue`). B has the same effect as
+  turning off the cross-file rule. The edit was reverted afterwards and
+  nothing was committed. A logging build also printed, for each marked
+  forwarder, the `(file, callee name)` pairs for which `ImportedCalls::passes`
+  failed.
+
+I replayed the cases as the yonk-3oyz section did: `bench/verify/run.py`'s
+`Repo.candidates`, `Repo.reset` and `Repo.apply` gave 12 source-only reverts
+and 8 whole commits, and I ran `yonk verify --base <base> --json` with each
+binary and compared the mode and the full sorted test list.
+
+**Luxon** at `f427515a38` (`TZ=America/New_York`, cases the same as in
+`results-js.json` and `results-commit.json`):
+
+| Cases | Selected/total, A | Selected/total, B | Mean selected, A | Mean selected, B | Full-suite fallbacks (A / B) |
+|---|---:|---:|---:|---:|---:|
+| 12 source reverts | 647/696 | 315/696 | 92.96% | 45.26% | 1 / 1 |
+| 8 commits | 430/464 | 193/464 | 92.67% | 41.59% | 0 / 0 |
+
+A reproduces the yonk-3oyz numbers. **12 of the 20 cases differ** (7 reverts
+and 5 commits, with the same bases): on each, A selects 52 to 53 of 58 files
+and B selects 4 to 9 (`aeb7427a8d` 5, `f2e767dbc7` 5, `aeb07e3739` 4,
+`8a798d11be` 9, `d249e0eda7` 5, plus reverts `b6b9d03709` 5 and
+`6b4f7fea97` 4). In every case B's files are a subset of A's. The other 8
+cases (`f427515a38`, `781d962d5e`, `9ae1ab928b`, `2ed382ab0a`, the commit
+variants of the first three, and the `651127dc69` full-suite fallback) are
+identical.
+
+**One culprit explains all 12 differences.** The forwarder is
+`DateTime.get` in `src/datetime.js` (`get(unit) { return this[unit]; }`). It
+is widened to every member by `src/impl/diff.js`, which calls `differ(cursor,
+later)` with a loop-built value. That is a **false match**: `differ` there is
+a local from `for (const [unit, differ] of differs)` in `highOrderDiffs`,
+holding arrow functions over `year`/`month` that never call `DateTime.get`.
+The name only collides with a closure `differ` inside `DateTime`'s relative
+formatting in `datetime.js`, which a forwarder-chain entry picked up, and no
+other file can import it. The other cross-file calls named `get`
+(`duration.js`, `impl/digits.js`, `interval.js`) did not widen anything,
+because their arguments are literals or forwarded parameters. So on Luxon
+there is no case where the built name can really reach the lookup.
+
+**Safety check.** B's selection contains the recorded failing test file of
+every broken case in `results-js.json` (7 of 7: `duration/units`,
+`interval/info`, `datetime/tokenParse`, `duration/format` twice,
+`datetime/regexParse`, `zones/fixedOffset`); `results-commit.json` has no
+failing Luxon cases. So there is no evidence here that the cross-file rule
+is needed, and no missed failure.
+
+**date-fns** at `a9739fb3e5` (shallow clone, `pnpm install --ignore-scripts
+--frozen-lockfile`; it has no `package-lock.json`, so `npm ci` doesn't
+apply). Cases chosen the same way: 12 reverts and 8 commits of recent
+first-parent commits that change source code.
+
+| Cases | Selected/total, A | Selected/total, B | Full-suite fallbacks (A / B) |
+|---|---:|---:|---:|
+| 12 source reverts | 14/14 each | 14/14 each | 12 / 12 |
+| 8 commits | 14/14 each | 14/14 each | 8 / 8 |
+
+**A equals B on all 20 cases, but this says nothing about the rule.** Every
+case fell back to the full suite: 8 with "changed code reaches no test" and
+12 with "changed paths outside the test map". Yonk's test map holds only 14
+of date-fns's 265 `test.ts` files here, probably because the tests are
+discovered through nested inline Vitest `projects` in
+`pkgs/core/vitest.config.ts` (`include: ["**/test.ts"]`, `dir: "src"`) and
+no selection happens at all. The logging build did mark forwarders, the
+per-locale `formatDistance` in `pkgs/core/src/locale/*/_lib/formatDistance`
+(called by `formatDuration` and the `formatDistance` tests), so the rule can
+fire there once selection works. date-fns can't be measured until the
+nested-project include is read.
+
+This was a selection-only replay on `071ec3f`, run with release builds. Jest
+and Vitest were not run, so the timings and failure results in
+`results-js.*` stay as they were.
+
 ## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
 
 I compared debug builds of `f38f98a` and its child `df9ca03` (yonk-enbp)
