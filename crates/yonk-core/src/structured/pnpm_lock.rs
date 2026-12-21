@@ -65,6 +65,14 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
     let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
         return Structured::Unsupported;
     };
+    // A trivial merge cannot introduce a dangling reference. Preserve the
+    // chosen input verbatim even if it already has one.
+    if ours == theirs || theirs == base {
+        return Structured::Clean(ours.to_owned());
+    }
+    if ours == base {
+        return Structured::Clean(theirs.to_owned());
+    }
     let merged = match merge_children(&b, &o, &t, None, 0) {
         Ok(m) => m,
         // Cut the key path built on the way up.
@@ -378,18 +386,23 @@ fn merge_node<'n, 'a>(
         Some(_) => return Err(clash()),
         None => &[],
     };
+    let children =
+        merge_children(bc, &o.children, &t.children, section, depth + 1).map_err(|e| match e {
+            // The child's key under this node's.
+            Structured::Conflict(Some(child)) => {
+                Structured::Conflict(Some(format!("{}.{child}", unquote(o.key))))
+            }
+            e => e,
+        })?;
+    // A bare mapping head with no children would serialize as YAML null.
+    // Leave the choice of omitting the key or writing {} to the caller.
+    if children.is_empty() {
+        return Err(clash());
+    }
     Ok(Some(Out::Merged {
         blank_before: o.blank_before,
         head: o.head,
-        children: merge_children(bc, &o.children, &t.children, section, depth + 1).map_err(
-            |e| match e {
-                // The child's key under this node's.
-                Structured::Conflict(Some(child)) => {
-                    Structured::Conflict(Some(format!("{}.{child}", unquote(o.key))))
-                }
-                e => e,
-            },
-        )?,
+        children,
     }))
 }
 
@@ -749,6 +762,31 @@ snapshots:
             merge(BASE, &ours, &theirs).clash_key(),
             Some("packages.a@1.0.0")
         );
+    }
+
+    #[test]
+    fn one_sided_removal_preserves_existing_dangling_reference() {
+        let edited = BASE
+            .replace("  a@1.0.0:\n    resolution: {integrity: sha512-A}\n\n", "")
+            .replace("  a@1.0.0: {}\n\n", "");
+        assert_eq!(clean(BASE, &edited, BASE), edited);
+        assert_eq!(clean(BASE, BASE, &edited), edited);
+        assert_eq!(clean(BASE, &edited, &edited), edited);
+    }
+
+    #[test]
+    fn complementary_removals_do_not_turn_dependencies_into_null() {
+        let head = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n";
+        let a = "      a:\n        version: 1.0.0\n";
+        let b = "      b:\n        version: 1.0.0\n";
+        assert!(matches!(
+            merge(
+                &format!("{head}{a}{b}"),
+                &format!("{head}{a}"),
+                &format!("{head}{b}")
+            ),
+            Structured::Conflict(_)
+        ));
     }
 
     #[test]
