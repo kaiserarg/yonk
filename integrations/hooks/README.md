@@ -86,3 +86,12 @@ notes as context. Empty queues and failures produce no output.
 
 Set `YONK_BIN` to select the executable or `YONK_HEADSUP_HOOK=off` to
 disable these hooks. Add `--undo` to the install command to remove them.
+
+## Conflict summaries
+
+`yonk init --agent` installs a Bash PostToolUse hook for Claude Code and Codex.
+After Git merges, pulls, rebases and cherry-picks, `yonk sync` or equivalent
+`jj` commands, `yonk conflicts --from-hook` adds a short list of unresolved
+files and functions plus a next step to agent context. It leaves packets
+untouched and prints nothing when no conflicts remain. Remove it with
+`yonk init --agent --undo`.

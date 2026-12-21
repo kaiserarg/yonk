@@ -1,3 +1,4 @@
+//! Claude Code and Codex also report unresolved conflicts after Bash sync commands.
 //! Heads-up hooks scan successful edits and deliver notes on the next turn.
 //! `yonk init`: adopt Yonk in one command. Bead yonk-dff.6.
 //!
@@ -725,6 +726,18 @@ fn grok_headsup() -> Value {
 // --- Claude Code ------------------------------------------------------------
 
 const HOOK_SCRIPT_PATH: &str = ".claude/hooks/yonk-radar.py";
+const CONFLICT_HOOK_MARK: &str = "yonk conflicts --from-hook";
+
+fn conflict_hook_group() -> Value {
+    json!({"matcher":"Bash","hooks":[{"type":"command","command":CONFLICT_HOOK_MARK,"timeout":30}]})
+}
+
+fn codex_conflict_hook_group() -> Value {
+    let mut group = conflict_hook_group();
+    group["hooks"][0]["statusMessage"] = json!("Checking for Yonk conflicts");
+    group
+}
+
 /// Identifies Yonk's radar hook entry in a settings file.
 const HOOK_MARK: &str = "yonk-radar.py";
 /// Identifies Yonk's auto-claim hook entry in a settings file.
@@ -862,19 +875,24 @@ fn claude_code(run: &mut Run) -> Result<()> {
     let want_radar = !local.as_ref().is_some_and(has_claude_hook);
     let want_autoclaim = !local.as_ref().is_some_and(has_autoclaim_hook);
     let want_dupes = !local.as_ref().is_some_and(has_dupes_hook);
+    let want_conflicts = !local
+        .as_ref()
+        .is_some_and(|l| has_hook(l, "PostToolUse", CONFLICT_HOOK_MARK));
     let want_orient = run.orient && !local.as_ref().is_some_and(has_orient_hook);
     let want_headsup = HEADSUP_EVENTS
         .iter()
         .any(|e| !local.as_ref().is_some_and(|l| has_hook(l, e, HEADSUP_MARK)));
-    if want_headsup || want_radar || want_autoclaim || want_dupes || want_orient {
+    if want_conflicts || want_headsup || want_radar || want_autoclaim || want_dupes || want_orient {
         run.edit_json("hook", CLAUDE_SETTINGS, Map::new(), |m| {
             let radar = want_radar && add_claude_hook(m)?;
             let autoclaim = want_autoclaim && add_autoclaim_hook(m)?;
+            let conflicts = want_conflicts
+                && add_hook(m, "PostToolUse", CONFLICT_HOOK_MARK, conflict_hook_group())?;
             let dupes = want_dupes && add_dupes_hook(m)?;
             let orient =
                 want_orient && add_hook(m, "SessionStart", ORIENT_MARK, orient_hook_group())?;
             let headsup = add_headsup(m, local.as_ref(), claude_headsup())?;
-            Ok(headsup || radar || autoclaim || dupes || orient)
+            Ok(conflicts || headsup || radar || autoclaim || dupes || orient)
         })?;
     } else {
         run.record("hook", CLAUDE_LOCAL_SETTINGS, Action::Unchanged);
@@ -994,9 +1012,10 @@ fn add_hook(
 fn remove_claude_hooks(settings: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = remove_hook(settings, "PreToolUse", HOOK_MARK);
     let autoclaim = remove_hook(settings, "PostToolUse", AUTOCLAIM_MARK);
+    let conflicts = remove_hook(settings, "PostToolUse", CONFLICT_HOOK_MARK);
     let dupes = remove_hook(settings, "PreToolUse", DUPES_MARK);
     let orient = remove_hook(settings, "SessionStart", ORIENT_MARK);
-    Ok(remove_headsup(settings) || radar || autoclaim || dupes || orient)
+    Ok(remove_headsup(settings) || conflicts || radar || autoclaim || dupes || orient)
 }
 
 /// Removes the hooks matching `mark` from `hooks.<event>`, then any group,
@@ -1113,15 +1132,22 @@ fn codex_dupes_hook_group() -> Value {
 fn add_codex_hooks(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = add_hook_group(m, codex_hook_group())?;
     let dupes = add_hook(m, "PreToolUse", DUPES_MARK, codex_dupes_hook_group())?;
-    Ok(radar || dupes)
+    let conflicts = add_hook(
+        m,
+        "PostToolUse",
+        CONFLICT_HOOK_MARK,
+        codex_conflict_hook_group(),
+    )?;
+    Ok(conflicts || radar || dupes)
 }
 
-/// Removes the Codex radar, drift radar and orient session-start hooks.
+/// Removes the Codex hooks installed by Yonk.
 fn remove_codex_hooks(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let radar = remove_hook(m, "PreToolUse", HOOK_MARK);
+    let conflicts = remove_hook(m, "PostToolUse", CONFLICT_HOOK_MARK);
     let dupes = remove_hook(m, "PreToolUse", DUPES_MARK);
     let orient = remove_hook(m, "SessionStart", ORIENT_MARK);
-    Ok(remove_headsup(m) || radar || dupes || orient)
+    Ok(remove_headsup(m) || conflicts || radar || dupes || orient)
 }
 
 fn codex(run: &mut Run) -> Result<()> {
@@ -2327,7 +2353,7 @@ mod tests {
         let (_tmp, ctx) = sandbox();
         let local = json!({ "hooks": {
             "PreToolUse": [claude_hook_group(), dupes_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
-            "PostToolUse": [autoclaim_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
+            "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
 "UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
         } });
         write(&ctx, CLAUDE_LOCAL_SETTINGS, &local.to_string());
@@ -2344,7 +2370,7 @@ mod tests {
         assert_eq!(
             json_of(&ctx, CLAUDE_SETTINGS),
             json!({ "hooks": {
-                "PostToolUse": [autoclaim_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
+                "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
 "UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
                 "PreToolUse": [dupes_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
             } })
@@ -2361,6 +2387,35 @@ mod tests {
         );
         assert!(!ctx.cwd.join(CLAUDE_SETTINGS).exists());
         assert!(!ctx.cwd.join(CLAUDE_LOCAL_SETTINGS).exists());
+    }
+
+    #[test]
+    fn init_installs_conflict_hook_and_undo_removes_it() {
+        for manual in [false, true] {
+            let (_tmp, ctx) = sandbox();
+            let theirs = json!({"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"fmt"}]}]}});
+            let mut settings = theirs.clone();
+            if manual {
+                settings["hooks"]["PostToolUse"][0]["hooks"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type":"command","command":format!("X=1 {CONFLICT_HOOK_MARK}")}));
+            }
+            write(&ctx, CLAUDE_SETTINGS, &settings.to_string());
+            init(&ctx, &agent());
+            assert_idempotent(&ctx, &agent());
+            let installed = json_of(&ctx, CLAUDE_SETTINGS).to_string();
+            assert_eq!(installed.matches(CONFLICT_HOOK_MARK).count(), 1);
+            assert_eq!(installed.contains("X=1 "), manual);
+            init(
+                &ctx,
+                &InitArgs {
+                    undo: true,
+                    ..agent()
+                },
+            );
+            assert_eq!(json_of(&ctx, CLAUDE_SETTINGS), theirs);
+        }
     }
 
     /// Bead yonk-7sfp: `yonk init --agent` installs the auto-claim
@@ -2393,6 +2448,7 @@ mod tests {
             json!([
                 theirs["hooks"]["PostToolUse"][0],
                 autoclaim_hook_group(),
+                conflict_hook_group(),
                 claude_headsup()["hooks"]["PostToolUse"][0]
             ])
         );
@@ -2502,7 +2558,7 @@ mod tests {
         let (_tmp, ctx) = sandbox();
         let local = json!({ "hooks": {
             "PreToolUse": [claude_hook_group(), claude_headsup()["hooks"]["PreToolUse"][0]],
-            "PostToolUse": [autoclaim_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
+            "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), claude_headsup()["hooks"]["PostToolUse"][0]],
 "UserPromptSubmit":claude_headsup()["hooks"]["UserPromptSubmit"],
         } });
         write(&ctx, CLAUDE_LOCAL_SETTINGS, &local.to_string());
@@ -2974,7 +3030,7 @@ mod tests {
         init(&ctx, &agent());
         assert_eq!(
             json_of(&ctx, CODEX_HOOKS),
-            json!({ "hooks": { "PreToolUse": [codex_hook_group(), codex_dupes_hook_group(), codex_headsup()["hooks"]["PreToolUse"][0]], "PostToolUse":codex_headsup()["hooks"]["PostToolUse"],"UserPromptSubmit":codex_headsup()["hooks"]["UserPromptSubmit"] } })
+            json!({ "hooks": { "PreToolUse": [codex_hook_group(), codex_dupes_hook_group(), codex_headsup()["hooks"]["PreToolUse"][0]], "PostToolUse":[codex_conflict_hook_group(),codex_headsup()["hooks"]["PostToolUse"][0]],"UserPromptSubmit":codex_headsup()["hooks"]["UserPromptSubmit"] } })
         );
         init(
             &ctx,
