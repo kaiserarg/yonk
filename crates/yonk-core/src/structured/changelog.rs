@@ -224,6 +224,19 @@ fn merge_ours_first(
         // and reports it as the line merge it is.
         return Structured::Unsupported;
     }
+    // A release inserted before the reference block can move the links
+    // into a different section. Merging those sections independently can
+    // resurrect a deleted link or hide conflicting URL changes.
+    if [ours, theirs].iter().any(|side| {
+        !base
+            .lines()
+            .filter_map(atx)
+            .eq(side.lines().filter_map(atx))
+    }) && split_link_refs(base).is_some()
+    {
+        return merge_link_refs(base, ours, theirs, &marks, diff_algorithm)
+            .map_or(Structured::Unsupported, Structured::Clean);
+    }
     if let Some(text) = union_insertions(&lm.text, &marks) {
         return Structured::Clean(text);
     }
@@ -776,6 +789,26 @@ fn merge_sections(
     };
     if !versions(&so, &it).is_disjoint(&versions(&st, &io)) {
         return None;
+    }
+
+    // A new release includes its subsections. Identical heading text alone
+    // must not let both_added union two independent releases under Added.
+    for (i, section) in so.iter().enumerate() {
+        if !section.versioned || ib.contains_key(&section.key) {
+            continue;
+        }
+        if let Some(&j) = it.get(&section.key) {
+            let prefix = format!("{}\u{1f}", section.key);
+            let child = |s: &&Section<'_>| s.key.starts_with(&prefix);
+            if !so[i + 1..]
+                .iter()
+                .take_while(child)
+                .map(|s| s.text)
+                .eq(st[j + 1..].iter().take_while(child).map(|s| s.text))
+            {
+                return None;
+            }
+        }
     }
 
     // Merge each section of ours, in ours' order.
@@ -1540,6 +1573,30 @@ unreleased
 
   * Initial
 ";
+
+    #[test]
+    fn competing_releases_with_added_subsections() {
+        let base = "## [Unreleased]\n\n";
+        let ours = format!("{base}## [9.0.0]\n\n### Added\n\n- a\n");
+        let theirs = ours.replace("- a", "- b");
+        assert!(matches!(
+            merge(base, &ours, &theirs),
+            Structured::Unsupported
+        ));
+    }
+
+    #[test]
+    fn release_does_not_restore_deleted_links() {
+        let ours = "## [Unreleased]\n\n";
+        let base = format!("{ours}[Unreleased]: https://x.test/0\n");
+        let theirs = format!(
+            "{ours}## [9.0.0]\n\n[Unreleased]: https://x.test/0\n[9.0.0]: https://x.test/1\n"
+        );
+        assert!(matches!(
+            merge(&base, ours, &theirs),
+            Structured::Unsupported
+        ));
+    }
 
     #[test]
     fn names() {
