@@ -149,15 +149,30 @@ fn resolve_bumps<'a>(
     // Use file order so the first conflict is deterministic.
     for bb in &b.blocks {
         let name = bb.key.name;
+        // A replacement deletes the old keys and adds new ones. Merging
+        // keys independently would silently undo the other side's deletion.
+        let keys = |d: &Doc<'a, Key<'a>>| -> Vec<Key<'a>> {
+            let mut v: Vec<Key<'a>> = d
+                .blocks
+                .iter()
+                .filter(|x| x.key.name == name)
+                .map(|x| x.key)
+                .collect();
+            v.sort_by_key(|k| (k.version, k.source));
+            v
+        };
+        let gone = |side: &Doc<'a, Key<'a>>, other: &Doc<'a, Key<'a>>| {
+            let k = keys(other);
+            !side.blocks.iter().any(|x| x.key.name == name) && !k.is_empty() && k != keys(b)
+        };
+        if gone(o, t) || gone(t, o) {
+            return Err(name);
+        }
         if sb[name].is_none() {
             continue;
         }
-        // A replacement deletes the old key and adds a new one. Merging
-        // keys independently would silently undo the other side's deletion.
         let (oi, ti) = match (so.get(name), st.get(name)) {
             (Some(Some(i)), Some(Some(j))) => (i, j),
-            (None, Some(Some(j))) if t.blocks[*j].key != bb.key => return Err(name),
-            (Some(Some(i)), None) if o.blocks[*i].key != bb.key => return Err(name),
             _ => continue,
         };
         let (ob, tb) = (&o.blocks[*oi], &t.blocks[*ti]);
@@ -728,6 +743,29 @@ mod tests {
                 merge(Flavor::Cargo, &base, o, t),
                 Structured::Conflict(_)
             ));
+        }
+    }
+
+    #[test]
+    fn deletion_vs_multi_version_replacement_conflicts() {
+        let pin = pkg("zz", "1.0.0", &[]);
+        let d = |vs: &[&str]| {
+            let mut v: Vec<String> = vs.iter().map(|x| pkg("d", x, &[])).collect();
+            v.push(pin.clone());
+            cargo(&v)
+        };
+        let cases = [
+            (d(&["2.0.0"]), d(&[]), d(&["1.0.0", "3.0.0"])),
+            (d(&["1.0.0", "2.0.0"]), d(&[]), d(&["3.0.0", "4.0.0"])),
+            (d(&["1.0.0", "2.0.0"]), d(&[]), d(&["3.0.0"])),
+        ];
+        for (b, o, t) in &cases {
+            for (x, y) in [(o, t), (t, o)] {
+                assert!(
+                    matches!(merge(Flavor::Cargo, b, x, y), Structured::Conflict(_)),
+                    "{b}\n--\n{x}\n--\n{y}"
+                );
+            }
         }
     }
 
