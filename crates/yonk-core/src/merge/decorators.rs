@@ -245,10 +245,9 @@ fn has_duplicates(list: &[&str]) -> bool {
 
 /// Merge the decorator lists as an ordered set (see the module docs).
 fn merge_decorators<'a>(b: &[&'a str], o: &[&'a str], t: &[&'a str]) -> Option<Vec<&'a str>> {
-    // Own additions come first in a shared gap. If that tie-break can
-    // reverse a required order, keep the conflict in both directions.
-    ordered(b, t, o)?;
-    ordered(b, o, t)
+    // Prefer ours first in a shared gap. An edited decorator can lose
+    // its anchor, leaving only the opposite order consistent with both sides.
+    ordered(b, o, t).or_else(|| ordered(b, t, o))
 }
 
 fn ordered<'a>(b: &[&'a str], o: &[&'a str], t: &[&'a str]) -> Option<Vec<&'a str>> {
@@ -407,10 +406,15 @@ mod tests {
             Option<&'a [&'a str]>,
         );
         let cases: &[Case] = &[
-            (&["@a", "@b"], &["@a(1)", "@b"], &["@a", "@b(2)"], None),
+            (
+                &["@a", "@b"],
+                &["@a(1)", "@b"],
+                &["@a", "@b(2)"],
+                Some(&["@a(1)", "@b(2)"]),
+            ),
             (&[], &["@d3(v22)"], &["@d3(\n    v32,\n)"], None),
             (&["@a", "@c"], &["@a(2)", "@c"], &["@c", "@a"], None),
-            (&["@a"], &["@a(2)"], &["@b", "@a"], None),
+            (&["@a"], &["@a(2)"], &["@b", "@a"], Some(&["@b", "@a(2)"])),
             // Both add different decorators: ours', then theirs'.
             (&[], &["@a"], &["@b"], Some(&["@a", "@b"])),
             // Kept base decorator stays in place, additions around it.
