@@ -260,6 +260,23 @@ In `yonk` mode:
   get everything else Yonk installs. Nothing is delivered.
 - `--headsup off,on` runs both. `git` mode has no heads-up and runs once.
 
+**Hook preflight.** For a real-agent smoke, use `--agent claude --modes yonk
+--pair py-rename-helper --tasks bench/yonkbench/interface --headsup on
+--require-hooks --jobs 1 --keep` with `run` and a fresh `--out` path.
+YonkBench clears inherited `YONK_AGENT_ID` and `YONK_AGENT` so each worktree
+supplies its own identity. With heads-up on, real-agent setup rejects untracked
+hook configurations and referenced `yonk-headsup.py` scripts. The recorded
+`headsup_hooks` is the highest command count across the agent worktrees.
+By default zero triggers a warning for real agents. With `--require-hooks`,
+any heads-up on episode without installed hooks (including a mock episode)
+stops the run before any agent starts.
+
+To confirm delivery, require a positive hook count, at least one delivered
+note and zero self notes. Find the note text in the receiving worktree's
+Claude transcript under `~/.claude/projects/` as hook additional context.
+Check both agents' tool calls for direct use of `yonk headsup` or the MCP
+`headsup` tool, since either can account for delivery independently of hooks.
+
 Episodes record `headsup` (`on`, `off`, or null in `git` mode), the notes
 queued for and delivered to other agents (`headsup_notes_queued`,
 `headsup_notes_delivered`, read from the repository's heads-up queue, so a
