@@ -60,6 +60,14 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         }
     }
     out.sort_by(go_order);
+    // Distinct raw keys can tie in Go order (v1 and v1.0.0). Such a
+    // result would fail the strict ordering check in parse.
+    if out
+        .windows(2)
+        .any(|w| go_order(&w[0], &w[1]) == Ordering::Equal)
+    {
+        return Structured::Unsupported;
+    }
     let mut text = String::with_capacity(ours.len() + theirs.len() / 4);
     for l in &out {
         text.push_str(l.text);
@@ -257,6 +265,23 @@ pub(super) fn compare_semver(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equivalent_versions_never_merge_clean() {
+        for (a, b) in [
+            ("v1.0.0", "v1"),
+            ("v1.2.0", "v1.2"),
+            ("v2.0.0+incompatible", "v2.0.0+meta"),
+        ] {
+            let original = format!("m {a} h1:1=\n");
+            let changed = format!("m {a} h1:0=\n");
+            let renamed = format!("m {b} h1:1=\n");
+            for (ours, theirs) in [(&changed, &renamed), (&renamed, &changed)] {
+                assert_eq!(merge("", ours, theirs), Structured::Unsupported);
+                assert!(merge(&original, ours, theirs).is_conflict());
+            }
+        }
+    }
 
     const BASE: &str = "\
 github.com/a/x v1.0.0 h1:AAA=
