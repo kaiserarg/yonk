@@ -70,11 +70,53 @@ fn config() -> ProptestConfig {
     }
 }
 
+fn case_bytes() -> impl Strategy<Value = Vec<u8>> {
+    proptest::collection::vec(any::<u8>(), 12..20)
+}
+
+#[test]
+fn fixed_seed_run_generates_rust_and_java() {
+    use proptest::test_runner::{RngSeed, TestRunner};
+    use std::{cell::RefCell, collections::HashSet};
+
+    let mut runner = TestRunner::new(ProptestConfig {
+        cases: 256,
+        rng_seed: RngSeed::Fixed(0x594f_4e4b),
+        ..config()
+    });
+    let seen = RefCell::new(HashSet::new());
+    runner
+        .run(&case_bytes(), |bytes| {
+            seen.borrow_mut().insert(case(&bytes).path);
+            check(&bytes).map_err(TestCaseError::fail)
+        })
+        .unwrap();
+    let seen = seen.into_inner();
+    assert!(seen.contains("m.rs") && seen.contains("m.java"), "{seen:?}");
+}
+
+#[test]
+fn rust_and_java_fuzz_seeds() {
+    for (lang, bytes) in [
+        (
+            "Rust",
+            include_bytes!("../../../../fuzz/seeds/delete_vs_change/rs"),
+        ),
+        (
+            "Java",
+            include_bytes!("../../../../fuzz/seeds/delete_vs_change/java"),
+        ),
+    ] {
+        assert!(case(bytes).label.starts_with(lang));
+        check(bytes).unwrap();
+    }
+}
+
 proptest! {
     #![proptest_config(config())]
     #[test]
     fn delete_versus_change_is_never_a_false_clean_merge(
-        bytes in proptest::collection::vec(any::<u8>(), 12..16)
+        bytes in case_bytes()
     ) {
         if let Err(e) = check(&bytes) {
             prop_assert!(false, "{}", e);
@@ -91,30 +133,45 @@ fn generated_cases_parse_and_cover_every_shape() {
     use std::collections::HashSet;
     let mut seen = HashSet::new();
     let mut changed = 0;
+    let mut total = 0;
     for seed in 0u32..4000 {
-        let bytes: Vec<u8> = (0..16u32)
+        let mut bytes: Vec<u8> = (0..16u32)
             .map(|j| {
                 (seed.wrapping_mul(2_654_435_761).rotate_left(j * 5) >> 3) as u8
                     ^ (seed >> (j % 12)) as u8
             })
             .collect();
-        let c = case(&bytes);
-        let lang = Language::from_path(Path::new(c.path)).unwrap();
-        for v in [&c.base, &c.ours, &c.theirs] {
-            parse_entities(lang, v).unwrap_or_else(|e| panic!("{e}: {}\n{v}", c.label));
-            assert!(
-                crate::parse::parse_with_tree(lang, v)
-                    .is_ok_and(|p| !p.tree.root_node().has_error()),
-                "{}\n{v}",
-                c.label
-            );
+        for ext in 0..=2 {
+            bytes.truncate(16);
+            if ext != 0 {
+                bytes.push(ext);
+            }
+            total += 1;
+            let c = case(&bytes);
+            let lang = Language::from_path(Path::new(c.path)).unwrap();
+            for v in [&c.base, &c.ours, &c.theirs] {
+                parse_entities(lang, v).unwrap_or_else(|e| panic!("{e}: {}\n{v}", c.label));
+                assert!(
+                    crate::parse::parse_with_tree(lang, v)
+                        .is_ok_and(|p| !p.tree.root_node().has_error()),
+                    "{}\n{v}",
+                    c.label
+                );
+            }
+            changed += usize::from(c.changed);
+            let shape = c.label.split(' ').nth(5).unwrap_or_default().to_string();
+            seen.insert((c.path, shape));
         }
-        changed += usize::from(c.changed);
-        let shape = c.label.split(' ').nth(5).unwrap_or_default().to_string();
-        seen.insert((c.path, shape));
     }
-    assert!(changed > 3000, "{changed}");
-    for (path, n) in [("m.py", 9), ("m.ts", 9), ("m.js", 9), ("m.go", 6)] {
+    assert!(changed * 4 > total * 3, "{changed}");
+    for (path, n) in [
+        ("m.py", 9),
+        ("m.ts", 9),
+        ("m.js", 9),
+        ("m.go", 6),
+        ("m.rs", 9),
+        ("m.java", 6),
+    ] {
         let shapes = seen.iter().filter(|(p, _)| *p == path).count();
         assert!(shapes >= n, "{path}: {shapes} shapes: {seen:?}");
     }
