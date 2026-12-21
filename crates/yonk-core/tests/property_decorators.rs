@@ -143,8 +143,14 @@ fn cases() -> impl Strategy<Value = Case> {
     })
 }
 
-// Known P0s in the early clean line merge, outside decorators.rs. Keep
-// generating these shapes whenever the line merge would conflict.
+// Known P0s in the early clean line merge, outside decorators.rs (reported as
+// the P0 follow-up "Line merge falsely merges decorator reorders and
+// competing decorator adds clean"; remove this filter when it is fixed).
+// Shrunk cases, base -> ours / theirs, decorators above `def f():`:
+//   move vs delete:  [d0 d1] -> [d1 d0] / [d1]        gives [d1 d0] (d0 back)
+//   competing moves: [d0 d1] -> [d1 d0] / other order  merges clean
+//   same key added twice: [d0] -> [d3(v23) d0] / [d0 d3(v34)] keeps both calls
+// Keep generating these shapes whenever the line merge would conflict.
 fn known_bypass(ts: bool, versions: &[Unit; 3]) -> bool {
     let [base, ours, theirs] = versions
         .each_ref()

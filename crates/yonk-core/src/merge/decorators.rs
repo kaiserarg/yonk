@@ -23,7 +23,11 @@
 //! base decorators reordered by a side, a decorator both sides added at
 //! different places or in a different order, and a base decorator both
 //! sides dropped while either put something else in its place (one side
-//! removed it, the other edited it, or both edited it differently).
+//! removed it, the other edited it, or both edited it differently), decorators
+//! whose names (`@retry` in `@retry(3)`) shared with base come out in a
+//! different order than a side put them, and a result that stacks more calls
+//! to one decorator name than either side had (both sides adding `@retry(3)`
+//! and `@retry(5)`).
 
 use super::{line, line_merge};
 use crate::Language;
