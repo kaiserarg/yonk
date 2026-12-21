@@ -53,9 +53,22 @@ fn files() -> impl Strategy<Value = [File; 3]> {
         edits(),
         (add.clone(), add.clone()).prop_map(|(o, t)| [None, o, t])
     ];
+    // Hook rows are mostly untouched so that many merges stay clean and reach
+    // the rev-only and rev-plus-hooks paths.
+    let hook_row = prop_oneof![
+        10 => (0u8..6).prop_map(|v| [Some(v); 3]),
+        3 => edits(),
+        1 => (add.clone(), add.clone()).prop_map(|(o, t)| [None, o, t]),
+    ];
     (
         row.clone(),
-        prop::collection::vec(edits(), 1..6),
+        prop::collection::vec(
+            prop_oneof![
+                3 => edits(),
+                2 => (0u8..4, 0u8..6, 0u8..6).prop_map(|(b, o, t)| [Some(b), Some(o), Some(t)]),
+            ],
+            1..4,
+        ),
         add.clone(),
         add.clone(),
         add.clone(),
@@ -64,7 +77,7 @@ fn files() -> impl Strategy<Value = [File; 3]> {
     )
         .prop_flat_map(move |(head, mut revs, o, t, a, b, tail)| {
             revs.extend([[None, o, None], [None, None, t], [None, a, b]]);
-            prop::collection::vec(prop::array::uniform3(row.clone()), revs.len()).prop_map(
+            prop::collection::vec(prop::array::uniform3(hook_row.clone()), revs.len()).prop_map(
                 move |hooks| {
                     std::array::from_fn(|i| File {
                         head: head[i],
@@ -191,7 +204,31 @@ proptest! {
     #![proptest_config(config())]
 
     #[test]
-    fn never_loses_edits(input in files(), layout in any::<[bool; 2]>(), higher in any::<bool>()) {
+    fn never_loses_edits(mut input in files(), layout in any::<[bool; 2]>(), higher in any::<bool>(),
+                         focus in prop::option::weighted(0.7, 0usize..8),
+                         bump in prop::option::of((0u8..2, 0u8..2, [0u8..3, 0u8..3]))) {
+        // Focused cases keep one repo busy and everything else as in the base,
+        // so the per-repo paths (rev bumps plus hook edits) end up clean often.
+        if let Some(k) = focus {
+            let [b, o, t] = &mut input;
+            let k = k % b.repos.len();
+            for (i, repo) in b.repos.iter().enumerate() {
+                if i != k {
+                    o.repos[i] = *repo;
+                    t.repos[i] = *repo;
+                }
+            }
+            (o.head, o.tail, t.head, t.tail) = (b.head, b.tail, b.head, b.tail);
+            // Both sides bump the busy repo's rev above its base, and the
+            // first hook's args may be edited to different values on each.
+            if let Some((base, step, hook)) = bump {
+                let [x, y] = hook;
+                let rev = [base, base + 1 + step, base + 2];
+                for (f, (r, h)) in input.iter_mut().zip(rev.into_iter().zip([0, x, y])) {
+                    f.repos[k] = Some(Repo { rev: r, hooks: [Some(h), None, None] });
+                }
+            }
+        }
         let policy = if higher {
             BumpPolicy::Higher
         } else {
@@ -240,6 +277,10 @@ proptest! {
                     (&base, file(Some(1), 1, arg + 1), file(Some(1), 1, arg + 2)),
                     (&base, file(Some(1), 2, arg), file(Some(1), 3, arg)),
                     (&removed, pin(2), pin(3)),
+                    // Both sides bump rev and edit the same hook's args differently.
+                    (&base, file(Some(2), 1, arg + 1), file(Some(3), 1, arg + 2)),
+                    (&base, file(Some(2), 1, arg + 1), file(Some(2), 1, arg + 2)),
+                    (&base, file(Some(5), 1, arg + 1), file(Some(2), 1, arg + 2)),
                 ] {
                     for got in [merge(b, &o, &t), merge(b, &t, &o)] {
                         assert!(!matches!(got, Structured::Clean(_)));
