@@ -140,3 +140,10 @@ possibly at the same time. The first copy to start marks the call (its
 mark and stays silent, so the agent is warned once per edit. Marks expire
 after 10 minutes and are pruned. A payload without `toolUseId`, or a mark
 that cannot be written, gets an answer from every copy, as before.
+
+## Heads-up notes
+
+The provisional `PostToolUse` hook scans edits in the background.
+`PreToolUse` supplies pending notes as additional context. Both events
+await live confirmation. If Claude Code hooks also run, the shared queue
+deduplicates scans and skips notes already delivered.

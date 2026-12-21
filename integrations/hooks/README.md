@@ -74,3 +74,15 @@ git runs `pre-push` before every push and aborts it if the affected tests
 fail. Skip it once with `git push --no-verify`.
 If you already have a `pre-push` hook, copy only the script and add a line
 `"$(dirname "$0")/yonk-verify-hook.sh" --always </dev/null || exit 1` to it.
+
+## Heads-up notes
+
+`yonk init --agent --harness <h>` installs `yonk-headsup.py` beside
+`yonk-radar.py` for Claude Code, Codex, Cursor and Grok Build. Each harness's
+`hooks/headsup.json` shows the registrations. Successful edits start
+`yonk headsup scan` in the edited worktree in the background. Before the next
+tool call (or prompt in Claude Code and Codex), the hook delivers pending
+notes as context. Empty queues and failures produce no output.
+
+Set `YONK_BIN` to select the executable or `YONK_HEADSUP_HOOK=off` to
+disable these hooks. Add `--undo` to the install command to remove them.
