@@ -5,9 +5,9 @@
 //!
 //! One side deletes a function or method (sometimes with the import only it
 //! uses); the other side changes that same code: edits it, moves it, renames
-//! it, wraps it in an `if` block or a class, unwraps it from a block, turns
+//! it, wraps it in a block, module or class, unwraps it from a block, turns
 //! it into a closure (Go) or a method into a function. Either side may also
-//! edit an unrelated function. For TypeScript, JavaScript, Python and Go.
+//! edit an unrelated function. For TypeScript, JavaScript, Python, Go, Rust and Java.
 //!
 //! The merge of such a case must conflict, or be clean exactly where git's
 //! line merge is clean and equal to it: never a clean merge that silently
@@ -20,6 +20,8 @@ pub enum Lang {
     Ts,
     Js,
     Go,
+    Rust,
+    Java,
 }
 
 /// What the changing side does to the target function's position or shape.
@@ -33,17 +35,17 @@ pub enum Shape {
     MoveLast,
     /// Renamed in place.
     Rename,
-    /// Wrapped in an `if` block in place (Python, TS, JS; Python methods too).
+    /// Wrapped in a block or Rust module in place.
     Wrap,
-    /// Wrapped in an `if` block at the end of the file.
+    /// Wrapped in a block or Rust module at the end of the file.
     WrapLast,
-    /// Moved into a new class (functions in Python, TS, JS).
+    /// Moved into a new class or Rust impl.
     IntoClass,
-    /// Out of the `if` block base had it in, to top level (base wraps it).
+    /// Moved out of a block or module to the top level.
     Unwrap,
     /// Go: `func f(..)` becomes `var f = func(..)`.
     Closure,
-    /// A method becomes a top-level function.
+    /// A method moves to top level or the enclosing Java class.
     OutOfClass,
 }
 
@@ -114,7 +116,7 @@ enum Form {
 
 fn indent_unit(lang: Lang) -> &'static str {
     match lang {
-        Lang::Py => "    ",
+        Lang::Py | Lang::Rust | Lang::Java => "    ",
         Lang::Ts | Lang::Js => "  ",
         Lang::Go => "\t",
     }
@@ -161,6 +163,27 @@ fn render_func(lang: Lang, form: Form, f: &Func, ind: &str, export: bool) -> Str
                 Some("}"),
             )
         }
+        Lang::Rust => (
+            match form {
+                Form::Method => format!("fn {name}(&self, a: i64) -> i64 {{"),
+                _ => format!("pub fn {name}(a: i64) -> i64 {{"),
+            },
+            [
+                format!("let b = dep{i}(a, {tag});"),
+                format!("let c = b {op} {i};"),
+                format!("c{ret}"),
+            ],
+            Some("}"),
+        ),
+        Lang::Java => (
+            format!("static int {name}(int a) {{"),
+            [
+                format!("int b = dep{i}(a, {tag});"),
+                format!("int c = b {op} {i};"),
+                format!("return c{ret};"),
+            ],
+            Some("}"),
+        ),
         Lang::Go => (
             match form {
                 Form::Method => format!("func (x *Box) {name}(a int) int {{"),
@@ -189,6 +212,8 @@ fn import(lang: Lang, i: usize) -> String {
     match lang {
         Lang::Py => format!("from .m{i} import dep{i}\n"),
         Lang::Ts | Lang::Js => format!("import {{ dep{i} }} from \"./m{i}\";\n"),
+        Lang::Rust => format!("use crate::m{i}::dep{i};\n"),
+        Lang::Java => format!("import static m{i}.Dep.dep{i};\n"),
         Lang::Go => format!("\t\"example.com/dep{i}\"\n"),
     }
 }
@@ -198,7 +223,7 @@ fn import(lang: Lang, i: usize) -> String {
 enum Part {
     /// A function (or Go method/closure) at top level.
     Top(Func, Form),
-    /// Functions in an `if` block.
+    /// Functions in a block or Rust module.
     Block(Vec<Func>),
     /// A class holding one function (`IntoClass`).
     Holder(Func),
@@ -214,6 +239,7 @@ struct File {
     parts: Vec<Part>,
     outside: Vec<Part>,
     methods: bool,
+    trait_impl: bool,
 }
 
 const BLOCK_PY: &str = "if not TYPE_CHECKING:";
@@ -237,7 +263,9 @@ fn render_part(lang: Lang, p: &Part, ind: &str, in_class: bool, out: &mut String
             };
             match lang {
                 Lang::Py => out.push_str(&format!("{ind}{BLOCK_PY}\n\n")),
-                _ => out.push_str(&format!("{ind}{BLOCK_ECMA}\n")),
+                Lang::Rust => out.push_str("mod debug {\n"),
+                Lang::Java | Lang::Go => unreachable!("no block shapes"),
+                Lang::Ts | Lang::Js => out.push_str(&format!("{ind}{BLOCK_ECMA}\n")),
             }
             for (j, f) in fs.iter().enumerate() {
                 if j > 0 {
@@ -253,7 +281,10 @@ fn render_part(lang: Lang, p: &Part, ind: &str, in_class: bool, out: &mut String
             let deeper = format!("{ind}{unit}");
             match lang {
                 Lang::Py => out.push_str(&format!("{ind}class Holder:\n")),
-                _ => out.push_str(&format!("{ind}export class Holder {{\n")),
+                Lang::Rust => out.push_str("impl Holder {\n"),
+                Lang::Java => out.push_str(&format!("{ind}static class Holder {{\n")),
+                Lang::Go => unreachable!("no holder shape"),
+                Lang::Ts | Lang::Js => out.push_str(&format!("{ind}export class Holder {{\n")),
             }
             out.push_str(&render_func(lang, Form::Method, f, &deeper, false));
             if lang != Lang::Py {
@@ -276,6 +307,27 @@ fn render(lang: Lang, file: &File) -> String {
             }
             chunks.push(head);
         }
+        Lang::Java => {
+            let mut class =
+                format!("package gen;\n\n{imports}\npublic class Box {{\n    int kind = 0;\n");
+            if file.methods {
+                class.push_str("\n    static class Inner {\n");
+            }
+            let ind = if file.methods { "        " } else { "    " };
+            for p in &file.parts {
+                class.push('\n');
+                render_part(lang, p, ind, true, &mut class);
+            }
+            if file.methods {
+                class.push_str("    }\n");
+            }
+            for p in &file.outside {
+                class.push('\n');
+                render_part(lang, p, "    ", true, &mut class);
+            }
+            class.push_str("}\n");
+            return class;
+        }
         _ if !imports.is_empty() => chunks.push(imports),
         _ => {}
     }
@@ -290,6 +342,11 @@ fn render(lang: Lang, file: &File) -> String {
         let unit = indent_unit(lang);
         let mut class = match lang {
             Lang::Py => String::from("class Box:\n    kind = 0\n"),
+            Lang::Rust => {
+                chunks.push(String::from("pub struct Bx;\n"));
+                let prefix = if file.trait_impl { "Run for " } else { "" };
+                format!("impl {prefix}Bx {{\n")
+            }
             _ => String::from("export class Box {\n  kind = 0;\n"),
         };
         for p in &file.parts {
@@ -354,12 +411,18 @@ fn take(parts: &mut Vec<Part>, i: usize) -> Option<(usize, Func, bool)> {
 /// Build one delete-versus-change case from arbitrary bytes.
 pub fn case(bytes: &[u8]) -> Case {
     let mut c = Choices(bytes);
-    let lang = [Lang::Py, Lang::Ts, Lang::Js, Lang::Go][c.pick(4)];
+    // Byte 16 is beyond every legacy choice, preserving existing seeds.
+    let lp = c.pick(4);
+    let lang = match bytes.get(16).map_or(0, |b| b % 3) {
+        1 => Lang::Rust,
+        2 => Lang::Java,
+        _ => [Lang::Py, Lang::Ts, Lang::Js, Lang::Go][lp],
+    };
     let methods = c.flag();
     let n = 2 + c.pick(4);
     let k = c.pick(n);
-    // Python, TS and JS functions may start out wrapped in a block.
-    let base_wrapped = !methods && lang != Lang::Go && c.flag();
+    let trait_impl = lang == Lang::Rust && methods && lp >= 2;
+    let base_wrapped = !methods && !matches!(lang, Lang::Go | Lang::Java) && c.flag();
     let shapes: &[Shape] = match (lang, methods) {
         (Lang::Go, false) => &[
             Shape::Stay,
@@ -368,12 +431,12 @@ pub fn case(bytes: &[u8]) -> Case {
             Shape::Rename,
             Shape::Closure,
         ],
-        (Lang::Go, true) => &[
+        (Lang::Java, false) => &[
             Shape::Stay,
             Shape::MoveFirst,
             Shape::MoveLast,
             Shape::Rename,
-            Shape::OutOfClass,
+            Shape::IntoClass,
         ],
         (Lang::Py, true) => &[
             Shape::Stay,
@@ -429,6 +492,7 @@ pub fn case(bytes: &[u8]) -> Case {
         parts: all.iter().map(|&i| Part::Top(Func::new(i), form)).collect(),
         outside: Vec::new(),
         methods,
+        trait_impl,
     };
     if base_wrapped {
         base.parts[k] = Part::Block(vec![Func::new(k)]);
@@ -482,6 +546,8 @@ pub fn case(bytes: &[u8]) -> Case {
         Lang::Ts => "m.ts",
         Lang::Js => "m.js",
         Lang::Go => "m.go",
+        Lang::Rust => "m.rs",
+        Lang::Java => "m.java",
     };
     let (d, ch) = (render(lang, &deleter), render(lang, &changer));
     let changed = ch != render(lang, &untouched);
@@ -499,7 +565,7 @@ pub fn case(bytes: &[u8]) -> Case {
     let label = format!(
         "{lang:?} methods={methods} n={n} k={k} base_wrapped={base_wrapped} {shape:?} \
          target_edit={target_edit:?} drop_import={drop_import} deleter_edit={deleter_edit:?} \
-         changer_edit={changer_edit:?} swap={swap}"
+         changer_edit={changer_edit:?} swap={swap} trait_impl={trait_impl}"
     );
     let (ours, theirs) = if swap { (ch, d) } else { (d, ch) };
     Case {
