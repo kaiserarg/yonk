@@ -30,6 +30,9 @@
 //! `--budget` caps the text like any command's. Read-only: it writes
 //! nothing. Meant as the command of a harness session-start hook (its
 //! output becomes the agent's first context); nothing here installs one.
+//!
+//! `--from-hook gemini` and `--from-hook cursor` wrap the text brief in
+//! the selected harness's session-start JSON response without reading stdin.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -43,11 +46,27 @@ use yonk_core::claims::{self, Claim};
 /// Commits listed under `log:`.
 const LOG_COMMITS: usize = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Hook {
+    Gemini,
+    Cursor,
+}
+
 #[derive(Args, Debug)]
 pub struct OrientArgs {
     /// Print the brief as a `yonk/orient` JSON document.
     #[arg(long)]
     pub json: bool,
+    /// Print the session-start JSON response for this harness.
+    // Hidden until yonk-vlk8 ships the configs and docs.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "HARNESS",
+        hide = true,
+        conflicts_with = "json"
+    )]
+    pub from_hook: Option<Hook>,
 }
 
 /// The upstream of the current branch and the distance to it.
@@ -78,15 +97,32 @@ pub fn run(args: OrientArgs) -> Result<ExitCode> {
         git(&cwd, &["rev-parse", "--show-toplevel"]).context("not inside a git repository")?;
     let top = PathBuf::from(top);
     let brief = collect(&top)?;
-    let out = if args.json {
-        crate::json_out::stamp("orient", to_json(&brief)).to_string()
-    } else {
-        render(&brief)
-    };
+    let out = output(&args, &brief);
     let mut stdout = std::io::stdout().lock();
     // A closed pipe (`yonk orient | head -1`) is not an error.
     let _ = writeln!(stdout, "{}", out.trim_end());
     Ok(ExitCode::SUCCESS)
+}
+
+fn output(args: &OrientArgs, brief: &Brief) -> String {
+    if let Some(hook) = args.from_hook {
+        // Keep the response on one line so --budget cannot split the JSON.
+        hook_envelope(hook, render(brief).trim_end()).to_string()
+    } else if args.json {
+        crate::json_out::stamp("orient", to_json(brief)).to_string()
+    } else {
+        render(brief)
+    }
+}
+
+fn hook_envelope(hook: Hook, brief: &str) -> Value {
+    match hook {
+        Hook::Gemini => json!({"hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": brief,
+        }}),
+        Hook::Cursor => json!({"additional_context": brief}),
+    }
 }
 
 fn collect(top: &Path) -> Result<Brief> {
@@ -421,6 +457,65 @@ mod tests {
             packets: Vec::new(),
             log: Vec::new(),
         }
+    }
+
+    #[test]
+    fn session_start_responses() {
+        use clap::Parser;
+
+        let b = brief(json!({
+            "branch": "main", "head": "1234567890", "clean": false,
+            "files": [{"path": "a\"b\\c\nd.js", "status": "modified",
+                "entities": [{"name": "helper", "change": "modified"}]}],
+        }));
+        let plain = render(&b);
+        let context = plain.trim_end();
+        for (name, hook, expected) in [
+            (
+                "gemini",
+                Hook::Gemini,
+                json!({"hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": context,
+                }}),
+            ),
+            (
+                "cursor",
+                Hook::Cursor,
+                json!({"additional_context": context}),
+            ),
+        ] {
+            let cli = crate::Cli::try_parse_from(["yonk", "orient", "--from-hook", name]).unwrap();
+            let crate::Cmd::Orient(args) = cli.command else {
+                panic!("expected orient")
+            };
+            assert_eq!(args.from_hook, Some(hook));
+            let line = output(&args, &b);
+            assert!(!line.contains('\n'));
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_hook_arguments() {
+        use clap::{error::ErrorKind, Parser};
+
+        let parse = |tail: &[&str]| {
+            crate::Cli::try_parse_from(
+                ["yonk", "orient", "--from-hook"]
+                    .into_iter()
+                    .chain(tail.iter().copied()),
+            )
+        };
+        let err = parse(&["vim"]).err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::InvalidValue);
+        for name in ["gemini", "cursor"] {
+            assert!(err.to_string().contains(name), "{err}");
+        }
+        assert!(parse(&[]).is_err());
+        assert_eq!(
+            parse(&["gemini", "--json"]).err().unwrap().kind(),
+            ErrorKind::ArgumentConflict
+        );
     }
 
     #[test]
