@@ -168,10 +168,20 @@ fn insertions_merge(
             }
         }
         Flavor::Requirements => {
-            let mut ours_reqs: HashMap<String, String> = HashMap::new();
-            for l in og.gaps.iter().flatten() {
-                if let Some((name, spec)) = req(l) {
-                    ours_reqs.entry(name).or_insert(spec);
+            // Multiple constraints for one package cannot be compared by
+            // picking just the first. Validate both sides before deduplication.
+            let mut ours_reqs = HashMap::new();
+            let mut theirs_reqs = HashMap::new();
+            for (side, specs) in [(&og, &mut ours_reqs), (&tg, &mut theirs_reqs)] {
+                for l in side.gaps.iter().flatten() {
+                    if let Some((name, spec)) = req(l) {
+                        if specs
+                            .insert(name, spec.clone())
+                            .is_some_and(|prev| prev != spec)
+                        {
+                            return Structured::Unsupported;
+                        }
+                    }
                 }
             }
             for (g, ts) in tg.gaps.iter().enumerate() {
@@ -439,8 +449,21 @@ fn merge_pins(base: &str, ours: &str, theirs: &str) -> Structured {
     }
 
     let mut out = String::with_capacity(ours.len().max(theirs.len()));
+    // A line merge can put two additions of the same unpinned package
+    // in different gaps. Each input pin view required unique names.
+    let mut unpinned = HashMap::new();
     for k in keys.split_inclusive('\n') {
         let Some(line) = k.strip_prefix(PIN_KEY) else {
+            if let Some((name, spec)) = requirement(k) {
+                if let Some(previous) = unpinned.get(&name) {
+                    return if previous == &spec {
+                        Structured::Unsupported
+                    } else {
+                        Structured::conflict_on(&name)
+                    };
+                }
+                unpinned.insert(name, spec);
+            }
             out.push_str(k);
             continue;
         };
@@ -852,6 +875,22 @@ mod tests {
             assert_eq!(r.outcome.text(), lm.text, "{name}: not the line merge");
             assert_eq!(r.outcome.conflicts(), lm.conflicts, "{name}");
             assert_ne!(r.strategy, MergeStrategy::Entity, "{name}");
+        }
+    }
+
+    #[test]
+    fn repeated_constraints_are_not_clean_in_either_order() {
+        for (base, ours, theirs) in [
+            ("", "x>=1\nx>=2\n", "x>=1\n"),
+            ("a==1\n", "x>=1\na==2\n", "a==1\nx>=2\n"),
+            ("a==1\n", "x>=1\na==2\n", "a==1\nx>=1\n"),
+        ] {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                assert!(!matches!(
+                    merge(Flavor::Requirements, base, o, t),
+                    Structured::Clean(_)
+                ));
+            }
         }
     }
 
