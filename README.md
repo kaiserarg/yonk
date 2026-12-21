@@ -139,43 +139,38 @@ nothing, `--dry-run` shows the plan, and `yonk init --undo` removes it again.
 
 We replay real merges from popular open-source repositories with plain git and
 with Yonk, and publish every run, including the misses, in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md). Latest run: 14 December 2026, on
-`main` at `1c7147ce`, with nest rerun on `2a44982b`.
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md). The latest run replayed all 20
+repositories on 21 December 2026 with one build of `main` at `96a0b5df`.
 
 | | |
 | --- | --- |
 | **5,989** | real merges replayed (newest 300 each of 20 repos: nest, webpack, express, socket.io, TypeORM, Chart.js, mocha, flask, requests, pytest, NumPy, Matplotlib, IPython, click, Prometheus, etcd, Terraform, containerd, Helm, Compose) |
-| **265 of 849** | conflicted files Yonk merged cleanly that git left conflicted (31%) |
+| **284 of 849** | conflicted files Yonk merged cleanly that git left conflicted (33.4%) |
 | **0** | conflicts Yonk added that git did not have |
 | **4** | merges git called clean but left broken (a check found a dangling reference or a clashing definition), which Yonk kept as conflicts |
-| **332 → 239** | merges that stopped on a conflict, git vs Yonk |
+| **332 → 235** | merges that stopped on a conflict, git vs Yonk |
 | **3 of 8** | merges stopped with git in the scripted `yonk demo`; 0 with Yonk, and its 1 silent break flagged |
 
 The honest part:
 
-- **Most of the win is not code.** Of the 265 files, 105 are changelogs, 105
-  config files (mostly `package.json` version bumps), 5 lockfiles and 2
-  docs. Only 48 are source files: 48 of the 339 conflicted TS/JS, Python and
-  Go files (14%). Human-written histories conflict mostly on release-branch
+- **Most removals are outside source code.** The 284 files include 111
+  changelogs, 105 configuration files, 5 lockfiles and 2 documentation
+  files. Yonk resolved 61 of 339 conflicted TS/JS, Python and Go files
+  (17.9%). Human-written histories conflict mostly on release-branch
   merge-backs, where both sides edit the same lines. Agent swarms produce the
   opposite pattern (many short branches adding code in the same places),
   which is what Yonk is built for, and which this replay cannot show.
-- **It varies a lot by repo.** express goes from 350 conflicted files to
-  195, nest from 128 to 118 (nest marks its
-  `package-lock.json` `-merge`, so Yonk leaves those to git); webpack (7) and mocha (44) keep almost all of
-  theirs; etcd and containerd had none to remove.
-- **Clean is not always what the human wrote.** Of the 265 files Yonk merged
-  cleanly, 162 match the human merge commit (156 exactly, 6 ignoring
-  whitespace) and 103 differ. Most differences we checked are import order,
-  blank lines or edits the human made during the merge, but this is where
-  false clean merges hide.
-- **No known false clean merge is open.** All 4 found by earlier runs now
-  conflict like git. The last was a cross-file break in Prometheus (a test
-  added on one side reads a field the other side removed in another file);
-  the merge driver now keeps git's conflict on a file whose new code uses
-  something that conflicts in another file of the same merge. Known is the
-  word that matters: we compare every merged file with the human merge
-  commit, and the differences above are where a new one would show up.
+- **Results vary by repo.** Express went from 350 conflicted files to 190
+  and Nest from 128 to 121. Those counts include one caught break in Express
+  and three in Nest. Nest leaves `package-lock.json` to git via `-merge`.
+  Webpack kept all 7 conflicts and Mocha kept 39 of 44.
+- **173 of 284 resolutions match the human merge.** Of those, 165 match
+  exactly and 8 match after ignoring whitespace. The other 111 differ.
+- **One known false clean remains.** In Flask merge `daca74d93a0e`, Yonk
+  kept a deprecated `request_ctx` import in `tests/test_basic.py`. Flask
+  treats the resulting warning as an error during test collection. The
+  human switched to `app_ctx`. The four previously identified cases remain
+  listed as fixed.
 - **Yonk is slower than git per file**: a median of 6.6 ms against git's
   2.1 ms on real conflicted files (p95 41 ms against 4 ms), because it parses
   every version. Milliseconds per file, not per keystroke, but not free.

@@ -37,33 +37,13 @@ rising.
 
 `bench/latest.json` is the latest public run, committed verbatim from
 `bench/run.sh` plus a header (`notes`, `false_clean_merges_known`,
-`false_clean_merges_fixed`, `delta`) that explains the numbers. The run
-`20261214T010530Z` reruns all 20 repos of `bench/repos.toml` on main
-`1c7147ce` plus bead yonk-slg.61; see
-[its section](#2026-12-14-cross-file-links-no-open-false-clean-merge) below.
-Its pallets/flask entry was then rerun alone on main `72dc8c3a` (bead
-yonk-8444, `bench/run.sh --only pallets/flask --limit 300 --prune`): with
-the TOML key-level merge keeping table order (yonk-mgsu), flask
-`bc143499cf11` `pyproject.toml` is no longer a clean diff (flask
-`clean_diffs` 1 to 0). Every counted field of flask is unchanged, so the
-table and totals are too; `crossfile_findings` went 0 to 1 (a link that
-counts nothing). The clean diffs left are ipython `completer.py` and
-compose `go.mod`.
-Its nestjs/nest entry was then rerun alone on main `2a44982b` (bead
-yonk-9ql8, `bench/run.sh --only nestjs/nest --limit 300 --filter
-blob:none`), after yonk-9m6a made `yonk setup` and the bench attribute tree
-keep a repo's own `-merge`. Nest marks `package-lock.json` `-merge`, so the
-55 lockfile conflicts Yonk used to remove there go back to git's conflict:
-nest removed 66 to 10, merges left conflicted 2 to 57, files matching the
-human merge 58 of 66 to 4 of 10, and totals removed 321 to 265 (37.8% to
-31.2%). The `8f2d169be5ff` `package-lock.json` candidate (the lockfile
-`npm ci` rejects, yonk-9m6a) is gone. Code removed went 8 to 7 because
-`5d1b19bca65c` `sse-stream.spec.ts`, flagged as a possible false clean
-merge in the yonk-8vtl run below, now conflicts as under git. Git's own
-numbers (128 conflicts, 59 conflicted merges) and the 3 caught breaks are
-unchanged. The spliced file is frozen as
-`bench/runs/20261214T010530Z-nest-rerun.json`, the run the second launch
-post is checked against.
+`false_clean_merges_fixed`, `delta`) that explains the numbers. Run
+[`20261221T062108Z`](../bench/runs/20261221T062108Z.json) uses one release
+build of `96a0b5df` for all 20 repositories. The
+[previous snapshot](../bench/runs/20261214T010530Z-nest-rerun.json)
+includes separate Flask and Nest reruns and remains the baseline for the
+second launch post.
+
 `20261213T224155Z` reran them on main `6b2ad9f0`; see
 [its section](#2026-12-13-rerun-on-main-6b2ad9f0).
 `20261213T182944Z` was the first over all 20; see
@@ -112,32 +92,76 @@ are triage hints, not proof that a difference is harmless: a wrong order
 inside a function body still reads `order_only`.
 
 <!-- bench-table: bench/latest.json -->
-Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/flask rerun on 72dc8c3a; nestjs/nest rerun on 2a44982b`, `yonk bench --limit 300`.
+Generated from run `20261221T062108Z`, Yonk `96a0b5df`, `yonk bench --limit 300`.
 
 | Repo (HEAD) | Merges | Git conflicts (files) | Removed by Yonk | Of which by the bump rule | Added by Yonk | Clean merges refused | Caught breaks | Known false clean merges |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | nestjs/nest (`bfebc75880`) | 300 | 128 | 10 | 3 | 0 | 0 | 3 | 0 |
 | webpack/webpack (`3bcf1b1213`) | 300 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
-| expressjs/express (`43fca52d28`) | 300 | 350 | 155 | 68 | 0 | 0 | 1 | 0 |
-| socketio/socket.io (`afb901fbb9`) | 289 | 36 | 10 | 1 | 0 | 0 | 0 | 0 |
+| expressjs/express (`43fca52d28`) | 300 | 350 | 161 | 68 | 0 | 0 | 1 | 0 |
+| socketio/socket.io (`afb901fbb9`) | 289 | 36 | 9 | 1 | 0 | 0 | 0 | 0 |
 | typeorm/typeorm (`a68efbacdf`) | 300 | 27 | 17 | 2 | 0 | 0 | 0 | 0 |
-| chartjs/Chart.js (`027cc91d6e`) | 300 | 47 | 3 | 1 | 0 | 0 | 0 | 0 |
+| chartjs/Chart.js (`027cc91d6e`) | 300 | 47 | 5 | 1 | 0 | 0 | 0 | 0 |
 | mochajs/mocha (`7ba3304e7c`) | 300 | 44 | 5 | 0 | 0 | 0 | 0 | 0 |
-| pallets/flask (`49943b5a94`) | 300 | 78 | 19 | 12 | 0 | 0 | 0 | 0 |
+| pallets/flask (`49943b5a94`) | 300 | 78 | 24 | 16 | 0 | 0 | 0 | 1 |
 | psf/requests (`76dfda3dbb`) | 300 | 8 | 2 | 0 | 0 | 0 | 0 | 0 |
 | pytest-dev/pytest (`29fb1dbcbb`) | 300 | 5 | 3 | 0 | 0 | 0 | 0 | 0 |
 | numpy/numpy (`15df73a468`) | 300 | 10 | 2 | 0 | 0 | 0 | 0 | 0 |
 | matplotlib/matplotlib (`8f010da511`) | 300 | 12 | 6 | 6 | 0 | 0 | 0 | 0 |
-| ipython/ipython (`65fa4887fa`) | 300 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
+| ipython/ipython (`65fa4887fa`) | 300 | 11 | 2 | 0 | 0 | 0 | 0 | 0 |
 | pallets/click (`656c391b60`) | 300 | 42 | 21 | 0 | 0 | 0 | 0 | 0 |
-| prometheus/prometheus (`d1b193ef81`) | 300 | 34 | 6 | 0 | 0 | 0 | 0 | 0 |
+| prometheus/prometheus (`d1b193ef81`) | 300 | 34 | 12 | 0 | 0 | 0 | 0 | 0 |
 | etcd-io/etcd (`175b34a94a`) | 300 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | hashicorp/terraform (`ff79b3b490`) | 300 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |
 | containerd/containerd (`c835b182b2`) | 300 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | helm/helm (`430dbf06a5`) | 300 | 5 | 2 | 0 | 0 | 0 | 0 | 0 |
 | docker/compose (`0efe34149d`) | 300 | 3 | 2 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
+| **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
+
+## 2026-12-21: all 20 repos on main 96a0b5df (bead yonk-dpa4)
+
+**One new false clean in Flask.** At `daca74d93a0e`, Yonk resolved
+`tests/test_basic.py` with the deprecated `request_ctx` import. Flask's
+module lookup emits a `DeprecationWarning`, which the project's pytest
+configuration turns into an error. The human used `app_ctx`. The other
+six new entries in the reported candidate lists are described in the
+[snapshot notes](../bench/runs/20261221T062108Z.json). Express reports
+only the first 20 of its 72 differing files.
+
+Git 2.43.0 replayed the same 20 pins from `bench/repos.toml` with
+`--limit 300 --prune --filter blob:none`, reusing full clones on four
+CPUs with default parallelism. All 20 completed, with 5,989 merges
+replayed and 11 skipped. No repo added conflicts or refused clean merges.
+
+Each pair compares the December 14 snapshot including both reruns with
+this run. Matches include whitespace-only differences. The comparison
+flags two regressions, the Flask false clean and one fewer removal in
+Socket.IO.
+
+| Repo | Removed | Added | Caught breaks | Human matches | Change |
+| --- | ---: | ---: | ---: | ---: | --- |
+| nestjs/nest | 10 → 10 | 0 → 0 | 3 → 3 | 4 → 4 | — |
+| webpack/webpack | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | — |
+| expressjs/express | 155 → 161 | 0 → 0 | 1 → 1 | 89 → 89 | Six more History.md resolutions after limiting cross-file checks to code. |
+| socketio/socket.io | 10 → 9 | 0 → 0 | 0 → 0 | 5 → 5 | 91c7bde34b19 now leaves test/socket.io.js conflicted. |
+| typeorm/typeorm | 17 → 17 | 0 → 0 | 0 → 0 | 7 → 8 | One more changelog match overall despite two new ordering differences. |
+| chartjs/Chart.js | 3 → 5 | 0 → 0 | 0 → 0 | 1 → 1 | Two more resolutions in the legend and title modules differ from the human edits. |
+| mochajs/mocha | 5 → 5 | 0 → 0 | 0 → 0 | 4 → 4 | — |
+| pallets/flask | 19 → 24 | 0 → 0 | 0 → 0 | 18 → 22 | Four more source files match and one retains the deprecated import. |
+| psf/requests | 2 → 2 | 0 → 0 | 0 → 0 | 1 → 1 | — |
+| pytest-dev/pytest | 3 → 3 | 0 → 0 | 0 → 0 | 2 → 2 | — |
+| numpy/numpy | 2 → 2 | 0 → 0 | 0 → 0 | 2 → 2 | — |
+| matplotlib/matplotlib | 6 → 6 | 0 → 0 | 0 → 0 | 6 → 6 | — |
+| ipython/ipython | 1 → 2 | 0 → 0 | 0 → 0 | 0 → 0 | test_magic.py drops duplicate imports. |
+| pallets/click | 21 → 21 | 0 → 0 | 0 → 0 | 18 → 18 | — |
+| prometheus/prometheus | 6 → 12 | 0 → 0 | 0 → 0 | 2 → 8 | Six more code resolutions match the human merge. |
+| etcd-io/etcd | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | — |
+| hashicorp/terraform | 1 → 1 | 0 → 0 | 0 → 0 | 0 → 0 | — |
+| containerd/containerd | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | — |
+| helm/helm | 2 → 2 | 0 → 0 | 0 → 0 | 1 → 1 | — |
+| docker/compose | 2 → 2 | 0 → 0 | 0 → 0 | 2 → 2 | — |
+| **Total** | **265 → 284** | **0 → 0** | **4 → 4** | **162 → 173** | |
 
 ## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
 

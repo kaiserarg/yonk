@@ -1,19 +1,27 @@
 {
-  "timestamp": "20261214T010530Z",
-  "yonk_main": "1c7147ce + yonk-slg.61; pallets/flask rerun on 72dc8c3a; nestjs/nest rerun on 2a44982b",
+  "timestamp": "20261221T062108Z",
+  "yonk_main": "96a0b5df",
   "limit": 300,
-  "git": "2.43",
-  "parallel": "one repo at a time; yonk bench --jobs defaults to the 4 CPUs",
+  "git": "2.43.0",
+  "parallel": "One repo at a time on 4 CPUs, default bench jobs",
   "notes": [
-    "nestjs/nest rerun alone on main 2a44982b (bead yonk-9ql8, after yonk-9m6a #1046: `yonk setup` and the bench attribute tree now keep a repo's own `-merge`; `bench/run.sh --only nestjs/nest --limit 300 --filter blob:none`, same pinned commit bfebc75880, fresh partial clone 2026-12-14; its 595 s include lazy blob fetches); its entry replaces the one from 20261214T010530Z, the other 19 repos are unchanged. nest marks package-lock.json `-merge`, so its 55 lockfile conflicts Yonk removed go back to git's conflict: nest removed 66 -> 10, conflicted merges 2 -> 57, human matches 58 of 66 -> 4 of 10. The 8f2d169be5ff package-lock.json candidate (the npm-ci-rejected lockfile of yonk-9m6a) drops out. Code removed 8 -> 7: 5d1b19bca65c packages/core/test/router/sse-stream.spec.ts now conflicts as under git (the yonk-8vtl run flagged that merge as a possible false clean merge, see docs/BENCHMARK.md).",
-    "pallets/flask rerun alone on main 72dc8c3a (bead yonk-8444; `bench/run.sh --only pallets/flask --limit 300 --prune`, same pinned commit 49943b5a94, fresh clone 2026-12-14); its entry replaces the one from 20261214T010530Z, the other 19 repos are unchanged. The TOML key-level merge now keeps table order (yonk-mgsu, #939), so bc143499cf11 pyproject.toml is no longer a clean diff: flask clean_diffs 1 -> 0 (clean_diffs_git_matches_human 1 -> 0). Every counted field is unchanged (78 git conflicts, 19 removed, 0 added, human 18 match / 1 differs); crossfile_findings 0 -> 1 (daca74d93a0e src/flask/app.py uses RequestContext.push of src/flask/ctx.py; both files merge cleanly with git and Yonk, so it counts nothing). Clean diffs still open across the bench: ipython 263ebaa46d8a IPython/core/completer.py and docker/compose 25c4bcef853d go.mod (from 20261214T010530Z, not rerun).",
-    "Same 20 repos and pinned commits as 20261213T224155Z (bench/repos.toml), newest 300 merges each, on main 1c7147ce plus bead yonk-slg.61 (the cross-file counters); fresh clones made 2026-12-14.",
-    "prometheus/prometheus f6beddd492fd cmd/prometheus/features_test.go is now caught: the merge driver keeps git's conflict there because the file's new code uses an entity that conflicts in another file of the merge (rule of yonk-slg.60, #857). The bench counts it as crossfile_caught (new summary field), not as a removed conflict. No known false clean merge is open.",
-    "Removed 321 of 849 (unchanged total), added 0 on all 20 repos, caught breaks 4. Per repo: express 157 -> 155 and prometheus 7 -> 6 (cross-file links kept git's conflict), nest 64 -> 66 and socket.io 9 -> 10 (merge changes landed on main since 6b2ad9f0).",
-    "New summary fields crossfile_caught / crossfile_flagged / crossfile_findings (and crossfile_links per merge). crossfile_caught is 7: prometheus f6beddd492fd features_test.go, and 6 express History.md changelog merges where prose words (`mime`, `express`) match an entity that conflicts in a code file. Those 6 are noise from the yonk-slg.60 rule applying to non-code files; a follow-up bead restricts it to code. crossfile_flagged is 2 (nest 5d1b19bca65c server-kafka.spec.ts, pytest 6f5db4adf858 testing/test_tmpdir.py): removed conflicts whose new code uses an entity that conflicts in a file git merged later.",
-    "Human resolution: of the 321 files Yonk merged cleanly, 210 match the merge commit exactly, 6 more ignoring whitespace, 105 differ."
+    "One release build of 96a0b5df, all 20 pinned commits in bench/repos.toml. Full single-branch clones cached before replay, pruned after each repo. No --jobs or --why override.",
+    "284 removed (+19), zero added and zero clean merges refused on every repo. Four caught breaks. One new known false clean in Flask. Candidate review compares the reported lists, capped at 20 per repo (Express has 72 differing files).",
+    "Express c96c690dc087 History.md moves the unreleased section to the top without changing its entries.",
+    "TypeORM 7e11165685e8 CHANGELOG.md moves the #3496 entry down two positions.",
+    "TypeORM 1aed3d2a411d CHANGELOG.md swaps the #3182 entry with its neighbor.",
+    "Chart.js 924a5d0abcc6 core.legend.js splits declarations and omits the unused legendHeight local.",
+    "Chart.js 148c66fe957e core.title.js shortens a lifecycle comment and drops trailing whitespace.",
+    "IPython 79c9bc87ddbd test_magic.py removes duplicate sleep and Thread imports and reorders dedent."
   ],
-  "false_clean_merges_known": [],
+  "false_clean_merges_known": [
+    {
+      "repo": "pallets/flask",
+      "commit": "daca74d93a0e",
+      "file": "tests/test_basic.py",
+      "status": "OPEN: request_ctx raises DeprecationWarning on import under the project warnings-as-errors policy. The human used app_ctx. Follow-up requested from yonk-dpa4."
+    }
+  ],
   "false_clean_merges_fixed": [
     {
       "repo": "prometheus/prometheus",
@@ -44,14 +52,14 @@
       "status": "FIXED: conflicts like git on both merges (rerun 20261213T182944Z, 7ce5b11)"
     }
   ],
-  "previous": "bench/latest.json (20261213T224155Z, 6b2ad9f0)",
+  "previous": "bench/latest.json (20261214T010530Z, flask/nest reruns; frozen as bench/runs/20261214T010530Z-nest-rerun.json)",
   "delta": {
-    "removed": 0,
+    "removed": 19,
     "added": 0,
-    "false_clean_fixed": 1,
-    "false_clean_open": 0
+    "false_clean_fixed": 0,
+    "false_clean_open": 1
   },
-  "generated_at": "2026-12-14T01:05:30+00:00",
+  "generated_at": "2026-12-21T06:21:08+00:00",
   "jobs": null,
   "repos": [
     {
@@ -124,7 +132,7 @@
       "removed": 10,
       "removed_by_bump": 3,
       "repo": "nestjs/nest",
-      "seconds": 594.6,
+      "seconds": 108.0,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -315,6 +323,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -347,6 +356,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 1,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -394,7 +409,8 @@
         "yonk_hunks": 119,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/nestjs/nest"
+      "url": "https://github.com/nestjs/nest",
+      "why": null
     },
     {
       "added": 0,
@@ -432,7 +448,7 @@
       "removed": 0,
       "removed_by_bump": 0,
       "repo": "webpack/webpack",
-      "seconds": 342.4,
+      "seconds": 201.6,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -478,6 +494,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -503,6 +520,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 1,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -543,14 +566,15 @@
         "removed_match_human": 0,
         "skipped": 0,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 35,
+        "yonk_conflict_lines": 31,
         "yonk_conflict_lines_git_markerless": 0,
         "yonk_conflicted_merges": 5,
         "yonk_conflicts": 7,
-        "yonk_hunks": 9,
+        "yonk_hunks": 7,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/webpack/webpack"
+      "url": "https://github.com/webpack/webpack",
+      "why": null
     },
     {
       "added": 0,
@@ -586,12 +610,12 @@
       "head": "43fca52d28",
       "human": {
         "differences": {
-          "content": 25,
-          "human_only_edit": 35,
-          "order_only": 6,
+          "content": 24,
+          "human_only_edit": 41,
+          "order_only": 7,
           "whitespace_only": 3
         },
-        "differs_from_human": 66,
+        "differs_from_human": 72,
         "false_clean_candidates": [
           {
             "class": "content",
@@ -599,9 +623,9 @@
             "path": "package.json"
           },
           {
-            "class": "content",
-            "commit": "dde1f7d6e8d8058edb8c95c8a75a5a58444369de",
-            "path": "test/res.clearCookie.js"
+            "class": "order_only",
+            "commit": "c96c690dc087d121137c97318215e03a432395c5",
+            "path": "History.md"
           },
           {
             "class": "content",
@@ -694,7 +718,7 @@
             "path": "package.json"
           }
         ],
-        "files_compared": 155,
+        "files_compared": 161,
         "matches_human": 86,
         "matches_human_ws": 3
       },
@@ -702,10 +726,10 @@
       "max_merges": 500,
       "merges": 300,
       "name": "expressjs/express",
-      "removed": 155,
+      "removed": 161,
       "removed_by_bump": 68,
       "repo": "expressjs/express",
-      "seconds": 39.5,
+      "seconds": 40.9,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -714,7 +738,7 @@
               "added": 0,
               "file": "History.md",
               "git_conflicts": 75,
-              "removed": 66
+              "removed": 72
             }
           ],
           "code": [
@@ -722,7 +746,7 @@
               "added": 0,
               "file": "index.js",
               "git_conflicts": 26,
-              "removed": 4
+              "removed": 6
             },
             {
               "added": 0,
@@ -770,13 +794,13 @@
               "added": 0,
               "file": "app.js",
               "git_conflicts": 5,
-              "removed": 2
+              "removed": 3
             },
             {
               "added": 0,
               "file": "app.param.js",
               "git_conflicts": 5,
-              "removed": 2
+              "removed": 1
             },
             {
               "added": 0,
@@ -866,7 +890,7 @@
               "added": 0,
               "file": "res.sendfile.js",
               "git_conflicts": 2,
-              "removed": 2
+              "removed": 1
             },
             {
               "added": 0,
@@ -962,7 +986,7 @@
               "added": 0,
               "file": "res.clearCookie.js",
               "git_conflicts": 1,
-              "removed": 1
+              "removed": 0
             },
             {
               "added": 0,
@@ -1041,6 +1065,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": [
             {
@@ -1067,7 +1092,7 @@
           "changelog": {
             "added": 0,
             "git_conflicts": 75,
-            "removed": 66,
+            "removed": 72,
             "removed_by_bump": 0
           },
           "code": {
@@ -1085,6 +1110,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 6,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -1107,10 +1138,10 @@
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 155,
-        "conflicts_removed_percent": 44.2,
-        "crossfile_caught": 6,
-        "crossfile_findings": 7,
+        "conflicts_removed": 161,
+        "conflicts_removed_percent": 46.0,
+        "crossfile_caught": 0,
+        "crossfile_findings": 11,
         "crossfile_flagged": 0,
         "differs_from_human": 15,
         "git_conflict_lines": 34128,
@@ -1120,19 +1151,20 @@
         "matches_human": 17,
         "merges": 300,
         "removed_by_bump": 68,
-        "removed_differ_human": 69,
+        "removed_differ_human": 75,
         "removed_flagged": 0,
         "removed_match_human": 86,
         "skipped": 0,
         "validation_rejected": 1,
-        "yonk_conflict_lines": 6169,
+        "yonk_conflict_lines": 8391,
         "yonk_conflict_lines_git_markerless": 0,
         "yonk_conflicted_merges": 53,
-        "yonk_conflicts": 196,
-        "yonk_hunks": 294,
+        "yonk_conflicts": 190,
+        "yonk_hunks": 269,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/expressjs/express"
+      "url": "https://github.com/expressjs/express",
+      "why": null
     },
     {
       "added": 0,
@@ -1142,9 +1174,9 @@
         "caught_breaks": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 3,
+        "conflicts_removed": 2,
         "git_conflicts": 9,
-        "yonk_conflicts": 6
+        "yonk_conflicts": 7
       },
       "commit": "afb901fbb9a0300b0175acc3484ef430f01018c1",
       "differs_from_human_commits": [
@@ -1156,12 +1188,12 @@
       "head": "afb901fbb9",
       "human": {
         "differences": {
-          "content": 3,
+          "content": 2,
           "human_only_edit": 0,
           "order_only": 2,
           "whitespace_only": 0
         },
-        "differs_from_human": 5,
+        "differs_from_human": 4,
         "false_clean_candidates": [
           {
             "class": "order_only",
@@ -1182,14 +1214,9 @@
             "class": "content",
             "commit": "79c97b9bd35de82d46e442658eebdf74c982df32",
             "path": "package.json"
-          },
-          {
-            "class": "content",
-            "commit": "91c7bde34b1966ace32eb41f741b55ad3927a127",
-            "path": "test/socket.io.js"
           }
         ],
-        "files_compared": 10,
+        "files_compared": 9,
         "matches_human": 5,
         "matches_human_ws": 0
       },
@@ -1197,10 +1224,10 @@
       "max_merges": 500,
       "merges": 289,
       "name": "socketio/socket.io",
-      "removed": 10,
+      "removed": 9,
       "removed_by_bump": 1,
       "repo": "socketio/socket.io",
-      "seconds": 14.9,
+      "seconds": 19.3,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -1216,7 +1243,7 @@
               "added": 0,
               "file": "socket.io.js",
               "git_conflicts": 2,
-              "removed": 1
+              "removed": 0
             },
             {
               "added": 0,
@@ -1277,6 +1304,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -1290,7 +1318,7 @@
           "code": {
             "added": 0,
             "git_conflicts": 9,
-            "removed": 3,
+            "removed": 2,
             "removed_by_bump": 0
           },
           "config": {
@@ -1302,6 +1330,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 2,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -1324,8 +1358,8 @@
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 10,
-        "conflicts_removed_percent": 27.7,
+        "conflicts_removed": 9,
+        "conflicts_removed_percent": 25.0,
         "crossfile_caught": 0,
         "crossfile_findings": 0,
         "crossfile_flagged": 0,
@@ -1337,19 +1371,20 @@
         "matches_human": 5,
         "merges": 289,
         "removed_by_bump": 1,
-        "removed_differ_human": 5,
+        "removed_differ_human": 4,
         "removed_flagged": 0,
         "removed_match_human": 5,
         "skipped": 11,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 291,
+        "yonk_conflict_lines": 367,
         "yonk_conflict_lines_git_markerless": 0,
         "yonk_conflicted_merges": 23,
-        "yonk_conflicts": 26,
-        "yonk_hunks": 33,
+        "yonk_conflicts": 27,
+        "yonk_hunks": 37,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/socketio/socket.io"
+      "url": "https://github.com/socketio/socket.io",
+      "why": null
     },
     {
       "added": 0,
@@ -1373,8 +1408,8 @@
         "7dc76f88daf8cff8222c20026a2f18933567caf3",
         "3c0adb99d87007a565e846f82c190a2263362157",
         "cd0ba1a62162f96616315133483899d0ecf100e1",
-        "5c5a1b53c3aef897fad3927d7edbb9563df320b6",
-        "b40de5ea0333ba3b847f320ca30e7e38db7024b5",
+        "7e11165685e8db1d243df06a435860f19d24d677",
+        "1aed3d2a411d008a55ff31a9791fd9cee38a3969",
         "108f1e327f68129ea4fd648f97b52ae5a4e72121"
       ],
       "git_conflicts": 27,
@@ -1383,10 +1418,10 @@
         "differences": {
           "content": 2,
           "human_only_edit": 2,
-          "order_only": 6,
-          "whitespace_only": 1
+          "order_only": 5,
+          "whitespace_only": 2
         },
-        "differs_from_human": 10,
+        "differs_from_human": 9,
         "false_clean_candidates": [
           {
             "class": "order_only",
@@ -1409,11 +1444,6 @@
             "path": "CHANGELOG.md"
           },
           {
-            "class": "order_only",
-            "commit": "7dc76f88daf8cff8222c20026a2f18933567caf3",
-            "path": "CHANGELOG.md"
-          },
-          {
             "class": "content",
             "commit": "3c0adb99d87007a565e846f82c190a2263362157",
             "path": "CHANGELOG.md"
@@ -1425,12 +1455,12 @@
           },
           {
             "class": "order_only",
-            "commit": "5c5a1b53c3aef897fad3927d7edbb9563df320b6",
+            "commit": "7e11165685e8db1d243df06a435860f19d24d677",
             "path": "CHANGELOG.md"
           },
           {
             "class": "order_only",
-            "commit": "b40de5ea0333ba3b847f320ca30e7e38db7024b5",
+            "commit": "1aed3d2a411d008a55ff31a9791fd9cee38a3969",
             "path": "CHANGELOG.md"
           },
           {
@@ -1441,7 +1471,7 @@
         ],
         "files_compared": 17,
         "matches_human": 6,
-        "matches_human_ws": 1
+        "matches_human_ws": 2
       },
       "language": "typescript",
       "max_merges": 500,
@@ -1450,7 +1480,7 @@
       "removed": 17,
       "removed_by_bump": 2,
       "repo": "typeorm/typeorm",
-      "seconds": 84.0,
+      "seconds": 66.1,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -1527,6 +1557,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -1559,6 +1590,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 7,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -1606,7 +1643,8 @@
         "yonk_hunks": 13,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/typeorm/typeorm"
+      "url": "https://github.com/typeorm/typeorm",
+      "why": null
     },
     {
       "added": 0,
@@ -1616,23 +1654,36 @@
         "caught_breaks": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 1,
+        "conflicts_removed": 3,
         "git_conflicts": 25,
-        "yonk_conflicts": 24
+        "yonk_conflicts": 22
       },
       "commit": "027cc91d6ef936d545bb4eb630aecf298240c02a",
-      "differs_from_human_commits": [],
+      "differs_from_human_commits": [
+        "924a5d0abcc6d2889cd499ff2cc2812b438c873d",
+        "148c66fe957e1211d65f975b72945a66118a514e"
+      ],
       "git_conflicts": 47,
       "head": "027cc91d6e",
       "human": {
         "differences": {
-          "content": 2,
+          "content": 4,
           "human_only_edit": 0,
           "order_only": 0,
           "whitespace_only": 0
         },
-        "differs_from_human": 2,
+        "differs_from_human": 4,
         "false_clean_candidates": [
+          {
+            "class": "content",
+            "commit": "924a5d0abcc6d2889cd499ff2cc2812b438c873d",
+            "path": "src/core/core.legend.js"
+          },
+          {
+            "class": "content",
+            "commit": "148c66fe957e1211d65f975b72945a66118a514e",
+            "path": "src/core/core.title.js"
+          },
           {
             "class": "content",
             "commit": "af1adf6b84f6494f8b448a58df6d49f2bdff9165",
@@ -1644,7 +1695,7 @@
             "path": "docs/01-Scales.md"
           }
         ],
-        "files_compared": 3,
+        "files_compared": 5,
         "matches_human": 1,
         "matches_human_ws": 0
       },
@@ -1652,10 +1703,10 @@
       "max_merges": 500,
       "merges": 300,
       "name": "chartjs/Chart.js",
-      "removed": 3,
+      "removed": 5,
       "removed_by_bump": 1,
       "repo": "chartjs/Chart.js",
-      "seconds": 12.1,
+      "seconds": 13.3,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -1665,18 +1716,6 @@
               "added": 0,
               "file": "core.helpers.js",
               "git_conflicts": 3,
-              "removed": 0
-            },
-            {
-              "added": 0,
-              "file": "Chart.js",
-              "git_conflicts": 2,
-              "removed": 0
-            },
-            {
-              "added": 0,
-              "file": "Chart.min.js",
-              "git_conflicts": 2,
               "removed": 0
             },
             {
@@ -1737,7 +1776,7 @@
               "added": 0,
               "file": "core.legend.js",
               "git_conflicts": 1,
-              "removed": 0
+              "removed": 1
             },
             {
               "added": 0,
@@ -1749,7 +1788,7 @@
               "added": 0,
               "file": "core.title.js",
               "git_conflicts": 1,
-              "removed": 0
+              "removed": 1
             },
             {
               "added": 0,
@@ -1912,6 +1951,20 @@
               "removed": 0
             }
           ],
+          "generated": [
+            {
+              "added": 0,
+              "file": "Chart.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "Chart.min.js",
+              "git_conflicts": 2,
+              "removed": 0
+            }
+          ],
           "lockfile": [],
           "other": []
         },
@@ -1924,8 +1977,8 @@
           },
           "code": {
             "added": 0,
-            "git_conflicts": 25,
-            "removed": 1,
+            "git_conflicts": 21,
+            "removed": 3,
             "removed_by_bump": 0
           },
           "config": {
@@ -1938,6 +1991,12 @@
             "added": 0,
             "git_conflicts": 19,
             "removed": 1,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 4,
+            "removed": 0,
             "removed_by_bump": 0
           },
           "lockfile": {
@@ -1959,12 +2018,12 @@
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 3,
-        "conflicts_removed_percent": 6.3,
+        "conflicts_removed": 5,
+        "conflicts_removed_percent": 10.6,
         "crossfile_caught": 0,
         "crossfile_findings": 0,
         "crossfile_flagged": 0,
-        "differs_from_human": 0,
+        "differs_from_human": 2,
         "git_conflict_lines": 2634,
         "git_conflicted_merges": 14,
         "git_conflicts": 47,
@@ -1972,19 +2031,20 @@
         "matches_human": 1,
         "merges": 300,
         "removed_by_bump": 1,
-        "removed_differ_human": 2,
+        "removed_differ_human": 4,
         "removed_flagged": 0,
         "removed_match_human": 1,
         "skipped": 0,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 2520,
+        "yonk_conflict_lines": 8410,
         "yonk_conflict_lines_git_markerless": 0,
-        "yonk_conflicted_merges": 13,
-        "yonk_conflicts": 44,
-        "yonk_hunks": 89,
+        "yonk_conflicted_merges": 11,
+        "yonk_conflicts": 42,
+        "yonk_hunks": 254,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/chartjs/Chart.js"
+      "url": "https://github.com/chartjs/Chart.js",
+      "why": null
     },
     {
       "added": 0,
@@ -2030,7 +2090,7 @@
       "removed": 5,
       "removed_by_bump": 0,
       "repo": "mochajs/mocha",
-      "seconds": 9.7,
+      "seconds": 9.2,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -2209,6 +2269,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": [
             {
@@ -2286,6 +2347,12 @@
             "removed": 0,
             "removed_by_bump": 0
           },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
           "lockfile": {
             "added": 0,
             "git_conflicts": 0,
@@ -2330,7 +2397,8 @@
         "yonk_hunks": 5,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/mochajs/mocha"
+      "url": "https://github.com/mochajs/mocha",
+      "why": null
     },
     {
       "added": 0,
@@ -2340,41 +2408,48 @@
         "caught_breaks": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 1,
+        "conflicts_removed": 6,
         "git_conflicts": 14,
-        "yonk_conflicts": 13
+        "yonk_conflicts": 8
       },
       "commit": "49943b5a94413a530761350f04e896f76e8d620e",
-      "differs_from_human_commits": [],
+      "differs_from_human_commits": [
+        "7464e17c5e61a480b65ecff611cd7bb16f80266b"
+      ],
       "git_conflicts": 78,
       "head": "49943b5a94",
       "human": {
         "differences": {
-          "content": 1,
+          "content": 2,
           "human_only_edit": 0,
           "order_only": 0,
-          "whitespace_only": 0
+          "whitespace_only": 1
         },
-        "differs_from_human": 1,
+        "differs_from_human": 2,
         "false_clean_candidates": [
           {
             "class": "content",
             "commit": "6a2f545bfd8ed31e19066a299296917e034aca58",
             "path": "src/flask/cli.py"
+          },
+          {
+            "class": "content",
+            "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+            "path": "tests/test_basic.py"
           }
         ],
-        "files_compared": 19,
-        "matches_human": 18,
-        "matches_human_ws": 0
+        "files_compared": 24,
+        "matches_human": 21,
+        "matches_human_ws": 1
       },
       "language": "python",
       "max_merges": 500,
       "merges": 300,
       "name": "pallets/flask",
-      "removed": 19,
-      "removed_by_bump": 12,
+      "removed": 24,
+      "removed_by_bump": 16,
       "repo": "pallets/flask",
-      "seconds": 23.4,
+      "seconds": 16.7,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -2391,7 +2466,7 @@
               "added": 0,
               "file": "__init__.py",
               "git_conflicts": 6,
-              "removed": 0
+              "removed": 4
             },
             {
               "added": 0,
@@ -2421,7 +2496,7 @@
               "added": 0,
               "file": "test_basic.py",
               "git_conflicts": 1,
-              "removed": 0
+              "removed": 1
             },
             {
               "added": 0,
@@ -2524,6 +2599,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -2544,8 +2620,8 @@
           "code": {
             "added": 0,
             "git_conflicts": 14,
-            "removed": 1,
-            "removed_by_bump": 0
+            "removed": 6,
+            "removed_by_bump": 4
           },
           "config": {
             "added": 0,
@@ -2556,6 +2632,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 2,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -2578,29 +2660,29 @@
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 19,
-        "conflicts_removed_percent": 24.3,
+        "conflicts_removed": 24,
+        "conflicts_removed_percent": 30.7,
         "crossfile_caught": 0,
-        "crossfile_findings": 1,
+        "crossfile_findings": 0,
         "crossfile_flagged": 0,
-        "differs_from_human": 0,
+        "differs_from_human": 1,
         "git_conflict_lines": 6326,
         "git_conflicted_merges": 27,
         "git_conflicts": 78,
         "git_hunks": 257,
         "matches_human": 1,
         "merges": 300,
-        "removed_by_bump": 12,
-        "removed_differ_human": 1,
+        "removed_by_bump": 16,
+        "removed_differ_human": 3,
         "removed_flagged": 0,
-        "removed_match_human": 18,
+        "removed_match_human": 21,
         "skipped": 0,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 6024,
+        "yonk_conflict_lines": 6548,
         "yonk_conflict_lines_git_markerless": 0,
-        "yonk_conflicted_merges": 26,
-        "yonk_conflicts": 59,
-        "yonk_hunks": 229,
+        "yonk_conflicted_merges": 25,
+        "yonk_conflicts": 54,
+        "yonk_hunks": 228,
         "yonk_hunks_git_markerless": 0
       },
       "url": "https://github.com/pallets/flask",
@@ -2650,7 +2732,7 @@
       "removed": 2,
       "removed_by_bump": 0,
       "repo": "psf/requests",
-      "seconds": 13.3,
+      "seconds": 13.5,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -2697,6 +2779,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -2722,6 +2805,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 5,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -2769,7 +2858,8 @@
         "yonk_hunks": 6,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/psf/requests"
+      "url": "https://github.com/psf/requests",
+      "why": null
     },
     {
       "added": 0,
@@ -2813,7 +2903,7 @@
       "removed": 3,
       "removed_by_bump": 0,
       "repo": "pytest-dev/pytest",
-      "seconds": 32.4,
+      "seconds": 26.8,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -2852,6 +2942,7 @@
           ],
           "config": [],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -2875,6 +2966,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -2924,7 +3021,8 @@
         "yonk_hunks": 2,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/pytest-dev/pytest"
+      "url": "https://github.com/pytest-dev/pytest",
+      "why": null
     },
     {
       "added": 0,
@@ -2962,7 +3060,7 @@
       "removed": 2,
       "removed_by_bump": 0,
       "repo": "numpy/numpy",
-      "seconds": 291.7,
+      "seconds": 198.4,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3013,6 +3111,7 @@
           ],
           "config": [],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": [
             {
@@ -3049,6 +3148,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -3098,7 +3203,8 @@
         "yonk_hunks": 10,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/numpy/numpy"
+      "url": "https://github.com/numpy/numpy",
+      "why": null
     },
     {
       "added": 0,
@@ -3136,7 +3242,7 @@
       "removed": 6,
       "removed_by_bump": 6,
       "repo": "matplotlib/matplotlib",
-      "seconds": 181.4,
+      "seconds": 133.5,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3182,6 +3288,7 @@
             }
           ],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -3210,6 +3317,12 @@
             "removed": 0,
             "removed_by_bump": 0
           },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
           "lockfile": {
             "added": 0,
             "git_conflicts": 0,
@@ -3232,7 +3345,7 @@
         "conflicts_removed": 6,
         "conflicts_removed_percent": 50.0,
         "crossfile_caught": 0,
-        "crossfile_findings": 0,
+        "crossfile_findings": 3,
         "crossfile_flagged": 0,
         "differs_from_human": 0,
         "git_conflict_lines": 65,
@@ -3254,7 +3367,8 @@
         "yonk_hunks": 19,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/matplotlib/matplotlib"
+      "url": "https://github.com/matplotlib/matplotlib",
+      "why": null
     },
     {
       "added": 0,
@@ -3264,32 +3378,38 @@
         "caught_breaks": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 1,
+        "conflicts_removed": 2,
         "git_conflicts": 9,
-        "yonk_conflicts": 8
+        "yonk_conflicts": 7
       },
       "commit": "65fa4887fa7ae76f87c958202f57b01d635aed61",
       "differs_from_human_commits": [
-        "479eba01333b341f55cb78865121bf9f7ce1adad"
+        "479eba01333b341f55cb78865121bf9f7ce1adad",
+        "79c9bc87ddbd3ee33bce2ca3e826b48536b2bdfa"
       ],
       "git_conflicts": 11,
       "head": "65fa4887fa",
       "human": {
         "differences": {
           "content": 1,
-          "human_only_edit": 0,
+          "human_only_edit": 1,
           "order_only": 0,
           "whitespace_only": 0
         },
-        "differs_from_human": 1,
+        "differs_from_human": 2,
         "false_clean_candidates": [
           {
             "class": "content",
             "commit": "479eba01333b341f55cb78865121bf9f7ce1adad",
             "path": "IPython/core/history.py"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "79c9bc87ddbd3ee33bce2ca3e826b48536b2bdfa",
+            "path": "IPython/core/tests/test_magic.py"
           }
         ],
-        "files_compared": 1,
+        "files_compared": 2,
         "matches_human": 0,
         "matches_human_ws": 0
       },
@@ -3297,10 +3417,10 @@
       "max_merges": 500,
       "merges": 300,
       "name": "ipython/ipython",
-      "removed": 1,
+      "removed": 2,
       "removed_by_bump": 0,
       "repo": "ipython/ipython",
-      "seconds": 41.8,
+      "seconds": 33.6,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3334,7 +3454,7 @@
               "added": 0,
               "file": "test_magic.py",
               "git_conflicts": 1,
-              "removed": 0
+              "removed": 1
             }
           ],
           "config": [
@@ -3346,6 +3466,7 @@
             }
           ],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -3359,7 +3480,7 @@
           "code": {
             "added": 0,
             "git_conflicts": 9,
-            "removed": 1,
+            "removed": 2,
             "removed_by_bump": 0
           },
           "config": {
@@ -3369,6 +3490,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -3388,17 +3515,17 @@
           }
         },
         "caught_breaks": 0,
-        "clean_diffs": 1,
-        "clean_diffs_git_matches_human": 1,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 1,
-        "conflicts_removed_percent": 9.0,
+        "conflicts_removed": 2,
+        "conflicts_removed_percent": 18.1,
         "crossfile_caught": 0,
         "crossfile_findings": 0,
         "crossfile_flagged": 0,
-        "differs_from_human": 1,
+        "differs_from_human": 2,
         "git_conflict_lines": 340,
         "git_conflicted_merges": 9,
         "git_conflicts": 11,
@@ -3406,19 +3533,20 @@
         "matches_human": 0,
         "merges": 300,
         "removed_by_bump": 0,
-        "removed_differ_human": 1,
+        "removed_differ_human": 2,
         "removed_flagged": 0,
         "removed_match_human": 0,
         "skipped": 0,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 390,
+        "yonk_conflict_lines": 333,
         "yonk_conflict_lines_git_markerless": 0,
-        "yonk_conflicted_merges": 8,
-        "yonk_conflicts": 10,
+        "yonk_conflicted_merges": 7,
+        "yonk_conflicts": 9,
         "yonk_hunks": 15,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/ipython/ipython"
+      "url": "https://github.com/ipython/ipython",
+      "why": null
     },
     {
       "added": 0,
@@ -3437,7 +3565,6 @@
         "6b1278f4d4e5ce89fc367b2e9a3ec7a8777e4f2e",
         "2608132a84cc1cd2e822c845d697dc50130e4a67",
         "11f48e2cd1812692ec118cf14dbf2866b83db10a",
-        "b2f26437c7621c9b86508c49f6cf7038aa8d2a37",
         "fe3677f85644434d67506ac92a3df6d08a96c764"
       ],
       "git_conflicts": 42,
@@ -3447,7 +3574,7 @@
           "content": 3,
           "human_only_edit": 0,
           "order_only": 0,
-          "whitespace_only": 2
+          "whitespace_only": 1
         },
         "differs_from_human": 3,
         "false_clean_candidates": [
@@ -3468,8 +3595,8 @@
           }
         ],
         "files_compared": 21,
-        "matches_human": 16,
-        "matches_human_ws": 2
+        "matches_human": 17,
+        "matches_human_ws": 1
       },
       "language": "python",
       "max_merges": 500,
@@ -3478,7 +3605,7 @@
       "removed": 21,
       "removed_by_bump": 0,
       "repo": "pallets/click",
-      "seconds": 20.1,
+      "seconds": 13.3,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3544,6 +3671,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -3579,6 +3707,12 @@
             "removed": 0,
             "removed_by_bump": 0
           },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
           "lockfile": {
             "added": 0,
             "git_conflicts": 4,
@@ -3603,17 +3737,17 @@
         "crossfile_caught": 0,
         "crossfile_findings": 0,
         "crossfile_flagged": 0,
-        "differs_from_human": 5,
+        "differs_from_human": 4,
         "git_conflict_lines": 514,
         "git_conflicted_merges": 34,
         "git_conflicts": 42,
         "git_hunks": 48,
-        "matches_human": 13,
+        "matches_human": 14,
         "merges": 300,
         "removed_by_bump": 0,
-        "removed_differ_human": 5,
+        "removed_differ_human": 4,
         "removed_flagged": 0,
-        "removed_match_human": 16,
+        "removed_match_human": 17,
         "skipped": 0,
         "validation_rejected": 0,
         "yonk_conflict_lines": 263,
@@ -3623,7 +3757,8 @@
         "yonk_hunks": 27,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/pallets/click"
+      "url": "https://github.com/pallets/click",
+      "why": null
     },
     {
       "added": 0,
@@ -3633,9 +3768,9 @@
         "caught_breaks": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 3,
+        "conflicts_removed": 9,
         "git_conflicts": 22,
-        "yonk_conflicts": 19
+        "yonk_conflicts": 13
       },
       "commit": "d1b193ef81573662daefb7d03f52f08eb9f25d11",
       "differs_from_human_commits": [],
@@ -3646,7 +3781,7 @@
           "content": 3,
           "human_only_edit": 0,
           "order_only": 1,
-          "whitespace_only": 0
+          "whitespace_only": 1
         },
         "differs_from_human": 4,
         "false_clean_candidates": [
@@ -3671,18 +3806,18 @@
             "path": "web/ui/package.json"
           }
         ],
-        "files_compared": 6,
-        "matches_human": 2,
-        "matches_human_ws": 0
+        "files_compared": 12,
+        "matches_human": 7,
+        "matches_human_ws": 1
       },
       "language": "go",
       "max_merges": 500,
       "merges": 300,
       "name": "prometheus/prometheus",
-      "removed": 6,
+      "removed": 12,
       "removed_by_bump": 0,
       "repo": "prometheus/prometheus",
-      "seconds": 110.4,
+      "seconds": 87.0,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3699,13 +3834,13 @@
               "added": 0,
               "file": "main.go",
               "git_conflicts": 4,
-              "removed": 0
+              "removed": 2
             },
             {
               "added": 0,
               "file": "client.go",
               "git_conflicts": 3,
-              "removed": 0
+              "removed": 3
             },
             {
               "added": 0,
@@ -3741,7 +3876,7 @@
               "added": 0,
               "file": "engine.go",
               "git_conflicts": 1,
-              "removed": 0
+              "removed": 1
             },
             {
               "added": 0,
@@ -3832,6 +3967,7 @@
               "removed": 1
             }
           ],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -3859,7 +3995,7 @@
           "code": {
             "added": 0,
             "git_conflicts": 22,
-            "removed": 3,
+            "removed": 9,
             "removed_by_bump": 0
           },
           "config": {
@@ -3872,6 +4008,12 @@
             "added": 0,
             "git_conflicts": 6,
             "removed": 1,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
             "removed_by_bump": 0
           },
           "lockfile": {
@@ -3893,10 +4035,10 @@
         "clean_diffs_yonk_matches_human": 0,
         "clean_merges_refused": 0,
         "conflicts_added": 0,
-        "conflicts_removed": 6,
-        "conflicts_removed_percent": 17.6,
+        "conflicts_removed": 12,
+        "conflicts_removed_percent": 35.2,
         "crossfile_caught": 1,
-        "crossfile_findings": 1,
+        "crossfile_findings": 0,
         "crossfile_flagged": 0,
         "differs_from_human": 0,
         "git_conflict_lines": 914,
@@ -3906,19 +4048,20 @@
         "matches_human": 1,
         "merges": 300,
         "removed_by_bump": 0,
-        "removed_differ_human": 4,
+        "removed_differ_human": 5,
         "removed_flagged": 0,
-        "removed_match_human": 2,
+        "removed_match_human": 7,
         "skipped": 0,
         "validation_rejected": 0,
-        "yonk_conflict_lines": 775,
+        "yonk_conflict_lines": 495,
         "yonk_conflict_lines_git_markerless": 0,
         "yonk_conflicted_merges": 7,
-        "yonk_conflicts": 28,
+        "yonk_conflicts": 22,
         "yonk_hunks": 39,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/prometheus/prometheus"
+      "url": "https://github.com/prometheus/prometheus",
+      "why": null
     },
     {
       "added": 0,
@@ -3956,7 +4099,7 @@
       "removed": 0,
       "removed_by_bump": 0,
       "repo": "etcd-io/etcd",
-      "seconds": 62.4,
+      "seconds": 44.0,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -3964,6 +4107,7 @@
           "code": [],
           "config": [],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -3987,6 +4131,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -4036,7 +4186,8 @@
         "yonk_hunks": 0,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/etcd-io/etcd"
+      "url": "https://github.com/etcd-io/etcd",
+      "why": null
     },
     {
       "added": 0,
@@ -4082,7 +4233,7 @@
       "removed": 1,
       "removed_by_bump": 0,
       "repo": "hashicorp/terraform",
-      "seconds": 191.3,
+      "seconds": 124.9,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -4104,6 +4255,7 @@
               "removed": 0
             }
           ],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -4129,6 +4281,12 @@
           "docs": {
             "added": 0,
             "git_conflicts": 1,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
             "removed": 0,
             "removed_by_bump": 0
           },
@@ -4176,7 +4334,8 @@
         "yonk_hunks": 1,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/hashicorp/terraform"
+      "url": "https://github.com/hashicorp/terraform",
+      "why": null
     },
     {
       "added": 0,
@@ -4214,7 +4373,7 @@
       "removed": 0,
       "removed_by_bump": 0,
       "repo": "containerd/containerd",
-      "seconds": 221.4,
+      "seconds": 155.0,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -4222,6 +4381,7 @@
           "code": [],
           "config": [],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -4245,6 +4405,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -4294,7 +4460,8 @@
         "yonk_hunks": 0,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/containerd/containerd"
+      "url": "https://github.com/containerd/containerd",
+      "why": null
     },
     {
       "added": 0,
@@ -4340,7 +4507,7 @@
       "removed": 2,
       "removed_by_bump": 0,
       "repo": "helm/helm",
-      "seconds": 58.6,
+      "seconds": 39.9,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -4367,6 +4534,7 @@
           ],
           "config": [],
           "docs": [],
+          "generated": [],
           "lockfile": [],
           "other": []
         },
@@ -4390,6 +4558,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -4439,7 +4613,8 @@
         "yonk_hunks": 4,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/helm/helm"
+      "url": "https://github.com/helm/helm",
+      "why": null
     },
     {
       "added": 0,
@@ -4477,7 +4652,7 @@
       "removed": 2,
       "removed_by_bump": 0,
       "repo": "docker/compose",
-      "seconds": 14.6,
+      "seconds": 11.5,
       "status": "ok",
       "summary": {
         "by_file": {
@@ -4492,6 +4667,7 @@
             }
           ],
           "docs": [],
+          "generated": [],
           "lockfile": [
             {
               "added": 0,
@@ -4522,6 +4698,12 @@
             "removed_by_bump": 0
           },
           "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
             "added": 0,
             "git_conflicts": 0,
             "removed": 0,
@@ -4571,7 +4753,8 @@
         "yonk_hunks": 2,
         "yonk_hunks_git_markerless": 0
       },
-      "url": "https://github.com/docker/compose"
+      "url": "https://github.com/docker/compose",
+      "why": null
     }
   ],
   "totals": {
@@ -4580,37 +4763,88 @@
     "code_caught_breaks": 4,
     "code_clean_merges_refused": 0,
     "code_conflicts_added": 0,
-    "code_conflicts_removed": 48,
-    "code_conflicts_removed_percent": 14.1,
+    "code_conflicts_removed": 61,
+    "code_conflicts_removed_percent": 17.9,
     "code_git_conflicts": 339,
-    "code_yonk_conflicts": 295,
-    "conflicts_removed": 265,
-    "conflicts_removed_percent": 31.2,
-    "differs_from_human": 41,
+    "code_yonk_conflicts": 282,
+    "conflicts_removed": 284,
+    "conflicts_removed_percent": 33.4,
+    "differs_from_human": 44,
     "git_conflicted_merges": 332,
     "git_conflicts": 849,
     "human": {
       "differences": {
-        "content": 46,
-        "human_only_edit": 39,
+        "content": 47,
+        "human_only_edit": 46,
         "order_only": 18,
-        "whitespace_only": 6
+        "whitespace_only": 8
       },
       "differences_repos": 20,
-      "differs_from_human": 103,
-      "files_compared": 265,
-      "matches_human": 156,
-      "matches_human_ws": 6,
+      "differs_from_human": 111,
+      "files_compared": 284,
+      "matches_human": 165,
+      "matches_human_ws": 8,
       "repos": 20
     },
-    "matches_human": 52,
+    "matches_human": 53,
     "merges": 5989,
     "repos_run": 20,
     "repos_selected": 20,
-    "seconds": 2360.0,
+    "seconds": 1356.5,
     "skipped": 11,
-    "yonk_conflicted_merges": 239,
-    "yonk_conflicts": 588
+    "why": {
+      "code": {
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 0,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 0,
+          "structured_clash": 0,
+          "toplevel_region": 0,
+          "unsupported_file": 0
+        },
+        "examples": {
+          "caught_break": [],
+          "crossfile_kept": [],
+          "delete_vs_change": [],
+          "delete_vs_edit": [],
+          "other": [],
+          "overridden_attribute": [],
+          "parse_error": [],
+          "repo_attribute": [],
+          "same_entity_both_sides": [],
+          "structured_clash": [],
+          "toplevel_region": [],
+          "unsupported_file": []
+        },
+        "files": 0,
+        "fixable": 0,
+        "real": 0
+      },
+      "counts": {
+        "caught_break": 0,
+        "crossfile_kept": 0,
+        "delete_vs_change": 0,
+        "delete_vs_edit": 0,
+        "other": 0,
+        "overridden_attribute": 0,
+        "parse_error": 0,
+        "repo_attribute": 0,
+        "same_entity_both_sides": 0,
+        "structured_clash": 0,
+        "toplevel_region": 0,
+        "unsupported_file": 0
+      },
+      "files": 0,
+      "repos": 0
+    },
+    "yonk_conflicted_merges": 235,
+    "yonk_conflicts": 569
   },
   "version": 1,
   "yonk_version": "yonk 0.0.1"
