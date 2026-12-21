@@ -1107,9 +1107,20 @@ mod tests {
 
     #[test]
     fn moving_the_same_subsection_to_two_parents_does_not_duplicate_it() {
-        let base = "# A\\n\\na\\n\\n# B\\n\\nb\\n\\n## Child\\n\\nc\\n\\n";
-        let ours = "# A\\n\\na\\n\\n## Child\\n\\nc\\n\\n# New\\n\\nn\\n\\n# B\\n\\nb\\n\\n";
-        let theirs = "# A\\n\\na\\n\\n# B\\n\\nb\\n\\n# New\\n\\nn\\n\\n## Child\\n\\nc\\n\\n";
+        let base = "# A\n\na\n\n# B\n\nb\n\n## Child\n\nc\n\n";
+        let ours = "# A\n\na\n\n## Child\n\nc\n\n# New\n\nn\n\n# B\n\nb\n\n";
+        let theirs = "# A\n\na\n\n# B\n\nb\n\n# New\n\nn\n\n## Child\n\nc\n\n";
+        assert!(matches!(
+            merge_sections(base, ours, theirs, &line::MergeOptions::default()),
+            Err(Unsupported)
+        ));
+    }
+
+    #[test]
+    fn both_sides_dropping_a_section_while_adding_others_is_left_to_git() {
+        let base = "# A\n\na\n\n# B\n\nb\n\n# C\n\nc\n";
+        let ours = "# A\n\na\n\n# C\n\nc\n\n# O\n\no\n";
+        let theirs = "# A\n\na\n\n# C\n\nc\n\n# T\n\nt\n";
         assert!(matches!(
             merge_sections(base, ours, theirs, &line::MergeOptions::default()),
             Err(Unsupported)
@@ -1118,9 +1129,9 @@ mod tests {
 
     #[test]
     fn reordered_list_does_not_restore_a_deleted_item() {
-        let base = "# List\\n\\n- a\\n- b\\n- c\\n\\n# Next\\n\\nn\\n\\n";
-        let ours = base.replace("- a\\n- b", "- b\\n- a") + "# Ours\\n";
-        let theirs = base.replace("- a\\n", "") + "# Theirs\\n";
+        let base = "# List\n\n- a\n- b\n- c\n\n# Next\n\nn\n\n";
+        let ours = base.replace("- a\n- b", "- b\n- a") + "# Ours\n";
+        let theirs = base.replace("- a\n", "") + "# Theirs\n";
         assert!(matches!(
             merge_sections(base, &ours, &theirs, &line::MergeOptions::default()),
             Err(Unsupported)
