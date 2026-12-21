@@ -72,8 +72,8 @@ pub fn merge_gha(
 /// Docker Compose files ([`is_compose_name`]). The same as [`merge_gha`]
 /// without its step 2: the `uses:` pin rule is GitHub Actions' own and
 /// never runs here, so a `uses:` value changed on both sides stays a
-/// conflict. A key-level conflict is reported only where git's line merge
-/// conflicts too; anything else goes to the line merge.
+/// conflict. For supported inputs even a clean line merge must preserve
+/// the edits at each path. Ambiguous overlapping removals conflict.
 pub fn merge_config(
     base: &str,
     ours: &str,
@@ -84,7 +84,7 @@ pub fn merge_config(
 }
 
 /// [`merge`], then (with `pins`) the `uses:` pin rule, then the guard that
-/// keeps a key-level conflict only where git's line merge conflicts too.
+/// checks whether deferring to the line merge is safe.
 fn merge_guarded(
     base: &str,
     ours: &str,
@@ -119,11 +119,79 @@ fn merge_guarded(
         ..line::MergeOptions::default()
     };
     let lm = line::merge_lines_with_options(base, ours, theirs, &line::Labels::default(), &opts);
-    if lm.is_clean() {
+    if lm.is_clean() && (pins || compose_fallback_ok(base, ours, theirs, &lm.text)) {
         Structured::Unsupported
     } else {
         keyed
     }
+}
+
+// A line diff represents a move as a deletion and an insertion. If the
+// other side deletes the same line, the insertion can resurrect it even
+// in a syntactically valid merge. Check multiplicity within each YAML path
+// so identical lines in unrelated services cannot mask the loss.
+fn preserves_lines(docs: [&Body<'_>; 4]) -> bool {
+    type Leaves<'a> = std::collections::HashMap<String, [Option<&'a str>; 4]>;
+    fn collect<'a>(body: &Body<'a>, path: &str, column: usize, leaves: &mut Leaves<'a>) {
+        for entry in &body.members {
+            let key = format!("{path}\0{}", entry.key);
+            if let Some(inner) = &entry.body {
+                collect(inner, &key, column, leaves);
+            } else {
+                leaves.entry(key).or_default()[column] = Some(entry.text);
+            }
+        }
+    }
+    let mut leaves = Leaves::new();
+    for (column, doc) in docs.into_iter().enumerate() {
+        collect(doc, "", column, &mut leaves);
+    }
+    leaves.iter().all(|(path, &[b, o, t, m])| {
+        if o == b {
+            return m == t;
+        }
+        if t == b || o == t {
+            return m == o;
+        }
+        let [Some(b), Some(o), Some(t), Some(m)] = [b, o, t, m] else {
+            return false;
+        };
+        // Environment list items are keyed by variable name. Insertions
+        // at opposite ends can give one variable two different values.
+        if path.ends_with("\0environment") {
+            let mut names = std::collections::HashSet::new();
+            for item in m.lines().filter_map(|l| l.trim().strip_prefix("- ")) {
+                let name = item.trim_matches(['\'', '"']).split('=').next().unwrap();
+                if !names.insert(name) {
+                    return false;
+                }
+            }
+        }
+        let mut counts = std::collections::HashMap::<_, [usize; 4]>::new();
+        for (column, text) in [b, o, t, m].into_iter().enumerate() {
+            for line in text.lines().filter(|l| !is_trivia(l)) {
+                counts.entry(line).or_default()[column] += 1;
+            }
+        }
+        // When both different edits remove the same item, one may be
+        // replacing it elsewhere. A line diff cannot prove they agree.
+        counts.values().all(|&[b, o, t, m]| {
+            if o == b {
+                m == t
+            } else if t == b {
+                m == o
+            } else {
+                o == t && o > b && m == o
+            }
+        })
+    })
+}
+
+fn compose_fallback_ok(b: &str, o: &str, t: &str, m: &str) -> bool {
+    let [Some(b), Some(o), Some(t), Some(m)] = [b, o, t, m].map(parse) else {
+        return false;
+    };
+    preserves_lines([&b, &o, &t, &m])
 }
 
 /// Merge three versions of a YAML file. See the module docs.
@@ -165,7 +233,12 @@ fn merge_keyed(
         }
     };
     match parse(&text) {
-        Some(m) if m.members.iter().map(|e| e.key.as_str()).eq(keys) => Structured::Clean(text),
+        Some(m)
+            if m.members.iter().map(|e| e.key.as_str()).eq(keys)
+                && (pins.is_some() || preserves_lines([&b, &o, &t, &m])) =>
+        {
+            Structured::Clean(text)
+        }
         _ => Structured::unnamed_conflict(),
     }
 }
@@ -1095,9 +1168,28 @@ mod tests {
         assert_eq!(r.outcome, crate::merge::MergeOutcome::Clean(doc("v5")));
     }
 
-    /// A Compose clash that git's line merge lines up, or Compose YAML the
-    /// key merge cannot read, goes to the line merge (never a conflict git
-    /// wouldn't have).
+    #[test]
+    fn compose_reordering_ports_cannot_restore_a_deleted_port() {
+        let base = "services:\n  web:\n    ports:\n      - a\n      - b\n";
+        let ours = "services:\n  web:\n    ports:\n      - b\n      - a\n";
+        let theirs = "services:\n  web:\n    ports:\n      - b\n";
+        for alg in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+            assert!(merge_config(base, ours, theirs, alg).is_conflict());
+            // Moving and replacing a while the other side deletes it.
+            let changed = ours.replace("- a", "- c");
+            assert!(merge_config(base, &changed, theirs, alg).is_conflict());
+        }
+    }
+
+    #[test]
+    fn compose_conflicting_environment_additions_at_opposite_ends() {
+        let base = "services:\n  web:\n    environment:\n      - A=0\n";
+        let ours = base.replace("- A=0", "- B=1\n      - A=0");
+        let theirs = format!("{base}      - B=2\n");
+        assert!(git(base, &ours, &theirs).is_clean());
+        assert!(merge_config(base, &ours, &theirs, line::DiffAlgorithm::default()).is_conflict());
+    }
+
     #[test]
     fn compose_config_defers_to_the_line_merge() {
         let cfg = |b: &str, o: &str, t: &str| merge_config(b, o, t, line::DiffAlgorithm::default());
