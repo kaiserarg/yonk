@@ -1019,13 +1019,12 @@ fn threads_pay_only_for_big_sources_on_spare_cores() {
         (big, Some(0), Some(0.0), false),
         (big, Some(2), Some(0.0), true),
         // Load: threads only below MAX_LOAD_PER_CORE per core.
-        (big, Some(4), Some(1.5), true),
-        (big, Some(4), Some(3.99), true),
-        (big, Some(4), Some(4.0), false),
-        (big, Some(4), Some(16.0), false),
-        (big, Some(2), Some(1.9), true),
-        (big, Some(2), Some(2.5), false),
-        (big, Some(64), Some(40.0), true),
+        (big, Some(2), Some(2.0 * MAX_LOAD_PER_CORE - 0.01), true),
+        (big, Some(2), Some(2.0 * MAX_LOAD_PER_CORE), false),
+        (big, Some(4), Some(4.0 * MAX_LOAD_PER_CORE - 0.01), true),
+        (big, Some(4), Some(4.0 * MAX_LOAD_PER_CORE), false),
+        (big, Some(64), Some(64.0 * MAX_LOAD_PER_CORE - 0.01), true),
+        (big, Some(64), Some(64.0 * MAX_LOAD_PER_CORE), false),
         // Load unknown or garbage: keep the threads (the behaviour before
         // the load check), never panic.
         (big, Some(4), None, true),

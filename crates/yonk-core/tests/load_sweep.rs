@@ -4,7 +4,7 @@
 //! files while the machine is busy, to tune
 //! [`yonk_core::parse::MAX_LOAD_PER_CORE`].
 //!
-//! The sweep simulates load with busy-spinning threads in this process: at
+//! The sweep simulates load with busy threads or child processes: at
 //! load `k`x it runs `k * cores` spinners, so the merge competes with
 //! `k` runnable tasks per core, which is what the 1-minute load average
 //! counts. Both paths are forced (`ParseThreads::Always` and
@@ -23,11 +23,16 @@
 //! row per language, size and load: the median wall time of each path and
 //! `merge_serial / merge` (above 1.0: threads win).
 //!
+//! Set YONK_SWEEP_LOAD_KIND to threads (default) or processes. For processes,
+//! YONK_SWEEP_SPAWN_PREFIX accepts a whitespace-separated command that execs
+//! the spinner in place, e.g. systemd-run --user --scope -q.
+//!
 //! The always-on test only checks that the harness runs and that both
 //! paths give the same merge under load; it measures nothing.
 
 use std::hint::black_box;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -160,6 +165,68 @@ impl Drop for Spinners {
     }
 }
 
+#[test]
+#[ignore = "child process for load_sweep"]
+fn sweep_spinner() {
+    if std::env::var("YONK_SWEEP_SPIN").as_deref() == Ok("1") {
+        let mut x = 0u64;
+        loop {
+            x = black_box(x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1));
+        }
+    }
+}
+
+struct SpinProcs(Vec<Child>);
+
+impl SpinProcs {
+    fn start(count: usize, prefix: &str) -> Self {
+        let exe = std::env::current_exe().unwrap();
+        let mut words = prefix.split_whitespace();
+        let mut cmd = if let Some(program) = words.next() {
+            let mut cmd = Command::new(program);
+            cmd.args(words).arg(exe);
+            cmd
+        } else {
+            Command::new(exe)
+        };
+        cmd.args(["--ignored", "--exact", "sweep_spinner", "--nocapture"])
+            .env("YONK_SWEEP_SPIN", "1")
+            .stdout(Stdio::null());
+        let mut guard = Self(Vec::new());
+        for _ in 0..count {
+            guard
+                .0
+                .push(cmd.spawn().unwrap_or_else(|e| {
+                    panic!("spinner spawn with prefix {prefix:?} failed: {e}")
+                }));
+        }
+        guard
+    }
+
+    fn check(&mut self, prefix: &str) {
+        for child in &mut self.0 {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("spinner with prefix {prefix:?} exited early: {status}");
+            }
+        }
+    }
+}
+
+impl Drop for SpinProcs {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if !std::thread::panicking() {
+            assert!(self
+                .0
+                .iter_mut()
+                .all(|child| child.try_wait().unwrap().is_some()));
+        }
+    }
+}
+
 fn median(mut v: Vec<Duration>) -> Duration {
     v.sort_unstable();
     v[v.len() / 2]
@@ -167,6 +234,7 @@ fn median(mut v: Vec<Duration>) -> Duration {
 
 /// One cell of the table.
 struct Cell {
+    kind: &'static str,
     lang: &'static str,
     size: &'static str,
     load: usize,
@@ -183,7 +251,13 @@ impl Cell {
 /// Measure every language and size at every load (spinners per core),
 /// `reps` timed runs per path after one warm-up run each. Checks on the
 /// way that both paths give the same, clean entity merge.
-fn sweep(loads: &[usize], sizes: &[&str], reps: usize) -> Vec<Cell> {
+fn sweep(
+    loads: &[usize],
+    sizes: &[&str],
+    reps: usize,
+    kind: &'static str,
+    prefix: &str,
+) -> Vec<Cell> {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut cells = Vec::new();
     let scenarios: Vec<_> = LANGS
@@ -196,9 +270,16 @@ fn sweep(loads: &[usize], sizes: &[&str], reps: usize) -> Vec<Cell> {
         })
         .collect();
     for &load in loads {
-        let _spin = Spinners::start(load * cores);
+        let (_threads, mut processes) = match kind {
+            "threads" => (Some(Spinners::start(load * cores)), None),
+            "processes" => (None, Some(SpinProcs::start(load * cores, prefix))),
+            _ => panic!("YONK_SWEEP_LOAD_KIND must be threads or processes"),
+        };
         // Let the spinners reach the run queues.
         std::thread::sleep(Duration::from_millis(100));
+        if let Some(guard) = &mut processes {
+            guard.check(prefix);
+        }
         for (lang, size, sc) in &scenarios {
             let serial = run(sc, ParseThreads::Serial);
             let threaded = run(sc, ParseThreads::Always);
@@ -215,6 +296,7 @@ fn sweep(loads: &[usize], sizes: &[&str], reps: usize) -> Vec<Cell> {
                 t.push(start.elapsed());
             }
             cells.push(Cell {
+                kind,
                 lang,
                 size,
                 load,
@@ -222,17 +304,21 @@ fn sweep(loads: &[usize], sizes: &[&str], reps: usize) -> Vec<Cell> {
                 threaded: median(t),
             });
         }
+        if let Some(guard) = &mut processes {
+            guard.check(prefix);
+        }
     }
     cells
 }
 
 fn table(cells: &[Cell]) -> String {
     let mut out = String::from(
-        "| lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |\n|---|---|---|---|---|---|\n",
+        "| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |\n|---|---|---|---|---|---|---|\n",
     );
     for c in cells {
         out.push_str(&format!(
-            "| {} | {} | {} | {:.2} ms | {:.2} ms | {:.2} |\n",
+            "| {} | {} | {} | {} | {:.2} ms | {:.2} ms | {:.2} |\n",
+            c.kind,
             c.lang,
             c.size,
             c.load,
@@ -267,12 +353,18 @@ fn load_sweep() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(15);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let kind = match std::env::var("YONK_SWEEP_LOAD_KIND").as_deref() {
+        Ok("threads") | Err(std::env::VarError::NotPresent) => "threads",
+        Ok("processes") => "processes",
+        _ => panic!("YONK_SWEEP_LOAD_KIND must be threads or processes"),
+    };
+    let prefix = std::env::var("YONK_SWEEP_SPAWN_PREFIX").unwrap_or_default();
     let loadavg = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
     println!(
-        "cores: {cores}, MAX_LOAD_PER_CORE: {MAX_LOAD_PER_CORE}, loadavg before: {}, reps: {reps}",
+        "cores: {cores}, MAX_LOAD_PER_CORE: {MAX_LOAD_PER_CORE}, loadavg before: {}, reps: {reps}, kind: {kind}, prefix: {prefix:?}",
         loadavg.trim()
     );
-    let cells = sweep(&loads, &sizes, reps);
+    let cells = sweep(&loads, &sizes, reps, kind, &prefix);
     println!("{}", table(&cells));
 }
 
@@ -280,9 +372,17 @@ fn load_sweep() {
 /// machine is loaded. Measures nothing (timings on CI are meaningless).
 #[test]
 fn load_sweep_harness_runs() {
-    let cells = sweep(&[0, 1], &["small"], 1);
+    let cells = sweep(&[0, 1], &["small"], 1, "threads", "");
     assert_eq!(cells.len(), LANGS.len() * 2);
     let t = table(&cells);
     assert_eq!(t.lines().count(), 2 + cells.len());
     assert!(t.contains("| python | small | 1 |"), "{t}");
+}
+
+#[test]
+fn load_sweep_processes_run_and_are_reaped() {
+    // SpinProcs::drop checks try_wait after reaping every child.
+    let cells = sweep(&[1], &["small"], 1, "processes", "");
+    assert_eq!(cells.len(), LANGS.len());
+    assert!(table(&cells).contains("| processes | python | small | 1 |"));
 }

@@ -509,17 +509,13 @@ fn cores() -> Option<usize> {
     *CORES.get_or_init(|| std::thread::available_parallelism().ok().map(|n| n.get()))
 }
 
-/// Above this many runnable tasks per core (the 1-minute load average
-/// divided by the cores this process may use), the merge's helper threads
-/// would only queue behind other work: at load 16 on 4 cores the threaded
-/// parse of large files gained nothing over the serial one (bead
-/// yonk-dggc). At or above it, [`parse_entities_many`] parses on the
-/// calling thread. Measure it with the load sweep in
-/// `crates/yonk-core/tests/load_sweep.rs` (bead yonk-9njm): on a shared
-/// 4-core machine threads did not lose to the serial parse at any simulated
-/// load up to 4x cores, so the value is conservative; re-run the sweep on a
-/// quiet machine before raising it.
-pub const MAX_LOAD_PER_CORE: f64 = 1.0;
+/// At this one-minute load per available core or higher, parse serially.
+/// On 2026-12-21 both four-core load sweeps started at 0.49 loadavg.
+/// With competing threads or separate processes up to 8x cores, the
+/// minimum serial/threaded median time ratio was 1.07 (yonk-jsyi).
+/// Keep a cutoff at 4x because yonk-dggc saw no gain there and loads
+/// above 8x remain unmeasured. See docs/BENCHMARK.md.
+pub const MAX_LOAD_PER_CORE: f64 = 4.0;
 
 /// Whether parsing sources of `total_bytes` in all on helper threads is
 /// worth it, given the cores this process may use (`None`: unknown) and the

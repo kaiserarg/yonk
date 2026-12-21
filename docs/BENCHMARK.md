@@ -2731,3 +2731,100 @@ Findings:
   fixtures and dynamic imports especially, where the static map is weakest.
 - A jinja entry was dropped: on most of its recent first-parent commits the
   suite fails at the base under Python 3.13 and pytest 8.
+
+## 2026-12-21 parallel parse under load (yonk-jsyi)
+
+Linux, four available cores, Intel Xeon @ 2.30 GHz. Both passes started at
+a one-minute load average of 0.49. Each load is the number of busy spinners
+per core. Each cell compares median whole-merge times after a warm-up,
+alternating forced serial and threaded parsing. The warm-up checks identical
+reports, entity strategy and zero conflicts.
+
+```sh
+for kind in threads processes; do
+  until awk '$1 < 0.5 {exit 0} {exit 1}' /proc/loadavg; do sleep 3; done
+  YONK_SWEEP_LOAD_KIND=$kind YONK_SWEEP_LOADS=0,1,2,4,8 YONK_SWEEP_REPS=21 \
+    cargo test --release -p yonk-core --test load_sweep -- --ignored --nocapture load_sweep
+done
+```
+
+No ratio fell below the 0.95 loss threshold. The minima were 1.10 for
+medium Go at 8× thread load and 1.07 for medium Python at 1× process
+load. Raise `MAX_LOAD_PER_CORE` from 1.0 to 4.0 for merges and semantic
+checks. Keep serial parsing at and above 4× because yonk-dggc saw no
+gain there and this sweep stops at 8×.
+
+The process pass shared the parent's cgroup. We skipped the separate
+cgroup pass because `systemd-run --user --scope -q true` failed with
+`Failed to connect to bus: No medium found`. On a host with a user bus,
+repeat the process pass with `YONK_SWEEP_SPAWN_PREFIX="systemd-run --user --scope -q"`.
+
+### Competing threads
+
+| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |
+|---|---|---|---|---|---|---|
+| threads | typescript | medium | 0 | 11.90 ms | 7.32 ms | 1.63 |
+| threads | typescript | large | 0 | 139.65 ms | 82.91 ms | 1.68 |
+| threads | python | medium | 0 | 9.36 ms | 6.46 ms | 1.45 |
+| threads | python | large | 0 | 114.63 ms | 66.46 ms | 1.72 |
+| threads | go | medium | 0 | 11.18 ms | 7.17 ms | 1.56 |
+| threads | go | large | 0 | 142.63 ms | 81.98 ms | 1.74 |
+| threads | typescript | medium | 1 | 13.19 ms | 11.13 ms | 1.18 |
+| threads | typescript | large | 1 | 159.63 ms | 122.30 ms | 1.31 |
+| threads | python | medium | 1 | 17.97 ms | 14.10 ms | 1.27 |
+| threads | python | large | 1 | 157.45 ms | 99.37 ms | 1.58 |
+| threads | go | medium | 1 | 11.14 ms | 9.91 ms | 1.12 |
+| threads | go | large | 1 | 146.79 ms | 112.18 ms | 1.31 |
+| threads | typescript | medium | 2 | 25.46 ms | 20.84 ms | 1.22 |
+| threads | typescript | large | 2 | 342.89 ms | 220.01 ms | 1.56 |
+| threads | python | medium | 2 | 21.85 ms | 15.90 ms | 1.37 |
+| threads | python | large | 2 | 275.02 ms | 176.72 ms | 1.56 |
+| threads | go | medium | 2 | 19.58 ms | 15.77 ms | 1.24 |
+| threads | go | large | 2 | 328.83 ms | 200.46 ms | 1.64 |
+| threads | typescript | medium | 4 | 50.21 ms | 42.57 ms | 1.18 |
+| threads | typescript | large | 4 | 690.93 ms | 416.11 ms | 1.66 |
+| threads | python | medium | 4 | 45.97 ms | 29.02 ms | 1.58 |
+| threads | python | large | 4 | 541.66 ms | 339.67 ms | 1.59 |
+| threads | go | medium | 4 | 43.18 ms | 35.90 ms | 1.20 |
+| threads | go | large | 4 | 613.72 ms | 365.23 ms | 1.68 |
+| threads | typescript | medium | 8 | 101.99 ms | 90.61 ms | 1.13 |
+| threads | typescript | large | 8 | 1312.28 ms | 794.29 ms | 1.65 |
+| threads | python | medium | 8 | 95.62 ms | 83.51 ms | 1.15 |
+| threads | python | large | 8 | 1047.23 ms | 619.97 ms | 1.69 |
+| threads | go | medium | 8 | 104.52 ms | 94.78 ms | 1.10 |
+| threads | go | large | 8 | 1199.69 ms | 727.10 ms | 1.65 |
+
+### Competing processes
+
+| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |
+|---|---|---|---|---|---|---|
+| processes | typescript | medium | 0 | 12.47 ms | 7.53 ms | 1.66 |
+| processes | typescript | large | 0 | 147.71 ms | 84.54 ms | 1.75 |
+| processes | python | medium | 0 | 9.79 ms | 6.26 ms | 1.56 |
+| processes | python | large | 0 | 116.05 ms | 66.93 ms | 1.73 |
+| processes | go | medium | 0 | 11.11 ms | 6.90 ms | 1.61 |
+| processes | go | large | 0 | 128.71 ms | 72.68 ms | 1.77 |
+| processes | typescript | medium | 1 | 23.81 ms | 15.11 ms | 1.58 |
+| processes | typescript | large | 1 | 178.60 ms | 126.05 ms | 1.42 |
+| processes | python | medium | 1 | 10.03 ms | 9.33 ms | 1.07 |
+| processes | python | large | 1 | 142.68 ms | 99.32 ms | 1.44 |
+| processes | go | medium | 1 | 11.04 ms | 9.74 ms | 1.13 |
+| processes | go | large | 1 | 150.92 ms | 112.13 ms | 1.35 |
+| processes | typescript | medium | 2 | 28.29 ms | 20.58 ms | 1.37 |
+| processes | typescript | large | 2 | 337.66 ms | 206.85 ms | 1.63 |
+| processes | python | medium | 2 | 21.81 ms | 16.69 ms | 1.31 |
+| processes | python | large | 2 | 249.52 ms | 166.83 ms | 1.50 |
+| processes | go | medium | 2 | 22.48 ms | 18.78 ms | 1.20 |
+| processes | go | large | 2 | 306.31 ms | 188.71 ms | 1.62 |
+| processes | typescript | medium | 4 | 49.29 ms | 40.57 ms | 1.21 |
+| processes | typescript | large | 4 | 649.42 ms | 384.28 ms | 1.69 |
+| processes | python | medium | 4 | 41.73 ms | 30.22 ms | 1.38 |
+| processes | python | large | 4 | 509.91 ms | 311.95 ms | 1.63 |
+| processes | go | medium | 4 | 48.73 ms | 37.65 ms | 1.29 |
+| processes | go | large | 4 | 598.47 ms | 372.00 ms | 1.61 |
+| processes | typescript | medium | 8 | 109.70 ms | 76.18 ms | 1.44 |
+| processes | typescript | large | 8 | 1294.68 ms | 771.84 ms | 1.68 |
+| processes | python | medium | 8 | 94.38 ms | 56.65 ms | 1.67 |
+| processes | python | large | 8 | 1030.02 ms | 615.58 ms | 1.67 |
+| processes | go | medium | 8 | 100.06 ms | 67.98 ms | 1.47 |
+| processes | go | large | 8 | 1160.85 ms | 707.63 ms | 1.64 |

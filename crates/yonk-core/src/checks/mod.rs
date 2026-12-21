@@ -1581,9 +1581,10 @@ mod parallel_tests {
     #[test]
     fn analysis_load_guard_uses_all_available_cores() {
         let workers = |load| crate::parse::with_load_average(load, || analysis_workers(2, 4));
-        assert_eq!(workers(Some(4.0)), 1);
-        assert_eq!(workers(Some(8.0)), 1);
-        assert_eq!(workers(Some(3.9)), 2);
+        let cutoff = 4.0 * crate::parse::MAX_LOAD_PER_CORE;
+        assert_eq!(workers(Some(cutoff)), 1);
+        assert_eq!(workers(Some(2.0 * cutoff)), 1);
+        assert_eq!(workers(Some(cutoff - 0.01)), 2);
         assert_eq!(workers(None), 2);
         assert_eq!(workers(Some(f64::NAN)), 2);
     }
