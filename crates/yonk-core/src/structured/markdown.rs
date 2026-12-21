@@ -428,6 +428,43 @@ impl<'a> Inserts<'a, '_> {
     }
 }
 
+// A line diff can see a moved bullet as a deletion and insertion, then
+// silently reinsert an item deleted on the other side. Check the surviving
+// bullets, and decline ambiguous replacements of the same deleted item.
+fn check_bullets(base: &str, ours: &str, theirs: &str, merged: &str) -> Result<(), Unsupported> {
+    if ours == theirs || base == ours || base == theirs {
+        return Ok(());
+    }
+    let mut counts = HashMap::<_, [usize; 4]>::new();
+    for (i, text) in [base, ours, theirs, merged].into_iter().enumerate() {
+        for line in text.lines().map(str::trim_start) {
+            if ["- ", "* ", "+ "].iter().any(|p| line.starts_with(p)) {
+                counts.entry(line).or_default()[i] += 1;
+            }
+        }
+    }
+    let mut both_removed = false;
+    let mut added = false;
+    for [b, o, t, m] in counts.into_values() {
+        both_removed |= o < b && t < b;
+        added |= o > b || t > b;
+        let expected = if o == b {
+            t
+        } else if t == b || o == t {
+            o
+        } else {
+            return Err(Unsupported);
+        };
+        if m != expected {
+            return Err(Unsupported);
+        }
+    }
+    if both_removed && added {
+        return Err(Unsupported);
+    }
+    Ok(())
+}
+
 fn merge_sections(
     base: &str,
     ours: &str,
@@ -442,6 +479,17 @@ fn merge_sections(
     pair_renames(&b, &t, &mut tm);
     let (og, tg) = (gaps(&om, b.len())?, gaps(&tm, b.len())?);
     let (orev, trev) = (reverse(&om, b.len()), reverse(&tm, b.len()));
+    // An unmatched addition can be a moved or rewritten section. If both
+    // sides lost the original path, treating it as deleted could resurrect
+    // a deletion or emit two copies under different parents.
+    if (om.contains(&None) || tm.contains(&None))
+        && orev
+            .iter()
+            .zip(&trev)
+            .any(|(a, b)| a.is_none() && b.is_none())
+    {
+        return Err(Unsupported);
+    }
     // The same new heading path on both sides: written once if identical,
     // otherwise left to the line merge. A renamed section whose new heading
     // path the other side added (or renamed another section to) is too.
@@ -480,6 +528,7 @@ fn merge_sections(
                 let m =
                     line::merge_lines_with_options(bs.text, o[i].text, t[j].text, &labels, opts);
                 let text = if m.is_clean() {
+                    check_bullets(bs.text, o[i].text, t[j].text, &m.text)?;
                     m.text
                 } else if key == FRONT_MATTER {
                     match merge_front_matter(bs.text, o[i].text, t[j].text) {
@@ -1054,6 +1103,28 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn moving_the_same_subsection_to_two_parents_does_not_duplicate_it() {
+        let base = "# A\\n\\na\\n\\n# B\\n\\nb\\n\\n## Child\\n\\nc\\n\\n";
+        let ours = "# A\\n\\na\\n\\n## Child\\n\\nc\\n\\n# New\\n\\nn\\n\\n# B\\n\\nb\\n\\n";
+        let theirs = "# A\\n\\na\\n\\n# B\\n\\nb\\n\\n# New\\n\\nn\\n\\n## Child\\n\\nc\\n\\n";
+        assert!(matches!(
+            merge_sections(base, ours, theirs, &line::MergeOptions::default()),
+            Err(Unsupported)
+        ));
+    }
+
+    #[test]
+    fn reordered_list_does_not_restore_a_deleted_item() {
+        let base = "# List\\n\\n- a\\n- b\\n- c\\n\\n# Next\\n\\nn\\n\\n";
+        let ours = base.replace("- a\\n- b", "- b\\n- a") + "# Ours\\n";
+        let theirs = base.replace("- a\\n", "") + "# Theirs\\n";
+        assert!(matches!(
+            merge_sections(base, &ours, &theirs, &line::MergeOptions::default()),
+            Err(Unsupported)
+        ));
     }
 
     #[test]
