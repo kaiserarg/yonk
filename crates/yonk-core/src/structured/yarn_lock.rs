@@ -23,7 +23,7 @@
 use super::blocks::{self, Block, Doc, Failure, Part};
 use super::Structured;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Merge three versions of a `yarn.lock`. See the module docs.
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
@@ -37,6 +37,27 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         Err(Failure::Conflict(Part::Pre)) => return Structured::conflict_on("(preamble)"),
         Err(Failure::Conflict(Part::Post)) => return Structured::conflict_on("(postamble)"),
     };
+    // The block merger treats dependency lines as a set. Removing a line
+    // and replacing its range both delete the old line, masking a conflict.
+    let mut left = o.blocks.iter().peekable();
+    let mut right = t.blocks.iter().peekable();
+    for base in &b.blocks {
+        for side in [&mut left, &mut right] {
+            while side.next_if(|e| order(&e.key, &base.key).is_lt()).is_some() {}
+        }
+        let (Some(l), Some(r)) = (left.peek(), right.peek()) else {
+            break;
+        };
+        if l.key == base.key
+            && r.key == base.key
+            && l.text != base.text
+            && r.text != base.text
+            && l.text != r.text
+            && divergent_deps(base.text, l.text, r.text)
+        {
+            return Structured::conflict_on(package_name(base.key));
+        }
+    }
     let Some(m) = parse_entries(&text) else {
         return Structured::unnamed_conflict();
     };
@@ -194,6 +215,21 @@ fn deps(entry: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+fn divergent_deps(base: &str, ours: &str, theirs: &str) -> bool {
+    fn ranges(entry: &str) -> HashMap<&str, Vec<&str>> {
+        let mut map = HashMap::new();
+        for (name, range) in deps(entry) {
+            map.entry(name).or_insert_with(Vec::new).push(range);
+        }
+        map
+    }
+    let (b, o, t) = (ranges(base), ranges(ours), ranges(theirs));
+    o.keys().chain(t.keys()).any(|name| {
+        let (old, left, right) = (b.get(name), o.get(name), t.get(name));
+        left != old && right != old && left != right
+    })
+}
+
 /// `name@range` (or berry's `name@npm:range`) is an entry's descriptor.
 fn resolves(set: &HashSet<&str>, name: &str, range: &str) -> bool {
     let d = format!("{name}@{range}");
@@ -226,6 +262,18 @@ mod tests {
             Structured::Clean(want.clone())
         );
         assert_eq!(merge(&base, &theirs, &ours), Structured::Clean(want));
+    }
+
+    #[test]
+    fn v1_dependency_removal_conflicts_with_range_change() {
+        let ours = A;
+        let base = format!("{ours}    d \"^1.0.0\"\n");
+        let theirs = base.replace("^1.0.0\"", "^2.0.0\"");
+        let lock = |a: &str| v1(&[a, B, D, "d@^2.0.0:\n  version \"2.0.0\"\n"]);
+        assert_eq!(
+            merge(&lock(&base), &lock(ours), &lock(&theirs)).clash_key(),
+            Some("a")
+        );
     }
 
     #[test]
