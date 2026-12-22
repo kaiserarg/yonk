@@ -71,6 +71,7 @@
 
 use crate::line::{self, Labels};
 use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, Sources};
+#[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, ParseError, Parsed, BLOCK_SEP};
 use crate::validate::{self, loose_lines, Inputs};
@@ -1487,7 +1488,7 @@ fn safe_parent_conflict(
         (true, &picks[0], src.ours, ours),
         (false, &picks[1], src.theirs, theirs),
     ] {
-        parse_entities(lang, pick).ok()?;
+        crate::parse::parse_entities(lang, pick).ok()?;
         for c in changes {
             let (this, other) = if ours_side {
                 (&c.ours, &c.theirs)
