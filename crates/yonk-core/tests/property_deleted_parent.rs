@@ -324,11 +324,7 @@ fn cases() -> impl Strategy<Value = Case> {
                 && len == 3
                 && target == 1
                 && matches!(edit, Tail | Add);
-            // Deleter-side neighbour edits in nested suites also fall under yonk-2xz2.
-            let neighbor = layout != Nested
-                && !grafts
-                && extra >= 2
-                && len > if edit == Other { 2 } else { 1 };
+            let neighbor = !grafts && extra >= 2 && len > if edit == Other { 2 } else { 1 };
             if neighbor {
                 let prev = &mut deleted[(target + len - 1) % len];
                 if extra == 2 && !addition_hides_bug(layout, len, target, edit) {
