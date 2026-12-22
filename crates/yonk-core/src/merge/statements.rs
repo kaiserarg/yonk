@@ -55,6 +55,12 @@
 //!    identifier its side added to or removed from the unit altogether (a
 //!    rename), appears in the statements of the other hunk's new code,
 //!    template strings and f-strings included.
+//! 6. **No captured statement** (TS/JS), for every hunk, touching or not.
+//!    Where a header with no body of its own (`if (x)`, `else`,
+//!    `for (..)`, `while (..)`, `do`) is the last code before a hunk ends,
+//!    in base or in its side, no hunk of the other side edits anything from
+//!    there to the end of the statement that is its body, across comments
+//!    and blank lines (bead yonk-lhvf).
 //!
 //! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
 //! never merged here. The result still goes through the caller's result
@@ -397,6 +403,71 @@ impl Version<'_> {
         }
     }
 
+    /// The line of a header with no body of its own (`if (x)`, `else`,
+    /// `do` and the like, TS/JS) that is the last code before line `end`:
+    /// the next statement, wherever it is, becomes its body.
+    fn bare_header(&self, end: usize, fam: Family) -> Option<usize> {
+        // Go needs braces; in Python the body is re-indented.
+        if fam != Family::Ecma {
+            return None;
+        }
+        let before = self.lexed.get(..end)?;
+        let p = before.iter().rposition(|l| !l.code.is_empty())?;
+        let code = before[p].code.as_str();
+        if matches!(last_word(code), "else" | "do") {
+            return Some(p);
+        }
+        if !code.ends_with(')') {
+            return None;
+        }
+        // The word before the matching `(`, which may be lines above.
+        let mut depth = 0usize;
+        for i in (0..=p).rev() {
+            let code = before[i].code.as_str();
+            for (at, c) in code.bytes().enumerate().rev() {
+                match c {
+                    b')' => depth += 1,
+                    b'(' => depth = depth.checked_sub(1)?,
+                    _ => continue,
+                }
+                if depth == 0 {
+                    let head = code[..at].trim_end();
+                    // The keyword may sit on the line above its `(`.
+                    let head = if head.is_empty() {
+                        let above = before[..i].iter().rev().find(|l| !l.code.is_empty());
+                        above.map_or("", |l| l.code.as_str())
+                    } else {
+                        head
+                    };
+                    let word = last_word(head);
+                    let is_header = matches!(word, "if" | "for" | "while" | "with")
+                        || (word == "await"
+                            && last_word(head[..head.len() - word.len()].trim_end()) == "for");
+                    return is_header.then_some(p);
+                }
+            }
+        }
+        None
+    }
+
+    /// The end (exclusive) of the statement that follows the header on
+    /// line `p`, or of the unit when no end of it is in sight.
+    fn body_end(&self, p: usize, fam: Family) -> usize {
+        let depth = self.lexed[p].stack.len();
+        let ends = |l: &Line| {
+            !l.code.is_empty()
+                && (l.stack.len() < depth
+                    || (l.stack.len() == depth
+                        && !l.open
+                        && matches!(ends_statement(&l.code, fam), Some(End::Statement))))
+        };
+        self.lexed
+            .iter()
+            .skip(p + 1)
+            .position(ends)
+            .map_or(self.lexed.len(), |i| p + i + 2)
+    }
+
     /// The open-bracket stack at a statement boundary right before line
     /// `at`, or `None` when it is not provably one. Lines from `hunk` on
     /// (before `at`) belong to the hunk ending there: a block opener among
@@ -447,6 +518,13 @@ impl Version<'_> {
         }
         Some(stack)
     }
+}
+
+/// The identifier or keyword `code` ends in, empty when it ends otherwise.
+fn last_word(code: &str) -> &str {
+    code.rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .next()
+        .unwrap_or("")
 }
 
 enum End {
@@ -837,6 +915,11 @@ fn merge_once(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Op
             independent(p, q, &versions, &changed, fam)?;
         }
     }
+    // 6. A header at the end of a hunk takes the next statement as its
+    // body, however many comment lines lie between: no touch needed.
+    if captures(&all, &versions, fam) {
+        return None;
+    }
     for &(pi, qi) in &touching {
         let (p, q) = (&all[pi], &all[qi]);
         if p.side == q.side || p.side == 3 || q.side == 3 {
@@ -861,6 +944,54 @@ fn merge_once(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Op
         out.push_str(l);
     }
     Some(out)
+}
+
+/// Check 6 of the module doc: whether a header at the end of some hunk, in
+/// base or in its side, governs a statement the other side edits. `all` is
+/// sorted by base position.
+fn captures(all: &[Hunk], versions: &[Version], fam: Family) -> bool {
+    all.iter().enumerate().any(|(i, h)| {
+        let v = if h.side == 2 { 2 } else { 1 };
+        // In the side: the header the hunk adds, or one above it.
+        let side = &versions[v];
+        let in_side = side
+            .bare_header(h.new.end, fam)
+            .map(|p| base_end(all, i, v, side.body_end(p, fam)));
+        // In base: a header the hunk drops, rewrites or parts from its body.
+        let base = &versions[0];
+        let in_base = base
+            .bare_header(h.base.end, fam)
+            .map(|p| base.body_end(p, fam));
+        let Some(end) = in_side.max(in_base) else {
+            return false;
+        };
+        // A hunk both sides made: `merge` retries with it folded into base.
+        h.side == 3
+            || all
+                .iter()
+                .any(|q| q.side != h.side && (h.base.end..end).contains(&q.base.start))
+    })
+}
+
+/// The base position (exclusive end) of position `end` of version `v`, at or
+/// after the end of its hunk `all[i]`.
+fn base_end(all: &[Hunk], i: usize, v: usize, end: usize) -> usize {
+    let last = end.saturating_sub(1);
+    let (mut b, mut n) = (all[i].base.end, all[i].new.end);
+    // Only the length of a shared hunk's `new` is in `v`'s coordinates.
+    for k in all[i + 1..].iter().filter(|k| k.side == v || k.side == 3) {
+        let gap = k.base.start.saturating_sub(b);
+        if last < n + gap {
+            break;
+        }
+        n += gap;
+        if last < n + k.new.len() {
+            return k.base.end;
+        }
+        n += k.new.len();
+        b = k.base.end;
+    }
+    b + last.saturating_sub(n) + 1
 }
 
 /// Checks 2 to 4 of the module doc for hunk `p`, ending at the base line
@@ -1167,5 +1298,102 @@ mod property_regressions {
         let ours = base.replace("x = one", "x = two").replace("a();", "a(1);");
         let theirs = base.replace("b();", "b(x);");
         refuses(Language::TypeScript, base, &ours, &theirs);
+    }
+
+    const COMMENTED: &str =
+        "function f(x, y) {\n  a();\n  // note\n  target();\n  k2();\n  b();\n  c();\n}\n";
+
+    fn edit(text: &str, from: &str, to: &str) -> String {
+        assert!(text.contains(from), "{from:?} not in {text}");
+        text.replacen(from, to, 1)
+    }
+
+    /// Bead yonk-lhvf: a braceless header above a comment captures what
+    /// the other side puts or changes below it.
+    #[test]
+    fn a_bare_header_captures_the_next_statement() {
+        let ours = edit(COMMENTED, "a();\n", "a();\n  if (x)\n");
+        let ours = edit(&ours, "b();", "b(9);");
+        let theirs = edit(COMMENTED, "c();", "c(3);");
+        for (from, to) in [
+            ("// note\n", "// note\n  ins();\n"),
+            ("target();", "target(7);"),
+            ("  target();\n", ""),
+        ] {
+            for lang in [Language::TypeScript, Language::JavaScript] {
+                refuses(lang, COMMENTED, &ours, &edit(&theirs, from, to));
+            }
+        }
+    }
+
+    #[test]
+    fn sees_every_bare_header() {
+        let theirs = edit(COMMENTED, "c();", "c(3);");
+        let theirs = edit(&theirs, "target();", "target(7);");
+        for header in [
+            "while (x)",
+            "for (; x; )",
+            "for await (const v of x)",
+            "else",
+            "do",
+            "if (x &&\n    y(x))",
+            "if (x) // why",
+            "if (x)\n  /* a block */",
+            "if (x)\n",
+            "if (x) if (y)",
+        ] {
+            let ours = edit(COMMENTED, "a();\n", &format!("a();\n  {header}\n"));
+            let ours = edit(&ours, "b();", "b(9);");
+            refuses(Language::TypeScript, COMMENTED, &ours, &theirs);
+        }
+    }
+
+    #[test]
+    fn sees_a_bare_header_of_base() {
+        let base = edit(COMMENTED, "a();\n", "a();\n  if (x)\n");
+        let theirs = edit(&base, "c();", "c(3);");
+        let theirs = edit(&theirs, "target();", "target(7);");
+        for (from, to) in [
+            ("  if (x)\n", ""),
+            ("if (x)", "if (y)"),
+            ("if (x)\n", "if (x)\n  ins();\n"),
+            ("// note\n", "// note\n  ins();\n"),
+        ] {
+            let ours = edit(&edit(&base, "b();", "b(9);"), from, to);
+            refuses(Language::TypeScript, &base, &ours, &theirs);
+        }
+    }
+
+    #[test]
+    fn sees_a_bare_header_both_sides_add() {
+        let base = edit(COMMENTED, "// note\n", "// note\n  // more\n");
+        let both = edit(&base, "a();\n", "a();\n  if (x)\n");
+        let ours = edit(&both, "// note\n", "// note\n  ins();\n");
+        let ours = edit(&ours, "b();", "b(9);");
+        let theirs = edit(&both, "c();", "c(3);");
+        let theirs = edit(&theirs, "target();", "target(7);");
+        refuses(Language::TypeScript, &base, &ours, &theirs);
+    }
+
+    #[test]
+    fn merges_edits_a_bare_header_does_not_reach() {
+        let opts = line::MergeOptions::default();
+        let header = edit(COMMENTED, "a();\n", "a();\n  if (x)\n");
+        let header = edit(&header, "b();", "b(9);");
+        let c = edit(COMMENTED, "c();", "c(3);");
+        let both = edit(&header, "c();", "c(3);");
+        for (theirs, want) in [
+            (c.clone(), both.clone()),
+            (
+                edit(&c, "target();\n", "target();\n  ins();\n"),
+                edit(&both, "target();\n", "target();\n  ins();\n"),
+            ),
+            (edit(&c, "a();", "a(1);"), edit(&both, "a();", "a(1);")),
+        ] {
+            for texts in [[COMMENTED, &header, &theirs], [COMMENTED, &theirs, &header]] {
+                let got = merge(texts, Language::TypeScript, &opts);
+                assert_eq!(got.as_deref(), Some(want.as_str()));
+            }
+        }
     }
 }
