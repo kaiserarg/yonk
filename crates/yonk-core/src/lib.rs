@@ -12,6 +12,7 @@
 // Each one is owned by one Beads issue (specs in `swarm/seed/`).
 pub mod audit; // bead yonk-mub.4
 pub mod checks; // spec 070-semantic-checks
+pub mod ci; // bead yonk-mub.1.1
 pub mod claims; // spec 090-claim-board
 pub mod claims_sync; // bead yonk-5we.4
 pub mod dupes; // drift radar epic
