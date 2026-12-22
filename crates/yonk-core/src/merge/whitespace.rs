@@ -231,11 +231,56 @@ pub(super) fn undo_touching(
         if repl.is_empty() {
             out[me] = texts[me + 1].to_owned();
         } else {
+            if !one_reading(&b, &side, &keyed) {
+                return None;
+            }
             changed = true;
             out[me] = splice(&side, repl)?;
         }
     }
     changed.then_some(out)
+}
+
+/// The keys of `lines` (raw text for a line without one) run together with
+/// all whitespace dropped: the same however the lines are split or spaced.
+fn squashed(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .flat_map(|l| l.key.as_deref().unwrap_or(l.raw).chars())
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// Whether the keyed diff `hunks` of `b` and `side` can only be read one
+/// way (bead yonk-9m2k). A side that re-spaces one of two equal statements
+/// and splits or joins lines around it diffs as "insert a copy before,
+/// delete the original after". Undoing lines of that would move the other
+/// side's insertion past the wrong duplicate, a false clean merge. So a
+/// hunk that is more than a change of layout in place must not delete text
+/// the side still holds (as a whole, or any one line of it), nor insert
+/// text base already held. A layout-only side has base's squashed text, so
+/// every hunk of it that shifts the pairing is caught here.
+fn one_reading(b: &[Line], side: &[Line], hunks: &[Hunk]) -> bool {
+    let (all_b, all_side) = (squashed(b), squashed(side));
+    hunks.iter().all(|(a, s)| {
+        let old = b.get(a.clone()).unwrap_or_default();
+        let del = squashed(old);
+        let ins = squashed(side.get(s.clone()).unwrap_or_default());
+        if del == ins {
+            return true;
+        }
+        // A deleted line with a name in it that the side still holds, even
+        // when a really deleted neighbour hides it in `del`.
+        let kept = old.iter().any(|l| {
+            let line = squashed(std::slice::from_ref(l));
+            line.chars()
+                .any(|c| c.is_alphanumeric() || "_$".contains(c))
+                && all_side.contains(&line)
+        });
+        !(!del.is_empty() && all_side.contains(&del)
+            || kept
+            || !ins.is_empty() && all_b.contains(&ins))
+    })
 }
 
 /// `lines` as one line each of their key (`k` prefix) or, for a line
@@ -1793,6 +1838,92 @@ mod tests {
         assert_eq!(candidates[0], texts[2]);
         assert_eq!(candidates[1], "\n\nx(1);\n\n  \n");
         assert_eq!(run(texts, lang).as_ref(), candidates.first());
+    }
+
+    /// `(base, ours, theirs)` of `f()` with a split call next to an equal
+    /// one, for [`respaced_repeat_never_moves_an_insertion`].
+    fn repeat_case(go: bool, ours: &str) -> [String; 3] {
+        let (head, semi, x) = if go {
+            ("package p\n\nfunc f() {\n", "", "\"x\"")
+        } else {
+            ("function f() {\n", ";", "'x'")
+        };
+        let body = |b: &str| {
+            format!("{head}{b}}}\n")
+                .replace(';', semi)
+                .replace("'x'", x)
+        };
+        let (a, b) = match ours {
+            "args" => ("    call1(\n        'x', a1);\n", "    call1('x', a1);\n"),
+            _ => ("    call1(\n        a1);\n", "    call1(a1);\n"),
+        };
+        let last = "    call2('x', a2);\n";
+        let split = "  call1(a1 );\n  call1(\n      a1);\n";
+        let new = match ours {
+            "renamed" => format!("{split}    call3('x', a2);\n"),
+            "deleted" => split.to_owned(),
+            "args" => format!("  call1('x',\n      a1);\n  call1(\n      'x', a1);\n{last}"),
+            _ => format!("{split}{last}"),
+        };
+        [
+            body(&format!("{a}{b}{last}")),
+            body(&new),
+            body(&format!("{a}    v = 1;\n{b}{last}")),
+        ]
+    }
+
+    #[test]
+    fn respaced_repeat_never_moves_an_insertion() {
+        for path in ["x.ts", "x.js", "x.go"] {
+            for ours in ["split", "renamed", "deleted", "args"] {
+                let [b, o, t] = repeat_case(path.ends_with(".go"), ours);
+                for (l, r) in [(&o, &t), (&t, &o)] {
+                    let merged = crate::merge_files(
+                        std::path::Path::new(path),
+                        &b,
+                        l,
+                        r,
+                        &crate::MergeOptions::default(),
+                    )
+                    .unwrap();
+                    let crate::MergeOutcome::Clean(text) = merged else {
+                        continue;
+                    };
+                    let calls: Vec<usize> = text.match_indices("call1").map(|(i, _)| i).collect();
+                    let v = text.find("v = 1").expect("theirs' line");
+                    assert!(
+                        calls.len() == 2 && calls[0] < v && v < calls[1],
+                        "{path} {ours}: {text}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn undo_touching_refuses_an_ambiguous_pairing() {
+        for (go, lang) in [(false, Language::TypeScript), (true, Language::Go)] {
+            for ours in ["split", "renamed", "deleted", "args"] {
+                let texts = repeat_case(go, ours);
+                let texts = texts.each_ref().map(String::as_str);
+                let got = undo_touching(texts, &line::MergeOptions::default(), lang);
+                assert_eq!(got, None, "{ours} go={go}");
+            }
+        }
+    }
+
+    #[test]
+    fn undo_touching_still_undoes_next_to_a_split_call() {
+        let texts = [
+            format!("{UPDATE_BASE}x(\n  1);\n"),
+            format!("{UPDATE_OURS}x(1);\n"),
+            format!("{UPDATE_THEIRS}x(\n  1);\n"),
+        ];
+        let texts = texts.each_ref().map(String::as_str);
+        let opts = line::MergeOptions::default();
+        let [o, _] = undo_touching(texts, &opts, Language::JavaScript).expect("adjusted");
+        assert_ne!(o, texts[1]);
+        assert!(o.ends_with("x(1);\n"), "{o}");
     }
 
     #[test]

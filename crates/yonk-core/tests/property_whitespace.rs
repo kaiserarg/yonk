@@ -293,15 +293,6 @@ fn respaced(base: &[Stmt], seed: &Seed, go: bool) -> Vec<Stmt> {
     let mut v = base.to_vec();
     for (i, gaps, indent, trail, blank) in &seed.respace {
         let i = i % base.len();
-        // KNOWN BUG, not in `whitespace`: of two identical blocks, when
-        // every line of the first is re-spaced, the line diff pairs its old
-        // lines with the second, so an edit to the first lands cleanly in the
-        // second (git does the same). Until that is fixed, a repeated
-        // multi-line statement keeps its layout.
-        let multiline = base[i].gaps.iter().any(|g| matches!(g, Gap::Break(_)));
-        if multiline && base.iter().filter(|s| s.tokens == base[i].tokens).count() > 1 {
-            continue;
-        }
         let s = &mut v[i];
         for g in 0..s.gaps.len() {
             s.gaps[g] = match gaps[g % gaps.len()] {
