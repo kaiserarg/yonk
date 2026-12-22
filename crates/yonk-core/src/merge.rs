@@ -504,12 +504,12 @@ fn entity_merge(
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
     let changes = match_entities_with(&b, &o, &t, src, &match_opts);
-    // Git can attach an addition to the preceding container, or leave a
-    // conflict that replaces its header without replacing its body.
+    // Git can attach an addition or an edit to the preceding container, or
+    // leave a conflict that replaces its header without replacing its body.
     let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
         let unsafe_result = match &r.outcome {
-            MergeOutcome::Clean(_) => {
-                mixed || deleted_parent::member_added_to_deleted(changes, [&b, &o, &t])
+            MergeOutcome::Clean(text) => {
+                mixed || entity_caught(changes, [&b, &o, &t], src, &cores, &opts.line, text)
             }
             MergeOutcome::Conflict { merged, .. } => safe_parent_conflict(
                 lang,
@@ -1022,6 +1022,7 @@ fn mixed_version(
 /// - one side added a member to a container (a class, a test suite) the
 ///   other side deleted; git can come out clean by grafting the member onto
 ///   the container before it (`deleted_parent::member_added_to_deleted`).
+///   The same goes for a member the keeping side changed.
 ///
 /// An edit only to the folded statements (a top-level `describe(...)` after
 /// a function the other side replaced) leaves the code intact: git's clean
@@ -1058,6 +1059,71 @@ fn entity_caught(
     // A member added to a container the other side deleted.
     if deleted_parent::member_added_to_deleted(changes, units) {
         return true;
+    }
+    // A member changed in a container the other side deleted. The matcher
+    // may pair it with a look-alike the deleter added elsewhere (a rename,
+    // below), while git puts the edit in a neighbour.
+    let gone = |c: &EntityChange| [c.ours.index.is_none(), c.theirs.index.is_none()];
+    let lost = [0, 1].map(|side| {
+        changes
+            .iter()
+            .filter(|c| gone(c)[side])
+            .filter_map(|c| c.base.and_then(|i| units[0].get(i)))
+            .filter(|e| e.kind != EntityKind::Interstitial)
+            .map(|e| e.name.as_str())
+            .collect::<HashSet<_>>()
+    });
+    let edited_in_lost = changes.iter().any(|c| {
+        let Some((unit, was)) = c.base.and_then(|i| text_of(base, i)) else {
+            return false;
+        };
+        let was = core_of(base, unit).unwrap_or(was);
+        [
+            (c.ours.index, ours, &lost[1]),
+            (c.theirs.index, theirs, &lost[0]),
+        ]
+        .into_iter()
+        .any(|(i, side, lost)| {
+            let mut outer = unit.name.as_str();
+            let inside = std::iter::from_fn(|| {
+                outer = outer.rsplit_once('.')?.0;
+                Some(outer)
+            })
+            .any(|o| lost.contains(o));
+            inside
+                && i.and_then(|i| text_of(side, i))
+                    .is_some_and(|(e, now)| core_of(side, e).unwrap_or(now).trim() != was.trim())
+        })
+    });
+    // That alone is no graft (git carries an edit along with a member moved
+    // or a suite renamed): git also has to have changed a definition that
+    // neither side touched.
+    if edited_in_lost {
+        let mut untouched: HashMap<&str, usize> = HashMap::new();
+        for c in changes {
+            let found = c.base.and_then(|i| text_of(base, i)).zip(
+                c.ours
+                    .index
+                    .and_then(|i| text_of(ours, i))
+                    .zip(c.theirs.index.and_then(|i| text_of(theirs, i))),
+            );
+            let Some(((unit, was), ((oe, ot), (te, tt)))) = found else {
+                continue;
+            };
+            let was = core_of(base, unit).unwrap_or(was).trim();
+            if unit.kind != EntityKind::Interstitial
+                && core_of(ours, oe).unwrap_or(ot).trim() == was
+                && core_of(theirs, te).unwrap_or(tt).trim() == was
+            {
+                *untouched.entry(was).or_default() += 1;
+            }
+        }
+        if untouched
+            .into_iter()
+            .any(|(code, n)| merged.matches(code).count() < n)
+        {
+            return true;
+        }
     }
     changes.iter().any(|c| {
         let Some((unit, was)) = c.base.and_then(|i| text_of(base, i)) else {
@@ -4251,6 +4317,75 @@ mod tests {
                 r.refused_clean && r.line_conflicts == Some(0) && r.outcome.conflicts() > 0,
                 "{r:?}"
             );
+        }
+    }
+
+    #[test]
+    fn neighbor_edited_member_duplicate_fallback() {
+        // The deleted class's method changes rather than gains a member, and
+        // a second `z` forces the ambiguous-name fallback.
+        let class = |n: u8| {
+            format!("class C{n} {{\n  m0() {{\n    const v0 = 0;\n    return x;\n  }}\n}}\n\n")
+        };
+        let (c0, c1) = (class(0), class(1));
+        let tail = "function last() {}\n\nfunction z() {}\n";
+        let base = format!("{c0}{c1}{tail}");
+        let new = "return x;\n  }\n\n  new200() {\n    return 2;\n  }\n}";
+        let deleter = format!("{}{tail}", c1.replace("return x;\n  }\n}", new));
+        let inserted = c0.replace("    return", "    const v102 = 102;\n    return");
+        let replaced = c0.replace("const v0 = 0;", "const v102 = 102;");
+        for edited in [inserted, replaced] {
+            let keeper = format!("{edited}{c1}{tail}");
+            let z = "\nfunction z() {}\n";
+            // Either side may be the one adding the duplicate.
+            for (d, k) in [
+                (deleter.clone(), format!("{keeper}{z}")),
+                (format!("{deleter}{z}"), keeper.clone()),
+            ] {
+                for (o, t) in [(&d, &k), (&k, &d)] {
+                    let r = run("f.ts", &base, o, t);
+                    assert_eq!(
+                        r.strategy,
+                        MergeStrategy::Line(FallbackReason::Ambiguous),
+                        "{r:?}"
+                    );
+                    assert!(r.outcome.conflicts() > 0, "{r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn neighbor_edited_member_identical_addition() {
+        // The deleter's new member has the deleted one's body, so it looks
+        // moved there, but git puts the keeper's edit in the neighbour.
+        for suite in [true, false] {
+            let member = |n: &str| {
+                let head = if suite {
+                    format!("it('{n}', function () {{")
+                } else {
+                    format!("{n}() {{")
+                };
+                let end = if suite { "});" } else { "}" };
+                format!("  {head}\n    const v0 = 0;\n    return x;\n  {end}\n")
+            };
+            let wrap = |n: u8, body: String| {
+                if suite {
+                    format!("describe('C{n}', function () {{\n{body}}});\n\n")
+                } else {
+                    format!("class C{n} {{\n{body}}}\n\n")
+                }
+            };
+            let (c0, c1) = (wrap(0, member("m0")), wrap(1, member("m0")));
+            let tail = "function last() {}\n";
+            let base = format!("{c0}{c1}{tail}");
+            let d = format!("{}{tail}", wrap(1, member("m0") + &member("new200")));
+            let edited = c0.replace("    return", "    const v102 = 102;\n    return");
+            let k = format!("{edited}{c1}{tail}");
+            for (o, t) in [(&d, &k), (&k, &d)] {
+                let r = run("f.ts", &base, o, t);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
+            }
         }
     }
 
