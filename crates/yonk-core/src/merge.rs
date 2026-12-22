@@ -47,7 +47,8 @@
 //! is a false clean merge the entity merge caught: a semantic check
 //! ([`crate::checks`]) flags a dangling reference or a clashing definition
 //! in it, one side deleted a definition whose own code the other edited,
-//! both sides edited one definition and its line merge alone conflicts, or
+//! both sides edited one definition and its line merge alone conflicts,
+//! the sides edited different parts of a version, or
 //! one side moved a definition into a block that the other deleted.
 //! Likewise, a parse error or an ambiguous match falls back to `git
 //! merge`'s histogram result when `git merge-file`'s conflicts and it is
@@ -503,8 +504,30 @@ fn entity_merge(
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
     let changes = match_entities_with(&b, &o, &t, src, &match_opts);
+    // A clean fallback can lose a binding or combine different version bumps.
+    let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
+        r.map(|r| {
+            let r = unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r);
+            if matches!(r.outcome, MergeOutcome::Clean(_))
+                && !mixed_version(changes, [&b, &o, &t], src, &cores).is_empty()
+            {
+                let whole = whole_file_conflict(base, ours, theirs, &opts.line);
+                return MergeReport {
+                    outcome: MergeOutcome::Conflict {
+                        merged: whole.text,
+                        conflicts: whole.conflicts,
+                    },
+                    line_conflicts: Some(0),
+                    refused_clean: true,
+                    breaks: 0,
+                    ..r
+                };
+            }
+            r
+        })
+    };
     if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
-        return fallback(FallbackReason::Ambiguous);
+        return checked(fallback(FallbackReason::Ambiguous), &changes);
     }
     // The matcher lays the units out in ours' order. If only theirs
     // reordered units, match the other way round so the output follows
@@ -516,12 +539,6 @@ fn entity_merge(
         (_, false) => Layout::Ours { other_moved: false },
         (true, true) => Layout::Ours { other_moved: true },
         (false, true) => Layout::Theirs,
-    };
-    // A fallback's clean line merge may drop an import the merged code
-    // still uses, as on the entity path (bead yonk-enh0, see
-    // `unbound_fallback`).
-    let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
-        r.map(|r| unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r))
     };
     // A unit still starting mid-line after joining (two members on one line,
     // `x = 1; y = 2`, or a comment `units` could not hand back) can't be
@@ -582,6 +599,7 @@ fn entity_merge(
         // A rival unit the merge can't find: the line merge decides.
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     };
+    let mixed = mixed_version(&changes, [&b, &o, &t], src, &cores);
     let mut counts = EntityCounts::from_changes(&changes);
     // Git's line-merge conflicts, when we run that merge anyway (for stats).
     let mut line_conflicts = None;
@@ -610,6 +628,7 @@ fn entity_merge(
             )
         };
         if lm.is_clean()
+            && mixed.is_empty()
             && !(validate::removes_names(&changes) && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
         {
@@ -638,7 +657,9 @@ fn entity_merge(
     };
     // A version split over constants, one part bumped by each side: those
     // parts conflict (see `version_parts`).
-    let split_version = version_parts::split(&changes);
+    let mut split_version = version_parts::split(&changes);
+    // Folded comments can make a singly edited part appear edited by both.
+    split_version.extend(&mixed);
     let Some(merged) = merge(&split_version) else {
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
@@ -842,7 +863,9 @@ fn entity_merge(
             caught = breaks_parsed(lang, src, parses, &text)
                 + literal_clashes(lang, &changes, [&b, &o, &t], src);
             if caught == 0 {
-                if !entity_caught(&changes, [&b, &o, &t], src, &cores, &opts.line, &text) {
+                if mixed.is_empty()
+                    && !entity_caught(&changes, [&b, &o, &t], src, &cores, &opts.line, &text)
+                {
                     return Ok(report(
                         MergeOutcome::Clean(text),
                         MergeStrategy::Line(FallbackReason::EntityConflict),
@@ -901,6 +924,52 @@ fn git_clean(
     };
     let h = line_merge(base, ours, theirs, &histogram);
     h.is_clean().then_some(h.text)
+}
+
+/// Ignore changes to comments and statements folded into a version unit.
+/// Shared lines may contain several cores. Missing evidence counts as an edit.
+fn mixed_version(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    cores: &[Vec<std::ops::Range<usize>>; 3],
+) -> HashSet<usize> {
+    let sources = [src.base, src.ours, src.theirs];
+    let code = |side: usize, index: Option<usize>| -> Option<Vec<&str>> {
+        let unit = units.get(side)?.get(index?)?;
+        let ranges = cores.get(side)?;
+        let start = ranges.partition_point(|r| r.start < unit.span.start);
+        let mut parts = Vec::new();
+        for r in ranges
+            .get(start..)?
+            .iter()
+            .take_while(|r| r.start < unit.span.end)
+        {
+            if r.end > unit.span.end {
+                continue;
+            }
+            let text = sources.get(side)?.get(r.clone())?;
+            parts.push(
+                if parts.is_empty() {
+                    from_header(text, short_name(&unit.name))
+                } else {
+                    text
+                }
+                .trim(),
+            );
+        }
+        (!parts.is_empty()).then_some(parts)
+    };
+    version_parts::split_where(changes, |c, ours| {
+        let side = if ours {
+            code(1, c.ours.index)
+        } else {
+            code(2, c.theirs.index)
+        };
+        code(0, c.base)
+            .zip(side)
+            .map_or(true, |(base, changed)| base != changed)
+    })
 }
 
 /// Whether the entity merge caught a conflict that git's clean line merge
@@ -3885,6 +3954,104 @@ mod tests {
 
     fn line_only(base: &str, ours: &str, theirs: &str) -> line::LineMerge {
         line::merge_lines(base, ours, theirs, &Labels::default())
+    }
+
+    const VERSION: &str = "MAJOR_VERSION = 1\nMINOR_VERSION = 0\nPATCH_VERSION = 0\n";
+
+    fn assert_version_conflict(base: &str, ours: &str, theirs: &str, strategy: MergeStrategy) {
+        assert!(line_only(base, ours, theirs).is_clean());
+        let r = run("f.py", base, ours, theirs);
+        assert_eq!(r.strategy, strategy);
+        assert!(r.refused_clean);
+        assert_eq!(r.line_conflicts, Some(0));
+        let MergeOutcome::Conflict { merged, .. } = r.outcome else {
+            panic!("expected version conflict")
+        };
+        let mut inside = false;
+        for line in merged.lines() {
+            if line.starts_with("<<<<<<<") {
+                inside = true;
+            }
+            if line.starts_with(">>>>>>>") {
+                inside = false;
+            }
+            if matches!(line, "MAJOR_VERSION = 2" | "PATCH_VERSION = 1") {
+                assert!(inside, "{merged}");
+            }
+        }
+        assert!(merged.contains("MAJOR_VERSION = 2") && merged.contains("PATCH_VERSION = 1"));
+    }
+
+    #[test]
+    fn separated_version_parts() {
+        let major = VERSION.replace("= 1", "= 2");
+        let patch = VERSION.replace("PATCH_VERSION = 0", "PATCH_VERSION = 1");
+        for (o, t) in [(&major, &patch), (&patch, &major)] {
+            assert_version_conflict(VERSION, o, t, MergeStrategy::Entity);
+        }
+        assert_version_conflict(
+            VERSION,
+            &format!("def extra(): pass\n\n{major}"),
+            &patch,
+            MergeStrategy::Entity,
+        );
+        assert_version_conflict(
+            &format!("{VERSION}\n\n# old\n"),
+            &format!("{major}\n\n# new\n"),
+            &format!("{patch}\n\n# old\n"),
+            MergeStrategy::Entity,
+        );
+    }
+
+    #[test]
+    fn separated_version_fallback() {
+        let dup = "def dup(): pass\ndef dup(): pass\n";
+        let moved = "def moved(): pass\n";
+        let base = format!("{VERSION}\n{dup}{moved}");
+        let ours = format!("{}\n{moved}{dup}", VERSION.replace("= 1", "= 2"));
+        let theirs = base.replace("PATCH_VERSION = 0", "PATCH_VERSION = 1");
+        assert_version_conflict(
+            &base,
+            &ours,
+            &theirs,
+            MergeStrategy::Line(FallbackReason::Ambiguous),
+        );
+    }
+
+    #[test]
+    fn separated_version_clean_cases() {
+        let major = VERSION.replace("= 1", "= 2");
+        let both = major.replace("PATCH_VERSION = 0", "PATCH_VERSION = 1");
+        let commented = VERSION.replace("MINOR", "\n\n# old\n\nMINOR");
+        let patch = commented.replace("PATCH_VERSION = 0", "PATCH_VERSION = 1");
+        for (base, ours, theirs, want) in [
+            (VERSION, major.as_str(), major.as_str(), major.as_str()),
+            (VERSION, &both, &major, &both),
+            (
+                &format!("{VERSION}\n# old\n"),
+                &format!("{}\n# old\n", major.replace("= 0", "= 3")),
+                &format!("{VERSION}\n# note\n"),
+                &format!("{}\n# note\n", major.replace("= 0", "= 3")),
+            ),
+            (
+                "Patch = 0\n\nTimeout = 3\n",
+                "Patch = 1\n\nTimeout = 3\n",
+                "Patch = 0\n\nTimeout = 4\n",
+                "Patch = 1\n\nTimeout = 4\n",
+            ),
+            (
+                &commented,
+                &commented.replace("old", "new"),
+                &patch,
+                &patch.replace("old", "new"),
+            ),
+        ] {
+            assert!(line_only(base, ours, theirs).is_clean());
+            assert_eq!(
+                run("f.py", base, ours, theirs).outcome,
+                MergeOutcome::Clean(want.into())
+            );
+        }
     }
 
     /// Bead yonk-9ke3: one side inserts a unit right before another and

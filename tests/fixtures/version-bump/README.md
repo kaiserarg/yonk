@@ -44,3 +44,8 @@ and bare names (`split_parts_go_bare`). Bare names require two distinct parts
 among major, minor, patch and micro. In `guard_go_bare_one_side` only one
 side changes the version, so the adjacent timeout edit merges cleanly.
 The structured fixtures cover JSON objects and TOML tables or dotted keys.
+
+In `split_parts_separated` and its Go and TypeScript variants, the unchanged
+minor line lets Git combine 2.0.0 and 1.0.1 into 2.0.1. Yonk conflicts on
+both changed parts. In `guard_split_parts_comment_only`, the edit below
+major changes only a comment and merges cleanly with the patch bump.
