@@ -5,7 +5,7 @@
 //!
 //! The algorithm is a port of git's xdiff merge (`xdl_merge`, Myers diff,
 //! no `XDF_NEED_MINIMAL`), so the output is byte-identical to
-//! `git merge-file`, including when several diffs are equally short:
+//! `git merge-file`, except when a decorator stack fails post-merge validation.
 //!
 //! 1. Lines (including their terminator) are interned to integer ids, and
 //!    base->ours and base->theirs are diffed like xdiff's `xdl_do_diff`: the
@@ -212,6 +212,16 @@ pub fn merge_lines_with_options(
     labels: &Labels,
     opts: &MergeOptions,
 ) -> LineMerge {
+    merge_inner(base, ours, theirs, labels, opts, true)
+}
+fn merge_inner(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    labels: &Labels,
+    opts: &MergeOptions,
+    guard: bool,
+) -> LineMerge {
     // Trivial cases, as git handles them: nothing to diff.
     if ours == theirs || theirs == base {
         return clean(ours);
@@ -250,9 +260,340 @@ pub fn merge_lines_with_options(
         ConflictStyle::Zdiff3 => trim_conflicts(&mut changes, &oi, &ti),
         ConflictStyle::Diff3 => {}
     }
+    if guard
+        && changes.iter().all(|c| c.mode != Mode::Conflict)
+        && b.iter().any(|l| l.trim_start().starts_with('@'))
+    {
+        decorator_guard::guard(&b, &o, &t, &ho, &ht, &mut changes, opts);
+    }
     render(&b, &o, &t, &changes, labels, opts)
 }
 
+// xdiff can discard a shared deletion and accept a moved copy, or take
+// insertions at opposite ends of a stack independently.
+mod decorator_guard {
+    use super::*;
+
+    #[derive(PartialEq)]
+    struct Entry<'a> {
+        name: &'a str,
+        text: String,
+    }
+    struct Run<'a> {
+        start: usize,
+        end: usize,
+        entries: Vec<Entry<'a>>,
+    }
+
+    fn call_end(lines: &[&str], start: usize) -> Option<usize> {
+        let mut stack = Vec::new();
+        let mut quote = None;
+        let mut block = false;
+        for (i, line) in lines.iter().enumerate().skip(start) {
+            let mut s = line.as_bytes();
+            while let Some((&c, rest)) = s.split_first() {
+                if block {
+                    if let Some(after) = s.strip_prefix(b"*/") {
+                        block = false;
+                        s = after;
+                    } else {
+                        s = rest;
+                    }
+                } else if let Some((q, n)) = quote {
+                    if c == b'\\' {
+                        s = rest.get(1..).unwrap_or_default();
+                    } else if s.get(..n) == [q; 3].get(..n) {
+                        quote = None;
+                        s = s.get(n..)?;
+                    } else {
+                        s = rest;
+                    }
+                } else if c == b'#' || s.starts_with(b"//") {
+                    break;
+                } else if let Some(after) = s.strip_prefix(b"/*") {
+                    block = true;
+                    s = after;
+                } else if matches!(c, b'\'' | b'"' | b'`') {
+                    let n = if s.starts_with(&[c; 3]) { 3 } else { 1 };
+                    quote = Some((c, n));
+                    s = s.get(n..)?;
+                } else {
+                    match c {
+                        b'(' => stack.push(b')'),
+                        b'[' => stack.push(b']'),
+                        b'{' => stack.push(b'}'),
+                        b')' | b']' | b'}' => {
+                            if stack.pop() != Some(c) {
+                                return None;
+                            }
+                            if stack.is_empty() {
+                                return Some(i + 1);
+                            }
+                        }
+                        _ => {}
+                    }
+                    s = rest;
+                }
+            }
+        }
+        None
+    }
+
+    fn entry<'a>(lines: &[&'a str], i: usize) -> Option<(&'a str, usize)> {
+        let s = lines.get(i)?.trim().strip_prefix('@')?;
+        let end = s
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$')))
+            .unwrap_or(s.len());
+        let (name, tail) = s.split_at(end);
+        if name
+            .split('.')
+            .any(|p| p.chars().next().map_or(true, |c| c.is_numeric()))
+        {
+            return None;
+        }
+        if tail.starts_with('(') {
+            return Some((name, call_end(lines, i)?));
+        }
+        let comment = tail.trim_start();
+        (tail.is_empty()
+            || (tail != comment && (comment.starts_with('#') || comment.starts_with("//"))))
+        .then_some((name, i + 1))
+    }
+
+    fn runs<'a>(lines: &[&'a str]) -> HashMap<usize, Run<'a>> {
+        let mut result = HashMap::new();
+        let mut i = 0;
+        while i < lines.len() {
+            let start = i;
+            let mut entries = Vec::new();
+            while let Some((name, end)) = entry(lines, i) {
+                entries.push(Entry {
+                    name,
+                    text: lines[i..end].concat(),
+                });
+                i = end;
+            }
+            if i > start {
+                result.insert(
+                    i,
+                    Run {
+                        start,
+                        end: i,
+                        entries,
+                    },
+                );
+            }
+            i += 1;
+        }
+        result
+    }
+
+    // Anchor on the following definition, including EOF for isolated headers.
+    // Within a replacement, count back from its end and require a matching run.
+    fn mapped<'a>(hunks: &[Hunk], i: usize, runs: &mut HashMap<usize, Run<'a>>) -> Option<Run<'a>> {
+        let n = hunks.partition_point(|h| h.a0 <= i);
+        let end = if let Some(h) = n.checked_sub(1).and_then(|j| hunks.get(j)) {
+            if i < h.a1 {
+                let guess = h.b1.checked_sub(h.a1 - i)?;
+                if guess < h.b0 {
+                    return None;
+                }
+                return runs.remove(&guess);
+            }
+            h.b1 + (i - h.a1)
+        } else {
+            i
+        };
+        Some(runs.remove(&end).unwrap_or(Run {
+            start: end,
+            end,
+            entries: Vec::new(),
+        }))
+    }
+
+    fn violates(lists: [&[Entry]; 4], opts: &MergeOptions) -> bool {
+        let mut names: HashMap<_, [Vec<&str>; 4]> = HashMap::new();
+        for (i, list) in lists.iter().enumerate() {
+            for e in *list {
+                names.entry(e.name).or_default()[i].push(&e.text);
+            }
+        }
+        let mut repeated = std::collections::HashSet::new();
+        for (name, [b, o, t, _]) in names {
+            if b.is_empty() && !o.is_empty() && !t.is_empty() && o != t {
+                return true;
+            }
+            // Variable multiplicity (e.g. click.option) makes occurrence numbers unstable.
+            if b.len().max(o.len()).max(t.len()) > 1 && !(b.len() == o.len() && o.len() == t.len())
+            {
+                repeated.insert(name);
+            }
+        }
+        let mut keys = std::collections::HashSet::new();
+        let maps = lists.map(|list| {
+            let mut counts = HashMap::new();
+            let mut positions = HashMap::new();
+            for (i, e) in list.iter().enumerate() {
+                let id = if repeated.contains(e.name) {
+                    e.text.as_str()
+                } else {
+                    e.name
+                };
+                let n = counts.entry(id).or_insert(0usize);
+                let key = (id, *n);
+                *n += 1;
+                keys.insert(key);
+                positions.insert(key, (i, e.text.as_str()));
+            }
+            positions
+        });
+        for k in &keys {
+            let [b, o, t, out] = maps.each_ref().map(|m| m.get(k).map(|x| x.1));
+            if o == t || t == b {
+                if out != o {
+                    return true;
+                }
+            } else if o == b {
+                if out != t {
+                    return true;
+                }
+            } else if let (Some(b), Some(o), Some(t), Some(out)) = (b, o, t, out) {
+                // Allow independent edits within a multiline call, without re-entering this guard.
+                let m = merge_inner(b, o, t, &Labels::default(), opts, false);
+                if !m.is_clean() || m.text != out {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+        let [b, o, t] = [&maps[0], &maps[1], &maps[2]].map(|m| {
+            let mut order: Vec<_> = keys
+                .iter()
+                .filter(|k| maps[..3].iter().all(|side| side.contains_key(*k)))
+                .collect();
+            order.sort_unstable_by_key(|k| m[k].0);
+            order
+        });
+        if o != b && t != b && o != t {
+            return true;
+        }
+        let mut order: Vec<_> = maps[3].keys().collect();
+        order.sort_unstable_by_key(|k| maps[3][k].0);
+        for (i, x) in order.iter().enumerate() {
+            for y in order.iter().skip(i + 1) {
+                let reversed = |m: &HashMap<_, (usize, &str)>| matches!((m.get(*x), m.get(*y)), (Some(a), Some(b)) if a.0 > b.0);
+                if !reversed(&maps[0]) && (reversed(&maps[1]) || reversed(&maps[2])) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn conflict(changes: &mut Vec<Change>, b: &Run, o: &Run, t: &Run, lengths: [usize; 3]) {
+        let touches = |c: &Change| {
+            (c.o.0 <= o.end && c.o.1 >= o.start) || (c.t.0 <= t.end && c.t.1 >= t.start)
+        };
+        let [nb, no, nt] = lengths;
+        let Some(i) = changes.iter().position(touches) else {
+            *changes = vec![Change {
+                mode: Mode::Conflict,
+                b: (0, nb),
+                o: (0, no),
+                t: (0, nt),
+            }];
+            return;
+        };
+        let j = changes.iter().rposition(touches).unwrap_or(i);
+        let first = changes[i];
+        let last = changes[j];
+        let (lo, lt) = i
+            .checked_sub(1)
+            .and_then(|k| changes.get(k))
+            .map_or((0, 0), |c| (c.o.1, c.t.1));
+        let (ro, rt) = changes.get(j + 1).map_or((no, nt), |c| (c.o.0, c.t.0));
+        let left = first
+            .o
+            .0
+            .saturating_sub(o.start)
+            .max(first.t.0.saturating_sub(t.start))
+            .min(first.o.0 - lo)
+            .min(first.t.0 - lt);
+        let right = o
+            .end
+            .saturating_sub(last.o.1)
+            .max(t.end.saturating_sub(last.t.1))
+            .min(ro - last.o.1)
+            .min(rt - last.t.1);
+        changes.splice(
+            i..=j,
+            [Change {
+                mode: Mode::Conflict,
+                b: (first.b.0.min(b.start), last.b.1.max(b.end)),
+                o: (first.o.0 - left, last.o.1 + right),
+                t: (first.t.0 - left, last.t.1 + right),
+            }],
+        );
+    }
+
+    pub(super) fn guard(
+        b: &[&str],
+        o: &[&str],
+        t: &[&str],
+        ho: &[Hunk],
+        ht: &[Hunk],
+        changes: &mut Vec<Change>,
+        opts: &MergeOptions,
+    ) {
+        let mut base: Vec<_> = runs(b).into_values().collect();
+        base.sort_by_key(|r| r.end);
+        let mut ours = runs(o);
+        let mut theirs = runs(t);
+        // Record output positions for copied ours lines and replacements from theirs.
+        let mut output = Vec::new();
+        let mut om = vec![None; o.len() + 1];
+        let mut tm = vec![None; t.len() + 1];
+        let mut pos = 0;
+        for c in changes.iter() {
+            if c.mode == Mode::Theirs {
+                for i in pos..c.o.0 {
+                    om[i] = Some(output.len());
+                    output.push(o[i]);
+                }
+                for i in c.t.0..c.t.1 {
+                    tm[i] = Some(output.len());
+                    output.push(t[i]);
+                }
+                pos = c.o.1;
+            }
+        }
+        for i in pos..o.len() {
+            om[i] = Some(output.len());
+            output.push(o[i]);
+        }
+        om[o.len()] = Some(output.len());
+        let merged = runs(&output);
+        for br in base.iter().rev() {
+            let (Some(or), Some(tr)) = (
+                mapped(ho, br.end, &mut ours),
+                mapped(ht, br.end, &mut theirs),
+            ) else {
+                continue;
+            };
+            if br.entries == or.entries || br.entries == tr.entries || or.entries == tr.entries {
+                continue;
+            }
+            let out = om[or.end]
+                .or(tm[tr.end])
+                .and_then(|i| merged.get(&i))
+                .map_or(&[][..], |r| &r.entries);
+            if violates([&br.entries, &or.entries, &tr.entries, out], opts) {
+                conflict(changes, br, &or, &tr, [b.len(), o.len(), t.len()]);
+            }
+        }
+    }
+}
 /// The lines `b` inserted or rewrote relative to `a`, one range of `b`'s
 /// line indices (`split_inclusive('\n')`) per hunk of git's (Myers) line
 /// diff, in order; a pure deletion gives an empty range.
@@ -1544,6 +1885,111 @@ fn eol_crlf(lines: &[&str], i: usize) -> i8 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn competing_decorator_changes_conflict() {
+        for [base, ours, theirs] in [
+            ["a b", "b a", "b"],
+            ["a b c", "b a c", "b c a"],
+            ["a", "d(v23) a", "a d(v34)"],
+            ["a", "d a", "a d"],
+        ] {
+            for (suffix, def) in [("", "def f():\n"), ("()", "class F {}\n")] {
+                let source = |s: &str| {
+                    s.split_whitespace()
+                        .map(|x| format!("@{x}{}\n", if x.contains('(') { "" } else { suffix }))
+                        .collect::<String>()
+                        + def
+                };
+                let [b, o, t] = [base, ours, theirs].map(source);
+                for (x, y) in [(&o, &t), (&t, &o)] {
+                    for diff_algorithm in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+                        for style in [
+                            ConflictStyle::Merge,
+                            ConflictStyle::Diff3,
+                            ConflictStyle::Zdiff3,
+                        ] {
+                            let m = merge_lines_with_options(
+                                &b,
+                                x,
+                                y,
+                                &Labels::default(),
+                                &MergeOptions {
+                                    style,
+                                    diff_algorithm,
+                                    ..Default::default()
+                                },
+                            );
+                            assert!(!m.is_clean(), "{b} {x} {y} {m:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decorator_run_boundaries() {
+        for a in ["@a\n", "@a(\n  ')', /* ) */\n)\n"] {
+            for end in ["", "def f():\n"] {
+                for eol in ["\n", "\r\n"] {
+                    let [b, o, t] = [
+                        format!("{a}@b\n{end}"),
+                        format!("@b\n{a}{end}"),
+                        format!("@b\n{end}"),
+                    ]
+                    .map(|s| s.replace('\n', eol));
+                    assert!(!merge(&b, &o, &t).is_clean());
+                }
+            }
+        }
+        assert!(!merge(
+            "@a\n@b\n@c\ndef f():\n",
+            "@b\n@a\n@c\ndef f():\n",
+            "@b\n@c\ndef g():\n"
+        )
+        .is_clean());
+    }
+
+    #[test]
+    fn independent_decorator_edits() {
+        for [b, o, t, out] in [
+            [
+                "@a\n@b\n@c",
+                "@a(1)\n@b\n@c",
+                "@a\n@b\n@c(2)",
+                "@a(1)\n@b\n@c(2)",
+            ],
+            ["@a", "@b\n@a", "@a\n@c", "@b\n@a\n@c"],
+            [
+                "@click.option(1)",
+                "@click.option(2)\n@click.option(1)",
+                "@click.option(1)\n@click.option(3)",
+                "@click.option(2)\n@click.option(1)\n@click.option(3)",
+            ],
+            [
+                "@Component({\na,\nb,\nc\n})",
+                "@Component({\nx,\nb,\nc\n})",
+                "@Component({\na,\nb,\ny\n})",
+                "@Component({\nx,\nb,\ny\n})",
+            ],
+            [
+                "@a\ndef g():\n@b",
+                "@x\ndef g():\n@b",
+                "@a\ndef g():\n@y",
+                "@x\ndef g():\n@y",
+            ],
+        ] {
+            let [b, o, t, out] = [b, o, t, out].map(|s| format!("{s}\ndef f():\n"));
+            assert_eq!(merge(&b, &o, &t), clean(&out));
+        }
+        for line in ["@media (x)", "@x = 1", "@a(", "@", "你好"] {
+            let added = format!("{line}\n");
+            assert_eq!(
+                merge("@b\n", &format!("{added}@b\n"), &format!("@b\n{added}")),
+                clean(&format!("{added}@b\n{added}"))
+            );
+        }
+    }
     use super::*;
 
     fn merge(base: &str, ours: &str, theirs: &str) -> LineMerge {

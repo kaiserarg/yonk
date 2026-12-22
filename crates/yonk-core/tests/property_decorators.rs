@@ -143,54 +143,6 @@ fn cases() -> impl Strategy<Value = Case> {
     })
 }
 
-// Known P0s in the early clean line merge, outside decorators.rs (reported as
-// the P0 follow-up "Line merge falsely merges decorator reorders and
-// competing decorator adds clean"; remove this filter when it is fixed).
-// Shrunk cases, base -> ours / theirs, decorators above `def f():`:
-//   move vs delete:  [d0 d1] -> [d1 d0] / [d1]        gives [d1 d0] (d0 back)
-//   competing moves: [d0 d1] -> [d1 d0] / other order  merges clean
-//   same key added twice: [d0] -> [d3(v23) d0] / [d0 d3(v34)] keeps both calls
-// Keep generating these shapes whenever the line merge would conflict.
-fn known_bypass(ts: bool, versions: &[Unit; 3]) -> bool {
-    let [base, ours, theirs] = versions
-        .each_ref()
-        .map(|u| u.decorators.iter().map(|e| e.0).collect::<Vec<_>>());
-    let n = base.len();
-    let moved = |side: &[usize]| side.len() == n && side != base;
-    let overlaps = |a: &[usize], b: &[usize]| {
-        if !moved(a) {
-            return false;
-        }
-        // Competing swaps, a deletion of a moved key, or an insertion
-        // across which a key moved.
-        moved(b) && a != b
-            || base.iter().enumerate().any(|(i, k)| {
-                let j = a.iter().position(|x| x == k).unwrap();
-                if !b.contains(k) {
-                    return i != j;
-                }
-                b.iter()
-                    .enumerate()
-                    .any(|(at, x)| !base.contains(x) && (i < at) != (j < at))
-            })
-    };
-    let competing = ours
-        .iter()
-        .enumerate()
-        .any(|(i, k)| !base.contains(k) && theirs.contains(k) && theirs.get(i) != Some(k));
-    if !competing && !overlaps(&ours, &theirs) && !overlaps(&theirs, &ours) {
-        return false;
-    }
-    let [b, o, t] = render(ts, std::slice::from_ref(versions));
-    yonk_core::line::merge_lines(&b, &o, &t, &Default::default()).is_clean()
-}
-
-fn merge_cases() -> impl Strategy<Value = (bool, Case)> {
-    (any::<bool>(), cases()).prop_filter("known line merge bypass", |(ts, case)| {
-        !case.iter().any(|unit| known_bypass(*ts, unit))
-    })
-}
-
 fn pick<T: Copy + Eq + std::fmt::Debug>([b, o, t]: [T; 3]) -> T {
     if o == t || t == b {
         o
@@ -255,7 +207,7 @@ proptest! {
     }
 
     #[test]
-    fn never_loses_edits((ts, case) in merge_cases()) {
+    fn never_loses_edits(ts in any::<bool>(), case in cases()) {
         let [b, o, t] = render(ts, &case);
         let a = effective(ts, &b, &o, &t);
         let z = effective(ts, &b, &t, &o);
@@ -304,5 +256,37 @@ proptest! {
             effective(ts, &b, &x, &t);
             effective(ts, &b, &o, &x);
         }
+    }
+}
+
+#[test]
+fn competing_decorator_edits() {
+    for ts in [false, true] {
+        let source = |ds: &[Entry]| {
+            ds.iter().map(|&e| decorator(ts, e)).collect::<String>() + &body(ts, 0, 0)
+        };
+        let [a, b, c] = [(0, 0), (1, 0), (2, 0)];
+        let deleted = source(&[b]);
+        if let Some(result) = effective(ts, &source(&[a, b]), &source(&[b, a]), &deleted) {
+            assert_eq!(result, deleted);
+        }
+        assert_eq!(
+            effective(
+                ts,
+                &source(&[a, b, c]),
+                &source(&[b, a, c]),
+                &source(&[b, c, a])
+            ),
+            None
+        );
+        assert_eq!(
+            effective(
+                ts,
+                &source(&[a]),
+                &source(&[(3, 23), a]),
+                &source(&[a, (3, 34)])
+            ),
+            None
+        );
     }
 }
