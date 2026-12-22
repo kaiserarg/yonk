@@ -23,7 +23,11 @@
 //! base decorators reordered by a side, a decorator both sides added at
 //! different places or in a different order, and a base decorator both
 //! sides dropped while either put something else in its place (one side
-//! removed it, the other edited it, or both edited it differently).
+//! removed it, the other edited it, or both edited it differently), decorators
+//! whose names (`@retry` in `@retry(3)`) shared with base come out in a
+//! different order than a side put them, and a result that stacks more calls
+//! to one decorator name than either side had (both sides adding `@retry(3)`
+//! and `@retry(5)`).
 
 use super::{line, line_merge};
 use crate::Language;
@@ -245,6 +249,12 @@ fn has_duplicates(list: &[&str]) -> bool {
 
 /// Merge the decorator lists as an ordered set (see the module docs).
 fn merge_decorators<'a>(b: &[&'a str], o: &[&'a str], t: &[&'a str]) -> Option<Vec<&'a str>> {
+    // Prefer ours first in a shared gap. An edited decorator can lose
+    // its anchor, leaving only the opposite order consistent with both sides.
+    ordered(b, o, t).or_else(|| ordered(b, t, o))
+}
+
+fn ordered<'a>(b: &[&'a str], o: &[&'a str], t: &[&'a str]) -> Option<Vec<&'a str>> {
     if has_duplicates(b) || has_duplicates(o) || has_duplicates(t) {
         return None;
     }
@@ -295,6 +305,35 @@ fn merge_decorators<'a>(b: &[&'a str], o: &[&'a str], t: &[&'a str]) -> Option<V
         out.extend(merge_gap(og, tg)?);
         if let Some(a) = anchors.get(i) {
             out.push(*a);
+        }
+    }
+    // Text anchors disappear when arguments change. Check the remaining
+    // order by name too, and never create a stack of calls to the same
+    // decorator longer than either input's stack.
+    fn names<'a>(list: &[&'a str]) -> Vec<&'a str> {
+        list.iter()
+            .map(|d| {
+                d.trim()
+                    .split_once('(')
+                    .map_or(d.trim(), |(name, _)| name.trim_end())
+            })
+            .collect()
+    }
+    let merged = names(&out);
+    let sides = [names(o), names(t)];
+    for name in &merged {
+        let count = |list: &[&str]| list.iter().filter(|n| *n == name).count();
+        if count(&merged) > count(&sides[0]).max(count(&sides[1])) {
+            return None;
+        }
+    }
+    for side in &sides {
+        if merged
+            .iter()
+            .filter(|n| side.contains(n))
+            .ne(side.iter().filter(|n| merged.contains(n)))
+        {
+            return None;
         }
     }
     Some(out)
@@ -371,6 +410,15 @@ mod tests {
             Option<&'a [&'a str]>,
         );
         let cases: &[Case] = &[
+            (
+                &["@a", "@b"],
+                &["@a(1)", "@b"],
+                &["@a", "@b(2)"],
+                Some(&["@a(1)", "@b(2)"]),
+            ),
+            (&[], &["@d3(v22)"], &["@d3(\n    v32,\n)"], None),
+            (&["@a", "@c"], &["@a(2)", "@c"], &["@c", "@a"], None),
+            (&["@a"], &["@a(2)"], &["@b", "@a"], Some(&["@b", "@a(2)"])),
             // Both add different decorators: ours', then theirs'.
             (&[], &["@a"], &["@b"], Some(&["@a", "@b"])),
             // Kept base decorator stays in place, additions around it.
