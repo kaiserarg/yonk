@@ -181,6 +181,10 @@ mod tests {
             (String::new(), "x\n".into(), "x\ny\n".into()),
             (String::new(), "y\nx\n".into(), "x\n".into()),
             ("k\n".into(), "k\nx\n".into(), "k\n".into()),
+            // Lines ours and theirs share but the base lacks, at the start
+            // and at the end: moving them out would change the base.
+            ("k\n".into(), "j\na\n".into(), "j\nb\n".into()),
+            ("k\n".into(), "a\nj\n".into(), "b\nj\n".into()),
         ];
         for style in [
             ConflictStyle::Merge,
