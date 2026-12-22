@@ -14,9 +14,9 @@
 //! add, and the matcher sees no move of it. Both would let a clean merge lose
 //! or misplace a change, so the split is only kept when every version keeps
 //! base's section comments, in base's order relative to the units around
-//! them, with no key repeated in a version and none added on both sides
-//! ([`stable`]). Otherwise [`join`] folds them back, exactly as `units`
-//! would have without the split.
+//! them, with no key repeated in a version and none added on both sides, or
+//! when comments were purely deleted ([`stable`]). Otherwise [`join`] folds
+//! them back, exactly as `units` would have without the split.
 
 use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
@@ -108,6 +108,12 @@ fn is_comment(e: &Entity) -> bool {
 /// as units: each key once per version, every base key kept by both sides,
 /// no key added by both, and each side keeps each comment between the same
 /// base units as base does (no unit it shares with base moved across it).
+///
+/// A side may also lack a base key if it purely deleted that comment: no
+/// side has a key base lacks (so no edit or addition), each base key is
+/// left on some side, and where it is missing its neighbours are unchanged
+/// and now adjacent ([`purely_deleted`]). Folding such a comment into the
+/// other side's unit before it would bring the deleted comment back.
 pub(super) fn stable(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> bool {
     let keys = |v: &[Entity]| -> Option<HashSet<String>> {
         let mut set = HashSet::new();
@@ -124,7 +130,17 @@ pub(super) fn stable(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> boo
     if b.is_empty() && o.is_empty() && t.is_empty() {
         return true;
     }
-    if !b.is_subset(&o) || !b.is_subset(&t) || o.iter().any(|k| !b.contains(k) && t.contains(k)) {
+    if !b.is_subset(&o) || !b.is_subset(&t) {
+        let added = |v: &HashSet<String>| !v.is_subset(&b);
+        if added(&o)
+            || added(&t)
+            || !b.iter().all(|k| o.contains(k) || t.contains(k))
+            || !purely_deleted(base, ours, &o)
+            || !purely_deleted(base, theirs, &t)
+        {
+            return false;
+        }
+    } else if o.iter().any(|k| !b.contains(k) && t.contains(k)) {
         return false;
     }
     let mut count: HashMap<(EntityKind, &str), usize> = HashMap::new();
@@ -138,6 +154,31 @@ pub(super) fn stable(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> boo
         .map(|(i, e)| (e.key(), i))
         .collect();
     kept_in_place(&index, ours) && kept_in_place(&index, theirs)
+}
+
+/// Whether each base section comment that `side` (with comment keys `keys`)
+/// lacks was only deleted: the units around it in base, comments aside, are
+/// on this side too, next to each other and as long as in base, so the
+/// comment's text was not folded into either of them.
+fn purely_deleted(base: &[Entity], side: &[Entity], keys: &HashSet<String>) -> bool {
+    let code = |v: &[Entity]| -> Vec<(EntityKind, String, usize)> {
+        v.iter()
+            .filter(|e| !is_comment(e))
+            .map(|e| (e.kind, e.name.clone(), e.span.len()))
+            .collect()
+    };
+    let adjacent = code(side);
+    base.iter()
+        .enumerate()
+        .filter(|(_, e)| is_comment(e) && !keys.contains(&e.name))
+        .all(|(i, _)| {
+            let before = code(&base[..i]).pop();
+            let after = code(&base[i + 1..]).into_iter().next();
+            match (before, after) {
+                (Some(x), Some(y)) => adjacent.windows(2).any(|w| w[0] == x && w[1] == y),
+                _ => false,
+            }
+        })
 }
 
 /// Whether every base section comment on this side has only units before
@@ -251,6 +292,24 @@ mod tests {
             ),
             // Deletes around it.
             (vec![c("x"), f("b")], vec![f("a"), c("x")], true),
+            // A pure delete on one side.
+            (
+                vec![f("a"), f("b")],
+                vec![f("a"), f("n"), c("x"), f("b")],
+                true,
+            ),
+            // A delete while the other side adds a comment.
+            (
+                vec![f("a"), f("b")],
+                vec![f("a"), c("x"), c("y"), f("b")],
+                false,
+            ),
+            // A delete, but the unit before grew: the comment may be in it.
+            (
+                vec![unit(EntityKind::Function, "a", 0..5), f("b")],
+                base.clone(),
+                false,
+            ),
             // A new comment on one side.
             (vec![f("a"), c("x"), c("y"), f("b")], base.clone(), true),
             // Edited (deleted on one side).
@@ -345,6 +404,21 @@ mod merge_tests {
                 merge("f.ts", base, ours, theirs),
                 MergeOutcome::Clean(want.into()),
                 "case {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deleted_comment_stays_deleted_next_to_an_insert() {
+        let base = "function a() {}\n\n// ---- helpers\n\nfunction b() {}\n";
+        let ours = "function a() {}\n\nfunction d() {}\n\n// ---- helpers\n\nfunction b() {}\n";
+        let theirs = "function a() {}\n\nfunction b() {}\n";
+        let want = "function a() {}\n\nfunction d() {}\n\nfunction b() {}\n";
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            assert_eq!(
+                merge("f.ts", base, o, t),
+                MergeOutcome::Clean(want.into()),
+                "{o:?}"
             );
         }
     }
