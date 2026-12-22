@@ -93,6 +93,9 @@ struct Shadow {
     scope: usize,
     /// A TypeScript type: it hides no value read.
     types_only: bool,
+    /// A TypeScript value (a variable, parameter or function): it hides no
+    /// type read (`function f(foo: foo)` reads the type `foo`).
+    values_only: bool,
 }
 
 impl Shadow {
@@ -101,6 +104,7 @@ impl Shadow {
             && !self.except.as_ref().is_some_and(|x| x.contains(&u.at))
             && (self.class.is_none() || self.class == u.near)
             && (!self.types_only || u.is_type)
+            && (!self.values_only || !u.is_type)
     }
 }
 
@@ -145,9 +149,12 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
         loop {
             if !cursor.goto_parent() {
                 return uses.iter().any(|u| {
-                    !shadows
-                        .iter()
-                        .any(|s| s.hides(u) && !globals.contains(&s.scope))
+                    // A scope that declares the name `global` reads the
+                    // top-level one, whatever an enclosing function binds.
+                    u.near.is_some_and(|n| globals.contains(&n))
+                        || !shadows
+                            .iter()
+                            .any(|s| s.hides(u) && !globals.contains(&s.scope))
                 });
             }
             if cursor.goto_next_sibling() {
@@ -178,12 +185,28 @@ fn shadow(fam: Family, node: Node) -> Option<Shadow> {
                 "type_alias_declaration" | "interface_declaration" | "type_parameter"
             )
         });
+    // A class, enum, namespace or import binds a type as well as a value.
+    let values_only = fam == Family::Ecma
+        && !types_only
+        && !in_import(fam, node)
+        && node.parent().is_some_and(|p| {
+            !matches!(
+                p.kind(),
+                "class_declaration"
+                    | "abstract_class_declaration"
+                    | "class"
+                    | "enum_declaration"
+                    | "internal_module"
+                    | "module"
+            )
+        });
     Some(Shadow {
         range,
         except: outer_iterable(scope),
         class,
         scope: scope.id(),
         types_only,
+        values_only,
     })
 }
 
@@ -297,6 +320,54 @@ fn in_import(fam: Family, node: Node) -> bool {
     false
 }
 
+/// Whether the name at `node`, inside a Python import statement, is one the
+/// statement binds: an alias, the first part of `import a.b`, or the name of
+/// `from m import a`. A module path (`from a.b import c`) or the original
+/// name of `a as b` binds nothing.
+fn py_import_binds(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if parent.kind() == "aliased_import" {
+        return is_field(parent, "alias", node);
+    }
+    if parent.kind() != "dotted_name" {
+        return false;
+    }
+    parent.parent().is_some_and(|statement| {
+        if statement.kind() == "import_statement" {
+            is_first(parent, node)
+        } else {
+            matches!(
+                statement.kind(),
+                "import_from_statement" | "future_import_statement"
+            ) && is_field(statement, "name", parent)
+        }
+    })
+}
+
+/// Whether the Go key `parent` (a `keyed_element` or the `literal_element`
+/// wrapping it) belongs to a map, slice or array literal, where a name as a
+/// key is read. Elsewhere it may be a struct's field name.
+fn go_indexed_key(parent: Node) -> bool {
+    let mut at = parent;
+    while at.kind() != "literal_value" {
+        let Some(up) = at.parent() else {
+            return false;
+        };
+        at = up;
+    }
+    at.parent()
+        .filter(|g| g.kind() == "composite_literal")
+        .and_then(|g| g.child_by_field_name("type"))
+        .is_some_and(|t| {
+            matches!(
+                t.kind(),
+                "map_type" | "slice_type" | "array_type" | "implicit_length_array_type"
+            )
+        })
+}
+
 /// Whether the JavaScript pattern holding `node` assigns to names bound
 /// elsewhere (`[a] = xs`, `({ a } = o)`, `for (a of xs)`) rather than
 /// declaring them.
@@ -336,8 +407,15 @@ fn position(fam: Family, node: Node) -> Position {
     if fam == Family::Ecma && assigns(node) {
         return Position::Read;
     }
-    if node.kind() == "shorthand_property_identifier_pattern" || in_import(fam, node) {
+    if node.kind() == "shorthand_property_identifier_pattern" {
         return Position::Binding;
+    }
+    if in_import(fam, node) {
+        return if fam != Family::Python || py_import_binds(node) {
+            Position::Binding
+        } else {
+            Position::Other
+        };
     }
     let Some(parent) = node.parent() else {
         return Position::Read;
@@ -417,12 +495,16 @@ fn position(fam: Family, node: Node) -> Position {
                     && (!matches!(g.kind(), "range_clause" | "receive_statement") || declares(g))
             }),
             // A key in a composite literal (`T{registry: x}`): a field
-            // name or a map key, not a read of the top-level name.
-            "keyed_element" if is_first(parent, node) => return Position::Other,
+            // name, not a read of the top-level name. A map's, slice's or
+            // array's key is one.
+            "keyed_element" if is_first(parent, node) && !go_indexed_key(parent) => {
+                return Position::Other
+            }
             "literal_element"
                 if parent
                     .parent()
-                    .is_some_and(|g| g.kind() == "keyed_element" && is_first(g, parent)) =>
+                    .is_some_and(|g| g.kind() == "keyed_element" && is_first(g, parent))
+                    && !go_indexed_key(parent) =>
             {
                 return Position::Other
             }
@@ -485,6 +567,16 @@ fn shadow_range(fam: Family, node: Node, scope: Node) -> Range<usize> {
         }
         _ => None,
     };
+    // A JavaScript parameter doesn't reach what is written before the list:
+    // a method's decorators and computed name.
+    if fam == Family::Ecma {
+        if let Some(params) = scope
+            .child_by_field_name("parameters")
+            .filter(|p| p.byte_range().contains(&node.start_byte()))
+        {
+            return params.start_byte()..scope.end_byte();
+        }
+    }
     body.unwrap_or(scope).byte_range()
 }
 
@@ -869,12 +961,38 @@ mod tests {
             (ts, "function f() {\n  interface foo {}\n  foo(1);\n}\n", true),
             (ts, "function f<foo>() {\n  foo(1);\n}\n", true),
             (ts, "function f() {\n  type foo = number;\n  let x: foo;\n}\n", false),
+            // Only what a Python import statement binds shadows.
+            (py, "def f():\n    from foo import h\n    foo(1)\n", true),
+            (py, "def f():\n    from m.foo import h\n    foo(1)\n", true),
+            (py, "def f():\n    import m.foo\n    foo(1)\n", true),
+            (py, "def f():\n    from m import foo as h\n    foo(1)\n", true),
+            (py, "def f():\n    import foo.x\n    foo.x()\n", false),
+            (py, "def f():\n    from m import foo\n    foo(1)\n", false),
+            (py, "def f():\n    import m as foo\n    foo(1)\n", false),
+            // A nested function's `global` reaches past an enclosing local.
+            (py, "def a():\n    foo = 1\n\n    def b():\n        global foo\n        return foo(1)\n", true),
+            // A method's parameters don't cover its name or decorators.
+            (ts, "class C {\n  [foo(1)](foo) {}\n}\n", true),
+            (Language::JavaScript, "class C {\n  @foo(1) m(foo) {}\n}\n", true),
+            (ts, "class C {\n  m(foo) { foo(1); }\n}\n", false),
+            // A value binding hides no type.
+            (ts, "function f(foo: foo) {}\n", true),
+            (ts, "function f() {\n  const foo = 1;\n  let x: foo;\n}\n", true),
+            (ts, "function f() {\n  class foo {}\n  let x: foo;\n}\n", false),
+            // A Go slice, array or map literal's key is a read.
+            (go, "package p\n\nvar a = []int{foo: 1}\n", true),
+            (go, "package p\n\nvar a = [4]int{foo: 1}\n", true),
+            (go, "package p\n\nvar a = [...]int{foo: 1}\n", true),
+            (go, "package p\n\nvar m = map[int]int{foo: 1}\n", true),
+            (go, "package p\n\nvar m = []T{{foo: 1}}\n", false),
             // Text that does not parse reads nothing.
             (ts, "export const = [foo;\n", false),
         ];
-        for (lang, src, want) in cases {
-            assert_eq!(reads(*lang, src, None, "foo"), *want, "{lang:?}: {src}");
-        }
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter(|(lang, src, want)| reads(*lang, src, None, "foo") != *want)
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
         // No rules for other languages: nothing found.
         let rust = Language::from_path(std::path::Path::new("f.rs")).unwrap();
         assert!(!reads(rust, "fn f() -> i32 { foo }\n", None, "foo"));

@@ -537,6 +537,13 @@ mod tests {
             ),
             (go, "for run := range run(1) {\n\t\tg(run)\n\t}"),
             (go, "select {\n\tcase run := <-run(1):\n\t\tg(run)\n\t}"),
+            (go, "xs := []int{run: 1}\n\tg(xs)"),
+            (py, "from run import h\n    run(1)"),
+            (
+                py,
+                "run = 1\n\n    def b():\n        global run\n        return run(1)",
+            ),
+            (ts, "class C {\n        [run(1)](run) {}\n    }"),
         ] {
             let file = |keep: bool, add: bool| {
                 let (def, old) = if keep { (def, "run(0)") } else { ("", "g(0)") };
@@ -563,6 +570,32 @@ mod tests {
                     crate::merge_files(Path::new(path), &base, o, t, &Default::default()).unwrap();
                 assert!(out.conflicts() > 0, "{new}: {}", out.text());
                 assert!(out.text().contains(def), "{new}: {}", out.text());
+            }
+        }
+    }
+
+    /// A value of the same name hides no type.
+    #[test]
+    fn a_type_read_beside_a_value_of_the_same_name_conflicts() {
+        for def in [
+            "type run = number;\n",
+            "class run {}\n",
+            "interface run {}\n",
+        ] {
+            let base = format!(
+                "{def}function f0(x: run) {{ }}\nconst anchor = 1;\nfunction f2() {{\n}}\n"
+            );
+            let removed = base.replace(def, "").replace("x: run", "");
+            let added = base.replace(
+                "function f2() {\n}",
+                "function f2() {\n    function h(run: run) { g(run) }\n}",
+            );
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let r = crate::merge_files(Path::new("x.ts"), &base, o, t, &Default::default())
+                    .unwrap();
+                assert!(r.conflicts() > 0, "{def}: {}", r.text());
+                assert!(r.text().contains(def), "{def}: {}", r.text());
             }
         }
     }

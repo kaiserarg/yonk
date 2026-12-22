@@ -46,6 +46,9 @@ enum Use {
     TypeSwitch,
     RangeClause,
     Receive,
+    LocalImport,
+    NestedGlobal,
+    ComputedMethod,
 }
 use Use::*;
 
@@ -79,8 +82,24 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                 // import that binds a removed function or constant again.
                 let choices: &[Use] = match (control, target, path) {
                     (false, Import, "x.go") => &[Member], // Package type identifiers aren't counted.
-                    (false, _, "x.ts") => &[Call, Member, List, Argument, ExpressionName],
-                    (false, _, "x.py") => &[Call, Member, List, Argument, Comprehension, ClassBody],
+                    // The last shapes of each are drawn for definitions only.
+                    (false, Import, "x.ts") => &[Call, Member, List, Argument, ExpressionName],
+                    (false, Import, "x.py") => {
+                        &[Call, Member, List, Argument, Comprehension, ClassBody]
+                    }
+                    (false, _, "x.ts") => {
+                        &[Call, Member, List, Argument, ExpressionName, ComputedMethod]
+                    }
+                    (false, _, "x.py") => &[
+                        Call,
+                        Member,
+                        List,
+                        Argument,
+                        Comprehension,
+                        ClassBody,
+                        LocalImport,
+                        NestedGlobal,
+                    ],
                     (false, _, _) => &[
                         Call,
                         Member,
@@ -201,6 +220,14 @@ impl File {
             ),
             RangeClause => format!("for {n} := range {value} {{\n        g({n})\n    }}"),
             Receive => format!("select {{\n    case {n} := <-{value}:\n        g({n})\n    }}"),
+            // The module's path names it, which binds nothing.
+            LocalImport => format!("from {n} import h\n    {real}"),
+            // `global` reaches past the enclosing function's local.
+            NestedGlobal => {
+                format!("{n} = 1\n\n    def b():\n        global {n}\n        return {real}")
+            }
+            // The parameter doesn't reach the method's computed name.
+            ComputedMethod => format!("class C {{\n        [{real}]({n}) {{}}\n    }}"),
             Call => format!("{n}(1)"),
             Member => format!("{n}.Enc(1)"),
             Argument | Rebind => format!("g({n})"),
@@ -438,6 +465,9 @@ fn generator_reaches_the_rule() {
                             | TypeSwitch
                             | RangeClause
                             | Receive
+                            | LocalImport
+                            | NestedGlobal
+                            | ComputedMethod
                     ) {
                         // Drawn for another language: counted below.
                         f.usage = Call
@@ -465,6 +495,9 @@ fn generator_reaches_reads_beside_a_local() {
         ("x.go", TypeSwitch),
         ("x.go", RangeClause),
         ("x.go", Receive),
+        ("x.py", LocalImport),
+        ("x.py", NestedGlobal),
+        ("x.ts", ComputedMethod),
     ] {
         for target in [Function, Constant] {
             let mut f = files(false).new_tree(&mut runner).unwrap().current();
@@ -495,6 +528,9 @@ fn generator_reaches_reads_beside_a_local() {
         TypeSwitch,
         RangeClause,
         Receive,
+        LocalImport,
+        NestedGlobal,
+        ComputedMethod,
     ] {
         assert!(seen.contains(&usage), "{usage:?}");
     }
