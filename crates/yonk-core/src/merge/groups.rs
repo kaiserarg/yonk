@@ -95,16 +95,20 @@ fn closer_elsewhere(bm: &[&str], j: usize, side: &str) -> bool {
         .any(|(i, base)| i != j && shared(base) > here)
 }
 
-/// `entities` with each grouped statement that `fold` picks turned back into
-/// code between units: an interstitial, joined with the interstitials
-/// around it.
+/// `entities` with each statement that `fold` picks turned back into code
+/// between units: an interstitial, joined with the interstitials around it.
+/// That includes a member its version has only once: a string-keyed call
+/// (`app.get('/x', a)`) is numbered only where it repeats, and left as a unit
+/// of its own where the others fold it would be merged against nothing (an
+/// edit dropped by a delete, or a deleted statement brought back).
 pub(super) fn fold(entities: Vec<Entity>, fold: impl Fn(&Entity) -> bool) -> Vec<Entity> {
-    if !entities.iter().any(|e| grouped(e) && fold(e)) {
+    let folds = |e: &Entity| e.kind == EntityKind::Statement && fold(e);
+    if !entities.iter().any(folds) {
         return entities;
     }
     let mut out: Vec<Entity> = Vec::with_capacity(entities.len());
     for mut e in entities {
-        if grouped(&e) && fold(&e) {
+        if folds(&e) {
             e.kind = EntityKind::Interstitial;
         }
         match out.last_mut() {
@@ -288,7 +292,7 @@ mod tests {
             ent(EntityKind::Statement, "app.use(…)#2", 15..20),
             ent(EntityKind::Function, "g", 20..25),
         ];
-        let folded = fold(v.clone(), |_| true);
+        let folded = fold(v.clone(), |e| e.name != "app.get('/')");
         assert_eq!(
             folded,
             vec![
@@ -300,6 +304,9 @@ mod tests {
             ]
         );
         assert_eq!(fold(v.clone(), |_| false), v);
+        // A member numbered nowhere (once in this version) folds too.
+        let once = fold(v.clone(), |e| e.name == "app.get('/')");
+        assert_eq!(once[3], ent(EntityKind::Interstitial, "x|y", 10..15));
     }
 }
 
@@ -414,6 +421,34 @@ mod merge_tests {
                     (MergeOutcome::Clean(m), Some(want)) => assert_eq!(m, want, "case {k}"),
                     (MergeOutcome::Clean(m), None) => panic!("case {k}: false clean merge {m:?}"),
                 }
+            }
+        }
+    }
+
+    /// A string-keyed call is numbered only where it repeats: once, it is a
+    /// plain unit. In a group whose count changed, that unit must fold too,
+    /// or one version keeps a unit the others folded into the code around.
+    #[test]
+    fn a_group_of_one_folds_with_its_group() {
+        let f = "function f() {\n  return 1;\n}\n";
+        let g = "function g() {\n  return 2;\n}\n";
+        let get = |h: &str| format!("app.get('/x', {h});\n");
+        let (a, a2, b) = (get("a"), get("a2"), get("b"));
+        // Edit against delete.
+        let base = format!("{f}{a}{g}");
+        let ours = format!("{f}{a2}{b}{g}");
+        let theirs = format!("{f}{g}");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let got = merge("app.js", &base, o, t).0;
+            assert!(got.conflicts() > 0, "false clean merge {:?}", got.text());
+        }
+        // A deleted member must not come back.
+        let base = format!("{f}{a}{g}{b}");
+        let ours = format!("{f}{g}");
+        let theirs = format!("{f}{a}{g}");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            if let MergeOutcome::Clean(m) = merge("app.js", &base, o, t).0 {
+                assert!(!m.contains(a.trim_end()), "deleted member is back {m:?}");
             }
         }
     }
