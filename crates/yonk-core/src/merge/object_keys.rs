@@ -309,11 +309,77 @@ pub(super) fn merge<'a>(
         }
     }
     // Keep whitespace reconciliation from silently accepting a key clash
-    // when strict rendering is unavailable (e.g. around comments).
+    // when strict rendering is unavailable (e.g. around comments). The line
+    // merge's own conflict stays when it holds every clash.
     if result.is_none() && clashes(lang, base, ours, theirs) {
+        let m = line::merge_lines_with_options(base, ours, theirs, &Labels::default(), opts);
+        if !m.is_clean() && clashes_enclosed(lang, [base, ours, theirs], &m.text) {
+            return Some((m.text, m.conflicts));
+        }
         return Some((whole_conflict(base, ours, theirs, opts), 1));
     }
     result
+}
+
+/// Whether every key clash of the conflicted line merge `merged` is inside
+/// its conflict blocks: taking either side of them all leaves each key as
+/// the three-way merge has it, or as that side wrote it.
+fn clashes_enclosed(lang: Language, units: [&str; 3], merged: &str) -> bool {
+    let [Some(b), Some(o), Some(t)] = units.map(|s| scan(lang, s)) else {
+        return false;
+    };
+    for (keep, side) in [('<', &o), ('=', &t)] {
+        let text = resolve(merged, keep);
+        let Some(g) = scan(lang, &text) else {
+            return false;
+        };
+        let keys: HashSet<_> = [&b, &o, &t, &g]
+            .into_iter()
+            .flat_map(|s| s.entries.keys())
+            .collect();
+        let kept = keys.into_iter().all(|k| {
+            let [bv, ov, tv, sv, got] =
+                [&b, &o, &t, side, &g].map(|s| s.entries.get(k).map(Vec::as_slice));
+            let want = if ov == tv || tv == bv {
+                Some(ov)
+            } else {
+                (ov == bv).then_some(tv)
+            };
+            got == sv || want == Some(got)
+        });
+        if !kept {
+            return false;
+        }
+    }
+    true
+}
+
+/// `merged` with every conflict block replaced by one side: `'<'` ours,
+/// `'='` theirs.
+fn resolve(merged: &str, keep: char) -> String {
+    let mut inside = None;
+    let mut out = String::with_capacity(merged.len());
+    for line in merged.split_inclusive('\n') {
+        let marker = ['<', '|', '=', '>']
+            .into_iter()
+            .find(|&c| line.chars().take(7).filter(|&x| x == c).count() == 7);
+        match marker {
+            Some('>') => inside = None,
+            Some(c) => inside = Some(c),
+            None if inside.map_or(true, |c| c == keep) => out.push_str(line),
+            None => {}
+        }
+    }
+    out
+}
+
+/// Whether two entries differ at most in layout.
+fn same_code(lang: Language, a: &str, b: &str) -> bool {
+    let [x, y] = [a, b].map(|entry| assignment(lang, &format!("{{{entry}}}")));
+    matches!(
+        (scan(lang, &x), scan(lang, &y)),
+        (Some(x), Some(y)) if x.entries == y.entries
+    )
 }
 
 fn merge_plain<'a>(
@@ -368,7 +434,7 @@ fn merge_plain<'a>(
         for &i in oa.get(&anchor).into_iter().flatten() {
             let mine = placed(&o, i);
             match ti.get(&o.items[i].key) {
-                Some(&j) if t.items[j].text != mine.text => {
+                Some(&j) if !same_code(lang, &mine.text, t.items[j].text) => {
                     let sides = [None, Some(o.items[i].text), Some(t.items[j].text)];
                     out.push(Out::Conflict(sides, mine))
                 }
@@ -388,9 +454,15 @@ fn merge_plain<'a>(
         let ot = oi.get(&item.key).map(|&i| o.items[i].text);
         let tt = ti.get(&item.key).map(|&j| t.items[j].text);
         let base_text = Some(item.text);
+        // A side that only re-laid out the entry didn't change it.
+        let unchanged = |side: Option<&str>| side.is_some_and(|s| same_code(lang, item.text, s));
         if ot == tt || tt == base_text {
             out.extend(os.map(Out::Clean));
         } else if ot == base_text {
+            out.extend(ts.map(Out::Clean));
+        } else if unchanged(tt) {
+            out.extend(os.map(Out::Clean));
+        } else if unchanged(ot) {
             out.extend(ts.map(Out::Clean));
         } else if let (Some(mut at), Some(ov), Some(tv)) = (os.clone(), ot, tt) {
             // Both changed the entry: merge its lines (a nested value edited
@@ -437,11 +509,42 @@ fn merge_plain<'a>(
     Some((text, conflicts))
 }
 
+/// An entry, equal to another that differs from it only in layout.
+struct Value<'a> {
+    text: &'a str,
+    code: String,
+}
+impl PartialEq for Value<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code
+    }
+}
+
+/// The syntax tree of `node` with its tokens: everything but layout.
+fn code(node: Node, src: &str, out: &mut String, depth: usize) {
+    out.push('\u{1}');
+    out.push_str(node.kind());
+    let kind = node.kind();
+    let atom = ["string", "comment", "regex", "jsx"]
+        .iter()
+        .any(|k| kind.contains(k));
+    if atom || node.child_count() == 0 || depth >= 64 {
+        out.push('\u{2}');
+        out.push_str(src.get(node.byte_range()).unwrap_or_default());
+    } else {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            code(child, src, out, depth + 1);
+        }
+    }
+    out.push('\u{3}');
+}
+
 // Unlike literal(), validation must also see plain keys beside spreads,
 // methods, comments and duplicate entries.
 #[derive(Default)]
 struct Scan<'a> {
-    entries: HashMap<String, Vec<&'a str>>,
+    entries: HashMap<String, Vec<Value<'a>>>,
     order: Vec<String>,
 }
 fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
@@ -474,7 +577,12 @@ fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
                     .unwrap_or(text);
                 format!("\0{id}")
             });
-        out.entries.entry(key.clone()).or_default().push(text);
+        let mut tree = String::new();
+        code(node, src, &mut tree, 0);
+        out.entries
+            .entry(key.clone())
+            .or_default()
+            .push(Value { text, code: tree });
         out.order.push(key);
     }
     Some(out)
@@ -536,7 +644,7 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
         };
         if bv != ov && bv != tv && ov != tv {
             if let ([x], [y], [z]) = (bv.as_slice(), ov.as_slice(), tv.as_slice()) {
-                if nested(lang, [x, y, z], depth) {
+                if nested(lang, [x.text, y.text, z.text], depth) {
                     return true;
                 }
             }
@@ -598,8 +706,10 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
                 let ([x], [y], [z]) = (bv, ov, tv) else {
                     return true;
                 };
-                let entry = line::merge_lines_with_options(x, y, z, &Labels::default(), &opts);
-                if !entry.is_clean() || (m.is_clean() && got != [entry.text.as_str()]) {
+                let labels = Labels::default();
+                let entry = line::merge_lines_with_options(x.text, y.text, z.text, &labels, &opts);
+                let written = matches!(got, [g] if g.text == entry.text);
+                if !entry.is_clean() || (m.is_clean() && !written) {
                     return true;
                 }
                 continue;
@@ -806,6 +916,39 @@ mod tests {
             );
         }
         assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    fn both_ways(base: &str, ours: &str, theirs: &str) -> [crate::MergeOutcome; 2] {
+        [(ours, theirs), (theirs, ours)].map(|(l, r)| {
+            crate::merge_files("x.ts".as_ref(), base, l, r, &Default::default()).unwrap()
+        })
+    }
+
+    #[test]
+    fn reformat_merges_the_same_both_ways() {
+        let file = |sep: &str, [ap, bh]: [u32; 2]| {
+            let n = |h: u32, p: u32| format!("{{{sep}h: {h},{sep}p: {p},{sep}u: 1{sep}}}");
+            let (a, b) = (n(0, ap), n(bh, 1));
+            format!("const x = {{{sep}a: {a},{sep}b: {b}{sep}}};\nfunction f() {{}}\n")
+        };
+        let base = file(" ", [0, 1]);
+        let [x, y] = both_ways(&base, &file("\n  ", [0, 1]), &file(" ", [20, 21]));
+        for m in [x, y] {
+            assert_eq!(m.conflicts(), 0, "{}", m.text());
+            assert!(m.text().contains("p: 20") && m.text().contains("h: 21"));
+        }
+    }
+
+    #[test]
+    fn one_key_clash_beside_a_spread_stays_narrow() {
+        let file =
+            |a: u32| format!("const x = {{\n  ...d,\n  a: {a},\n  b: 2,\n}};\nfunction f() {{}}\n");
+        for m in both_ways(&file(1), &file(8), &file(9)) {
+            assert_eq!(m.conflicts(), 1);
+            let text = m.text();
+            assert_eq!(text.matches("...d").count(), 1, "{text}");
+            assert_eq!(text.matches("b: 2").count(), 1, "{text}");
+        }
     }
 
     #[test]
