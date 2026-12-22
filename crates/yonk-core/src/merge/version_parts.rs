@@ -28,9 +28,8 @@
 //! JSON and TOML accept bare parts under a version key and fall back to
 //! line merge when opposite sides change different parts in one object.
 //!
-//! The caller forces these units into conflict. Like every other forced
-//! conflict, it never adds a conflict git's line merge would not have: when
-//! git merges the file cleanly (the parts far apart), git's result stands.
+//! Even when git merges separated lines cleanly, edits to the code of
+//! different parts must conflict to avoid inventing a version.
 
 use super::short_name;
 use crate::matching::{Change, EntityChange};
@@ -40,6 +39,13 @@ use std::collections::HashSet;
 /// Indices into `changes` of the version parts to conflict: empty unless
 /// ours modified one part and theirs another.
 pub(super) fn split(changes: &[EntityChange]) -> HashSet<usize> {
+    split_where(changes, |_, _| true)
+}
+
+pub(super) fn split_where(
+    changes: &[EntityChange],
+    edited: impl Fn(&EntityChange, bool) -> bool,
+) -> HashSet<usize> {
     let eligible = |c: &EntityChange| {
         matches!(c.kind, EntityKind::Constant | EntityKind::Statement) && c.base.is_some()
     };
@@ -61,8 +67,8 @@ pub(super) fn split(changes: &[EntityChange]) -> HashSet<usize> {
             continue;
         }
         match (
-            c.ours.change == Change::Modified,
-            c.theirs.change == Change::Modified,
+            c.ours.change == Change::Modified && edited(c, true),
+            c.theirs.change == Change::Modified && edited(c, false),
         ) {
             (true, false) => ours.push(i),
             (false, true) => theirs.push(i),
@@ -144,6 +150,11 @@ mod tests {
         assert!(split(&changes).is_empty());
         changes[1].name = "VersionMinor".into();
         assert!(split(&changes).is_empty());
+        changes[0].name = "VersionPatch".into();
+        assert_eq!(split(&changes).len(), 2);
+        for keep_ours in [true, false] {
+            assert!(split_where(&changes, |_, ours| ours == keep_ours).is_empty());
+        }
     }
 
     #[test]

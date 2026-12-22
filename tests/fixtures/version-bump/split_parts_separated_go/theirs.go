@@ -1,0 +1,7 @@
+package release
+
+const (
+	Major = 1
+	Minor = 0
+	Patch = 1
+)
