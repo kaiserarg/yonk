@@ -19,13 +19,24 @@
 //! version and decides.
 
 use super::mentions;
-use crate::checks::{check_parsed, FindingKind};
+use crate::checks::{check_parsed, check_parsed_strict, FindingKind, MergeSide};
 use crate::matching::{Change, EntityChange, Sources};
 use crate::parse::Parsed;
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 
 mod reads;
+
+fn scoped(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Python
+            | Language::Go
+    )
+}
 
 /// The names the merged text uses but one side stopped binding (renamed,
 /// deleted, or no longer imported): the checks' broken references. Base,
@@ -37,15 +48,40 @@ pub(super) fn unresolved(
     merged: &str,
 ) -> Vec<String> {
     let [b, o, t] = parsed;
-    let mut names: Vec<String> = check_parsed(
-        lang,
-        [src.base, src.ours, src.theirs, merged],
-        [Some(b), Some(o), Some(t), None],
-    )
-    .into_iter()
-    .filter(|f| f.kind == FindingKind::BrokenReference)
-    .map(|f| f.symbol)
-    .collect();
+    let Ok(tree) = crate::parse::parse_with_tree(lang, merged) else {
+        return Vec::new();
+    };
+    let texts = [src.base, src.ours, src.theirs, merged];
+    let trees = [Some(b), Some(o), Some(t), Some(&tree)];
+    let strict: Vec<_> = check_parsed_strict(lang, texts, trees)
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .collect();
+    if strict.is_empty() {
+        return Vec::new();
+    }
+    let mut names: Vec<_> = check_parsed(lang, texts, trees)
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .map(|f| f.symbol)
+        .collect();
+    // A strict-only import finding identifies the removing side directly.
+    // Local shadows there don't establish an ambient global.
+    for f in strict {
+        if names.contains(&f.symbol) {
+            continue;
+        }
+        let (text, parsed) = match f.side {
+            Some(MergeSide::Ours) => (src.ours, o),
+            Some(MergeSide::Theirs) => (src.theirs, t),
+            None => continue,
+        };
+        if !reads::reads(lang, text, Some(parsed), &f.symbol)
+            && reads::reads(lang, merged, Some(&tree), &f.symbol)
+        {
+            names.push(f.symbol);
+        }
+    }
     names.sort_unstable();
     names.dedup();
     names
@@ -103,7 +139,7 @@ pub(super) fn lost<'a>(
                     };
                 }
             }
-            used && !bound
+            used && !bound && (!scoped(lang) || reads::reads(lang, texts[v], Some(parsed[v]), n))
         })
     };
     wanted.into_iter().filter(|n| !unbound_use(n)).collect()
@@ -220,8 +256,10 @@ fn definitions(
                 // An import of the name, or one that binds names unseen
                 // (Python's `from m import *`, Go's `import . "m"`), may
                 // bring it back (bead yonk-r2ga).
-                EntityKind::Import => t.lines().any(|l| mentions(l, name) || star_import(lang, l)),
-                _ => calls(t, name) > 0,
+                EntityKind::Import => t
+                    .lines()
+                    .any(|l| import_binds(lang, l, name) || star_import(lang, l)),
+                _ => !scoped(lang) && calls(t, name) > 0,
             };
         }
         // Text rules first; the value reads parse (merged) or walk a tree
@@ -242,6 +280,51 @@ fn definitions(
         out.push(i);
     }
     out
+}
+
+/// A path or the original name of an aliased import doesn't rebind a
+/// removed definition. Keep the conservative mention rule for other packs.
+fn import_binds(lang: Language, line: &str, name: &str) -> bool {
+    if !scoped(lang) {
+        return mentions(line, name);
+    }
+    if lang == Language::Go {
+        let spec = line
+            .trim()
+            .strip_prefix("import ")
+            .unwrap_or(line)
+            .trim()
+            .trim_start_matches('(')
+            .trim();
+        let Some((alias, path)) = spec.split_once(['"', '`']) else {
+            return false;
+        };
+        if !alias.trim().is_empty() {
+            return alias.trim() == name;
+        }
+        return path
+            .split(['"', '`'])
+            .next()
+            .and_then(|p| p.rsplit('/').next())
+            == Some(name);
+    }
+    let spec = if lang == Language::Python {
+        line.split_once("import ").map_or(line, |(_, names)| names)
+    } else {
+        line.split(['"', '\'']).next().unwrap_or_default()
+    };
+    for part in spec.split(',') {
+        let mut words = part
+            .split(|c: char| !(c.is_alphanumeric() || "_$.".contains(c)))
+            .filter(|w| !w.is_empty())
+            .peekable();
+        while let Some(word) = words.next() {
+            if word.split('.').next() == Some(name) && words.peek() != Some(&"as") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Whether import line `l` binds names it doesn't spell out: Python's
@@ -369,6 +452,48 @@ mod tests {
     use crate::merge::{merge_files_report, MergeStrategy};
     use crate::{MergeOptions, MergeOutcome};
     use std::path::Path;
+
+    #[test]
+    fn unrelated_mentions_do_not_hide_removed_bindings() {
+        let function = "function run(x) { g(x) }\n";
+        for (name, binding, noise) in [
+            (
+                "codec",
+                "import { codec } from './codec';\n",
+                "function shadow(codec) { codec(1) }\n",
+            ),
+            ("run", function, "function literal() { g(\"run(1)\") }\n"),
+            ("run", function, "import { run as enc } from './run';\n"),
+        ] {
+            let render = |keep: bool, add: bool| {
+                let declaration = if keep { binding } else { "" };
+                let old = if keep {
+                    format!("{name}(0)")
+                } else {
+                    String::new()
+                };
+                let new = if add {
+                    format!("{name}(1)")
+                } else {
+                    String::new()
+                };
+                format!("{noise}{declaration}function f0() {{ {old} }}\nconst anchor = 1;\nfunction f2() {{ {new} }}\n")
+            };
+            let base = render(true, false);
+            let removed = render(false, false);
+            let added = render(true, true);
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                assert!(
+                    crate::merge_files(Path::new("x.ts"), &base, o, t, &Default::default())
+                        .unwrap()
+                        .conflicts()
+                        > 0,
+                    "{noise}"
+                );
+            }
+        }
+    }
 
     macro_rules! fixture {
         ($dir:literal, $ext:literal) => {
