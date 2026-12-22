@@ -74,9 +74,10 @@ use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, S
 #[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, ParseError, Parsed, BLOCK_SEP};
-use crate::validate::{self, loose_lines, Inputs};
 #[cfg(test)]
-use crate::validate::{blocks_kept, loose_lines_conserved};
+use crate::validate::blocks_kept;
+use crate::validate::loose_lines_conserved;
+use crate::validate::{self, loose_lines, Inputs};
 use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -430,21 +431,30 @@ fn entity_merge(
     let [pb, po, pt] = parses;
     // A container in another form in one input (a test suite split into
     // its cases in one version, one statement in another): the units
-    // can't pair, so the line merge decides.
-    if lang.form_changed(&[&pb.entities, &po.entities, &pt.entities]) {
-        return git_fallback(FallbackReason::Ambiguous);
-    }
-    // Code both sides added at one place that likely clashes (rival test
-    // cases): those units conflict, the rest merges (bead yonk-ysd4).
-    let Some(rivals) = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]) else {
-        return git_fallback(FallbackReason::Ambiguous);
-    };
+    // can't pair, so the line merge decides. So it does for code both
+    // sides added at one place that likely clashes (rival test cases)
+    // that the merge can't conflict unit by unit (bead yonk-ysd4). Its
+    // result is checked like every other fallback's (bead yonk-bg5d).
+    let form = lang.form_changed(&[&pb.entities, &po.entities, &pt.entities]);
+    let rivals = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]);
+    let early = form || rivals.is_none();
+    let grouped = grouped.filter(|_| !early);
     // The merge folds copies of the entities into units.
     let (mut b, mut o, mut t) = (
         pb.entities.clone(),
         po.entities.clone(),
         pt.entities.clone(),
     );
+    // Such a suite is one statement in every version for the checks, or
+    // its members would look deleted.
+    let collapsed = if form {
+        suites_in_two_forms([&b, &o, &t])
+    } else {
+        HashSet::new()
+    };
+    for (v, text) in [(&mut b, base), (&mut o, ours), (&mut t, theirs)] {
+        collapse_suites(v, text, &collapsed);
+    }
     unkey_emptied_blocks([&mut b, &mut o, &mut t]);
     // Lines between units, as the plain parse has them (grouped statements
     // included): what a clean result must conserve.
@@ -504,12 +514,38 @@ fn entity_merge(
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
     let changes = match_entities_with(&b, &o, &t, src, &match_opts);
+    // Whether `text` holds the code outside every definition as a 3-way
+    // merge would. Class closers are left out: they move with a rename.
+    let loose_kept = |text: &str| {
+        let Ok(mut result) = crate::parse::parse_entities(lang, text) else {
+            return false;
+        };
+        collapse_suites(&mut result, text, &collapsed);
+        let emptied = emptied_blocks(&[&pb.entities, &po.entities, &pt.entities, &result]);
+        unkey(&mut result, &emptied);
+        let [b, o, t, out] = [&loose.0, &loose.1, &loose.2, &loose_lines(&result, text)].map(|m| {
+            m.iter()
+                .filter(|((owner, _), _)| owner.is_empty())
+                .map(|((_, line), n)| (*line, *n))
+                .collect::<HashMap<_, _>>()
+        });
+        loose_lines_conserved(&b, &o, &t, &out)
+    };
     // Git can attach an addition or an edit to the preceding container, or
     // leave a conflict that replaces its header without replacing its body.
     let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
         let unsafe_result = match &r.outcome {
             MergeOutcome::Clean(text) => {
-                mixed || entity_caught(changes, [&b, &o, &t], src, &cores, &opts.line, text)
+                mixed
+                    || entity_caught(
+                        changes,
+                        [&b, &o, &t],
+                        src,
+                        &cores,
+                        &opts.line,
+                        &loose_kept,
+                        text,
+                    )
             }
             MergeOutcome::Conflict { merged, .. } => safe_parent_conflict(
                 lang,
@@ -541,6 +577,9 @@ fn entity_merge(
                 && !mixed_version(changes, [&b, &o, &t], src, &cores).is_empty();
             check_parents(r, changes, mixed)
         })
+    };
+    let Some(rivals) = rivals.filter(|_| !early) else {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     };
     if nested && possible_member_move(&changes, &b) {
         let lm = line_merge(base, ours, theirs, &opts.line);
@@ -900,7 +939,15 @@ fn entity_merge(
                 + literal_clashes(lang, &changes, [&b, &o, &t], src);
             if caught == 0 {
                 if mixed.is_empty()
-                    && !entity_caught(&changes, [&b, &o, &t], src, &cores, &opts.line, &text)
+                    && !entity_caught(
+                        &changes,
+                        [&b, &o, &t],
+                        src,
+                        &cores,
+                        &opts.line,
+                        &loose_kept,
+                        &text,
+                    )
                 {
                     return Ok(report(
                         MergeOutcome::Clean(text),
@@ -1024,6 +1071,10 @@ fn mixed_version(
 ///   the container before it (`deleted_parent::member_added_to_deleted`).
 ///   The same goes for a member the keeping side changed.
 ///
+/// When a changed definition sat in a deleted container, git also must not
+/// have changed any other definition (`expected` below) or, per
+/// `loose_kept`, the code outside every definition.
+///
 /// An edit only to the folded statements (a top-level `describe(...)` after
 /// a function the other side replaced) leaves the code intact: git's clean
 /// result is trusted there.
@@ -1033,6 +1084,7 @@ fn entity_caught(
     src: Sources,
     cores: &[Vec<std::ops::Range<usize>>; 3],
     opts: &line::MergeOptions,
+    loose_kept: &dyn Fn(&str) -> bool,
     merged: &str,
 ) -> bool {
     /// A side's units, text, cores and index in a change.
@@ -1096,10 +1148,11 @@ fn entity_caught(
         })
     });
     // That alone is no graft (git carries an edit along with a member moved
-    // or a suite renamed): git also has to have changed a definition that
-    // neither side touched.
+    // or a suite renamed): git also has to have changed a definition both
+    // sides kept (its code merged from the two sides', whoever edited it),
+    // or the loose code between definitions.
     if edited_in_lost {
-        let mut untouched: HashMap<&str, usize> = HashMap::new();
+        let mut expected: HashMap<String, usize> = HashMap::new();
         for c in changes {
             let found = c.base.and_then(|i| text_of(base, i)).zip(
                 c.ours
@@ -1110,17 +1163,35 @@ fn entity_caught(
             let Some(((unit, was), ((oe, ot), (te, tt)))) = found else {
                 continue;
             };
-            let was = core_of(base, unit).unwrap_or(was).trim();
-            if unit.kind != EntityKind::Interstitial
-                && core_of(ours, oe).unwrap_or(ot).trim() == was
-                && core_of(theirs, te).unwrap_or(tt).trim() == was
-            {
-                *untouched.entry(was).or_default() += 1;
+            if unit.kind == EntityKind::Interstitial {
+                continue;
             }
+            let cores = [core_of(base, unit), core_of(ours, oe), core_of(theirs, te)];
+            let [b, o, t] = [(cores[0], was), (cores[1], ot), (cores[2], tt)]
+                .map(|(core, whole)| core.unwrap_or(whole).trim());
+            let want = if o == b && t == b {
+                b.to_owned()
+            } else if cores.contains(&None) {
+                // No telling the definition's own code from what is folded
+                // around it.
+                continue;
+            } else if o == b {
+                t.to_owned()
+            } else if t == b || o == t {
+                o.to_owned()
+            } else {
+                let lm = line_merge(b, o, t, opts);
+                if !lm.is_clean() {
+                    continue;
+                }
+                lm.text.trim().to_owned()
+            };
+            *expected.entry(want).or_default() += 1;
         }
-        if untouched
+        if expected
             .into_iter()
-            .any(|(code, n)| merged.matches(code).count() < n)
+            .any(|(code, n)| merged.matches(&code).count() < n)
+            || !loose_kept(merged)
         {
             return true;
         }
@@ -2200,6 +2271,72 @@ fn units_with_ends(
         });
     }
     out
+}
+
+/// The names of the suites that are split into cases ([`EntityKind::Class`])
+/// in one of `versions` and one statement in another.
+fn suites_in_two_forms(versions: [&[Entity]; 3]) -> HashSet<String> {
+    let all = || versions.iter().flat_map(|v| v.iter());
+    let statements: HashSet<&str> = all()
+        .filter(|e| e.kind == EntityKind::Statement)
+        .map(|e| e.name.as_str())
+        .collect();
+    all()
+        .filter(|e| e.kind == EntityKind::Class && statements.contains(e.name.as_str()))
+        .map(|e| e.name.clone())
+        .collect()
+}
+
+/// Turn each split suite named in `names` back into one statement: its
+/// header, its members and its closer (the first line of closers, as far
+/// indented as the header, in what follows the last member; all of that when
+/// there is no such line).
+fn collapse_suites(v: &mut Vec<Entity>, src: &str, names: &HashSet<String>) {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut i = 0;
+    while i < v.len() {
+        let suite = &v[i];
+        if suite.kind != EntityKind::Class || !names.contains(&suite.name) {
+            i += 1;
+            continue;
+        }
+        let prefix = format!("{}.", suite.name);
+        let start = suite.span.start;
+        let mut end = suite.span.end;
+        let mut next = i + 1;
+        let member = v[i + 1..].iter().rposition(|e| e.name.starts_with(&prefix));
+        if let Some(last) = member.map(|at| i + 1 + at) {
+            (end, next) = (v[last].span.end, last + 1);
+            let header = src
+                .get(..start)
+                .map_or(0, |s| s.rfind('\n').map_or(0, |n| n + 1));
+            let depth = src.get(header..).map_or(0, indent);
+            if let Some(after) = v.get_mut(next) {
+                if after.kind == EntityKind::Interstitial {
+                    let text = src.get(after.span.clone()).unwrap_or("");
+                    let mut at = 0;
+                    let closer = text.split_inclusive('\n').find_map(|line| {
+                        let from = at;
+                        at += line.len();
+                        let code = line.trim();
+                        (!code.is_empty()
+                            && indent(line) == depth
+                            && code.bytes().all(|b| b"})];,".contains(&b)))
+                        .then(|| from + line.trim_end().len())
+                    });
+                    end = after.span.start + closer.unwrap_or(text.len());
+                    after.span.start = end;
+                    if src.get(after.span.clone()).map_or(true, str::is_empty) {
+                        next += 1;
+                    }
+                }
+            }
+        }
+        v[i].kind = EntityKind::Statement;
+        v[i].span = start..end;
+        v.drain(i + 1..next);
+        i += 1;
+    }
 }
 
 /// A block left with no definitions in one version (`if FLAG:` after a
@@ -4385,6 +4522,294 @@ mod tests {
             for (o, t) in [(&d, &k), (&k, &d)] {
                 let r = run("f.ts", &base, o, t);
                 assert!(r.outcome.conflicts() > 0, "{r:?}");
+            }
+        }
+    }
+
+    /// The statements of a test body, one per line, at `pad`.
+    fn lines(pad: &str, body: &[&str]) -> String {
+        body.iter().map(|l| format!("{pad}{l}\n")).collect()
+    }
+    const BODY: [&str; 2] = ["const v0 = 0;", "return x;"];
+    const EDITED: [&str; 3] = ["const v0 = 0;", "const v102 = 102;", "return x;"];
+    fn case(name: &str, body: &[&str]) -> String {
+        format!(
+            "  it('{name}', function () {{\n{}  }});\n",
+            lines("    ", body)
+        )
+    }
+    fn method(name: &str, body: &[&str]) -> String {
+        format!("  {name}() {{\n{}  }}\n", lines("    ", body))
+    }
+    fn class_of(n: u8, members: &str) -> String {
+        format!("class C{n} {{\n{members}}}\n\n")
+    }
+
+    /// Git's line merge takes `graft` into a clean result; ours must not,
+    /// in either side order.
+    fn assert_no_graft(
+        path: &str,
+        base: &str,
+        deleter: &str,
+        keeper: &str,
+        graft: &str,
+    ) -> [MergeReport; 2] {
+        [(deleter, keeper), (keeper, deleter)].map(|(o, t)| {
+            let raw = line_only(base, o, t);
+            assert!(raw.is_clean() && raw.text.contains(graft), "{raw:?}");
+            let r = run(path, base, o, t);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+            r
+        })
+    }
+
+    const LAST: &str = "function last() {}\n";
+
+    /// Suites `a` and `b`; the deleter drops `b` and edits `a`.
+    fn form_base() -> (String, String) {
+        let a = |v: &str| {
+            format!("describe('a', function () {{\n  it('x', function () {{\n    {v}();\n  }});\n}});\n\n")
+        };
+        let b = "describe('b', function () {\n  it('p', function () {\n    foo();\n  });\n});\n\n";
+        (format!("{}{b}", a("a0")), a("a1"))
+    }
+    const Y: &str = "  it('y', function () {\n    bar();\n  });\n";
+    fn add_y(base: &str, times: usize) -> String {
+        base.replace(
+            "    foo();\n  });\n",
+            &format!("    foo();\n  }});\n{}", format!("\n{Y}").repeat(times)),
+        )
+    }
+    fn z(extra: &str) -> String {
+        format!(
+            "describe('z', function () {{\n  it('q', function () {{\n    q();\n  }});\n{extra}}});\n\n"
+        )
+    }
+    const EXPIRES: &str = "\n  it('expires', function () {\n    e();\n  });\n";
+    const EXTRA: &str = "function extra() {\n  return 1;\n}\n\n";
+
+    fn assert_refused_line(reports: [MergeReport; 2]) {
+        for r in reports {
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::Ambiguous),
+                "{r:?}"
+            );
+            assert!(r.refused_clean, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn early_fallback_form_change_in_the_deleted_suite() {
+        let (suites, deleted) = form_base();
+        assert_refused_line(assert_no_graft(
+            "f.spec.ts",
+            &format!("{suites}{LAST}"),
+            &format!("{deleted}{LAST}"),
+            &format!("{}{LAST}", add_y(&suites, 2)),
+            "it('y'",
+        ));
+    }
+
+    #[test]
+    fn early_fallback_form_change_elsewhere() {
+        let (suites, deleted) = form_base();
+        let again = "\n  it('q', function () {\n    r();\n  });\n";
+        assert_refused_line(assert_no_graft(
+            "f.spec.ts",
+            &format!("{suites}{}{LAST}", z("")),
+            &format!("{deleted}{}{LAST}", z("")),
+            &format!("{}{}{LAST}", add_y(&suites, 1), z(again)),
+            "it('y'",
+        ));
+    }
+
+    #[test]
+    fn early_fallback_unresolvable_rivals() {
+        let (suites, deleted) = form_base();
+        assert_refused_line(assert_no_graft(
+            "f.spec.ts",
+            &format!("{suites}{}{LAST}", z("")),
+            &format!("{deleted}{}{LAST}", z(EXPIRES)),
+            &format!("{}{}{EXTRA}{LAST}", add_y(&suites, 1), z(EXPIRES)),
+            "it('y'",
+        ));
+    }
+
+    #[test]
+    fn graft_into_an_edited_definition() {
+        let c = |n, body: &[&str]| class_of(n, &method("m0", body));
+        let tail = LAST;
+        let base = format!("{}{}{tail}", c(0, &BODY), c(1, &BODY));
+        let keeper = format!("{}{}{tail}", c(0, &EDITED), c(1, &BODY));
+        for edited in [
+            ["const v0 = 0;", "return x;", "// t"],
+            ["const w = 1;", "const v0 = 0;", "return x;"],
+        ] {
+            let members = method("m0", &edited) + "\n" + &method("new200", &BODY);
+            let deleter = format!("{}{tail}", class_of(1, &members));
+            assert_no_graft("f.ts", &base, &deleter, &keeper, "v102");
+        }
+    }
+
+    // Loose code before the first member belongs to the header's own code,
+    // which `entity_caught` already expects intact.
+    #[test]
+    fn graft_into_a_class_header() {
+        let tail = LAST;
+        let c0 = |body: &[&str]| {
+            format!(
+                "describe('C0', function () {{\n{}}});\n\n",
+                case("m0", body)
+            )
+        };
+        let hook = "  beforeEach(function () {\n    const v0 = 0;\n    return x;\n  });\n";
+        let p = "  it('p', function () {\n    p();\n  });\n";
+        let c1 = |extra: &str| format!("describe('C1', function () {{\n{hook}{extra}\n{p}}});\n\n");
+        assert_no_graft(
+            "f.spec.ts",
+            &format!("{}{}{tail}", c0(&BODY), c1("")),
+            &format!("{}{tail}", c1(&format!("\n{}", case("new200", &BODY)))),
+            &format!("{}{}{tail}", c0(&EDITED), c1("")),
+            "v102",
+        );
+    }
+
+    #[test]
+    fn graft_into_a_python_class_header() {
+        let body = ["v0 = 0", "v1 = 1", "return x"];
+        let edited = ["v0 = 0", "v102 = 102", "v1 = 1", "return x"];
+        let def = |name: &str, body: &[&str]| {
+            format!("    def {name}(self):\n{}", lines("        ", body))
+        };
+        let c0 = |b: &[&str]| format!("class C0:\n{}\n\n", def("m0", b));
+        let block = "    if FLAG:\n        v0 = 0\n        v1 = 1\n        return x\n";
+        let c1 = |extra: &str| format!("class C1:\n{block}{extra}\n{}\n\n", def("p", &["pass"]));
+        let tail = "def last(): pass\n";
+        assert_no_graft(
+            "f.py",
+            &format!("{}{}{tail}", c0(&body), c1("")),
+            &format!("{}{tail}", c1(&format!("\n{}", def("new200", &body)))),
+            &format!("{}{}{tail}", c0(&edited), c1("")),
+            "v102",
+        );
+    }
+
+    #[test]
+    fn graft_into_loose_code_after_a_member() {
+        let m0 = case("m0", &BODY);
+        let c0 = |body: &[&str]| {
+            format!(
+                "describe('C0', function () {{\n{}}});\n\n",
+                case("m0", body)
+            )
+        };
+        let hook = "  beforeEach(function () {\n    const v0 = 0;\n    return x;\n  });\n";
+        let c1 =
+            |extra: &str| format!("describe('C1', function () {{\n{m0}{extra}\n{hook}}});\n\n");
+        assert_no_graft(
+            "f.spec.ts",
+            &format!("{}{}{LAST}", c1(""), c0(&BODY)),
+            &format!("{}{LAST}", c1(&format!("\n{}", case("new200", &BODY)))),
+            &format!("{}{}{LAST}", c1(""), c0(&EDITED)),
+            "v102",
+        );
+    }
+
+    #[test]
+    fn graft_into_loose_python_code_after_a_member() {
+        let body = ["v0 = 0", "v1 = 1", "return x"];
+        let edited = ["v0 = 0", "v102 = 102", "v1 = 1", "return x"];
+        let def = |name: &str, body: &[&str]| {
+            format!("    def {name}(self):\n{}", lines("        ", body))
+        };
+        let block = "    if FLAG:\n        v0 = 0\n        v1 = 1\n        return x\n";
+        let c1 = |extra: &str| format!("class C1:\n{}{extra}\n{block}\n\n", def("p", &["pass"]));
+        let c0 = |b: &[&str]| format!("class C0:\n{}\n\n", def("m0", b));
+        let tail = "def last(): pass\n";
+        assert_no_graft(
+            "f.py",
+            &format!("{}{}{tail}", c1(""), c0(&body)),
+            &format!("{}{tail}", c1(&format!("\n{}", def("new200", &body)))),
+            &format!("{}{}{tail}", c1(""), c0(&edited)),
+            "v102",
+        );
+    }
+
+    /// Correct merges next to the fallbacks above stay clean.
+    #[test]
+    fn early_fallbacks_and_graft_checks_keep_good_merges_clean() {
+        let a = |v: &str, w: &str| {
+            format!("describe('a', function () {{\n  it('x', function () {{\n    {v}();\n  }});\n\n  it('m', function () {{\n    m();\n  }});\n\n  it('n', function () {{\n    {w}();\n  }});\n}});\n\n")
+        };
+        let dup = "\n  it('q', function () {\n    r();\n  });\n";
+        let q = z("");
+        let nested = |v: &str, extra: &str, w: &str| {
+            format!("describe('o', function () {{\n  describe('i', function () {{\n    it('q', function () {{\n      {w}();\n    }});\n{extra}  }});\n\n  it('x', function () {{\n    {v}();\n  }});\n}});\n\n{LAST}")
+        };
+        let cases = [
+            // A case added twice in one suite, another suite edited.
+            (
+                format!("{}{q}{LAST}", a("a0", "n0")),
+                format!("{}{}{LAST}", a("a0", "n0"), z(dup)),
+                format!("{}{q}{LAST}", a("a1", "n0")),
+            ),
+            // ... and in the suite the other side edits.
+            (
+                format!("{}{LAST}", a("a0", "n0")),
+                format!(
+                    "{}{LAST}",
+                    a("a0", "n0").replace(
+                        "    n0();\n  });\n",
+                        "    n0();\n  });\n\n  it('n', function () {\n    r();\n  });\n"
+                    )
+                ),
+                format!("{}{LAST}", a("a1", "n0")),
+            ),
+            // A suite that changes form, edited by the other side elsewhere
+            // or in the same suite.
+            (
+                format!("{}{q}{LAST}", a("a0", "n0")),
+                format!("{}{}{LAST}", a("a0", "n0"), z(dup)),
+                format!("{}{}{LAST}", a("a0", "n0"), q.replace("q();", "q1();")),
+            ),
+            // ... with a hook after its last case.
+            (
+                format!("{}{q}{LAST}", a("a0", "n0")),
+                format!(
+                    "{}{}{LAST}",
+                    a("a0", "n0"),
+                    z(&format!("{dup}\n  after(done);\n"))
+                ),
+                format!("{}{q}{LAST}", a("a1", "n0")),
+            ),
+            // ... nested in another suite.
+            (
+                nested("a0", "", "q"),
+                nested(
+                    "a0",
+                    "\n    it('q', function () {\n      r();\n    });\n",
+                    "q",
+                ),
+                nested("a1", "", "q"),
+            ),
+            // A renamed suite with an edited member.
+            (
+                format!("{}{q}{LAST}", a("a0", "n0")),
+                format!("{}{q}{LAST}", a("a0", "n0").replace("'a'", "'b'")),
+                format!("{}{q}{LAST}", a("a1", "n0")),
+            ),
+            // Rivals that don't resolve, no suite deleted.
+            (
+                format!("{}{q}{LAST}", a("a0", "n0")),
+                format!("{}{}{LAST}", a("a0", "n0"), z(EXPIRES)),
+                format!("{}{}{EXTRA}{LAST}", a("a1", "n0"), z(EXPIRES)),
+            ),
+        ];
+        for (base, one, two) in &cases {
+            for (o, t) in [(one, two), (two, one)] {
+                let r = run("f.spec.ts", base, o, t);
+                assert_eq!(r.outcome.conflicts(), 0, "{base}\n{o}\n{t}\n{r:?}");
             }
         }
     }
