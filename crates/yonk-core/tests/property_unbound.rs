@@ -39,6 +39,13 @@ enum Use {
     Field,
     Key,
     Rebind,
+    // Reads right beside a local of the same name, which doesn't reach them.
+    ExpressionName,
+    Comprehension,
+    ClassBody,
+    TypeSwitch,
+    RangeClause,
+    Receive,
 }
 use Use::*;
 
@@ -57,7 +64,7 @@ fn files(control: bool) -> impl Strategy<Value = File> {
     (
         prop::sample::select(vec!["x.ts", "x.py", "x.go"]),
         prop::sample::select(vec![Import, Function, Constant]),
-        0..12u8,
+        0..60u8,
         any::<bool>(),
         1..=4u8,
         2..=5u8,
@@ -72,7 +79,17 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                 // import that binds a removed function or constant again.
                 let choices: &[Use] = match (control, target, path) {
                     (false, Import, "x.go") => &[Member], // Package type identifiers aren't counted.
-                    (false, _, _) => &[Call, Member, List, Argument],
+                    (false, _, "x.ts") => &[Call, Member, List, Argument, ExpressionName],
+                    (false, _, "x.py") => &[Call, Member, List, Argument, Comprehension, ClassBody],
+                    (false, _, _) => &[
+                        Call,
+                        Member,
+                        List,
+                        Argument,
+                        TypeSwitch,
+                        RangeClause,
+                        Receive,
+                    ],
                     (true, Import, _) => &[Comment, StringLiteral, Rebind],
                     (true, _, "x.go") => &[Comment, StringLiteral, Parameter, Local, Field, Key],
                     _ => &[Comment, StringLiteral, Parameter, Local, Field, Key, Rebind],
@@ -156,10 +173,34 @@ impl File {
             format!("g([{n}])")
         }
     }
+    /// The target's own kind of use: `run(1)`, `g(limit)`, `codec.Enc(1)`.
+    fn real_use(&self) -> String {
+        let n = self.name();
+        match self.target {
+            Import => format!("{n}.Enc(1)"),
+            Function => format!("{n}(1)"),
+            Constant => format!("g({n})"),
+        }
+    }
     fn added(&self) -> String {
         let n = self.name();
         let comment = if self.path == "x.py" { "#" } else { "//" };
+        let real = self.real_use();
+        // The value the real use reads, for a position that wants one.
+        let value = match self.target {
+            Constant => n.to_string(),
+            _ => real.clone(),
+        };
         match self.usage {
+            ExpressionName => format!("const h = function {n}() {{}}\n    {real}"),
+            Comprehension => format!("g([{n} for {n} in {value}])"),
+            // The class sits inside the function.
+            ClassBody => format!("class C:\n        {n} = {value}"),
+            TypeSwitch => format!(
+                "switch {n} := any({value}).(type) {{\n    default:\n        g({n})\n    }}"
+            ),
+            RangeClause => format!("for {n} := range {value} {{\n        g({n})\n    }}"),
+            Receive => format!("select {{\n    case {n} := <-{value}:\n        g({n})\n    }}"),
             Call => format!("{n}(1)"),
             Member => format!("{n}.Enc(1)"),
             Argument | Rebind => format!("g({n})"),
@@ -389,6 +430,17 @@ fn generator_reaches_the_rule() {
                         f.usage = Comment
                     } else if path == "x.go" && target == Import {
                         f.usage = Member
+                    } else if matches!(
+                        f.usage,
+                        ExpressionName
+                            | Comprehension
+                            | ClassBody
+                            | TypeSwitch
+                            | RangeClause
+                            | Receive
+                    ) {
+                        // Drawn for another language: counted below.
+                        f.usage = Call
                     }
                     let [b, o, t] = f.versions();
                     if merge_lines(&b, &o, &t, &Default::default()).is_clean()
@@ -400,5 +452,50 @@ fn generator_reaches_the_rule() {
                 assert!(hits >= 10, "{path} {target:?} {control} {hits}");
             }
         }
+    }
+}
+
+#[test]
+fn generator_reaches_reads_beside_a_local() {
+    let mut runner = TestRunner::new(config());
+    for (path, usage) in [
+        ("x.ts", ExpressionName),
+        ("x.py", Comprehension),
+        ("x.py", ClassBody),
+        ("x.go", TypeSwitch),
+        ("x.go", RangeClause),
+        ("x.go", Receive),
+    ] {
+        for target in [Function, Constant] {
+            let mut f = files(false).new_tree(&mut runner).unwrap().current();
+            (f.path, f.target, f.usage) = (path, target, usage);
+            for site in 2..=5 {
+                f.site = site;
+                let [b, o, t] = f.versions();
+                assert!(
+                    merge_lines(&b, &o, &t, &Default::default()).is_clean(),
+                    "{path} {usage:?}"
+                );
+                f.check(false);
+            }
+        }
+    }
+    // And the random choice picks each of them.
+    let mut seen = Vec::new();
+    for _ in 0..512 {
+        let f = files(false).new_tree(&mut runner).unwrap().current();
+        if !seen.contains(&f.usage) {
+            seen.push(f.usage);
+        }
+    }
+    for usage in [
+        ExpressionName,
+        Comprehension,
+        ClassBody,
+        TypeSwitch,
+        RangeClause,
+        Receive,
+    ] {
+        assert!(seen.contains(&usage), "{usage:?}");
     }
 }

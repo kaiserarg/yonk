@@ -68,17 +68,46 @@ pub(super) fn reads(lang: Language, src: &str, parsed: Option<&Parsed>, name: &s
     scan(fam, tree, src, name)
 }
 
+/// A read of the name.
+struct Use {
+    at: usize,
+    /// Python's nearest scope of the read.
+    near: Option<usize>,
+    /// The name is read as a type (`x: N`).
+    is_type: bool,
+}
+
+/// Where a local binding hides the top-level name.
+struct Shadow {
+    range: Range<usize>,
+    /// Text inside `range` the binding doesn't reach (a comprehension's
+    /// first iterable).
+    except: Option<Range<usize>>,
+    /// The Python class whose body binds the name: such a binding is not seen
+    /// from the class's methods, so it shadows only reads directly in the
+    /// class body.
+    class: Option<usize>,
+    /// The binding's scope, so a Python `global name` there can cancel it:
+    /// a local-looking binding then rebinds the top-level name instead of
+    /// hiding it (yonk-mbs3).
+    scope: usize,
+    /// A TypeScript type: it hides no value read.
+    types_only: bool,
+}
+
+impl Shadow {
+    fn hides(&self, u: &Use) -> bool {
+        self.range.contains(&u.at)
+            && !self.except.as_ref().is_some_and(|x| x.contains(&u.at))
+            && (self.class.is_none() || self.class == u.near)
+            && (!self.types_only || u.is_type)
+    }
+}
+
 /// The scan behind [`reads`].
 fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
-    // A read: its start, and (Python) the id of its nearest scope.
-    let mut uses: Vec<(usize, Option<usize>)> = Vec::new();
-    // A shadowing scope: the range it covers, and (Python) the id of the
-    // class whose body binds the name: such a binding is not seen from the
-    // class's methods, so it shadows only reads directly in the class body.
-    // The scope's id rides along so a Python `global name` in that scope
-    // can cancel it: there a local-looking binding rebinds the top-level
-    // name instead of hiding it (yonk-mbs3).
-    let mut shadows: Vec<(Range<usize>, Option<usize>, usize)> = Vec::new();
+    let mut uses: Vec<Use> = Vec::new();
+    let mut shadows: Vec<Shadow> = Vec::new();
     // Python scopes that declare `global name`.
     let mut globals: Vec<usize> = Vec::new();
     let mut cursor = tree.walk();
@@ -90,18 +119,13 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
                     let near = (fam == Family::Python)
                         .then(|| py_scope(node).map(|s| s.id()))
                         .flatten();
-                    uses.push((node.start_byte(), near));
+                    uses.push(Use {
+                        at: node.start_byte(),
+                        near,
+                        is_type: node.kind() == "type_identifier",
+                    });
                 }
-                Position::Binding => {
-                    if let Some(scope) = scope_of(fam, node) {
-                        let class = (scope.kind() == "class_definition").then(|| scope.id());
-                        let mut range = shadow_range(fam, scope);
-                        if let Some(from) = declared_after(fam, node, scope) {
-                            range.start = range.start.max(from);
-                        }
-                        shadows.push((range, class, scope.id()));
-                    }
-                }
+                Position::Binding => shadows.extend(shadow(fam, node)),
                 Position::Other => {
                     if fam == Family::Python
                         && node
@@ -120,18 +144,99 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
         }
         loop {
             if !cursor.goto_parent() {
-                return uses.iter().any(|(at, near)| {
-                    !shadows.iter().any(|(range, class, scope)| {
-                        range.contains(at)
-                            && (class.is_none() || class == near)
-                            && !globals.contains(scope)
-                    })
+                return uses.iter().any(|u| {
+                    !shadows
+                        .iter()
+                        .any(|s| s.hides(u) && !globals.contains(&s.scope))
                 });
             }
             if cursor.goto_next_sibling() {
                 break;
             }
         }
+    }
+}
+
+/// What the binding at `node` hides; `None` for a top-level one, or one
+/// that binds nothing.
+fn shadow(fam: Family, node: Node) -> Option<Shadow> {
+    let scope = scope_of(fam, node)?;
+    let class = (scope.kind() == "class_definition").then(|| scope.id());
+    let range = if class.is_some() {
+        py_class_range(node)?
+    } else {
+        let mut range = shadow_range(fam, node, scope);
+        if let Some(from) = declared_after(fam, node, scope) {
+            range.start = range.start.max(from);
+        }
+        range
+    };
+    let types_only = fam == Family::Ecma
+        && node.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "type_alias_declaration" | "interface_declaration" | "type_parameter"
+            )
+        });
+    Some(Shadow {
+        range,
+        except: outer_iterable(scope),
+        class,
+        scope: scope.id(),
+        types_only,
+    })
+}
+
+/// The first iterable of a Python comprehension, which is read in the scope
+/// around the comprehension.
+fn outer_iterable(scope: Node) -> Option<Range<usize>> {
+    if !scope.kind().ends_with("_comprehension") && scope.kind() != "generator_expression" {
+        return None;
+    }
+    let mut c = scope.walk();
+    let clause = scope
+        .named_children(&mut c)
+        .find(|n| n.kind() == "for_in_clause")?;
+    let mut c = clause.walk();
+    let range = clause
+        .children_by_field_name("right", &mut c)
+        .map(|n| n.byte_range())
+        .reduce(|a, b| a.start..b.end);
+    range
+}
+
+/// Where a Python class body's binding at `node` holds. The body runs top
+/// to bottom, so a name not yet bound is read from outside: `run = run(1)`
+/// reads the top-level `run`.
+fn py_class_range(node: Node) -> Option<Range<usize>> {
+    let mut statement = node.parent()?;
+    loop {
+        match statement.kind() {
+            "for_statement" => {
+                return Some(statement.child_by_field_name("body")?.byte_range());
+            }
+            // A bare annotation (`run: int`) binds nothing.
+            "assignment" => {
+                statement.child_by_field_name("right")?;
+                break;
+            }
+            "as_pattern"
+            | "import_statement"
+            | "import_from_statement"
+            | "future_import_statement"
+            | "function_definition"
+            | "class_definition"
+            | "named_expression" => break,
+            _ => statement = statement.parent()?,
+        }
+    }
+    let mut at = statement.parent()?;
+    loop {
+        // `except E as run:` unbinds the name when the clause ends.
+        if at.kind() == "block" || at.kind() == "except_clause" {
+            return Some(statement.end_byte()..at.end_byte());
+        }
+        at = at.parent()?;
     }
 }
 
@@ -192,8 +297,45 @@ fn in_import(fam: Family, node: Node) -> bool {
     false
 }
 
+/// Whether the JavaScript pattern holding `node` assigns to names bound
+/// elsewhere (`[a] = xs`, `({ a } = o)`, `for (a of xs)`) rather than
+/// declaring them.
+fn assigns(node: Node) -> bool {
+    let mut child = node;
+    while let Some(parent) = child.parent() {
+        match parent.kind() {
+            "array_pattern"
+            | "object_pattern"
+            | "rest_pattern"
+            | "assignment_pattern"
+            | "object_assignment_pattern"
+            | "pair_pattern" => child = parent,
+            "assignment_expression" | "augmented_assignment_expression" => {
+                return is_field(parent, "left", child);
+            }
+            "for_in_statement" => {
+                return is_field(parent, "left", child)
+                    && parent.child_by_field_name("kind").is_none();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the Go `range` clause or `case` receive declares its names with
+/// `:=` rather than assigning to them with `=`.
+fn declares(node: Node) -> bool {
+    let mut c = node.walk();
+    let found = node.children(&mut c).any(|n| n.kind() == ":=");
+    found
+}
+
 /// What the name at `node` does there.
 fn position(fam: Family, node: Node) -> Position {
+    if fam == Family::Ecma && assigns(node) {
+        return Position::Read;
+    }
     if node.kind() == "shorthand_property_identifier_pattern" || in_import(fam, node) {
         return Position::Binding;
     }
@@ -272,6 +414,7 @@ fn position(fam: Family, node: Node) -> Position {
                         | "receive_statement"
                         | "type_switch_statement"
                 ) && (is_field(g, "left", parent) || is_field(g, "alias", parent))
+                    && (!matches!(g.kind(), "range_clause" | "receive_statement") || declares(g))
             }),
             // A key in a composite literal (`T{registry: x}`): a field
             // name or a map key, not a read of the top-level name.
@@ -298,7 +441,9 @@ fn position(fam: Family, node: Node) -> Position {
 fn py_scope(node: Node<'_>) -> Option<Node<'_>> {
     let mut at = node.parent()?;
     loop {
-        if PY_SCOPES.contains(&at.kind()) {
+        if PY_SCOPES.contains(&at.kind())
+            && !outer_iterable(at).is_some_and(|x| x.contains(&node.start_byte()))
+        {
             return Some(at);
         }
         at = at.parent()?;
@@ -318,8 +463,22 @@ const PY_SCOPES: &[&str] = &[
 /// The text a binding in `scope` hides the top-level name in. A Python
 /// function's or lambda's parameter defaults and annotations are read in
 /// the enclosing scope (`def f(foo=foo)` reads the top-level `foo`), so
-/// there only the body is covered.
-fn shadow_range(fam: Family, scope: Node) -> Range<usize> {
+/// there only the body is covered. So are a Go function's parameters,
+/// results and receiver (`func f(run run)` reads the type `run`); a function
+/// type has no body, so its parameter names hide nothing.
+fn shadow_range(fam: Family, node: Node, scope: Node) -> Range<usize> {
+    if fam == Family::Go
+        && node.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "parameter_declaration" | "variadic_parameter_declaration"
+            )
+        })
+    {
+        return scope
+            .child_by_field_name("body")
+            .map_or(0..0, |b| b.byte_range());
+    }
     let body = match (fam, scope.kind()) {
         (Family::Python, "function_definition" | "lambda" | "class_definition") => {
             scope.child_by_field_name("body")
@@ -335,6 +494,19 @@ fn shadow_range(fam: Family, scope: Node) -> Range<usize> {
 fn declared_after(fam: Family, node: Node, scope: Node) -> Option<usize> {
     if fam != Family::Go {
         return None;
+    }
+    if let Some(parent) = node.parent() {
+        // A local type's scope starts at its name.
+        if matches!(parent.kind(), "type_spec" | "type_alias") {
+            return Some(node.start_byte());
+        }
+        // A type switch's alias starts after the switched value.
+        if let Some(switch) = parent
+            .parent()
+            .filter(|g| g.kind() == "type_switch_statement" && is_field(*g, "alias", parent))
+        {
+            return switch.child_by_field_name("value").map(|v| v.end_byte());
+        }
     }
     let mut at = node.parent();
     while let Some(n) = at.filter(|n| n.id() != scope.id()) {
@@ -381,6 +553,12 @@ fn scope_of(fam: Family, node: Node<'_>) -> Option<Node<'_>> {
                 "type_alias_declaration",
                 "function_signature",
                 "method_signature",
+                "abstract_method_signature",
+                "call_signature",
+                "construct_signature",
+                "function_type",
+                "constructor_type",
+                "switch_body",
                 "for_statement",
                 "for_in_statement",
                 "catch_clause",
@@ -395,6 +573,8 @@ fn scope_of(fam: Family, node: Node<'_>) -> Option<Node<'_>> {
                 "function_declaration",
                 "method_declaration",
                 "func_literal",
+                "function_type",
+                "method_elem",
                 "block",
                 "for_statement",
                 "if_statement",
@@ -410,8 +590,13 @@ fn scope_of(fam: Family, node: Node<'_>) -> Option<Node<'_>> {
         ),
     };
     let mut at = node.parent()?;
-    // A definition's name belongs to the scope around the definition.
-    if scopes.contains(&at.kind()) && is_field(at, "name", node) {
+    // A definition's name belongs to the scope around the definition. A
+    // function or class expression's name is bound only inside itself.
+    let expression = matches!(
+        at.kind(),
+        "function_expression" | "function" | "generator_function" | "class"
+    );
+    if !expression && scopes.contains(&at.kind()) && is_field(at, "name", node) {
         at = at.parent()?;
     }
     loop {
@@ -620,6 +805,70 @@ mod tests {
                 false,
             ),
             (go, "package p\n\n// foo\nvar y = \"foo\"\n", false),
+            // A function or class expression's name hides only itself.
+            (ts, "const h = function foo() {};\nfoo(1);\n", true),
+            (ts, "const h = function foo() { return foo(); };\n", false),
+            (ts, "const h = function* foo() {};\nfoo(1);\n", true),
+            (ts, "function g() {\n  const h = class foo {};\n  foo(1);\n}\n", true),
+            (ts, "const h = class foo { m() { return foo; } };\n", false),
+            // A comprehension's first iterable is read outside it.
+            (py, "xs = [foo for foo in foo(1)]\n", true),
+            (py, "xs = {foo: 1 for foo in foo}\n", true),
+            (py, "xs = (x for foo in ys for x in foo)\n", false),
+            // A class body binds from each statement on.
+            (py, "class A:\n    foo = foo(1)\n", true),
+            (py, "def f():\n    class A:\n        g(foo)\n        foo = 1\n", true),
+            (py, "def f():\n    class A:\n        foo = 1\n        g(foo)\n", false),
+            (py, "class A:\n    foo: int\n    g(foo)\n", true),
+            (py, "class A:\n    foo: int = 1\n    g(foo)\n", false),
+            (py, "class A:\n    for foo in foo(1):\n        pass\n", true),
+            (py, "class A:\n    for foo in ys:\n        g(foo)\n", false),
+            (py, "class A:\n    with foo() as foo:\n        pass\n", true),
+            (py, "class A:\n    with h() as foo:\n        g(foo)\n", false),
+            (py, "class A:\n    try:\n        pass\n    except E as foo:\n        g(foo)\n", false),
+            (py, "class A:\n    def foo(self):\n        pass\n    g(foo)\n", false),
+            (py, "class A:\n    g(foo)\n    from m import foo\n", true),
+            (py, "class A:\n    foo = 1\n    xs = [x for x in foo]\n", false),
+            // A Go type switch's alias starts after the switched value.
+            (go, "package p\n\nfunc F() {\n\tswitch foo := foo(1).(type) {\n\tdefault:\n\t\tg(foo)\n\t}\n}\n", true),
+            (go, "package p\n\nfunc F() {\n\tswitch foo := x.(type) {\n\tdefault:\n\t\tg(foo)\n\t}\n}\n", false),
+            // `=` assigns to the outer name, `:=` declares a local.
+            (go, "package p\n\nfunc F() {\n\tfor foo = range xs {\n\t}\n}\n", true),
+            (go, "package p\n\nfunc F() {\n\tfor foo := range xs {\n\t\tg(foo)\n\t}\n}\n", false),
+            (go, "package p\n\nfunc F() {\n\tselect {\n\tcase foo = <-ch:\n\t}\n}\n", true),
+            (go, "package p\n\nfunc F() {\n\tselect {\n\tcase foo := <-ch:\n\t\tg(foo)\n\t}\n}\n", false),
+            // A local type starts at its name.
+            (go, "package p\n\nfunc F() {\n\tfoo(1)\n\ttype foo int\n}\n", true),
+            (go, "package p\n\nfunc F() {\n\ttype foo int\n\tg(foo(1))\n}\n", false),
+            // Go parameters, results and receivers cover only the body.
+            (go, "package p\n\nfunc F(foo foo) {}\n", true),
+            (go, "package p\n\nfunc F() (foo int) {\n\treturn foo\n}\n", false),
+            (go, "package p\n\nfunc (foo T) F() {\n\tg(foo)\n}\n", false),
+            (go, "package p\n\nfunc F[foo any](x foo) {}\n", false),
+            // A function type's parameter names hide nothing outside it.
+            (ts, "function f(cb: (foo: number) => void) {\n  foo(1);\n}\n", true),
+            (ts, "function f() {\n  let c: new (foo: number) => T;\n  foo(1);\n}\n", true),
+            (ts, "function f(x: { (foo: number): void; new (foo: number): T }) {\n  foo(1);\n}\n", true),
+            (ts, "function f(foo: number, cb: (x: number) => void) {\n  foo(1);\n}\n", false),
+            (ts, "function f() {\n  abstract class A {\n    abstract m(foo: number): void;\n  }\n  foo(1);\n}\n", true),
+            (go, "package p\n\nfunc F(cb func(foo int)) {\n\tfoo(1)\n}\n", true),
+            (go, "package p\n\nfunc F() {\n\ttype I interface{ M(foo int) }\n\tfoo(1)\n}\n", true),
+            (go, "package p\n\nfunc F(foo func(x int)) {\n\tfoo(1)\n}\n", false),
+            // A `let` in a switch case stays in the switch.
+            (ts, "function f() {\n  switch (x) {\n    case 1:\n      let foo = 1;\n  }\n  foo(1);\n}\n", true),
+            (ts, "function f() {\n  switch (x) {\n    case 1:\n      let foo = 1;\n      foo;\n  }\n}\n", false),
+            // Assigning through a pattern declares nothing.
+            (ts, "function f() {\n  [foo] = xs;\n}\n", true),
+            (ts, "function f() {\n  ({ foo } = o);\n  g(foo);\n}\n", true),
+            (ts, "function f() {\n  ({ a: foo } = o);\n}\n", true),
+            (ts, "function f() {\n  for (foo of xs) g();\n}\n", true),
+            (ts, "function f() {\n  const [foo] = xs;\n  g(foo);\n}\n", false),
+            (ts, "function f() {\n  for (const [foo] of xs) g(foo);\n}\n", false),
+            // A type of the name hides no value.
+            (ts, "function f() {\n  type foo = number;\n  foo(1);\n}\n", true),
+            (ts, "function f() {\n  interface foo {}\n  foo(1);\n}\n", true),
+            (ts, "function f<foo>() {\n  foo(1);\n}\n", true),
+            (ts, "function f() {\n  type foo = number;\n  let x: foo;\n}\n", false),
             // Text that does not parse reads nothing.
             (ts, "export const = [foo;\n", false),
         ];

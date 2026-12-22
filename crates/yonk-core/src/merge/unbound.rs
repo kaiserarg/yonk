@@ -520,6 +520,53 @@ mod tests {
         }
     }
 
+    /// New uses that sit next to a local of the same name, which doesn't
+    /// reach them.
+    #[test]
+    fn a_read_beside_a_local_of_the_same_name_conflicts() {
+        let ts = ("x.ts", "function run(x) { g(x) }\n");
+        let py = ("x.py", "def run(x):\n    g(x)\n");
+        let go = ("x.go", "func run(x int) int {\n\treturn x\n}\n");
+        for ((path, def), new) in [
+            (ts, "const h = function run() { }; run(1)"),
+            (py, "xs = [run for run in run(1)]"),
+            (py, "class A:\n        run = run(1)"),
+            (
+                go,
+                "switch run := any(run(1)).(type) {\n\tdefault:\n\t\tg(run)\n\t}",
+            ),
+            (go, "for run := range run(1) {\n\t\tg(run)\n\t}"),
+            (go, "select {\n\tcase run := <-run(1):\n\t\tg(run)\n\t}"),
+        ] {
+            let file = |keep: bool, add: bool| {
+                let (def, old) = if keep { (def, "run(0)") } else { ("", "g(0)") };
+                let new = if add { new } else { "g(2)" };
+                match path {
+                    "x.ts" => format!(
+                        "{def}function f0() {{ {old} }}\nconst anchor = 1;\nfunction f2() {{\n    {new}\n}}\n"
+                    ),
+                    "x.py" => format!(
+                        "{def}def f0():\n    {old}\nanchor = 1\n\ndef f2():\n    {new}\n"
+                    ),
+                    _ => format!(
+                        "package p\n\n{def}func f0() {{\n\t{old}\n}}\nconst anchor = 1\n\nfunc f2() {{\n\t{new}\n}}\n"
+                    ),
+                }
+            };
+            let (base, removed, added) = (file(true, false), file(false, false), file(true, true));
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(
+                    crate::line::merge_lines(&base, o, t, &Default::default()).is_clean(),
+                    "{new}"
+                );
+                let out =
+                    crate::merge_files(Path::new(path), &base, o, t, &Default::default()).unwrap();
+                assert!(out.conflicts() > 0, "{new}: {}", out.text());
+                assert!(out.text().contains(def), "{new}: {}", out.text());
+            }
+        }
+    }
+
     /// A shadow of the deleted name elsewhere in the file, and a new member,
     /// key or keyword named like it, are no use of the definition.
     #[test]
