@@ -243,6 +243,15 @@ fn position(fam: Family, node: Node) -> Position {
             "assignment" | "for_statement" | "for_in_clause" => field("left"),
             "keyword_argument" if field("name") => return Position::Other,
             "attribute" if field("attribute") => return Position::Other,
+            // A `match` pattern reads the name it qualifies (`case a.B:`)
+            // or constructs (`case A():`); a bare `case a:` binds instead.
+            "dotted_name"
+                if is_first(parent, node)
+                    && (parent.named_child_count() > 1
+                        || parent.parent().is_some_and(|g| g.kind() == "class_pattern")) =>
+            {
+                false
+            }
             "global_statement" | "nonlocal_statement" | "dotted_name" => return Position::Other,
             _ => false,
         },
@@ -490,6 +499,10 @@ mod tests {
             (py, "x = g(a=foo)\n", true),
             (py, "x = 1\nx += foo\n", true),
             (py, "@foo\ndef f():\n    pass\n", true),
+            (py, "match v:\n    case foo.BAR:\n        pass\n", true),
+            (py, "match v:\n    case foo():\n        pass\n", true),
+            (py, "match v:\n    case foo:\n        pass\n", false),
+            (py, "match v:\n    case a.foo:\n        pass\n", false),
             // Not a read: keyword names, attributes, bindings.
             (py, "x = g(foo=1)\n", false),
             (py, "x = a.foo\n", false),

@@ -591,6 +591,41 @@ mod tests {
         }
     }
 
+    /// Python's `match` patterns read the name they qualify or construct.
+    #[test]
+    fn match_patterns_naming_a_deleted_definition_conflict() {
+        for (def, old, pattern) in [
+            ("limit = 42\n", "g(limit)", "limit.MAX"),
+            ("def run(x):\n    g(x)\n", "run(0)", "run()"),
+            ("class run:\n    pass\n", "run()", "run(x=1)"),
+        ] {
+            let base =
+                format!("{def}\ndef f0():\n    {old}\n\nanchor = 1\n\ndef f2(v):\n    pass\n");
+            let removed = base.replace(def, "").replace(old, "g(0)");
+            let added = base.replace(
+                "    pass\n",
+                &format!("    match v:\n        case {pattern}:\n            pass\n"),
+            );
+            // The class case's own `pass` must stay as base has it.
+            let added = if def.starts_with("class") {
+                base.replace(
+                    "def f2(v):\n    pass\n",
+                    &format!(
+                        "def f2(v):\n    match v:\n        case {pattern}:\n            pass\n"
+                    ),
+                )
+            } else {
+                added
+            };
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let r = crate::merge_files(Path::new("x.py"), &base, o, t, &Default::default())
+                    .unwrap();
+                assert!(r.conflicts() > 0, "{pattern}: {}", r.text());
+            }
+        }
+    }
+
     macro_rules! fixture {
         ($dir:literal, $ext:literal) => {
             (
