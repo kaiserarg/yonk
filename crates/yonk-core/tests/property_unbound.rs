@@ -72,7 +72,7 @@ fn files(control: bool) -> impl Strategy<Value = File> {
         1..=4u8,
         2..=5u8,
         any::<bool>(),
-        0..32u8,
+        if control { 0..32u8 } else { 0..160u8 },
     )
         .prop_map(
             move |(path, target, k, rename, count, site, extra, noise)| {
@@ -81,7 +81,9 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                 // ignore scope), so those controls are left out. Go has no
                 // import that binds a removed function or constant again.
                 let choices: &[Use] = match (control, target, path) {
-                    (false, Import, "x.go") => &[Member], // Package type identifiers aren't counted.
+                    // A type-only use (var x codec.T) is still missed by
+                    // checks::identifiers before the unbound scan runs.
+                    (false, Import, "x.go") => &[Member],
                     // The last shapes of each are drawn for definitions only.
                     (false, Import, "x.ts") => &[Call, Member, List, Argument, ExpressionName],
                     (false, Import, "x.py") => {
@@ -324,6 +326,21 @@ impl File {
         if self.noise & 8 != 0 {
             s += &self.function("shadow", n, &format!("{n}(1)"))
         }
+        // Unrelated names survive deletion on both sides. Mistaking one
+        // for a read on the removing side suppresses the conflict.
+        if self.target != Import {
+            match (self.path, self.noise >> 5) {
+                ("x.ts", 1) => s += &format!("export {{ {n} }} from './{n}';\n"),
+                ("x.ts", 2) => s += &format!("type M = {{ [{n}: string]: number }};\n"),
+                ("x.ts", 3) => {
+                    s += &format!("function v(c) {{ if (c) {{ var {n} = 1 }} return {n} }}\n")
+                }
+                ("x.py", 4) => {
+                    s += &format!("def m(v):\n    match v:\n        case {n}: return {n}\n")
+                }
+                _ => {}
+            }
+        }
         s
     }
     fn versions(&self) -> [String; 3] {
@@ -533,5 +550,20 @@ fn generator_reaches_reads_beside_a_local() {
         ComputedMethod,
     ] {
         assert!(seen.contains(&usage), "{usage:?}");
+    }
+}
+
+#[test]
+fn generator_reaches_reads_after_removal() {
+    let mut runner = TestRunner::new(config());
+    for (path, noise) in [("x.ts", 32), ("x.ts", 64), ("x.ts", 96), ("x.py", 128)] {
+        for target in [Function, Constant] {
+            let mut f = files(false).new_tree(&mut runner).unwrap().current();
+            (f.path, f.noise, f.target, f.usage, f.rename, f.extra) =
+                (path, noise, target, Argument, false, false);
+            let [b, o, t] = f.versions();
+            assert!(merge_lines(&b, &o, &t, &Default::default()).is_clean());
+            f.check(false);
+        }
     }
 }

@@ -73,8 +73,31 @@ struct Use {
     at: usize,
     /// Python's nearest scope of the read.
     near: Option<usize>,
-    /// The name is read as a type (`x: N`).
-    is_type: bool,
+    space: Space,
+}
+
+#[derive(PartialEq)]
+enum Space {
+    Value,
+    Type,
+    Namespace,
+}
+
+// In a qualified type like N.A, a parameter or type alias named N
+// cannot hide the namespace that supplies A.
+fn space(node: Node) -> Space {
+    if node.kind() == "type_identifier" {
+        return Space::Type;
+    }
+    let mut parent = node.parent();
+    while let Some(p) = parent {
+        match p.kind() {
+            "nested_type_identifier" => return Space::Namespace,
+            "nested_identifier" => parent = p.parent(),
+            _ => break,
+        }
+    }
+    Space::Value
 }
 
 /// Where a local binding hides the top-level name.
@@ -103,8 +126,8 @@ impl Shadow {
         self.range.contains(&u.at)
             && !self.except.as_ref().is_some_and(|x| x.contains(&u.at))
             && (self.class.is_none() || self.class == u.near)
-            && (!self.types_only || u.is_type)
-            && (!self.values_only || !u.is_type)
+            && (!self.types_only || u.space == Space::Type)
+            && (!self.values_only || u.space == Space::Value)
     }
 }
 
@@ -126,7 +149,7 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
                     uses.push(Use {
                         at: node.start_byte(),
                         near,
-                        is_type: node.kind() == "type_identifier",
+                        space: space(node),
                     });
                 }
                 Position::Binding => shadows.extend(shadow(fam, node)),
@@ -276,7 +299,10 @@ fn is_name(fam: Family, kind: &str) -> bool {
                 | "shorthand_property_identifier_pattern"
         ),
         Family::Python => kind == "identifier",
-        Family::Go => matches!(kind, "identifier" | "type_identifier"),
+        Family::Go => matches!(
+            kind,
+            "identifier" | "type_identifier" | "package_identifier"
+        ),
     }
 }
 
@@ -445,7 +471,17 @@ fn position(fam: Family, node: Node) -> Position {
             | "internal_module"
             | "module"
             | "type_parameter" => field("name"),
-            "export_specifier" if field("alias") => return Position::Other,
+            "index_signature" | "mapped_type_clause" if field("name") => return Position::Other,
+            "export_specifier"
+                if field("alias")
+                    || parent
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .and_then(|p| p.child_by_field_name("source"))
+                        .is_some() =>
+            {
+                return Position::Other
+            }
             _ => false,
         },
         Family::Python => match parent.kind() {
@@ -472,10 +508,17 @@ fn position(fam: Family, node: Node) -> Position {
             {
                 false
             }
+            "dotted_name"
+                if parent.named_child_count() == 1
+                    && parent.parent().is_some_and(|p| p.kind() == "case_pattern") =>
+            {
+                true
+            }
             "global_statement" | "nonlocal_statement" | "dotted_name" => return Position::Other,
             _ => false,
         },
         Family::Go => match parent.kind() {
+            "package_clause" => return Position::Other,
             "parameter_declaration"
             | "variadic_parameter_declaration"
             | "var_spec"
@@ -682,6 +725,29 @@ fn scope_of(fam: Family, node: Node<'_>) -> Option<Node<'_>> {
         ),
     };
     let mut at = node.parent()?;
+    // A var declaration escapes intermediate blocks, unlike let and const.
+    if fam == Family::Ecma
+        && at.kind() == "variable_declarator"
+        && at.parent()?.kind() == "variable_declaration"
+    {
+        while !matches!(
+            at.kind(),
+            "function_declaration"
+                | "function_expression"
+                | "function"
+                | "generator_function_declaration"
+                | "generator_function"
+                | "arrow_function"
+                | "method_definition"
+                | "class_static_block"
+                | "internal_module"
+                | "module"
+        ) {
+            at = at.parent()?;
+        }
+        // Body locals do not reach parameter defaults.
+        return at.child_by_field_name("body").or(Some(at));
+    }
     // A definition's name belongs to the scope around the definition. A
     // function or class expression's name is bound only inside itself.
     let expression = matches!(
@@ -716,6 +782,15 @@ mod tests {
         let py = Language::Python;
         let go = Language::Go;
         let cases: &[(Language, &str, bool)] = &[
+            (ts,"function h(foo: foo.A) {}",true),
+            (ts,"function h<foo>(x: foo.A.B) {}",true),
+            (ts,"export { foo } from './foo';",false),
+            (ts,"type M = { [foo: string]: number };",false),
+            (ts,"function v(c) { if (c) { var foo = 1 } return foo }",false),
+            (py,"def m(v):\n    match v:\n        case foo: return foo\n",false),
+            (go,"package p\nfunc f() { var x foo.T }\n",true),
+            (go,"package foo\n",false),
+            (ts,"function v(x = foo()) { if (x) { var foo = 1 } }",true),
             // TypeScript / JavaScript: reads.
             (ts, "export const xs = [foo];\n", true),
             (ts, "export function f() {\n  return g(foo);\n}\n", true),

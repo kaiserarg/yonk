@@ -574,21 +574,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unrelated_names_do_not_mask_a_deleted_binding() {
+        let ts = (
+            "x.ts",
+            "function run() {}\n",
+            "function added() { run() }\n",
+        );
+        let mut missed = Vec::new();
+        for ((path, def, new), noise) in [
+            (ts, "export { run } from './run';\n"),
+            (ts, "type M = { [run: string]: number };\n"),
+            (ts, "function v(c) { if (c) { var run = 1 } return run }\n"),
+            (
+                ("x.py", "def run(): pass\n", "def added(): run()\n"),
+                "def m(v):\n    match v:\n        case run: return run\n",
+            ),
+        ] {
+            let base = format!("{def}{noise}");
+            let removed = noise.to_string();
+            let added = format!("{base}{new}");
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let out =
+                    crate::merge_files(Path::new(path), &base, o, t, &Default::default()).unwrap();
+                if out.conflicts() == 0 || !out.text().contains(def) {
+                    missed.push(out.text().to_owned());
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{missed:?}");
+    }
+
     /// A value of the same name hides no type.
     #[test]
     fn a_type_read_beside_a_value_of_the_same_name_conflicts() {
-        for def in [
-            "type run = number;\n",
-            "class run {}\n",
-            "interface run {}\n",
+        for (def, ty) in [
+            ("enum run { A }\n", "run.A"),
+            ("type run = number;\n", "run"),
+            ("class run {}\n", "run"),
+            ("interface run {}\n", "run"),
         ] {
             let base = format!(
-                "{def}function f0(x: run) {{ }}\nconst anchor = 1;\nfunction f2() {{\n}}\n"
+                "{def}function f0(x: {ty}) {{ }}\nconst anchor = 1;\nfunction f2() {{\n}}\n"
             );
-            let removed = base.replace(def, "").replace("x: run", "");
+            let removed = base.replace(def, "").replace(&format!("x: {ty}"), "");
             let added = base.replace(
                 "function f2() {\n}",
-                "function f2() {\n    function h(run: run) { g(run) }\n}",
+                &format!("function f2() {{\n    function h(run: {ty}) {{ g(run) }}\n}}"),
             );
             for (o, t) in [(&removed, &added), (&added, &removed)] {
                 assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
