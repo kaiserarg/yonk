@@ -318,6 +318,10 @@ proptest! {
         check_deleted_parent(c)?;
     }
 
+    #[test]
+    fn early_fallbacks(c in cases(), rival in any::<bool>()) {
+        check_early_fallbacks(c, rival)?;
+    }
 }
 
 fn check_generated_files_parse(c: Case) -> Result<(), TestCaseError> {
@@ -437,6 +441,44 @@ fn check_deleted_parent(c: Case) -> Result<(), TestCaseError> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// The same cases, sent through the two fallbacks `merge.rs` takes before
+/// it matches anything (bead yonk-bg5d): a last suite that the keeper
+/// splits differently (a second case of one name), or, with `rival`, to
+/// which both sides add one case while the keeper also adds a function
+/// after it, so the rival cases can't conflict on their own.
+fn check_early_fallbacks(c: Case, rival: bool) -> Result<(), TestCaseError> {
+    // Neither form changes nor rival cases exist outside JS/TS.
+    if c.layout == Py || !c.must_conflict() {
+        return Ok(());
+    }
+    let z = |extra: &str| {
+        format!("describe('z', function () {{\n  it('q', function () {{\n    q();\n  }});\n{extra}}});\n\n")
+    };
+    let case = |name: &str| format!("\n  it('{name}', function () {{\n    e();\n  }});\n");
+    let [b, d, k] = c.files();
+    let tail = "function last() {}\n";
+    let with = |file: &str, extra: String| file.replace(tail, &format!("{extra}{tail}"));
+    let (b, d, k) = if rival {
+        let expires = z(&case("expires"));
+        let extra = "function extra() {\n  return 1;\n}\n\n";
+        (
+            with(&b, z("")),
+            with(&d, expires.clone()),
+            with(&k, expires + extra),
+        )
+    } else {
+        (with(&b, z("")), with(&d, z("")), with(&k, z(&case("q"))))
+    };
+    for (o, t) in [(&d, &k), (&k, &d)] {
+        let r = merge_files_report(c.layout.path(), &b, o, t, &MergeOptions::default()).unwrap();
+        prop_assert!(
+            r.outcome.conflicts() > 0,
+            "base\n{b}deleted\n{d}kept\n{k}\n{r:?}"
+        );
     }
     Ok(())
 }
