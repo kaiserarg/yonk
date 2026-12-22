@@ -132,10 +132,6 @@ fn check_clean(f: Flavor, files: &[String; 3], result: &str) {
 
 fn trivial(f: Flavor, b: &str, o: &str, t: &str, x: &str) {
     match merge(f, b, o, t) {
-        // The union drops a gap containing only blank lines from theirs.
-        Clean(s) if o == b && x.len() == b.len() + 1 && f == Ignore => {
-            assert!(s == x || s == b);
-        }
         Clean(s) => assert_eq!(s, x),
         Unsupported => {
             let r = line::merge_lines(b, o, t, &line::Labels::default());

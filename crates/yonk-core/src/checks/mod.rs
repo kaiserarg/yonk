@@ -461,8 +461,18 @@ fn analysis_threads(files: &[FileVersions]) -> usize {
     analysis_workers(parsed, cores)
 }
 
+/// Keep the original cutoff until the yonk-jsyi follow-up measures
+/// parallel check_merge analysis under load independently of parsing.
+pub const MAX_ANALYSIS_LOAD_PER_CORE: f64 = 1.0;
+
 fn analysis_workers(parsed: usize, cores: usize) -> usize {
-    if cores <= 1 || !crate::parse::load_allows_threads(cores, crate::parse::load_average()) {
+    if cores <= 1
+        || !crate::parse::load_allows_threads(
+            cores,
+            crate::parse::load_average(),
+            MAX_ANALYSIS_LOAD_PER_CORE,
+        )
+    {
         return 1;
     }
     cores.min(MAX_THREADS).min(parsed)

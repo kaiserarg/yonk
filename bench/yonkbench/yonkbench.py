@@ -81,7 +81,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -537,6 +537,9 @@ def run_agent(cfg: Config, pair: Pair, spec: AgentSpec, wt: Path, env: Dict[str,
     return out
 
 
+AGENT_IDENTITY_ENV = ("YONK_AGENT_ID", "YONK_AGENT")
+
+
 def make_env(root: Path, yonk_bin: Optional[str]) -> Dict[str, str]:
     """Environment for every git and agent process of an episode.
 
@@ -548,6 +551,9 @@ def make_env(root: Path, yonk_bin: Optional[str]) -> Dict[str, str]:
     env = {**os.environ, "GIT_CONFIG_GLOBAL": str(gcfg), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": "yonkbench", "GIT_AUTHOR_EMAIL": "yonkbench@localhost",
            "GIT_COMMITTER_NAME": "yonkbench", "GIT_COMMITTER_EMAIL": "yonkbench@localhost"}
+    # Inherited identities override the per-worktree yonk.agent setting.
+    for key in AGENT_IDENTITY_ENV:
+        env.pop(key, None)
     if yonk_bin:
         env["PATH"] = str(Path(yonk_bin).resolve().parent) + os.pathsep + env.get("PATH", "")
     return env
@@ -579,6 +585,8 @@ def build_repo(cfg: Config, pair: Pair, mode: str, root: Path, env: Dict[str, st
         if headsup == "off":
             strip_headsup_hooks(main)
         commit_all(main, env, "yonkbench: yonk init")
+        if headsup == "on" and cfg.harness:
+            check_tracked_hooks(main, env)
     if git(main, env, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode != 0:
         raise BenchError(f"{pair.id}: base has no files to commit")
     return main
@@ -609,17 +617,42 @@ def hook_files(repo: Path) -> List[Path]:
     return [f for d in HOOK_DIRS if (repo / d).is_dir() for f in sorted((repo / d).rglob("*.json"))]
 
 
-def count_headsup_hooks(repo: Path) -> int:
-    """How many hook commands in the repo's agent hook files run `yonk headsup`."""
-    n = 0
+def headsup_commands(path: Path) -> List[str]:
+    commands = []
+    for groups in (_hook_config(path) or {}).get("hooks", {}).values():
+        for group in groups if isinstance(groups, list) else []:
+            if _headsup_hook(group):
+                commands.append(group["command"])
+            hooks = group.get("hooks") if isinstance(group, dict) else None
+            if isinstance(hooks, list):
+                commands.extend(h["command"] for h in hooks if _headsup_hook(h))
+    return commands
+
+
+def check_tracked_hooks(repo: Path, env: Dict[str, str]) -> None:
+    tracked = set(git(repo, env, "ls-files", "-z").stdout.split("\0"))
+    required = set()
     for path in hook_files(repo):
-        doc = _hook_config(path)
-        for groups in (doc or {}).get("hooks", {}).values():
-            for g in groups if isinstance(groups, list) else []:
-                hooks = g.get("hooks") if isinstance(g, dict) else None
-                n += sum(1 for h in hooks if _headsup_hook(h)) if isinstance(hooks, list) else 0
-                n += 1 if _headsup_hook(g) else 0
-    return n
+        if not _hook_config(path):
+            continue
+        relative = path.relative_to(repo)
+        required.add(str(relative))
+        for cmd in headsup_commands(path):
+            if "yonk-headsup.py" in cmd:
+                directory = next((d for d in HOOK_DIRS if f"{d}/hooks/yonk-headsup.py" in cmd),
+                                 relative.parts[0])
+                required.add(f"{directory}/hooks/yonk-headsup.py")
+    missing = sorted(required - tracked)
+    if missing:
+        raise BenchError("hook files missing from git index: " + ", ".join(missing))
+
+
+def count_headsup_hooks(repo: Path) -> int:
+    return sum(len(headsup_commands(path)) for path in hook_files(repo))
+
+
+def headsup_hooks_seen(worktrees: Dict[str, Path]) -> int:
+    return max((count_headsup_hooks(wt) for wt in worktrees.values()), default=0)
 
 
 def strip_headsup_hooks(repo: Path) -> int:
@@ -981,19 +1014,16 @@ def add_worktree(cfg: Config, pair: Pair, mode: str, root: Path, main: Path,
                      f"{WORKTREE_ATTEMPTS} attempts, so the episode is not scored: {last}")
 
 
-def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = None,
-                diag: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """One episode of `pair` in `mode`. `headsup` (yonk mode only; default off): with "on",
-    heads-up notes reach the agents, through the hooks `yonk init --agent` installs for a
-    real agent, or through the harness playing those hooks for the mock (deliver_headsup);
-    with "off", the heads-up hooks are taken out and nothing is delivered. `diag` (optional,
-    for tests and debugging): when a dict is given, every pair-check run is recorded in it
-    under `checks` -- pair, mode, stage, agent, verdict, exit status, timeout and the
-    check's bounded output -- so a failing assertion can carry why a check failed. The
-    published episode schema does not change."""
-    if headsup is not None and headsup not in HEADSUP:
-        raise BenchError(f"heads-up must be one of {', '.join(HEADSUP)}, not {headsup!r}")
-    headsup = (headsup or "off") if mode == "yonk" else None
+class EpisodeSetup(NamedTuple):
+    root: Path
+    logs: Path
+    env: Dict[str, str]
+    main: Path
+    worktrees: Dict[str, Path]
+    hooks: Optional[int]
+
+
+def prepare_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str]) -> EpisodeSetup:
     headsup_on = headsup == "on"
     root = cfg.workdir / pair.id / episode_variant(mode, headsup)
     if root.exists():
@@ -1017,6 +1047,26 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
         if headsup_on:
             git(wt, env, "config", "--worktree", "yonk.agent", a.id)
         worktrees[a.id] = wt
+
+    hooks = headsup_hooks_seen(worktrees) if mode == "yonk" and cfg.harness else None
+    return EpisodeSetup(root, logs, env, main, worktrees, hooks)
+
+
+def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = None,
+                diag: Optional[Dict[str, Any]] = None, prepared: Optional[EpisodeSetup] = None) -> Dict[str, Any]:
+    """One episode of `pair` in `mode`. `headsup` (yonk mode only; default off): with "on",
+    heads-up notes reach the agents, through the hooks `yonk init --agent` installs for a
+    real agent, or through the harness playing those hooks for the mock (deliver_headsup);
+    with "off", the heads-up hooks are taken out and nothing is delivered. `diag` (optional,
+    for tests and debugging): when a dict is given, every pair-check run is recorded in it
+    under `checks` -- pair, mode, stage, agent, verdict, exit status, timeout and the
+    check's bounded output -- so a failing assertion can carry why a check failed. The
+    published episode schema does not change."""
+    if headsup is not None and headsup not in HEADSUP:
+        raise BenchError(f"heads-up must be one of {', '.join(HEADSUP)}, not {headsup!r}")
+    headsup = (headsup or "off") if mode == "yonk" else None
+    headsup_on = headsup == "on"
+    root, logs, env, main, worktrees, hooks = prepared or prepare_episode(cfg, pair, mode, headsup)
 
     results = {a.id: TaskResult(a.id) for a in pair.agents}
     specs = {a.id: a for a in pair.agents}
@@ -1215,7 +1265,7 @@ def run_episode(cfg: Config, pair: Pair, mode: str, headsup: Optional[str] = Non
         # many heads-up hooks `yonk init --agent` left installed (None without a harness: the
         # mock gets its notes from the harness), and the notes queued and delivered.
         "headsup": headsup,
-        "headsup_hooks": count_headsup_hooks(main) if mode == "yonk" and cfg.harness else None,
+        "headsup_hooks": hooks,
         "headsup_notes_queued": queue["queued"] if queue else None,
         "headsup_notes_delivered": queue["delivered"] if queue else None,
         "headsup_self_notes": queue["self"] if queue else None,
@@ -1540,13 +1590,23 @@ def cmd_run(args: argparse.Namespace) -> int:
         # One yonk episode per --headsup value; git mode has no heads-up.
         variants = [(m, h) for m in modes for h in ([None] if m == "git" else headsups)]
         jobs = [(p, m, h) for p in pairs for m, h in variants if p.id not in broken]
+        # Check all on episodes before even a concurrent git agent can spend tokens.
+        prepared = {}
+        if args.require_hooks:
+            for pair, mode, headsup in jobs:
+                if headsup == "on":
+                    setup = prepare_episode(cfg, pair, mode, headsup)
+                    if not setup.hooks:
+                        raise BenchError(f"{pair.id}: --require-hooks found no heads-up hooks in agent worktrees")
+                    prepared[pair.id] = setup
         skipped = len(broken) * len(variants)
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         failed = 0
         written: List[Dict[str, Any]] = []
         with out.open("a") as fh, cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            futs = {pool.submit(run_episode, cfg, p, m, h): (p.id, episode_variant(m, h)) for p, m, h in jobs}
+            futs = {pool.submit(run_episode, cfg, p, m, h,
+                                prepared=prepared.get(p.id) if h == "on" else None): (p.id, episode_variant(m, h)) for p, m, h in jobs}
             for fut in cf.as_completed(futs):
                 pid, mode = futs[fut]
                 try:
@@ -1655,6 +1715,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--no-baseline", action="store_true",
                    help="do not run pinned repo tasks' checks on their pinned commit first (and do not skip "
                         "the tasks whose check fails there)")
+    r.add_argument("--require-hooks", action="store_true",
+                   help="abort before starting agents if a heads-up on episode lacks installed hooks")
     r.add_argument("--headsup", default="off",
                    help="yonk mode: on = heads-up notes reach the agents (the hooks `yonk init --agent` installs; "
                         "the harness plays them for the mock agent), off (default) = every other hook but those; "

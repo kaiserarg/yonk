@@ -139,38 +139,40 @@ nothing, `--dry-run` shows the plan, and `yonk init --undo` removes it again.
 
 We replay real merges from popular open-source repositories with plain git and
 with Yonk, and publish every run, including the misses, in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md). Latest run: 14 December 2026, on
-`main` at `1c7147ce`, with nest rerun on `2a44982b`.
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md). Latest run: 21 December 2026, all
+20 repos on one build, `main` at `c0f86749`.
 
 | | |
 | --- | --- |
 | **5,989** | real merges replayed (newest 300 each of 20 repos: nest, webpack, express, socket.io, TypeORM, Chart.js, mocha, flask, requests, pytest, NumPy, Matplotlib, IPython, click, Prometheus, etcd, Terraform, containerd, Helm, Compose) |
-| **265 of 849** | conflicted files Yonk merged cleanly that git left conflicted (31%) |
+| **284 of 849** | conflicted files Yonk merged cleanly that git left conflicted (33%) |
 | **0** | conflicts Yonk added that git did not have |
 | **4** | merges git called clean but left broken (a check found a dangling reference or a clashing definition), which Yonk kept as conflicts |
-| **332 → 239** | merges that stopped on a conflict, git vs Yonk |
+| **332 → 235** | merges that stopped on a conflict, git vs Yonk |
 | **3 of 8** | merges stopped with git in the scripted `yonk demo`; 0 with Yonk, and its 1 silent break flagged |
 
 The honest part:
 
-- **Most of the win is not code.** Of the 265 files, 105 are changelogs, 105
+- **Most of the win is not code.** Of the 284 files, 111 are changelogs, 105
   config files (mostly `package.json` version bumps), 5 lockfiles and 2
-  docs. Only 48 are source files: 48 of the 339 conflicted TS/JS, Python and
-  Go files (14%). Human-written histories conflict mostly on release-branch
+  docs. Only 61 are source files: 61 of the 339 conflicted TS/JS, Python and
+  Go files (18%). Human-written histories conflict mostly on release-branch
   merge-backs, where both sides edit the same lines. Agent swarms produce the
   opposite pattern (many short branches adding code in the same places),
   which is what Yonk is built for, and which this replay cannot show.
 - **It varies a lot by repo.** express goes from 350 conflicted files to
-  195, nest from 128 to 118 (nest marks its
+  189, nest from 128 to 118 (nest marks its
   `package-lock.json` `-merge`, so Yonk leaves those to git); webpack (7) and mocha (44) keep almost all of
   theirs; etcd and containerd had none to remove.
-- **Clean is not always what the human wrote.** Of the 265 files Yonk merged
-  cleanly, 162 match the human merge commit (156 exactly, 6 ignoring
-  whitespace) and 103 differ. Most differences we checked are import order,
+- **Clean is not always what the human wrote.** Of the 284 files Yonk merged
+  cleanly, 173 match the human merge commit (165 exactly, 8 ignoring
+  whitespace) and 111 differ. Most differences we checked are import order,
   blank lines or edits the human made during the merge, but this is where
   false clean merges hide.
-- **No known false clean merge is open.** All 4 found by earlier runs now
-  conflict like git. The last was a cross-file break in Prometheus (a test
+- **One known false clean merge is open.** flask `daca74d93a0e`
+  `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses of the
+  deprecated `request_ctx` that the human merge changed to `app_ctx`. The 4
+  found by earlier runs conflict like git. The last of those was a cross-file break in Prometheus (a test
   added on one side reads a field the other side removed in another file);
   the merge driver now keeps git's conflict on a file whose new code uses
   something that conflicts in another file of the same merge. Known is the

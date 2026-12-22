@@ -1,6 +1,6 @@
 //! Fuzz structured mergers directly and through merge_files. Run with -max_len=4096.
 //!
-//! The low seven bits of byte zero select a path modulo six. With the high
+//! The low seven bits of byte zero select a path modulo twenty. With the high
 //! bit clear, split the remainder on NUL into base, ours and theirs (lossy
 //! UTF-8, missing parts empty). With it set, four fields supply a shared
 //! key and three values for a divergent edit.
@@ -16,13 +16,27 @@ use yonk_core::{
 };
 
 // Preserve indices for saved seeds.
-const PATHS: [&str; 6] = [
+const PATHS: [&str; 20] = [
     "f.json",
     "f.yaml",
     "f.toml",
     "go.mod",
     "package.json",
     ".pre-commit-config.yaml",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "Cargo.lock",
+    "uv.lock",
+    "poetry.lock",
+    "go.sum",
+    "CHANGELOG.md",
+    "README.md",
+    ".github/workflows/ci.yml",
+    "compose.yaml",
+    "tsconfig.json",
+    "requirements.txt",
+    "pom.xml",
 ];
 
 fn run(idx: usize, base: &str, ours: &str, theirs: &str) -> Structured {
@@ -61,6 +75,20 @@ fn divergent(idx: usize, data: &[u8]) {
             "f.toml" => format!("{key} = \"{v}\"\n"),
             "go.mod" => format!("module example.com/m\n\ngo 1.21\n\nrequire example.com/{key} v1.{v}.0\n"),
             ".pre-commit-config.yaml" => format!("ci:\n  {key}: {v}\nrepos:\n- repo: https://example.com/r\n  rev: v1.0.0\n  hooks:\n  - id: h\n"),
+            "package-lock.json" => format!("{{\n  \"name\": \"m\",\n  \"lockfileVersion\": 3,\n  \"packages\": {{\n    \"node_modules/{key}\": {{\n      \"resolved\": \"https://e.com/{v}.tgz\"\n    }}\n  }}\n}}\n"),
+            "pnpm-lock.yaml" => format!("lockfileVersion: '9.0'\n\nsettings:\n  {key}: {v}\n"),
+            "yarn.lock" => format!("# yarn lockfile v1\n\n\n{key}@^1.0.0:\n  version \"1.0.0\"\n  resolved \"https://e.com/{v}.tgz\"\n"),
+            "Cargo.lock" => format!("version = 4\n\n[[package]]\nname = \"{key}\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{v}\"\n"),
+            "uv.lock" => format!("version = 1\n\n[[package]]\nname = \"{key}\"\nversion = \"1.0.0\"\nsource = {{ registry = \"https://pypi.org/simple\" }}\nsdist = {{ url = \"https://e.com/{v}.tar.gz\" }}\n"),
+            "poetry.lock" => format!("[[package]]\nname = \"{key}\"\nversion = \"1.0.0\"\ndescription = \"{v}\"\noptional = false\npython-versions = \"*\"\n\n[metadata]\nlock-version = \"2.0\"\npython-versions = \"*\"\ncontent-hash = \"h\"\n"),
+            "go.sum" => format!("example.com/{key} v1.0.0 h1:{v}=\n"),
+            "CHANGELOG.md" => format!("# Changelog\n\n## [Unreleased]\n\n- {key}: {v}\n"),
+            "README.md" => format!("# T\n\n## {key}\n\n{v}\n"),
+            ".github/workflows/ci.yml" => format!("on: push\njobs:\n  {key}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: example/{key}@{v}\n"),
+            "compose.yaml" => format!("services:\n  {key}:\n    image: {v}\n"),
+            "tsconfig.json" => format!("{{\n  // c\n  \"compilerOptions\": {{\n    \"{key}\": \"{v}\"\n  }}\n}}\n"),
+            "requirements.txt" => format!("{key} @ https://e.com/{v}.tar.gz\n"),
+            "pom.xml" => format!("<project>\n  <dependencies>\n    <dependency>\n      <groupId>g</groupId>\n      <artifactId>{key}</artifactId>\n      <version>{v}</version>\n    </dependency>\n  </dependencies>\n</project>\n"),
             _ => unreachable!(),
         }
     };
@@ -106,11 +134,14 @@ fuzz_target!(|data: &[u8]| {
     )
     .expect("Ok for every input");
     if let Structured::Clean(result) = run(idx, &base, &ours, &theirs) {
-        // Re-enter the private parsers. Comment checks may still conflict.
-        assert!(
-            !matches!(run(idx, &result, &result, &result), Structured::Unsupported),
-            "{path}: unsupported clean output: {result:?}"
-        );
+        // Markdown and changelog return Unsupported when the line merge
+        // is clean, which always holds for three identical inputs.
+        if !matches!(path, "CHANGELOG.md" | "README.md") {
+            assert!(
+                !matches!(run(idx, &result, &result, &result), Structured::Unsupported),
+                "{path}: unsupported clean output: {result:?}"
+            );
+        }
         if ours == theirs || theirs == base {
             assert_eq!(result, ours, "{path}");
         } else if ours == base {

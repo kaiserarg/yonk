@@ -38,30 +38,12 @@ rising.
 `bench/latest.json` is the latest public run, committed verbatim from
 `bench/run.sh` plus a header (`notes`, `false_clean_merges_known`,
 `false_clean_merges_fixed`, `delta`) that explains the numbers. The run
-`20261214T010530Z` reruns all 20 repos of `bench/repos.toml` on main
-`1c7147ce` plus bead yonk-slg.61; see
-[its section](#2026-12-14-cross-file-links-no-open-false-clean-merge) below.
-Its pallets/flask entry was then rerun alone on main `72dc8c3a` (bead
-yonk-8444, `bench/run.sh --only pallets/flask --limit 300 --prune`): with
-the TOML key-level merge keeping table order (yonk-mgsu), flask
-`bc143499cf11` `pyproject.toml` is no longer a clean diff (flask
-`clean_diffs` 1 to 0). Every counted field of flask is unchanged, so the
-table and totals are too; `crossfile_findings` went 0 to 1 (a link that
-counts nothing). The clean diffs left are ipython `completer.py` and
-compose `go.mod`.
-Its nestjs/nest entry was then rerun alone on main `2a44982b` (bead
-yonk-9ql8, `bench/run.sh --only nestjs/nest --limit 300 --filter
-blob:none`), after yonk-9m6a made `yonk setup` and the bench attribute tree
-keep a repo's own `-merge`. Nest marks `package-lock.json` `-merge`, so the
-55 lockfile conflicts Yonk used to remove there go back to git's conflict:
-nest removed 66 to 10, merges left conflicted 2 to 57, files matching the
-human merge 58 of 66 to 4 of 10, and totals removed 321 to 265 (37.8% to
-31.2%). The `8f2d169be5ff` `package-lock.json` candidate (the lockfile
-`npm ci` rejects, yonk-9m6a) is gone. Code removed went 8 to 7 because
-`5d1b19bca65c` `sse-stream.spec.ts`, flagged as a possible false clean
-merge in the yonk-8vtl run below, now conflicts as under git. Git's own
-numbers (128 conflicts, 59 conflicted merges) and the 3 caught breaks are
-unchanged. The spliced file is frozen as
+`20261221T201354Z` replays all 20 repos of `bench/repos.toml` on one Yonk
+build, main `c0f86749` (bead yonk-dpa4); see
+[its section](#2026-12-21-all-20-repos-on-one-build-main-c0f86749-bead-yonk-dpa4)
+below. It replaces the run `20261214T010530Z` (main `1c7147ce`, with its
+flask and nest entries rerun alone on later builds), which is kept as
+`bench/runs/20261214T010530Z.json`; the nest splice is frozen as
 `bench/runs/20261214T010530Z-nest-rerun.json`, the run the second launch
 post is checked against.
 `20261213T224155Z` reran them on main `6b2ad9f0`; see
@@ -112,32 +94,248 @@ are triage hints, not proof that a difference is harmless: a wrong order
 inside a function body still reads `order_only`.
 
 <!-- bench-table: bench/latest.json -->
-Generated from run `20261214T010530Z`, Yonk `1c7147ce + yonk-slg.61; pallets/flask rerun on 72dc8c3a; nestjs/nest rerun on 2a44982b`, `yonk bench --limit 300`.
+Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`.
 
 | Repo (HEAD) | Merges | Git conflicts (files) | Removed by Yonk | Of which by the bump rule | Added by Yonk | Clean merges refused | Caught breaks | Known false clean merges |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | nestjs/nest (`bfebc75880`) | 300 | 128 | 10 | 3 | 0 | 0 | 3 | 0 |
 | webpack/webpack (`3bcf1b1213`) | 300 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
-| expressjs/express (`43fca52d28`) | 300 | 350 | 155 | 68 | 0 | 0 | 1 | 0 |
-| socketio/socket.io (`afb901fbb9`) | 289 | 36 | 10 | 1 | 0 | 0 | 0 | 0 |
+| expressjs/express (`43fca52d28`) | 300 | 350 | 161 | 68 | 0 | 0 | 1 | 0 |
+| socketio/socket.io (`afb901fbb9`) | 289 | 36 | 9 | 1 | 0 | 0 | 0 | 0 |
 | typeorm/typeorm (`a68efbacdf`) | 300 | 27 | 17 | 2 | 0 | 0 | 0 | 0 |
-| chartjs/Chart.js (`027cc91d6e`) | 300 | 47 | 3 | 1 | 0 | 0 | 0 | 0 |
+| chartjs/Chart.js (`027cc91d6e`) | 300 | 47 | 5 | 1 | 0 | 0 | 0 | 0 |
 | mochajs/mocha (`7ba3304e7c`) | 300 | 44 | 5 | 0 | 0 | 0 | 0 | 0 |
-| pallets/flask (`49943b5a94`) | 300 | 78 | 19 | 12 | 0 | 0 | 0 | 0 |
+| pallets/flask (`49943b5a94`) | 300 | 78 | 24 | 16 | 0 | 0 | 0 | 1 |
 | psf/requests (`76dfda3dbb`) | 300 | 8 | 2 | 0 | 0 | 0 | 0 | 0 |
 | pytest-dev/pytest (`29fb1dbcbb`) | 300 | 5 | 3 | 0 | 0 | 0 | 0 | 0 |
 | numpy/numpy (`15df73a468`) | 300 | 10 | 2 | 0 | 0 | 0 | 0 | 0 |
 | matplotlib/matplotlib (`8f010da511`) | 300 | 12 | 6 | 6 | 0 | 0 | 0 | 0 |
-| ipython/ipython (`65fa4887fa`) | 300 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
+| ipython/ipython (`65fa4887fa`) | 300 | 11 | 2 | 0 | 0 | 0 | 0 | 0 |
 | pallets/click (`656c391b60`) | 300 | 42 | 21 | 0 | 0 | 0 | 0 | 0 |
-| prometheus/prometheus (`d1b193ef81`) | 300 | 34 | 6 | 0 | 0 | 0 | 0 | 0 |
+| prometheus/prometheus (`d1b193ef81`) | 300 | 34 | 12 | 0 | 0 | 0 | 0 | 0 |
 | etcd-io/etcd (`175b34a94a`) | 300 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | hashicorp/terraform (`ff79b3b490`) | 300 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |
 | containerd/containerd (`c835b182b2`) | 300 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | helm/helm (`430dbf06a5`) | 300 | 5 | 2 | 0 | 0 | 0 | 0 | 0 |
 | docker/compose (`0efe34149d`) | 300 | 3 | 2 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **5,989** | **849** | **265** | **93** | **0** | **0** | **4** | **0** |
+| **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
+
+## 2026-12-21: luxon, what Duration.toISO still reaches (bead yonk-fmbe)
+
+For `781d962d5e`, verify still selected **53/58 test files as committed
+and 53/58 as reverted**, unchanged from yonk-vmyk in both directions.
+The old direct link to `DateTime.fromObject` appeared in **0** of the
+53 shortest paths reported by `--why` for the commit.
+
+I applied the commit to its parent with `git apply --index`. The changed
+entities were `Duration.toISO`, `toISONumber` and two formatting tests.
+For each file selected by `yonk verify --base 781d962d5e^ --json`, I added
+`--why <path>` and counted the next hop from `Duration.toISO`.
+
+- 30 paths went through the `Duration` class, including four through
+  `Duration.get locale` and three through `Duration.fromISO`.
+- Six went through `DateTime.get`, five of those continuing through
+  `Duration.plus`. Another five went through the `Interval` class.
+- 12 reached a test file directly, including one at `businessMatrix`.
+
+Class references account for most of the breadth. Some direct links also
+cross types. In `test/datetime/format.test.js`, the UTC formatting test
+calls `dt.toISO()` on a DateTime returned by `dtMaker()`, yet verify links
+it to `Duration.toISO`. These are shortest paths only. Other paths could
+still select the same files if a link were removed.
+
+Release `befdbc6c`, luxon `f427515a38`, Jest 29.4.3, Node 22.23.5,
+`TZ=America/New_York`. Load averages were 2.38, 2.76 and 2.22 at the
+start on four CPUs. Compare selection fractions across runs because
+machine load varies.
+
+```sh
+S=$(mktemp -d)
+cargo build --release --locked -p yonk
+python3 -I bench/verify/run.py --config bench/verify/repos-js.toml --only luxon --yonk target/release/yonk --work "$S/wr" --out "$S/revert.json"
+python3 -I bench/verify/run.py --config bench/verify/repos-js.toml --only luxon --yonk target/release/yonk --kind commit --cases 8 --work "$S/wc" --keep --out "$S/commit.json"
+```
+
+| Case | Revert (yonk-vmyk) | Revert (Now) | Commit (Now) |
+|---|---:|---:|---:|
+| `f427515a38` | 58/58 | 58/58 | 58/58 |
+| `aeb7427a8d` | 53/58 | 53/58 | 53/58 |
+| `f2e767dbc7` | 53/58 | 53/58 | 53/58 |
+| `aeb07e3739` | 53/58 | 53/58 | 53/58 |
+| `8a798d11be` | 53/58 | 53/58 | 53/58 |
+| `781d962d5e` | 53/58 | 53/58 | 53/58 |
+| `d249e0eda7` | 53/58 | 53/58 | 53/58 |
+| `9ae1ab928b` | 54/58 | 54/58 | 54/58 |
+| `b6b9d03709` | 52/58 | 52/58 | — |
+| `6b4f7fea97` | 52/58 | 52/58 | — |
+| `651127dc69` | 58/58 | 58/58 | — |
+| `2ed382ab0a` | 55/58 | 55/58 | — |
+
+| Kind | Mean selected | Full (s) | Verify (s) | Broken | Caught | Missed | Flaky | Skipped |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 12 reverts | 93.0% | 38.74 | 33.03 | 7 | 7 | 0 | 0 | 0 |
+| 8 commits | 92.7% | 22.72 | 22.01 | 0 | 0 | 0 | 0 | 0 |
+
+Neither run missed a failing file or produced a verify-only failure.
+
+## 2026-12-21: parallel parse under load (yonk-jsyi)
+
+Raise the parse cutoff from 1 to **8 tasks per available core**. Keep
+check_merge analysis at 1 until measured separately. Count a serial /
+threaded median below 0.95 as a loss. Use the last tested load before
+a loss or failed correctness check, capped at the highest tested load.
+
+The default-clock thread sweep started at load 0.47 and passed through
+8×. At 16× on large TypeScript, serial returned an entity merge and
+threaded returned a clean line fallback with InvalidResult(ParseError).
+This rules out raising the cutoff to 16 on this evidence. The cause needs
+investigation. The cutoff alone cannot prevent timeouts during load spikes.
+
+For comparable timings we repeated with the parse wall clock disabled,
+retaining deterministic tick limits. All 72 cells passed the pre-timing
+checks for equal reports, entity strategy and zero conflicts. The minimum
+ratio was 0.99 (medium Python at 8× thread load). That is a tie. The
+earlier yonk-dggc result, no gain at system load 16 on four cores, is also
+a tie. Here 16 spinners (4×) gave gains, but a system average cannot
+describe the competing workload or CPU shares. Keep the guard pending
+default-clock results on more machines.
+
+Linux, four available CPUs, Xeon 2.10 GHz, base e54b7b2. Each cell
+alternates 21 whole merges per forced parse mode on 100 or 1,000
+functions. Load in the tables counts added spinners per CPU. Each run
+waited for one-minute load below 0.5. Run once per kind, then repeat
+processes with the launcher described below.
+
+```sh
+YONK_PARSE_CLOCK=0 YONK_SWEEP_LOAD_KIND=threads YONK_SWEEP_LOADS=0,4,8,16 \
+  YONK_SWEEP_REPS=21 cargo test --release -p yonk-core --test load_sweep -- --ignored --nocapture
+```
+
+### Threads (starting load 0.46)
+
+| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |
+|---|---|---|---|---|---|---|
+| threads | typescript | medium | 0 | 16.10 ms | 10.95 ms | 1.47 |
+| threads | typescript | large | 0 | 187.73 ms | 118.96 ms | 1.58 |
+| threads | python | medium | 0 | 12.24 ms | 8.47 ms | 1.44 |
+| threads | python | large | 0 | 149.46 ms | 97.43 ms | 1.53 |
+| threads | go | medium | 0 | 14.18 ms | 9.58 ms | 1.48 |
+| threads | go | large | 0 | 171.54 ms | 112.04 ms | 1.53 |
+| threads | typescript | medium | 4 | 81.49 ms | 61.05 ms | 1.33 |
+| threads | typescript | large | 4 | 857.78 ms | 542.00 ms | 1.58 |
+| threads | python | medium | 4 | 61.32 ms | 51.80 ms | 1.18 |
+| threads | python | large | 4 | 700.27 ms | 447.10 ms | 1.57 |
+| threads | go | medium | 4 | 71.29 ms | 52.59 ms | 1.36 |
+| threads | go | large | 4 | 768.00 ms | 522.29 ms | 1.47 |
+| threads | typescript | medium | 8 | 159.89 ms | 132.84 ms | 1.20 |
+| threads | typescript | large | 8 | 1705.37 ms | 967.06 ms | 1.76 |
+| threads | python | medium | 8 | 109.28 ms | 110.64 ms | 0.99 |
+| threads | python | large | 8 | 1387.44 ms | 805.08 ms | 1.72 |
+| threads | go | medium | 8 | 143.58 ms | 119.15 ms | 1.21 |
+| threads | go | large | 8 | 1512.10 ms | 898.76 ms | 1.68 |
+| threads | typescript | medium | 16 | 309.11 ms | 243.90 ms | 1.27 |
+| threads | typescript | large | 16 | 3402.99 ms | 1947.35 ms | 1.75 |
+| threads | python | medium | 16 | 251.20 ms | 250.28 ms | 1.00 |
+| threads | python | large | 16 | 2681.17 ms | 1579.62 ms | 1.70 |
+| threads | go | medium | 16 | 325.29 ms | 265.91 ms | 1.22 |
+| threads | go | large | 16 | 2963.65 ms | 1689.30 ms | 1.75 |
+
+### Processes in the same CPU cgroup (0.49)
+
+| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |
+|---|---|---|---|---|---|---|
+| processes | typescript | medium | 0 | 16.97 ms | 10.10 ms | 1.68 |
+| processes | typescript | large | 0 | 189.49 ms | 113.90 ms | 1.66 |
+| processes | python | medium | 0 | 12.87 ms | 8.87 ms | 1.45 |
+| processes | python | large | 0 | 154.18 ms | 93.87 ms | 1.64 |
+| processes | go | medium | 0 | 14.56 ms | 9.91 ms | 1.47 |
+| processes | go | large | 0 | 173.97 ms | 103.08 ms | 1.69 |
+| processes | typescript | medium | 4 | 77.12 ms | 53.17 ms | 1.45 |
+| processes | typescript | large | 4 | 856.04 ms | 508.15 ms | 1.68 |
+| processes | python | medium | 4 | 57.51 ms | 36.97 ms | 1.56 |
+| processes | python | large | 4 | 650.17 ms | 402.62 ms | 1.61 |
+| processes | go | medium | 4 | 63.78 ms | 53.85 ms | 1.18 |
+| processes | go | large | 4 | 723.35 ms | 443.40 ms | 1.63 |
+| processes | typescript | medium | 8 | 144.06 ms | 94.25 ms | 1.53 |
+| processes | typescript | large | 8 | 1675.58 ms | 972.93 ms | 1.72 |
+| processes | python | medium | 8 | 109.72 ms | 102.18 ms | 1.07 |
+| processes | python | large | 8 | 1299.41 ms | 844.02 ms | 1.54 |
+| processes | go | medium | 8 | 156.55 ms | 115.64 ms | 1.35 |
+| processes | go | large | 8 | 1402.12 ms | 858.11 ms | 1.63 |
+| processes | typescript | medium | 16 | 326.99 ms | 213.83 ms | 1.53 |
+| processes | typescript | large | 16 | 3361.25 ms | 2010.76 ms | 1.67 |
+| processes | python | medium | 16 | 235.43 ms | 169.77 ms | 1.39 |
+| processes | python | large | 16 | 2526.92 ms | 1517.03 ms | 1.67 |
+| processes | go | medium | 16 | 272.09 ms | 194.97 ms | 1.40 |
+| processes | go | large | 16 | 2968.79 ms | 1746.51 ms | 1.70 |
+
+### Processes in a separate CPU cgroup (0.47)
+
+YONK_SWEEP_SPAWN_PREFIX pointed to a script that wrote its PID to
+`/sys/fs/cgroup/cpu/sweep/cgroup.procs`, checked `/proc/self/cgroup`
+and ran `exec "$@"`. All 112 launches verified membership in that
+cgroup v1 group (1024 CPU shares). The benchmark stayed in the root group.
+
+At 8× spinners threads gained 1.11–1.29×. The one-minute average lagged
+the steps. A sample of `/proc/loadavg` reached 32.52 (over 8×) during
+the 16× stage, where ratios ranged from 1.00 to 1.25. The system-wide
+guard would select serial at that point even though parallel parsing
+still helped in most cells. This limitation calls for measuring CPU
+pressure within the cgroup before considering a higher cutoff.
+
+| kind | lang | size | load (x cores) | merge_serial | merge (threads) | serial / threads |
+|---|---|---|---|---|---|---|
+| processes | typescript | medium | 0 | 19.15 ms | 13.70 ms | 1.40 |
+| processes | typescript | large | 0 | 208.77 ms | 137.33 ms | 1.52 |
+| processes | python | medium | 0 | 20.32 ms | 12.91 ms | 1.57 |
+| processes | python | large | 0 | 200.79 ms | 118.03 ms | 1.70 |
+| processes | go | medium | 0 | 20.13 ms | 11.64 ms | 1.73 |
+| processes | go | large | 0 | 227.68 ms | 123.99 ms | 1.84 |
+| processes | typescript | medium | 4 | 19.38 ms | 17.21 ms | 1.13 |
+| processes | typescript | large | 4 | 221.48 ms | 180.17 ms | 1.23 |
+| processes | python | medium | 4 | 12.72 ms | 11.24 ms | 1.13 |
+| processes | python | large | 4 | 160.62 ms | 126.78 ms | 1.27 |
+| processes | go | medium | 4 | 20.38 ms | 18.22 ms | 1.12 |
+| processes | go | large | 4 | 180.61 ms | 148.49 ms | 1.22 |
+| processes | typescript | medium | 8 | 17.00 ms | 14.24 ms | 1.19 |
+| processes | typescript | large | 8 | 197.42 ms | 157.76 ms | 1.25 |
+| processes | python | medium | 8 | 12.67 ms | 11.44 ms | 1.11 |
+| processes | python | large | 8 | 147.86 ms | 114.38 ms | 1.29 |
+| processes | go | medium | 8 | 14.75 ms | 13.15 ms | 1.12 |
+| processes | go | large | 8 | 177.06 ms | 156.25 ms | 1.13 |
+| processes | typescript | medium | 16 | 22.71 ms | 19.25 ms | 1.18 |
+| processes | typescript | large | 16 | 248.62 ms | 200.11 ms | 1.24 |
+| processes | python | medium | 16 | 12.25 ms | 12.24 ms | 1.00 |
+| processes | python | large | 16 | 179.97 ms | 143.47 ms | 1.25 |
+| processes | go | medium | 16 | 16.85 ms | 15.60 ms | 1.08 |
+| processes | go | large | 16 | 185.10 ms | 166.33 ms | 1.11 |
+
+## 2026-12-21: all 20 repos on one build, main c0f86749 (bead yonk-dpa4)
+
+Setup: same 20 repos and pinned commits as before, newest 300 merges each,
+`bench/run.sh --limit 300 --prune --yonk target/release/yonk` with one
+release build of main `c0f86749`, fresh clones, no `--why`/`--tools`. Every
+repo is `ok`; no entry is spliced in from an older run. Git's side is
+unchanged (5,989 merges, 849 conflicted files), so the pins held.
+
+- **Removed 265 to 284 of 849 (33.4%)**, added 0 on all 20 repos, caught
+  breaks 4, merges left conflicted 332 to 235 for Yonk (239 before).
+- Per repo removed (old to new): express 155 to 161, flask 19 to 24,
+  prometheus 6 to 12, Chart.js 3 to 5, ipython 1 to 2, socket.io 10 to 9
+  (`yonk bench compare` marks that one a regression; its `test/socket.io.js`
+  candidate also dropped out). The other 14 repos are unchanged. Code files
+  removed 48 to 61 of 339.
+- Human match: 165 exact and 8 ignoring whitespace of the 284, 111 differ
+  (18 order only, 46 human-only edits, 47 content, 8 whitespace counted in
+  the match).
+- **False clean merges: one open.** The new content candidates were opened
+  at their commits. Chart.js `core.legend.js` (a side dropped an unused
+  `legendHeight`) and `core.title.js` (a comment) are harmless.
+  pallets/flask `daca74d93a0e` `tests/test_basic.py` is real: git conflicts,
+  Yonk merges clean and keeps 9 uses of `request_ctx` (a deprecated alias of
+  `app_ctx` after the other side merged them) that the human merge changed.
+  It is listed in `false_clean_merges_known` and filed as a follow-up bead.
 
 ## 2026-12-18: Luxon selection after the formatter lookup fix (yonk-3oyz)
 

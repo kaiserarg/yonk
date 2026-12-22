@@ -1,7 +1,7 @@
 //! Heads-up scan (bead yonk-dff.28.3): turn this worktree's contract changes
 //! into notes for the agents whose code uses the changed entities.
 //!
-//! [`scan`] works in four steps:
+//! The CLI combines [`scan`] (steps 1–4) with [`scan_incoming`] (step 5).
 //!
 //! 1. **Changes.** This worktree's tip plus its uncommitted edits, against
 //!    the merge base of `HEAD` with the default branch: one `git diff
@@ -45,10 +45,13 @@
 //!    counts as a use, so most are code the change does not touch, and the
 //!    sender's own compiler and tests cover its own struct.
 //!
-//! Each hit becomes one [`Note`] per (changed entity, using entity), for the
-//! target's agent: the agent of a live claim on that branch, else the
-//! worktree's `yonk.agent` setting in its `config.worktree`, else the
-//! worktree path (for a branch without a worktree: the branch name).
+//! 5. **Incoming notes.** Check this worktree’s changed callers against other
+//!    worktrees’ changes, including callers added after the sender scanned.
+//!
+//! Each hit becomes one [`Note`] per (changed entity, using entity).
+//! For senders and recipients, the first live branch claim wins unless it
+//! names the worktree itself. Otherwise use the worktree's `yonk.agent`,
+//! then its path. Branches without worktrees use the claim or branch name.
 //!
 //! # Failure
 //!
@@ -193,14 +196,13 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
         changes: &report.changes,
         opts,
         from_branch: &my_branch,
-        claims: &claims,
     };
 
     // 3 and 4, one thread per target plus one for the self scan.
     let (results, mine) = std::thread::scope(|s| {
         let handles: Vec<_> = targets
             .iter()
-            .map(|src| s.spawn(|| ctx.target(src)))
+            .map(|src| s.spawn(|| ctx.target(src, &agent_for(&claims, src))))
             .collect();
         let mine = s.spawn(|| ctx.self_notes());
         let results: Vec<Result<Vec<Note>, String>> = handles
@@ -229,6 +231,67 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
         .notes
         .sort_by(|a, b| (&a.to_agent, &a.id).cmp(&(&b.to_agent, &b.id)));
     report.self_notes.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(report)
+}
+
+/// Notes for callers written in this worktree and any sender failures.
+#[derive(Debug, Default)]
+pub struct IncomingReport {
+    pub notes: Vec<Note>,
+    pub warnings: Vec<String>,
+}
+
+/// Look for changes that other worktrees made before our callers existed.
+pub fn scan_incoming(opts: &ScanOptions) -> Result<IncomingReport, ScanError> {
+    let disc = radar::discover(&opts.repo)?;
+    let (_, default_tip) = default_branch(&disc.top, opts.default_branch.as_deref())?;
+    let target = Source {
+        kind: SourceKind::Worktree,
+        branch: disc.my_branch.unwrap_or_else(|| "(detached)".into()),
+        worktree: Some(disc.top),
+        tip: disc.head,
+    };
+    let mut report = IncomingReport::default();
+    let claims = radar::live_claims(Path::new(&disc.common), opts.now, &mut report.warnings);
+    let check = |src: &Source, top: &Path| {
+        let warn = |e: RadarError| format!("worktree {}: {e}", src.branch);
+        let base = merge_base(top, &src.tip, &default_tip).map_err(warn)?;
+        let changes = my_changes(top, &base).map_err(warn)?;
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sender = ScanOptions {
+            repo: top.to_owned(),
+            agent: agent_for(&claims, src),
+            ..opts.clone()
+        };
+        Ctx {
+            top,
+            default_tip: &default_tip,
+            wanted: &Wanted::from_changes(&changes),
+            changes: &changes,
+            opts: &sender,
+            from_branch: &src.branch,
+        }
+        .target(&target, &opts.agent)
+    };
+    // Discovery already excludes our own canonical worktree path.
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for src in &disc.sources {
+            if let Some(top) = &src.worktree {
+                handles.push(scope.spawn(|| check(src, top)));
+            }
+        }
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(notes)) => report.notes.extend(notes),
+                Ok(Err(w)) => report.warnings.push(w),
+                Err(_) => report.warnings.push("heads-up thread panicked".into()),
+            }
+        }
+    });
+    report.notes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(report)
 }
 
@@ -570,7 +633,6 @@ struct Ctx<'a> {
     changes: &'a [ScannedChange],
     opts: &'a ScanOptions,
     from_branch: &'a str,
-    claims: &'a [Claim],
 }
 
 /// A use of a changed entity in one file version.
@@ -589,7 +651,7 @@ struct Use {
 const TOP_LEVEL: &str = "(top level)";
 
 impl Ctx<'_> {
-    fn target(&self, src: &Source) -> Result<Vec<Note>, String> {
+    fn target(&self, src: &Source, agent: &str) -> Result<Vec<Note>, String> {
         let label = match src.kind {
             SourceKind::Worktree => "worktree",
             _ => "branch",
@@ -656,7 +718,7 @@ impl Ctx<'_> {
         names_in.extend(hits.iter().map(|p| format!("{base}:{p}")));
         let mut blobs = cat_blobs(self.top, names_in.into_iter()).map_err(warn)?;
         let base_blobs = blobs.split_off(blobs.len() - hits.len());
-        let agent = self.agent_for(src);
+
         let hier = match &src.worktree {
             Some(wt) => Hierarchy::new(self.wanted, wt, None),
             None => Hierarchy::new(self.wanted, self.top, Some(&src.tip)),
@@ -681,7 +743,7 @@ impl Ctx<'_> {
                 if old.unchanged(&u) {
                     continue;
                 }
-                notes.push(self.note(&agent, path, &u));
+                notes.push(self.note(agent, path, &u));
             }
         }
         Ok(notes)
@@ -760,19 +822,28 @@ impl Ctx<'_> {
             self.opts.now,
         )
     }
+}
 
-    /// The agent of a target: a live claim on its branch, else its
-    /// worktree's `yonk.agent`, else the worktree path (the branch name for
-    /// a branch without a worktree).
-    fn agent_for(&self, src: &Source) -> String {
-        if let Some(c) = self.claims.iter().find(|c| c.branch == src.branch) {
-            return c.agent.clone();
-        }
-        match &src.worktree {
-            Some(wt) => worktree_agent(wt).unwrap_or_else(|| wt.display().to_string()),
-            None => src.branch.clone(),
-        }
+/// Auto-claims can spell the same worktree path through a symlink.
+fn is_path_id(agent: &str, wt: &Path) -> bool {
+    if agent.is_empty() {
+        return false;
     }
+    let path = Path::new(agent);
+    path == wt || matches!((path.canonicalize(), wt.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Prefer the first live claim unless it identifies the worktree by path.
+/// Fall back to `yonk.agent`, then the path, or the branch name without a worktree.
+fn agent_for(claims: &[Claim], src: &Source) -> String {
+    let claim = claims.iter().find(|c| c.branch == src.branch);
+    let Some(wt) = &src.worktree else {
+        return claim.map_or_else(|| src.branch.clone(), |c| c.agent.clone());
+    };
+    if let Some(c) = claim.filter(|c| !is_path_id(&c.agent, wt)) {
+        return c.agent.clone();
+    }
+    worktree_agent(wt).unwrap_or_else(|| wt.display().to_string())
 }
 
 /// `yonk.agent` from a worktree's own `config.worktree`, if set.
@@ -1996,6 +2067,129 @@ mod tests {
             now: 1_000,
             default_branch: None,
         }
+    }
+
+    #[test]
+    fn path_ids_match_only_the_same_worktree() {
+        let tmp = TempDir::new("path-id");
+        let wt = tmp.join("wt");
+        let other = tmp.join("other");
+        std::fs::create_dir(&wt).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&wt, tmp.join("alias")).unwrap();
+        for (agent, expected) in [
+            (wt.display().to_string(), true),
+            (format!("{}/", wt.display()), true),
+            #[cfg(unix)]
+            (tmp.join("alias").display().to_string(), true),
+            ("agent-a".into(), false),
+            (String::new(), false),
+            (other.display().to_string(), false),
+        ] {
+            assert_eq!(is_path_id(&agent, &wt), expected, "{agent:?}");
+        }
+    }
+
+    #[test]
+    fn incoming_sender_claim_by_path_resolves_to_yonk_agent() {
+        use crate::claims::{Board, Target};
+
+        let tmp = TempDir::new("claim-agent");
+        let (repo, paths) = fixture(
+            &tmp,
+            &[("text.py", "def slug(s):\n    return s.lower()\n")],
+            &[("a", &[]), ("b", &[])],
+        );
+        let (a, b) = (&paths[0], &paths[1]);
+        git(a, &["config", "extensions.worktreeConfig", "true"]);
+        git(a, &["config", "--worktree", "yonk.agent", "agent-a"]);
+        git(b, &["config", "--worktree", "yonk.agent", "agent-b"]);
+        write(a, &[("text.py", "def slugify(s):\n    return s.lower()\n")]);
+        write(
+            b,
+            &[(
+                "urls.py",
+                "from text import slug\ndef post_url(s):\n    return slug(s)\n",
+            )],
+        );
+        let receiver = ScanOptions {
+            agent: "agent-b".into(),
+            ..opts(b)
+        };
+        let board = Board::for_git_dir(&repo.join(".git"));
+        let claim = |agent: &str, branch: &str, path: &str| {
+            board
+                .claim(
+                    agent,
+                    branch,
+                    &[Target {
+                        path: path.into(),
+                        symbol: None,
+                    }],
+                    3600,
+                    false,
+                    receiver.now,
+                )
+                .unwrap();
+        };
+        let sender = a.to_str().unwrap();
+        claim(sender, "agent/a", "text.py");
+        claim(b.to_str().unwrap(), "agent/b", "urls.py");
+        let incoming = scan_incoming(&receiver).unwrap();
+        assert_eq!(incoming.notes[0].from_agent, "agent-a");
+        let outgoing = scan(&opts(a)).unwrap();
+        assert_eq!(outgoing.notes[0].to_agent, "agent-b");
+        assert_eq!(incoming.notes[0].id, outgoing.notes[0].id);
+
+        assert_eq!(board.release(sender, &[], receiver.now).unwrap(), 1);
+        claim("named", "agent/a", "text.py");
+        assert_eq!(
+            scan_incoming(&receiver).unwrap().notes[0].from_agent,
+            "named"
+        );
+    }
+
+    #[test]
+    fn incoming_late_caller_matches_push() {
+        let tmp = TempDir::new("incoming");
+        let caller = "from text import slug\ndef post_url(s):\n    return slug(s)\n";
+        let (repo, paths) = fixture(
+            &tmp,
+            &[
+                ("text.py", "def slug(s):\n    return s.lower()\n"),
+                ("old.py", caller),
+            ],
+            &[("a", &[]), ("b", &[])],
+        );
+        let (a, b) = (&paths[0], &paths[1]);
+        let receiver = ScanOptions {
+            agent: "b".into(),
+            ..opts(b)
+        };
+        let empty = || {
+            let r = scan_incoming(&receiver).unwrap();
+            assert!(r.warnings.is_empty() && r.notes.is_empty(), "{r:?}");
+        };
+        empty();
+        git(a, &["config", "extensions.worktreeConfig", "true"]);
+        git(a, &["config", "--worktree", "yonk.agent", "agent-a"]);
+        write(a, &[("text.py", "def slugify(s):\n    return s.lower()\n")]);
+        empty(); // Only the inherited caller exists.
+        write(b, &[("urls.py", caller)]);
+        let r = scan_incoming(&receiver).unwrap();
+        assert!(r.warnings.is_empty());
+        assert_eq!(r.notes.len(), 1);
+        let note = &r.notes[0];
+        assert_eq!(note.from_agent, "agent-a");
+        assert_eq!(note.to_agent, "b");
+        assert_eq!(note.target.entity, "urls.py::post_url");
+        let push = scan(&opts(a)).unwrap();
+        assert_eq!(push.self_notes.len(), 1);
+        assert_eq!(note.id, push.notes[0].id);
+        commit(a, "rename");
+        git(&repo, &["worktree", "remove", a.to_str().unwrap()]);
+        empty(); // The branch still exists without a worktree.
     }
 
     fn summary(notes: &[Note]) -> Vec<(String, String, String, String)> {

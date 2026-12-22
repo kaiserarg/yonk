@@ -1796,6 +1796,47 @@ class HeadsupHooks(Base):
     CURSOR = {"version": 1, "hooks": {"preToolUse": [{"command": "python3 .cursor/hooks/yonk-radar.py"},
                                                      {"command": "yonk headsup --from-hook"}]}}
 
+    def test_parent_identity_does_not_override_worktree(self):
+        with unittest.mock.patch.dict(os.environ, YONK_AGENT_ID="same", YONK_AGENT="same"):
+            env = sb.make_env(Path(self.dir), None)
+        self.assertNotIn("YONK_AGENT_ID", env)
+        self.assertNotIn("YONK_AGENT", env)
+
+    @unittest.skipUnless(YONK, "build yonk with cargo build -p yonk")
+    def test_restored_init_hooks_count(self):
+        root = Path(self.dir)
+        env = sb.make_env(root, YONK)
+        repo = root / "main"
+        sb.git(root, env, "init", "-q", str(repo))
+        sb.git(repo, env, "commit", "--allow-empty", "-qm", "base")
+        sb.run(["yonk", "init", "--agent", "--harness", sb.AGENT_TEMPLATES["claude"]["harness"]], repo, env)
+        sb.commit_all(repo, env, "install")
+        sb.check_tracked_hooks(repo, env)
+        self.assertEqual(sb.count_headsup_hooks(repo), 3)
+        hooks = json.loads((repo / ".claude/settings.json").read_text())["hooks"]
+        command = 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/yonk-headsup.py"'
+        for event, matcher in (("PostToolUse", "Edit|MultiEdit|Write"),
+                               ("PreToolUse", "*"), ("UserPromptSubmit", None)):
+            self.assertTrue(any(group.get("matcher") == matcher and
+                                any(h.get("command") == command for h in group["hooks"])
+                                for group in hooks[event]), event)
+
+    def test_only_worktree_hooks_count(self):
+        root = Path(self.dir)
+        env = sb.make_env(root, None)
+        main = root / "main"
+        sb.git(root, env, "init", "-q", str(main))
+        sb.git(main, env, "commit", "--allow-empty", "-qm", "base")
+        (main / ".claude").mkdir()
+        (main / ".claude/settings.json").write_text(json.dumps(self.CLAUDE))
+        trees = {}
+        for name, expected in (("before", 0), ("after", 3), ("another", 3)):
+            trees[name] = root / name
+            sb.git(main, env, "worktree", "add", "--detach", str(trees[name]))
+            self.assertEqual(sb.headsup_hooks_seen(trees), expected)
+            if name == "before":
+                sb.commit_all(main, env, "install")
+
     def test_off_strips_only_the_headsup_hooks_and_counts_them(self):
         repo = Path(self.dir)
         for rel, doc in ((".claude/settings.json", self.CLAUDE), (".cursor/hooks.json", self.CURSOR)):
@@ -1826,6 +1867,34 @@ class HeadsupHooks(Base):
 
 
 class HeadsupCli(Base):
+    def require_hooks(self, script):
+        root = Path(self.dir)
+        yonk = root / "yonk"
+        yonk.write_text("#!/bin/sh\nset -e\n" + script)
+        yonk.chmod(0o755)
+        with unittest.mock.patch.object(sb, "run_agent") as agent:
+            rc, _, err = run_main("run", "--agent", "claude", "--yonk", str(yonk),
+                                  "--tasks", str(sb.INTERFACE), "--pair", "py-rename-helper",
+                                  "--no-baseline", "--require-hooks", "--headsup", "on",
+                                  "--out", str(root / "results.jsonl"))
+            agent.assert_not_called()
+        self.assertNotEqual(rc, 0)
+        return err
+
+    def test_require_hooks_stops_before_git_or_yonk_agents(self):
+        self.assertIn("no heads-up hooks", self.require_hooks("exit 0"))
+
+    def test_ignored_hook_files_fail_preflight(self):
+        for ignored in (".claude/hooks/", ".claude/settings.local.json"):
+            with self.subTest(ignored):
+                err = self.require_hooks("""
+mkdir -p .claude/hooks
+touch .claude/hooks/yonk-headsup.py
+echo '{"hooks":{"Edit":[{"command":"python3 .claude/hooks/yonk-headsup.py"}]}}' > .claude/settings.local.json
+echo %s >> .gitignore
+""" % ignored)
+                self.assertIn("hook files missing from git index: " + ignored, err)
+
     def test_bad_headsup_arguments_exit_2(self):
         for argv, msg in ((["--headsup", "maybe"], "--headsup"), (["--headsup", "on", "--modes", "git"], "add yonk"),
                           (["--headsup", "on,on"], "--headsup")):

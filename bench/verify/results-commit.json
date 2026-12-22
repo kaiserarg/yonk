@@ -2342,18 +2342,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.481
+            "seconds": 5.982
           },
-          "selection_seconds": 0.046,
+          "selection_seconds": 0.055,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.262
+            "seconds": 3.443
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.619
+            "seconds": 2.867
           },
           "selection": {
             "mode": "selected",
@@ -2429,18 +2429,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.886
+            "seconds": 3.21
           },
-          "selection_seconds": 0.04,
+          "selection_seconds": 0.054,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.771
+            "seconds": 2.644
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.5
+            "seconds": 2.66
           },
           "selection": {
             "mode": "selected",
@@ -2514,18 +2514,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.606
+            "seconds": 3.795
           },
-          "selection_seconds": 0.045,
+          "selection_seconds": 0.06,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.665
+            "seconds": 2.553
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.762
+            "seconds": 2.876
           },
           "selection": {
             "mode": "selected",
@@ -2601,18 +2601,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.677
+            "seconds": 3.581
           },
-          "selection_seconds": 0.055,
+          "selection_seconds": 0.061,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.708
+            "seconds": 2.661
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.642
+            "seconds": 2.762
           },
           "selection": {
             "mode": "selected",
@@ -2688,18 +2688,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.806
+            "seconds": 3.057
           },
-          "selection_seconds": 0.044,
+          "selection_seconds": 0.058,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.821
+            "seconds": 2.739
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.607
+            "seconds": 2.765
           },
           "selection": {
             "mode": "selected",
@@ -2775,18 +2775,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.54
+            "seconds": 3.334
           },
-          "selection_seconds": 0.052,
+          "selection_seconds": 0.062,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.572
+            "seconds": 2.871
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.669
+            "seconds": 2.577
           },
           "selection": {
             "mode": "selected",
@@ -2862,18 +2862,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.657
+            "seconds": 3.369
           },
-          "selection_seconds": 0.046,
+          "selection_seconds": 0.061,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.602
+            "seconds": 2.882
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.563
+            "seconds": 2.826
           },
           "selection": {
             "mode": "selected",
@@ -2949,18 +2949,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.681
+            "seconds": 3.224
           },
-          "selection_seconds": 0.064,
+          "selection_seconds": 0.039,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.613
+            "seconds": 2.925
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 4.082
+            "seconds": 2.68
           },
           "selection": {
             "mode": "selected",
@@ -3034,21 +3034,21 @@
         "verify_flaky": 0,
         "missed_units": 0,
         "verify_only_failures": 0,
-        "full_seconds": 23.01,
-        "verify_seconds": 22.44,
-        "saved_pct": 2.5,
+        "full_seconds": 22.72,
+        "verify_seconds": 22.01,
+        "saved_pct": 3.1,
         "speedup": 1.03,
-        "median_full_seconds": 2.74,
-        "median_verify_seconds": 2.63,
-        "median_selection_seconds": 0.05,
+        "median_full_seconds": 2.8,
+        "median_verify_seconds": 2.76,
+        "median_selection_seconds": 0.06,
         "modes": {
           "selected": 8
         },
         "mean_selected_fraction": 0.927
       },
-      "run": "20261217T212221Z",
+      "run": "20261221T212456Z",
       "yonk": "yonk 0.0.1",
-      "yonk_commit": "c9f529e6"
+      "yonk_commit": "befdbc6c"
     }
   ],
   "totals": {
@@ -3061,12 +3061,12 @@
     "verify_flaky": 0,
     "missed_units": 0,
     "verify_only_failures": 1,
-    "full_seconds": 1282.81,
-    "verify_seconds": 571.66,
-    "saved_pct": 55.4,
-    "speedup": 2.24,
+    "full_seconds": 1282.51,
+    "verify_seconds": 571.23,
+    "saved_pct": 55.5,
+    "speedup": 2.25,
     "median_full_seconds": 20.52,
-    "median_verify_seconds": 3.73,
+    "median_verify_seconds": 3.13,
     "median_selection_seconds": 0.08,
     "modes": {
       "full": 6,

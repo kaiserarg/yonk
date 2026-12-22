@@ -1006,6 +1006,7 @@ fn big_versions_parse_on_helper_threads_and_small_ones_inline() {
 fn threads_pay_only_for_big_sources_on_spare_cores() {
     let big = PARALLEL_MIN_BYTES;
     let small = PARALLEL_MIN_BYTES - 1;
+    let m = MAX_LOAD_PER_CORE;
     // (total bytes, cores, load average, threads?)
     let cases: &[(usize, Option<usize>, Option<f64>, bool)] = &[
         // Size: small merges stay serial whatever the machine.
@@ -1019,13 +1020,12 @@ fn threads_pay_only_for_big_sources_on_spare_cores() {
         (big, Some(0), Some(0.0), false),
         (big, Some(2), Some(0.0), true),
         // Load: threads only below MAX_LOAD_PER_CORE per core.
-        (big, Some(4), Some(1.5), true),
-        (big, Some(4), Some(3.99), true),
-        (big, Some(4), Some(4.0), false),
-        (big, Some(4), Some(16.0), false),
-        (big, Some(2), Some(1.9), true),
-        (big, Some(2), Some(2.5), false),
-        (big, Some(64), Some(40.0), true),
+        (big, Some(4), Some(4.0), true),
+        (big, Some(4), Some(31.99), true),
+        (big, Some(4), Some(32.0), false),
+        (big, Some(2), Some(16.0), false),
+        (big, Some(2), Some(2.5 * m), false),
+        (big, Some(64), Some(40.0 * m), true),
         // Load unknown or garbage: keep the threads (the behaviour before
         // the load check), never panic.
         (big, Some(4), None, true),

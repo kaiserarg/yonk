@@ -383,6 +383,52 @@ pub fn introduced_clash(ours: &str, theirs: &str, merged: &str) -> Option<String
     Some(dotted(&path))
 }
 
+/// Full item paths in file order. Array elements have no unique key path,
+/// including subtables reopened after an unrelated header.
+fn item_paths(text: &str) -> Option<Vec<Vec<String>>> {
+    let units = units(&keyed::lines(text))?;
+    let arrays: HashSet<_> = units
+        .iter()
+        .filter(|u| u.kind == Def::Array)
+        .map(|u| u.path.as_slice())
+        .collect();
+    let mut table = &[][..];
+    let mut paths = Vec::new();
+    for u in &units {
+        if u.kind != Def::Item {
+            table = &u.path;
+            continue;
+        }
+        let path = [table, u.path.as_slice()].concat();
+        if !(1..=path.len()).any(|n| arrays.contains(&path[..n])) {
+            paths.push(path);
+        }
+    }
+    Some(paths)
+}
+
+/// First base key that the line merge retained despite a deletion.
+pub fn restored_deletion(base: &str, ours: &str, theirs: &str, merged: &str) -> Option<String> {
+    let keys = |text: &str| Some(item_paths(text)?.into_iter().collect::<HashSet<_>>());
+    let base = keys(base)?;
+    let ours = keys(ours)?;
+    let theirs = keys(theirs)?;
+    item_paths(merged)?
+        .into_iter()
+        .find(|p| base.contains(p) && (!ours.contains(p) || !theirs.contains(p)))
+        .map(|p| dotted(&p))
+}
+
+/// A line under a deleted or renamed header can land at a path neither side wrote.
+pub fn relocated_key(ours: &str, theirs: &str, merged: &str) -> Option<String> {
+    let mut known: HashSet<_> = item_paths(ours)?.into_iter().collect();
+    known.extend(item_paths(theirs)?);
+    item_paths(merged)?
+        .into_iter()
+        .find(|p| !known.contains(p))
+        .map(|p| dotted(&p))
+}
+
 /// `path` written back as a TOML dotted key, so the report names the key as
 /// the file spells it: bare segments as they are, any other segment quoted
 /// (`'...'` when it holds a `"`; a segment never holds both quotes, since
@@ -1151,6 +1197,60 @@ mod tests {
     /// whole-file conflict and counted, also where the key-level merge
     /// cannot read the file (a multi-line string).
     #[test]
+    fn relocated_key_cases() {
+        for (a, b, m, want) in [
+            (
+                "[u]\n",
+                "[t]\nk0 = 0\nk1 = 1\n[u]\n",
+                "k1 = 1\n[u]\n",
+                Some("k1"),
+            ),
+            (
+                "[t]\r\n",
+                "[t]\r\n[u]\r\nz = 1\r\n",
+                "[t]\r\nz = 1\r\n",
+                Some("t.z"),
+            ),
+            ("[t]\nx=1\n", "[u]\ny=2\n", "[t]\nx=1\n[u]\ny=2\n", None),
+            ("x=1\n", "y=2\n", "x=1\ny=2\n", None),
+            ("[[bin]]\nx=1\n", "[[bin]]\ny=2\n", "[[bin]]\nz=3\n", None),
+            ("d.x = 1\n", "", "[d]\nx = 1\n", None),
+            ("bad = [\n", "", "x=1\n", None),
+        ] {
+            for (ours, theirs) in [(a, b), (b, a)] {
+                assert_eq!(relocated_key(ours, theirs, m).as_deref(), want, "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn table_deleted_member_added_is_a_conflict() {
+        for head in ["", "notes = \"\"\"\nz = 3\n[a]\n\"\"\"\n"] {
+            // Separate the edits with a shared blank line so the line merge is clean.
+            let base = format!("{head}[t]\nk0 = 0\n\n[u]\n");
+            let deleted = format!("{head}\n[u]\n");
+            let added = format!("{head}[t]\nk0 = 0\n\nk1 = 1\n[u]\n");
+            for (ours, theirs) in [(&deleted, &added), (&added, &deleted)] {
+                let r = crate::merge::merge_files_report(
+                    std::path::Path::new("Cargo.toml"),
+                    &base,
+                    ours,
+                    theirs,
+                    &Default::default(),
+                )
+                .unwrap();
+                assert_eq!(r.outcome.conflicts(), 1);
+                assert_eq!(r.line_conflicts, Some(0));
+                assert!(r.refused_clean && r.config_clash.is_none() && r.config_break.is_none());
+                assert_eq!(r.breaks, 0);
+                assert!(r.outcome.text().starts_with(
+                    "<<<<<<< ours (yonk: git's line merge moves TOML key `k1` into another table)\n"
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn git_duplicate_key_is_a_break() {
         // Lines inside a multi-line string that look like a key and a table.
         let ml = "notes = \"\"\"\nz = 3\n[a]\n\"\"\"\n";
@@ -1278,6 +1378,26 @@ mod tests {
     /// What the break check calls invalid TOML, and what it leaves alone:
     /// only definitions TOML forbids, never a clash a side already had, and
     /// nothing in a file it cannot read.
+    #[test]
+    fn restored_deletion_flags_only_deleted_keys() {
+        let base = "[t]\nk0 = 0\nk1 = 1\n";
+        let moved = "[t]\nk1 = 1\nk0 = 2\n";
+        let deleted = "[t]\nk1 = 1\n";
+        let array = "[[bin]]\nx = 1\n[bin.sub]\ny = 2\n";
+        for (b, o, t, m, expected) in [
+            (base, moved, deleted, moved, Some("t.k0")),
+            (base, deleted, moved, moved, Some("t.k0")),
+            (base, "", "", moved, Some("t.k1")),
+            ("d.x = 1\n", "[d]\nx = 1\n", "d.x = 1\n", "d.x = 1\n", None),
+            (array, "", array, array, None),
+            (base, "words\n", deleted, moved, None),
+            (base, moved, base, moved, None),
+            (base, "[u]\nk0 = 0\n", base, "[u]\nk0 = 0\n", None),
+        ] {
+            assert_eq!(restored_deletion(b, o, t, m).as_deref(), expected, "{m:?}");
+        }
+    }
+
     #[test]
     fn introduced_clash_flags_only_invalid_toml() {
         let ok = "a = 1\n";

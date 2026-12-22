@@ -220,8 +220,10 @@ fn insertions_merge(
             .filter(|(_, d)| !**d)
             .map(|(l, _)| *l)
             .collect();
-        // Only blank lines left: ours already added the rest.
-        if kept.iter().any(|l| !l.trim().is_empty()) {
+        // Keep standalone blank lines unless ours filled this gap.
+        // Discard separators left behind by a dropped group.
+        let none_dropped = kept.len() == ts.len();
+        if kept.iter().any(|l| !l.trim().is_empty()) || (none_dropped && og.gaps[g].is_empty()) {
             kept.iter().for_each(|l| out.push_str(l));
         }
         if let Some(l) = b.get(g) {
@@ -596,6 +598,53 @@ mod tests {
             Structured::Clean(s) => s,
             other => panic!("expected clean, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn blank_only_insertion_is_kept() {
+        for flavor in [Flavor::Requirements, Flavor::Ignore] {
+            for (base, ours, theirs, expected) in [
+                ("", "", "\n", "\n"),
+                ("", "\n", "", "\n"),
+                ("a\n", "a\n", "a\n\n", "a\n\n"),
+                ("a\nb\n", "a\nb\n", "a\n\n\nb\n", "a\n\n\nb\n"),
+                ("", "\n", "\n", "\n"),
+            ] {
+                assert_eq!(
+                    clean(merge(flavor, base, ours, theirs)),
+                    expected,
+                    "{flavor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_pin_in_another_gap_leaves_no_separator() {
+        let ours = "requests==2.31.0\nflask==3.0.0\n";
+        let theirs = "flask==3.0.0\n\nrequests==2.31.0\n";
+        assert_eq!(
+            clean(merge(
+                Flavor::Requirements,
+                "requests==2.31.0\n",
+                ours,
+                theirs
+            )),
+            ours
+        );
+    }
+
+    #[test]
+    fn driver_keeps_blank_insertion_in_empty_requirements() {
+        let report = merge_files_report(
+            Path::new("requirements.txt"),
+            "",
+            "",
+            "\n",
+            &MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(report.outcome, MergeOutcome::Clean("\n".into()));
     }
 
     #[test]

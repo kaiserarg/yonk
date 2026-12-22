@@ -954,18 +954,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 6.532
+            "seconds": 6.301
           },
-          "selection_seconds": 0.043,
+          "selection_seconds": 0.047,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 5.298
+            "seconds": 3.357
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.657
+            "seconds": 2.965
           },
           "selection": {
             "mode": "selected",
@@ -1043,18 +1043,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.729
+            "seconds": 2.777
           },
-          "selection_seconds": 0.04,
+          "selection_seconds": 0.048,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 4.027
+            "seconds": 3.473
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.689
+            "seconds": 2.92
           },
           "selection": {
             "mode": "selected",
@@ -1130,18 +1130,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.636
+            "seconds": 2.674
           },
-          "selection_seconds": 0.049,
+          "selection_seconds": 0.07,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.362
+            "seconds": 3.194
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.521
+            "seconds": 2.691
           },
           "selection": {
             "mode": "selected",
@@ -1217,18 +1217,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.553
+            "seconds": 2.332
           },
-          "selection_seconds": 0.039,
+          "selection_seconds": 0.037,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.192
+            "seconds": 2.754
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.274
+            "seconds": 2.537
           },
           "selection": {
             "mode": "selected",
@@ -1306,18 +1306,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.928
+            "seconds": 2.607
           },
-          "selection_seconds": 0.04,
+          "selection_seconds": 0.037,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.954
+            "seconds": 2.94
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.465
+            "seconds": 2.614
           },
           "selection": {
             "mode": "selected",
@@ -1395,18 +1395,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.438
+            "seconds": 2.654
           },
-          "selection_seconds": 0.046,
+          "selection_seconds": 0.051,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.56
+            "seconds": 2.929
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.468
+            "seconds": 2.72
           },
           "selection": {
             "mode": "selected",
@@ -1484,18 +1484,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.612
+            "seconds": 2.661
           },
-          "selection_seconds": 0.037,
+          "selection_seconds": 0.038,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.163
+            "seconds": 2.904
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 2.637
+            "seconds": 2.522
           },
           "selection": {
             "mode": "selected",
@@ -1573,18 +1573,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.571
+            "seconds": 3.008
           },
-          "selection_seconds": 0.029,
+          "selection_seconds": 0.039,
           "full": {
             "passed": false,
             "exit": 1,
-            "seconds": 4.38
+            "seconds": 2.806
           },
           "verify": {
             "passed": false,
             "exit": 1,
-            "seconds": 3.111
+            "seconds": 2.567
           },
           "selection": {
             "mode": "selected",
@@ -1660,18 +1660,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.635
+            "seconds": 2.843
           },
-          "selection_seconds": 0.062,
+          "selection_seconds": 0.065,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 5.424
+            "seconds": 3.613
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.733
+            "seconds": 2.819
           },
           "selection": {
             "mode": "selected",
@@ -1745,18 +1745,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.128
+            "seconds": 2.765
           },
-          "selection_seconds": 0.05,
+          "selection_seconds": 0.078,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.29
+            "seconds": 3.988
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.389
+            "seconds": 3.004
           },
           "selection": {
             "mode": "selected",
@@ -1830,18 +1830,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.578
+            "seconds": 2.756
           },
-          "selection_seconds": 0.043,
+          "selection_seconds": 0.038,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 2.544
+            "seconds": 2.876
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.137
+            "seconds": 2.912
           },
           "selection": {
             "mode": "full",
@@ -1918,18 +1918,18 @@
           "base_full": {
             "passed": true,
             "exit": 0,
-            "seconds": 4.392
+            "seconds": 3.674
           },
-          "selection_seconds": 0.078,
+          "selection_seconds": 0.079,
           "full": {
             "passed": true,
             "exit": 0,
-            "seconds": 4.266
+            "seconds": 3.91
           },
           "verify": {
             "passed": true,
             "exit": 0,
-            "seconds": 3.8
+            "seconds": 2.76
           },
           "selection": {
             "mode": "selected",
@@ -2003,22 +2003,22 @@
         "verify_flaky": 0,
         "missed_units": 0,
         "verify_only_failures": 0,
-        "full_seconds": 46.46,
-        "verify_seconds": 36.88,
-        "saved_pct": 20.6,
-        "speedup": 1.26,
-        "median_full_seconds": 3.76,
-        "median_verify_seconds": 3.12,
-        "median_selection_seconds": 0.04,
+        "full_seconds": 38.74,
+        "verify_seconds": 33.03,
+        "saved_pct": 14.7,
+        "speedup": 1.17,
+        "median_full_seconds": 3.07,
+        "median_verify_seconds": 2.74,
+        "median_selection_seconds": 0.05,
         "modes": {
           "full": 1,
           "selected": 11
         },
         "mean_selected_fraction": 0.93
       },
-      "run": "20261217T212058Z",
+      "run": "20261221T212334Z",
       "yonk": "yonk 0.0.1",
-      "yonk_commit": "c9f529e6"
+      "yonk_commit": "befdbc6c"
     }
   ],
   "totals": {
@@ -2031,12 +2031,12 @@
     "verify_flaky": 0,
     "missed_units": 0,
     "verify_only_failures": 0,
-    "full_seconds": 151.23,
-    "verify_seconds": 92.38,
-    "saved_pct": 38.9,
-    "speedup": 1.64,
-    "median_full_seconds": 5.42,
-    "median_verify_seconds": 3.14,
+    "full_seconds": 143.52,
+    "verify_seconds": 88.53,
+    "saved_pct": 38.3,
+    "speedup": 1.62,
+    "median_full_seconds": 3.99,
+    "median_verify_seconds": 2.76,
     "median_selection_seconds": 0.05,
     "modes": {
       "full": 6,

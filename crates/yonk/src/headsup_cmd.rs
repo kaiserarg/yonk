@@ -186,7 +186,17 @@ fn run_scan(repo: &Repo, cwd: &Path, args: ScanArgs) -> Result<ExitCode> {
         now: now(),
         default_branch: args.default_branch.clone(),
     };
-    let report = scan::scan(&opts)?;
+    let mut report = scan::scan(&opts)?;
+    let incoming = match scan::scan_incoming(&opts) {
+        Ok(r) => {
+            report.warnings.extend(r.warnings);
+            r.notes
+        }
+        Err(e) => {
+            report.warnings.push(format!("incoming scan: {e}"));
+            Vec::new()
+        }
+    };
     for w in &report.warnings {
         eprintln!("warning: {w}");
     }
@@ -205,20 +215,29 @@ fn run_scan(repo: &Repo, cwd: &Path, args: ScanArgs) -> Result<ExitCode> {
     {
         by_agent.entry(&n.to_agent).or_default().push(n.clone());
     }
+    let outgoing = by_agent.get(agent.as_str()).map_or(0, Vec::len);
+    for note in incoming {
+        if only.is_empty() || only.iter().any(|p| in_path(&note.target.entity, p)) {
+            by_agent.entry(&agent).or_default().push(note);
+        }
+    }
+    let mut incoming_added = 0;
     let queue = repo.queue();
     let mut sent: Vec<(String, usize, usize)> = Vec::new(); // (agent, added, found)
     for (to, notes) in &by_agent {
-        let added = if args.dry_run {
-            let known: HashSet<String> = queue.notes(to)?.into_iter().map(|n| n.id).collect();
-            let fresh: HashSet<&str> = notes
-                .iter()
-                .map(|n| n.id.as_str())
-                .filter(|id| !known.contains(*id))
-                .collect();
-            fresh.len()
+        // Keep the queue's atomic added count for each direction, even
+        // when a concurrent sender queues the same note.
+        let (push, pull) = notes.split_at(if *to == agent { outgoing } else { notes.len() });
+        let (pushed, pulled) = if args.dry_run {
+            let mut known: HashSet<String> = queue.notes(to)?.into_iter().map(|n| n.id).collect();
+            let mut fresh =
+                |batch: &[Note]| batch.iter().filter(|n| known.insert(n.id.clone())).count();
+            (fresh(push), fresh(pull))
         } else {
-            queue.enqueue(notes)?
+            (queue.enqueue(push)?, queue.enqueue(pull)?)
         };
+        incoming_added += pulled;
+        let added = pushed + pulled;
         sent.push((to.to_string(), added, notes.len()));
     }
     if args.json {
@@ -232,6 +251,7 @@ fn run_scan(repo: &Repo, cwd: &Path, args: ScanArgs) -> Result<ExitCode> {
                 .filter(|c| only.is_empty() || only.iter().any(|p| path_matches(&c.path, p)))
                 .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
                 .collect::<Vec<_>>(),
+            "incoming": incoming_added,
             "sent": sent.iter().map(|(a, added, found)| json!({
                 "agent": a, "added": added, "found": found, "you": *a == agent,
             })).collect::<Vec<_>>(),

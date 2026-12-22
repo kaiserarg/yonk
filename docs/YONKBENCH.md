@@ -260,6 +260,24 @@ In `yonk` mode:
   get everything else Yonk installs. Nothing is delivered.
 - `--headsup off,on` runs both. `git` mode has no heads-up and runs once.
 
+**Hook preflight.** For a real-agent smoke, use `--agent claude --modes yonk
+--pair py-rename-helper --tasks bench/yonkbench/interface --headsup on
+--require-hooks --jobs 1 --keep` with `run` and a fresh `--out` path.
+YonkBench clears inherited `YONK_AGENT_ID` and `YONK_AGENT` so each worktree
+supplies its own identity. With heads-up on, real-agent setup rejects untracked
+hook configurations and referenced `yonk-headsup.py` scripts. The recorded
+`headsup_hooks` is the highest command count across the agent worktrees.
+By default zero triggers a warning for real agents. With `--require-hooks`,
+any heads-up on episode without installed hooks (including a mock episode)
+stops the run before any agent starts.
+
+To confirm delivery, require a positive hook count, at least one delivered
+cross-agent note. Self-notes are expected while the renamer’s own callers
+still use the old name. Find the note text in the receiving worktree's
+Claude transcript under `~/.claude/projects/` as hook additional context.
+Check both agents' tool calls for direct use of `yonk headsup` or the MCP
+`headsup` tool, since either can account for delivery independently of hooks.
+
 Episodes record `headsup` (`on`, `off`, or null in `git` mode), the notes
 queued for and delivered to other agents (`headsup_notes_queued`,
 `headsup_notes_delivered`, read from the repository's heads-up queue, so a
@@ -367,6 +385,70 @@ several invocations and reported together.
 No real result yet. The first one, on at least 20 task pairs with a real
 agent, will be added here with the exact task set, agent, model, Yonk version
 and the raw results file.
+
+### Heads-up smoke (one pair, not a result)
+
+On 2026-12-21, Claude Code (`claude-opus-5-5`) ran against release-built
+Yonk 0.0.1 (Rust sources at `5f16b15`, bench at `4ff291f`).
+
+```sh
+python3 bench/yonkbench/yonkbench.py run --agent claude --yonk target/release/yonk \
+  --modes yonk --pair py-rename-helper --tasks bench/yonkbench/interface \
+  --headsup on --require-hooks --jobs 1 --keep \
+  --out bench/yonkbench/results/headsup-smoke-claude.jsonl
+```
+
+**Cross-agent delivery failed.** The [episode](../bench/yonkbench/results/headsup-smoke-claude.jsonl)
+recorded 3 hooks, 0 cross-agent notes queued, 0 delivered and 1 self-note.
+Both tasks merged, but the final check flagged two stale uses of `slug` in
+`urls.py`.
+
+The only queue entry had `from_agent` and `to_agent` both set to `rename`.
+Its transcript (`fa47e62c-7e9d-497d-b125-ca7c7dabd698.jsonl`) showed this
+`PreToolUse:Edit` hook output in `additionalContext`:
+
+> agent/rename renamed def slug(s) -> def slugify(s) in text.py; you call it at test_text.py::Slug.test_slug:8
+
+The URLs transcript (`15f4a5bf-ce61-4bd3-8a73-5c8299214dfe.jsonl`) contained
+no such context. Claude denied its direct `mcp__yonk__headsup` request.
+Neither transcript showed a direct `yonk headsup` shell command.
+
+The self-note was expected because the renamer had yet to update its test.
+Sender-only scans missed the late caller because `urls.py` appeared after
+the scan of `text.py` and the next edit scanned only `test_text.py`.
+The receiver now checks its own edited callers for incoming changes.
+A successful rerun needs a positive hook count and a delivered cross-agent note.
+
+#### Rerun (2026-12-21, one pair, not a result)
+
+Claude Code 2.1.353 (`claude-opus-5-5`) ran against release-built Yonk
+0.0.1 at `e47fc19` (same checkout for Rust and bench, last harness change
+`4996115`). The retained workdir was `/tmp/yonkbench-bv72u3u1`.
+
+```sh
+python3 bench/yonkbench/yonkbench.py run --agent claude --yonk target/release/yonk \
+  --modes yonk --pair py-rename-helper --tasks bench/yonkbench/interface \
+  --headsup on --require-hooks --jobs 1 --keep \
+  --out bench/yonkbench/results/headsup-smoke-claude-rerun.jsonl
+```
+
+**The hook delivered the rename to `urls`.** The [rerun episode](../bench/yonkbench/results/headsup-smoke-claude-rerun.jsonl)
+recorded 3 hooks, 1 cross-agent note queued and delivered, and 1 self-note.
+The delivered queue entry named `agent/rename` as the source branch and
+`urls` as the recipient. The sender ID check failed because `from_agent`
+held the absolute path ending in `wt-rename` instead of `rename`.
+
+After creating `urls.py`, the URLs agent received this `additionalContext`
+on `PreToolUse:Write` for `test_urls.py` in `3faf649d-7e03-49df-9680-f6f0089ac3ab.jsonl`:
+
+> agent/rename renamed def slug(s) -> def slugify(s) in text.py; you call it at urls.py::post_url:5
+
+Claude denied the earlier `mcp__yonk__headsup` request. Neither that
+transcript nor the renamer's (`986e2fcc-5f78-4732-930a-4d690427afa2.jsonl`)
+showed a `yonk headsup` shell command. The URLs agent then changed both
+the import and call to `slugify`. This edit is visible in the transcript
+even though the harness's scripted adaptation counter (`headsup_adapted`)
+stayed at 0. Both tasks merged and `final_check_passed` was true.
 
 ### Mock run (not a result)
 

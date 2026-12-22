@@ -108,6 +108,9 @@ use std::time::{Duration, Instant};
 const BIN: &str = env!("CARGO_BIN_EXE_yonk");
 impl Fixture {
     fn hook(&self, wt: &str, name: &str, bin: &str, mode: &str) -> String {
+        self.hook_path(wt, name, bin, mode, "src/billing.ts")
+    }
+    fn hook_path(&self, wt: &str, name: &str, bin: &str, mode: &str, path: &str) -> String {
         let root = test_support::manifest_dir();
         let input = if name == "garbage" {
             name.to_string()
@@ -116,6 +119,7 @@ impl Fixture {
                 "../../integrations/hooks/fixtures/headsup/{name}.json"
             )))
             .unwrap()
+            .replace("src/billing.ts", path)
             .replace("$CWD", &self.dir(wt).to_string_lossy().replace('\\', "/"))
         };
         let mut child = Command::new("python3")
@@ -227,4 +231,26 @@ fn detached_scan() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(f.dir("main/started").exists() && start.elapsed() < Duration::from_millis(1500));
+}
+
+#[test]
+fn claude_late_caller() {
+    let f = Fixture::new("late");
+    f.worktree("a");
+    f.worktree("b");
+    f.write("a", "src/billing.ts", BILLING_A);
+    assert_eq!(f.hook("a", "claude-post-edit", BIN, ""), "");
+    f.empty();
+    f.write("b", "src/cart.ts", CART_B);
+    assert_eq!(
+        f.hook_path("b", "claude-post-edit", BIN, "", "src/cart.ts"),
+        ""
+    );
+    let out = f.hook("b", "claude-pre-tool", BIN, "");
+    let response: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(response["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .contains("charge"));
+    assert_eq!(f.hook("b", "claude-pre-tool", BIN, ""), "");
 }

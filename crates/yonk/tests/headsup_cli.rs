@@ -305,3 +305,34 @@ fn impact_rejects_a_bad_target() {
         assert_eq!(o.status.code(), Some(2), "{t}");
     }
 }
+
+#[test]
+fn late_caller_gets_a_note_from_its_own_scan() {
+    let f = Fixture::new("late");
+    f.write("main", "text.py", "def slug(s):\n    return s.lower()\n");
+    f.commit("main", "slug");
+    f.worktree("a");
+    f.worktree("b");
+    f.write("a", "text.py", "def slugify(s):\n    return s.lower()\n");
+    assert_eq!(stdout(&f.yonk("a", &["headsup", "scan"])), "");
+    f.write(
+        "b",
+        "urls.py",
+        "from text import slug\ndef post_url(s):\n    return slug(s)\n",
+    );
+    let scan = |path| json(&f.yonk("b", &["headsup", "scan", path, "--json"]));
+    assert_eq!(scan("other.py")["incoming"], 0);
+    assert_eq!(scan("urls.py")["incoming"], 1);
+    assert_eq!(scan("urls.py")["incoming"], 0);
+    assert_eq!(stdout(&f.yonk("a", &["headsup", "scan"])), "");
+    let doc = json(&f.yonk("b", &["headsup", "--peek", "--json"]));
+    let notes = doc["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["from_agent"], "a");
+    assert_eq!(notes[0]["to_agent"], "b");
+    let out = stdout(&f.yonk("b", &["headsup", "--agent", "b"]));
+    assert!(
+        out.contains("renamed def slug(s) -> def slugify(s)"),
+        "{out}"
+    );
+}

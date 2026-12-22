@@ -24,8 +24,10 @@
 //!   delimiter (`,`, `;` or a bracket) that neither side changed; edits that
 //!   touch, overlap or sit in one expression (`a.b`, `a + b`) conflict,
 //!   unless both sides made the very same edit;
-//! - an identifier one side removed must not be one the other side added
-//!   (a rename on one side and a new use of the old name on the other).
+//! - a word or literal one side removed must not be one the other side added
+//!   (a rename on one side and a new use of the old name on the other);
+//! - separate edits adding the same value conflict when moves or changed
+//!   delimiter counts make a shared insertion ambiguous.
 //!
 //! Anything that does not qualify returns `None`, and the caller keeps its
 //! line merge with the conflict.
@@ -492,28 +494,50 @@ fn merge_tokens(
             }
         }
     }
-    // A word one side took out must not be one the other side put in.
-    let words = |side: &[(&str, Kind)], hunks: &[&Hunk], removed: bool| -> HashSet<String> {
-        let mut set = HashSet::new();
-        for h in hunks {
-            let old: HashSet<&str> = b[h.a0..h.a1]
-                .iter()
-                .filter(|x| x.1 == Kind::Word)
-                .map(|x| x.0)
-                .collect();
-            let new: HashSet<&str> = side[h.b0..h.b1]
-                .iter()
-                .filter(|x| x.1 == Kind::Word)
-                .map(|x| x.0)
-                .collect();
-            let (from, minus) = if removed { (&old, &new) } else { (&new, &old) };
-            set.extend(from.difference(minus).map(|w| (*w).to_owned()));
+    // A shared deletion can still be one half of a move. Count every
+    // removal, but compare only additions we will apply independently.
+    fn values<'a>(tokens: &[(&'a str, Kind)]) -> HashSet<&'a str> {
+        tokens
+            .iter()
+            .filter(|x| x.1 == Kind::Word || x.0.starts_with(['"', '\'', '`']))
+            .map(|x| x.0)
+            .collect()
+    }
+    let delimiters = |tokens: &[(&str, Kind)]| tokens.iter().filter(|x| x.1 == Kind::Delim).count();
+    let changes = |side: &[(&str, Kind)], all: &[Hunk], own: &[&Hunk]| {
+        let mut removed = HashSet::new();
+        let mut added = HashSet::new();
+        let mut resized = HashSet::new();
+        for h in all {
+            let before = &b[h.a0..h.a1];
+            let after = &side[h.b0..h.b1];
+            let old = values(before);
+            let new = values(after);
+            removed.extend(old.difference(&new).map(|w| (*w).to_owned()));
+            if own.contains(&h) {
+                let changed = delimiters(before) != delimiters(after);
+                for w in new.difference(&old) {
+                    added.insert((*w).to_owned());
+                    if changed {
+                        resized.insert((*w).to_owned());
+                    }
+                }
+            }
         }
-        set
+        (removed, added, resized)
     };
-    let (o_out, o_in) = (words(&o, &ho_own, true), words(&o, &ho_own, false));
-    let (t_out, t_in) = (words(&t, &ht_own, true), words(&t, &ht_own, false));
+    let (o_out, o_in, o_resized) = changes(&o, &ho, &ho_own);
+    let (t_out, t_in, t_resized) = changes(&t, &ht, &ht_own);
     if !o_out.is_disjoint(&t_in) || !t_out.is_disjoint(&o_in) {
+        return None;
+    }
+    // A shared insertion may look like two separate edits after a move
+    // or deletion. Allow independent replacements such as two True flags.
+    let moved = !o_out.is_disjoint(&o_in) || !t_out.is_disjoint(&t_in);
+    if o_in
+        .intersection(&t_in)
+        .any(|w| moved || o_resized.contains(w) || t_resized.contains(w))
+    {
         return None;
     }
     // Apply both sides' hunks to base, in base order.
@@ -547,6 +571,48 @@ mod tests {
 
     fn run(lang: Language, b: &str, o: &str, t: &str) -> Option<String> {
         merge([b, o, t], &line::MergeOptions::default(), lang)
+    }
+
+    #[test]
+    fn shared_deletions_and_ambiguous_insertions() {
+        for (b, o, t) in [
+            (
+                "call(b0, b1x + b1y, b2, b3, b4)",
+                "call(b1x + b1y, b2, b3, b4)",
+                "call(b1x + b1y, b0, b2, b3, b4)",
+            ),
+            (
+                "call(b0, b1, b2, b3, b4, b5)",
+                "call(b1, shared, b2, b3, b4, b5)",
+                "call(b0, b1, shared, b2, b3, b4, b5)",
+            ),
+            ("call(1, b, 's')", "call(1, b)", "call('s', b)"),
+            (
+                "call(a, b, c, d, e)",
+                "call(b, c, d, e, a)",
+                "call(b, c, d, e)",
+            ),
+            ("call(x, b, 'z')", "call(b, s, 'z')", "call(x, b, s)"),
+            ("call(a, b, c)", "call(a, s, c)", "call(a, b, s, c)"),
+        ] {
+            for (x, y) in [(o, t), (t, o)] {
+                assert_eq!(js(b, x, y), None, "{b} / {x} / {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn independent_flag_replacements() {
+        assert_eq!(
+            run(
+                Language::Python,
+                "f(p=False, q=False)",
+                "f(p=True, q=False)",
+                "f(p=False, q=True)"
+            )
+            .as_deref(),
+            Some("f(p=True, q=True)")
+        );
     }
 
     fn js(b: &str, o: &str, t: &str) -> Option<String> {

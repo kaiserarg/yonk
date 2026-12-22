@@ -30,6 +30,7 @@
         }
       }
     },
+    "incoming": { "type": "integer", "minimum": 0, "description": "New notes from other worktrees for this agent, projected in dry runs." },
     "sent": {
       "type": "array",
       "items": {
@@ -40,7 +41,7 @@
           "agent": { "type": "string" },
           "added": { "type": "integer", "minimum": 0, "description": "New notes queued (already-queued notes are not counted)." },
           "found": { "type": "integer", "minimum": 0, "description": "Notes the scan found for this agent." },
-          "you": { "type": "boolean", "description": "The notes are for this agent itself: callers on the default branch it has not updated." }
+          "you": { "type": "boolean", "description": "The notes are for this agent, including incoming and self notes." }
         }
       }
     },

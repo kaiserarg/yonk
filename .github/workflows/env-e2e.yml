@@ -1,0 +1,65 @@
+name: env e2e
+
+# The real-Docker half of `yonk env`: crates/yonk/tests/env_e2e.rs (two
+# worktrees get their own Compose stacks and ports; `env down` removes the
+# containers) and tests/env_postgres.rs (a database per worktree, cloned from
+# the template). Those tests skip themselves without YONK_E2E_DOCKER=1 /
+# YONK_DOCKER_TESTS=1 or a Docker daemon, so this job fails if any of them
+# skipped: a green run means they ran.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/yonk/src/env_cmd.rs"
+      - "crates/yonk-core/src/env/**"
+      - "crates/yonk/tests/env_*"
+      - ".github/workflows/env-e2e.yml"
+  pull_request:
+    paths:
+      - "crates/yonk/src/env_cmd.rs"
+      - "crates/yonk-core/src/env/**"
+      - "crates/yonk/tests/env_*"
+      - ".github/workflows/env-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: env-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  env-e2e:
+    name: env e2e (docker)
+    # Public repo only, like ci.yml: the private repo's gate is swarm/verify.sh.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Docker and Compose are up
+        run: |
+          docker info --format 'docker {{.ServerVersion}}'
+          docker compose version
+      - name: env_e2e and env_postgres against real Docker
+        env:
+          YONK_E2E_DOCKER: "1"
+          YONK_DOCKER_TESTS: "1"
+        run: |
+          set -o pipefail
+          cargo test -p yonk --locked --test env_e2e --test env_postgres -- --nocapture 2>&1 | tee env-e2e.log
+          if grep -n "^skipping:" env-e2e.log; then
+            echo "::error::an env test skipped instead of running against Docker"
+            exit 1
+          fi
+          for t in env_up_two_worktrees_unique_ports env_down_removes_containers \
+                   worktrees_get_their_own_database_cloned_from_the_template; do
+            grep -q "^test $t \.\.\. ok$" env-e2e.log || { echo "::error::$t did not pass"; exit 1; }
+          done

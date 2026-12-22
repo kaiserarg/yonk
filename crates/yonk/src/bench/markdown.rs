@@ -350,6 +350,21 @@ Generated from run `20261212T125118Z`, Yonk `7adab79`, `yonk bench --limit 300`.
         assert!(!t.rows.is_empty(), "bench/latest.json has repo rows");
     }
 
+    /// The committed public run comes from one Yonk build: all 20 repos ok,
+    /// no per-repo reruns spliced in (bead yonk-dpa4).
+    #[test]
+    fn latest_json_is_one_build_of_all_repos() {
+        let text = std::fs::read_to_string(root().join("bench/latest.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let repos = v["repos"].as_array().unwrap();
+        assert_eq!(repos.len(), 20);
+        for r in repos {
+            assert_eq!(r["status"], "ok", "{} is not ok", r["name"]);
+        }
+        let main = v["yonk_main"].as_str().unwrap();
+        assert!(!main.contains("rerun"), "yonk_main mixes builds: {main}");
+    }
+
     #[test]
     fn totals_are_summed_from_rows_and_numbers_get_separators() {
         let t = Table::from_json(&json!({

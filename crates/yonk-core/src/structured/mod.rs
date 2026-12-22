@@ -28,7 +28,8 @@
 //!   both sides appended to a dependency array (`project.dependencies`
 //!   and friends) are unioned. Like JSON
 //!   config files, it never adds a conflict git's line merge would not have,
-//!   except where git's clean result is not TOML at all: a key or table
+//!   except when it restores a deleted key, moves a key into another table, or produces invalid
+//!   TOML. A key or table
 //!   defined twice (both sides added it in different places) that neither
 //!   side defines twice is a semantic break, kept as a whole-file conflict
 //!   whose opening marker names the key, and counted in
@@ -117,11 +118,10 @@
 //! then runs the ordinary line merge. A structural conflict
 //! ([`Structured::Conflict`]) is never turned into a clean merge: the caller
 //! writes the line merge's conflicts, or one whole-file conflict when the line
-//! merge would have been clean. The exceptions are [`Format::JsonConfig`]
-//! and [`Format::Toml`]: those files went to the plain line merge before, so where it is clean
-//! it is used as before, and the key-level merge never adds a conflict
-//! (but for invalid TOML, above); the clash it found is then reported as a
-//! warning ([`MergeReport::config_clash`]).
+//! merge would have been clean. For [`Format::JsonConfig`] and [`Format::Toml`],
+//! a clean line merge is kept with a warning ([`MergeReport::config_clash`])
+//! unless it introduces a duplicate TOML definition, restores a deleted TOML
+//! key, or moves a TOML key into another table.
 
 mod blocks;
 pub mod bump;
@@ -464,7 +464,9 @@ pub fn with_bump_policy<R>(
 /// The exceptions, JSON config and TOML files, keep git's line merge where
 /// it is clean, and report it as the caller's line fallback would (the line
 /// merge already ran here, so it is not run again), with the clashing key
-/// in [`MergeReport::config_clash`].
+/// in [`MergeReport::config_clash`]. Invalid TOML and clean line merges
+/// that move a TOML key into another table are refused. A structural conflict
+/// also prevents a clean line merge from restoring a deleted TOML key.
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -499,17 +501,29 @@ pub(crate) fn merge_report(
             None
         }
     };
+    let toml_moved = |lm: &line::LineMerge| {
+        if format == Format::Toml && lm.is_clean() {
+            toml::relocated_key(ours, theirs, &lm.text)
+        } else {
+            None
+        }
+    };
+    let mut refused_clean = false;
     let mut breaks = 0;
     let mut config_break = None;
     let (outcome, line_conflicts) = match structured {
         Structured::Unsupported if format == Format::Toml => {
             let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
-            let Some(key) = toml_break(&lm) else {
+            if let Some(key) = toml_break(&lm) {
+                breaks = 1;
+                config_break = Some(key.clone());
+                labels.ours = toml_break_label(&labels.ours, &key);
+            } else if let Some(key) = toml_moved(&lm) {
+                refused_clean = true;
+                labels.ours = toml_moved_label(&labels.ours, &key);
+            } else {
                 return line_kept(path, lm, None);
-            };
-            breaks = 1;
-            config_break = Some(key.clone());
-            labels.ours = toml_break_label(&labels.ours, &key);
+            }
             let merged = whole_file_conflict(base, ours, theirs, &labels, &opts.line);
             (
                 MergeOutcome::Conflict {
@@ -528,11 +542,19 @@ pub(crate) fn merge_report(
                 config_break = Some(key.clone());
                 labels.ours = toml_break_label(&labels.ours, &key);
             } else if lm.is_clean() && matches!(format, Format::JsonConfig | Format::Toml) {
-                // Never worse than git: a config key both sides changed in
-                // ways git can line up is left to the line merge. That merge
-                // just ran, so it is reused (yonk-xb7k), with the clash
-                // as a warning.
-                return line_kept(path, lm, Some(key.unwrap_or_default()));
+                let restored = match format {
+                    Format::Toml => toml::restored_deletion(base, ours, theirs, &lm.text),
+                    _ => None,
+                };
+                if let Some(key) = restored {
+                    refused_clean = true;
+                    labels.ours = toml_restore_label(&labels.ours, &key);
+                } else if let Some(key) = toml_moved(&lm) {
+                    refused_clean = true;
+                    labels.ours = toml_moved_label(&labels.ours, &key);
+                } else {
+                    return line_kept(path, lm, Some(key.unwrap_or_default()));
+                }
             }
             let outcome = if lm.is_clean() {
                 MergeOutcome::Conflict {
@@ -555,7 +577,7 @@ pub(crate) fn merge_report(
         import_sets: 0,
         line_conflicts,
         breaks,
-        refused_clean: false,
+        refused_clean,
         config_clash: None,
         config_break,
     })
@@ -603,6 +625,14 @@ fn line_kept(
 /// ``ours (yonk: git's line merge defines TOML key `a.z` twice)``.
 fn toml_break_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge defines TOML key `{key}` twice)")
+}
+
+fn toml_moved_label(ours: &str, key: &str) -> String {
+    format!("{ours} (yonk: git's line merge moves TOML key `{key}` into another table)")
+}
+
+fn toml_restore_label(ours: &str, key: &str) -> String {
+    format!("{ours} (yonk: git's line merge restores TOML key `{key}` that one side deleted)")
 }
 
 /// One conflict over the whole file, for a structural conflict that the line

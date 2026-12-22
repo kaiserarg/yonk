@@ -509,17 +509,15 @@ fn cores() -> Option<usize> {
     *CORES.get_or_init(|| std::thread::available_parallelism().ok().map(|n| n.get()))
 }
 
-/// Above this many runnable tasks per core (the 1-minute load average
-/// divided by the cores this process may use), the merge's helper threads
-/// would only queue behind other work: at load 16 on 4 cores the threaded
-/// parse of large files gained nothing over the serial one (bead
-/// yonk-dggc). At or above it, [`parse_entities_many`] parses on the
-/// calling thread. Measure it with the load sweep in
-/// `crates/yonk-core/tests/load_sweep.rs` (bead yonk-9njm): on a shared
-/// 4-core machine threads did not lose to the serial parse at any simulated
-/// load up to 4x cores, so the value is conservative; re-run the sweep on a
-/// quiet machine before raising it.
-pub const MAX_LOAD_PER_CORE: f64 = 1.0;
+/// Use the calling thread at or above this one-minute load per available
+/// core. On a quiet four-core Linux machine, the load sweep (yonk-jsyi)
+/// found no serial / threaded median ratio below 0.95 through 8 spinners
+/// per core on medium and large TypeScript, Python and Go merges. This
+/// held for threads and processes, including a separate CPU cgroup.
+/// At 16×, the default-clock run produced different merge strategies.
+/// Keep the guard at the last passing load (tests/load_sweep.rs).
+pub const MAX_LOAD_PER_CORE: f64 = 8.0;
+const _: () = assert!(MAX_LOAD_PER_CORE >= 1.0);
 
 /// Whether parsing sources of `total_bytes` in all on helper threads is
 /// worth it, given the cores this process may use (`None`: unknown) and the
@@ -543,15 +541,15 @@ fn threads_pay(
     let Some(cores) = cores.filter(|&n| n > 1) else {
         return false;
     };
-    load_allows_threads(cores, load())
+    load_allows_threads(cores, load(), MAX_LOAD_PER_CORE)
 }
 
 /// Compare load to available cores before applying any worker caps.
-pub(crate) fn load_allows_threads(cores: usize, load: Option<f64>) -> bool {
+pub(crate) fn load_allows_threads(cores: usize, load: Option<f64>, max_per_core: f64) -> bool {
     match load.filter(|l| l.is_finite() && *l >= 0.0) {
         // Precision loss only past 2^52 cores.
         #[allow(clippy::cast_precision_loss)]
-        Some(load) => load < cores as f64 * MAX_LOAD_PER_CORE,
+        Some(load) => load < cores as f64 * max_per_core,
         None => true,
     }
 }
