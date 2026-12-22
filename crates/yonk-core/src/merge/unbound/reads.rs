@@ -65,14 +65,22 @@ pub(super) fn reads(lang: Language, src: &str, parsed: Option<&Parsed>, name: &s
             Err(_) => return false,
         },
     };
-    scan(fam, tree, src, name)
+    scan(fam, tree, src, name, false)
+}
+
+/// Only an unambiguous top-level read on the removing side establishes
+/// that the name was available without the deleted binding.
+pub(super) fn definite(lang: Language, src: &str, parsed: &Parsed, name: &str) -> bool {
+    !name.is_empty()
+        && super::super::mentions(src, name)
+        && family(lang).is_some_and(|fam| scan(fam, &parsed.tree, src, name, true))
 }
 
 /// A read of the name.
-struct Use {
+struct Use<'a> {
     at: usize,
     /// Python's nearest scope of the read.
-    near: Option<usize>,
+    near: Option<Node<'a>>,
     space: Space,
 }
 
@@ -125,14 +133,14 @@ impl Shadow {
     fn hides(&self, u: &Use) -> bool {
         self.range.contains(&u.at)
             && !self.except.as_ref().is_some_and(|x| x.contains(&u.at))
-            && (self.class.is_none() || self.class == u.near)
+            && (self.class.is_none() || self.class == u.near.map(|s| s.id()))
             && (!self.types_only || u.space == Space::Type)
             && (!self.values_only || u.space == Space::Value)
     }
 }
 
 /// The scan behind [`reads`].
-fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
+fn scan(fam: Family, tree: &Tree, src: &str, name: &str, definite: bool) -> bool {
     let mut uses: Vec<Use> = Vec::new();
     let mut shadows: Vec<Shadow> = Vec::new();
     // Python scopes that declare `global name`.
@@ -143,16 +151,14 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
         if is_name(fam, node.kind()) && src.get(node.byte_range()) == Some(name) {
             match position(fam, node) {
                 Position::Read => {
-                    let near = (fam == Family::Python)
-                        .then(|| py_scope(node).map(|s| s.id()))
-                        .flatten();
+                    let near = (fam == Family::Python).then(|| py_scope(node)).flatten();
                     uses.push(Use {
                         at: node.start_byte(),
                         near,
                         space: space(node),
                     });
                 }
-                Position::Binding => shadows.extend(shadow(fam, node)),
+                Position::Binding => shadows.extend(shadow(fam, node, definite)),
                 Position::Other => {
                     if fam == Family::Python
                         && node
@@ -172,12 +178,28 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
         loop {
             if !cursor.goto_parent() {
                 return uses.iter().any(|u| {
-                    // A scope that declares the name `global` reads the
-                    // top-level one, whatever an enclosing function binds.
-                    u.near.is_some_and(|n| globals.contains(&n))
-                        || !shadows
-                            .iter()
-                            .any(|s| s.hides(u) && !globals.contains(&s.scope))
+                    if globals.is_empty() {
+                        return !shadows.iter().any(|s| s.hides(u));
+                    }
+                    // A nested closure can bind the name before reaching
+                    // an enclosing global declaration. Class namespaces
+                    // are skipped when resolving free variables.
+                    for scope in std::iter::successors(u.near, |s| py_scope(*s)) {
+                        if scope.kind() == "class_definition" && Some(scope) != u.near {
+                            continue;
+                        }
+                        if globals.contains(&scope.id())
+                            && scope
+                                .child_by_field_name("body")
+                                .is_some_and(|body| body.byte_range().contains(&u.at))
+                        {
+                            return true;
+                        }
+                        if shadows.iter().any(|s| s.scope == scope.id() && s.hides(u)) {
+                            return false;
+                        }
+                    }
+                    true
                 });
             }
             if cursor.goto_next_sibling() {
@@ -189,11 +211,11 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
 
 /// What the binding at `node` hides; `None` for a top-level one, or one
 /// that binds nothing.
-fn shadow(fam: Family, node: Node) -> Option<Shadow> {
+fn shadow(fam: Family, node: Node, definite: bool) -> Option<Shadow> {
     let scope = scope_of(fam, node)?;
     let class = (scope.kind() == "class_definition").then(|| scope.id());
     let range = if class.is_some() {
-        py_class_range(node)?
+        py_class_range(node, scope, definite)?
     } else {
         let mut range = shadow_range(fam, node, scope);
         if let Some(from) = declared_after(fam, node, scope) {
@@ -254,7 +276,7 @@ fn outer_iterable(scope: Node) -> Option<Range<usize>> {
 /// Where a Python class body's binding at `node` holds. The body runs top
 /// to bottom, so a name not yet bound is read from outside: `run = run(1)`
 /// reads the top-level `run`.
-fn py_class_range(node: Node) -> Option<Range<usize>> {
+fn py_class_range(node: Node, class: Node, definite: bool) -> Option<Range<usize>> {
     let mut statement = node.parent()?;
     loop {
         match statement.kind() {
@@ -279,7 +301,9 @@ fn py_class_range(node: Node) -> Option<Range<usize>> {
     let mut at = statement.parent()?;
     loop {
         // `except E as run:` unbinds the name when the clause ends.
-        if at.kind() == "block" || at.kind() == "except_clause" {
+        // A conditional assignment may survive its block. Outside that
+        // block it proves neither a local read nor an ambient global.
+        if (!definite && at.kind() == "block") || at == class || at.kind() == "except_clause" {
             return Some(statement.end_byte()..at.end_byte());
         }
         at = at.parent()?;
@@ -1044,6 +1068,10 @@ mod tests {
             (py, "def f():\n    import foo.x\n    foo.x()\n", false),
             (py, "def f():\n    from m import foo\n    foo(1)\n", false),
             (py, "def f():\n    import m as foo\n    foo(1)\n", false),
+            (py, "class A:\n    if c:\n        foo = 1\n    g(foo)\n", true),
+            (py, "def a():\n    foo = 1\n    def b():\n        global foo\n        return lambda: foo(1)\n", true),
+            (py, "def a():\n    foo = 1\n    def b():\n        global foo\n        return [foo(1) for z in y]\n", true),
+            (py, "def a():\n    global foo\n    return lambda foo: foo(1)\n", false),
             // A nested function's `global` reaches past an enclosing local.
             (py, "def a():\n    foo = 1\n\n    def b():\n        global foo\n        return foo(1)\n", true),
             // A method's parameters don't cover its name or decorators.

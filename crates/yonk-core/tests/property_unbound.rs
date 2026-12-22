@@ -48,6 +48,8 @@ enum Use {
     Receive,
     LocalImport,
     NestedGlobal,
+    GlobalList,
+    GlobalLambda,
     ComputedMethod,
 }
 use Use::*;
@@ -72,7 +74,7 @@ fn files(control: bool) -> impl Strategy<Value = File> {
         1..=4u8,
         2..=5u8,
         any::<bool>(),
-        if control { 0..32u8 } else { 0..160u8 },
+        if control { 0..=31u8 } else { 0..=255u8 },
     )
         .prop_map(
             move |(path, target, k, rename, count, site, extra, noise)| {
@@ -101,6 +103,8 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                         ClassBody,
                         LocalImport,
                         NestedGlobal,
+                        GlobalList,
+                        GlobalLambda,
                     ],
                     (false, _, _) => &[
                         Call,
@@ -225,6 +229,12 @@ impl File {
             // The module's path names it, which binds nothing.
             LocalImport => format!("from {n} import h\n    {real}"),
             // `global` reaches past the enclosing function's local.
+            GlobalLambda => {
+                format!("{n} = 1\n    def c():\n        global {n}\n        return lambda: {real}")
+            }
+            GlobalList => format!(
+                "{n} = 1\n    def c():\n        global {n}\n        return [{real} for z in y]"
+            ),
             NestedGlobal => {
                 format!("{n} = 1\n\n    def b():\n        global {n}\n        return {real}")
             }
@@ -335,6 +345,9 @@ impl File {
                 ("x.ts", 3) => {
                     s += &format!("function v(c) {{ if (c) {{ var {n} = 1 }} return {n} }}\n")
                 }
+                ("x.py", 5) => s += &format!("class V:\n    if c:\n        def {n}(self): pass\n    else:\n        def {n}(self): pass\n    y = {n}\n"),
+                ("x.py", 6) => s += &format!("class V:\n    try:\n        from m import {n}\n    except E:\n        {n} = None\n    y = {n}\n"),
+                ("x.py", 7) => s += &format!("class V:\n    with c:\n        {n} = 1\n    y = {n}\n"),
                 ("x.py", 4) => {
                     s += &format!("def m(v):\n    match v:\n        case {n}: return {n}\n")
                 }
@@ -484,6 +497,8 @@ fn generator_reaches_the_rule() {
                             | Receive
                             | LocalImport
                             | NestedGlobal
+                            | GlobalList
+                            | GlobalLambda
                             | ComputedMethod
                     ) {
                         // Drawn for another language: counted below.
@@ -514,6 +529,8 @@ fn generator_reaches_reads_beside_a_local() {
         ("x.go", Receive),
         ("x.py", LocalImport),
         ("x.py", NestedGlobal),
+        ("x.py", GlobalList),
+        ("x.py", GlobalLambda),
         ("x.ts", ComputedMethod),
     ] {
         for target in [Function, Constant] {
@@ -547,6 +564,8 @@ fn generator_reaches_reads_beside_a_local() {
         Receive,
         LocalImport,
         NestedGlobal,
+        GlobalList,
+        GlobalLambda,
         ComputedMethod,
     ] {
         assert!(seen.contains(&usage), "{usage:?}");
@@ -556,7 +575,15 @@ fn generator_reaches_reads_beside_a_local() {
 #[test]
 fn generator_reaches_reads_after_removal() {
     let mut runner = TestRunner::new(config());
-    for (path, noise) in [("x.ts", 32), ("x.ts", 64), ("x.ts", 96), ("x.py", 128)] {
+    for (path, noise) in [
+        ("x.ts", 32),
+        ("x.ts", 64),
+        ("x.ts", 96),
+        ("x.py", 160),
+        ("x.py", 192),
+        ("x.py", 224),
+        ("x.py", 128),
+    ] {
         for target in [Function, Constant] {
             let mut f = files(false).new_tree(&mut runner).unwrap().current();
             (f.path, f.noise, f.target, f.usage, f.rename, f.extra) =

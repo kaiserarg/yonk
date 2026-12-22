@@ -93,7 +93,7 @@ pub(super) fn unresolved(
             Some(MergeSide::Theirs) => (src.theirs, t),
             None => continue,
         };
-        if !reads::reads(lang, text, Some(parsed), &f.symbol)
+        if !reads::definite(lang, text, parsed, &f.symbol)
             && reads::reads(lang, merged, Some(&tree), &f.symbol)
         {
             names.push(f.symbol);
@@ -161,7 +161,7 @@ pub(super) fn lost<'a>(
                     };
                 }
             }
-            used && !bound && (!scoped(lang) || reads::reads(lang, texts[v], Some(parsed[v]), n))
+            used && !bound && (!scoped(lang) || reads::definite(lang, texts[v], parsed[v], n))
         })
     };
     wanted.into_iter().filter(|n| !unbound_use(n)).collect()
@@ -292,7 +292,7 @@ fn definitions(
         } else {
             calls(merged, name) > 0
         };
-        if elsewhere || !used || reads::reads(lang, texts[v], Some(parsed[v]), name) {
+        if elsewhere || !used || reads::definite(lang, texts[v], parsed[v], name) {
             continue;
         }
         if lang == Language::Go
@@ -543,6 +543,14 @@ mod tests {
                 py,
                 "run = 1\n\n    def b():\n        global run\n        return run(1)",
             ),
+            (
+                py,
+                "run = 1\n    def c():\n        global run\n        return [run(1) for z in y]",
+            ),
+            (
+                py,
+                "run = 1\n    def c():\n        global run\n        return lambda: run(1)",
+            ),
             (ts, "class C {\n        [run(1)](run) {}\n    }"),
         ] {
             let file = |keep: bool, add: bool| {
@@ -581,8 +589,12 @@ mod tests {
             "function run() {}\n",
             "function added() { run() }\n",
         );
+        let py = ("x.py", "def run(x): pass\n", "def added(): run(1)\n");
         let mut missed = Vec::new();
         for ((path, def, new), noise) in [
+            (py, "class V:\n    if c:\n        def run(self): pass\n    else:\n        def run(self): pass\n    y = run\n"),
+            (py, "class V:\n    try:\n        from m import run\n    except E:\n        run = None\n    y = run\n"),
+            (py, "class V:\n    with c:\n        run = 1\n    y = run\n"),
             (ts, "export { run } from './run';\n"),
             (ts, "type M = { [run: string]: number };\n"),
             (ts, "function v(c) { if (c) { var run = 1 } return run }\n"),
