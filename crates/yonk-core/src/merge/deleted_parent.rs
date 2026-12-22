@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::{family, is_container, same_code, CLASS_END};
-use crate::matching::{EntityChange, Sources};
+use crate::matching::{Change, EntityChange, Sources};
 use crate::{Entity, EntityKind};
 
 /// A container one side deleted while the other changed it, written as one
@@ -307,15 +307,26 @@ fn group(
 /// Whether one side added a member to a container (a class, a
 /// `describe(...)` suite) that the other side deleted: a unit new on one
 /// side whose name lies under (`C.m`, `describe('b').it('y')`) a container
-/// base has and the other side lost. Git's line merge can come out clean on
+/// base has and the other side lost. This includes added or modified trailing
+/// statements in a suite's closing unit. Git's line merge can come out clean on
 /// that by grafting the member onto the container before it (bead
 /// yonk-o4pu: a suite deleted on one side, a test added to it on the other,
 /// lands in the previous suite), so the entity merge's conflict stands.
 pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity]; 3]) -> bool {
     let added = |c: &&EntityChange| {
-        c.kind != EntityKind::Interstitial
-            && c.base.is_none()
-            && c.ours.index.is_some() != c.theirs.index.is_some()
+        if c.ours.index.is_some() == c.theirs.index.is_some() {
+            return false;
+        }
+        // Statements after the final test share the suite's closing unit.
+        // Git can graft those statements onto the preceding suite too.
+        if c.kind == EntityKind::Interstitial {
+            own_scope(c).is_some()
+                && (c.base.is_none()
+                    || c.ours.change == Change::Modified
+                    || c.theirs.change == Change::Modified)
+        } else {
+            c.base.is_none()
+        }
     };
     if !changes.iter().any(|c| added(&c)) {
         return false;
@@ -349,6 +360,15 @@ pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity
             return false;
         };
         let mut s = e.name.as_str();
+        if c.kind == EntityKind::Interstitial {
+            let Some(scope) = own_scope(c) else {
+                return false;
+            };
+            if lost.contains(scope) {
+                return true;
+            }
+            s = scope;
+        }
         while let Some((outer, _)) = s.rsplit_once('.') {
             if lost.contains(outer) {
                 return true;
@@ -1201,6 +1221,65 @@ def z():
                     assert_eq!(got, want, "pick ours={ours}: {ctx}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn suite_tail_is_not_grafted_onto_previous_suite() {
+        let base = r"function first() {}
+
+describe('C0', function () {
+  it('m0', function () {
+    const v0 = 0;
+    return x;
+  });
+});
+
+describe('C1', function () {
+  it('m10', function () {
+    const v10 = 10;
+    return x;
+  });
+});
+
+function last() {}
+";
+        let deleted = r"function first() {}
+
+describe('C0', function () {
+  it('m0', function () {
+    const v0 = 0;
+    const v201 = 201;
+    return x;
+  });
+});
+
+function last() {}
+";
+        let kept = r"function first() {}
+
+describe('C0', function () {
+  it('m0', function () {
+    const v0 = 0;
+    return x;
+  });
+});
+
+describe('C1', function () {
+  it('m10', function () {
+    const v10 = 10;
+    return x;
+  });
+  stop(v999);
+});
+
+function last() {}
+";
+        for (ours, theirs) in [(deleted, kept), (kept, deleted)] {
+            let r = run("gen.spec.ts", base, ours, theirs);
+            assert!(r.outcome.conflicts() > 0, "{}", r.outcome.text());
+            assert_eq!(pick(r.outcome.text(), true).as_deref(), Some(ours));
+            assert_eq!(pick(r.outcome.text(), false).as_deref(), Some(theirs));
         }
     }
 }
