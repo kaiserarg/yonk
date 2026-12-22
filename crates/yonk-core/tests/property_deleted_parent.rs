@@ -202,43 +202,6 @@ impl Case {
         [&self.base, &self.deleted, &self.kept].map(|cs| self.layout.render(cs))
     }
 }
-/// Shapes where the deleting side also adding a member to the neighbouring
-/// container hits a known bug: one side order takes the `Line(Ambiguous)`
-/// fallback in `merge.rs`, which `deleted_parent` never sees. Bead yonk-2xz2
-/// tracks these shapes. Edit the neighbour body there instead.
-///
-/// (B) Swapping sides turns a conflict clean. TS: base `C0 { m0 }`,
-/// `C1 { m10, m11 }`; the deleter removes `C1` and adds `new200` to `C0`; the
-/// keeper removes `m10`. Deleter ours conflicts, deleter theirs is clean.
-/// Python and suites do the same.
-///
-/// (C) False clean. Suites: base `C0 { describe m0, it m1 }`,
-/// `C1 { describe m0 }`; the deleter removes `C0` and adds `it new200` to `C1`;
-/// the keeper adds `stop(v999);` to `C0`. Both orders are clean, with the
-/// statement grafted onto `C1`.
-///
-/// (D) A conflict whose sides lose code or don't parse. TS: base `C0 { m0 }`,
-/// `C1 { m0 }`; the deleter removes `C0` and adds `new200` to `C1`; the keeper
-/// adds `extends Base` to `C0`. The block holds only the class header line, so
-/// the keeper's pick is `C0`'s header over `C1`'s body. With `C1` deleted and
-/// renamed by the keeper instead, neither pick parses.
-fn addition_hides_bug(layout: Layout, len: usize, target: usize, edit: Edit) -> bool {
-    let later = target > 0 && matches!(edit, Delete | Rename);
-    match layout {
-        Py => target > 0 && edit == Delete,
-        Ts => {
-            later
-                || (len == 2
-                    && target == 0
-                    && matches!(edit, Add | Header | Insert | Rename | Replace))
-        }
-        Suite | Nested => {
-            later
-                || (!matches!(edit, Other | Nothing)
-                    && (len, target) == if len == 2 { (2, 0) } else { (3, 1) })
-        }
-    }
-}
 fn cases() -> impl Strategy<Value = Case> {
     (
         prop_oneof![Just(Ts), Just(Py), Just(Suite), Just(Nested)],
@@ -314,20 +277,10 @@ fn cases() -> impl Strategy<Value = Case> {
                 Nothing => (),
             }
             let mut deleted = base.clone();
-            // Bead yonk-2xz2 (A): three suites, the middle one deleted beside an edit
-            // in the first, `stop(v999)` or a test added to the middle one
-            // merges clean through `Line(Ambiguous)`, grafted onto the first.
-            //   base: suites C0, C1 (holding a nested describe), C2
-            //   deleter: removes C1, adds `const v201` to C0's test
-            //   keeper: adds `stop(v999);` or `it('new100', ..)` to C1's end
-            let grafts = matches!(layout, Suite | Nested)
-                && len == 3
-                && target == 1
-                && matches!(edit, Tail | Add);
-            let neighbor = !grafts && extra >= 2 && len > if edit == Other { 2 } else { 1 };
+            let neighbor = extra >= 2 && len > if edit == Other { 2 } else { 1 };
             if neighbor {
                 let prev = &mut deleted[(target + len - 1) % len];
-                if extra == 2 && !addition_hides_bug(layout, len, target, edit) {
+                if extra == 2 {
                     prev.members.push(new_member(200))
                 } else {
                     prev.members.last_mut().unwrap().body.push(201)

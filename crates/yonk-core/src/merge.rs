@@ -71,7 +71,6 @@
 
 use crate::line::{self, Labels};
 use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, Sources};
-#[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, ParseError, Parsed, BLOCK_SEP};
 use crate::validate::{self, loose_lines, Inputs};
@@ -504,28 +503,60 @@ fn entity_merge(
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
     let changes = match_entities_with(&b, &o, &t, src, &match_opts);
-    // A clean fallback can lose a binding or combine different version bumps.
+    // Git can attach an addition to the preceding container, or leave a
+    // conflict that replaces its header without replacing its body.
+    let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
+        let unsafe_result = match &r.outcome {
+            MergeOutcome::Clean(_) => {
+                mixed || deleted_parent::member_added_to_deleted(changes, [&b, &o, &t])
+            }
+            MergeOutcome::Conflict { merged, .. } => safe_parent_conflict(
+                lang,
+                src,
+                [&b, &o, &t],
+                changes,
+                merged,
+                opts.line.marker_size,
+            )
+            .is_none(),
+        };
+        if !unsafe_result {
+            return r;
+        }
+        let whole = whole_file_conflict(base, ours, theirs, &opts.line);
+        MergeReport {
+            refused_clean: r.outcome.conflicts() == 0 || r.refused_clean,
+            outcome: MergeOutcome::Conflict {
+                merged: whole.text,
+                conflicts: whole.conflicts,
+            },
+            ..r
+        }
+    };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
         r.map(|r| {
             let r = unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r);
-            if matches!(r.outcome, MergeOutcome::Clean(_))
-                && !mixed_version(changes, [&b, &o, &t], src, &cores).is_empty()
-            {
-                let whole = whole_file_conflict(base, ours, theirs, &opts.line);
-                return MergeReport {
-                    outcome: MergeOutcome::Conflict {
+            let mixed = matches!(r.outcome, MergeOutcome::Clean(_))
+                && !mixed_version(changes, [&b, &o, &t], src, &cores).is_empty();
+            check_parents(r, changes, mixed)
+        })
+    };
+    if nested && possible_member_move(&changes, &b) {
+        let lm = line_merge(base, ours, theirs, &opts.line);
+        if !lm.is_clean() {
+            let whole = whole_file_conflict(base, ours, theirs, &opts.line);
+            return Ok(MergeReport {
+                line_conflicts: Some(lm.conflicts),
+                ..report(
+                    MergeOutcome::Conflict {
                         merged: whole.text,
                         conflicts: whole.conflicts,
                     },
-                    line_conflicts: Some(0),
-                    refused_clean: true,
-                    breaks: 0,
-                    ..r
-                };
-            }
-            r
-        })
-    };
+                    MergeStrategy::Line(FallbackReason::Ambiguous),
+                )
+            });
+        }
+    }
     if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
         return checked(fallback(FallbackReason::Ambiguous), &changes);
     }
@@ -803,13 +834,17 @@ fn entity_merge(
                 false => (HashSet::new(), 0),
             };
             if force.is_empty() {
-                return Ok(MergeReport {
-                    breaks: dangling,
-                    ..report(
-                        line_outcome(lm),
-                        MergeStrategy::Line(FallbackReason::InvalidResult(why)),
-                    )
-                });
+                return Ok(check_parents(
+                    MergeReport {
+                        breaks: dangling,
+                        ..report(
+                            line_outcome(lm),
+                            MergeStrategy::Line(FallbackReason::InvalidResult(why)),
+                        )
+                    },
+                    &changes,
+                    false,
+                ));
             }
             let forced = match merge(&force).filter(|m| m.conflicts > 0) {
                 Some(m) => {
@@ -1265,6 +1300,214 @@ fn breaks_parsed(lang: Language, src: Sources, parsed: [&Parsed; 3], merged: &st
     .iter()
     .filter(|f| f.kind != FindingKind::BothEdited)
     .count()
+}
+
+/// A member missing on both sides may have moved into the adjacent
+/// container on the deleting side. Treat a line conflict as evidence of
+/// move against delete, independent of which side drives insertion order.
+fn possible_member_move(changes: &[EntityChange], base: &[Entity]) -> bool {
+    let missing = |c: &&EntityChange| {
+        c.kind == EntityKind::Method
+            && c.base.is_some()
+            && c.ours.index.is_none()
+            && c.theirs.index.is_none()
+    };
+    if !changes
+        .iter()
+        .any(|c| c.kind == EntityKind::Method && c.base.is_none())
+    {
+        return false;
+    }
+    for member in changes.iter().filter(missing) {
+        let owner = scope(member, true);
+        let Some(head) = changes.iter().find(|c| {
+            c.base.is_some()
+                && c.name == owner
+                && c.ours.index.is_some() != c.theirs.index.is_some()
+        }) else {
+            continue;
+        };
+        let Some(i) = head.base else { continue };
+        let sibling = |e: &&Entity| {
+            (is_container(e.kind) || e.kind == EntityKind::Method)
+                && unit_scope(&e.name, e.kind, true) == scope(head, true)
+        };
+        let prev = base.get(..i).and_then(|s| s.iter().rev().find(sibling));
+        let next = base.get(i + 1..).and_then(|s| s.iter().find(sibling));
+        if changes.iter().any(|c| {
+            c.kind == EntityKind::Method
+                && c.base.is_none()
+                && (if head.ours.index.is_none() {
+                    c.ours.index
+                } else {
+                    c.theirs.index
+                })
+                .is_some()
+                && [prev, next]
+                    .into_iter()
+                    .flatten()
+                    .any(|e| e.name == scope(c, true))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Read both resolutions, rejecting unexpected markers even inside a block.
+fn line_picks(text: &str, size: usize) -> Option<[String; 2]> {
+    let width = if size == 0 {
+        line::DEFAULT_MARKER_SIZE
+    } else {
+        size.min(line::MAX_MARKER_SIZE)
+    };
+    let mut picks = [String::new(), String::new()];
+    let mut state = 0;
+    for row in text.split_inclusive('\n') {
+        let marker = row.as_bytes().get(..width).and_then(|prefix| {
+            let first = *prefix.first()?;
+            prefix.iter().all(|&b| b == first).then_some(first)
+        });
+        match (state, marker) {
+            (0, Some(b'<')) => state = 1,
+            (1, Some(b'|')) => state = 2,
+            (1 | 2, Some(b'=')) => state = 3,
+            (3, Some(b'>')) => state = 0,
+            (_, Some(b'<' | b'|' | b'=' | b'>')) => return None,
+            _ => {
+                if state == 0 || state == 1 {
+                    picks[0].push_str(row);
+                }
+                if state == 0 || state == 3 {
+                    picks[1].push_str(row);
+                }
+            }
+        }
+    }
+    (state == 0).then_some(picks)
+}
+
+/// A line conflict can isolate just the header of a deleted class. Check
+/// both resolutions before offering that block to the user.
+fn safe_parent_conflict(
+    lang: Language,
+    src: Sources,
+    units: [&[Entity]; 3],
+    changes: &[EntityChange],
+    text: &str,
+    size: usize,
+) -> Option<()> {
+    let [base, ours, theirs] = units;
+    let mut required = Vec::new();
+    for (side, kept, source) in [(0, ours, src.ours), (1, theirs, src.theirs)] {
+        let index = |c: &EntityChange| {
+            if side == 0 {
+                c.ours.index
+            } else {
+                c.theirs.index
+            }
+        };
+        let changed = |c: &EntityChange| -> Option<bool> {
+            let Some(i) = index(c) else {
+                return Some(false);
+            };
+            let Some(j) = c.base else { return Some(true) };
+            let old = base.get(j)?;
+            let new = kept.get(i)?;
+            Some(
+                old.name != new.name
+                    || !same_code(
+                        source.get(new.span.clone())?,
+                        src.base.get(old.span.clone())?,
+                    ),
+            )
+        };
+        for c in changes {
+            if c.ours.index.is_some() == c.theirs.index.is_some()
+                || !(is_container(c.kind) || c.kind == EntityKind::Method)
+            {
+                continue;
+            }
+            let (Some(j), Some(i)) = (c.base, index(c)) else {
+                continue;
+            };
+            let old = base.get(j)?;
+            let new = kept.get(i)?;
+            let member = |e: &Entity, name: &str| {
+                e.kind == EntityKind::Method && within(unit_scope(&e.name, e.kind, true), name)
+            };
+            if !base.iter().any(|e| member(e, &old.name)) {
+                continue;
+            }
+            let mut touched = changed(c)?;
+            for m in changes {
+                if m.kind != EntityKind::Method || index(m).is_none() {
+                    continue;
+                }
+                let belongs = match m.base {
+                    Some(b) => member(base.get(b)?, &old.name),
+                    None => member(kept.get(index(m)?)?, &new.name),
+                };
+                if belongs && changed(m)? {
+                    touched = true;
+                    break;
+                }
+            }
+            if !touched {
+                continue;
+            }
+            let mut end = new.span.end;
+            for e in kept.get(i + 1..)? {
+                if member(e, &new.name)
+                    || e.name
+                        .strip_prefix(CLASS_END)
+                        .is_some_and(|n| within(n, &new.name))
+                {
+                    end = e.span.end;
+                } else if e.kind != EntityKind::Interstitial {
+                    break;
+                }
+            }
+            required.push((
+                side,
+                from_header(source.get(new.span.start..end)?, &new.name).trim(),
+            ));
+        }
+    }
+    if required.is_empty() {
+        return Some(());
+    }
+    let picks = line_picks(text, size)?;
+    for (side, body) in required {
+        if !picks.get(side)?.contains(body) {
+            return None;
+        }
+    }
+    for (ours_side, pick, source, entities) in [
+        (true, &picks[0], src.ours, ours),
+        (false, &picks[1], src.theirs, theirs),
+    ] {
+        parse_entities(lang, pick).ok()?;
+        for c in changes {
+            let (this, other) = if ours_side {
+                (&c.ours, &c.theirs)
+            } else {
+                (&c.theirs, &c.ours)
+            };
+            let Some(i) = this.index else { continue };
+            if c.base.is_some() && this.change == Change::Unchanged {
+                continue;
+            }
+            if other.index.is_some() && other.change != Change::Unchanged {
+                continue;
+            }
+            let e = entities.get(i)?;
+            if !pick.contains(from_header(source.get(e.span.clone())?, &e.name).trim()) {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 /// A trivial merge or a line fallback: no entity counts.
@@ -2834,6 +3077,7 @@ fn merge_units(
     let deep = nested && [base, ours, theirs].iter().any(|v| has_deep_members(v));
     out.deep = deep;
     // The last unit that wrote text: whether the next one opens its scope.
+    let mut after_parent = false;
     let mut prev_out: Option<(&str, EntityKind)> = None;
     // The last forced one-sided add's block (see `join_forced_add`).
     let mut forced_add: Option<ForcedAdd> = None;
@@ -2851,6 +3095,7 @@ fn merge_units(
             }
             parents_left[g] -= 1;
             parent_open = (parents_left[g] > 0).then_some(g);
+            after_parent = parent_open.is_none();
             continue;
         }
         if parent_open.is_some() {
@@ -2859,6 +3104,36 @@ fn merge_units(
         let b = slice(src.base, base, c.base)?;
         let o = slice(src.ours, ours, c.ours.index)?;
         let t = slice(src.theirs, theirs, c.theirs.index)?;
+        // The conflict can include the next container's header. Only a
+        // shared, unchanged boundary can tell us where both picks resume.
+        let resume = std::mem::take(&mut after_parent) && b.is_some() && b == o && b == t;
+        if resume && nested {
+            let enclosing = match c.kind {
+                EntityKind::Method => Some(scope(c, nested)),
+                EntityKind::Interstitial => c.name.strip_prefix(CLASS_END).map(family),
+                _ => None,
+            };
+            if let Some(mut name) = enclosing {
+                open.clear();
+                // Dots in labels need not delimit scopes. Only restore
+                // ancestors backed by actual headers in the base.
+                for header in base.get(..c.base?)?.iter().rev() {
+                    if family(&header.name) != name {
+                        continue;
+                    }
+                    open.push(name);
+                    if is_container(header.kind) {
+                        break;
+                    }
+                    name = unit_scope(&header.name, header.kind, nested);
+                }
+                if open.last() != Some(&name) {
+                    out.misplaced = true;
+                }
+                open.reverse();
+                last_member = None;
+            }
+        }
         let ours_add = c.ours.index.and_then(|i| ours.get(i));
         let theirs_add = c.theirs.index.and_then(|i| theirs.get(i));
         let base_unit = c.base.and_then(|i| base.get(i));
@@ -3069,7 +3344,8 @@ fn merge_units(
         }
         // Leading blank lines that belong to the unit's old position (see
         // `blank_prefix_for`).
-        if out.conflicts == before
+        if !resume
+            && out.conflicts == before
             && out.text.len() > len_before
             && separated(&c.name, c.kind)
             && (len_before == 0 || out.text[..len_before].ends_with('\n'))
@@ -3930,7 +4206,203 @@ mod final_newline_tests; // bead yonk-yb2d
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn neighbor_suite_rename() {
+        let a = suite(0, &it("m0", 0));
+        let b = suite(1, &it("m0", 10));
+        neighbor_case(
+            "f.ts",
+            [
+                &format!("{a}{b}"),
+                &suite(1, &(it("m0", 10) + "\n" + &it("new200", 200))),
+                &format!("{}{b}", a.replace("C0", "Renamed")),
+            ],
+            false,
+        );
+    }
 
+    #[test]
+    fn neighbor_duplicate_fallback() {
+        // Adding a second z forces the ambiguous-name fallback even though
+        // the two classes themselves are unambiguous.
+        let a = "class A {\n  a() {\n    return 0;\n  }\n}\n\n";
+        let c = "class C {\n  f() {\n    return 1;\n  }\n}\n\n";
+        let z = "function z() {}\n";
+        let base = format!("{a}{c}{z}");
+        let d = a.replace("return 0", "return 10") + z;
+        let k = base.replace(
+            "return 1;\n  }",
+            "return 1;\n  }\n\n  g() {\n    return 2;\n  }",
+        ) + z;
+        for (o, t) in [(&d, &k), (&k, &d)] {
+            let raw = line_only(&base, o, t);
+            assert!(
+                raw.is_clean() && raw.text.contains("g()") && !raw.text.contains("class C"),
+                "{raw:?}"
+            );
+            let r = run("f.ts", &base, o, t);
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::Ambiguous),
+                "{r:?}"
+            );
+            assert!(
+                r.refused_clean && r.line_conflicts == Some(0) && r.outcome.conflicts() > 0,
+                "{r:?}"
+            );
+        }
+    }
+
+    fn neighbor_case(path: &str, files: [&str; 3], entity: bool) {
+        let py = path == "f.py";
+        let [b, d, k] = files.map(|s| {
+            if py {
+                format!("def first(): pass\n\n\n{s}def last(): pass\n")
+            } else {
+                format!("function first() {{}}\n\n{s}function last() {{}}\n")
+            }
+        });
+        for (o, t) in [(&d, &k), (&k, &d)] {
+            let r = run(path, &b, o, t);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+            if entity {
+                assert_eq!(r.strategy, MergeStrategy::Entity, "{r:?}");
+            }
+            let picks = line_picks(r.outcome.text(), 0).unwrap();
+            for (side, want) in picks.into_iter().zip([o, t]) {
+                if want == &d && d.contains("v200 =") {
+                    assert!(side.contains("v200 ="));
+                }
+                assert!(
+                    parse_entities(
+                        if py {
+                            Language::Python
+                        } else {
+                            Language::TypeScript
+                        },
+                        &side
+                    )
+                    .is_ok(),
+                    "{side}"
+                );
+                for token in [
+                    "stop(v999)",
+                    "new100",
+                    "v0 =",
+                    "v10 =",
+                    "extends Base",
+                    "Renamed",
+                ] {
+                    assert_eq!(
+                        side.contains(token),
+                        want.contains(token),
+                        "{token}: {side}"
+                    );
+                }
+            }
+        }
+    }
+    fn suite(n: u8, body: &str) -> String {
+        format!("describe('C{n}', function () {{\n{body}}});\n\n")
+    }
+    fn it(name: &str, v: u16) -> String {
+        format!("  it('{name}', function () {{\n    const v{v} = {v};\n    return x;\n  }});\n")
+    }
+    fn inner(v: u8) -> String {
+        format!("  describe('m0', function () {{\n    it('inner', function () {{\n      const v{v} = {v};\n      return x;\n    }});\n  }});\n")
+    }
+    #[test]
+    fn neighbor_middle_suite() {
+        let a = suite(0, &it("m0", 0));
+        let b = inner(10);
+        let c = suite(2, &it("m0", 20));
+        for extra in ["  stop(v999);\n".into(), format!("\n{}", it("new100", 100))] {
+            neighbor_case(
+                "f.ts",
+                [
+                    format!("{a}{}{c}", suite(1, &b)),
+                    a.replace("    return", "    const v201 = 201;\n    return") + &c,
+                    format!("{a}{}{c}", suite(1, &format!("{b}{extra}"))),
+                ]
+                .each_ref()
+                .map(String::as_str),
+                true,
+            );
+        }
+    }
+    #[test]
+    fn neighbor_first_suite() {
+        let a = inner(0) + "\n" + &it("m1", 1);
+        let b = suite(1, &inner(10));
+        neighbor_case(
+            "f.ts",
+            [
+                &(suite(0, &a) + &b),
+                &suite(1, &(inner(10) + "\n" + &it("new200", 200))),
+                &(suite(0, &(a + "  stop(v999);\n")) + &b),
+            ],
+            true,
+        );
+    }
+    fn class(n: u8, v: u8, extra: &str) -> String {
+        format!(
+            "class C{n} {{\n  m0() {{\n    const v{v} = {v};\n    return x;\n  }}\n{extra}}}\n\n"
+        )
+    }
+    const NEW: &str = "\n  new200() {\n    const v200 = 200;\n    return x;\n  }\n";
+    #[test]
+    fn neighbor_header() {
+        let b = class(0, 0, "") + &class(1, 10, "");
+        neighbor_case(
+            "f.ts",
+            [&b, &class(1, 10, NEW), &b.replace("C0", "C0 extends Base")],
+            true,
+        );
+    }
+    #[test]
+    fn neighbor_rename() {
+        let b = class(0, 0, "") + &class(1, 10, "");
+        neighbor_case(
+            "f.ts",
+            [&b, &class(0, 0, NEW), &b.replace("C1", "Renamed")],
+            false,
+        );
+    }
+    #[test]
+    fn neighbor_possible_move() {
+        for path in ["f.ts", "f.py", "f.spec.ts"] {
+            let render = |n, ms: &[(&str, u16)]| {
+                let body = ms
+                    .iter()
+                    .map(|&(name, v)| match path {
+                        "f.py" => {
+                            format!("    def {name}(self):\n        v{v} = {v}\n        return x\n")
+                        }
+                        "f.ts" => {
+                            format!("  {name}() {{\n    const v{v} = {v};\n    return x;\n  }}\n")
+                        }
+                        _ => it(name, v),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                match path {
+                    "f.py" => format!("class C{n}:\n{body}\n\n"),
+                    "f.ts" => format!("class C{n} {{\n{body}}}\n\n"),
+                    _ => suite(n, &body),
+                }
+            };
+            let a = render(0, &[("m0", 0)]);
+            neighbor_case(
+                path,
+                [
+                    &(a.clone() + &render(1, &[("m10", 10), ("m11", 11)])),
+                    &render(0, &[("m0", 0), ("new200", 200)]),
+                    &(a + &render(1, &[("m11", 11)])),
+                ],
+                false,
+            );
+        }
+    }
     fn m(base: &str, ours: &str, theirs: &str) -> Result<MergeOutcome, MergeError> {
         merge_files(
             Path::new("f.py"),
