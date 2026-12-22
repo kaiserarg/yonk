@@ -66,8 +66,10 @@ fn files(control: bool) -> impl Strategy<Value = File> {
     )
         .prop_map(
             move |(path, target, k, rename, count, site, extra, noise)| {
-                // Import checks count shadowed reads, fields and keys. For definitions,
-                // textual call/member detection counts even shadowed calls and receivers.
+                // For a removed import, a shadow, member or key of its name
+                // already conflicted before this bead (the import checks
+                // ignore scope), so those controls are left out. Go has no
+                // import that binds a removed function or constant again.
                 let choices: &[Use] = match (control, target, path) {
                     (false, Import, "x.go") => &[Member], // Package type identifiers aren't counted.
                     (false, _, _) => &[Call, Member, List, Argument],
