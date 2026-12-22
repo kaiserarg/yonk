@@ -48,10 +48,13 @@
 //!    all three versions.
 //! 4. **Whole hunks.** Each hunk's old and new lines are bracket-balanced:
 //!    neither side's edit opens or closes a block around the other's.
-//! 5. **No interaction.** No identifier one hunk writes (assigns, declares,
-//!    increments), before or after the edit, and no identifier its side
-//!    added to or removed from the unit altogether (a rename), appears in
-//!    the other hunk's new code.
+//! 5. **No interaction**, between every hunk of one side and every hunk of
+//!    the other, touching or not. No identifier one hunk writes (assigns,
+//!    declares, increments), before or after the edit, including the target
+//!    of a statement that starts above the hunk or ends below it, and no
+//!    identifier its side added to or removed from the unit altogether (a
+//!    rename), appears in the statements of the other hunk's new code,
+//!    template strings and f-strings included.
 //!
 //! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
 //! never merged here. The result still goes through the caller's result
@@ -89,6 +92,9 @@ struct Line {
     /// The line's code, trimmed: comments removed and every string literal
     /// reduced to `""`.
     code: String,
+    /// The text of the line's TS/JS template strings and Python f-strings,
+    /// whose `${x}` or `{x}` read names that `code` hides.
+    interp: String,
     /// Open brackets at the end of the line, outermost first.
     stack: Vec<u8>,
     /// The fewest brackets open at any point of the line (from its start).
@@ -106,6 +112,8 @@ enum Mode {
     Str {
         quote: u8,
         triple: bool,
+        /// A template string or f-string.
+        interp: bool,
     },
     BlockComment,
 }
@@ -121,6 +129,7 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
         let b = raw.trim_end_matches(['\n', '\r']).as_bytes();
         let mut code: Vec<u8> = Vec::with_capacity(b.len());
         let mut min_depth = stack.len();
+        let mut interpolated: Vec<u8> = Vec::new();
         let mut i = 0;
         while i < b.len() {
             let c = b[i];
@@ -132,7 +141,15 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
                         continue;
                     }
                 }
-                Mode::Str { quote, triple } => {
+                Mode::Str {
+                    quote,
+                    triple,
+                    interp,
+                } => {
+                    if interp {
+                        // An escape ends a word: `\n${x}` still reads `x`.
+                        interpolated.push(if c == b'\\' { b' ' } else { c });
+                    }
                     let raw_go = fam == Family::Go && quote == b'`';
                     if c == b'\\' && !raw_go {
                         i += 2;
@@ -166,8 +183,23 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
                             let triple = fam == Family::Python
                                 && next == Some(c)
                                 && b.get(i + 2) == Some(&c);
+                            let interp = match fam {
+                                Family::Ecma => c == b'`',
+                                // `f"…"`, `rf'…'` and the like.
+                                Family::Python => code
+                                    .iter()
+                                    .rev()
+                                    .take_while(|b| b.is_ascii_alphabetic())
+                                    .any(|b| b.eq_ignore_ascii_case(&b'f')),
+                                Family::Go => false,
+                            };
                             code.extend_from_slice(b"\"\"");
-                            mode = Mode::Str { quote: c, triple };
+                            interpolated.push(b' ');
+                            mode = Mode::Str {
+                                quote: c,
+                                triple,
+                                interp,
+                            };
                             i += if triple { 3 } else { 1 };
                             continue;
                         }
@@ -194,7 +226,7 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
         // backslash continuation (Python, TS/JS) or a template or raw
         // string may span lines.
         let mut cont = false;
-        if let Mode::Str { quote, triple } = mode {
+        if let Mode::Str { quote, triple, .. } = mode {
             let spans = triple || quote == b'`' || b.last() == Some(&b'\\');
             if !spans {
                 return None;
@@ -205,6 +237,7 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
         let code = String::from_utf8_lossy(&code).trim().to_owned();
         out.push(Line {
             code,
+            interp: String::from_utf8_lossy(&interpolated).into_owned(),
             stack: stack.clone(),
             min_depth,
             open: mode != Mode::Code,
@@ -290,6 +323,78 @@ impl Version<'_> {
             return None;
         }
         Some(out)
+    }
+
+    /// Whether the statement on line `i` goes on to the next line.
+    fn continues(&self, i: usize, fam: Family) -> bool {
+        let Some(l) = self.lexed.get(i) else {
+            return false;
+        };
+        let inside = match fam {
+            Family::Python => !l.stack.is_empty(),
+            _ => matches!(l.stack.last(), Some(b'(' | b'[')),
+        };
+        l.open || l.cont || inside || (ends_statement(&l.code, fam).is_none() && !header(&l.code))
+    }
+
+    /// The last line before `at` that holds code or part of a string or
+    /// comment.
+    fn code_before(&self, at: usize) -> Option<usize> {
+        (0..at)
+            .rev()
+            .find(|&i| !self.lexed[i].code.is_empty() || self.lexed[i].open)
+    }
+
+    /// Lines `r` widened to the whole statements they are part of, which may
+    /// start before `r` or end after it: `const x =` above a changed value,
+    /// or `({` … `} = src` over several lines.
+    fn whole(&self, r: &Range<usize>, fam: Family) -> Range<usize> {
+        let mut start = r.start;
+        while let Some(p) = self.code_before(start) {
+            if !self.continues(p, fam) {
+                break;
+            }
+            start = p;
+        }
+        if r.is_empty() && start == r.start {
+            return r.clone();
+        }
+        let mut end = r.end;
+        while end < self.lexed.len()
+            && self
+                .code_before(end)
+                .is_some_and(|p| p >= start && self.continues(p, fam))
+        {
+            end += 1;
+        }
+        start..end
+    }
+
+    /// The names assigned by the statements lines `r` are part of.
+    fn targets(&self, r: &Range<usize>, fam: Family, out: &mut HashSet<String>) {
+        let Range { start, end } = self.whole(r, fam);
+        let mut statement = String::new();
+        for i in start..end {
+            let code = &self.lexed[i].code;
+            // Lines outside the hunk; the hunk's own are read by `writes`.
+            if !r.contains(&i) {
+                let mut w = HashSet::new();
+                assigned(code, &mut w);
+                out.extend(w.into_iter().map(str::to_owned));
+            }
+            statement.push_str(code);
+            statement.push(' ');
+            if i + 1 == end || (!code.is_empty() && !self.continues(i, fam)) {
+                // In Python an `=` inside brackets names an argument.
+                let target = assignments(&statement)
+                    .find(|&(at, depth)| {
+                        fam != Family::Python || depth == 0 || statement[..at].ends_with(':')
+                    })
+                    .map(|(at, _)| &statement[..at]);
+                out.extend(target.into_iter().flat_map(idents).map(str::to_owned));
+                statement.clear();
+            }
+        }
     }
 
     /// The open-bracket stack at a statement boundary right before line
@@ -382,6 +487,33 @@ fn ends_statement(code: &str, fam: Family) -> Option<End> {
             _ => None,
         },
     }
+}
+
+/// A block header that `ends_statement` doesn't take for one, such as
+/// `func f() int {` or `run(): void {`: it ends in `{`, assigns nothing, and
+/// holds a `(` or a declaring keyword. A literal's `key: T{` is not one.
+fn header(code: &str) -> bool {
+    let Some(before) = code.strip_suffix('{').map(str::trim_end) else {
+        return false;
+    };
+    let named =
+        before.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']' | '>'));
+    let declares = before.contains('(')
+        || before.split_whitespace().any(|w| {
+            [
+                "func",
+                "class",
+                "interface",
+                "namespace",
+                "enum",
+                "switch",
+                "select",
+                "for",
+                "if",
+            ]
+            .contains(&w)
+        });
+    named && declares && assignments(before).next().is_none()
 }
 
 /// Words that continue the statement before them (or its compound
@@ -511,27 +643,48 @@ fn writes<'a>(code: &'a str, out: &mut HashSet<&'a str>) {
         out.extend(idents(code));
         return;
     }
+    assigned(code, out);
+}
+
+/// The identifiers left of the first assigning `=` of a code line, and of
+/// every later one outside `(` and `[` (`a = b = 0`, `x = 1; y = 2`).
+fn assigned<'a>(code: &'a str, out: &mut HashSet<&'a str>) {
+    for (n, (at, depth)) in assignments(code).enumerate() {
+        if n == 0 || depth == 0 {
+            out.extend(idents(&code[..at]));
+        }
+    }
+}
+
+/// Each assigning `=` of `code`: its position and how many `(` and `[` are
+/// open there.
+fn assignments(code: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let b = code.as_bytes();
-    for (i, &c) in b.iter().enumerate() {
+    let mut depth = 0usize;
+    b.iter().enumerate().filter_map(move |(i, &c)| {
+        match c {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
         if c != b'=' {
-            continue;
+            return None;
         }
         let prev = i.checked_sub(1).map(|p| b[p]);
         let next = b.get(i + 1).copied();
         // `==`, `===`, `!=`, `<=`, `>=`, `=>`.
         if next == Some(b'=') || next == Some(b'>') || prev == Some(b'=') {
-            continue;
+            return None;
         }
         if matches!(prev, Some(b'!') | Some(b'<') | Some(b'>')) {
             // `<<=` and `>>=` assign; plain `<=`/`>=` compare.
             let shift = i >= 2 && b[i - 2] == prev.unwrap_or(0);
             if !shift {
-                continue;
+                return None;
             }
         }
-        out.extend(idents(&code[..i]));
-        return;
-    }
+        Some((i, depth))
+    })
 }
 
 /// A hunk of one side's diff: base lines `base` replaced by the side's
@@ -677,12 +830,19 @@ fn merge_once(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Op
         }
     }
     let changed = presence_changed(&versions);
+    // 5. No interaction, between any two hunks of different sides: one
+    // safe touching pair must not carry a dependency further apart.
+    for p in all.iter().filter(|h| h.side == 1) {
+        for q in all.iter().filter(|h| h.side == 2) {
+            independent(p, q, &versions, &changed, fam)?;
+        }
+    }
     for &(pi, qi) in &touching {
         let (p, q) = (&all[pi], &all[qi]);
         if p.side == q.side || p.side == 3 || q.side == 3 {
             return None;
         }
-        apart(p, q, &versions, &changed, fam)?;
+        apart(p, q, &versions, fam)?;
     }
     // Apply every hunk to base.
     let mut out = String::with_capacity(o.len().max(t.len()) + 64);
@@ -703,15 +863,9 @@ fn merge_once(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Op
     Some(out)
 }
 
-/// Checks 2 to 5 of the module doc for hunk `p`, ending at the base line
+/// Checks 2 to 4 of the module doc for hunk `p`, ending at the base line
 /// where hunk `q` (of the other side) starts.
-fn apart(
-    p: &Hunk,
-    q: &Hunk,
-    versions: &[Version],
-    changed: &[HashSet<&str>; 3],
-    fam: Family,
-) -> Option<()> {
+fn apart(p: &Hunk, q: &Hunk, versions: &[Version], fam: Family) -> Option<()> {
     let at = q.base.start;
     let (base, pv, qv) = (&versions[0], &versions[p.side], &versions[q.side]);
     // 2. No slide: the line before the boundary is the same in base and
@@ -759,30 +913,41 @@ fn apart(
             return None;
         }
     }
-    // 5. No interaction.
-    let code = |v: &Version, r: &Range<usize>| -> Vec<String> {
-        v.lexed[r.clone()].iter().map(|l| l.code.clone()).collect()
-    };
+    Some(())
+}
+
+/// Check 5 of the module doc for hunks `p` and `q` of different sides.
+fn independent(
+    p: &Hunk,
+    q: &Hunk,
+    versions: &[Version],
+    changed: &[HashSet<&str>; 3],
+    fam: Family,
+) -> Option<()> {
+    let (base, pv, qv) = (&versions[0], &versions[p.side], &versions[q.side]);
     let touched = |h: &Hunk, v: &Version| -> HashSet<String> {
-        let (old, new) = (code(base, &h.base), code(v, &h.new));
         let mut w = HashSet::new();
-        for l in old.iter().chain(&new) {
-            writes(l, &mut w);
+        let old = &base.lexed[h.base.clone()];
+        for l in old.iter().chain(&v.lexed[h.new.clone()]) {
+            writes(&l.code, &mut w);
         }
         let mut out: HashSet<String> = w.into_iter().map(str::to_owned).collect();
+        base.targets(&h.base, fam, &mut out);
+        v.targets(&h.new, fam, &mut out);
         out.extend(changed[h.side].iter().map(|s| (*s).to_owned()));
         out
     };
     let uses = |h: &Hunk, v: &Version| -> HashSet<String> {
-        code(v, &h.new)
+        // Whole statements: a rewritten one may read a name on a line it
+        // kept.
+        v.lexed[v.whole(&h.new, fam)]
             .iter()
-            .flat_map(|l| idents(l).map(str::to_owned).collect::<Vec<_>>())
+            .flat_map(|l| idents(&l.code).chain(idents(&l.interp)))
+            .map(str::to_owned)
             .collect()
     };
-    if !touched(p, pv).is_disjoint(&uses(q, qv)) || !touched(q, qv).is_disjoint(&uses(p, pv)) {
-        return None;
-    }
-    Some(())
+    (touched(p, pv).is_disjoint(&uses(q, qv)) && touched(q, qv).is_disjoint(&uses(p, pv)))
+        .then_some(())
 }
 
 /// Check 2b for a rewrite of base lines `old` (in `base`) into lines `new`
@@ -927,3 +1092,80 @@ fn has_jsx(text: &str) -> bool {
 #[cfg(test)]
 #[path = "statements_tests.rs"]
 mod tests;
+
+/// Shrunk false clean merges found while writing
+/// `tests/property_statements.rs` (bead yonk-3uas).
+#[cfg(test)]
+mod property_regressions {
+    use super::*;
+
+    fn refuses(lang: Language, base: &str, ours: &str, theirs: &str) {
+        let opts = line::MergeOptions::default();
+        assert_eq!(merge([base, ours, theirs], lang, &opts), None, "{lang:?}");
+        assert_eq!(merge([base, theirs, ours], lang, &opts), None, "{lang:?}");
+    }
+
+    #[test]
+    fn sees_a_target_outside_the_hunk() {
+        for (lang, base) in [
+            (
+                Language::TypeScript,
+                "function f() {\n  const x =\n    a + 1;\n  use(y);\n}\n",
+            ),
+            (Language::Go, "func f() {\n\tx :=\n\t\ta + 1\n\tuse(y)\n}\n"),
+            (
+                Language::Python,
+                "def f():\n    x = \\\n        a + 1\n    use(y)\n",
+            ),
+        ] {
+            let ours = base.replace("a + 1", "a + 2");
+            refuses(lang, base, &ours, &base.replace("use(y)", "use(x)"));
+        }
+    }
+
+    #[test]
+    fn sees_a_destructured_target_over_several_lines() {
+        // `a` is elsewhere in the unit, so no name appears or vanishes.
+        let base = "function f() {\n  log(a);\n  keep();\n  go();\n  use(y);\n}\n";
+        let ours = base.replace("  go();\n", "  go();\n  ({\n    a,\n  } = src);\n");
+        let theirs = base.replace("use(y)", "use(a)");
+        refuses(Language::TypeScript, base, &ours, &theirs);
+    }
+
+    #[test]
+    fn sees_every_chained_target() {
+        let base = "def f():\n    log(a, b)\n    keep()\n    go(1)\n    use(y)\n";
+        let theirs = base.replace("use(y)", "use(b)");
+        for new in ["a = b = 2", "a = 1; b = 2"] {
+            let ours = base.replace("go(1)", new);
+            refuses(Language::Python, base, &ours, &theirs);
+        }
+    }
+
+    #[test]
+    fn sees_reads_inside_interpolated_strings() {
+        for (lang, base, read) in [
+            (
+                Language::TypeScript,
+                "function f() {\n  x = one;\n  use(y);\n}\n",
+                "use(`n ${x}`)",
+            ),
+            (
+                Language::Python,
+                "def f():\n    x = one\n    use(y)\n",
+                "use(rf\"n {x}\")",
+            ),
+        ] {
+            let ours = base.replace("= one", "= two");
+            refuses(lang, base, &ours, &base.replace("use(y)", read));
+        }
+    }
+
+    #[test]
+    fn sees_a_dependency_between_hunks_that_do_not_touch() {
+        let base = "function f() {\n  x = one;\n  keep();\n  a();\n  b();\n}\n";
+        let ours = base.replace("x = one", "x = two").replace("a();", "a(1);");
+        let theirs = base.replace("b();", "b(x);");
+        refuses(Language::TypeScript, base, &ours, &theirs);
+    }
+}
