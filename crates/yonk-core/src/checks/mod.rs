@@ -65,7 +65,9 @@
 //!   computed properties or files outside the merge are invisible. Symbols
 //!   defined only in a file that fails to parse (or is in an unsupported
 //!   language) are treated as possibly still defined, so their uses are not
-//!   reported.
+//!   reported. Prose files (`.md`, `.markdown`, `.rst`, `.txt`, `.adoc`) are
+//!   the exception: they can't define a code binding, so they are not
+//!   consulted.
 //! - Go's cross-file duplicate check treats a directory as one package. It
 //!   skips `_test.go` files and the repeatable names `init` and `_`, but
 //!   files split by build tags (`x_linux.go` / `x_windows.go`) can still
@@ -294,7 +296,8 @@ fn check_parsed_with(
 
 /// Check every file a merge changed, including cross-file uses of renamed or
 /// deleted symbols. Files in unsupported languages yield no findings but are
-/// still consulted, by plain text search, before a symbol counts as gone.
+/// still consulted, by plain text search, before a symbol counts as gone,
+/// except prose files.
 pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
     check_merge_with(files, None)
 }
@@ -352,6 +355,7 @@ fn check_merge_threads(
     for (f, analysis) in files.iter().zip(analyze_files(files, threads)) {
         match analysis {
             Some(a) => analyses.push(a),
+            None if is_prose_path(f.path) => {} // can't define a binding
             None => opaque.push(f.merged),
         }
     }
@@ -476,6 +480,21 @@ fn analysis_workers(parsed: usize, cores: usize) -> usize {
         return 1;
     }
     cores.min(MAX_THREADS).min(parsed)
+}
+
+/// Whether `path` is prose by its extension. Prose can name a code binding
+/// but never define it, so it must not hide a broken reference (bead
+/// yonk-9wrr, flask daca74d93a0e). `.mdx` and `.ipynb` hold code, so they
+/// stay opaque, as does any unknown or missing extension.
+fn is_prose_path(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ["md", "markdown", "rst", "txt", "adoc"]
+                .iter()
+                .any(|prose| ext.eq_ignore_ascii_case(prose))
+        })
 }
 
 /// One file's analysis: `None` for an unsupported language, an oversized
@@ -915,7 +934,7 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 }
 
 /// Run every check over the analyzed files. `opaque` holds the merged text
-/// of files that could not be analyzed; `context` what the checks may read
+/// of files that could not be analyzed, prose excluded; `context` what the checks may read
 /// beyond the merge (see [`Context`]).
 fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
     let mut out = Vec::new();
