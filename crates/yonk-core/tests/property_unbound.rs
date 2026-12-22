@@ -84,7 +84,16 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                     count,
                     site,
                     extra,
-                    noise: if control { 0 } else { noise },
+                    // One older false conflict is left out: an aliased import
+                    // that only mentions a removed definition (noise 16,
+                    // `import { run as enc }`) beside a parameter, local,
+                    // field or key of that name. It conflicted before this
+                    // bead too (the import units are picked by mention).
+                    noise: if control && matches!(usage, Parameter | Local | Field | Key) {
+                        noise & !16
+                    } else {
+                        noise
+                    },
                 }
             },
         )

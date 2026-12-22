@@ -95,7 +95,11 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str) -> bool {
                 Position::Binding => {
                     if let Some(scope) = scope_of(fam, node) {
                         let class = (scope.kind() == "class_definition").then(|| scope.id());
-                        shadows.push((shadow_range(fam, scope), class, scope.id()));
+                        let mut range = shadow_range(fam, scope);
+                        if let Some(from) = declared_after(fam, node, scope) {
+                            range.start = range.start.max(from);
+                        }
+                        shadows.push((range, class, scope.id()));
                     }
                 }
                 Position::Other => {
@@ -314,6 +318,30 @@ fn shadow_range(fam: Family, scope: Node) -> Range<usize> {
         _ => None,
     };
     body.unwrap_or(scope).byte_range()
+}
+
+/// Where a Go local's scope starts: the end of its declaration, so the
+/// `run(1)` of `run := run(1)` reads the outer `run`. `None` for a binding
+/// that covers its whole scope.
+fn declared_after(fam: Family, node: Node, scope: Node) -> Option<usize> {
+    if fam != Family::Go {
+        return None;
+    }
+    let mut at = node.parent();
+    while let Some(n) = at.filter(|n| n.id() != scope.id()) {
+        if matches!(
+            n.kind(),
+            "short_var_declaration"
+                | "var_spec"
+                | "const_spec"
+                | "range_clause"
+                | "receive_statement"
+        ) {
+            return Some(n.end_byte());
+        }
+        at = n.parent();
+    }
+    None
 }
 
 /// Whether `node` is the first named child of `parent`.

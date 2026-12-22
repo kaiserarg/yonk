@@ -38,6 +38,23 @@ fn scoped(lang: Language) -> bool {
     )
 }
 
+/// [`unresolved`]'s result: the names, and which of them the merged text
+/// reads in a scope that doesn't bind them itself (scoped languages only),
+/// noted here so the merged text is parsed once.
+#[derive(Default)]
+pub(super) struct Unresolved {
+    names: Vec<String>,
+    read: Vec<String>,
+}
+
+impl std::ops::Deref for Unresolved {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        &self.names
+    }
+}
+
 /// The names the merged text uses but one side stopped binding (renamed,
 /// deleted, or no longer imported): the checks' broken references. Base,
 /// ours and theirs come parsed: only `merged` is parsed here.
@@ -46,10 +63,10 @@ pub(super) fn unresolved(
     src: Sources,
     parsed: [&Parsed; 3],
     merged: &str,
-) -> Vec<String> {
+) -> Unresolved {
     let [b, o, t] = parsed;
     let Ok(tree) = crate::parse::parse_with_tree(lang, merged) else {
-        return Vec::new();
+        return Unresolved::default();
     };
     let texts = [src.base, src.ours, src.theirs, merged];
     let trees = [Some(b), Some(o), Some(t), Some(&tree)];
@@ -58,7 +75,7 @@ pub(super) fn unresolved(
         .filter(|f| f.kind == FindingKind::BrokenReference)
         .collect();
     if strict.is_empty() {
-        return Vec::new();
+        return Unresolved::default();
     }
     let mut names: Vec<_> = check_parsed(lang, texts, trees)
         .into_iter()
@@ -84,7 +101,12 @@ pub(super) fn unresolved(
     }
     names.sort_unstable();
     names.dedup();
-    names
+    let read = names
+        .iter()
+        .filter(|n| reads::reads(lang, merged, Some(&tree), n))
+        .cloned()
+        .collect();
+    Unresolved { names, read }
 }
 
 /// The `names` ([`unresolved`]) a side lost a binding for: each is a real
@@ -164,7 +186,7 @@ pub(super) fn units(
     units: [&[Entity]; 3],
     parsed: [&Parsed; 3],
     src: Sources,
-    names: &[String],
+    names: &Unresolved,
     imports: &[&str],
     merged: &str,
 ) -> HashSet<usize> {
@@ -195,16 +217,17 @@ pub(super) fn units(
 /// removing side uses it nowhere.
 ///
 /// The checks match names only (a deleted `run` collides with any `x.run`,
-/// a comment or a method `run() {}`), so only bare uses count here (see
-/// [`calls`]): a call `n(` not after `.`, `::`, `->` or a defining keyword,
+/// a comment or a method `run() {}`), so only bare uses count here. In the
+/// scoped languages that is a read off the syntax tree ([`reads::reads`]).
+/// Elsewhere it is textual (see [`calls`]): a call `n(` not after `.`, `::`, `->` or a defining keyword,
 /// and not a method header; or a member read `n.x` / `n?.x` (bead
 /// yonk-1a81: a false clean merge is the worst bug, so a deleted constant
 /// the other side still reads conflicts like a deleted function it still
 /// calls) not after `.`, `::`, `->`, `@`, a quote or `/`; both outside
-/// comment lines. Since bead yonk-7l79 a plain value read counts too
-/// (`[n]`, `f(n)`, `x = n`, `{ n }`, a type `x: N`): read off the syntax
-/// tree ([`reads::reads`]), so keys, keyword arguments, members, comments
-/// and strings named `n` never count, nor does a read inside a scope that
+/// comment lines. The tree reads also cover plain value reads (bead
+/// yonk-7l79: `[n]`, `f(n)`, `x = n`, `{ n }`, a type `x: N`), and never
+/// count keys, keyword arguments, members, comments or strings named `n`,
+/// nor a read inside a scope that
 /// binds `n` itself (a parameter or local of that name). A removing side
 /// that still uses `n`, or
 /// imports it, gets it from elsewhere (it moved the definition to another
@@ -218,7 +241,7 @@ fn definitions(
     units: [&[Entity]; 3],
     parsed: [&Parsed; 3],
     src: Sources,
-    names: &[String],
+    names: &Unresolved,
     merged: &str,
 ) -> Vec<usize> {
     let texts = [src.base, src.ours, src.theirs];
@@ -262,12 +285,14 @@ fn definitions(
                 _ => !scoped(lang) && calls(t, name) > 0,
             };
         }
-        // Text rules first; the value reads parse (merged) or walk a tree
-        // only when those found nothing.
-        if elsewhere
-            || (calls(merged, name) == 0 && !reads::reads(lang, merged, None, name))
-            || reads::reads(lang, texts[v], Some(parsed[v]), name)
-        {
+        // Both sides of the rule judge by scope where they can: a shadowed
+        // or quoted mention in the merged text is no use of the definition.
+        let used = if scoped(lang) {
+            names.read.contains(name)
+        } else {
+            calls(merged, name) > 0
+        };
+        if elsewhere || !used || reads::reads(lang, texts[v], Some(parsed[v]), name) {
             continue;
         }
         if lang == Language::Go
@@ -492,6 +517,77 @@ mod tests {
                     "{noise}"
                 );
             }
+        }
+    }
+
+    /// A shadow of the deleted name elsewhere in the file, and a new member,
+    /// key or keyword named like it, are no use of the definition.
+    #[test]
+    fn shadows_and_members_named_like_a_deleted_definition_stay_clean() {
+        let ts = (
+            "x.ts",
+            "function run(x) { g(x) }\n",
+            "function shadow(run) { return run(1); }\n",
+            "function f0() { run(0) }\n",
+            "function f0() { }\n",
+            "function f2() { }\n",
+            ["g(j.run)", "g({run: 1})"],
+            "function f2() { @ }\n",
+        );
+        let py = (
+            "x.py",
+            "def run(x):\n    g(x)\n",
+            "def shadow(run):\n    return run(1)\n",
+            "def f0():\n    run(0)\n",
+            "def f0():\n    g(0)\n",
+            "def f2():\n    g(2)\n",
+            ["g(j.run)", "g(run=1)"],
+            "def f2():\n    g(2)\n    @\n",
+        );
+        let go = (
+            "x.go",
+            "func run(x int) {\n\tg(x)\n}\n",
+            "func shadow(run func(int)) {\n\trun(1)\n}\n",
+            "func f0() {\n\trun(0)\n}\n",
+            "func f0() {\n}\n",
+            "func f2() {\n}\n",
+            ["g(j.run)", "g(T{run: 1})"],
+            "func f2() {\n\t@\n}\n",
+        );
+        for (path, def, shadow, old, dropped, before, uses, after) in [ts, py, go] {
+            let head = if path == "x.go" { "package p\n\n" } else { "" };
+            let file = |def: &str, f0: &str, f2: &str| {
+                format!("{head}{shadow}\n{def}\n{f0}\nanchor = 1\n\n{f2}")
+            };
+            for new in uses {
+                let base = file(def, old, before);
+                let removed = file("", dropped, before);
+                let added = file(def, old, &after.replace('@', new));
+                for (o, t) in [(&removed, &added), (&added, &removed)] {
+                    assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                    let r = crate::merge_files(Path::new(path), &base, o, t, &Default::default())
+                        .unwrap();
+                    assert_eq!(r.conflicts(), 0, "{path} {new}: {}", r.text());
+                }
+            }
+        }
+    }
+
+    /// A read ahead of a local of the same name (Go's `run := run(1)`) is
+    /// still of the deleted definition.
+    #[test]
+    fn a_read_before_a_go_local_of_the_same_name_conflicts() {
+        let base = "package p\n\nfunc run(x int) int {\n\treturn x\n}\n\nfunc f0() {\n\trun(0)\n}\n\nvar anchor = 1\n\nfunc f2() {\n}\n";
+        let removed = base
+            .replace("func run(x int) int {\n\treturn x\n}\n\n", "")
+            .replace("\trun(0)\n", "");
+        let added = base.replace(
+            "func f2() {\n}\n",
+            "func f2() {\n\trun := run(1)\n\tg(run)\n}\n",
+        );
+        for (o, t) in [(&removed, &added), (&added, &removed)] {
+            let r = crate::merge_files(Path::new("x.go"), base, o, t, &Default::default()).unwrap();
+            assert!(r.conflicts() > 0, "{}", r.text());
         }
     }
 
