@@ -92,6 +92,10 @@ enum Shape {
     Template,
     LeadingComment,
     TrailingComment,
+    /// A block header with no body of its own (TS/JS): `target` is the
+    /// keyword, `arg` what its parentheses hold.
+    Header,
+    Comment,
 }
 
 /// One statement. `tok` is unique to it, so it can be traced.
@@ -116,6 +120,7 @@ impl Stmt {
     fn reads(&self) -> Vec<&str> {
         match self.shape {
             Shape::Increment => vec![&self.tok],
+            Shape::Comment => vec![],
             _ => vec![&self.arg],
         }
     }
@@ -166,6 +171,8 @@ impl Stmt {
             }],
             Shape::LeadingComment => vec![format!("{comment} about {tok}"), call],
             Shape::TrailingComment => vec![format!("{call} {comment} {tok}")],
+            Shape::Header => vec![format!("{target} ({arg})")],
+            Shape::Comment => vec![format!("{comment} about {tok}")],
         }
     }
 }
@@ -657,6 +664,40 @@ proptest! {
     }
 
     #[test]
+    fn a_bare_header_captures_nothing(rolls in rolls()) {
+        for lang in [Lang::Ts, Lang::Js] {
+            let (mut case, mut dice, at) = targeted(lang, &rolls);
+            // A call, a comment, the statement under it, three calls.
+            let under = fresh(&mut dice, lang, "b92".to_owned());
+            let six = [
+                stmt(Shape::Call, "b90", "x2", "x2"),
+                stmt(Shape::Comment, "b91", "x2", "x2"),
+                under.clone(),
+                stmt(Shape::Call, "b93", "x2", "x2"),
+                stmt(Shape::Call, "b94", "x2", "x2"),
+                stmt(Shape::Call, "b95", "x2", "x2"),
+            ];
+            case.base.splice(at..at, six);
+            let (keyword, held) = [("if", "x1"), ("while", "x1"), ("for", "; x1;")][dice.below(3)];
+            let header = stmt(Shape::Header, "o1", keyword, held);
+            case.ours.inserts.push((at + 1, header));
+            let b94 = rewritten(&mut dice, &case.base[at + 4], "o2".to_owned());
+            case.ours.changes.push((at + 4, Some(b94)));
+            let b95 = rewritten(&mut dice, &case.base[at + 5], "t2".to_owned());
+            case.theirs.changes.push((at + 5, Some(b95)));
+            let mut inserted = case.clone();
+            let new = fresh(&mut dice, lang, "t1".to_owned());
+            inserted.theirs.inserts.push((at + 2, new));
+            never_clean(&inserted)?;
+            for new in [Some(rewritten(&mut dice, &under, "t1".to_owned())), None] {
+                let mut case = case.clone();
+                case.theirs.changes.push((at + 2, new));
+                never_clean(&case)?;
+            }
+        }
+    }
+
+    #[test]
     fn damaged_input_never_fails(
         rolls in rolls(),
         hurt in prop::collection::vec((any::<usize>(), any::<usize>()), 3),
@@ -692,6 +733,32 @@ fn fresh_writer(dice: &mut Dice, lang: Lang, name: &str) -> Stmt {
 fn reader(dice: &mut Dice, tok: &str, name: &str) -> Stmt {
     let shapes = [Shape::Call, Shape::MultiCall, Shape::Template, Shape::Block];
     stmt(shapes[dice.below(shapes.len())], tok, "x2", name)
+}
+
+/// Bead yonk-lhvf: `if (x)` above a comment would capture what the other
+/// side puts or changes below it.
+#[test]
+fn a_header_above_a_comment_conflicts() {
+    let base = "function f(x, y) {\n  a();\n  // note\n  target();\n  k2();\n  b();\n  c();\n}\n";
+    let ours = base
+        .replace("a();\n", "a();\n  if (x)\n")
+        .replace("b();", "b(9);");
+    for (from, to) in [
+        ("// note\n", "// note\n  ins();\n"),
+        ("target();", "target(7);"),
+        ("  target();\n", ""),
+    ] {
+        let theirs = base.replace("c();", "c(3);").replace(from, to);
+        for lang in [Lang::Ts, Lang::Js] {
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let got = merge(lang, base, o, t);
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{lang:?}\n{o}\n{t}\n{got:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
