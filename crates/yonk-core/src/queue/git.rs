@@ -125,7 +125,7 @@ impl Git {
 /// What PR `head` changes relative to its merge base with `main_tip`: the
 /// entities of modified supported source files, and every other changed
 /// file whole (added, deleted, binary, unsupported language, unparseable,
-/// or top-level code changed).
+/// top-level code changed, or a change no entity shows, such as the mode).
 pub fn touches(git: &Git, main_tip: &str, head: &str) -> Result<Vec<Touch>> {
     let base = git
         .run(&["merge-base", main_tip, head])
@@ -162,7 +162,12 @@ pub fn touches(git: &Git, main_tip: &str, head: &str) -> Result<Vec<Touch>> {
             out.push(Touch::file(path));
             continue;
         };
-        out.extend(diff_entities(path, &old, &new).into_iter().map(|c| Touch {
+        let changes = diff_entities(path, &old, &new);
+        if changes.is_empty() {
+            // Only the mode, or blank lines between entities.
+            out.push(Touch::file(path));
+        }
+        out.extend(changes.into_iter().map(|c| Touch {
             path: c.path,
             entity: c.entity,
         }));
@@ -255,7 +260,8 @@ impl GitBackend<'_> {
         std::fs::write(&attrs, "* merge=yonk\n").context("writing a temp attributes file")?;
         let driver = format!(
             "merge.yonk.driver={} merge %O %A %B %P",
-            sh_quote(&self.yonk.to_string_lossy())
+            // Git expands `%A` and the like inside quotes too.
+            sh_quote(&self.yonk.to_string_lossy()).replace('%', "%%")
         );
         let attrs_cfg = format!("core.attributesFile={}", attrs.display());
         let out = self
@@ -354,24 +360,29 @@ impl Backend for GitBackend<'_> {
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
         let dir = temp_path("worktree");
         let dir_s = dir.to_string_lossy().to_string();
-        self.git
-            .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate])?;
+        // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
+        // too but keeps the worktree, so the cleanup below must still run.
+        let added = self
+            .git
+            .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
         let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(&self.test_cmd)
-            .current_dir(&dir)
-            .env("YONK_QUEUE_BASE", tip)
-            .env("YONK_QUEUE_CANDIDATE", candidate)
-            .env("YONK_QUEUE_PRS", prs.join(" "))
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .stdin(Stdio::null())
-            .status();
+        let status = added.map(|_| {
+            Command::new("sh")
+                .arg("-c")
+                .arg(&self.test_cmd)
+                .current_dir(&dir)
+                .env("YONK_QUEUE_BASE", tip)
+                .env("YONK_QUEUE_CANDIDATE", candidate)
+                .env("YONK_QUEUE_PRS", prs.join(" "))
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .stdin(Stdio::null())
+                .status()
+        });
         let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = self.git.run(&["worktree", "prune"]);
-        let status = status.context("running the test command")?;
+        let status = status?.context("running the test command")?;
         Ok(if status.success() {
             Verdict::Pass
         } else {
