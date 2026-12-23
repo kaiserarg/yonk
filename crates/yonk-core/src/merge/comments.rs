@@ -39,7 +39,8 @@ pub(super) fn openers(lang: Language) -> Option<&'static [&'static str]> {
 /// line) is a stand-alone comment block: past the rest of the previous
 /// unit's last line, at least one blank line, then only blank lines and
 /// comment lines that start at column 0 with one of `openers` (or continue
-/// a `/* ... */` block). Blank lines split it into paragraphs, each a unit
+/// a `/* ... */` block) and hold no code after a comment's `*/` (`/* init */
+/// setup();` is a statement, bead yonk-a9k0j). Blank lines split it into paragraphs, each a unit
 /// of its own (with the blank lines before it), so a side that deletes
 /// every definition between two section comments keeps them apart. The
 /// last end is `text.len()`. `rest` is the remainder of the interstitial,
@@ -65,7 +66,7 @@ pub(super) fn paragraphs(
     for line in lines {
         let blank = line.trim().is_empty();
         if in_block {
-            in_block = !line.contains("*/");
+            in_block = comment_only(line, true)?;
         } else if blank {
             blank_before |= ends.is_empty() && !open;
             if open {
@@ -74,7 +75,12 @@ pub(super) fn paragraphs(
             }
         } else if openers.iter().any(|o| line.starts_with(o)) {
             open = true;
-            in_block = line.starts_with("/*") && !line[2..].contains("*/");
+            if line.starts_with("/*") {
+                in_block = comment_only(line, false)?;
+            } else if let Some((_, after)) = line.split_once("*/").filter(|_| line.starts_with('*'))
+            {
+                in_block = comment_only(after, false)?;
+            }
         } else {
             return None;
         }
@@ -85,6 +91,28 @@ pub(super) fn paragraphs(
     }
     (blank_before && !in_block && ends.last() == Some(&text.len()) && rest.contains('\n'))
         .then_some(ends)
+}
+
+/// Whether a `/* ... */` block is still open after `rest`, the rest of a
+/// line that starts inside one (`in_block`) or outside; `None` when the line
+/// holds anything but comments.
+fn comment_only(mut rest: &str, mut in_block: bool) -> Option<bool> {
+    loop {
+        if in_block {
+            match rest.split_once("*/") {
+                Some((_, after)) => rest = after,
+                None => return Some(true),
+            }
+            in_block = false;
+        } else {
+            rest = rest.trim_start();
+            if rest.is_empty() || rest.starts_with("//") {
+                return Some(false);
+            }
+            rest = rest.strip_prefix("/*")?;
+            in_block = true;
+        }
+    }
 }
 
 /// The unit's key: [`COMMENT`] plus its comment lines, trimmed. A `#` is
@@ -249,6 +277,16 @@ mod tests {
             ("\n// a\nmain();\n", true, "\n", c, None),
             ("\n# a\n", true, "\n", c, None),
             ("\n// a\n", true, "\n", py, None),
+            // Code after a comment's end (bead yonk-a9k0j).
+            ("\n/* init */ setup();\n", true, "\n", c, None),
+            ("\n/*\n x\n*/ setup();\n", true, "\n", c, None),
+            ("\n/* a */ /* b */ f();\n", true, "\n", c, None),
+            ("\n* a */ f();\n", true, "\n", c, None),
+            // Comments alone still are.
+            ("\n/* a */ /* b */\n", true, "\n", c, Some(&[17])),
+            ("\n/* a */ // b\n", true, "\n", c, Some(&[14])),
+            ("\n/* a */ /* b\n c */\n", true, "\n", c, Some(&[20])),
+            ("\n/* a */ /* b\n", true, "\n", c, None),
             // Nothing but blank lines.
             ("\n\n", true, "\n", c, None),
         ];
