@@ -19,15 +19,13 @@ pub(super) const CONFIG_FILES: [&str; 5] = [
 /// The plugin specs `-p X` / `-pX` in the `addopts` of the config file
 /// `file_name` (its last path component) with contents `text`, in order.
 pub(super) fn addopts_plugins(file_name: &str, text: &str) -> Vec<String> {
-    let value = match file_name {
-        "pytest.ini" | ".pytest.ini" | "tox.ini" => {
-            ini_value(text, "[pytest]", "addopts").join(" ")
-        }
-        "setup.cfg" => ini_value(text, "[tool:pytest]", "addopts").join(" "),
+    let ini = |section| split_args(&ini_value(text, section, "addopts").join("\n"));
+    specs(&match file_name {
+        "pytest.ini" | ".pytest.ini" | "tox.ini" => ini("[pytest]"),
+        "setup.cfg" => ini("[tool:pytest]"),
         "pyproject.toml" => toml_addopts(text),
-        _ => String::new(),
-    };
-    specs(&value)
+        _ => Vec::new(),
+    })
 }
 
 fn is_comment(line: &str) -> bool {
@@ -45,43 +43,21 @@ pub(super) fn entry_point_plugins(file_name: &str, text: &str) -> Vec<String> {
     };
     match file_name {
         "pyproject.toml" => {
-            let mut section = "";
-            for line in text.lines().map(str::trim) {
-                if is_comment(line) {
-                    continue;
-                }
-                if line.starts_with('[') {
-                    section = line
-                        .trim_start_matches('[')
-                        .split('#')
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .strip_suffix(']')
-                        .unwrap_or_default();
-                    continue;
-                }
-                let Some((key, value)) = line.split_once('=') else {
-                    continue;
+            for (path, value) in toml_items(text) {
+                let path: Vec<&str> = path.iter().map(String::as_str).collect();
+                let rest = match path.as_slice() {
+                    ["project", "entry-points", rest @ ..]
+                    | ["tool", "poetry", "plugins", rest @ ..]
+                    | ["tool", "flit", "entrypoints", rest @ ..] => rest,
+                    _ => continue,
                 };
-                let value = value.trim_start();
-                if section == "project.entry-points"
-                    && key.trim().trim_matches(['"', '\'']) == "pytest11"
-                    && value.starts_with('{')
-                {
-                    for lit in literals(&value.chars().collect::<Vec<_>>(), true) {
-                        add(&lit);
-                    }
-                } else if let Some((prefix, group)) = section.rsplit_once('.') {
-                    if matches!(
-                        prefix,
-                        "project.entry-points" | "tool.poetry.plugins" | "tool.flit.entrypoints"
-                    ) && group.trim_matches(['"', '\'']) == "pytest11"
-                    {
-                        for lit in literals(&value.chars().collect::<Vec<_>>(), false) {
-                            add(&lit);
-                        }
-                    }
+                let inline_table = match rest {
+                    ["pytest11"] if value.starts_with('{') => true,
+                    ["pytest11", _] => false,
+                    _ => continue,
+                };
+                for lit in literals(&value.chars().collect::<Vec<_>>(), inline_table) {
+                    add(&lit);
                 }
             }
         }
@@ -133,7 +109,9 @@ fn ini_value<'a>(text: &'a str, section: &str, option: &str) -> Vec<&'a str> {
             continue;
         }
         if trimmed.starts_with('[') {
-            in_section = trimmed == section;
+            // Both ini readers accept a comment after the header.
+            let header = trimmed.split(['#', ';']).next().unwrap_or_default();
+            in_section = header.trim_end() == section;
             continue;
         }
         if !in_section {
@@ -149,36 +127,137 @@ fn ini_value<'a>(text: &'a str, section: &str, option: &str) -> Vec<&'a str> {
     value
 }
 
-/// The `addopts` value of `[tool.pytest.ini_options]` or `[tool.pytest]`:
-/// every string literal of a string or array value, joined by spaces.
-fn toml_addopts(text: &str) -> String {
-    let mut in_section = false;
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            let header = trimmed.split('#').next().unwrap_or("").trim();
-            in_section = header == "[tool.pytest.ini_options]" || header == "[tool.pytest]";
-            continue;
+/// The `addopts` arguments of `[tool.pytest.ini_options]` or `[tool.pytest]`.
+/// pytest splits a string like a shell, and takes an array's items as they are.
+fn toml_addopts(text: &str) -> Vec<String> {
+    for (path, value) in toml_items(text) {
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        if matches!(
+            path.as_slice(),
+            ["tool", "pytest", "addopts"] | ["tool", "pytest", "ini_options", "addopts"]
+        ) {
+            let lits = literals(&value.chars().collect::<Vec<_>>(), false);
+            return if value.starts_with('[') {
+                lits
+            } else {
+                split_args(&lits.concat())
+            };
         }
-        if !in_section {
-            continue;
-        }
-        let Some((key, rest)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "addopts" {
-            continue;
-        }
-        // The value starts here and may run over the following lines.
-        let mut src: Vec<char> = rest.trim_start().chars().collect();
-        for more in lines.by_ref().take(10_000) {
-            src.push('\n');
-            src.extend(more.chars());
-        }
-        return literals(&src, false).join(" ");
     }
-    String::new()
+    Vec::new()
+}
+
+/// The `key = value` items of a TOML file: the full key path (table header
+/// and key) and the raw value. A malformed header hides the items under it.
+fn toml_items(text: &str) -> Vec<(Vec<String>, &str)> {
+    let mut out = Vec::new();
+    let mut table = Some(Vec::new());
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        let line = rest.split('\n').next().unwrap_or_default();
+        let mut end = line.len();
+        if line.starts_with('[') {
+            let header = find_unquoted(line, '#').map_or(line, |(before, _)| before);
+            table = header
+                .trim_end()
+                .strip_prefix('[')
+                .and_then(|h| h.strip_suffix(']'))
+                .map(toml_path);
+        } else if line.starts_with('#') {
+            // Skip the comment.
+        } else if let Some((key, _)) = find_unquoted(line, '=') {
+            let value = &rest[key.len() + 1..];
+            let len = toml_value_len(value);
+            if let Some(table) = &table {
+                let mut path = table.clone();
+                path.extend(toml_path(key));
+                out.push((path, value[..len].trim()));
+            }
+            end = key.len() + 1 + len;
+        }
+        rest = rest[end..].trim_start();
+    }
+    out
+}
+
+/// Split `s` at the first `sep` outside a quoted key.
+fn find_unquoted(s: &str, sep: char) -> Option<(&str, &str)> {
+    let mut quote = None;
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') if c == '\\' => {
+                chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == sep => return Some((&s[..i], &s[i + c.len_utf8()..])),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {}
+        }
+    }
+    None
+}
+
+/// The parts of a dotted TOML key, without their quotes.
+fn toml_path(mut key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    loop {
+        let split = find_unquoted(key, '.');
+        let part = split.map_or(key, |(part, _)| part).trim();
+        out.push(part.trim_matches(['"', '\'']).to_owned());
+        match split {
+            Some((_, rest)) => key = rest,
+            None => return out,
+        }
+    }
+}
+
+/// The length of the TOML value `s` starts with: up to the first newline
+/// outside brackets and multi-line strings.
+fn toml_value_len(s: &str) -> usize {
+    // Every delimiter is ASCII, so byte offsets of them are char boundaries.
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\n' if depth == 0 => return i,
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            q @ (b'"' | b'\'') => {
+                let triple = b[i..].starts_with(&[q; 3]);
+                i += if triple { 3 } else { 1 };
+                while i < b.len() {
+                    if q == b'"' && b[i] == b'\\' {
+                        i += 2;
+                    } else if triple && b[i..].starts_with(&[q; 3]) {
+                        i += 3;
+                        // Up to two more quotes belong to the string.
+                        i += b[i..].iter().take(2).take_while(|&&c| c == q).count();
+                        break;
+                    } else if !triple && b[i] == q {
+                        i += 1;
+                        break;
+                    } else if !triple && b[i] == b'\n' {
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    b.len()
 }
 
 /// The string literals of a TOML string or array value (`"…"`, `'…'`, and
@@ -198,7 +277,12 @@ fn literals(src: &[char], all: bool) -> Vec<String> {
             while j < src.len() {
                 if c == '"' && src[j] == '\\' {
                     if let Some(&n) = src.get(j + 1) {
-                        lit.push(n);
+                        lit.push(match n {
+                            'n' => '\n',
+                            't' => '\t',
+                            'r' => '\r',
+                            _ => n,
+                        });
                     }
                     j += 2;
                     continue;
@@ -214,8 +298,15 @@ fn literals(src: &[char], all: bool) -> Vec<String> {
                 lit.push(src[j]);
                 j += 1;
             }
-            out.push(lit);
             i = j + quote_len;
+            // `""""` closes a string that ends in a quote.
+            for _ in 0..2 {
+                if triple && src.get(i) == Some(&c) {
+                    lit.push(c);
+                    i += 1;
+                }
+            }
+            out.push(lit);
             if !all && !array {
                 break;
             }
@@ -247,27 +338,66 @@ fn is_dotted(spec: &str) -> bool {
         })
 }
 
-fn specs(value: &str) -> Vec<String> {
-    let words: Vec<&str> = value
-        .split_whitespace()
-        .map(|w| w.trim_matches(['"', '\'']))
-        .collect();
+/// Split `value` into words like Python's `shlex.split`. pytest rejects an
+/// unterminated quote or escape: then split at whitespace and drop quotes.
+fn split_args(value: &str) -> Vec<String> {
+    shell_words(value).unwrap_or_else(|| {
+        value
+            .split_whitespace()
+            .map(|w| w.trim_matches(['"', '\'']).to_owned())
+            .collect()
+    })
+}
+
+fn shell_words(value: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < words.len() && out.len() < MAX_PLUGINS {
-        let w = words[i];
-        i += 1;
-        let spec = if w == "-p" {
-            let next = words.get(i).copied();
-            i += 1;
-            next
-        } else {
-            w.strip_prefix("-p").filter(|_| !w.starts_with("--"))
+    let mut word: Option<String> = None;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if matches!(c, ' ' | '\t' | '\r' | '\n') {
+            out.extend(word.take());
+            continue;
+        }
+        let word = word.get_or_insert_with(String::new);
+        match c {
+            '\\' => word.push(chars.next()?),
+            '\'' | '"' => loop {
+                match chars.next()? {
+                    q if q == c => break,
+                    '\\' if c == '"' => {
+                        let next = chars.next()?;
+                        if !matches!(next, '"' | '\\') {
+                            word.push('\\');
+                        }
+                        word.push(next);
+                    }
+                    other => word.push(other),
+                }
+            },
+            _ => word.push(c),
+        }
+    }
+    out.extend(word);
+    Some(out)
+}
+
+fn specs(words: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if out.len() >= MAX_PLUGINS {
+            break;
+        }
+        let Some(glued) = word.strip_prefix("-p") else {
+            continue;
         };
-        if let Some(spec) = spec {
-            if !spec.starts_with("no:") && is_dotted(spec) {
-                out.push(spec.to_string());
-            }
+        let spec = if glued.is_empty() {
+            words.next().map_or("", |w| w.trim())
+        } else {
+            glued.trim()
+        };
+        if !spec.starts_with("no:") && is_dotted(spec) {
+            out.push(spec.to_owned());
         }
     }
     out
@@ -327,6 +457,26 @@ mod tests {
             ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = [\"é\", \"-p\n", &[]),
             ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = \"\"\"-p x", &["x"]),
             ("other.ini", "[pytest]\naddopts = -p x\n", &[]),
+            // Shapes the property test below covers; most were bugs.
+            ("pytest.ini", "[pytest] # note\naddopts = -p x\n", &["x"]),
+            ("setup.cfg", "[tool:pytest] ; note ]\naddopts = -p x\n", &["x"]),
+            ("pytest.ini", "[pytest]\naddopts = -p\"x\"\n", &["x"]),
+            ("pytest.ini", "[pytest]\naddopts = -k \"a -p\" -p x\n", &["x"]),
+            ("pytest.ini", "[pytest]\naddopts = -k \"a -p b\"\n", &[]),
+            ("pytest.ini", "[pytest]\naddopts = -k \"a \\\" -p b\"\n", &[]),
+            ("pytest.ini", "[pytest]\naddopts = -k a\\ -p -p b\n", &["b"]),
+            ("pytest.ini", "[pytest]\naddopts = -k \"a -p x\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\naddopts = \"-q\\n-p x\"\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\naddopts = [\"-p x\"]\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\naddopts = [\"it's\", \"-p\", \"x\"]\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\naddopts = [\"-k\", \"a -p b\"]\n", &[]),
+            ("pyproject.toml", "[tool.pytest]\naddopts = [\"\"\"a\"\"\"\", \"-p\", \"x\"]\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\nm = [\n  ['a'],\n]\naddopts = \"-p x\"\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\nm = \"\"\"\naddopts = '-p y'\n\"\"\"\naddopts = \"-p x\"\n", &["x"]),
+            ("pyproject.toml", "[tool.a]\nm = '''\n[tool.pytest]\naddopts = \"-p y\"\n'''\n", &[]),
+            ("pyproject.toml", "[ tool.pytest ]\naddopts = \"-p x\"\n", &["x"]),
+            ("pyproject.toml", "[tool.pytest]\n\"addopts\" = \"-p x\"\n", &["x"]),
+            ("pyproject.toml", "[tool]\npytest.ini_options.addopts = \"-p x\"\n", &["x"]),
         ];
         for (name, text, want) in cases {
             assert_eq!(addopts_plugins(name, text), *want, "{name}: {text:?}");
@@ -363,6 +513,14 @@ mod tests {
             ("setup.cfg", "[other]\npytest11 = a = m.a", &[]),
             ("setup.py", "{'console_scripts':['x=y'], 'pytest11':['a = é.x', 'b=m.y:obj','c=']}", &["é.x", "m.y"]),
             ("setup.py", "{'console_scripts':['x=y']}", &[]),
+            // Shapes the property test below covers; most were bugs.
+            ("setup.cfg", "[options.entry_points] ; note\npytest11 =\n  a = m.a", &["m.a"]),
+            ("pyproject.toml", "[tool.poetry.plugins]\npytest11 = { a = 'm.x' }", &["m.x"]),
+            ("pyproject.toml", "[tool.flit.entrypoints]\n'pytest11' = { a = 'm.x' }", &["m.x"]),
+            ("pyproject.toml", "[project.entry-points]\npytest11 = {\n  a = 'm.x',\n}", &["m.x"]),
+            ("pyproject.toml", "[project.entry-points]\npytest11.a = 'm.x'", &["m.x"]),
+            ("pyproject.toml", "[project.entry-points.pytest11]\n\"a = 'b'\" = 'm.x'", &["m.x"]),
+            ("pyproject.toml", "[project]\nd = \"\"\"\n[project.entry-points.pytest11]\na = 'y'\n\"\"\"", &[]),
         ];
         for &(name, text, expected) in cases {
             assert_eq!(entry_point_plugins(name, text), expected, "{text}");
@@ -372,5 +530,489 @@ mod tests {
             "  a = m.x\n".repeat(MAX_PLUGINS + 1)
         );
         assert_eq!(entry_point_plugins("setup.cfg", &text).len(), MAX_PLUGINS);
+    }
+}
+
+/// Render config files from a model and expect exactly the model's plugins.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    // 256 cases take well under 20 seconds in a debug build.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Module names that must be found. Every name that must not is `decoy`.
+    fn module() -> impl Strategy<Value = &'static str> {
+        select(vec!["a.b", "_x", "é.ü", "plug", "p", "c1.d_2.e"])
+    }
+
+    #[derive(Clone, Debug)]
+    enum Arg {
+        Plugin(&'static str, usize),
+        No(&'static str, bool),
+        Noise(usize),
+    }
+
+    fn args() -> impl Strategy<Value = Vec<Arg>> {
+        let arg = prop_oneof![
+            3 => (module(), 0usize..6).prop_map(|(m, style)| Arg::Plugin(m, style)),
+            1 => (module(), any::<bool>()).prop_map(|(m, glued)| Arg::No(m, glued)),
+            2 => (0usize..6).prop_map(Arg::Noise),
+        ];
+        prop::collection::vec(arg, 0..7)
+    }
+
+    fn plugins(args: &[Arg]) -> Vec<&'static str> {
+        args.iter()
+            .filter_map(|a| match a {
+                Arg::Plugin(m, _) => Some(*m),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The argument as written in a string that pytest splits like a shell.
+    fn shell(arg: &Arg) -> String {
+        match arg {
+            Arg::Plugin(m, style) => match style {
+                0 => format!("-p {m}"),
+                1 => format!("-p{m}"),
+                2 => format!("-p \"{m}\""),
+                3 => format!("-p'{m}'"),
+                4 => format!("\"-p\" {m}"),
+                _ => format!("-p\"{m}\""),
+            },
+            Arg::No(m, true) => format!("-pno:{m}"),
+            Arg::No(m, false) => format!("-p no:{m}"),
+            Arg::Noise(n) => [
+                "-q",
+                "--pdb",
+                "-k \"a -p decoy\"",
+                "-m 'not -p'",
+                r#"-k "a \" -p decoy""#,
+                r"-k a\ -p",
+            ][*n]
+                .to_owned(),
+        }
+    }
+
+    /// The argument as the items of a TOML array, which pytest doesn't split.
+    fn items(arg: &Arg) -> Vec<String> {
+        let words: &[&str] = match arg {
+            Arg::Plugin(m, style) => match style % 3 {
+                0 => &["-p", m],
+                1 => return vec![format!("-p{m}")],
+                _ => return vec![format!("-p {m}")],
+            },
+            Arg::No(m, true) => return vec![format!("-pno:{m}")],
+            Arg::No(m, false) => return vec!["-p".into(), format!("no:{m}")],
+            Arg::Noise(n) => [
+                &["-q"][..],
+                &["--pdb"],
+                &["-k", "a -p decoy"],
+                &["it's"],
+                &["[\\\"#"],
+                &["-k", "a\n-p decoy"],
+            ][*n],
+        };
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// Layout choices, one bit each.
+    #[derive(Clone, Copy, Debug)]
+    struct Bits(u32);
+
+    impl Bits {
+        fn on(self, bit: u32) -> bool {
+            self.0 >> bit & 1 == 1
+        }
+        fn pick<'a>(self, bit: u32, off: &'a str, on: &'a str) -> &'a str {
+            if self.on(bit) {
+                on
+            } else {
+                off
+            }
+        }
+        fn text(self, bit: u32, on: &str) -> String {
+            self.pick(bit, "", on).to_owned()
+        }
+        /// Bits 0 to 3 add decoys in every renderer.
+        fn decoys(self) -> bool {
+            self.0 & 0xf != 0
+        }
+    }
+
+    /// `option` with one entry per line, or all on one line if `inline`.
+    fn ini_option(option: &str, entries: &[String], inline: bool, b: Bits) -> String {
+        let mut s = format!("{option}{}", b.pick(4, " = ", ":"));
+        if inline {
+            return s + &entries.join(" ") + "\n";
+        }
+        for (i, entry) in entries.iter().enumerate() {
+            if i > 0 || b.on(5) {
+                s += "\n";
+                s += &b.text(6, "    # -p decoy\n; k = decoy\n");
+                s += &b.text(7, "\n");
+                s += b.pick(8, "    ", "\t");
+            }
+            s += entry;
+        }
+        s + "\n"
+    }
+
+    /// `body` in `section`, with other sections and options around it.
+    fn ini_file(section: &str, wrong: &str, option: &str, body: &str, b: Bits) -> String {
+        let decoy = format!("{option} = -p decoy\n    k = decoy\n");
+        let mut s = b.text(0, &format!("[{wrong}]\n{decoy}\n[other]\n{decoy}"));
+        s += &format!("[{section}]{}\n", b.pick(9, "", " # note"));
+        s += &b.text(1, &format!("# {option} = -p decoy\nfoo = -p decoy\n"));
+        s += &b.text(2, &format!("multi =\n    m: x\n    {decoy}"));
+        s += body;
+        s += &b.text(3, &format!("bar = -p decoy\n[last]\n{decoy}"));
+        s
+    }
+
+    fn ini_addopts(name: &str, args: &[Arg], b: Bits) -> String {
+        let (section, wrong) = match name {
+            "setup.cfg" => ("tool:pytest", "pytest"),
+            _ => ("pytest", "tool:pytest"),
+        };
+        let entries: Vec<String> = args.iter().map(shell).collect();
+        let body = ini_option("addopts", &entries, b.on(10), b);
+        ini_file(section, wrong, "addopts", &body, b)
+    }
+
+    /// A TOML basic string.
+    fn basic(s: &str) -> String {
+        let s = s.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{}\"", s.replace('\n', "\\n").replace('\t', "\\t"))
+    }
+
+    /// A TOML literal string if `s` can be one and `literal` asks for it.
+    fn quoted(s: &str, literal: bool) -> String {
+        if literal && !s.contains(['\'', '\n']) {
+            format!("'{s}'")
+        } else {
+            basic(s)
+        }
+    }
+
+    const TOML_FORMATS: [&str; 5] = ["basic", "literal", "multi-line", "raw multi-line", "array"];
+
+    /// `None` if a literal string can't hold the arguments.
+    fn toml_value(format: &str, args: &[Arg], b: Bits) -> Option<String> {
+        let words: Vec<String> = args.iter().map(shell).collect();
+        Some(match format {
+            "basic" => basic(&words.join(b.pick(4, b.pick(5, " ", "\t"), "\n"))),
+            "literal" => {
+                let text = words.join(" ");
+                if text.contains('\'') {
+                    return None;
+                }
+                quoted(&text, true)
+            }
+            "multi-line" => {
+                let text = words.join("\n").replace('\\', "\\\\");
+                let text = match b.on(4) {
+                    true => text.replace('"', "\\\""),
+                    false => text,
+                };
+                format!("\"\"\"{}{text}\n\"\"\"", b.pick(5, "", "\n"))
+            }
+            "raw multi-line" => format!("'''\n{}\n'''", words.join("\n")),
+            _ => {
+                let words: Vec<String> = args
+                    .iter()
+                    .flat_map(items)
+                    .map(|w| quoted(&w, b.on(4)))
+                    .collect();
+                if b.on(5) {
+                    let sep = b.pick(6, ",\n  ", ", # ] '-p', 'decoy' \"\n  # -p decoy\n  ");
+                    format!(
+                        "[\n  {}{}\n]",
+                        words.join(sep),
+                        b.text(7, if words.is_empty() { "" } else { "," })
+                    )
+                } else {
+                    format!("[{}]", words.join(", "))
+                }
+            }
+        })
+    }
+
+    /// `body` under `header`, with decoys for `key` in and around it.
+    fn toml_file(header: &str, key: &str, body: &str, b: Bits) -> String {
+        let fake = format!("{header}\n{key} = '-p decoy'\nk = 'decoy'\n");
+        let decoy = format!("{key} = \"-p decoy\"\nk = \"decoy\"\n");
+        let mut s = b.text(
+            0,
+            &format!("[tool.other]\n{decoy}doc = \"\"\"\n{fake}\"\"\"\nraw = '''\n{fake}'''\n"),
+        );
+        s += &format!("{header}{}\n", b.pick(9, "", " # note ]"));
+        s += &b.text(1, &format!("# {key} = '-p decoy'\n"));
+        s += body;
+        s += b.pick(10, "\n", " # '-p decoy' k = 'decoy'\n");
+        s += &b.text(3, &format!("[tool.last]\n{decoy}[[tool.list]]\n{decoy}"));
+        s
+    }
+
+    fn toml_addopts_file(format: &str, args: &[Arg], header: usize, b: Bits) -> Option<String> {
+        let (header, prefix) = [
+            ("[tool.pytest.ini_options]", ""),
+            ("[tool.pytest]", ""),
+            ("[ tool . \"pytest\" ]", ""),
+            ("[tool.\"pytest\".'ini_options']", ""),
+            ("[tool]", "pytest.'ini_options' . "),
+        ][header];
+        // Other keys of the same table.
+        let mut body = b.text(
+            2,
+            "foo = \"-p decoy\"\n\"a=b\" = '-p decoy'\nnested = [\n  ['x'],\n  [\"-p\", \"decoy\"],\n]\nm = \"\"\"\naddopts = '-p decoy'\n\"\"\"\n",
+        );
+        body += &format!(
+            "{prefix}{} = {}",
+            b.pick(11, "addopts", "\"addopts\""),
+            toml_value(format, args, b)?
+        );
+        Some(toml_file(header, "addopts", &body, b))
+    }
+
+    type Entry = (&'static str, &'static str);
+
+    fn entries() -> impl Strategy<Value = Vec<Entry>> {
+        let suffix = select(vec!["", ":obj", ":obj.attr", ":obj [extra]", " [a, b]"]);
+        prop::collection::vec((module(), suffix), 0..6)
+    }
+
+    fn setup_cfg_entries(entries: &[Entry], b: Bits) -> String {
+        let lines: Vec<String> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (m, suffix))| format!("k{i}{}{m}{suffix}", b.pick(11, " = ", "=")))
+            .collect();
+        let body = ini_option("pytest11", &lines, false, b);
+        ini_file("options.entry_points", "entry_points", "pytest11", &body, b)
+    }
+
+    const PREFIXES: [&str; 3] = [
+        "project.entry-points",
+        "tool.poetry.plugins",
+        "tool.flit.entrypoints",
+    ];
+
+    fn toml_entries(prefix: &str, table: bool, entries: &[Entry], b: Bits) -> String {
+        let group = b.pick(4, "pytest11", b.pick(5, "\"pytest11\"", "'pytest11'"));
+        let value = |m: &str, suffix: &str| quoted(&format!("{m}{suffix}"), b.on(6));
+        if table {
+            let mut body = b.text(2, "# k = 'decoy'\n");
+            for (i, (m, suffix)) in entries.iter().enumerate() {
+                let key = match b.on(7) {
+                    true => format!("\"k.{i} = 'x'\""),
+                    false => format!("k{i}"),
+                };
+                body += &format!("{key} = {}\n", value(m, suffix));
+            }
+            return toml_file(&format!("[{prefix}.{group}]"), "pytest11", &body, b);
+        }
+        let pairs: Vec<String> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (m, suffix))| format!("k{i} = {}", value(m, suffix)))
+            .collect();
+        let mut body = b.text(2, "scripts = { k = 'decoy' }\n");
+        body += &match b.on(8) {
+            // TOML 1.1 allows newlines and comments here.
+            true => format!("{group} = {{\n  {} # 'decoy' }}\n}}", pairs.join(",\n  ")),
+            false => format!("{group} = {{ {} }}", pairs.join(", ")),
+        };
+        toml_file(&format!("[{prefix}]"), "other", &body, b)
+    }
+
+    /// Cases seen per file kind and format.
+    #[derive(Default)]
+    struct Seen(RefCell<BTreeMap<String, u32>>);
+
+    impl Seen {
+        fn add(&self, what: impl Into<String>, reached: bool) {
+            *self.0.borrow_mut().entry(what.into()).or_default() += u32::from(reached);
+        }
+        /// A generator that stops reaching the code must fail the test.
+        fn check(self, kinds: usize) {
+            let seen = self.0.into_inner();
+            assert_eq!(seen.len(), kinds, "{seen:?}");
+            let min = config().cases / 16;
+            assert!(seen.values().all(|&n| n >= min), "below {min}: {seen:?}");
+        }
+    }
+
+    fn check(
+        read: fn(&str, &str) -> Vec<String>,
+        name: &str,
+        text: &str,
+        want: &[&str],
+    ) -> Result<(), TestCaseError> {
+        prop_assert_eq!(read(name, text), want, "{}:\n{}", name, text);
+        let crlf = text.replace('\n', "\r\n");
+        prop_assert_eq!(read(name, &crlf), want, "CRLF {}:\n{}", name, text);
+        Ok(())
+    }
+
+    #[test]
+    fn addopts_match_model() {
+        let seen = Seen::default();
+        let cases = (args(), 0usize..5, any::<u32>().prop_map(Bits));
+        TestRunner::new(config())
+            .run(&cases, |(args, header, b)| {
+                let want = plugins(&args);
+                for name in &CONFIG_FILES[..4] {
+                    seen.add(*name, !want.is_empty());
+                    let text = ini_addopts(name, &args, b);
+                    check(addopts_plugins, name, &text, &want)?;
+                }
+                for format in TOML_FORMATS {
+                    let text = toml_addopts_file(format, &args, header, b);
+                    seen.add(format, text.is_some() && !want.is_empty());
+                    if let Some(text) = text {
+                        check(addopts_plugins, "pyproject.toml", &text, &want)?;
+                    }
+                }
+                seen.add("decoys", b.decoys());
+                Ok(())
+            })
+            .unwrap();
+        seen.check(4 + TOML_FORMATS.len() + 1);
+    }
+
+    #[test]
+    fn entry_points_match_model() {
+        let seen = Seen::default();
+        let cases = (entries(), any::<u32>().prop_map(Bits));
+        TestRunner::new(config())
+            .run(&cases, |(entries, b)| {
+                let want: Vec<&str> = entries.iter().map(|e| e.0).collect();
+                seen.add("setup.cfg", !want.is_empty());
+                let text = setup_cfg_entries(&entries, b);
+                check(entry_point_plugins, "setup.cfg", &text, &want)?;
+                for prefix in PREFIXES {
+                    for table in [true, false] {
+                        seen.add(format!("{prefix} {table}"), !want.is_empty());
+                        let text = toml_entries(prefix, table, &entries, b);
+                        check(entry_point_plugins, "pyproject.toml", &text, &want)?;
+                    }
+                }
+                seen.add("decoys", b.decoys());
+                Ok(())
+            })
+            .unwrap();
+        seen.check(1 + 2 * PREFIXES.len() + 1);
+    }
+
+    fn token() -> impl Strategy<Value = &'static str> {
+        select(vec![
+            "[",
+            "]",
+            "{",
+            "}",
+            "\"",
+            "'",
+            "\"\"\"",
+            "'''",
+            "\\",
+            "#",
+            ";",
+            "=",
+            ":",
+            ",",
+            ".",
+            "-p",
+            "no:",
+            "addopts",
+            "pytest11",
+            "é",
+            "\r",
+            "\n",
+            " ",
+            "x",
+            "[pytest]\n",
+            "[tool:pytest]\n",
+            "[tool.pytest]\n",
+            "[options.entry_points]\n",
+            "[project.entry-points]\n",
+        ])
+    }
+
+    /// The char boundary of `s` that `at` selects.
+    fn boundary(s: &str, at: &Index) -> usize {
+        let n = at.index(s.chars().count() + 1);
+        s.char_indices().nth(n).map_or(s.len(), |(i, _)| i)
+    }
+
+    #[test]
+    fn never_panics() {
+        let soup = prop::collection::vec(token(), 0..40).prop_map(|t| t.concat());
+        let edit = (0u8..3, any::<Index>(), any::<Index>(), token());
+        let cases = (
+            (args(), entries(), 0usize..5, any::<u32>().prop_map(Bits)),
+            soup,
+            prop::collection::vec(edit, 1..5),
+        );
+        let found = Seen::default();
+        TestRunner::new(config())
+            .run(&cases, |((args, entries, header, b), soup, edits)| {
+                let mut texts = vec![
+                    ini_addopts("pytest.ini", &args, b),
+                    ini_addopts("setup.cfg", &args, b),
+                    setup_cfg_entries(&entries, b),
+                    format!("setup(entry_points={{'pytest11': ['k = {soup}', 'j=m']}})"),
+                    soup,
+                ];
+                texts.extend(
+                    TOML_FORMATS
+                        .iter()
+                        .filter_map(|f| toml_addopts_file(f, &args, header, b)),
+                );
+                for prefix in PREFIXES {
+                    texts.push(toml_entries(prefix, b.on(12), &entries, b));
+                }
+                let mut any = false;
+                for mut text in texts {
+                    for (op, from, to, token) in &edits {
+                        let (x, y) = (boundary(&text, from), boundary(&text, to));
+                        match op {
+                            0 => text.truncate(x.max(y)),
+                            1 => text.replace_range(x.min(y)..x.max(y), ""),
+                            _ => text.insert_str(x, token),
+                        }
+                    }
+                    for name in CONFIG_FILES.into_iter().chain(["setup.py"]) {
+                        for read in [addopts_plugins, entry_point_plugins] {
+                            let got = read(name, &text);
+                            prop_assert!(got.len() <= MAX_PLUGINS);
+                            any |= !got.is_empty();
+                        }
+                    }
+                }
+                found.add("damaged files with a plugin", any);
+                Ok(())
+            })
+            .unwrap();
+        found.check(1);
     }
 }
