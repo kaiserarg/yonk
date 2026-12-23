@@ -39,15 +39,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Context as _, Result};
 use serde_json::{json, Value};
-use yonk_core::checks::FindingKind;
+use yonk_core::checks::{FindingKind, MAX_FILE_BYTES};
 use yonk_core::ci::config::{ConfigError, CONFIG_PATH};
 use yonk_core::ci::{Config, StepKind};
 use yonk_core::claims::{self, Board, Intent, Target};
 use yonk_core::policy::{Action, ActorKind, Change, Effect, Policy, Request as PolicyRequest};
 use yonk_core::queue::engine::Touch;
 use yonk_core::queue::git::{self as qgit, Git};
+use yonk_core::{Language, MergeOptions, MergeOutcome};
 
-use crate::gitread::{commit, git};
+use crate::gitread::{cat_blobs, commit, diff_raw, git, Renames};
 use crate::mcp::Tool;
 use crate::policy_cmd::{branch_changes, read_at, POLICY_PATH};
 use crate::verify_cmd::{self, Mode, RunCmd};
@@ -596,7 +597,7 @@ fn test_reasons(tests: &TestFacts) -> Vec<Reason> {
             Mode::None => one(Severity::Info, format!("no affected tests ({why})")),
             _ => one(
                 Severity::Warn,
-                format!("no tests exist to cover this change ({why})"),
+                format!("no tests Yonk recognizes cover this change ({why})"),
             ),
         };
     }
@@ -901,6 +902,13 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
                     message: l.finding.message,
                 })
                 .collect();
+            // The check skips a file it can't analyze without saying so.
+            match unanalyzed(root, base, head) {
+                Ok(skipped) => facts.errors.extend(skipped),
+                Err(e) => facts.errors.push(format!(
+                    "could not tell which files the semantic check skipped: {e:#}"
+                )),
+            }
         }
         Err(e) => facts
             .errors
@@ -945,8 +953,8 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
                     facts.needs_driver.push(path);
                 } else {
                     facts.errors.push(format!(
-                        "git reports a conflict on {path} that Yonk does not model (a file \
-                         against a directory, or file modes)"
+                        "git reports a conflict on {path} that Yonk does not model (such as \
+                         a file against a directory, file modes, or a rename)"
                     ));
                 }
             }
@@ -956,6 +964,85 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
             .push(format!("could not cross-check with git: {e:#}")),
     }
     facts
+}
+
+/// Why the semantic check could not analyze each file it skipped: one message
+/// per file in a supported language, changed on either side since the merge
+/// base, that has a version `yonk check` can't read or parse. Other files
+/// (images, docs) have no code to check.
+fn unanalyzed(root: &Path, base: &str, head: &str) -> Result<Vec<String>> {
+    let ancestor = git(root, &["merge-base", base, head])?;
+    let ancestor = ancestor.trim();
+    // Path -> blob ids of the merge base, the base and the head.
+    let mut paths: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
+    for (is_base, side) in [(true, base), (false, head)] {
+        for e in diff_raw(root, ancestor, side, Renames::Off)? {
+            if Language::from_path(Path::new(&e.path)).is_none() {
+                continue;
+            }
+            let [_, ours, theirs] = paths
+                .entry(e.path)
+                .or_insert_with(|| [e.old.clone(), e.old.clone(), e.old]);
+            *(if is_base { ours } else { theirs }) = e.new;
+        }
+    }
+    let mut ids: Vec<&str> = paths.values().flatten().flatten().map(|s| &**s).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let blobs = cat_blobs(root, &ids)?;
+    let mut out = Vec::new();
+    for (path, versions) in &paths {
+        let texts = versions.each_ref().map(|id| match id {
+            None => Some(""),
+            Some(id) => blobs.get(id.as_str()).and_then(|b| b.as_deref()),
+        });
+        if let Some(why) = why_unanalyzed(Path::new(path), texts) {
+            out.push(format!("{path} was not checked for semantic breaks: {why}"));
+        }
+    }
+    Ok(out)
+}
+
+/// Why `yonk check` can't analyze a file, given its text at the merge base,
+/// the base and the head (`""` if absent, `None` if unreadable), or `None` if
+/// it can. The merged text counts too: a line merge of files that parse may
+/// not parse.
+fn why_unanalyzed(path: &Path, texts: [Option<&str>; 3]) -> Option<String> {
+    let lang = Language::from_path(path)?;
+    let [Some(ancestor), Some(ours), Some(theirs)] = texts else {
+        return Some("it is not UTF-8 text".into());
+    };
+    let why = |text: &str| {
+        if text.len() > MAX_FILE_BYTES {
+            return Some(format!("it is over {MAX_FILE_BYTES} bytes"));
+        }
+        let parsed = yonk_core::parse::parse_entities(lang, text);
+        parsed.err().map(|e| e.to_string())
+    };
+    let distinct = BTreeSet::from([ancestor, ours, theirs]);
+    if let Some(found) = distinct.iter().find_map(|text| why(text)) {
+        return Some(found);
+    }
+    if distinct.len() < 3 {
+        return None; // The merge takes one of the versions as it is.
+    }
+    let opts = MergeOptions::default();
+    let merged = match yonk_core::merge::merge_files_report(path, ancestor, ours, theirs, &opts) {
+        Ok(r) => match r.outcome {
+            MergeOutcome::Clean(text) => text,
+            // Reported as a conflict already.
+            MergeOutcome::Conflict { .. } => return None,
+        },
+        // As the merge driver does: fall back to lines.
+        Err(_) => {
+            let m = yonk_core::line::merge_lines(ancestor, ours, theirs, &Default::default());
+            if !m.is_clean() {
+                return None;
+            }
+            m.text
+        }
+    };
+    why(&merged).map(|e| format!("once merged, {e}"))
 }
 
 /// The modes of a conflicted path: merge base, base side, head side.
@@ -1914,6 +2001,91 @@ mod tests {
         assert_eq!(facts.gates.source, CONFIG_PATH);
         let warn = |x: &Reason| x.category == Category::Finding && x.severity == Severity::Warn;
         assert!(d.reasons.iter().any(warn), "{d:#?}");
+    }
+
+    /// At least `bytes` of comments, in a few very long lines: finding what a
+    /// change touches is slow on a big file of many lines.
+    fn padding(tag: &str, bytes: usize) -> String {
+        let fill = "x".repeat(100_000);
+        (0..=bytes / 100_000)
+            .map(|i| format!("# {tag}{i} {fill}\n"))
+            .collect()
+    }
+
+    /// `pr` renames `foo` in `util.py`, main adds a use of it in `app.py`.
+    /// `util` makes the bytes of `util.py` from its code.
+    fn renamed_under_a_new_use(util: impl Fn(&str) -> Vec<u8>) -> (Facts, Decision) {
+        let r = Repo::new(NOTES);
+        r.git(&["checkout", "-q", "main"]);
+        r.write("util.py", util(UTIL));
+        r.commit_all();
+        r.git(&["checkout", "-q", "-B", "pr"]);
+        r.write("util.py", util(&UTIL.replace("foo", "bar")));
+        r.commit_all();
+        r.git(&["checkout", "-q", "main"]);
+        r.commit(&[("app.py", "from util import foo\n\nprint(foo())\n")]);
+        r.ask()
+    }
+
+    #[test]
+    fn repo_source_the_check_cannot_analyze_is_unknown() {
+        // Analyzable: the break is found.
+        let (facts, d) = renamed_under_a_new_use(|code| code.into());
+        assert_eq!(top(&d), (Verdict::Blocked, Category::Finding), "{d:#?}");
+        assert!(facts.merge.errors.is_empty(), "{facts:#?}");
+
+        let latin1 = |code: &str| {
+            let mut bytes = b"# -*- coding: latin-1 -*-\n# caf\xe9\n".to_vec();
+            bytes.extend_from_slice(code.as_bytes());
+            bytes
+        };
+        let oversized = |code: &str| format!("{code}{}", padding("p", MAX_FILE_BYTES)).into_bytes();
+        let unparsable = |code: &str| format!("{code}\n\ndef broken(:\n").into_bytes();
+        for (why, (facts, d)) in [
+            ("not UTF-8", renamed_under_a_new_use(latin1)),
+            ("bytes", renamed_under_a_new_use(oversized)),
+            ("syntax error", renamed_under_a_new_use(unparsable)),
+        ] {
+            assert_eq!(d.verdict, Verdict::Unknown, "{why}: {d:#?}");
+            let named = |e: &String| e.starts_with("util.py was not checked") && e.contains(why);
+            assert!(facts.merge.errors.iter().any(named), "{why}: {facts:#?}");
+        }
+    }
+
+    #[test]
+    fn repo_unanalyzable_source_on_the_base_side_is_unknown() {
+        let r = Repo::forked(NOTES, &[("notes.md", "b\n")], &[]);
+        r.write("app.py", b"# caf\xe9\n");
+        r.commit_all();
+        let (facts, d) = r.ask();
+        assert_eq!(d.verdict, Verdict::Unknown, "{d:#?}");
+        assert_eq!(facts.merge.errors.len(), 1, "{facts:#?}");
+    }
+
+    #[test]
+    fn repo_binary_that_is_not_source_does_not_count_as_unchecked() {
+        let r = Repo::new(NOTES);
+        r.write("logo.png", b"\xff\x00pr");
+        r.commit_all();
+        let (facts, d) = r.ask();
+        assert!(facts.merge.errors.is_empty(), "{facts:#?}");
+        // Warned about only because the repository has no tests.
+        let want = (Verdict::ReadyWithWarnings, Category::Tests);
+        assert_eq!(top(&d), want, "{d:#?}");
+    }
+
+    #[test]
+    fn a_merged_text_over_the_limit_is_unanalyzed() {
+        // Each side fits; only the merge of both is too big.
+        let half = MAX_FILE_BYTES / 2;
+        let ours = format!("{}{UTIL}", padding("a", half));
+        let theirs = format!("{UTIL}{}", padding("b", half));
+        let texts = [Some(UTIL), Some(&*ours), Some(&*theirs)];
+        let why = why_unanalyzed(Path::new("util.py"), texts).unwrap();
+        assert!(why.starts_with("once merged"), "{why}");
+        // Absent versions and a plain edit are fine.
+        let added = [Some(""), Some(""), Some(UTIL)];
+        assert_eq!(why_unanalyzed(Path::new("util.py"), added), None);
     }
 
     #[test]
