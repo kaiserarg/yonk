@@ -195,13 +195,19 @@ pub fn check_refs(repo: &Path, base: &str, head: &str) -> Result<Report> {
     let mut merged_files: Vec<(&str, &str, &str, &str, String)> = Vec::new();
     let mut report = Report::default();
     for (path, b) in &paths {
+        let changed = |id: &Option<String>| id != &b.ancestor;
         let (Some(anc), Some(ours), Some(theirs)) =
             (text(&b.ancestor), text(&b.base), text(&b.head))
         else {
-            continue; // Binary or not UTF-8: nothing to check.
+            // Binary or not UTF-8: nothing to check, but two different
+            // changes can't be merged.
+            if changed(&b.base) && changed(&b.head) && b.base != b.head {
+                report.files += 1;
+                report.conflicts.push(path.clone());
+            }
+            continue;
         };
         report.files += 1;
-        let changed = |id: &Option<String>| id != &b.ancestor;
         let merged = if !changed(&b.head) || b.base == b.head {
             ours.to_string()
         } else if !changed(&b.base) {
@@ -510,6 +516,17 @@ mod tests {
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "--allow-empty", "-m", msg]);
         }
+
+        /// Write one file's raw bytes (`None` deletes it) and commit.
+        fn commit_bytes(&self, msg: &str, path: &str, bytes: Option<&[u8]>) {
+            let full = self.path().join(path);
+            match bytes {
+                Some(b) => std::fs::write(&full, b).unwrap(),
+                None => std::fs::remove_file(&full).unwrap(),
+            }
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", msg]);
+        }
     }
 
     const UTIL: &str = "def foo():\n    return 1\n";
@@ -662,6 +679,100 @@ mod tests {
         r.git(&["commit", "-q", "-m", "bin"]);
         let report = check_refs(r.path(), "main", "pr").unwrap();
         assert_eq!(report.files, 0);
+    }
+
+    // Not UTF-8, and different from each other.
+    const BIN_A: &[u8] = &[0xff, 0xfe, 0, 1];
+    const BIN_B: &[u8] = &[0xff, 0xfe, 0, 2];
+    const BIN_C: &[u8] = &[0xff, 0xfe, 0, 3];
+
+    /// `blob.bin` at the merge base, on `main` and on `pr` (`None` = absent).
+    type Sides = [Option<&'static [u8]>; 3];
+
+    /// A repo whose `main` and `pr` hold `blob.bin` as `sides` says.
+    fn diverge(tag: &str, [ancestor, base, head]: Sides) -> Repo {
+        let r = Repo::new(tag);
+        r.commit("init", &[("a.py", UTIL)]);
+        if ancestor.is_some() {
+            r.commit_bytes("blob", "blob.bin", ancestor);
+        }
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        if head != ancestor {
+            r.commit_bytes("pr", "blob.bin", head);
+        }
+        r.git(&["checkout", "-q", "main"]);
+        if base != ancestor {
+            r.commit_bytes("main", "blob.bin", base);
+        }
+        r
+    }
+
+    fn rendered(report: &Report, format: Format) -> String {
+        let mut out = Vec::new();
+        render(report, format, false, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn binary_changed_on_both_sides_is_a_conflict() {
+        let rows: [(&str, Sides); 6] = [
+            ("both change", [Some(BIN_A), Some(BIN_B), Some(BIN_C)]),
+            ("head deletes", [Some(BIN_A), Some(BIN_B), None]),
+            ("base deletes", [Some(BIN_A), None, Some(BIN_B)]),
+            ("both add", [None, Some(BIN_A), Some(BIN_B)]),
+            (
+                "latin-1 text, edits apart",
+                [
+                    Some(b"caf\xe9\n1\n2\n3\n4\nend\n"),
+                    Some(b"caf\xe9s\n1\n2\n3\n4\nend\n"),
+                    Some(b"caf\xe9\n1\n2\n3\n4\nfin\n"),
+                ],
+            ),
+            (
+                "text against binary",
+                [Some(b"one\n"), Some(b"two\n"), Some(BIN_A)],
+            ),
+        ];
+        for (name, sides) in rows {
+            let r = diverge("bin-conflict", sides);
+            let report = check_refs(r.path(), "main", "pr").unwrap();
+            assert_eq!(report.conflicts, vec!["blob.bin"], "{name}");
+            assert_eq!(report.files, 1, "{name}");
+            assert!(report.findings.is_empty(), "{name}: {report:#?}");
+        }
+    }
+
+    #[test]
+    fn binary_conflict_is_rendered() {
+        let r = diverge("bin-render", [Some(BIN_A), Some(BIN_B), Some(BIN_C)]);
+        let report = check_refs(r.path(), "main", "pr").unwrap();
+        let text = rendered(&report, Format::Text);
+        assert!(text.contains("blob.bin: conflict:"), "{text}");
+        assert!(text.contains("1 conflicted"), "{text}");
+        let json: serde_json::Value =
+            serde_json::from_str(&rendered(&report, Format::Json)).unwrap();
+        assert_eq!(json["conflicts"], serde_json::json!(["blob.bin"]));
+    }
+
+    #[test]
+    fn binary_without_two_different_changes_is_clear() {
+        let rows: [(&str, Sides); 6] = [
+            ("base only", [Some(BIN_A), Some(BIN_B), Some(BIN_A)]),
+            ("head only", [Some(BIN_A), Some(BIN_A), Some(BIN_B)]),
+            ("base deletes", [Some(BIN_A), None, Some(BIN_A)]),
+            ("head deletes", [Some(BIN_A), Some(BIN_A), None]),
+            ("same change", [Some(BIN_A), Some(BIN_B), Some(BIN_B)]),
+            ("same add", [None, Some(BIN_A), Some(BIN_A)]),
+        ];
+        for (name, sides) in rows {
+            let r = diverge("bin-clear", sides);
+            let report = check_refs(r.path(), "main", "pr").unwrap();
+            assert!(report.conflicts.is_empty(), "{name}: {report:#?}");
+            assert_eq!(report.files, 0, "{name}");
+            let json: serde_json::Value =
+                serde_json::from_str(&rendered(&report, Format::Json)).unwrap();
+            assert_eq!(json["clear"], true, "{name}");
+        }
     }
 
     #[test]
