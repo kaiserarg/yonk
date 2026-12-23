@@ -279,6 +279,87 @@ fn renames() {
 }
 
 #[test]
+fn class_names_are_value_bindings() {
+    let cases: Vec<Case> = vec![
+        (
+            "inner class shadows the import",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import { foo } from './lib';\nfoo(1, '');\nfunction g() {\n  class foo {}\n  return new foo();\n}\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.ts", 4),
+        ),
+        (
+            "inner class shadows the import, tsx",
+            vec![("src/lib.ts", LIB), ("src/app.tsx", "import { foo } from './lib';\nfoo(1, '');\nfunction g() {\n  class foo {}\n  return new foo();\n}\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.tsx", 4),
+        ),
+        (
+            "abstract class shadows the import",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import { foo } from './lib';\nfoo(1, '');\nfunction g() {\n  abstract class foo {}\n}\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.ts", 4),
+        ),
+        (
+            "named class expression shadows the import",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import { foo } from './lib';\nfoo(1, '');\nfunction g() {\n  const C = class foo {};\n}\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.ts", 4),
+        ),
+        (
+            "class shadows the alias",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import { foo as f } from './lib';\nfunction g() { class f {} return new f(); }\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.ts", 2),
+        ),
+        (
+            "class shadows the namespace",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import * as lib from './lib';\nfunction g() { class lib {} return new lib(); }\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Shadowed("src/app.ts", 2),
+        ),
+        (
+            "new name is a class of the defining file",
+            vec![("src/lib.ts", "export function foo() {}\nclass Bar {}\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Collision("src/lib.ts", 2),
+        ),
+        (
+            "new name is a class of an importer",
+            vec![("src/lib.ts", LIB), ("src/app.ts", "import { foo } from './lib';\nclass Bar {}\nfoo(1, '');\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Collision("src/app.ts", 2),
+        ),
+        (
+            "interface of the same name is a type",
+            vec![("src/lib.ts", "export function foo() {}\ninterface foo {}\nlet x: foo;\nfoo();\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Ok(&[("src/lib.ts", "export function Bar() {}\ninterface foo {}\nlet x: foo;\nBar();\n")]),
+        ),
+        (
+            "type alias of the same name is a type",
+            vec![("src/lib.ts", "export function foo() {}\ntype foo = string;\nlet x: foo;\nfoo();\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Ok(&[("src/lib.ts", "export function Bar() {}\ntype foo = string;\nlet x: foo;\nBar();\n")]),
+        ),
+        (
+            "type parameter of the same name is a type",
+            vec![("src/lib.ts", "export function foo() {}\nfunction id<foo>(x: foo) { return x; }\nfoo();\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Ok(&[("src/lib.ts", "export function Bar() {}\nfunction id<foo>(x: foo) { return x; }\nBar();\n")]),
+        ),
+        (
+            "interface with the new name is no collision",
+            vec![("src/lib.ts", "export function foo() {}\ninterface Bar {}\nfoo();\n")],
+            rename("src/lib.ts", "foo", "Bar"),
+            Want::Ok(&[("src/lib.ts", "export function Bar() {}\ninterface Bar {}\nBar();\n")]),
+        ),
+    ];
+    for (name, files, op, want) in &cases {
+        check(name, files, op, want);
+    }
+}
+
+#[test]
 fn signatures() {
     let cases: Vec<Case> = vec![
         (

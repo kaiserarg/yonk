@@ -61,7 +61,7 @@ fn repos() -> impl Strategy<Value = Repo> {
         0..3usize,
         any::<bool>(),
         any::<bool>(),
-        prop::option::of((0..4usize, 0..7usize)),
+        prop::option::of((0..4usize, 0..10usize)),
     )
         .prop_map(|(count, mut files, name, crlf, strip, shadow)| {
             files.insert(0, (Def, count));
@@ -83,8 +83,8 @@ fn names(l: Language, i: usize) -> (&'static str, &'static str) {
         ("foo", ["zqBar", "z9", "zqMuchLongerName"][i])
     }
 }
-// TS class names and foreign imports of foo under another alias are excluded:
-// ecma misses class bindings and refuses the reverse rename for foreign aliases.
+// Foreign imports of foo under another alias are excluded: ecma refuses the
+// reverse rename for them.
 
 fn binding(l: Language, k: usize) -> String {
     match l {
@@ -98,12 +98,15 @@ fn binding(l: Language, k: usize) -> String {
                 "function foo() {}",
                 "try {} catch (foo) {}",
                 "const {x: foo} = obj;",
-                "const [foo] = [1];"
+                "const [foo] = [1];",
+                "class foo {} new foo();",
+                "abstract class foo {}",
+                "const C = class foo {};"
             ][k]
         ),
         PY => format!(
             "def shadow({}):\n    {}\n",
-            if k == 0 { "foo" } else { "" },
+            if k % 7 == 0 { "foo" } else { "" },
             [
                 "return foo",
                 "foo = 1",
@@ -112,7 +115,7 @@ fn binding(l: Language, k: usize) -> String {
                 "with ctx as foo: pass",
                 "[foo for foo in []]",
                 "lambda foo: foo"
-            ][k]
+            ][k % 7]
         ),
         GO => format!(
             "func shadow({}) {{ {} }}\n",
@@ -352,7 +355,7 @@ proptest! {
     }
 
     #[test]
-    fn shadowed_name_refuses_the_whole_plan(mut r in repos(), idx in 0..4usize, k in 0..7usize) {
+    fn shadowed_name_refuses_the_whole_plan(mut r in repos(), idx in 0..4usize, k in 0..10usize) {
         let i = idx % r.files.len();
         if i != 0 {
             r.files[i].0 = Plain;

@@ -651,7 +651,8 @@ impl<'s> Cx<'s> {
                     | "shorthand_property_identifier"
                     | "shorthand_property_identifier_pattern"
                     | "property_identifier"
-            ) {
+            ) || is_class_name(n)
+            {
                 nodes.push(n);
             }
         });
@@ -664,7 +665,7 @@ impl<'s> Cx<'s> {
                 continue;
             }
             match n.kind() {
-                "identifier" => {
+                "identifier" | "type_identifier" => {
                     if let Some(&(_, renamed)) = self.locals.iter().find(|l| l.0 == t) {
                         self.local(n, renamed)?;
                     } else if self.namespaces.contains(&t) {
@@ -836,6 +837,19 @@ fn binding(n: Node, p: Node) -> Role {
         }
         _ => Role::Reference,
     }
+}
+
+/// The name a TypeScript class binds. The grammar gives it the kind
+/// `type_identifier`, but unlike the other names of that kind (interfaces,
+/// type aliases, type parameters) it is also a value.
+fn is_class_name(n: Node) -> bool {
+    n.kind() == "type_identifier"
+        && n.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "class_declaration" | "abstract_class_declaration" | "class"
+            ) && is_field(p, "name", n)
+        })
 }
 
 fn is_field(parent: Node, field: &str, child: Node) -> bool {
