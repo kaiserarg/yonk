@@ -8,7 +8,7 @@
 //!    or the merge would not have gone entity by entity);
 //! 2. code between entities was carried twice or lost, a line no side
 //!    touched was lost or rewritten, or a definition left its top-level
-//!    block ([`Rejection::MisplacedCode`]);
+//!    block or its class ([`Rejection::MisplacedCode`]);
 //! 3. it defines a name more often than either side does
 //!    ([`Rejection::DuplicateDefinition`]);
 //! 4. the semantic checks ([`crate::checks`]) flag a use of a name that one
@@ -119,6 +119,7 @@ pub(crate) fn validate(
         || !blocks_kept(nested, result)
         || !top_level_kept(top_level, result)
         || members.is_some_and(|m| !members_kept(m, result))
+        || !members_in_scope(inputs, result)
     {
         return Err(Rejection::MisplacedCode);
     }
@@ -324,6 +325,73 @@ pub(crate) fn members_kept(emitted: &[[Option<String>; 2]], result: &[Entity]) -
     )
 }
 
+/// Whether every member the merge keeps (outside a block, which
+/// [`blocks_kept`] covers) is in the result under its ours or theirs name,
+/// as often as the merge keeps it (bead yonk-qq9nm). A member that moved into
+/// another class, or out of its class, keeps every line and closer, so no
+/// other check sees it. A member one side has in a class (or method) the
+/// other side renamed may carry the new name of that scope instead.
+fn members_in_scope(inputs: &Inputs, result: &[Entity]) -> bool {
+    let mut have: HashMap<&str, usize> = HashMap::with_capacity(result.len());
+    for e in result.iter().filter(|e| is_definition(e)) {
+        *have.entry(family(&e.name)).or_insert(0) += 1;
+    }
+    let sides = |c: &EntityChange| {
+        [
+            c.ours.index.and_then(|i| inputs.ours.get(i)),
+            c.theirs.index.and_then(|i| inputs.theirs.get(i)),
+        ]
+    };
+    let mut take = |name: &str| match have.get_mut(name) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    };
+    // (old, new) names of what a side renamed, only needed once a member is
+    // under neither of its own names.
+    let mut renames: Option<Vec<(&str, &str)>> = None;
+    for c in inputs.changes {
+        let found = sides(c);
+        // Kept: one side added it, or both sides have it.
+        let kept = c.base.is_none() || found.iter().all(Option::is_some);
+        if c.kind != EntityKind::Method
+            || !kept
+            || found.iter().flatten().any(|e| block_of(e).is_some())
+        {
+            continue;
+        }
+        let names = found.map(|e| e.map(|e| family(&e.name)));
+        if names.iter().flatten().any(|name| take(name)) {
+            continue;
+        }
+        let renames = renames.get_or_insert_with(|| {
+            let renamed = |c| {
+                let [ours, theirs] = sides(c);
+                [(&c.ours.change, ours), (&c.theirs.change, theirs)]
+            };
+            let all = inputs.changes.iter().flat_map(renamed);
+            all.filter_map(|(change, e)| match change {
+                Change::Renamed { from } => Some((family(from), family(&e?.name))),
+                _ => None,
+            })
+            .collect()
+        });
+        let moved = names.iter().flatten().any(|name| {
+            renames.iter().any(|(old, new)| {
+                name.strip_prefix(old)
+                    .filter(|rest| rest.starts_with('.'))
+                    .is_some_and(|rest| take(&format!("{new}{rest}")))
+            })
+        });
+        if !moved {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whether `found` holds exactly one entity per `emitted` unit, named after
 /// one of its names.
 fn names_kept<'a>(
@@ -417,6 +485,107 @@ mod tests {
             check(rust, &base, &ours, &theirs, &inside),
             Err(Rejection::MisplacedCode)
         );
+    }
+
+    /// Bead yonk-qq9nm: a member moved verbatim out of its class, or into
+    /// another one, keeps every line and closer, so only its scope tells.
+    #[test]
+    fn a_member_outside_its_class_is_rejected() {
+        let (m, n) = (
+            "    fn m() {\n        a();\n    }\n",
+            "    fn n() {\n        b();\n    }\n",
+        );
+        let k = |name: &str, body: &[&str]| format!("impl {name} {{\n{}}}\n", body.concat());
+        let rust = Language::from_name("rust").unwrap();
+        let reject = Err(Rejection::MisplacedCode);
+        let base = k("K", &[m]) + &k("L", &[]);
+        let ours = k("K", &[m, n]) + &k("L", &[]);
+        // (theirs, merged, want)
+        let cases = [
+            (base.clone(), ours.clone(), Ok(())),
+            // The member ours added, in another impl and in none.
+            (base.clone(), k("K", &[m]) + &k("L", &[n]), reject),
+            (base.clone(), k("K", &[m]) + &k("L", &[]) + n, reject),
+            // The member no side touched.
+            (base.clone(), k("K", &[n]) + &k("L", &[m]), reject),
+            // Theirs renames `K`: ours' member follows it, and only it.
+            (
+                k("R", &[m]) + &k("L", &[]),
+                k("R", &[m, n]) + &k("L", &[]),
+                Ok(()),
+            ),
+            (
+                k("R", &[m]) + &k("L", &[]),
+                k("R", &[m]) + &k("L", &[n]),
+                reject,
+            ),
+        ];
+        for (theirs, merged, want) in cases {
+            assert_eq!(
+                check(rust, &base, &ours, &theirs, &merged),
+                want,
+                "{merged}"
+            );
+        }
+
+        // `K.m` moved into `L`, where one side deleted `L.m`: the other side
+        // still has that name.
+        let base = k("K", &[m]) + &k("L", &[m]);
+        let theirs = k("K", &[m]) + &k("L", &[]);
+        let ours = k("K", &[m, n]) + &k("L", &[m]);
+        let sound = k("K", &[m, n]) + &k("L", &[]);
+        let moved = k("K", &[n]) + &k("L", &[m]);
+        assert_eq!(check(rust, &base, &ours, &theirs, &sound), Ok(()));
+        assert_eq!(check(rust, &base, &ours, &theirs, &moved), reject);
+
+        // The method ours added, nested in the function theirs added.
+        let base = k("K", &[m]);
+        let ours = k("K", &[m, n]);
+        let theirs = k("K", &[m]) + "fn f() {\n    c();\n}\n";
+        let sound = k("K", &[m, n]) + "fn f() {\n    c();\n}\n";
+        let nested = k("K", &[m]) + "fn f() {\n    c();\n" + n + "}\n";
+        assert_eq!(check(rust, &base, &ours, &theirs, &sound), Ok(()));
+        assert_eq!(check(rust, &base, &ours, &theirs, &nested), reject);
+    }
+
+    /// Bead yonk-qq9nm: the overload left behind has the moved one's name.
+    #[test]
+    fn an_overload_in_another_class_is_rejected() {
+        let one = "    void m(int a) {\n        one();\n    }\n";
+        let two = "    void m(String a) {\n        two();\n    }\n";
+        let n = "    void n() {\n        b();\n    }\n";
+        let k = |name: &str, body: &[&str]| format!("class {name} {{\n{}}}\n", body.concat());
+        let java = Language::from_name("java").unwrap();
+        let base = k("K", &[one, two]) + &k("L", &[]);
+        let ours = k("K", &[one, two, n]) + &k("L", &[]);
+        assert_eq!(check(java, &base, &ours, &base, &ours), Ok(()));
+        let moved = k("K", &[one, n]) + &k("L", &[two]);
+        assert_eq!(
+            check(java, &base, &ours, &base, &moved),
+            Err(Rejection::MisplacedCode)
+        );
+    }
+
+    /// Bead yonk-qq9nm: indentation alone scopes a Python method, so one
+    /// spliced in after a function nests in it.
+    #[test]
+    fn a_python_method_after_a_function_is_rejected() {
+        let k = |name: &str, more: &str| {
+            format!("class {name}:\n    def m(self):\n        a()\n{more}")
+        };
+        let n = "\n    def n(self):\n        b()\n";
+        let f = "\n\ndef f():\n    c()\n";
+        let py = Language::Python;
+        let (base, ours) = (k("K", ""), k("K", n));
+        let theirs = base.clone() + f;
+        assert_eq!(check(py, &base, &ours, &theirs, &(k("K", n) + f)), Ok(()));
+        assert_eq!(
+            check(py, &base, &ours, &theirs, &(k("K", "") + f + n)),
+            Err(Rejection::MisplacedCode)
+        );
+        // Theirs renames the class: the member ours added follows it.
+        let renamed = k("R", "");
+        assert_eq!(check(py, &base, &ours, &renamed, &k("R", n)), Ok(()));
     }
 
     const PY_BASE: &str =
@@ -711,5 +880,987 @@ mod tests {
                 "unresolved-name"
             ]
         );
+    }
+}
+
+/// Property test (bead yonk-qq9nm): merges whose right result is known, and
+/// corruptions of that result the module doc says are rejected.
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::matching::{match_entities_with, MatchOptions};
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed, TestRunner};
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, HashSet};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    const LANGS: [&str; 5] = ["typescript", "python", "go", "rust", "java"];
+    type Names = Vec<[Option<String>; 2]>;
+
+    // ---- The model: one list of items, each with its fate per version.
+
+    /// Whether base, ours and theirs hold an item.
+    type Fate = [bool; 3];
+    const ALL: Fate = [true; 3];
+    /// Index of the right result, after base, ours and theirs.
+    const RIGHT: usize = 3;
+
+    fn present(f: Fate, version: usize) -> bool {
+        match version {
+            RIGHT => (f[1] && f[2]) || (!f[0] && (f[1] || f[2])),
+            v => f[v],
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct FunItem {
+        name: String,
+        /// Names the body lines; a renamed function keeps its body.
+        body: usize,
+        fate: Fate,
+        /// Line `a` is only ever edited by ours, line `b` only by theirs.
+        edits: [Option<String>; 2],
+    }
+
+    #[derive(Debug, Clone)]
+    enum Item {
+        Loose(String, Fate),
+        Fun(FunItem),
+        Class(String, Fate, Vec<FunItem>),
+        Block(Vec<FunItem>),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Model {
+        lang: &'static str,
+        items: Vec<Item>,
+    }
+
+    // ---- One version of it, which corruptions edit.
+
+    #[derive(Debug, Clone)]
+    struct Fun {
+        name: String,
+        body: Vec<String>,
+        inner: Vec<Fun>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct Class {
+        name: String,
+        members: Vec<Fun>,
+        inner: Vec<Class>,
+    }
+
+    #[derive(Debug, Clone)]
+    enum Node {
+        Loose(String),
+        Fun(Fun),
+        Class(Class),
+        Block(Vec<Fun>),
+    }
+
+    impl FunItem {
+        fn at(&self, v: usize) -> Option<Fun> {
+            let line = |i: usize, letter: &str| match &self.edits[i] {
+                Some(edit) if v == i + 1 || v == RIGHT => edit.clone(),
+                _ => format!("{letter}{}()", self.body),
+            };
+            present(self.fate, v).then(|| Fun {
+                name: self.name.clone(),
+                body: vec![line(0, "a"), format!("keep{}()", self.body), line(1, "b")],
+                inner: Vec::new(),
+            })
+        }
+
+        fn entry(&self) -> [Option<String>; 2] {
+            entry(&self.name, self.fate)
+        }
+    }
+
+    fn entry(name: &str, fate: Fate) -> [Option<String>; 2] {
+        [fate[1], fate[2]].map(|there| there.then(|| name.to_owned()))
+    }
+
+    fn at(funs: &[FunItem], v: usize) -> Vec<Fun> {
+        funs.iter().filter_map(|f| f.at(v)).collect()
+    }
+
+    impl Model {
+        fn doc(&self, v: usize) -> Vec<Node> {
+            let node = |i: &Item| match i {
+                Item::Loose(text, fate) => present(*fate, v).then(|| Node::Loose(text.clone())),
+                Item::Fun(f) => f.at(v).map(Node::Fun),
+                Item::Class(name, fate, members) => present(*fate, v).then(|| {
+                    Node::Class(Class {
+                        name: name.clone(),
+                        members: at(members, v),
+                        inner: Vec::new(),
+                    })
+                }),
+                Item::Block(funs) => Some(Node::Block(at(funs, v))),
+            };
+            self.items.iter().filter_map(node).collect()
+        }
+
+        fn block_name(&self) -> &'static str {
+            match self.lang {
+                "python" => "if FLAG",
+                _ => "if (FLAG)",
+            }
+        }
+
+        /// The names the merge emits, in blocks and at top level.
+        fn emitted(&self) -> (Names, Names) {
+            let (mut nested, mut top) = (Vec::new(), Vec::new());
+            for item in &self.items {
+                match item {
+                    Item::Fun(f) if present(f.fate, RIGHT) => top.push(f.entry()),
+                    Item::Class(name, fate, _) if present(*fate, RIGHT) => {
+                        top.push(entry(name, *fate));
+                    }
+                    Item::Block(funs) => {
+                        for f in funs.iter().filter(|f| present(f.fate, RIGHT)) {
+                            let name = format!("{}/{}", self.block_name(), f.name);
+                            nested.push(entry(&name, f.fate));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (nested, top)
+        }
+
+        /// Names (and loose lines) all three versions hold.
+        fn untouched(&self) -> HashSet<&str> {
+            let mut out = HashSet::new();
+            let mut add = |name, fate| {
+                if fate == ALL {
+                    out.insert(name);
+                }
+            };
+            for item in &self.items {
+                match item {
+                    Item::Loose(text, fate) => add(text.as_str(), *fate),
+                    Item::Fun(f) => add(&f.name, f.fate),
+                    Item::Class(name, fate, members) => {
+                        add(name, *fate);
+                        members.iter().for_each(|f| add(&f.name, f.fate));
+                    }
+                    Item::Block(funs) => funs.iter().for_each(|f| add(&f.name, f.fate)),
+                }
+            }
+            out
+        }
+
+        /// The definitions the right result holds, sorted.
+        fn right_names(&self) -> Vec<String> {
+            let mut out = Vec::new();
+            for node in self.doc(RIGHT) {
+                match node {
+                    Node::Loose(_) => {}
+                    Node::Fun(f) => out.push(f.name),
+                    Node::Class(c) => {
+                        if self.lang == "python" {
+                            out.push(format!("{0}.attr{0}", c.name));
+                        }
+                        out.extend(c.members.iter().map(|m| format!("{}.{}", c.name, m.name)));
+                        out.push(c.name);
+                    }
+                    Node::Block(funs) => {
+                        let block = self.block_name();
+                        out.extend(funs.iter().map(|f| format!("{block}/{}", f.name)));
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+    }
+
+    // ---- Rendering.
+
+    fn render_fun(lang: &str, f: &Fun, depth: usize, class: Option<&str>, out: &mut String) {
+        let pad = "    ".repeat(depth);
+        let name = &f.name;
+        let head = match (lang, class) {
+            ("typescript", Some(_)) => format!("{name}() {{"),
+            ("typescript", None) => format!("function {name}() {{"),
+            ("python", Some(_)) => format!("def {name}(self):"),
+            ("python", None) => format!("def {name}():"),
+            ("go", Some(class)) => format!("func (k *{class}) {name}() {{"),
+            ("go", None) => format!("func {name}() {{"),
+            ("rust", _) => format!("fn {name}() {{"),
+            _ => format!("void {name}() {{"),
+        };
+        out.push_str(&format!("{pad}{head}\n"));
+        let end = if matches!(lang, "python" | "go") {
+            ""
+        } else {
+            ";"
+        };
+        for line in &f.body {
+            out.push_str(&format!("{pad}    {line}{end}\n"));
+        }
+        for inner in &f.inner {
+            render_fun(lang, inner, depth + 1, None, out);
+        }
+        if lang != "python" {
+            out.push_str(&format!("{pad}}}\n"));
+        }
+    }
+
+    fn render_class(lang: &str, c: &Class, depth: usize, out: &mut String) {
+        let pad = "    ".repeat(depth);
+        let name = &c.name;
+        if lang == "go" {
+            out.push_str(&format!("type {name} struct{{ n{name} int }}\n"));
+            for m in &c.members {
+                out.push('\n');
+                render_fun(lang, m, 0, Some(name), out);
+            }
+            return;
+        }
+        match lang {
+            "python" => out.push_str(&format!("{pad}class {name}:\n{pad}    attr{name} = 1\n")),
+            "rust" => out.push_str(&format!("{pad}impl {name} {{\n")),
+            _ => out.push_str(&format!("{pad}class {name} {{\n")),
+        }
+        for m in &c.members {
+            render_fun(lang, m, depth + 1, Some(name), out);
+        }
+        for inner in &c.inner {
+            render_class(lang, inner, depth + 1, out);
+        }
+        if lang != "python" {
+            out.push_str(&format!("{pad}}}\n"));
+        }
+    }
+
+    fn render(lang: &str, doc: &[Node]) -> String {
+        let mut parts = Vec::new();
+        if lang == "go" {
+            parts.push("package p\n".to_owned());
+        }
+        for node in doc {
+            let mut out = String::new();
+            match node {
+                Node::Loose(text) => out.push_str(&format!("{text}\n")),
+                Node::Fun(f) => render_fun(lang, f, 0, None, &mut out),
+                Node::Class(c) => render_class(lang, c, 0, &mut out),
+                Node::Block(funs) => {
+                    let python = lang == "python";
+                    out.push_str(if python {
+                        "if FLAG:\n"
+                    } else {
+                        "if (FLAG) {\n"
+                    });
+                    funs.iter()
+                        .for_each(|f| render_fun(lang, f, 1, None, &mut out));
+                    if !python {
+                        out.push_str("}\n");
+                    }
+                }
+            }
+            parts.push(out);
+        }
+        parts.join("\n")
+    }
+
+    // ---- The generator.
+
+    fn fates() -> impl Strategy<Value = Fate> {
+        prop_oneof![
+            5 => Just(ALL),
+            1 => Just([false, true, false]),
+            1 => Just([false, false, true]),
+            1 => Just([true, false, true]),
+            1 => Just([true, true, false]),
+            1 => Just([true, false, false]),
+        ]
+    }
+
+    /// A function's fate and which sides edit it.
+    type FunSpec = (Fate, [bool; 2]);
+
+    fn funs() -> impl Strategy<Value = FunSpec> {
+        (fates(), any::<[bool; 2]>())
+    }
+
+    /// The one member name two classes have.
+    const SHARED: &str = "shared";
+
+    /// Hands out ids, so no two items share a line, nor (but for [`SHARED`]
+    /// members) a name.
+    struct Ids(usize);
+
+    impl Ids {
+        fn next(&mut self) -> usize {
+            self.0 += 1;
+            self.0
+        }
+
+        fn fun(&mut self, prefix: &str, (fate, edits): FunSpec) -> FunItem {
+            let id = self.next();
+            // A definition one side adds or deletes is edited by neither.
+            let edit = |on: bool, line: &str| (on && fate == ALL).then(|| format!("{line}{id}()"));
+            FunItem {
+                name: format!("{prefix}{id}"),
+                body: id,
+                fate,
+                edits: [edit(edits[0], "ours"), edit(edits[1], "theirs")],
+            }
+        }
+
+        fn class(&mut self, fate: Fate, members: &[FunSpec]) -> Item {
+            let name = format!("K{}", self.next());
+            // The members of an added or deleted class follow it.
+            let own = |f: Fate| if fate == ALL { f } else { fate };
+            let members = members
+                .iter()
+                .map(|&(f, edits)| self.fun("m", (own(f), edits)))
+                .collect();
+            Item::Class(name, fate, members)
+        }
+
+        fn loose(&mut self, lang: &str, statement: bool, fate: Fate) -> Item {
+            let id = self.next();
+            let text = match lang {
+                "typescript" if statement => format!("tick{id}();"),
+                "python" if statement => format!("tick{id}()"),
+                "python" => format!("# note {id}"),
+                _ => format!("// note {id}"),
+            };
+            Item::Loose(text, fate)
+        }
+    }
+
+    fn models() -> impl Strategy<Value = Model> {
+        let item = (0usize..4, funs(), prop::collection::vec(funs(), 0..4));
+        (
+            0usize..LANGS.len(),
+            prop::collection::vec(item, 1..6),
+            prop::collection::vec(funs(), 0..3),
+            any::<bool>(),
+            any::<[prop::sample::Index; 4]>(),
+        )
+            .prop_map(|(lang, specs, block, ours_adds, places)| {
+                let lang = LANGS[lang];
+                let mut ids = Ids(0);
+                let mut items: Vec<Item> = specs
+                    .iter()
+                    .map(|(kind, fun, members)| match kind {
+                        0 | 1 => ids.loose(lang, *kind == 0, fun.0),
+                        2 if lang != "java" => Item::Fun(ids.fun("f", *fun)),
+                        _ => ids.class(fun.0, members),
+                    })
+                    .collect();
+                // Always: two classes that stay, one with an added member,
+                // and (but in Java) a function that stays.
+                let added = [false, ours_adds, !ours_adds];
+                // Both classes had a `shared` member; one side deletes the
+                // second's, so only a count per name tells it moved there.
+                let lost = [true, !ours_adds, ours_adds];
+                let mut always = vec![
+                    ids.class(
+                        ALL,
+                        &[(ALL, [true, false]), (added, [false; 2]), (ALL, [false; 2])],
+                    ),
+                    ids.class(ALL, &[(lost, [false; 2])]),
+                ];
+                for (class, k) in always.iter_mut().zip([2, 0]) {
+                    if let Item::Class(_, _, members) = class {
+                        members[k].name = SHARED.to_owned();
+                    }
+                }
+                if lang != "java" {
+                    always.push(Item::Fun(ids.fun("f", (ALL, [false, true]))));
+                }
+                if matches!(lang, "typescript" | "python") {
+                    let mut funs = vec![ids.fun("g", (ALL, [true; 2]))];
+                    funs.extend(block.into_iter().map(|f| ids.fun("g", f)));
+                    always.push(Item::Block(funs));
+                }
+                for (item, place) in always.into_iter().zip(places) {
+                    items.insert(place.index(items.len() + 1), item);
+                }
+                Model { lang, items }
+            })
+    }
+
+    /// One side deletes (or renames) a definition the other side's edit
+    /// starts to use: the merge of the two leaves the use dangling.
+    fn dangling() -> impl Strategy<Value = Model> {
+        (models(), any::<[bool; 2]>()).prop_map(|(mut m, [ours_deletes, renames])| {
+            let mut ids = Ids(1000);
+            let kept = [true, !ours_deletes, ours_deletes];
+            let added = [false, ours_deletes, !ours_deletes];
+            let user_side = usize::from(ours_deletes);
+            let mut user = ids.fun("f", (ALL, [false; 2]));
+            let gone = ids.fun("f", (kept, [false; 2]));
+            let renamed = FunItem {
+                name: "renamed1".to_owned(),
+                fate: added,
+                ..gone.clone()
+            };
+            if m.lang == "java" {
+                let class = |name: &str, f: FunItem| Item::Class(name.to_owned(), f.fate, vec![f]);
+                user.edits[user_side] = Some("new Gone()".to_owned());
+                m.items.push(class("Gone", gone));
+                m.items.push(class("User", user));
+                if renames {
+                    m.items.push(class("Renamed", renamed));
+                }
+            } else {
+                user.edits[user_side] = Some(format!("{}()", gone.name));
+                m.items.extend([gone, user].map(Item::Fun));
+                if renames {
+                    m.items.push(Item::Fun(renamed));
+                }
+            }
+            m
+        })
+    }
+
+    // ---- Running the code under test.
+
+    /// Validate `merged` with the emitted names as given.
+    fn run(
+        lang: Language,
+        [base, ours, theirs]: [&str; 3],
+        merged: &str,
+        (nested, top_level, members): (&Names, &Names, Option<&Names>),
+    ) -> Option<Result<Vec<Entity>, Rejection>> {
+        let parse = |s| parse_with_tree(lang, s).ok();
+        let parsed = [parse(base)?, parse(ours)?, parse(theirs)?];
+        let [b, o, t] = parsed.each_ref().map(|p| &p.entities[..]);
+        let src = Sources { base, ours, theirs };
+        let changes = match_entities_with(b, o, t, src, &MatchOptions::for_language(lang));
+        let loose = [
+            loose_lines(b, base),
+            loose_lines(o, ours),
+            loose_lines(t, theirs),
+        ];
+        let inputs = Inputs {
+            lang,
+            src,
+            loose: loose.each_ref(),
+            ours: o,
+            theirs: t,
+            changes: &changes,
+            parsed: parsed.each_ref(),
+        };
+        let members = members.map(|m| &m[..]);
+        Some(validate(&inputs, merged, nested, top_level, members))
+    }
+
+    /// Validate `merged` as the result of the model's merge.
+    fn check(m: &Model, merged: &str) -> Result<Vec<Entity>, Rejection> {
+        let lang = Language::from_name(m.lang).expect("a known language");
+        let [b, o, t] = [0, 1, 2].map(|v| render(m.lang, &m.doc(v)));
+        let (nested, top) = m.emitted();
+        run(lang, [&b, &o, &t], merged, (&nested, &top, None)).expect("the inputs parse")
+    }
+
+    fn context(m: &Model, merged: &str) -> String {
+        let [b, o, t] = [0, 1, 2].map(|v| render(m.lang, &m.doc(v)));
+        format!(
+            "{}\n--- base\n{b}--- ours\n{o}--- theirs\n{t}--- result\n{merged}",
+            m.lang
+        )
+    }
+
+    // ---- The corruptions.
+
+    const PARSE: &[Rejection] = &[Rejection::ParseError];
+    const MISPLACED: &[Rejection] = &[Rejection::MisplacedCode];
+    const DUPLICATE: &[Rejection] = &[Rejection::DuplicateDefinition];
+    /// A repeated class repeats its closer, which counts as loose code.
+    const CLASS_TWICE: &[Rejection] = &[Rejection::MisplacedCode, Rejection::DuplicateDefinition];
+
+    /// Every corruption of the right result, one random target per kind: its
+    /// label, the corrupted text and the rejections the module doc allows.
+    fn corruptions(m: &Model, pick: usize) -> Vec<(&'static str, String, &'static [Rejection])> {
+        let doc = m.doc(RIGHT);
+        let untouched = m.untouched();
+        let mut out = Vec::new();
+        let choose = |all: Vec<usize>| (!all.is_empty()).then(|| all[pick % all.len()]);
+        let at = |want: fn(&Node) -> bool| -> Vec<usize> {
+            (0..doc.len()).filter(|&i| want(&doc[i])).collect()
+        };
+        let mut push = |label, doc: &[Node], want| out.push((label, render(m.lang, doc), want));
+        let edited = |i: usize, f: &dyn Fn(&mut Node)| {
+            let mut d = doc.clone();
+            f(&mut d[i]);
+            d
+        };
+        let without = |i: usize| {
+            let mut d = doc.clone();
+            d.remove(i);
+            d
+        };
+        let twice = |i: usize| {
+            let mut d = doc.clone();
+            d.insert(i, doc[i].clone());
+            d
+        };
+
+        // Loose code.
+        let loose = at(|n| matches!(n, Node::Loose(_)));
+        if let Some(i) = choose(loose.clone()) {
+            push("repeat loose", &twice(i), MISPLACED);
+        }
+        let kept = |i: &usize| matches!(&doc[*i], Node::Loose(l) if untouched.contains(&l[..]));
+        if let Some(i) = choose(loose.into_iter().filter(kept).collect()) {
+            push("drop loose", &without(i), MISPLACED);
+            let rewrite = |n: &mut Node| {
+                if let Node::Loose(l) = n {
+                    *l = l.replace("note ", "lost ").replace("tick", "lost");
+                }
+            };
+            push("rewrite loose", &edited(i, &rewrite), MISPLACED);
+        }
+
+        // Top-level functions.
+        let blocks = at(|n| matches!(n, Node::Block(_)));
+        let classes = at(|n| matches!(n, Node::Class(_)));
+        let functions = at(|n| matches!(n, Node::Fun(_)));
+        if let Some(i) = choose(functions.clone()) {
+            let Node::Fun(fun) = &doc[i] else {
+                unreachable!("a function")
+            };
+            push("drop function", &without(i), MISPLACED);
+            push("repeat function", &twice(i), DUPLICATE);
+            let rename = |n: &mut Node| {
+                if let Node::Fun(f) = n {
+                    f.name = "stray".to_owned();
+                }
+            };
+            push("rename function", &edited(i, &rename), MISPLACED);
+            let into = |j: usize| {
+                let mut d = edited(j, &|n| match n {
+                    Node::Block(funs) => funs.push(fun.clone()),
+                    Node::Class(c) => c.members.push(fun.clone()),
+                    Node::Fun(f) => f.inner.push(fun.clone()),
+                    Node::Loose(_) => {}
+                });
+                d.remove(i);
+                d
+            };
+            if let Some(j) = choose(blocks.clone()) {
+                push("function into block", &into(j), MISPLACED);
+            }
+            // A Go method is no lexical part of its type.
+            if let Some(j) = choose(classes.clone()).filter(|_| m.lang != "go") {
+                push("function into class", &into(j), MISPLACED);
+            }
+            let others = functions.into_iter().filter(|&j| j != i).collect();
+            if let Some(j) = choose(others) {
+                let want = if m.lang == "go" { PARSE } else { MISPLACED };
+                push("function into function", &into(j), want);
+            }
+        }
+
+        // Functions in a block.
+        if let Some(i) = choose(blocks) {
+            let Node::Block(funs) = &doc[i] else {
+                unreachable!("a block")
+            };
+            let k = pick % funs.len();
+            let with = |f: &dyn Fn(&mut Vec<Fun>)| {
+                edited(i, &|n| {
+                    if let Node::Block(funs) = n {
+                        f(funs);
+                    }
+                })
+            };
+            push(
+                "repeat block function",
+                &with(&|b| b.insert(k, funs[k].clone())),
+                MISPLACED,
+            );
+            push(
+                "rename block function",
+                &with(&|b| b[k].name = "stray".to_owned()),
+                MISPLACED,
+            );
+            // An empty block is no Python.
+            if funs.len() > 1 {
+                let mut d = with(&|b| {
+                    b.remove(k);
+                });
+                push("drop block function", &d, MISPLACED);
+                d.push(Node::Fun(funs[k].clone()));
+                push("block function out", &d, MISPLACED);
+            }
+        }
+
+        // Classes and their members.
+        if let Some(i) = choose(classes.clone()) {
+            push("drop class", &without(i), MISPLACED);
+            push("repeat class", &twice(i), CLASS_TWICE);
+            let rename = |n: &mut Node| {
+                if let Node::Class(c) = n {
+                    c.name = "Stray".to_owned();
+                }
+            };
+            push("rename class", &edited(i, &rename), MISPLACED);
+            let others = classes.iter().copied().filter(|&j| j != i).collect();
+            if let Some(j) = choose(others).filter(|_| m.lang == "java") {
+                let mut d = edited(j, &|n| {
+                    if let (Node::Class(c), Node::Class(moved)) = (n, &doc[i]) {
+                        c.inner.push(moved.clone());
+                    }
+                });
+                d.remove(i);
+                push("class into class", &d, MISPLACED);
+            }
+        }
+        // (class, member) of every member.
+        let members: Vec<(usize, usize)> = classes
+            .iter()
+            .flat_map(|&i| match &doc[i] {
+                Node::Class(c) => (0..c.members.len()).map(|k| (i, k)).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let member = |(i, k): (usize, usize)| match &doc[i] {
+            Node::Class(c) => c.members[k].clone(),
+            _ => unreachable!("a class"),
+        };
+        let with = |i: usize, f: &dyn Fn(&mut Vec<Fun>)| {
+            edited(i, &|n| {
+                if let Node::Class(c) = n {
+                    f(&mut c.members);
+                }
+            })
+        };
+        let choose_member = |all: &[(usize, usize)]| all.get(pick % all.len().max(1)).copied();
+        if let Some((i, k)) = choose_member(&members) {
+            let moved = member((i, k));
+            push(
+                "repeat member",
+                &with(i, &|c| c.insert(k, moved.clone())),
+                DUPLICATE,
+            );
+            if m.lang != "go" {
+                let gone = with(i, &|c| {
+                    c.remove(k);
+                });
+                let mut d = gone.clone();
+                d.push(Node::Fun(moved.clone()));
+                push("member to top level", &d, MISPLACED);
+                let others = classes.iter().copied().filter(|&j| j != i).collect();
+                if let Some(j) = choose(others) {
+                    let mut d = gone;
+                    if let Node::Class(c) = &mut d[j] {
+                        c.members.push(moved);
+                    }
+                    push("member to another class", &d, MISPLACED);
+                }
+            }
+        }
+        if let Some((i, k)) = choose_member(&members) {
+            let gone = with(i, &|c| {
+                c.remove(k);
+            });
+            push("drop member", &gone, MISPLACED);
+            push(
+                "rename member",
+                &with(i, &|c| c[k].name = "stray".to_owned()),
+                MISPLACED,
+            );
+        }
+        // The member both classes had, in the class that lost it. (A Go
+        // method moves by its receiver, which is an edit of its line.)
+        let shared = members
+            .iter()
+            .copied()
+            .find(|&at| member(at).name == SHARED);
+        let lost = m.items.iter().find_map(|item| match item {
+            Item::Class(name, fate, members) if *fate == ALL => members
+                .iter()
+                .any(|f| f.name == SHARED && f.fate != ALL)
+                .then_some(name),
+            _ => None,
+        });
+        let to = doc
+            .iter()
+            .position(|n| matches!(n, Node::Class(c) if Some(&c.name) == lost));
+        if let (Some((i, k)), Some(j), true) = (shared, to, m.lang != "go") {
+            let mut d = with(i, &|c| {
+                c.remove(k);
+            });
+            if let Node::Class(c) = &mut d[j] {
+                c.members.push(member((i, k)));
+            }
+            push("shared member to the class that lost it", &d, MISPLACED);
+        }
+        // A member one side added, nested in a function: no new name.
+        let added: Vec<_> = members
+            .iter()
+            .copied()
+            .filter(|&at| !untouched.contains(&member(at).name[..]))
+            .collect();
+        let hosts = at(|n| matches!(n, Node::Fun(_)));
+        if let (Some((i, k)), Some(j), true) =
+            (choose_member(&added), choose(hosts), m.lang != "go")
+        {
+            let mut d = with(i, &|c| {
+                c.remove(k);
+            });
+            if let Node::Fun(f) = &mut d[j] {
+                f.inner.push(member((i, k)));
+            }
+            push("added member into function", &d, MISPLACED);
+        }
+        let base: Vec<_> = members
+            .into_iter()
+            .filter(|&at| untouched.contains(&member(at).name[..]))
+            .collect();
+        if let Some((i, k)) = choose_member(&base) {
+            push(
+                "drop body line",
+                &with(i, &|c| {
+                    c[k].body.remove(1);
+                }),
+                MISPLACED,
+            );
+            push(
+                "rewrite body line",
+                &with(i, &|c| c[k].body[1] = "lost()".to_owned()),
+                MISPLACED,
+            );
+        }
+
+        // Broken syntax.
+        let right = render(m.lang, &doc);
+        let mut lines: Vec<&str> = right.lines().collect();
+        lines.insert(pick % (lines.len() + 1), ")");
+        out.push(("stray closer", lines.join("\n") + "\n", PARSE));
+        out.push(("stray opener", right + "(\n", PARSE));
+        out
+    }
+
+    /// How often each label came up.
+    #[derive(Default)]
+    struct Counts(RefCell<BTreeMap<String, u32>>);
+
+    impl Counts {
+        fn add(&self, label: impl Into<String>) {
+            *self.0.borrow_mut().entry(label.into()).or_insert(0) += 1;
+        }
+
+        /// Every label came up at least once per `per` cases.
+        fn assert_floor(&self, labels: &[&str], cases: u32, per: u32) {
+            let counts = self.0.borrow();
+            for label in labels {
+                let n = counts.get(*label).copied().unwrap_or(0);
+                assert!(n > 0 && n >= cases / per, "{label}: {n} in {counts:?}");
+            }
+        }
+    }
+
+    fn run_property<S: Strategy>(
+        config: Config,
+        strategy: &S,
+        test: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        if let Err(e) = TestRunner::new(config).run(strategy, test) {
+            panic!("{e}");
+        }
+    }
+
+    #[test]
+    fn the_right_result_passes_and_its_corruptions_are_rejected() {
+        let config = config();
+        let cases = config.cases;
+        let seen = Counts::default();
+        run_property(config, &(models(), any::<u16>()), |(m, pick)| {
+            let right = render(m.lang, &m.doc(RIGHT));
+            let got = check(&m, &right);
+            let Ok(entities) = got else {
+                return Err(TestCaseError::fail(format!(
+                    "the right result: {got:?}\n{}",
+                    context(&m, &right)
+                )));
+            };
+            // The generator's right result defines what the model says.
+            let mut names: Vec<_> = entities
+                .iter()
+                .filter(|e| is_definition(e))
+                .map(|e| e.name.clone())
+                .collect();
+            names.sort();
+            prop_assert_eq!(names, m.right_names(), "{}", context(&m, &right));
+            seen.add(m.lang);
+            for (label, merged, want) in corruptions(&m, pick.into()) {
+                let got = check(&m, &merged).map(|_| ());
+                prop_assert!(
+                    got.is_err_and(|r| want.contains(&r)),
+                    "{label}: {got:?}, not {want:?}\n{}",
+                    context(&m, &merged)
+                );
+                seen.add(label);
+            }
+            Ok(())
+        });
+        seen.assert_floor(&LANGS, cases, 12);
+        // About half of what the fixed seed measures.
+        let every_case = [
+            "drop class",
+            "repeat class",
+            "rename class",
+            "repeat member",
+            "drop member",
+            "rename member",
+            "drop body line",
+            "rewrite body line",
+            "stray closer",
+            "stray opener",
+        ];
+        seen.assert_floor(&every_case, cases, 1);
+        let most = [
+            "drop function",
+            "repeat function",
+            "rename function",
+            "member to top level",
+            "member to another class",
+            "shared member to the class that lost it",
+            "added member into function",
+            "function into class",
+            "repeat loose",
+            "drop loose",
+            "rewrite loose",
+        ];
+        seen.assert_floor(&most, cases, 4);
+        let some = [
+            "function into block",
+            "function into function",
+            "repeat block function",
+            "rename block function",
+            "drop block function",
+            "block function out",
+            "class into class",
+        ];
+        seen.assert_floor(&some, cases, 12);
+    }
+
+    #[test]
+    fn a_use_of_a_name_the_other_side_removed_is_rejected() {
+        let config = config();
+        let cases = config.cases;
+        let seen = Counts::default();
+        run_property(config, &dangling(), |m| {
+            let merged = render(m.lang, &m.doc(RIGHT));
+            let got = check(&m, &merged).map(|_| ());
+            let want = Err(Rejection::UnresolvedName);
+            prop_assert_eq!(got, want, "{}", context(&m, &merged));
+            seen.add(m.lang);
+            Ok(())
+        });
+        seen.assert_floor(&LANGS, cases, 12);
+    }
+
+    /// Text spliced into a result: brackets, names' own separators, line
+    /// ends and characters of more than one byte.
+    fn junk() -> impl Strategy<Value = String> {
+        let token = prop::sample::select(vec![
+            "é", "\0", "\r\n", "\n", "#2", "/", ".", "(", ")", "{", "}", "\"", "'", "`", "K1",
+            "m2", "class ", "def ", "fn ", "func ", "if ", ":", ";", " ", "    ", "世",
+        ]);
+        prop::collection::vec(token, 0..12).prop_map(|t| t.concat())
+    }
+
+    fn cut(s: &str, at: prop::sample::Index) -> usize {
+        let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).chain([s.len()]).collect();
+        *at.get(&ends)
+    }
+
+    fn damaged(text: &str, how: u8, at: [prop::sample::Index; 2], junk: &str) -> String {
+        let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let [i, j] = at.map(|at| at.index(lines.len().max(1)));
+        match how {
+            0 => return text[..cut(text, at[0])].to_owned(),
+            1 => {
+                let (head, tail) = text.split_at(cut(text, at[0]));
+                return [head, junk, tail].concat();
+            }
+            2 => return junk.to_owned(),
+            3 => return String::new(),
+            _ if lines.is_empty() => {}
+            4 => {
+                lines.remove(i);
+            }
+            5 => lines.insert(i, lines[j]),
+            _ => lines.swap(i, j),
+        }
+        lines.concat()
+    }
+
+    #[test]
+    fn never_panics() {
+        let config = config();
+        let cases = config.cases;
+        let seen = Counts::default();
+        let name = prop_oneof![
+            junk().prop_map(Some),
+            Just(None),
+            Just(Some("K1".to_owned()))
+        ];
+        let names = prop::collection::vec([name.clone(), name], 0..4);
+        let strategy = (
+            models(),
+            any::<[[prop::sample::Index; 2]; 4]>(),
+            junk(),
+            (names.clone(), names.clone(), prop::option::of(names)),
+        );
+        run_property(
+            config,
+            &strategy,
+            |(m, at, junk, (nested, top, members))| {
+                let lang = Language::from_name(m.lang).expect("a known language");
+                let texts = [0, 1, 2].map(|v| render(m.lang, &m.doc(v)));
+                let [b, o, t] = texts.each_ref().map(String::as_str);
+                let right = render(m.lang, &m.doc(RIGHT));
+                let own = m.emitted();
+                for how in 0..7 {
+                    let merged = damaged(&right, how, at[0], &junk);
+                    let got = run(lang, [b, o, t], &merged, (&own.0, &own.1, None));
+                    seen.add(match got.expect("the inputs parse") {
+                        Err(Rejection::ParseError) => "unparsed",
+                        _ => "parsed",
+                    });
+                    let arbitrary = (&nested, &top, members.as_ref());
+                    run(lang, [b, o, t], &merged, arbitrary);
+                }
+                // Truncated inputs count only when they still parse.
+                let mut short = [b, o, t];
+                for (s, at) in short.iter_mut().zip(&at[1..]) {
+                    *s = &s[..cut(s, at[0])];
+                }
+                for inputs in [short, [short[0], o, t], [b, short[1], t], [b, o, short[2]]] {
+                    if run(lang, inputs, &right, (&own.0, &own.1, None)).is_some() {
+                        seen.add("truncated input");
+                    }
+                }
+                Ok(())
+            },
+        );
+        seen.assert_floor(&["parsed", "unparsed"], cases, 1);
+        seen.assert_floor(&["truncated input"], cases, 2);
     }
 }
