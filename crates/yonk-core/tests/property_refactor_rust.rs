@@ -6,9 +6,10 @@
 //!
 //! Shapes a one-file scan cannot see are not generated: two globs that both
 //! supply the new name, a child file reaching a module through its parent's
-//! `use crate::m;`, a module re-exported with `pub use`, names inside
-//! attributes, and `use crate::n::*` outside `n` when `n` imports the target
-//! privately.
+//! `use crate::m;`, a module re-exported with `pub use`, and names inside
+//! attributes. A glob of a module that imports the target privately is
+//! generated: where it can't be told from a re-export, a refusal is accepted
+//! (`outsiders_of_a_private_import`), a wrong rename never.
 use std::collections::BTreeMap;
 
 use proptest::{
@@ -339,6 +340,14 @@ impl Repo {
                     &file.replace(".rs", "/kid.rs"),
                     "use super::*;\nfn t() { %T(1); super::%T(2); }\nmod deep { fn t() { super::super::%T(3); } }\n",
                 );
+                // Another file globbing the module, which may not re-export.
+                let glob = module.join("::");
+                add("k/src/lib.rs", &format!("mod o{i};\n"));
+                add(
+                    &format!("k/src/o{i}.rs"),
+                    &format!("use crate::{glob}::*;\n{}", OUTSIDE[i % OUTSIDE.len()])
+                        .replace("%F", &own),
+                );
             }
             if matches!(m.style, PubUse | PubGlob) {
                 let via = format!("crate::{}", module.join("::"));
@@ -432,6 +441,27 @@ fn check(templates: &Files, from: &str, to: &str) -> Plan {
     p
 }
 
+/// Files that glob a module importing the target privately, where every use
+/// can be told. `%F` is the target's full path.
+const OUTSIDE: [&str; 4] = [
+    "use crate::other::*;\nfn t() { crate::other::foo(1); %F(2); }\n",
+    "fn t(s: S) { s.foo(); let v = s.foo; }\n",
+    "use %F;\nuse crate::other::*;\nfn t() { %T(1); }\n",
+    "mod t { use crate::other::*; fn t() { foo(1); self::foo(2); } }\n",
+];
+
+/// The same where the `foo`s are `other::foo`, but one file can't tell:
+/// refused, never renamed.
+const UNSURE: [&str; 7] = [
+    "use crate::other::*;\nfn t() { foo(1); }\n",
+    "use crate::other::*;\nfn t() { vec![foo(1)]; }\n",
+    "use crate::other::*;\nfn t() { self::foo(1); }\n",
+    "use crate::other::*;\nmod t { use super::*; fn t() { foo(1); } }\n",
+    "use crate::other::*;\nmod t { fn t() { super::foo(1); } }\n",
+    "mod t { use super::*; use crate::other::*; fn t() { foo(1); } }\n",
+    "pub use crate::other::*;\nmod t { use super::foo; fn t() { foo(1); } }\n",
+];
+
 /// Something else named `foo` where bare `foo` is the target.
 const AMBIGUOUS: [&str; 13] = [
     "fn z() { let foo = 1; }",
@@ -511,6 +541,32 @@ proptest! {
     }
 
     #[test]
+    fn outsiders_of_a_private_import(
+        r in repos(),
+        style in select(vec![Named, Group, Glob, SuperUse]),
+        unsure in select(UNSURE.to_vec()),
+        new_name in any::<bool>(),
+    ) {
+        let (mut r, _) = r.with_first(style);
+        r.modules[0].kid = true;
+        let mut t = r.templates();
+        let path = "k/src/z.rs".to_string();
+        if new_name {
+            // Its own function of the new name is no collision.
+            t.push((path, format!("use crate::c0::*;\nfn {}() {{}}\n", r.new)));
+            check(&t, OLD, r.new);
+        } else {
+            t.push((path.clone(), format!("use crate::c0::*;\n{unsure}")));
+            let files = render(&t, OLD);
+            let e = run(&files, &rename(&files, OLD, r.new)).expect_err(unsure);
+            prop_assert!(
+                matches!(&e, RefactorError::CannotRewrite { file, .. } if *file == path),
+                "{e:?}\n{}", dump(&files)
+            );
+        }
+    }
+
+    #[test]
     fn damaged_input_never_panics(
         r in repos(),
         file in any::<prop::sample::Index>(),
@@ -568,6 +624,12 @@ fn generator_reaches_the_scanner() {
         if files.iter().any(|f| f.0.ends_with("/kid.rs")) {
             hit("kid".into());
         }
+        if files
+            .iter()
+            .any(|f| f.0.starts_with("k/src/o") && f.0 != "k/src/other.rs")
+        {
+            hit("outsider".into());
+        }
         if !p.op.via().is_empty() {
             hit("via".into());
         }
@@ -579,7 +641,7 @@ fn generator_reaches_the_scanner() {
         .map(|t| format!("target {t}"))
         .chain(STYLES.iter().map(|s| format!("{s:?}")))
         .chain(PLACES.iter().map(|p| format!("{p:?}")))
-        .chain(["macro", "kid", "via", "many files"].map(String::from));
+        .chain(["macro", "kid", "outsider", "via", "many files"].map(String::from));
     for key in keys {
         let n = seen.get(&key).copied().unwrap_or(0);
         assert!(n >= 20, "{key}: {n} of {seen:?}");
@@ -815,8 +877,59 @@ fn regressions() {
             Exact,
         ),
     ];
+    let outsider = |z: &'static str| {
+        [
+            M,
+            (
+                "k/src/n.rs",
+                "use crate::m::%T;\nmod tests;\npub fn q() { %T(); }\n",
+            ),
+            ("k/src/n/tests.rs", "use super::*;\npub fn t() { %T(); }\n"),
+            ("k/src/other.rs", "pub fn foo() {}\n"),
+            ("k/src/z.rs", z),
+        ]
+    };
+    let two_globs = outsider("use crate::n::*;\nuse crate::other::*;\npub fn r() { foo(); }\n");
+    let no_use = outsider("use crate::n::*;\nuse crate::other::*;\npub fn zq_bar() {}\n");
+    let token = outsider("use crate::n::*;\npub fn r() { stringify!(foo); }\n");
+    let chain = [
+        M,
+        ("k/src/n.rs", "use crate::m::%T;\nmod c;\n"),
+        ("k/src/p.rs", "use crate::n::*;\nmod c;\n"),
+        (
+            "k/src/p/c.rs",
+            "use super::*;\nuse crate::other::*;\nfn k() { foo(); }\n",
+        ),
+    ];
+    let public = [
+        M,
+        ("k/src/n.rs", "pub use crate::m::%T;\n"),
+        (
+            "k/src/z.rs",
+            "use crate::n::*;\nuse crate::m::*;\nfn k() { %T(); vec![%T]; }\n",
+        ),
+    ];
+    let more: &[Case] = &[
+        (
+            "a glob of a private importer beside another",
+            &two_globs,
+            Cannot,
+        ),
+        (
+            "a glob of a private importer beside the new name",
+            &no_use,
+            Exact,
+        ),
+        (
+            "a macro token under a glob of a private importer",
+            &token,
+            Cannot,
+        ),
+        ("a glob of a glob of a private importer", &chain, Cannot),
+        ("a glob of a re-export beside the target's", &public, Exact),
+    ];
     let mut failures = Vec::new();
-    for (name, files, want) in cases {
+    for (name, files, want) in cases.iter().chain(more) {
         let templates: Files = files
             .iter()
             .map(|(p, t)| (p.to_string(), t.to_string()))
@@ -843,4 +956,22 @@ fn regressions() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// `drop` is in every module's prelude, so a glob that may not have the
+/// target says nothing about it.
+#[test]
+fn a_prelude_function_is_not_taken_from_an_unsure_glob() {
+    let files: Files = [
+        ("k/src/m.rs", "pub fn drop(x: u8) {}\n"),
+        ("k/src/n.rs", "use crate::m::drop;\nmod c;\n"),
+        ("k/src/z.rs", "use crate::n::*;\nfn k() { drop(1); }\n"),
+    ]
+    .map(|(p, t)| (p.to_string(), t.to_string()))
+    .to_vec();
+    let e = run(&files, &rename(&files, "drop", NEW[0])).unwrap_err();
+    assert!(
+        matches!(&e, RefactorError::CannotRewrite { file, .. } if file == "k/src/z.rs"),
+        "{e:?}"
+    );
 }

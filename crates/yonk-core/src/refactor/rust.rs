@@ -11,9 +11,11 @@
 //! function from that file's module: `plan` adds it to the target's modules
 //! (`Target::via`), so `crate::foo` and `my_crate::foo` are followed too. A
 //! private `use a::foo;` is visible to the module's descendants, so a file
-//! that has one and declares child files (`mod x;`) is added as well. An
-//! import in an inline module that other files could reach can't be recorded
-//! that way and is refused.
+//! that has one and declares child files (`mod x;`) is added as well. `via`
+//! doesn't say which of the two a file is, so a glob of one only may bring
+//! the function in: when another glob could be what supplies the name, the
+//! use is refused (see `Origin`). An import in an inline module that other
+//! files could reach can't be recorded in `via` and is refused.
 //!
 //! Module paths come from file paths: `<root>/src/lib.rs` and
 //! `<root>/src/main.rs` are `crate`, `<root>/src/a/b.rs` and
@@ -74,23 +76,21 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
         is_def,
         ext,
         ext_unknown: same_root && def.lib && !same_unit && crate_name.is_none(),
-        def_mods: std::iter::once(def.module.clone())
-            .chain(
-                target
-                    .via
-                    .iter()
-                    .filter_map(|v| locate(v))
-                    .filter(|v| v.root == def.root)
-                    .filter_map(|v| {
-                        if v.unit == def.unit {
-                            Some(v.module)
-                        } else {
-                            (v.unit == here.unit).then(|| in_krate(&v.module))
-                        }
-                    }),
-            )
+        via_mods: target
+            .via
+            .iter()
+            .filter(|v| *v != path)
+            .filter_map(|v| locate(v))
+            .filter(|v| v.root == def.root)
+            .filter_map(|v| {
+                if v.unit == def.unit {
+                    Some(v.module)
+                } else {
+                    (v.unit == here.unit).then(|| in_krate(&v.module))
+                }
+            })
             .collect(),
-        private_mods: Vec::new(),
+        def_mod: def.module.clone(),
         scopes: vec![Scope {
             module: in_krate(&here.module),
             ..Scope::default()
@@ -104,7 +104,7 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
     };
     let root = parsed.tree.root_node();
     s.collect_scopes(root);
-    s.collect_importing_modules();
+    s.collect_origins();
     s.collect_occurrences(root);
     s.finish()
 }
@@ -212,14 +212,74 @@ struct Scope {
     mods: HashSet<String>,
     /// One of them is in its own file (`mod x;`).
     child_file: bool,
-    /// The target's module is glob-imported here.
-    glob: bool,
+    /// Where the target's name may come from for the module's descendants.
+    inside: Origin,
+    /// The same for every other module: `pub` imports only.
+    outside: Origin,
+    /// The same for a bare name here: also what function bodies import.
+    bare: Origin,
     /// A crate whose name is unknown is glob-imported here (the library of
     /// a root package, maybe).
     glob_unknown: bool,
     /// Local names bound to the target by a `use` here.
     bound: HashSet<String>,
 }
+
+/// Where a module's imports may get the target's name from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Origin {
+    /// The target for certain: its own module, or an import by name.
+    target: bool,
+    /// A glob of a `via` module, which re-exports the target, or only
+    /// imports it for itself and its children: `via` doesn't say.
+    via: bool,
+    /// A glob of anything else, which may have a function of that name.
+    other: bool,
+}
+
+impl Origin {
+    const TARGET: Origin = Origin {
+        target: true,
+        via: false,
+        other: false,
+    };
+    const VIA: Origin = Origin {
+        target: false,
+        via: true,
+        other: false,
+    };
+    const OTHER: Origin = Origin {
+        target: false,
+        via: false,
+        other: true,
+    };
+
+    fn or(self, o: Origin) -> Origin {
+        Origin {
+            target: self.target || o.target,
+            via: self.via || o.via,
+            other: self.other || o.other,
+        }
+    }
+
+    /// The name, where it is used, is the target: nothing else supplies it.
+    fn is_target(self) -> bool {
+        self.target || (self.via && !self.other)
+    }
+
+    /// The name may be the target or something else.
+    fn unsure(self) -> bool {
+        !self.target && self.via && self.other
+    }
+}
+
+const UNKNOWN_CRATE: &str =
+    "refers to the function through a crate name yonk can't resolve; rewrite by hand";
+const UNSURE: &str =
+    "may refer to the function or to another of that name through a glob import; import it by name first";
+
+/// Functions every module has without an import.
+const PRELUDE_FNS: [&str; 5] = ["drop", "size_of", "size_of_val", "align_of", "align_of_val"];
 
 /// One leaf of a `use` tree.
 #[derive(Debug)]
@@ -286,6 +346,8 @@ struct Occ<'t> {
     ctx: Ctx<'t>,
     /// Reached through a path that resolves to the target's module.
     qualified: bool,
+    /// A path that may be the target's, and why it can't be told.
+    refuse: Option<&'static str>,
 }
 
 struct Scanner<'a, 't> {
@@ -297,12 +359,11 @@ struct Scanner<'a, 't> {
     krate: Vec<String>,
     ext: Option<&'a str>,
     ext_unknown: bool,
-    /// The target's module, then the modules of the same crate that
-    /// re-export it under its name (`pub use a::foo;`).
-    def_mods: Vec<Vec<String>>,
-    /// Modules of this file that import the target privately under its name:
-    /// only they and their descendants reach it through them.
-    private_mods: Vec<Vec<String>>,
+    /// The target's module.
+    def_mod: Vec<String>,
+    /// The modules of other files that import the target under its name,
+    /// publicly or for themselves and their children.
+    via_mods: Vec<Vec<String>>,
     scopes: Vec<Scope>,
     /// Inline module body node id -> scope.
     scope_of: HashMap<usize, usize>,
@@ -385,50 +446,134 @@ impl<'a, 't> Scanner<'a, 't> {
         }
     }
 
-    /// Whether `module`, named from `scope`, has the target under its name.
-    fn has_target(&self, scope: usize, module: &[String]) -> bool {
-        self.def_mods.iter().any(|m| m == module)
-            || (self.private_mods.iter().any(|m| m == module)
-                && self.scopes[scope].module.starts_with(module))
-    }
-
-    /// Whether `leaf` brings the target into its module under its own name.
-    fn imports_target(&self, leaf: &UseLeaf) -> bool {
-        let module = if leaf.glob {
-            leaf.path.as_slice()
-        } else {
-            match leaf.path.split_last() {
-                Some((last, prefix))
-                    if last == self.target.name
-                        && leaf.last.is_some()
-                        && leaf.local.as_deref() == Some(self.target.name) =>
-                {
-                    prefix
-                }
-                _ => return false,
-            }
-        };
-        matches!(self.resolve(leaf.scope, module), Res::Ours(m) if self.has_target(leaf.scope, &m))
-    }
-
-    /// The modules of this file that import the target, so `self::foo`,
-    /// `super::foo` and `use super::*` find it there. Each may be reached
-    /// through another, so repeat until no more turn up.
-    fn collect_importing_modules(&mut self) {
-        loop {
-            let found = self.uses.iter().find_map(|leaf| {
-                let module = &self.scopes[leaf.scope].module;
-                let known = self.def_mods.contains(module)
-                    || (!leaf.public && self.private_mods.contains(module));
-                (leaf.item && !known && self.imports_target(leaf))
-                    .then(|| (leaf.public, module.clone()))
+    /// Where `module`, named from `scope`, gets the target's name from.
+    fn origin(&self, scope: usize, module: &[String]) -> Origin {
+        if module == self.def_mod {
+            return Origin::TARGET;
+        }
+        let mut here = self.scopes.iter().filter(|s| s.module == module).peekable();
+        if here.peek().is_some() {
+            let inside = self.scopes[scope].module.starts_with(module);
+            return here.fold(Origin::default(), |o, s| {
+                o.or(if inside { s.inside } else { s.outside })
             });
-            match found {
-                Some((true, module)) => self.def_mods.push(module),
-                Some((false, module)) => self.private_mods.push(module),
-                None => break,
+        }
+        if self.via_mods.iter().any(|m| m == module) {
+            Origin::VIA
+        } else {
+            Origin::default()
+        }
+    }
+
+    /// Whether another file's `module` (or the target's own) has the target.
+    fn known(&self, module: &[String]) -> bool {
+        module == self.def_mod || self.via_mods.iter().any(|m| m == module)
+    }
+
+    /// The module `leaf` imports the target's name from, if it does: a
+    /// glob's module, or the one before `::foo`.
+    fn source(&self, leaf: &UseLeaf) -> Option<Res> {
+        if leaf.glob {
+            return Some(self.resolve(leaf.scope, &leaf.path));
+        }
+        let (last, prefix) = leaf.path.split_last()?;
+        (last == self.target.name
+            && leaf.last.is_some()
+            && leaf.local.as_deref() == Some(self.target.name))
+        .then(|| self.resolve(leaf.scope, prefix))
+    }
+
+    /// What `leaf`, importing from `source`, adds to its module.
+    fn supplies(&self, leaf: &UseLeaf, source: &Res) -> Origin {
+        let from = match source {
+            Res::Ours(m) => self.origin(leaf.scope, m),
+            _ => Origin::default(),
+        };
+        if !leaf.glob {
+            // Imported by name, it is there; `finish` refuses an unsure one.
+            return if from.is_target() {
+                Origin::TARGET
+            } else {
+                Origin::default()
+            };
+        }
+        // A module of this file has only what it is seen to import.
+        let seen = matches!(source, Res::Ours(m) if self.scopes.iter().any(|s| s.module == *m));
+        if from == Origin::default() && !seen {
+            Origin::OTHER
+        } else {
+            from
+        }
+    }
+
+    /// Where each module of this file gets the target's name from, so
+    /// `self::foo`, `super::foo` and `use super::*` find it there. Each may
+    /// be reached through another, so repeat until nothing changes (origins
+    /// only grow).
+    fn collect_origins(&mut self) {
+        let sources: Vec<Option<Res>> = self.uses.iter().map(|leaf| self.source(leaf)).collect();
+        loop {
+            let mut grew = false;
+            for (leaf, source) in self.uses.iter().zip(&sources) {
+                let Some(source) = source else { continue };
+                let adds = self.supplies(leaf, source);
+                let s = &mut self.scopes[leaf.scope];
+                let before = (s.inside, s.outside, s.bare);
+                s.bare = s.bare.or(adds);
+                if leaf.item {
+                    s.inside = s.inside.or(adds);
+                    if leaf.public {
+                        s.outside = s.outside.or(adds);
+                    }
+                }
+                grew |= before != (s.inside, s.outside, s.bare);
+            }
+            if !grew {
+                break;
             }
         }
+        if PRELUDE_FNS.contains(&self.target.name) {
+            for s in &mut self.scopes {
+                s.bare.other = true;
+            }
+        }
+    }
+
+    /// Whether other files reach the target through a module of this file:
+    /// any file what it imports `pub`, child files what it imports at all.
+    /// Refused where `via` can't record it.
+    fn reexports(&self) -> Result<bool, ScanError> {
+        let mut found = false;
+        for (i, s) in self.scopes.iter().enumerate() {
+            let children = self.has_child_files(i);
+            let seen = if children { s.inside } else { s.outside };
+            // Both views matter: each kind of file sees its own.
+            let unsure = seen.unsure() || s.outside.unsure();
+            if !(unsure || seen.is_target()) || (self.is_def && i == 0) {
+                continue;
+            }
+            let why = if unsure {
+                UNSURE
+            } else if i != 0 {
+                "imports the function into an inline module other files can use; rewrite by hand"
+            } else {
+                found = true;
+                continue;
+            };
+            let at = self
+                .uses
+                .iter()
+                .filter(|u| u.scope == i && u.item && (u.public || children))
+                .find(|u| {
+                    self.source(u).is_some_and(|m| {
+                        let o = self.supplies(u, &m);
+                        o.target || o.via
+                    })
+                })
+                .map_or(0, |u| u.at);
+            return Err(ScanError::Unsupported(at, why));
+        }
+        Ok(found && !self.is_def)
     }
 
     /// Whether files below `scope`'s module exist (`mod x;` in it or in an
@@ -587,7 +732,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 } else {
                     // Another file: only its path says what it declares.
                     let full = [module.as_slice(), segs].concat();
-                    if self.has_target(scope, &full) {
+                    if self.known(&full) || self.scopes.iter().any(|s| s.module == full) {
                         return Some(Res::Ours(full));
                     }
                 }
@@ -705,6 +850,7 @@ impl<'a, 't> Scanner<'a, 't> {
                             scope,
                             ctx: Ctx::Binding,
                             qualified: false,
+                            refuse: None,
                         });
                     }
                     continue;
@@ -717,6 +863,7 @@ impl<'a, 't> Scanner<'a, 't> {
                             scope,
                             ctx: Ctx::Binding,
                             qualified: false,
+                            refuse: None,
                         });
                     }
                     continue;
@@ -749,27 +896,34 @@ impl<'a, 't> Scanner<'a, 't> {
         let Some((segs, _)) = self.segs(path) else {
             return;
         };
-        let (ours, unknown) = match self.resolve(scope, &segs) {
-            Res::Ours(m) => (self.has_target(scope, &m), false),
-            Res::Unknown(m) => (self.def_mods.contains(&m), true),
-            Res::Other => (false, false),
-        };
-        if !ours {
+        let Some(refuse) = self.path_target(scope, &segs) else {
             return;
-        }
-        // An empty text marks a path through an unknown crate name,
-        // refused in `finish`.
+        };
         self.occs.push(Occ {
             range: name.byte_range(),
-            text: if unknown {
-                String::new()
-            } else {
-                self.target.name.to_string()
-            },
+            text: self.target.name.to_string(),
             scope,
-            ctx: if unknown { Ctx::Ignore } else { expr_ctx(node) },
-            qualified: !unknown,
+            ctx: expr_ctx(node),
+            qualified: true,
+            refuse,
         });
+    }
+
+    /// Whether `segs::foo` in `scope` is the target: `None` when it isn't,
+    /// else why it must be refused, if it must.
+    fn path_target(&self, scope: usize, segs: &[String]) -> Option<Option<&'static str>> {
+        match self.resolve(scope, segs) {
+            Res::Ours(m) => {
+                let o = self.origin(scope, &m);
+                if o.unsure() {
+                    Some(Some(UNSURE))
+                } else {
+                    o.is_target().then_some(None)
+                }
+            }
+            Res::Unknown(m) => self.known(&m).then_some(Some(UNKNOWN_CRATE)),
+            Res::Other => None,
+        }
     }
 
     fn identifier(&mut self, node: Node<'t>, scope: usize) {
@@ -859,6 +1013,7 @@ impl<'a, 't> Scanner<'a, 't> {
             scope,
             ctx,
             qualified: false,
+            refuse: None,
         });
     }
 
@@ -909,24 +1064,14 @@ impl<'a, 't> Scanner<'a, 't> {
                 if self.text(node) != self.target.name {
                     return None;
                 }
-                let (ours, unknown) = match self.resolve(scope, &segs) {
-                    Res::Ours(m) => (self.has_target(scope, &m), false),
-                    Res::Unknown(m) => (self.def_mods.contains(&m), true),
-                    Res::Other => (false, false),
-                };
-                if !ours {
-                    return None;
-                }
+                let refuse = self.path_target(scope, &segs)?;
                 self.occs.push(Occ {
                     range: node.byte_range(),
-                    text: if unknown {
-                        String::new()
-                    } else {
-                        self.target.name.to_string()
-                    },
+                    text: self.target.name.to_string(),
                     scope,
-                    ctx: if unknown { Ctx::Ignore } else { Ctx::Macro },
-                    qualified: !unknown,
+                    ctx: Ctx::Macro,
+                    qualified: true,
+                    refuse,
                 });
                 return None;
             }
@@ -948,37 +1093,31 @@ impl<'a, 't> Scanner<'a, 't> {
         let name = self.target.name;
         let mut names: Vec<Range<usize>> = Vec::new();
         let mut in_scope = self.is_def;
-        // A file-level import that other files can reach the target through.
-        let mut reexports = false;
+        let reexports = self.reexports()?;
         // `use` leaves.
         let mut shadows: Vec<(usize, String, usize)> = Vec::new(); // (scope, local, at)
         let mut collisions: Vec<usize> = Vec::new();
         // Bare names are renamed in this file, so it will bind the new name.
         let mut bare_renamed = false;
+        // A private glob of a `via` module, which may not have the target.
+        let mut via_glob = false;
         for i in 0..self.uses.len() {
             let leaf = &self.uses[i];
-            // Other files reach what a `pub use` imports, and child files
-            // what a private one does.
-            if (leaf.public || (leaf.item && self.has_child_files(leaf.scope)))
-                && self.imports_target(leaf)
-            {
-                if leaf.scope != 0 {
-                    return Err(ScanError::Unsupported(
-                        leaf.at,
-                        "imports the function into an inline module other files can use; rewrite by hand",
-                    ));
-                }
-                reexports = !self.is_def;
-            }
             if leaf.glob {
                 match self.resolve(leaf.scope, &leaf.path) {
-                    Res::Ours(m) if self.has_target(leaf.scope, &m) => {
-                        self.scopes[leaf.scope].glob = true;
-                        in_scope = true;
-                        // The module will have the new name too.
-                        bare_renamed = true;
+                    Res::Ours(m) => {
+                        let o = self.origin(leaf.scope, &m);
+                        in_scope |= o.target || o.via;
+                        // The module will have the new name too. When only
+                        // this file sees it and it may not be the target's,
+                        // that matters once a use is renamed.
+                        if o.target || (o.via && (leaf.public || self.has_child_files(leaf.scope)))
+                        {
+                            bare_renamed = true;
+                        }
+                        via_glob |= o.via;
                     }
-                    Res::Unknown(m) if self.def_mods.contains(&m) => {
+                    Res::Unknown(m) if self.known(&m) => {
                         self.scopes[leaf.scope].glob_unknown = true;
                     }
                     _ => {}
@@ -990,9 +1129,8 @@ impl<'a, 't> Scanner<'a, 't> {
             };
             // The module itself imported (`use crate::a::b;`).
             if let Res::Ours(m) = self.resolve(leaf.scope, &leaf.path) {
-                if self.has_target(leaf.scope, &m) {
-                    in_scope = true;
-                }
+                let o = self.origin(leaf.scope, &m);
+                in_scope |= o.target || o.via;
             }
             let res = if prefix.is_empty() {
                 Res::Other
@@ -1001,7 +1139,10 @@ impl<'a, 't> Scanner<'a, 't> {
             };
             let targets = last == name && leaf.last.is_some();
             match res {
-                Res::Ours(m) if targets && self.has_target(leaf.scope, &m) => {
+                Res::Ours(m) if targets && self.origin(leaf.scope, &m).unsure() => {
+                    return Err(ScanError::Unsupported(leaf.at, UNSURE));
+                }
+                Res::Ours(m) if targets && self.origin(leaf.scope, &m).is_target() => {
                     in_scope = true;
                     if leaf.public
                         && leaf.scope == 0
@@ -1036,7 +1177,7 @@ impl<'a, 't> Scanner<'a, 't> {
                         }
                     }
                 }
-                Res::Unknown(m) if targets && self.def_mods.contains(&m) => {
+                Res::Unknown(m) if targets && self.known(&m) => {
                     return Err(ScanError::Unsupported(
                         leaf.at,
                         "imports the function through a crate name yonk can't resolve; rewrite by hand",
@@ -1057,10 +1198,17 @@ impl<'a, 't> Scanner<'a, 't> {
         // Which local names denote the target in each scope.
         let bound = |scopes: &[Scope], scope: usize, local: &str, is_def: bool| -> bool {
             let s = &scopes[scope];
-            s.bound.contains(local) || (local == name && ((is_def && scope == 0) || s.glob))
+            s.bound.contains(local)
+                || (local == name && ((is_def && scope == 0) || s.bare.is_target()))
         };
         let any_bound = |scopes: &[Scope], local: &str, is_def: bool| -> bool {
             (0..scopes.len()).any(|i| bound(scopes, i, local, is_def))
+        };
+        let any_certain = |scopes: &[Scope], local: &str, is_def: bool| -> bool {
+            (is_def && local == name)
+                || scopes
+                    .iter()
+                    .any(|s| s.bound.contains(local) || (local == name && s.bare.target))
         };
         let mut calls: Vec<List> = Vec::new();
         let mut shadowed: Option<usize> = None;
@@ -1073,13 +1221,8 @@ impl<'a, 't> Scanner<'a, 't> {
         let occs = std::mem::take(&mut self.occs);
         for o in &occs {
             let at = o.range.start;
-            if o.text.is_empty() {
-                // A path through a crate whose name is unknown.
-                note(
-                    &mut unsupported,
-                    at,
-                    "refers to the function through a crate name yonk can't resolve; rewrite by hand",
-                );
+            if let Some(why) = o.refuse {
+                note(&mut unsupported, at, why);
                 continue;
             }
             if Some(o.text.as_str()) == self.target.new_name && !o.qualified {
@@ -1103,7 +1246,14 @@ impl<'a, 't> Scanner<'a, 't> {
                 Ctx::Ignore | Ctx::ModName => {}
                 Ctx::Binding => shadows.push((o.scope, local.to_string(), at)),
                 _ => {
-                    if bound(&self.scopes, o.scope, local, self.is_def) {
+                    let s = &self.scopes[o.scope];
+                    let certain = is_alias
+                        || s.bound.contains(local)
+                        || s.bare.target
+                        || (self.is_def && o.scope == 0);
+                    if !certain && (s.bare.unsure() || (s.bare.via && self.opaque_token(o))) {
+                        note(&mut unsupported, at, UNSURE);
+                    } else if bound(&self.scopes, o.scope, local, self.is_def) {
                         if !is_alias {
                             bare_renamed = true;
                         }
@@ -1115,15 +1265,17 @@ impl<'a, 't> Scanner<'a, 't> {
                             "may refer to the function through a crate name yonk can't resolve; rewrite by hand",
                         );
                     } else if (!is_alias || self.target.signature)
-                        && any_bound(&self.scopes, local, self.is_def)
+                        && any_certain(&self.scopes, local, self.is_def)
                     {
                         // Bound to the target elsewhere in the file but not
-                        // here: it means something else in this module.
+                        // here: it means something else in this module. (A
+                        // glob of a `via` module may bind nothing at all.)
                         shadowed.get_or_insert(at);
                     }
                 }
             }
         }
+        bare_renamed |= via_glob && !names.is_empty();
         if self.is_def {
             match self.defs.len() {
                 0 => return Ok(None),
@@ -1174,6 +1326,12 @@ impl<'a, 't> Scanner<'a, 't> {
             calls,
             reexports,
         }))
+    }
+
+    /// A macro's token that isn't called, so it may not be an expression.
+    fn opaque_token(&self, o: &Occ) -> bool {
+        let after = self.src.get(o.range.end..).unwrap_or("").trim_start();
+        matches!(o.ctx, Ctx::Macro) && !after.starts_with('(') && !after.starts_with("::")
     }
 
     /// Record a reference bound to the target.
