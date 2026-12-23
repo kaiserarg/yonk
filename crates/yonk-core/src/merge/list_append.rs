@@ -10,11 +10,14 @@
 //! level; see [`literal`]) keeps the layout of the side with more items
 //! (one item per line or inline). A comment or a spread among the items, a
 //! removal, a reorder or an insertion before the end returns `None`, and the
-//! caller keeps its line merge. A result is parsed again and must hold
-//! exactly the items meant.
+//! caller keeps its line merge. So does a side that appended an item base
+//! already has, or one item twice: the copy is meant, and matching items by
+//! text would drop it. A result is parsed again and must hold exactly the
+//! items meant.
 
 use super::object_keys::{literal, merge3, Literal, Shape};
 use crate::Language;
+use std::collections::HashSet;
 
 /// Merge the list literal in units `base`, `ours` and `theirs` when both
 /// sides only appended to it. Returns the merged unit (always clean), or
@@ -35,6 +38,17 @@ pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Opt
                 .all(|(s, base)| s.text == base.text)
     };
     if !keeps_base(&o) || !keeps_base(&t) {
+        return None;
+    }
+    // A repeated item can't be told from one already present (yonk-wqnq).
+    let base_items: HashSet<&str> = b.items.iter().map(|it| it.text).collect();
+    let appends_distinct = |side: &Literal| {
+        let mut new = HashSet::new();
+        side.items[n..]
+            .iter()
+            .all(|it| !base_items.contains(it.text) && new.insert(it.text))
+    };
+    if !appends_distinct(&o) || !appends_distinct(&t) {
         return None;
     }
     // Base, ours' new items, then theirs' new items not already present.
@@ -85,4 +99,36 @@ pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Opt
     let again = literal(lang, &s, Shape::List)?;
     let got: Vec<&str> = again.items.iter().map(|it| it.text).collect();
     (got == items && again.pre == pre && again.post == post).then_some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge;
+    use crate::Language;
+
+    fn both(
+        render: impl Fn(&str) -> String,
+        lang: Language,
+        lists: [&str; 3],
+    ) -> [Option<String>; 2] {
+        let [b, o, t] = lists.map(render);
+        [merge(lang, &b, &o, &t), merge(lang, &b, &t, &o)]
+    }
+
+    /// Found by `tests/property_list_append.rs`: theirs' second `1` was
+    /// dropped from a clean merge.
+    #[test]
+    fn a_repeated_item_is_not_dropped() {
+        let ts = |l: &str| format!("export const X = [{l}];\n");
+        let py = |l: &str| format!("X = [{l}]\n");
+        for lists in [["1", "1, 2", "1, 1"], ["1", "1, 2", "1, 3, 3"]] {
+            assert_eq!(both(ts, Language::TypeScript, lists), [None, None]);
+            assert_eq!(both(py, Language::Python, lists), [None, None]);
+        }
+        // The same new item on both sides is still one item.
+        let lists = ["1", "1, 2", "1, 2, 3"];
+        let want = |s: String| [Some(s.clone()), Some(s)];
+        assert_eq!(both(ts, Language::TypeScript, lists), want(ts("1, 2, 3")));
+        assert_eq!(both(py, Language::Python, lists), want(py("1, 2, 3")));
+    }
 }
