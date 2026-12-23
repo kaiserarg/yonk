@@ -492,10 +492,6 @@ impl Generated {
             return;
         }
         let route = match (link.route, file % 3) {
-            // Known gap in `graph.rs`: with `from .core import f1` in
-            // `pkg/__init__.py` and a `core.py` that runs code on import,
-            // `getattr(pkg, "f" + "1")()` misses a change to `f1`.
-            _ if matches!(link.form, Form::Computed | Form::ComputedDotted) => Route::Direct,
             (Route::Init | Route::Chain, 0) => Route::Api,
             (Route::Chain, 1) => Route::Init,
             (route, _) => route,
@@ -507,15 +503,17 @@ impl Generated {
             Route::Api => vec!["api"],
             Route::Star => vec!["star"],
         };
-        // Known gap in `graph.rs`: with `from .sub import f1` in
-        // `pkg/__init__.py` and `from .m import f1` in `pkg/sub/__init__.py`,
-        // `from pkg import f1` misses a whole-file change to the latter. So
-        // only the `__init__.py` files the import names are expected.
         let mut inits: Vec<String> = Vec::new();
         if route == Route::Direct {
             target.push(&own);
         } else {
             inits.push(self.init_path(&target));
+        }
+        if matches!(route, Route::Chain | Route::Api | Route::Star) {
+            // That `__init__.py` imports from the file's own package.
+            for end in 1..=package(file).len() {
+                inits.push(self.init_path(&package(file)[..end]));
+            }
         }
         let renamed = link.renamed && !matches!(route, Route::Direct | Route::Star);
         let exported = |f: usize| format!("{}{f}", if renamed { "r" } else { "f" });
@@ -597,11 +595,14 @@ impl Generated {
             Form::Renamed => format!("{local}()"),
             Form::Getattr | Form::GetattrDotted => format!("getattr({object}, \"{name}\")()"),
             Form::Computed | Form::ComputedDotted => {
-                format!("getattr({object}, \"f\" + \"{to}\")()")
+                format!("getattr({object}, \"{}\" + \"{to}\")()", &name[..1])
             }
             _ => format!("{object}.{name}()"),
         });
         let mut labels = vec![format!("{form:?}"), format!("{route:?}")];
+        if route != Route::Direct && matches!(form, Form::Computed | Form::ComputedDotted) {
+            labels.push(format!("computed through {route:?}"));
+        }
         if renamed {
             labels.push("re-exported under another name".into());
         }
@@ -1035,6 +1036,11 @@ fn every_test_that_reaches_a_change_is_selected() {
         .unwrap_or_else(|e| panic!("{e}"));
     counts.at_least(30, FORMS.map(|f| format!("{f:?}")));
     counts.at_least(50, ROUTES.map(|r| format!("{r:?}")));
+    counts.at_least(
+        20,
+        ["Init", "Api", "Star"].map(|r| format!("computed through {r}")),
+    );
+    counts.at_least(4, ["computed through Chain"]);
     counts.at_least(100, REQUESTS.map(|r| format!("{r:?}")));
     counts.at_least(100, KINDS.map(|k| format!("{k:?} fixture")));
     for change in [Change::Edit, Change::Delete] {
@@ -1231,13 +1237,18 @@ fn broken_files_never_panic() {
 
 /// The tests a change to `entity` of the file at `path` selects.
 fn select(files: &[(&str, &str)], path: &str, entity: &str) -> Vec<String> {
+    select_change(files, ChangedEntity::entity(path, entity))
+}
+
+/// The tests `change` selects.
+fn select_change(files: &[(&str, &str)], change: ChangedEntity) -> Vec<String> {
     let tree: Tree = files
         .iter()
         .map(|(path, text)| (path.to_string(), text.to_string()))
         .collect();
     let dir = Dir::new(&tree);
     let map = dir.map();
-    let selection = map.affected(&[ChangedEntity::entity(path, entity)]);
+    let selection = map.affected(&[change]);
     selection.tests.into_iter().map(|t| t.path).collect()
 }
 
@@ -1376,5 +1387,123 @@ fn a_fixture_requested_by_a_string_is_a_use() {
         // A conftest the test doesn't see.
         let files = [("u/conftest.py", FIXTURE), ("t/sub/test_x.py", &test)];
         assert!(select(&files, "u/conftest.py", "fx").is_empty(), "{body}");
+    }
+}
+
+/// Runs code on import: loading it is a dependency of the package.
+const RUNS: &str = "def deco(fn):\n    return fn\n\n\ndef f1():\n    return 1\n\n\n\
+                    def g():\n    return 2\n\n\n@deco\ndef other():\n    return 3\n";
+
+/// A computed lookup on a package reaches what its `__init__.py` imports,
+/// also from a module that runs code on import.
+#[test]
+fn a_computed_getattr_on_a_package_reaches_its_reexports() {
+    const NAMED: (&str, &str) = ("pkg/__init__.py", "from .core import f1, g\n");
+    const CORE: (&str, &str) = ("pkg/core.py", RUNS);
+    const IMPL: &str = "def f1():\n    return 1\n";
+    // `core.py` re-exports `f1` from `impl.py`.
+    let relay = RUNS.replace("def f1():\n    return 1\n", "from .impl import f1\n");
+    let relay = ("pkg/core.py", relay.as_str());
+    type Sources<'a> = &'a [(&'a str, &'a str)];
+    // (sources, the package looked up in, the file of `f1`)
+    let layouts: [(Sources, &str, &str); 6] = [
+        (&[NAMED, CORE], "pkg", "pkg/core.py"),
+        (
+            &[("pkg/__init__.py", "from .core import *\n"), CORE],
+            "pkg",
+            "pkg/core.py",
+        ),
+        (&[NAMED, relay, ("pkg/impl.py", IMPL)], "pkg", "pkg/impl.py"),
+        (
+            &[
+                ("pkg/__init__.py", "from .core import *\n"),
+                relay,
+                ("pkg/impl.py", IMPL),
+            ],
+            "pkg",
+            "pkg/impl.py",
+        ),
+        (
+            &[
+                ("pkg/__init__.py", ""),
+                CORE,
+                ("api/__init__.py", "from pkg.core import f1, g\n"),
+            ],
+            "api",
+            "pkg/core.py",
+        ),
+        // Two packages that star-import each other.
+        (
+            &[
+                (
+                    "pkg/__init__.py",
+                    "from api import *\nfrom .core import *\n",
+                ),
+                CORE,
+                ("api/__init__.py", "from pkg import *\n"),
+            ],
+            "api",
+            "pkg/core.py",
+        ),
+    ];
+    for (sources, package, home) in layouts {
+        for (import, object) in [
+            (format!("import {package}"), package),
+            (format!("import {package} as p"), "p"),
+        ] {
+            for key in ["\"f\" + \"1\"", "NAME"] {
+                let x =
+                    format!("{import}\n\n\ndef test_x():\n    assert getattr({object}, {key})()\n");
+                let y = format!("from {package} import g\n\n\ndef test_y():\n    assert g()\n");
+                let mut files = sources.to_vec();
+                files.extend([("test_x.py", x.as_str()), ("test_y.py", y.as_str())]);
+                assert_eq!(select(&files, home, "f1"), ["test_x.py"], "{files:#?}");
+            }
+        }
+    }
+}
+
+/// A name imported through nested packages depends on each `__init__.py`
+/// that passes it on.
+#[test]
+fn a_reexport_chain_reaches_every_init_on_the_way() {
+    const F1: &str = "def f1():\n    return 1\n";
+    const TOP: (&str, &str) = (
+        "pkg/__init__.py",
+        "from .other import g\nfrom .sub import f1\n",
+    );
+    const OTHER: (&str, &str) = ("pkg/other.py", "def g():\n    return 2\n");
+    let two = [
+        TOP,
+        OTHER,
+        ("pkg/sub/__init__.py", "from .m import f1\n"),
+        ("pkg/sub/m.py", F1),
+    ];
+    let three = [
+        TOP,
+        OTHER,
+        ("pkg/sub/__init__.py", "from .deep import f1\n"),
+        ("pkg/sub/deep/__init__.py", "from .m import f1\n"),
+        ("pkg/sub/deep/m.py", F1),
+    ];
+    let y = "from pkg import g\n\n\ndef test_y():\n    assert g()\n";
+    for (import, expr) in [
+        ("from pkg import f1", "f1()"),
+        ("from pkg import f1 as l", "l()"),
+        ("import pkg", "pkg.f1()"),
+        ("import pkg", "getattr(pkg, \"f1\")()"),
+        ("from pkg import *", "f1()"),
+    ] {
+        let x = format!("{import}\n\n\ndef test_x():\n    assert {expr}\n");
+        for (sources, init) in [
+            (&two[..], "pkg/sub/__init__.py"),
+            (&three, "pkg/sub/__init__.py"),
+            (&three, "pkg/sub/deep/__init__.py"),
+        ] {
+            let mut files = sources.to_vec();
+            files.extend([("test_x.py", x.as_str()), ("test_y.py", y)]);
+            let got = select_change(&files, ChangedEntity::file(init));
+            assert_eq!(got, ["test_x.py"], "{init}: {files:#?}");
+        }
     }
 }

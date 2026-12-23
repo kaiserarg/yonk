@@ -68,6 +68,8 @@ pub(crate) struct Graph {
     /// file as a whole depends on ([`Graph::whole`]): opaque imports, star
     /// imports of a re-exporting package, a namespace used with no
     /// recognizable member. A deleted name seeds it (see [`Graph::names`]).
+    /// That of a Python `__init__.py` depends on what the file imports,
+    /// which such a use may reach too (see [`Resolver::imported`]).
     names: Vec<u32>,
     /// Conditional edges to split-out class members (Python
     /// `Class.method`, see `python_classes.rs`): a node mentioning a
@@ -130,6 +132,11 @@ impl Graph {
                 edges.push((m, graph.module[t as usize]));
             }
             let mut out = Vec::new();
+            if is_package_init(f) {
+                resolver.imported(fi, &mut out);
+                let names = graph.names[i];
+                edges.extend(out.drain(..).map(|t| (names, t)));
+            }
             for &t in &l.opaque {
                 graph.whole(t, &mut out);
             }
@@ -150,8 +157,9 @@ impl Graph {
             let Some(scan) = &f.scan else {
                 continue;
             };
-            resolver.refs(fi, &scan.module_refs, &scan.module_bare, &mut out);
-            edges.extend(out.drain(..).map(|t| (m, t)));
+            let mut via = Vec::new();
+            resolver.refs(fi, &scan.module_refs, &scan.module_bare, &mut out, &mut via);
+            edges.extend(out.drain(..).chain(via.drain(..)).map(|t| (m, t)));
             // Loading the module runs these symbols' decorators or
             // initializers (`@app.route(...)`, `JSON = register(...)`).
             for s in &scan.load_symbols {
@@ -164,8 +172,8 @@ impl Graph {
                     continue;
                 };
                 edges.push((node, m));
-                resolver.refs(fi, &s.refs, &s.bare, &mut out);
-                edges.extend(out.drain(..).map(|t| (node, t)));
+                resolver.refs(fi, &s.refs, &s.bare, &mut out, &mut via);
+                edges.extend(out.drain(..).chain(via.drain(..)).map(|t| (node, t)));
             }
         }
         for (from, to) in edges {
@@ -188,7 +196,8 @@ impl Graph {
 
     /// The node that the users of `file` as a whole depend on, and nothing
     /// else does: a change to it reaches the code that may reach any name of
-    /// `file` without spelling it.
+    /// `file` without spelling it. It has no dependencies, except in a
+    /// Python `__init__.py`: there it depends on everything imported.
     pub(crate) fn names(&self, file: u32) -> u32 {
         self.names[file as usize]
     }
@@ -802,7 +811,7 @@ impl<'a> Members<'a> {
         ids.sort_unstable();
         ids.dedup();
         let mut out = Vec::new();
-        r.refs(file, &ids, &[], &mut out);
+        r.refs(file, &ids, &[], &mut out, &mut Vec::new());
         out.sort_unstable();
         out.dedup();
         // `json.JSONEncoder` is never this file's own `JSONEncoder`.
@@ -971,7 +980,7 @@ impl Members<'_> {
         for callee in &key.callees {
             let ids = [callee.clone()];
             let mut out = Vec::new();
-            r.refs(file, &ids, &[], &mut out);
+            r.refs(file, &ids, &[], &mut out, &mut Vec::new());
             // `refs` deliberately widens ordinary dependencies without
             // saying whether it did. For this narrowing, rerun the bounded
             // export walk with its completeness bit and reject every partial
@@ -1067,7 +1076,7 @@ impl Members<'_> {
                         // keeps the plain mention.
                         let ids = [class.to_string()];
                         let mut out = Vec::new();
-                        r.refs(file, &ids, &[], &mut out);
+                        r.refs(file, &ids, &[], &mut out, &mut Vec::new());
                         out.sort_unstable();
                         out.dedup();
                         match out.as_slice() {
@@ -1261,6 +1270,32 @@ fn splits_classes(lang: Language) -> bool {
     )
 }
 
+/// Whether `f` is the `__init__` file of a Python package.
+fn is_package_init(f: &FileRec) -> bool {
+    let name = f.path.rsplit('/').next().unwrap_or(&f.path);
+    f.lang == Language::Python && matches!(name, "__init__.py" | "__init__.pyi")
+}
+
+/// The state of one [`Resolver::export_in`] walk.
+struct ExportWalk<'v> {
+    seen: HashSet<(u32, String)>,
+    /// Cleared by an opaque module, a missing target, a cycle or the depth
+    /// cutoff: the nodes found may not be all.
+    certain: bool,
+    /// See [`Resolver::pass`].
+    via: &'v mut Vec<u32>,
+}
+
+impl<'v> ExportWalk<'v> {
+    fn new(via: &'v mut Vec<u32>) -> Self {
+        ExportWalk {
+            seen: HashSet::new(),
+            certain: true,
+            via,
+        }
+    }
+}
+
 struct Resolver<'a> {
     graph: &'a Graph,
     files: &'a [FileRec],
@@ -1271,7 +1306,16 @@ impl Resolver<'_> {
     /// The nodes the identifiers `ids` (sorted) of a symbol in `file` refer
     /// to. `bare` (sorted) are the imported names among them it uses other
     /// than through an attribute (see [`Symbol::bare`](super::scan::Symbol::bare)).
-    fn refs(&self, file: u32, ids: &[String], bare: &[String], out: &mut Vec<u32>) {
+    /// The modules the names are re-exported through go to `via` (see
+    /// [`Resolver::pass`]).
+    fn refs(
+        &self,
+        file: u32,
+        ids: &[String],
+        bare: &[String],
+        out: &mut Vec<u32>,
+        via: &mut Vec<u32>,
+    ) {
         let l = &self.links[file as usize];
         for n in ids {
             if let Some(node) = self.graph.node(file, n) {
@@ -1284,13 +1328,14 @@ impl Resolver<'_> {
             }
             if let Some(bound) = l.entities.get(n) {
                 for (t, name) in bound {
-                    if !self.export(*t, name, out) {
+                    self.pass(file, *t, name, via);
+                    if !self.export(*t, name, out, via) {
                         self.graph.whole(*t, out);
                     }
                 }
             }
             for &t in &l.stars {
-                self.export(t, n, out);
+                self.export(t, n, out, via);
             }
         }
         for (local, targets) in &l.namespaces {
@@ -1310,7 +1355,10 @@ impl Resolver<'_> {
             let mut matched = false;
             for &t in targets {
                 for x in ids {
-                    matched |= self.export(t, x, out);
+                    if self.export(t, x, out, via) {
+                        self.pass(file, t, x, via);
+                        matched = true;
+                    }
                 }
                 // A Python module `__getattr__` serves the names it doesn't
                 // bind, which a member we couldn't match may be.
@@ -1326,21 +1374,63 @@ impl Resolver<'_> {
         }
     }
 
-    /// Push the nodes that export `name` of `file` stands for. Returns
+    /// Record in `via` that a name `from` imports is found through module
+    /// `t`: whoever uses the name runs `t`, but where `from` loads `t` only
+    /// to re-export from it ([`Links::lazy`]) nothing else says so. A `t`
+    /// that defines `name` itself needs no record: the symbol depends on it.
+    fn pass(&self, from: u32, t: u32, name: &str, via: &mut Vec<u32>) {
+        if self.graph.lazy[from as usize].binary_search(&t).is_ok()
+            && self.files[t as usize].scan.is_some()
+            && !self.graph.symbols[t as usize].contains_key(name)
+        {
+            via.push(self.graph.module(t));
+        }
+    }
+
+    /// Push what the names that `file` imports stand for: code using `file`
+    /// as a whole (`getattr(pkg, key)`) may reach any of them. `import *`
+    /// passes on the names its module imports, so those are followed too.
+    fn imported(&self, file: u32, out: &mut Vec<u32>) {
+        let mut via = Vec::new();
+        let mut seen = HashSet::from([file]);
+        let mut stack = vec![file];
+        while let Some(f) = stack.pop() {
+            let l = &self.links[f as usize];
+            for (t, name) in l.entities.values().flatten() {
+                self.pass(f, *t, name, &mut via);
+                if !self.export(*t, name, out, &mut via) {
+                    self.graph.whole(*t, out);
+                }
+            }
+            for &t in l.namespaces.values().flatten() {
+                self.graph.whole(t, out);
+            }
+            for &t in &l.stars {
+                self.graph.whole(t, out);
+                if seen.insert(t) {
+                    stack.push(t);
+                }
+            }
+        }
+        out.append(&mut via);
+        out.sort_unstable();
+        out.dedup();
+    }
+
+    /// Push the nodes that export `name` of `file` stands for, and to `via`
+    /// the modules it is re-exported through ([`Resolver::pass`]). Returns
     /// whether `file` exports `name` at all.
-    fn export(&self, file: u32, name: &str, out: &mut Vec<u32>) -> bool {
-        let mut seen = HashSet::new();
-        let mut certain = true;
-        self.export_in(file, name, out, &mut seen, 0, &mut certain)
+    fn export(&self, file: u32, name: &str, out: &mut Vec<u32>, via: &mut Vec<u32>) -> bool {
+        self.export_in(file, name, out, &mut ExportWalk::new(via), 0)
     }
 
     /// [`Resolver::export`], additionally reporting that no opaque module,
     /// missing target, cycle or depth cutoff made the result incomplete.
     fn export_certain(&self, file: u32, name: &str, out: &mut Vec<u32>) -> bool {
-        let mut seen = HashSet::new();
-        let mut certain = true;
-        let found = self.export_in(file, name, out, &mut seen, 0, &mut certain);
-        found && certain
+        let mut via = Vec::new();
+        let mut walk = ExportWalk::new(&mut via);
+        let found = self.export_in(file, name, out, &mut walk, 0);
+        found && walk.certain
     }
 
     fn export_in(
@@ -1348,14 +1438,13 @@ impl Resolver<'_> {
         file: u32,
         name: &str,
         out: &mut Vec<u32>,
-        seen: &mut HashSet<(u32, String)>,
+        walk: &mut ExportWalk,
         depth: usize,
-        certain: &mut bool,
     ) -> bool {
         if self.files[file as usize].scan.is_none() {
             // Opaque file: any name may live there.
             out.push(self.graph.module(file));
-            *certain = false;
+            walk.certain = false;
             return true;
         }
         if let Some(&node) = self.graph.symbols[file as usize].get(name) {
@@ -1364,11 +1453,11 @@ impl Resolver<'_> {
         }
         if depth > MAX_DEPTH {
             self.graph.whole(file, out);
-            *certain = false;
+            walk.certain = false;
             return true;
         }
-        if !seen.insert((file, name.to_string())) {
-            *certain = false;
+        if !walk.seen.insert((file, name.to_string())) {
+            walk.certain = false;
             return false;
         }
         let l = &self.links[file as usize];
@@ -1376,34 +1465,36 @@ impl Resolver<'_> {
             .binary_search_by(|exported| exported.as_str().cmp(name))
             .is_ok()
         {
-            *certain = false;
+            walk.certain = false;
         }
         let mut found = false;
         for local in l.aliases.get(name).into_iter().flatten() {
-            let here = self.export_in(file, local, out, seen, depth + 1, certain);
-            *certain &= here;
+            let here = self.export_in(file, local, out, walk, depth + 1);
+            walk.certain &= here;
             found |= here;
         }
         for (t, n) in l.entities.get(name).into_iter().flatten() {
             // An import is a local binding, not by itself a value re-export.
             // Ordinary reference resolution follows it, but a deferred key
             // cannot let it suppress a barrel's actual star exports.
-            *certain = false;
-            if !self.export_in(*t, n, out, seen, depth + 1, certain) {
+            walk.certain = false;
+            self.pass(file, *t, n, walk.via);
+            if !self.export_in(*t, n, out, walk, depth + 1) {
                 self.graph.whole(*t, out);
-                *certain = false;
+                walk.certain = false;
             }
             found = true;
         }
         for &t in l.namespaces.get(name).into_iter().flatten() {
             self.graph.whole(t, out);
-            *certain = false;
+            walk.certain = false;
             found = true;
         }
         for (t, n) in l.reexports.get(name).into_iter().flatten() {
-            if !self.export_in(*t, n, out, seen, depth + 1, certain) {
+            self.pass(file, *t, n, walk.via);
+            if !self.export_in(*t, n, out, walk, depth + 1) {
                 self.graph.whole(*t, out);
-                *certain = false;
+                walk.certain = false;
             }
             found = true;
         }
@@ -1411,15 +1502,15 @@ impl Resolver<'_> {
             // Named exports shadow star exports. If no named source resolved,
             // an unresolved star may hold this name too, even when another
             // star already produced one candidate.
-            *certain &= !l.unresolved_reexport_all;
+            walk.certain &= !l.unresolved_reexport_all;
             for &t in &l.reexport_all {
-                found |= self.export_in(t, name, out, seen, depth + 1, certain);
+                found |= self.export_in(t, name, out, walk, depth + 1);
             }
         }
         if !found {
             for &t in &l.stars {
                 // Python `from x import *` in an `__init__.py` re-exports.
-                found |= self.export_in(t, name, out, seen, depth + 1, certain);
+                found |= self.export_in(t, name, out, walk, depth + 1);
             }
         }
         found
