@@ -656,10 +656,19 @@ impl<'s> Cx<'s> {
                 nodes.push(n);
             }
         });
+        // The new name, re-exported from another module, at this offset.
+        let mut exported: Option<usize> = None;
         for n in nodes {
             let t = self.text(n);
             if new_name == Some(t) && (n.kind() != "property_identifier" || self.export_key(n)) {
-                return Err(ScanError::Collision(n.start_byte()));
+                match self.foreign(n) {
+                    None => return Err(ScanError::Collision(n.start_byte())),
+                    Some(Foreign::NotExported) => {}
+                    Some(Foreign::Exported) => {
+                        exported.get_or_insert(n.start_byte());
+                    }
+                }
+                continue;
             }
             if self.own.contains(&n.start_byte()) {
                 continue;
@@ -699,7 +708,39 @@ impl<'s> Cx<'s> {
                 }
             }
         }
-        Ok(())
+        // Only now is `reexports` final: `local` sets it at an `export {foo}`
+        // that may follow the foreign re-export.
+        match exported {
+            Some(at) if self.is_def || self.reexports => Err(ScanError::Collision(at)),
+            _ => Ok(()),
+        }
+    }
+
+    /// `n`, spelled like the new name, when it names an export of another
+    /// module and binds nothing here; `None` when it may be a collision.
+    fn foreign(&self, n: Node) -> Option<Foreign> {
+        let spec = n.parent()?;
+        let import = match spec.kind() {
+            "import_specifier" => true,
+            "export_specifier" => false,
+            _ => return None,
+        };
+        let mut stmt = spec.parent()?;
+        while !matches!(stmt.kind(), "import_statement" | "export_statement") {
+            stmt = stmt.parent()?;
+        }
+        // Without a source, `export {y as x}` exports a local.
+        let source = stmt.child_by_field_name("source")?;
+        if self.names_def(source) {
+            return None;
+        }
+        let is_name = is_field(spec, "name", n);
+        match spec.child_by_field_name("alias") {
+            Some(alias) if alias.kind() == "string" => None,
+            Some(_) if is_name => Some(Foreign::NotExported),
+            _ if import => None,
+            _ => Some(Foreign::Exported),
+        }
     }
 
     /// A property token naming a CommonJS export of the defining file.
@@ -767,6 +808,16 @@ impl<'s> Cx<'s> {
             _ => Err(ScanError::Unsupported(n.start_byte(), NS_VALUE_USE)),
         }
     }
+}
+
+/// A name of another module's export, in `import {..} from` or
+/// `export {..} from` (see `Cx::foreign`).
+enum Foreign {
+    /// `import {x as y} from`, `export {x as y} from`: `x` is not a name of
+    /// this file at all.
+    NotExported,
+    /// `export {x} from`, `export {y as x} from`: this file exports `x`.
+    Exported,
 }
 
 /// What an identifier token is, syntactically.
