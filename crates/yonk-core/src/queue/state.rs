@@ -80,7 +80,15 @@ pub fn save(
             // A non-forced push only succeeds as a fast-forward of the state
             // we read, so it is a compare-and-swap on the remote ref.
             let spec = format!("{commit}:{QUEUE_REF}");
-            if git.run(&["push", "--quiet", remote, &spec]).is_err() {
+            // But two savers can make the same commit (same state, parent and
+            // second), and Git calls the later push "up to date": it lost too.
+            // Match the whole status, as a pre-push hook may print here.
+            let up_to_date = format!("=\t{spec}\t");
+            let lost = match git.run(&["push", "--porcelain", remote, &spec]) {
+                Ok(out) => out.lines().any(|line| line.starts_with(&up_to_date)),
+                Err(_) => true,
+            };
+            if lost {
                 bail!("the remote queue changed while this command ran; run it again");
             }
             git.run(&["update-ref", QUEUE_REF, &commit])?;
@@ -187,7 +195,9 @@ pub fn to_json(state: &State) -> Value {
     })
 }
 
-/// Parse the text of a state file.
+/// Parse the text of a state file. [`to_text`] writes every field, so a
+/// missing one is an error: an entry whose touches got lost must not read as
+/// one that touches nothing.
 pub fn from_json(text: &str) -> Result<State> {
     let v: Value = serde_json::from_str(text).context("queue state is not JSON")?;
     let obj = v.as_object().context("queue state is not an object")?;
@@ -204,8 +214,8 @@ pub fn from_json(text: &str) -> Result<State> {
             touches.push(Touch {
                 path: string(t, "path")?,
                 entity: match t.get("entity") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => Some(v.as_str().context("touch entity is not a string")?.into()),
+                    Some(Value::Null) => None,
+                    _ => Some(string(t, "entity")?),
                 },
             });
         }
@@ -247,12 +257,10 @@ pub fn from_json(text: &str) -> Result<State> {
 }
 
 fn array<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a [Value]> {
-    match obj.get(key) {
-        None => Ok(&[]),
-        Some(v) => Ok(v
-            .as_array()
-            .with_context(|| format!("`{key}` is not an array"))?),
-    }
+    obj.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .with_context(|| format!("`{key}` is missing or not an array"))
 }
 
 fn string(obj: &Map<String, Value>, key: &str) -> Result<String> {
@@ -311,14 +319,23 @@ mod tests {
             "",
             "[]",
             "{}",
-            r#"{"version": 2}"#,
-            r#"{"version": 1, "entries": [{"pr": "x"}]}"#,
-            r#"{"version": 1, "entries": 3}"#,
-            r#"{"version": 1, "splits": [["a"]]}"#,
-            r#"{"version": 1, "log": [{"event": "exploded"}]}"#,
+            r#"{"version": 1}"#,
+            r#"{"version": 2, "entries": [], "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": 3, "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": [{"pr": "x", "head": "h", "touches": []}], "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": [], "splits": [["a"]], "log": []}"#,
+            r#"{"version": 1, "entries": [], "splits": [], "log": [{"event": "exploded"}]}"#,
+            // One field is missing.
+            r#"{"version": 1, "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": [], "log": []}"#,
+            r#"{"version": 1, "entries": [], "splits": []}"#,
+            r#"{"version": 1, "entries": [{"pr": 1, "head": "h"}], "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": [{"pr": 1, "head": "h", "touches": [{"path": "a"}]}], "splits": [], "log": []}"#,
+            r#"{"version": 1, "entries": [], "splits": [], "log": [{"event": "landed", "commit": "c", "base": "b"}]}"#,
         ] {
             assert!(from_json(text).is_err(), "{text:?}");
         }
-        assert_eq!(from_json(r#"{"version": 1}"#).unwrap(), State::default());
+        let empty = r#"{"version": 1, "entries": [], "splits": [], "log": []}"#;
+        assert_eq!(from_json(empty).unwrap(), State::default());
     }
 }
