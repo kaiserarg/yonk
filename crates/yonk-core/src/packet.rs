@@ -19,6 +19,7 @@
 //! when it is clean. Each conflict block of the merged text is matched to
 //! the entity whose ours or theirs text contains that side of the block (or
 //! is contained in it, for a block that holds a whole unit), preferring
+//! entities that hold both sides of it, then
 //! entities that still hold an unclaimed copy of the block (so identical
 //! blocks in two functions get one name each), then entities both sides
 //! changed, then the first one at or after the previous block's entity. A
@@ -183,7 +184,14 @@ pub struct PacketInput<'a> {
 /// blocks gives a packet with no entries.
 pub fn build(input: &PacketInput, intent: Intent) -> Packet {
     let size = marker_len(input.marker_size);
-    let blocks = conflict_blocks(input.merged, size);
+    let mut blocks = conflict_blocks(input.merged, size);
+    for b in &mut blocks {
+        drop_added_eol(&mut b.ours, input.ours);
+        drop_added_eol(&mut b.theirs, input.theirs);
+        if let Some(base) = &mut b.base {
+            drop_added_eol(base, input.base);
+        }
+    }
     let lang = Language::from_path(Path::new(input.path));
     let parsed = lang.and_then(|lang| Parsed::new(lang, input));
     let mut conflicts = Vec::new();
@@ -497,6 +505,23 @@ fn conflict_blocks(merged: &str, size: usize) -> Vec<Block> {
     out
 }
 
+/// Remove the line ending the merge added to a block's side whose `version`
+/// ends without one (so that the next marker starts its own line): the
+/// packet holds each side's exact code.
+fn drop_added_eol(text: &mut String, version: &str) {
+    if text.is_empty() || version.ends_with('\n') || version.contains(text.as_str()) {
+        return;
+    }
+    let exact = ["\n", "\r\n"]
+        .into_iter()
+        .filter_map(|eol| text.strip_suffix(eol))
+        .find(|t| version.contains(t))
+        .map(str::len);
+    if let Some(len) = exact {
+        text.truncate(len);
+    }
+}
+
 /// The merged text with every block replaced by one side.
 fn resolve_side(merged: &str, size: usize, theirs: bool) -> String {
     let mut out = String::with_capacity(merged.len());
@@ -664,8 +689,9 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    /// The change block `b` belongs to: one that still has room for it
-    /// first, then one both sides changed, then at or after `last`, then
+    /// The change block `b` belongs to: one that holds both its sides
+    /// before one that holds a single side, then one that still has room for
+    /// it, then one both sides changed, then at or after `last`, then
     /// earliest.
     ///
     /// An entity has room for a block while, on either side, it holds more
@@ -687,13 +713,15 @@ impl<'a> Parsed<'a> {
                     taken[i].iter().map(|x| held(side(x), side(b))).sum()
                 };
                 let full = co <= used(|x| &x.ours) && ct <= used(|x| &x.theirs);
-                Some((i, c, full))
+                // A side it does not hold is evidence against it.
+                let missing = usize::from(co == 0) + usize::from(ct == 0);
+                Some((i, c, missing, full))
             })
-            .min_by_key(|&(i, c, full)| {
+            .min_by_key(|&(i, c, missing, full)| {
                 let both = c.ours.change.is_changed() && c.theirs.change.is_changed();
-                (full, !both, i < last, i)
+                (missing, full, !both, i < last, i)
             })
-            .map(|(i, _, _)| i)
+            .map(|(i, ..)| i)
     }
 
     /// Fill each entity entry's callers: the other named entities whose ours
@@ -971,6 +999,22 @@ mod tests {
         }
     }
 
+    /// Bead yonk-u9e3g: theirs' side of `g`'s block is also in `f`, but
+    /// ours' side is only in `g`.
+    #[test]
+    fn a_block_goes_to_the_entity_that_holds_both_its_sides() {
+        let b = "def f(x):\n    a = 1\n    b = 1\n    return x\n\n\ndef g(x):\n    a = 1\n    b = 1\n    return x\n";
+        let o = b
+            .replace("b = 1", "b = 10")
+            .replace("def g(x):\n    a = 1", "def g(x):\n    a = 10");
+        let t = b.replace("b = 1", "b = 11");
+        for style in [ConflictStyle::Merge, ConflictStyle::Diff3] {
+            let (merged, p) = packet_for("both.py", b, &o, &t, style, 0);
+            let names: Vec<_> = p.conflicts.iter().map(|c| c.entity.as_deref()).collect();
+            assert_eq!(names, [Some("f"), Some("g")], "{style:?}\n{merged}");
+        }
+    }
+
     #[test]
     fn copies_counts_room_for_a_block() {
         for (entity, side, want) in [
@@ -1236,6 +1280,50 @@ mod tests {
         let c = &p.conflicts[0];
         assert_eq!((c.entity.as_deref(), c.kind.as_str()), (None, "lines"));
         assert_eq!(c.ours.as_deref(), Some("    a = 10\n"));
+    }
+
+    /// Bead yonk-u9e3g: the merge ends a side that has no final newline
+    /// with one, so the marker starts its own line. The packet's texts are
+    /// the versions' own, without it.
+    #[test]
+    fn a_side_without_a_final_newline_keeps_its_exact_text() {
+        let py = |v: &str| format!("def f(x):\n    a = 1\n    return {v}");
+        // (path, [base, ours, theirs], [base, ours, theirs] of the entry)
+        let cases: [(&str, [String; 3], [String; 3]); 5] = [
+            (
+                "none.txt",
+                ["a\nb", "a\né", "a\ny"].map(str::to_owned),
+                ["b", "é", "y"].map(str::to_owned),
+            ),
+            (
+                "crlf.txt",
+                ["a\r\nb", "a\r\né", "a\r\ny"].map(str::to_owned),
+                ["b", "é", "y"].map(str::to_owned),
+            ),
+            (
+                "theirs-ends-in-newline.txt",
+                ["a\nb", "a\nx", "a\ny\n"].map(str::to_owned),
+                ["b", "x", "y\n"].map(str::to_owned),
+            ),
+            (
+                "all-end-in-newlines.txt",
+                ["a\nb\n", "a\nx\n", "a\ny\n"].map(str::to_owned),
+                ["b\n", "x\n", "y\n"].map(str::to_owned),
+            ),
+            // Only ours fails to parse: its text is its side of the block.
+            (
+                "ours-unparsed.py",
+                [py("x"), py("(x"), py("x + 2")],
+                [py("x"), "    return (x".to_owned(), py("x + 2")],
+            ),
+        ];
+        for (path, [b, o, t], want) in cases {
+            let (merged, p) = packet_for(path, &b, &o, &t, ConflictStyle::Diff3, 0);
+            assert_eq!(p.conflicts.len(), 1, "{path}: {merged}\n{p:#?}");
+            let c = p.conflicts[0].clone();
+            assert_eq!(c.entity.is_some(), path.ends_with(".py"), "{path}");
+            assert_eq!([c.base, c.ours, c.theirs], want.map(Some), "{path}");
+        }
     }
 
     #[test]
