@@ -32,7 +32,10 @@
 //! (rename/rename), or two files ending up at one path (rename/add,
 //! rename/rename onto one path), is a `rename` conflict. The second is
 //! conservative: git runs the driver on the two files, which may merge them.
-//! Only two files with the same contents are called clean.
+//! Only two files with the same contents and mode are called clean.
+//!
+//! File modes merge too: a file both sides add, one of them executable, is a
+//! `rename` conflict (two files at one path) even when its contents merge.
 //!
 //! Directory renames are inferred the way merge-ort infers them: when one
 //! side removes a directory and the majority of its renamed files land in one
@@ -158,8 +161,8 @@ pub struct FileOutcome {
     pub outcome: &'static str,
     /// `entity`, `structured`, `line`, `trivial`, `delete` (modified on one
     /// side, deleted on the other), `rename` (renamed to different paths, or
-    /// two files ending up at one path), `location` (moved by the other side's
-    /// directory rename) or `binary`.
+    /// two files ending up at one path, also when only their modes differ),
+    /// `location` (moved by the other side's directory rename) or `binary`.
     pub strategy: &'static str,
     /// Conflict blocks Yonk leaves (0 when clean).
     pub conflicts: usize,
@@ -363,6 +366,20 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             }
         }
     }
+    // Equal contents are not enough: the modes must merge too. A file with a
+    // base always has a side that kept its mode, unless its type changed.
+    let added_twice = slots
+        .iter()
+        .filter(|(_, s)| s.base.is_none() && s.sides.iter().all(|(_, blob)| blob.is_some()));
+    let keys: BTreeSet<&str> = added_twice
+        .map(|(key, _)| key.as_str())
+        .chain(same.iter().flat_map(|path| targets[path].iter().copied()))
+        .collect();
+    let modes = merged_modes(repo, [&base, &ours, &theirs], &keys, &slots)?;
+    same.retain(|path| {
+        let mode = &modes[targets[path][0]];
+        mode.is_some() && targets[path].iter().all(|key| modes[key] == *mode)
+    });
 
     let mut ids: Vec<&str> = slots
         .values()
@@ -433,6 +450,14 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             let path = slot_paths(key, slot)[0];
             let mut f = preview_file(repo, &ours, path, &slot.base, o, t, &blobs);
             f.renamed_from = renamed_from(path);
+            if modes.get(key.as_str()).is_some_and(Option::is_none) {
+                f.git_would_conflict = true;
+                if f.outcome == "clean" {
+                    f.outcome = "conflict";
+                    f.strategy = "rename";
+                    f.conflicts = 1;
+                }
+            }
             if (moved.is_some() && mode == DirRenames::Conflict) || slot.stays || to_self {
                 // git also reports a file location conflict.
                 f.git_would_conflict = true;
@@ -470,7 +495,8 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
 }
 
 /// Whether the files `keys` that end up at `path` are one from each side with
-/// the same contents, which git merges cleanly. Not when git conflicts
+/// the same contents, which git merges cleanly when their modes are the same
+/// too (the caller checks, with [`merged_modes`]). Not when git conflicts
 /// whatever the contents: a renamed file the other side deleted, or a
 /// directory rename unless `merge.directoryRenames` is `true`. A renamed file
 /// the other side edited has contents only a merge knows: not the same.
@@ -493,6 +519,74 @@ fn same_file(path: &str, keys: &[&str], slots: &BTreeMap<String, Slot>, mode: Di
         blobs[s] = slot.sides[s].1.as_ref();
     }
     blobs[0].is_some() && blobs[0] == blobs[1]
+}
+
+/// The mode the file of each of `keys` has after the merge, as merge-ort
+/// merges modes: the one a side changed, or `None` when both sides changed it
+/// differently (always so when both added the file with different modes).
+/// `commits` are the base, ours and theirs. Runs no git command for no keys.
+fn merged_modes<'a>(
+    repo: &Path,
+    commits: [&str; 3],
+    keys: &BTreeSet<&'a str>,
+    slots: &BTreeMap<String, Slot>,
+) -> Result<BTreeMap<&'a str, Option<String>>> {
+    // Where the file is in each commit, if it is there.
+    let path_in = |key: &'a str, n: usize| -> Option<String> {
+        let slot = &slots[key];
+        let Some(s) = n.checked_sub(1) else {
+            return slot.base.as_ref().map(|_| key.to_string());
+        };
+        let (path, blob) = &slot.sides[s];
+        let path = slot.moved[s].as_ref().unwrap_or(path);
+        blob.as_ref().map(|_| path.clone())
+    };
+    let mut found: [BTreeMap<&str, String>; 3] = Default::default();
+    for (n, commit) in commits.into_iter().enumerate() {
+        let paths: Vec<(&str, String)> = keys
+            .iter()
+            .filter_map(|key| Some((*key, path_in(key, n)?)))
+            .collect();
+        let asked: Vec<&str> = paths.iter().map(|(_, p)| p.as_str()).collect();
+        let modes = file_modes(repo, commit, &asked)?;
+        for (key, path) in &paths {
+            let mode = modes
+                .get(path)
+                .with_context(|| format!("`{path}` is not in {commit}"))?;
+            found[n].insert(key, mode.clone());
+        }
+    }
+    let merged = |key: &str| {
+        let [b, o, t] = found.each_ref().map(|modes| modes.get(key));
+        match (o, t) {
+            (mode, None) | (None, mode) => mode.cloned(),
+            _ if o == t || t == b => o.cloned(),
+            _ if o == b => t.cloned(),
+            _ => None,
+        }
+    };
+    Ok(keys.iter().map(|key| (*key, merged(key))).collect())
+}
+
+/// The modes (`100644`, `100755`, `120000`) of the files `paths` in `commit`.
+fn file_modes(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String, String>> {
+    let mut modes = BTreeMap::new();
+    // In chunks: a command line has a maximum length.
+    for paths in paths.chunks(256) {
+        let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "--full-tree"];
+        args.extend([commit, "--"]);
+        args.extend(paths);
+        // "<mode> <type> <id>\t<path>"
+        for line in git(repo, &args)?.split_terminator('\0') {
+            let entry = line.split_once('\t');
+            let Some((mode, path)) = entry.and_then(|(m, p)| Some((m.split_once(' ')?.0, p)))
+            else {
+                bail!("unexpected `git ls-tree` line: {line}");
+            };
+            modes.insert(path.to_string(), mode.to_string());
+        }
+    }
+    Ok(modes)
 }
 
 /// Undo the directory-rename moves whose new path is already a file or
@@ -1279,6 +1373,8 @@ mod property {
         ext: &'static str,
         entities: Vec<Entity>,
         damage: Option<Damage>,
+        /// Mode 100755, not 100644.
+        exec: bool,
     }
 
     /// On one line, so that a shrunk case is readable.
@@ -1287,6 +1383,9 @@ mod property {
             write!(f, "{}:", self.tag)?;
             for Entity { id, values: [a, b] } in &self.entities {
                 write!(f, " {id}={a},{b}")?;
+            }
+            if self.exec {
+                write!(f, " exec")?;
             }
             self.damage.map_or(Ok(()), |d| write!(f, " {d:?}"))
         }
@@ -1303,6 +1402,7 @@ mod property {
                 ext: EXTS[ext],
                 entities: (0..n).map(entity).collect(),
                 damage: None,
+                exec: false,
             }
         }
 
@@ -1385,6 +1485,11 @@ mod property {
             name: usize,
             ext: usize,
             v: u8,
+            exec: bool,
+        },
+        /// Make it executable, or not.
+        Chmod {
+            f: usize,
         },
         DeleteFile {
             f: usize,
@@ -1415,8 +1520,9 @@ mod property {
             3 => (f(), 10u8..12, 0u8..2, 0usize..6)
                 .prop_map(|(f, id, v, at)| Op::AddEntity { f, id, v, at }),
             2 => (f(), 0usize..5).prop_map(|(f, e)| Op::DeleteEntity { f, e }),
-            4 => (0usize..3, 0usize..2, 0usize..3, 0u8..2)
-                .prop_map(|(dir, name, ext, v)| Op::AddFile { dir, name, ext, v }),
+            4 => (0usize..3, 0usize..2, 0usize..3, 0u8..2, prop::bool::weighted(0.25))
+                .prop_map(|(dir, name, ext, v, exec)| Op::AddFile { dir, name, ext, v, exec }),
+            1 => f().prop_map(|f| Op::Chmod { f }),
             1 => f().prop_map(|f| Op::DeleteFile { f }),
             4 => (f(), 0usize..5, prop::option::of(0usize..2))
                 .prop_map(|(f, dir, name)| Op::RenameFile { f, dir, name }),
@@ -1468,12 +1574,21 @@ mod property {
                     file.entities.remove(e);
                 }
             }),
-            Op::AddFile { dir, name, ext, v } => {
+            Op::AddFile {
+                dir,
+                name,
+                ext,
+                v,
+                exec,
+            } => {
                 let path = format!("{}/{}.{}", DIRS[dir], NAMES[name], EXTS[ext]);
                 let tag = format!("new{dir}{name}{ext}");
-                tree.entry(path)
-                    .or_insert_with(|| File::new(tag, ext, 3, v));
+                tree.entry(path).or_insert_with(|| File {
+                    exec,
+                    ..File::new(tag, ext, 3, v)
+                });
             }
+            Op::Chmod { f } => edit(tree, f, &|file| file.exec = !file.exec),
             Op::DeleteFile { f } => {
                 if let Some(path) = find(tree, f) {
                     tree.remove(&path);
@@ -1521,6 +1636,7 @@ mod property {
             0usize..3,
             3u8..6,
             prop::option::weighted(0.05, damage()),
+            prop::bool::weighted(0.25),
         );
         // Both sides first put a file at one path: ours renames `f` there,
         // theirs renames `g` or adds a file.
@@ -1546,13 +1662,15 @@ mod property {
                         name,
                         ext,
                         v: 0,
+                        exec: false,
                     };
                     theirs.insert(0, if add { new } else { to(g) });
                 }
                 let mut base = Tree::new();
-                for (n, (dir, ext, len, damage)) in files.into_iter().enumerate() {
+                for (n, (dir, ext, len, damage, exec)) in files.into_iter().enumerate() {
                     let mut file = File::new(tag(n), ext, len, 0);
                     file.damage = damage;
+                    file.exec = exec;
                     base.insert(format!("{}/{}.{}", DIRS[dir], tag(n), EXTS[ext]), file);
                 }
                 let sides = [ours, theirs].map(|ops| {
@@ -1723,7 +1841,8 @@ mod property {
             stream.extend_from_slice(head.as_bytes());
             for (path, file) in tree {
                 let bytes = file.render();
-                let head = format!("M 100644 inline {path}\ndata {}\n", bytes.len());
+                let mode = if file.exec { "100755" } else { "100644" };
+                let head = format!("M {mode} inline {path}\ndata {}\n", bytes.len());
                 stream.extend_from_slice(head.as_bytes());
                 stream.extend_from_slice(&bytes);
                 stream.push(b'\n');
@@ -1848,7 +1967,7 @@ mod property {
     }
 
     /// The names and counters of what [`predicts_git_merge`] must reach.
-    const REACH: [&str; 14] = [
+    const REACH: [&str; 15] = [
         "clean entity merge",
         "clean line or structured merge",
         "content conflict",
@@ -1863,11 +1982,12 @@ mod property {
         "two files at one path",
         "clean merge",
         "driver ran",
+        "mode conflict",
     ];
 
     /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
     /// seed gives.
-    const LEAST: [u32; REACH.len()] = [41, 20, 29, 36, 35, 6, 6, 6, 83, 27, 16, 10, 32, 82];
+    const LEAST: [u32; REACH.len()] = [41, 26, 23, 39, 38, 11, 3, 6, 84, 26, 21, 15, 33, 85, 6];
 
     /// The same for [`never_panics_on_garbage`], in 256 cases.
     const LEAST_GARBAGE: [u32; 5] = [15, 35, 14, 23, 17];
@@ -1937,6 +2057,13 @@ mod property {
             report.files.windows(2).any(|w| w[0].path == w[1].path),
             report.clean && !report.files.is_empty(),
             git_dir.join("yonk").exists(),
+            any(&|f| {
+                let modes = case.sides.each_ref().map(|t| Some(t.get(&f.path)?.exec));
+                f.renamed_from.is_none()
+                    && is(f, "conflict", &["rename"])
+                    && !case.base.contains_key(&f.path)
+                    && matches!(modes, [Some(a), Some(b)] if a != b)
+            }),
         ];
         for (count, yes) in seen.iter().zip(reached) {
             count.set(count.get() + u32::from(yes));
@@ -1977,13 +2104,15 @@ mod property {
         // of the base.
         type Files = &'static [(&'static str, &'static str, u8)];
         const GARBAGE: u8 = 99;
+        /// Executable, with the contents of value 0.
+        const EXEC: u8 = 100;
         let tree = |files: Files| -> Tree {
             let file = |&(path, tag, v): &(&str, &str, u8)| {
                 let mut file = File::new(tag.to_string(), 0, 3, 0);
-                if v == GARBAGE {
-                    file.damage = Some(Damage::Garbage(NOT_UTF8, 0));
-                } else {
-                    file.entities[usize::from(v > 1)].values[0] = v;
+                match v {
+                    GARBAGE => file.damage = Some(Damage::Garbage(NOT_UTF8, 0)),
+                    EXEC => file.exec = true,
+                    _ => file.entities[usize::from(v > 1)].values[0] = v,
                 }
                 (path.to_string(), file)
             };
@@ -1991,7 +2120,7 @@ mod property {
         };
         // (name, merge.directoryRenames, base, ours, theirs, want)
         type Want = &'static [(&'static str, &'static str, bool)];
-        let cases: [(&str, &str, Files, Files, Files, Want); 6] = [
+        let cases: [(&str, &str, Files, Files, Files, Want); 12] = [
             (
                 "one file added on both sides, met through a directory rename, is clean",
                 "true",
@@ -2069,6 +2198,72 @@ mod property {
                     ("src/one.ts", "new", 0),
                 ],
                 &[],
+            ),
+            (
+                "a renamed file and an identical one added at its new path, modes apart",
+                "conflict",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/one.ts", "base0", 0)],
+                &[("src/base0.ts", "base0", 0), ("src/one.ts", "base0", EXEC)],
+                &[
+                    ("src/one.ts", "", false),
+                    ("src/one.ts", "src/base0.ts", false),
+                ],
+            ),
+            (
+                "the same with one mode is clean",
+                "conflict",
+                &[("src/base0.ts", "base0", EXEC)],
+                &[("src/one.ts", "base0", EXEC)],
+                &[
+                    ("src/base0.ts", "base0", EXEC),
+                    ("src/one.ts", "base0", EXEC),
+                ],
+                &[
+                    ("src/one.ts", "", true),
+                    ("src/one.ts", "src/base0.ts", true),
+                ],
+            ),
+            (
+                "a renamed file takes the mode the other side gave it",
+                "conflict",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/one.ts", "base0", 0)],
+                &[
+                    ("src/base0.ts", "base0", EXEC),
+                    ("src/one.ts", "base0", EXEC),
+                ],
+                &[
+                    ("src/one.ts", "", true),
+                    ("src/one.ts", "src/base0.ts", true),
+                ],
+            ),
+            (
+                "one file added on both sides, modes apart, met through a directory rename",
+                "true",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/base0.ts", "base0", 0), ("src/one.ts", "new", EXEC)],
+                &[("lib/base0.ts", "base0", 0), ("lib/one.ts", "new", 0)],
+                &[
+                    ("lib/one.ts", "", false),
+                    ("lib/one.ts", "src/one.ts", false),
+                ],
+            ),
+            (
+                "one file added at one path on both sides, modes apart",
+                "conflict",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/base0.ts", "base0", 0), ("src/one.ts", "new", EXEC)],
+                &[("src/base0.ts", "base0", 0), ("src/one.ts", "new", 0)],
+                &[("src/one.ts", "", false)],
+            ),
+            (
+                "a mode change and an edit of one file merge",
+                "conflict",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/base0.ts", "base0", EXEC)],
+                &[("src/base0.ts", "base0", 1)],
+                &[("src/base0.ts", "", true)],
             ),
         ];
         for (name, mode, base, ours, theirs, want) in cases {
