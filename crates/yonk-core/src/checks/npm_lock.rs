@@ -21,11 +21,13 @@
 //!   dropped;
 //! - for an npm semver range or pin, the version the
 //!   lockfile installs (`node_modules/<name>`, the workspace's own
-//!   `node_modules` first): an incompatible version is reported too.
+//!   `node_modules` first): an incompatible version is reported too, and so
+//!   is a `dependencies` or `devDependencies` package with no install at all.
 //!
 //! For v1, only the sibling manifest's direct dependencies can be checked
 //! against top-level installed versions. Extra entries may be hoisted
-//! transitive dependencies. Missing optional and peer packages are allowed.
+//! transitive dependencies. Missing optional and peer packages are allowed
+//! in every version.
 //!
 //! It runs when the merge changed the lockfile, or changed a `package.json`;
 //! in the latter case, the nearest unchanged lockfile in its directory or an
@@ -235,6 +237,8 @@ struct Mismatch {
     entry: String,
     name: String,
     detail: String,
+    /// The lockfile installs no such package.
+    missing: bool,
 }
 
 fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
@@ -266,6 +270,9 @@ fn check_pair(pair: &Pair, out: &mut Vec<Finding>) {
                 format!("{entry}/package.json")
             };
             let key = match &lock {
+                Lock::Modern(_) if m.missing => {
+                    format!("packages[{:?}]", format!("node_modules/{}", m.name))
+                }
                 Lock::Modern(_) => format!("packages[{:?}]", m.entry),
                 Lock::Legacy(_) => format!("dependencies[{:?}]", m.name),
             };
@@ -325,13 +332,15 @@ fn mismatches(lock: &Lock, entry: &str, manifest: &str) -> Vec<Mismatch> {
         _ => return out,
     };
     let empty = Map::new();
-    let mut push = |name: &str, detail: String| {
+    let mut add = |name: &str, detail: String, missing: bool| {
         out.push(Mismatch {
             entry: entry.to_owned(),
             name: name.to_owned(),
             detail,
+            missing,
         });
     };
+    let optional = deps(&manifest, "optionalDependencies", &empty);
     for field in DEP_FIELDS {
         if manifest.get(field).is_some_and(|v| !v.is_object()) {
             continue;
@@ -346,44 +355,54 @@ fn mismatches(lock: &Lock, entry: &str, manifest: &str) -> Vec<Mismatch> {
         let recorded = locked.map(|l| deps(l, field, &empty));
         for (name, spec) in wants {
             let Some(spec) = spec.as_str() else { continue };
-            let version = if let Some(has) = recorded {
+            let pkg = if let Some(has) = recorded {
                 match has.get(name) {
                     None => {
-                        push(
+                        add(
                             name,
                             format!("lacks {field} `{name}`, which `{spec}` asks for in"),
+                            false,
                         );
                         continue;
                     }
                     Some(Value::String(l)) if l != spec => {
-                        push(
+                        add(
                             name,
                             format!("records {field} `{name}` as `{l}`, but it is `{spec}` in"),
+                            false,
                         );
                         continue;
                     }
-                    Some(Value::String(_)) => installed(packages, entry, name),
+                    Some(Value::String(_)) => package(packages, entry, name),
                     _ => continue,
                 }
             } else {
-                let Some(pkg) = packages.get(name) else {
-                    if matches!(field, "dependencies" | "devDependencies")
-                        && parse_range(spec).is_some()
-                    {
-                        push(
-                            name,
-                            format!("is missing, but {field} asks for `{spec}` in"),
-                        );
-                    }
-                    continue;
-                };
-                pkg.get("version").and_then(Value::as_str)
+                packages.get(name)
             };
-            if let Some(v) = version {
+            let Some(pkg) = pkg else {
+                // npm reads a name that is also optional as optional.
+                if matches!(field, "dependencies" | "devDependencies")
+                    && !optional.contains_key(name)
+                    && parse_range(spec).is_some()
+                {
+                    add(
+                        name,
+                        format!("is missing, but {field} asks for `{spec}` in"),
+                        true,
+                    );
+                }
+                continue;
+            };
+            // A link (a workspace package) has no version to compare.
+            if recorded.is_some() && pkg.get("link").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            if let Some(v) = pkg.get("version").and_then(Value::as_str) {
                 if satisfies(spec, v) == Some(false) {
-                    push(
+                    add(
                         name,
                         format!("installs `{name}` {v}, but {field} asks for `{spec}` in"),
+                        false,
                     );
                 }
             }
@@ -392,9 +411,10 @@ fn mismatches(lock: &Lock, entry: &str, manifest: &str) -> Vec<Mismatch> {
             for (name, l) in has {
                 let Some(l) = l.as_str() else { continue };
                 if !wants.contains_key(name) {
-                    push(
+                    add(
                         name,
                         format!("still records {field} `{name}` (`{l}`), which is gone from"),
+                        false,
                     );
                 }
             }
@@ -413,20 +433,18 @@ fn deps<'a>(
     obj.get(field).and_then(Value::as_object).unwrap_or(empty)
 }
 
-/// The version the lockfile installs for `name` as seen from `entry`: the
-/// workspace's own `node_modules` first, then the root's. `None` for a
-/// link (a workspace package) or an entry without a version.
-fn installed<'p>(packages: &'p Map<String, Value>, entry: &str, name: &str) -> Option<&'p str> {
-    let mut keys = Vec::with_capacity(2);
-    if !entry.is_empty() {
-        keys.push(format!("{entry}/node_modules/{name}"));
+/// The package the lockfile installs for `name` as seen from `entry`: in
+/// the workspace's own `node_modules` first, then in that of each parent
+/// directory (a workspace can sit inside another), ending at the root's.
+fn package<'p>(packages: &'p Map<String, Value>, entry: &str, name: &str) -> Option<&'p Value> {
+    let mut dir = entry;
+    while !dir.is_empty() {
+        if let Some(pkg) = packages.get(&format!("{dir}/node_modules/{name}")) {
+            return Some(pkg);
+        }
+        dir = dir.rfind('/').map_or("", |i| &dir[..i]);
     }
-    keys.push(format!("node_modules/{name}"));
-    let pkg = keys.iter().find_map(|k| packages.get(k))?;
-    if pkg.get("link").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    pkg.get("version")?.as_str()
+    packages.get(&format!("node_modules/{name}"))
 }
 
 /// Longest range spec the parser accepts.
@@ -1516,12 +1534,103 @@ mod tests {
         assert!(check(&bad, &bad).is_empty());
         let modern = serde_json::json!({"lockfileVersion":2,"packages":{
             "":serde_json::from_str::<Value>(manifest).unwrap(),
-            "node_modules/@org/a":{"version":"2.1.0"}
+            "node_modules/@org/a":{"version":"2.1.0"},
+            "node_modules/b":{"version":"2.0.0"}
         },"dependencies":{"@org/a":{"version":"1.2.3"}}})
         .to_string();
         assert_eq!(check(&good, &modern).len(), 1);
         assert!(check(&bad, &modern).is_empty());
         assert!(check(&modern, &bad).is_empty());
+    }
+
+    /// Shrunk from `property_npm_lock.rs`: the root entry's spec came from one
+    /// side and the package's removal from the other. `npm ci` (10.9.9) says
+    /// `Missing: left-pad@1.3.0 from lock file`.
+    #[test]
+    fn recorded_but_not_installed() {
+        let pair = |fields: Value, version: u8, installed: Value| {
+            let mut packages = serde_json::json!({ "": fields });
+            if !installed.is_null() {
+                packages["node_modules/left-pad"] = installed;
+            }
+            let lock = serde_json::json!({"lockfileVersion": version, "packages": packages});
+            (fields.to_string(), lock.to_string())
+        };
+        let check = |base: &(String, String), merged: &(String, String)| {
+            let file = |path, base, merged| FileVersions {
+                path,
+                base,
+                ours: base,
+                theirs: merged,
+                merged,
+            };
+            run(
+                &[
+                    file("package.json", &base.0, &merged.0),
+                    file("package-lock.json", &base.1, &merged.1),
+                ],
+                None,
+            )
+        };
+        let none = Value::Null;
+        for version in [2, 3] {
+            let empty = pair(serde_json::json!({}), version, none.clone());
+            for field in ["dependencies", "devDependencies"] {
+                let fields = serde_json::json!({ field: {"left-pad": "^1.0.0"} });
+                let bad = pair(fields.clone(), version, none.clone());
+                let found = check(&empty, &bad);
+                assert_eq!(found.len(), 1, "{found:?}");
+                assert_eq!(found[0].symbol, "left-pad");
+                let start = format!(
+                    "packages[\"node_modules/left-pad\"] is missing, but {field} asks for `^1.0.0` in package.json;"
+                );
+                assert!(found[0].message.starts_with(&start), "{found:?}");
+                assert!(check(&bad, &bad).is_empty());
+                for present in [
+                    serde_json::json!({"version": "1.3.0"}),
+                    serde_json::json!({"resolved": "left-pad", "link": true}),
+                    serde_json::json!({}),
+                ] {
+                    let good = pair(fields.clone(), version, present);
+                    assert!(check(&empty, &good).is_empty());
+                }
+            }
+            for silent in [
+                serde_json::json!({"optionalDependencies": {"left-pad": "^1.0.0"}}),
+                serde_json::json!({"peerDependencies": {"left-pad": "^1.0.0"}}),
+                serde_json::json!({
+                    "dependencies": {"left-pad": "^1.0.0"},
+                    "optionalDependencies": {"left-pad": "^1.0.0"},
+                }),
+                serde_json::json!({"dependencies": {"left-pad": "latest"}}),
+                serde_json::json!({"dependencies": {"left-pad": "file:../left-pad"}}),
+            ] {
+                let bare = pair(silent, version, none.clone());
+                assert!(check(&empty, &bare).is_empty(), "{bare:?}");
+            }
+        }
+    }
+
+    /// A workspace inside another sees the outer one's `node_modules`.
+    #[test]
+    fn workspace_install_is_found_in_parent_directories() {
+        let mut doc: Value = serde_json::from_str(&ws_lock("^1")).unwrap();
+        let packages = doc["packages"].as_object_mut().unwrap();
+        packages.remove("node_modules/left-pad");
+        packages.insert("packages/a/sub".into(), packages["packages/a"].clone());
+        let names = |doc: &Value, entry: &str| -> Vec<String> {
+            let lock = parse_lock(&doc.to_string()).unwrap();
+            let found = mismatches(&lock, entry, &a_manifest("^1"));
+            found.into_iter().map(|m| m.name).collect()
+        };
+        for entry in ["packages/a", "packages/a/sub"] {
+            assert_eq!(names(&doc, entry), ["left-pad"]);
+        }
+        doc["packages"]["packages/a/node_modules/left-pad"] =
+            serde_json::json!({"version": "1.4.0"});
+        for entry in ["packages/a", "packages/a/sub"] {
+            assert!(names(&doc, entry).is_empty());
+        }
     }
 
     #[test]

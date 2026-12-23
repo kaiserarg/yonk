@@ -86,6 +86,7 @@ enum Kind {
     LeftOver(&'static str),
     Differs(&'static str, &'static str),
     Installs(&'static str, &'static str),
+    Missing(&'static str),
 }
 
 impl Kind {
@@ -95,12 +96,13 @@ impl Kind {
             Kind::LeftOver(_) => "left over",
             Kind::Differs(..) => "differs",
             Kind::Installs(..) => "installs",
+            Kind::Missing(_) => "missing install",
         }
     }
 
-    /// What the message must start with, after the lockfile entry's key.
+    /// What the message must start with: the lockfile entry and the problem.
     fn detail(self, field: &str, name: &str) -> String {
-        match self {
+        let detail = match self {
             Kind::Lacks(want) => format!("lacks {field} `{name}`, which `{want}` "),
             Kind::LeftOver(locked) => format!("still records {field} `{name}` (`{locked}`)"),
             Kind::Differs(locked, want) => {
@@ -109,21 +111,28 @@ impl Kind {
             Kind::Installs(version, want) => {
                 format!("installs `{name}` {version}, but {field} asks for `{want}` ")
             }
-        }
+            Kind::Missing(want) => {
+                return format!(
+                    "packages[\"node_modules/{name}\"] is missing, but {field} asks for `{want}` "
+                )
+            }
+        };
+        format!("packages[\"\"] {detail}")
     }
 }
 
-/// The model.
-fn mismatch(cell: &Cell) -> Option<Kind> {
+/// The model. npm may leave out an optional or peer package, and a tag may
+/// mean any package, so only a required range shows that one is missing.
+fn mismatch(field: &str, cell: &Cell) -> Option<Kind> {
     match (cell.want, cell.locked) {
         (None, None) => None,
         (Some(want), None) => Some(Kind::Lacks(want)),
         (None, Some(locked)) => Some(Kind::LeftOver(locked)),
         (Some(want), Some(locked)) if want != locked => Some(Kind::Differs(locked, want)),
-        (Some(want), Some(_)) => cell
-            .version
-            .filter(|v| !accepts(want, v))
-            .map(|v| Kind::Installs(v, want)),
+        (Some(want), Some(_)) => match cell.version {
+            Some(v) => (!accepts(want, v)).then_some(Kind::Installs(v, want)),
+            None => (required(field) && want != "latest").then_some(Kind::Missing(want)),
+        },
     }
 }
 
@@ -271,19 +280,22 @@ fn agreed(field: &'static str) -> impl Strategy<Value = Cell> {
     })
 }
 
-/// A package the two files disagree on, in each of the four ways.
-fn mismatched() -> impl Strategy<Value = Cell> {
-    (installed(), 0..4, specs(), select(VERSIONS))
+/// A package the two files disagree on, in each of the five ways.
+fn mismatched(field: &'static str) -> impl Strategy<Value = Cell> {
+    (installed(), 0..5, specs(), select(VERSIONS))
         .prop_map(|(mut cell, how, spec, version)| {
             match how {
                 0 => cell.want = None,
                 1 => cell.locked = None,
                 2 => cell.want = Some(spec),
-                _ => cell.version = Some(version),
+                3 => cell.version = Some(version),
+                _ => cell.version = None,
             }
             cell
         })
-        .prop_filter("the files agree", |cell| mismatch(cell).is_some())
+        .prop_filter("the files agree", move |cell| {
+            mismatch(field, cell).is_some()
+        })
 }
 
 /// What one side does to a package.
@@ -309,7 +321,7 @@ fn edits_to_both(field: &'static str) -> impl Strategy<Value = Edit> {
     prop_oneof![
         3 => Just(Edit::Keep),
         3 => agreed(field).prop_map(Edit::Both),
-        1 => Just(Edit::Both(Cell::default())),
+        2 => Just(Edit::Both(Cell::default())),
     ]
 }
 
@@ -332,27 +344,22 @@ fn rows() -> impl Strategy<Value = Vec<Row>> {
         let base = prop_oneof![
             5 => agreed(field),
             1 => Just(Cell::default()),
-            3 => mismatched(),
+            3 => mismatched(field),
         ];
         let pick = prop_oneof![
             4 => any::<bool>().prop_map(|side| [side; 3]),
             // Both specs from one side, the install from the other.
-            3 => any::<bool>().prop_map(|side| [side, side, !side]),
+            6 => any::<bool>().prop_map(|side| [side, side, !side]),
             2 => any::<[bool; 3]>(),
         ];
         (base, edits(field), edits(field), pick).prop_map(move |(base, ours, theirs, pick)| {
             let (o, t) = (ours.apply(base), theirs.apply(base));
             let [want, locked, version] = pick.map(|theirs| if theirs { t } else { o });
-            let mut merged = Cell {
+            let merged = Cell {
                 want: want.want,
                 locked: locked.locked,
                 version: version.version,
             };
-            // The check says nothing about a required package that a v2 or
-            // v3 lockfile records but does not install: don't generate it.
-            if required(field) && merged.locked.is_some() {
-                merged.version = merged.version.or(o.version).or(t.version);
-            }
             Row {
                 field,
                 cells: [base, o, t, merged],
@@ -406,18 +413,21 @@ fn findings_match_the_model() {
                 {
                     counts.hit("optional or peer not installed");
                 }
-                match mismatch(merged) {
+                match mismatch(row.field, merged) {
                     None => (),
-                    same if same == mismatch(base) => counts.hit("already in base"),
+                    same if same == mismatch(row.field, base) => counts.hit("already in base"),
                     Some(kind) => {
                         counts.hit(kind.label());
                         let name = name(i);
                         let detail = kind.detail(row.field, &name);
-                        expected.push((name, format!("packages[\"\"] {detail}")));
+                        expected.push((name, detail));
                     }
                 }
             }
-            if rows.iter().all(|r| mismatch(&r.cells[3]).is_none()) {
+            if rows
+                .iter()
+                .all(|r| mismatch(r.field, &r.cells[3]).is_none())
+            {
                 counts.hit("merged pair agrees");
             }
             expected.sort();
@@ -439,6 +449,7 @@ fn findings_match_the_model() {
             "left over",
             "differs",
             "installs",
+            "missing install",
             "already in base",
             "merged pair agrees",
             "optional or peer not installed",
@@ -502,20 +513,19 @@ fn agreeing_pairs_are_clean() {
 fn base_mismatch_is_not_reported() {
     let counts = Counts::default();
     let strategy = (
-        select(FIELDS),
-        mismatched(),
+        select(FIELDS).prop_flat_map(|field| (Just(field), mismatched(field))),
         agreeing_rows(),
         layouts(),
         specs(),
     );
     TestRunner::new(config())
-        .run(&strategy, |(field, bad, mut rows, layout, third)| {
+        .run(&strategy, |((field, bad), mut rows, layout, third)| {
             rows.push(Row {
                 field,
                 cells: [bad; 4],
             });
             let [b, o, t, m] = &render_all(&rows, layout.lock_version);
-            counts.hit(mismatch(&bad).unwrap().label());
+            counts.hit(mismatch(field, &bad).unwrap().label());
             prop_assert_eq!(findings(layout, [b, o, t, m]), vec![]);
 
             // The same package, mismatched in a new way, is the merge's.
@@ -532,16 +542,23 @@ fn base_mismatch_is_not_reported() {
         .unwrap();
     counts.at_least(
         20,
-        &["lacks", "left over", "differs", "installs", "third spec"],
+        &[
+            "lacks",
+            "left over",
+            "differs",
+            "installs",
+            "missing install",
+            "third spec",
+        ],
     );
 }
 
-/// With every install gone, no format reports an optional or peer package.
-/// Version 1 does report the required ones, which shows the check ran.
+/// With every install gone, each format reports exactly the required
+/// packages, never an optional or peer one.
 #[test]
 fn missing_optional_and_peer_installs() {
     let counts = Counts::default();
-    // A v1 lockfile has no recorded spec, and a tag may mean any package.
+    // A tag may mean any package, so its install is never missed.
     let ranges = installed().prop_filter("a tag", |c| c.want != Some("latest"));
     let strategy = (
         prop::collection::vec((select(FIELDS), ranges), 1..7),
@@ -569,29 +586,21 @@ fn missing_optional_and_peer_installs() {
                 names.sort();
                 names
             };
-            let optional = names(false);
-            if !optional.is_empty() {
+            if !names(false).is_empty() {
                 counts.hit("optional or peer");
             }
-
-            let (b, m) = (
-                render(&rows, layout.lock_version),
-                render(&bare, layout.lock_version),
-            );
-            for f in findings(layout, [&b, &b, &m, &m]) {
-                prop_assert!(!optional.contains(&f.symbol), "{}", f);
+            if !names(true).is_empty() {
+                counts.hit("required");
             }
-
-            let (b, m) = (render(&rows, 1), render(&bare, 1));
-            let found = findings(layout, [&b, &b, &m, &m]);
-            if !found.is_empty() {
-                counts.hit("required in v1");
+            for version in [1, layout.lock_version] {
+                let (b, m) = (render(&rows, version), render(&bare, version));
+                let found = findings(layout, [&b, &b, &m, &m]);
+                prop_assert_eq!(symbols(&found), names(true), "version {}", version);
             }
-            prop_assert_eq!(symbols(&found), names(true));
             Ok(())
         })
         .unwrap();
-    counts.at_least(100, &["optional or peer", "required in v1"]);
+    counts.at_least(100, &["optional or peer", "required"]);
 }
 
 /// `text` with the value at JSON pointer `at` replaced.
