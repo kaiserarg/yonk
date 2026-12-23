@@ -18,7 +18,8 @@
 //! and `fixtures.ts`); a pattern with a `/` is anchored at the top of the
 //! repo (`/` at its start is dropped) and matches the path or one of its
 //! parent directories. `*` and `?` match within a component; `**` matches
-//! any number of components.
+//! any number of components, and a trailing `/**` matches everything inside
+//! the directory, not the directory's own name.
 
 use std::path::Path;
 
@@ -168,24 +169,47 @@ fn parse(line: &str) -> Option<Rule> {
 
 fn rule_matches(r: &Rule, comps: &[&str]) -> bool {
     if r.anchored {
-        // The path or one of its parent directories.
-        (1..=comps.len()).any(|n| parts_match(&r.parts, &comps[..n]))
+        anchored_match(&r.parts, comps)
     } else {
         comps.iter().any(|c| glob(&r.parts[0], c))
     }
 }
 
-/// Whether pattern components match path components exactly (`**` spans
-/// any number of components).
-fn parts_match(parts: &[String], comps: &[&str]) -> bool {
-    match parts.split_first() {
-        None => comps.is_empty(),
-        Some((p, rest)) if p == "**" => (0..=comps.len()).any(|k| parts_match(rest, &comps[k..])),
-        Some((p, rest)) => match comps.split_first() {
-            Some((c, more)) => glob(p, c) && parts_match(rest, more),
-            None => false,
-        },
+/// Whether the pattern components match the path or one of its parent
+/// directories. `**` spans any number of components, but at least one at the
+/// end of the pattern. Tracks every reachable pattern position at once, so
+/// the time is at most `parts` x `comps` globs however many `**` there are.
+fn anchored_match(parts: &[String], comps: &[&str]) -> bool {
+    // A `**` that isn't last may span nothing: step over it.
+    let skip_stars = |reach: &mut [bool]| {
+        for i in 0..parts.len().saturating_sub(1) {
+            if reach[i] && parts[i] == "**" {
+                reach[i + 1] = true;
+            }
+        }
+    };
+    // `reach[i]`: the first `i` parts match the components read so far.
+    let mut reach = vec![false; parts.len() + 1];
+    let mut next = reach.clone();
+    reach[0] = true;
+    skip_stars(&mut reach);
+    for c in comps {
+        next.fill(false);
+        for (i, part) in parts.iter().enumerate().filter(|&(i, _)| reach[i]) {
+            if part == "**" {
+                next[i] = true;
+                next[i + 1] = true;
+            } else if glob(part, c) {
+                next[i + 1] = true;
+            }
+        }
+        if next[parts.len()] {
+            return true;
+        }
+        skip_stars(&mut next);
+        std::mem::swap(&mut reach, &mut next);
     }
+    false
 }
 
 /// `*` and `?` glob match of one component.
@@ -281,6 +305,25 @@ mod tests {
             ("src/a.ts", false),
         ] {
             assert_eq!(m.excludes(path), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn double_star_at_the_end_needs_a_component() {
+        for (pat, path, want) in [
+            ("a/**", "a", false),
+            ("a/**", "a/b", true),
+            ("a/**", "a/b/c", true),
+            ("a/**/**", "a", false),
+            ("a/**/**", "a/b", true),
+            ("/**", "a", true),
+            ("**/a", "a", true),
+            ("**/a", "b/a/c", true),
+            ("a/**/b", "a/b", true),
+            ("a/**/b", "a/c/d/b", true),
+            ("a/**/b", "a/c", false),
+        ] {
+            assert_eq!(Matcher::new([pat]).excludes(path), want, "{pat} vs {path}");
         }
     }
 
