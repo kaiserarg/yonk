@@ -810,3 +810,86 @@ fn emptied_block_on_a_shared_closer_line_kept_member() {
     let clean = follower_stays_out(Layout::Rust, "kept member", [base, ours, &theirs]);
     assert_eq!(clean, [true; 2]);
 }
+
+/// A type with two `impl` blocks: every closer layout, edit and place for the
+/// new function. The blocks share a name, so one's `}}` must not hide that the
+/// other's closer moved.
+#[test]
+fn emptied_block_on_a_shared_closer_line_repeated_blocks() {
+    let blocks = |ids: [usize; 2]| {
+        let [own, joined] = ["\n", ""].map(|sep| {
+            ids.map(|i| {
+                let gap = if sep.is_empty() { "  }}\n" } else { "  }\n}\n" };
+                format!("impl K1 {{\n  fn m{i}() {{\n    run(m{i}_b);\n{gap}")
+            })
+        });
+        [joined, own]
+    };
+    let layouts = blocks([10, 20]);
+    let file = |parts: &[&str]| format!("struct K1;\n{}", parts.concat());
+    let mut wrong = Vec::new();
+    for bits in 0..4 {
+        let layout = [bits & 1, bits >> 1];
+        let [first, second] = [0, 1].map(|i| layouts[layout[i]][i].as_str());
+        let base = file(&[first, second]);
+        for edited in 0..2 {
+            let moved = layouts[1 - layout[edited]][edited].as_str();
+            for (edit, block) in [
+                ("empty", "impl K1 {\n}\n"),
+                ("move closer", moved),
+                ("delete", ""),
+                ("rename and empty", "impl K9 {\n}\n"),
+            ] {
+                let mut parts = [first, second];
+                parts[edited] = block;
+                let ours = file(&parts);
+                for at in 0..3 {
+                    let mut parts = vec![first, second];
+                    parts.insert(at, RUST_NEW);
+                    let theirs = file(&parts);
+                    let what = format!("{edit} {edited}, layout {layout:?}, m200 at {at}");
+                    let run = || follower_stays_out(Layout::Rust, &what, [&base, &ours, &theirs]);
+                    if std::panic::catch_unwind(run).is_err() {
+                        wrong.push(what);
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Deleting a whole block that ends in `}}` moves the closer of the block
+/// before it to another unit: the new function must not land in that one.
+#[test]
+fn deleted_block_on_a_shared_closer_line() {
+    let first = "impl K1 {\n  fn m10() {\n    run(m10_b);\n  }\n}\n";
+    let second = "impl K2 {\n  fn m20() {\n    run(m20_b);\n  }}\n";
+    for types in ["", "struct K1;\nstruct K2;\n"] {
+        let ours = format!("{types}{first}");
+        let base = format!("{ours}{second}");
+        let theirs = format!("{base}{RUST_NEW}");
+        follower_stays_out(Layout::Rust, "deleted block", [&base, &ours, &theirs]);
+    }
+}
+
+/// A nested class ending in `}}` between siblings is one member, but only its
+/// header is once a side empties it.
+#[test]
+fn emptied_nested_class_with_a_sibling_after_it() {
+    let head = "class K1 {\n  void m1() {\n    run(m1_b);\n  }\n";
+    let base =
+        format!("{head}  static class K2 {{\n    void m3() {{\n      run(m3_b);\n    }}}}\n}}\n");
+    let ours = format!("{head}  static class K2 {{\n  }}\n}}\n");
+    let new = "  void m200() {\n    run(m200_t);\n  }\n}\n";
+    let theirs = format!("{}{new}", base.strip_suffix("}\n").unwrap());
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let path = Layout::Java.path();
+        let r = yonk_core::merge_files(path, &base, o, t, &MergeOptions::default()).unwrap();
+        if r.conflicts() == 0 {
+            let (records, _) = facts(r.text()).unwrap();
+            let at = records.iter().find(|(n, _)| n == "m200").unwrap();
+            assert_eq!(at.1, "K1", "{}", r.text());
+        }
+    }
+}

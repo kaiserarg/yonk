@@ -501,6 +501,8 @@ fn entity_merge(
     let ends = split_end::split_ends([&b, &o, &t]);
     let shared_closers =
         [(&b, base), (&o, ours), (&t, theirs)].map(|(v, s)| split_end::shared_closers(v, s));
+    let member_closer_moved =
+        split_end::member_closer_moved([(&b, base), (&o, ours), (&t, theirs)]);
     let emptied = emptied_openers([&b, &o, &t], [base, ours, theirs]);
     let (mut b, mut o, mut t) = (
         units_with_ends(b, base, nested, openers, &emptied, &ends),
@@ -624,6 +626,7 @@ fn entity_merge(
     if [(&b, base), (&o, ours), (&t, theirs)]
         .into_iter()
         .any(|(v, s)| starts_mid_line(v, s))
+        || member_closer_moved
         || split_end::closer_line_changed(&changes, [&b, &o, &t], &shared_closers)
     {
         return if kept {

@@ -83,12 +83,16 @@ pub(super) fn outer_closer<'a>(
     (closer(outer) && closer(inner.lines().next_back()?)).then_some((root, inner.len() + 1))
 }
 
+/// Containers by kind and full name: the `#n` keeps repeated `impl K` blocks
+/// apart.
+pub(super) type Containers = HashSet<(EntityKind, String)>;
+
 /// The containers whose closer starts on the line their last member ends on
 /// (`}}`, `});});`). Units can't split a line, so that closer is part of the
 /// member's unit there, not a unit of its own.
-pub(super) fn shared_closers(entities: &[Entity], src: &str) -> HashSet<String> {
+pub(super) fn shared_closers(entities: &[Entity], src: &str) -> Containers {
     let mut out = HashSet::new();
-    for pair in entities.windows(2) {
+    for (i, pair) in entities.windows(2).enumerate() {
         let [member, gap] = pair else { continue };
         if member.kind != EntityKind::Method || gap.kind != EntityKind::Interstitial {
             continue;
@@ -108,26 +112,61 @@ pub(super) fn shared_closers(entities: &[Entity], src: &str) -> HashSet<String> 
         if !mid_line || !closers {
             continue;
         }
-        if let Some((owner, _)) = family(&member.name).rsplit_once('.') {
-            out.insert(owner.to_owned());
-        }
+        let Some((owner, _)) = family(&member.name).rsplit_once('.') else {
+            continue;
+        };
+        // Members don't carry their block's `#n`: it is the nearest one above.
+        let block = entities
+            .iter()
+            .take(i)
+            .rfind(|e| container(e) && family(&e.name) == owner);
+        out.extend(block.map(|e| (e.kind, e.name.clone())));
     }
     out
+}
+
+/// Whether a nested block ending in `}}` is one whole member in one version
+/// (the parser can't split its members) and, emptied, only its header line in
+/// another: its closer is then in the member there and after it here.
+pub(super) fn member_closer_moved(versions: [(&[Entity], &str); 3]) -> bool {
+    let mut headers = HashSet::new();
+    let mut joined = HashSet::new();
+    for (entities, src) in versions {
+        for e in entities.iter().filter(|e| e.kind == EntityKind::Method) {
+            let text = src.get(e.span.clone()).unwrap_or_default().trim_end();
+            if text.ends_with('{') {
+                headers.insert(family(&e.name));
+            } else if text.ends_with('}') {
+                let last = text.lines().next_back().unwrap_or_default();
+                if last.matches('}').count() > 1
+                    && last.chars().all(|c| c == '}' || c.is_whitespace())
+                {
+                    joined.insert(family(&e.name));
+                }
+            }
+        }
+    }
+    !headers.is_disjoint(&joined)
+}
+
+fn container(e: &Entity) -> bool {
+    !matches!(e.kind, EntityKind::Method | EntityKind::Interstitial)
 }
 
 /// Whether a container's closer shares its last member's line in one version
 /// and not in another that has the container (`shared`: [`shared_closers`] of
 /// base, ours and theirs). The closer is then in different units, and what a
-/// side adds after the container can land before it (bead yonk-6epq).
+/// side adds after the container can land before it (bead yonk-6epq). So it
+/// can when a side deletes a container with a shared closer.
 pub(super) fn closer_line_changed(
     changes: &[EntityChange],
     units: [&[Entity]; 3],
-    shared: &[HashSet<String>; 3],
+    shared: &[Containers; 3],
 ) -> bool {
     if shared.iter().all(HashSet::is_empty) {
         return false;
     }
-    changes
+    let changed = changes
         .iter()
         .filter(|c| c.kind != EntityKind::Interstitial)
         .any(|c| {
@@ -137,11 +176,38 @@ pub(super) fn closer_line_changed(
                 .zip(units)
                 .zip(shared)
                 .filter_map(|((at, units), shared)| {
-                    Some(shared.contains(family(&units.get(at?)?.name)))
+                    let unit = units.get(at?)?;
+                    Some(shared.contains(&(unit.kind, unit.name.clone())))
                 });
             let first = present.next();
+            // Without a deleted block, the closer of the one before it is in
+            // another unit too.
+            let deleted = c.ours.index.is_none() || c.theirs.index.is_none();
             present.any(|s| Some(s) != first)
-        })
+                || (c.base.is_some() && deleted && first == Some(true))
+        });
+    changed || repeated_closer_changed(units, shared)
+}
+
+/// [`closer_line_changed`] for repeated containers (two `impl K` blocks).
+/// Their headers are alike, so the matcher may pair an emptied block with
+/// none and hide the change: compare them by position instead.
+fn repeated_closer_changed(units: [&[Entity]; 3], shared: &[Containers; 3]) -> bool {
+    let mut blocks: HashMap<(EntityKind, &str), [Vec<bool>; 3]> = HashMap::new();
+    for (v, (units, shared)) in units.into_iter().zip(shared).enumerate() {
+        for e in units.iter().filter(|e| container(e)) {
+            let flags = blocks.entry((e.kind, family(&e.name))).or_default();
+            if let Some(flags) = flags.get_mut(v) {
+                flags.push(shared.contains(&(e.kind, e.name.clone())));
+            }
+        }
+    }
+    blocks.values().any(|flags| {
+        // With one layout everywhere, no closer can have moved.
+        let mixed = flags.iter().flatten().any(|s| *s) && flags.iter().flatten().any(|s| !*s);
+        let [base, ours, theirs] = flags;
+        mixed && flags.iter().any(|f| f.len() > 1) && (base != ours || base != theirs)
+    })
 }
 
 #[cfg(test)]
@@ -192,12 +258,33 @@ mod tests {
             let entities = parse_entities(lang, src).unwrap();
             let got = shared_closers(&entities, src);
             assert_eq!(got.len(), usize::from(want), "{what}: {got:?} {entities:?}");
-            for owner in &got {
+            for (kind, name) in &got {
                 assert!(
-                    entities.iter().any(|e| e.name == *owner),
-                    "{what}: {owner} {entities:?}"
+                    entities.iter().any(|e| e.kind == *kind && e.name == *name),
+                    "{what}: {name} {entities:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn shared_closers_tell_repeated_blocks_apart() {
+        let joined = "impl K {\n  fn a() {\n  }}\n";
+        let own = "impl K {\n  fn b() {\n  }\n}\n";
+        let empty = "impl K {\n}\n";
+        let cases: [(&str, [&str; 2], &[&str]); 5] = [
+            ("both", [joined, joined], &["K", "K#2"]),
+            ("first", [joined, own], &["K"]),
+            ("second", [own, joined], &["K#2"]),
+            ("first emptied", [empty, joined], &["K#2"]),
+            ("second emptied", [joined, empty], &["K"]),
+        ];
+        let lang = Language::from_path(std::path::Path::new("k.rs")).unwrap();
+        for (what, blocks, want) in cases {
+            let src = format!("struct K;\n{}", blocks.concat());
+            let got = shared_closers(&parse_entities(lang, &src).unwrap(), &src);
+            let want = want.iter().map(|n| (EntityKind::Class, (*n).to_owned()));
+            assert_eq!(got, want.collect(), "{what}");
         }
     }
 }
