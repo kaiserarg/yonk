@@ -2,7 +2,7 @@
 //! CommonJS imports, relative specifier resolution.
 
 use super::ecma_config::{self, ConfigRef, Rules};
-use super::scan::{unquote, Import, ImportScan};
+use super::scan::{unquote, Import, ImportScan, ANY_MEMBER};
 use super::{Framework, LangSupport, Repo, TestMap, MAX_FILE_BYTES};
 use crate::parse::{field_text, named_children, text};
 use crate::Language;
@@ -78,6 +78,7 @@ impl LangSupport for Ecma {
 
     fn scan_imports(&self, root: Node, src: &str, out: &mut ImportScan) {
         super::ecma_classes::scan(root, src, out);
+        let mut subscripts = Vec::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             match node.kind() {
@@ -93,8 +94,7 @@ impl LangSupport for Ecma {
                     }
                 }
                 "variable_declarator" => {
-                    if require_declarator(node, src, out) {
-                        out.ranges.push(node.byte_range());
+                    if require_declarator(node, src, out, &mut stack) {
                         continue;
                     }
                 }
@@ -105,11 +105,13 @@ impl LangSupport for Ecma {
                         out.imports.push(Import::Opaque { spec });
                     }
                 }
+                "subscript_expression" => subscripts.extend(subscript(node, src)),
                 _ => {}
             }
             let mut cursor = node.walk();
             stack.extend(node.children(&mut cursor));
         }
+        subscript_members(&subscripts, out);
     }
 
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
@@ -751,8 +753,52 @@ fn export_specifiers(clause: Node, src: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `const x = require('y')` and `const { a, b: c } = require('y')`.
-fn require_declarator(node: Node, src: &str, out: &mut ImportScan) -> bool {
+/// The object and member of `obj["member"]`; [`ANY_MEMBER`] for `obj[key]`.
+fn subscript<'s>(node: Node, src: &'s str) -> Option<(&'s str, String)> {
+    let object = node.child_by_field_name("object")?;
+    let index = node.child_by_field_name("index")?;
+    let member = match index.kind() {
+        "string" => unquote(text(index, src)),
+        _ => ANY_MEMBER.to_string(),
+    };
+    (object.kind() == "identifier").then(|| (text(object, src), member))
+}
+
+/// Link `ns["f"]` and `ns[key]` on a namespace `ns`. A string is no
+/// reference, so next to `ns.g` only `g` would be linked. The member becomes
+/// a second binding of `ns`: its users depend on `f` too, or on the whole
+/// module for a computed key (no module exports [`ANY_MEMBER`]). The
+/// namespace binding stays, so this only ever adds dependencies.
+fn subscript_members(subscripts: &[(&str, String)], out: &mut ImportScan) {
+    let mut added = Vec::new();
+    for import in &out.imports {
+        let Import::Namespace { local, spec } = import else {
+            continue;
+        };
+        for (_, name) in subscripts.iter().filter(|(object, _)| object == local) {
+            let member = Import::Named {
+                local: local.clone(),
+                spec: spec.clone(),
+                name: name.clone(),
+            };
+            if !added.contains(&member) {
+                added.push(member);
+            }
+        }
+    }
+    out.imports.extend(added);
+}
+
+/// `const x = require('y')` and `const { a, b: c, d = e, ...rest } =
+/// require('y')`. Records the byte ranges that bind names; default values,
+/// nested patterns and computed keys hold ordinary code, so they stay out of
+/// the ranges and go on `stack`.
+fn require_declarator<'t>(
+    node: Node<'t>,
+    src: &str,
+    out: &mut ImportScan,
+    stack: &mut Vec<Node<'t>>,
+) -> bool {
     let Some(spec) = node
         .child_by_field_name("value")
         .and_then(|v| required_spec(v, src))
@@ -762,6 +808,7 @@ fn require_declarator(node: Node, src: &str, out: &mut ImportScan) -> bool {
     let Some(name) = node.child_by_field_name("name") else {
         return false;
     };
+    let mut start = node.start_byte();
     match name.kind() {
         "identifier" => out.imports.push(Import::Namespace {
             local: text(name, src).to_string(),
@@ -769,31 +816,61 @@ fn require_declarator(node: Node, src: &str, out: &mut ImportScan) -> bool {
         }),
         "object_pattern" => {
             for prop in named_children(name) {
-                match prop.kind() {
-                    "shorthand_property_identifier_pattern" => out.imports.push(Import::Named {
-                        local: text(prop, src).to_string(),
+                let (key, mut target) = match prop.kind() {
+                    "comment" => continue,
+                    "pair_pattern" => (
+                        prop.child_by_field_name("key"),
+                        prop.child_by_field_name("value"),
+                    ),
+                    _ => (None, Some(prop)),
+                };
+                // The part of `prop` that is code, not a name being bound.
+                let mut code = None;
+                if let Some(t) = target.filter(|t| {
+                    matches!(t.kind(), "object_assignment_pattern" | "assignment_pattern")
+                }) {
+                    target = t.child_by_field_name("left");
+                    code = t.child_by_field_name("right");
+                }
+                let rest = target
+                    .filter(|t| t.kind() == "rest_pattern")
+                    .and_then(|t| t.named_child(0));
+                let key = key.or(target);
+                out.imports.push(match (key, target, rest) {
+                    // The other exports, as an object.
+                    (_, _, Some(rest)) if rest.kind() == "identifier" => Import::Namespace {
+                        local: text(rest, src).to_string(),
                         spec: spec.clone(),
-                        name: text(prop, src).to_string(),
-                    }),
-                    "pair_pattern" => {
-                        let key = field_text(prop, "key", src);
-                        let value = prop
-                            .child_by_field_name("value")
-                            .filter(|v| v.kind() == "identifier");
-                        if let (Some(key), Some(value)) = (key, value) {
-                            out.imports.push(Import::Named {
-                                local: text(value, src).to_string(),
-                                spec: spec.clone(),
-                                name: unquote(key),
-                            });
+                    },
+                    (Some(key), Some(target), None)
+                        if key.kind() != "computed_property_name"
+                            && matches!(
+                                target.kind(),
+                                "identifier" | "shorthand_property_identifier_pattern"
+                            ) =>
+                    {
+                        Import::Named {
+                            local: text(target, src).to_string(),
+                            spec: spec.clone(),
+                            name: unquote(text(key, src)),
                         }
                     }
-                    _ => {}
+                    // A nested pattern or a computed key.
+                    _ => {
+                        code = Some(prop);
+                        Import::Opaque { spec: spec.clone() }
+                    }
+                });
+                if let Some(code) = code {
+                    out.ranges.push(start..code.start_byte());
+                    start = code.end_byte();
+                    stack.push(code);
                 }
             }
         }
         _ => out.imports.push(Import::Opaque { spec }),
     }
+    out.ranges.push(start..node.end_byte());
     true
 }
 
