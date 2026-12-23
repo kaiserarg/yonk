@@ -14,6 +14,10 @@ Two sources:
   GitHub REST API, classify them with ``classify_pr`` and resolve them with
   the same git code.
 
+``--pairs`` instead picks pairs of agent PRs that were open at the same time and
+writes them as [[pair]] entries, next to the [[merge]] entries it leaves alone.
+``--stats`` prints the README's count tables.
+
 The benchmark never runs this script: it reads corpus.toml offline.
 Python 3.11+ standard library only.
 """
@@ -21,6 +25,7 @@ Python 3.11+ standard library only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -31,9 +36,11 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 HERE = Path(__file__).resolve().parent
 AGENTS = ("codex", "copilot", "claude-code", "devin", "cursor")
@@ -220,20 +227,31 @@ def load_corpus(path: Path) -> list[dict]:
 # ---------------------------------------------------------------- git plumbing
 
 
+def git_env() -> dict[str, str]:
+    """The caller's environment without user or system git config, so a local
+    setting (merge.conflictStyle, diff.renames, ...) cannot change a result.
+    Auto-gc is off: every lazy fetch of a partial clone would consider one."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "gc.auto", f"GIT_CONFIG_VALUE_{n}": "0"}
+
+
 def git(repo_dir: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(repo_dir), *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(repo_dir), *args], capture_output=True, env=git_env(),
+                       encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
 
 
-def ensure_clone(repo: str, cache: Path, since: str) -> Path:
-    """Commit-only (no trees, no blobs) bare clone, enough to read history."""
+def ensure_clone(repo: str, cache: Path, since: str, filter_: str = "tree:0") -> Path:
+    """Partial bare clone. The default, tree:0, is commit-only (no trees, no
+    blobs): enough to read history. Pairs diff every PR, so they use blob:none."""
     d = cache / repo.replace("/", "_")
     if not d.exists():
         cache.mkdir(parents=True, exist_ok=True)
         subprocess.run(
-            ["git", "clone", "-q", "--bare", "--filter=tree:0", f"--shallow-since={since}",
+            ["git", "clone", "-q", "--bare", f"--filter={filter_}", f"--shallow-since={since}",
              f"https://github.com/{repo}.git", str(d)],
             check=True,
         )
@@ -612,6 +630,458 @@ def write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+# ---------------------------------------------------------------- pairs
+#
+# A pair is two agent PRs of one repo that were open at the same time, replayed
+# as a merge of one head into the other. Nobody ever made that merge, so a pair
+# has no `merge` key and lives under [[pair]], which readers of [[merge]] never
+# see. Selection reads only dates, file lists and commit identities; plain git
+# counts conflicts afterwards, for the caps. No merge tool runs here.
+
+PAIR_TARGET = 400  # conflicted files the corpus must reach, old entries included
+PAIR_REPO_PCT = 15  # one repo's most, percent of PAIR_TARGET
+PAIR_STACK_PCT = 5  # one PR stack's most, percent of PAIR_TARGET
+PAIR_BASE_GAP = 7 * 86400  # seconds between the two PRs' bases, at most
+PAIR_MAX_COMMITS = 100  # a longer PR is an integration or release branch, not one agent's work
+PAIRS_PER_PR = 2
+PAIRS_PER_REPO = 80
+# bench/aggregate.py's CODE_EXTENSIONS
+CODE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+PAIR_HEADER = """Pairs: two agent PRs of one repo that were open at the same time. Written by
+collect.py --pairs. parents = [head of the PR merged first, the other PR's
+branch before it took that one in], base = their merge-base, bases = where each
+left the target branch. Nobody made this merge, so there is no `merge` key and
+no human result: score a pair by parse, `yonk check` and hand review only.
+git_conflicts = files plain git leaves conflicted, code_conflicts = the code
+files among them, shared_conflicts = those both PRs changed (the rest conflict
+with what landed on the target branch between the two bases)."""
+
+
+@dataclass
+class Pair:
+    repo: str
+    lang: str
+    prs: list[int]  # [merged first, merged second]; the lists below follow it
+    agents: list[str]
+    parents: list[str]
+    base: str
+    bases: list[str]  # each PR's own base on the target branch; base is the older
+    signals: list[str]
+    stacks: list[str]
+    git_conflicts: int = 0
+    code_conflicts: int = 0
+    shared_conflicts: int = 0
+
+
+def dump_pairs(pairs: Iterable[Pair]) -> str:
+    out = ["# " + line for line in PAIR_HEADER.splitlines()] + [""]
+    for p in pairs:
+        out += [
+            "[[pair]]",
+            f"repo = {_q(p.repo)}",
+            f"lang = {_q(p.lang)}",
+            'kind = "pair"',
+            f"prs = {json.dumps(p.prs)}",
+            f"agents = {json.dumps(p.agents)}",
+            f"parents = {json.dumps(p.parents)}",
+            f"base = {_q(p.base)}",
+            f"bases = {json.dumps(p.bases)}",
+            f"signals = {json.dumps(p.signals)}",
+            f"stacks = {json.dumps(p.stacks)}",
+            f"git_conflicts = {p.git_conflicts}",
+            f"code_conflicts = {p.code_conflicts}",
+            f"shared_conflicts = {p.shared_conflicts}",
+            "",
+        ]
+    return "\n".join(out)
+
+
+def load_pairs(path: Path) -> list[Pair]:
+    if not path.exists():
+        return []
+    with open(path, "rb") as f:
+        raw = tomllib.load(f).get("pair", [])
+    return [Pair(**{k: v for k, v in p.items() if k != "kind"}) for p in raw]
+
+
+def load_seeds(path: Path) -> list[dict]:
+    """The [[merge]] entries plain git leaves conflicted (git_conflicts.toml)."""
+    if not path.exists():
+        return []
+    with open(path, "rb") as f:
+        return tomllib.load(f).get("merge", [])
+
+
+def validate_pair(p: dict) -> list[str]:
+    """Problems with one raw [[pair]] table (empty list = valid)."""
+    errs = []
+    if "merge" in p:
+        errs.append("a pair has no human merge, so no `merge` key")
+    if p.get("kind") != "pair":
+        errs.append(f"bad kind {p.get('kind')!r}")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", str(p.get("repo"))):
+        errs.append(f"bad repo {p.get('repo')!r}")
+    if p.get("lang") not in LANGS:
+        errs.append(f"unknown lang {p.get('lang')!r}")
+    ok = {
+        "prs": lambda v: isinstance(v, int) and v > 0,
+        "agents": lambda v: v in AGENTS,
+        "parents": lambda v: isinstance(v, str) and bool(SHA_RE.match(v)),
+        "signals": lambda v: isinstance(v, str) and bool(v),
+        "stacks": lambda v: isinstance(v, str) and v.startswith(f"{p.get('repo')}#"),
+    }
+    for key, good in ok.items():
+        v = p.get(key)
+        if not (isinstance(v, list) and len(v) == 2 and all(good(x) for x in v)):
+            errs.append(f"{key} must be two valid values, got {v!r}")
+        elif key in ("prs", "parents", "stacks") and v[0] == v[1]:
+            errs.append(f"{key} must differ")
+    base = p.get("base")
+    if not isinstance(base, str) or not SHA_RE.match(base):
+        errs.append(f"bad base sha {base!r}")
+    elif base in (p.get("parents") or []):
+        errs.append("trivial merge: base equals a parent")
+    elif not isinstance(p.get("bases"), list) or len(p["bases"]) != 2 or base not in p["bases"]:
+        errs.append(f"base must be one of two bases, got {p.get('bases')!r}")
+    n = p.get("git_conflicts")
+    for key in ("code_conflicts", "shared_conflicts"):
+        if not (isinstance(n, int) and isinstance(p.get(key), int) and 0 <= p[key] <= n):
+            errs.append(f"bad conflict counts {n!r}, {key} {p.get(key)!r}")
+    return errs
+
+
+def fetch_shas(d: Path, shas: list[str]) -> None:
+    """Fetch commits in batches. One sha the server refuses fails its whole
+    batch, so halve a failed batch until only the bad sha is left out."""
+    for i in range(0, len(shas), 200):
+        todo = [shas[i:i + 200]]
+        while todo:
+            part = todo.pop()
+            r = subprocess.run(["git", "-C", str(d), "fetch", "-q", "--no-tags",
+                                "--no-write-fetch-head", "origin", *part], capture_output=True, env=git_env())
+            if r.returncode and len(part) > 1:
+                todo += [part[:len(part) // 2], part[len(part) // 2:]]
+
+
+def diff_files(d: Path, a: str, b: str) -> set[str]:
+    return set(filter(None, git(d, "diff", "--name-only", "-z", "--no-renames", a, b).split("\0")))
+
+
+def shallow_cut(d: Path) -> set[str]:
+    for f in (d / "shallow", d / ".git" / "shallow"):
+        if f.exists():
+            return set(f.read_text().split())
+    return set()
+
+
+def branch_commits(d: Path, ours: str, head: str) -> dict[str, dict]:
+    """The PR's own commits (ours..head) by sha."""
+    out = {}
+    # -z and \0, never splitlines(): a subject may hold \u2028 and the like.
+    for rec in git(d, "log", "-z", "--format=%H%x1f%P%x1f%ae%x1f%at%x1f%s", f"{ours}..{head}").split("\0"):
+        if rec:
+            sha, parents, email, at, subject = rec.split("\x1f", 4)
+            out[sha] = {"parents": parents.split(), "at": int(at), "key": f"{email} {at} {subject}"}
+    return out
+
+
+def branch_states(d: Path, ours: str, head: str, commits: dict[str, dict], dates: dict[str, int],
+                  cut: set[str]) -> list[dict]:
+    """The PR's branch as it stood at each point its author updated it from the
+    target branch, newest first: the head, then the commit before each update
+    merge. A rebase leaves no older state behind."""
+    tips, at = [head], head
+    while at in commits and commits[at]["parents"]:
+        merge = len(commits[at]["parents"]) > 1
+        at = commits[at]["parents"][0]
+        if merge:
+            tips.append(at)
+    states: list[dict] = []
+    for tip in tips:
+        todo, seen, authored = [tip], set(), []
+        while todo:
+            sha = todo.pop()
+            if sha not in seen:
+                seen.add(sha)
+                if sha in commits:
+                    todo += commits[sha]["parents"]
+                    if len(commits[sha]["parents"]) < 2:
+                        authored.append(commits[sha]["at"])
+        # Where the branch leaves the target. A single such commit is the
+        # merge-base; asking git for each one takes minutes in a large repo.
+        bases = [sha for sha in seen if sha not in commits]
+        if len(bases) > 1:
+            bases = git(d, "merge-base", "--all", ours, tip, check=False).split()
+        if len(bases) != 1 or bases[0] == tip or bases[0] in cut or bases[0] not in dates:
+            continue
+        base = bases[0]
+        if states and states[-1]["base"] == base:
+            continue  # merged some other branch: the newer state has the same base
+        files = diff_files(d, base, tip)
+        if authored and files:
+            states.append({"head": tip, "base": base, "base_date": dates[base],
+                           "start": max(min(authored), dates[base]), "files": sorted(files)})
+    return states
+
+
+def pr_record(d: Path, c: dict, head: str, dates: dict[str, int], cut: set[str]) -> dict | None:
+    """What pair selection knows about one merged PR; None = leave it out.
+    `dates`: commit dates of the target branch's history."""
+    ours = c["parents"][0]
+    commits = branch_commits(d, ours, head)
+    if len(commits) > PAIR_MAX_COMMITS:
+        return None
+    states = branch_states(d, ours, head, commits, dates, cut)
+    if not states or states[0]["head"] != head:
+        return None
+    if c["kind"] == "squash":
+        # `(#N)` can carry another repo's numbering; then PR N is unrelated.
+        if (diff_files(d, ours, c["merge"]).isdisjoint(states[0]["files"])
+                or looks_like_backport(d, ours, head, states[0]["base"], c["merge"])):
+            return None
+    # The shas also find a head that is an ancestor of another PR's head. The
+    # author, time and subject survive a rebase, so restacked PRs still join.
+    keys = {*commits, *(x["key"] for x in commits.values() if len(x["parents"]) < 2)}
+    return {"pr": c["pr"], "agent": c["agent"], "signal": c["signal"], "merge": c["merge"],
+            "end": dates[c["merge"]], "states": states, "keys": sorted(keys)}
+
+
+def pr_records(repo: str, d: Path, since: str, until: str, exclude: set[tuple[str, int]] = frozenset(),
+               heads: dict[int, str] | None = None) -> list[dict]:
+    """Records of the agent PRs merged from `since` up to, not including, `until` (UTC days)."""
+    lo, hi = (int(datetime.fromisoformat(x).replace(tzinfo=timezone.utc).timestamp()) for x in (since, until))
+    dates = {}
+    for line in git(d, "log", "--format=%H %ct", "HEAD").split("\n"):
+        if line:
+            sha, ct = line.split()
+            dates[sha] = int(ct)
+    commits = [c for c in read_log(d) if lo <= dates[c["sha"]] < hi]
+    cands: dict[int, dict] = {}
+    for c in sorted(find_candidates(d, commits), key=lambda c: (dates[c["merge"]], c["merge"])):
+        if (repo, c["pr"]) not in exclude:
+            cands.setdefault(c["pr"], c)  # a PR merged twice counts once, the first time
+    if heads is None:
+        heads = pull_heads(d)
+    todo = [(c, c["parents"][1] or heads.get(c["pr"])) for c in cands.values()]
+    todo = [(c, h) for c, h in todo if h]
+    fetch_shas(d, sorted({h for c, h in todo if c["kind"] == "squash"}))
+    cut = shallow_cut(d)
+
+    def one(job: tuple[dict, str]) -> dict | None:
+        c, head = job
+        try:
+            return pr_record(d, c, head, dates, cut)
+        except RuntimeError as e:
+            print(f"{repo}#{c['pr']}: dropped ({str(e)[-200:]})", file=sys.stderr)
+            return None
+
+    with ThreadPoolExecutor(4) as pool:
+        return [r for r in pool.map(one, todo) if r]
+
+
+def stack_ids(repo: str, records: list[dict], seeds: Iterable[dict] = ()) -> dict[int, str]:
+    """PR number -> stack label. PRs that share a commit (by sha, or by author
+    and author time and subject) are one stack; so are PRs `seeds` lists as one."""
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    owner: dict[str, int] = {}
+
+    def join(key: str, pr: int) -> None:
+        a, b = sorted((find(owner.setdefault(key, pr)), find(pr)))
+        parent[b] = a  # the smallest PR number is the root, whatever the order
+
+    named = {}
+    for s in seeds:
+        if s["repo"] == repo:
+            join("seed " + s["stack"], s["pr"])
+            named[s["pr"]] = s["stack"]
+    for r in records:
+        for key in r["keys"]:
+            join("key " + key, r["pr"])
+        find(r["pr"])
+    labels: dict[int, str] = {}
+    for pr in sorted(named):
+        labels.setdefault(find(pr), named[pr])
+    return {pr: labels.get(find(pr), f"{repo}#{find(pr)}") for pr in sorted(parent)}
+
+
+def pair_states(a: dict, b: dict) -> tuple[dict, dict] | None:
+    """The two branches as they stood while both PRs were open, or None when the
+    rule rejects the pair. `a` merged first, so it is taken at its head; `b` is
+    taken at its newest state whose base is older than a's merge. b's final head
+    would not do: either it already contains a, or GitHub merged it on top of a
+    without a conflict, so such pairs almost never conflict."""
+    sa = a["states"][0]
+    sb = next((s for s in b["states"] if s["base_date"] < a["end"]), None)
+    if (sb is None or sb["start"] >= a["end"] or sa["start"] >= b["end"]
+            or abs(sa["base_date"] - sb["base_date"]) > PAIR_BASE_GAP
+            or set(sa["files"]).isdisjoint(sb["files"])):
+        return None
+    return sa, sb
+
+
+def eligible_pairs(repo: str, lang: str, records: list[dict], stacks: dict[int, str]) -> list[Pair]:
+    """Every pair the rule allows, in hash order, each PR in at most
+    PAIRS_PER_PR of them. Knows nothing about conflicts."""
+    recs = sorted(records, key=lambda r: (r["end"], r["pr"]))
+    touched = {r["pr"]: {f for s in r["states"] for f in s["files"]} for r in recs}
+    found = []
+    for i, a in enumerate(recs):
+        for b in recs[i + 1:]:
+            if touched[a["pr"]].isdisjoint(touched[b["pr"]]) or stacks[a["pr"]] == stacks[b["pr"]]:
+                continue
+            got = pair_states(a, b)
+            if got:
+                low, high = sorted((a["pr"], b["pr"]))
+                order = hashlib.sha256(f"{repo}#{low}#{high}".encode()).hexdigest()
+                base = min(got, key=lambda s: s["base_date"])["base"]
+                found.append((order, a, b, base, got))
+    found.sort(key=lambda x: x[0])
+    uses: dict[int, int] = {}
+    out = []
+    for _, a, b, base, states in found:
+        if max(uses.get(a["pr"], 0), uses.get(b["pr"], 0)) >= PAIRS_PER_PR:
+            continue
+        for r in (a, b):
+            uses[r["pr"]] = uses.get(r["pr"], 0) + 1
+        out.append(Pair(repo, lang, [a["pr"], b["pr"]], [a["agent"], b["agent"]],
+                        [s["head"] for s in states], base, [s["base"] for s in states],
+                        [a["signal"], b["signal"]], [stacks[a["pr"]], stacks[b["pr"]]]))
+    return out
+
+
+def conflicted_files(d: Path, a: str, b: str, base: str | None = None) -> list[str] | None:
+    """Files plain git leaves conflicted when it merges b into a (None = git failed)."""
+    # Without --attr-source, git 2.43 reads .gitattributes from a bare clone's
+    # HEAD, so the clone's date would decide which merge drivers apply.
+    r = subprocess.run(["git", "-C", str(d), f"--attr-source={EMPTY_TREE}", "-c", "core.attributesFile=/dev/null",
+                        "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages",
+                        *([f"--merge-base={base}"] if base else []), a, b],
+                       capture_output=True, env=git_env(), encoding="utf-8", errors="surrogateescape")
+    if r.returncode not in (0, 1):
+        print(f"merge-tree {a[:12]} {b[:12]}: exit {r.returncode}: {r.stderr.strip()[-200:]}", file=sys.stderr)
+        return None
+    return [f for f in r.stdout.split("\0")[1:] if f]
+
+
+def count_conflicts(d: Path, p: Pair, merged: str | None = None) -> Pair | None:
+    """Fill the conflict counts. None when the pair is no plain merge of two PRs
+    to one branch: the merge-base is not the older of their two bases (they
+    target diverged branches, whose own differences would conflict), or the
+    later PR already contains the earlier one's merge commit `merged`."""
+    a, b = p.parents
+    if p.base in (a, b) or git(d, "merge-base", "--all", a, b, check=False).split() != [p.base]:
+        return None
+    if merged and subprocess.run(["git", "-C", str(d), "merge-base", "--is-ancestor", merged, b],
+                                 capture_output=True, env=git_env()).returncode == 0:
+        return None
+    files = conflicted_files(d, a, b)
+    if files is None:
+        return None
+    shared = diff_files(d, p.bases[0], a) & diff_files(d, p.bases[1], b) if files else set()
+    return replace(p, git_conflicts=len(files), code_conflicts=sum(f.endswith(CODE_EXTENSIONS) for f in files),
+                   shared_conflicts=len(shared.intersection(files)))
+
+
+def cap_pairs(pairs: Iterable[Pair], seeds: Iterable[dict], target: int = PAIR_TARGET) -> list[Pair]:
+    """Walk one repo's counted pairs in order and skip each one that would take
+    the repo or either PR's stack over its cap; that repo's `seeds` count too.
+    Zero-conflict pairs stay: they show the conflicts a tool adds. Stops at the
+    repo cap or at PAIRS_PER_REPO pairs, and reads a lazy `pairs` no further."""
+    repo_cap, stack_cap = target * PAIR_REPO_PCT // 100, target * PAIR_STACK_PCT // 100
+    total = 0
+    stacks: dict[str, int] = {}
+    for s in seeds:
+        total += s["git_conflicts"]
+        stacks[s["stack"]] = stacks.get(s["stack"], 0) + s["git_conflicts"]
+    out: list[Pair] = []
+    for p in pairs:
+        if total >= repo_cap or len(out) >= PAIRS_PER_REPO:
+            break
+        n = p.git_conflicts
+        if total + n > repo_cap or any(stacks.get(s, 0) + n > stack_cap for s in p.stacks):
+            continue
+        total += n
+        for s in p.stacks:
+            stacks[s] = stacks.get(s, 0) + n
+        out.append(p)
+    return out
+
+
+def collect_repo_pairs(repo: str, lang: str, cache: Path, since: str, until: str,
+                       exclude: set[tuple[str, int]], seeds: list[dict]) -> list[Pair]:
+    d = ensure_clone(repo, cache, since, "blob:none")
+    records = pr_records(repo, d, since, until, exclude)
+    pairs = eligible_pairs(repo, lang, records, stack_ids(repo, records, seeds))
+    merged = {r["pr"]: r["merge"] for r in records}
+
+    def counted() -> Iterator[Pair]:
+        with ThreadPoolExecutor(4) as pool:
+            for i in range(0, len(pairs), 16):
+                yield from filter(None, pool.map(lambda p: count_conflicts(d, p, merged[p.prs[0]]),
+                                                 pairs[i:i + 16]))
+
+    kept = cap_pairs(counted(), [s for s in seeds if s["repo"] == repo])
+    print(f"{repo}: {len(records)} PRs, {len(pairs)} eligible pairs, {len(kept)} kept, "
+          f"{sum(p.git_conflicts for p in kept)} conflicted files", file=sys.stderr)
+    return kept
+
+
+def write_corpus(path: Path, merges: Iterable[Entry], pairs: list[Pair]) -> None:
+    text = dump_corpus(merges, HEADER)
+    write_atomic(path, text + ("\n" + dump_pairs(pairs) if pairs else ""))
+
+
+def write_pairs(path: Path, pairs: list[Pair], seeds: list[dict], target: int = PAIR_TARGET) -> int:
+    """Replace the pairs in `path`. Below `target` conflicted files the caps no
+    longer mean 15% and 5%, so write nothing and fail."""
+    total = sum(p.git_conflicts for p in pairs) + sum(s["git_conflicts"] for s in seeds)
+    if total < target:
+        print(f"only {total} conflicted files, need {target}: nothing written. "
+              "Move --since earlier or add repos; don't loosen the caps.", file=sys.stderr)
+        return 1
+    write_corpus(path, [Entry(**e) for e in load_corpus(path)], pairs)
+    print(f"wrote {len(pairs)} pairs to {path}, {total} conflicted files in the corpus", file=sys.stderr)
+    return 0
+
+
+def stats(merges: list[dict], pairs: list[Pair], seeds: list[dict]) -> str:
+    """The README's count tables."""
+    total = sum(p.git_conflicts for p in pairs) + sum(s["git_conflicts"] for s in seeds)
+    agent_of = {(m["repo"], m["pr"]): m["agent"] for m in merges}
+
+    def table(name: str, keys: list[str], of_merge: Callable, of_pair: Callable) -> list[str]:
+        rows = []
+        for k in keys:
+            ps = [p for p in pairs if k in of_pair(p)]
+            old = sum(s["git_conflicts"] for s in seeds if of_merge(s) == k)
+            new = sum(p.git_conflicts for p in ps)
+            rows.append((-(old + new), k, sum(of_merge(m) == k for m in merges), old, len(ps),
+                         sum(p.git_conflicts > 0 for p in ps), new))
+        out = [f"| {name} | Merges | Their conflicted files | Pairs | Pairs that conflict | Their conflicted files "
+               "| All conflicted files | Share |", "| --- |" + " --: |" * 7]
+        for neg, k, m, old, n, bad, new in sorted(rows):
+            out.append(f"| {k} | {m} | {old} | {n} | {bad} | {new} | {-neg} | {-neg / total:.1%} |")
+        return out
+
+    repos = sorted({m["repo"] for m in merges} | {p.repo for p in pairs})
+    out = table("Repo", repos, lambda x: x["repo"], lambda p: [p.repo])
+    out.append(f"| **Total** | {len(merges)} | {sum(s['git_conflicts'] for s in seeds)} | {len(pairs)} "
+               f"| {sum(p.git_conflicts > 0 for p in pairs)} | {sum(p.git_conflicts for p in pairs)} | {total} | 100% |")
+    out.append("")
+    out += table("Agent", list(AGENTS), lambda x: agent_of[x["repo"], x["pr"]], lambda p: p.agents)
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------- main
 
 HEADER = """Agent-PR benchmark corpus: merges of PRs written by coding agents.
@@ -638,7 +1108,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--add-limit", type=int, default=10, help="--append: most new entries per repo")
     ap.add_argument("--check-backports", action="store_true",
                     help="audit pinned squash entries in --out without rewriting it")
+    ap.add_argument("--pairs", action="store_true",
+                    help="replace the [[pair]] entries in --out (git only); [[merge]] entries stay as they are")
+    ap.add_argument("--until", default="2026-12-20",
+                    help="--pairs: only PRs merged before this UTC day, so a rerun sees the same PRs")
+    ap.add_argument("--stats", action="store_true", help="print the README's count tables for --out")
+    ap.add_argument("--git-conflicts", type=Path, default=HERE / "git_conflicts.toml",
+                    help="the [[merge]] entries plain git leaves conflicted, counted towards the caps")
     args = ap.parse_args(argv)
+
+    if args.stats:
+        print(stats(load_corpus(args.out), load_pairs(args.out), load_seeds(args.git_conflicts)))
+        return 0
 
     if args.check_backports:
         exclude = load_excludes(args.exclude)
@@ -654,6 +1135,13 @@ def main(argv: list[str] | None = None) -> int:
 
     with open(args.repos, "rb") as f:
         repos = tomllib.load(f)["repo"]
+    if args.pairs:
+        exclude, seeds = load_excludes(args.exclude), load_seeds(args.git_conflicts)
+        # A failed repo fails the run: skipping it would change the corpus silently.
+        with ThreadPoolExecutor(4) as pool:
+            got = pool.map(lambda r: collect_repo_pairs(r["name"], r["lang"], args.cache / "blobless", args.since,
+                                                        args.until, exclude, seeds), repos)
+            return write_pairs(args.out, [p for ps in got for p in ps], seeds)
     token = os.environ.get("GITHUB_TOKEN", "")
     if args.source == "api" and not token:
         print("--source api needs GITHUB_TOKEN", file=sys.stderr)
@@ -666,6 +1154,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     exclude = load_excludes(args.exclude)
     existing = load_corpus(args.out) if args.append and args.out.exists() else []
+    pairs = load_pairs(args.out)  # kept as they are: only --pairs changes them
     entries: list[Entry] = []
     for r in repos:
         name, lang, limit = r["name"], r["lang"], int(r.get("limit", 30))
@@ -690,10 +1179,10 @@ def main(argv: list[str] | None = None) -> int:
         new = append_entries(existing, entries, args.add_limit, exclude)
         kept = [Entry(**{k: e[k] for k in ("repo", "lang", "agent", "kind", "pr", "merge", "parents", "base", "signal")})
                 for e in existing]
-        write_atomic(args.out, dump_corpus(kept + new, HEADER))
+        write_corpus(args.out, kept + new, pairs)
         print(f"appended {len(new)} merges to {args.out} ({len(kept)} kept)", file=sys.stderr)
         return 0
-    write_atomic(args.out, dump_corpus(entries, HEADER))
+    write_corpus(args.out, entries, pairs)
     print(f"wrote {len(entries)} merges to {args.out}", file=sys.stderr)
     return 0
 

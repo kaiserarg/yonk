@@ -85,3 +85,14 @@ limit = 18
 name = "continuedev/continue"
 lang = "ts"
 limit = 18
+
+# Added for the pairs (2026-12-23): the most Devin PRs, the smallest agent group.
+[[repo]]
+name = "calcom/cal.com"
+lang = "ts"
+limit = 18
+
+[[repo]]
+name = "airbytehq/airbyte"
+lang = "python"
+limit = 18
