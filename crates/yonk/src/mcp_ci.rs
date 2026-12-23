@@ -6,8 +6,9 @@
 //! - **conflicts**: files the merge of head onto the base leaves in conflict
 //!   (`yonk check` and `yonk preview`, in memory), cross-checked against
 //!   `git merge-tree` for what neither models (file/directory, file modes);
-//! - **findings**: `yonk check`'s silent breaks. A both-edited one warns;
-//!   any other blocks, unless the pipeline's `check` step is optional;
+//! - **findings**: `yonk check`'s silent breaks. A both-edited one warns,
+//!   unless a required `check` step is `strict`; any other blocks, unless the
+//!   pipeline's `check` step is optional;
 //! - **claims**: other agents' live claims that clash with the change. They
 //!   block when the `claim` step is required, else warn. Only the local
 //!   board is read: no network;
@@ -177,6 +178,8 @@ pub struct Gates {
     pub claims_block: bool,
     /// Semantic breaks only warn.
     pub check_optional: bool,
+    /// Both-edited findings block too.
+    pub check_strict: bool,
     /// The `policy` step, if any: whether it is required.
     pub policy_required: Option<bool>,
     /// Steps this tool can't run.
@@ -197,6 +200,7 @@ impl Default for Gates {
             error: None,
             claims_block: true,
             check_optional: false,
+            check_strict: false,
             policy_required: None,
             not_run: Vec::new(),
         }
@@ -218,6 +222,11 @@ impl Gates {
             error: None,
             claims_block: need(StepKind::Claim) == Some(true),
             check_optional: need(StepKind::Check) == Some(false),
+            // An optional strict step can't fail the pipeline, so it can't block.
+            check_strict: config
+                .steps
+                .iter()
+                .any(|s| s.kind == StepKind::Check && s.required && s.strict),
             policy_required: need(StepKind::Policy),
             not_run: config
                 .steps
@@ -484,7 +493,11 @@ fn merge_reasons(facts: &Facts) -> Vec<Reason> {
             (Some(p), None) => format!("{p}: "),
             _ => String::new(),
         };
-        let warns = f.kind == FindingKind::BothEdited || facts.gates.check_optional;
+        let warns = if f.kind == FindingKind::BothEdited {
+            !facts.gates.check_strict
+        } else {
+            facts.gates.check_optional
+        };
         out.push(reason(
             Category::Finding,
             if warns {
@@ -1346,6 +1359,15 @@ mod tests {
             Category::Finding,
         ),
         (
+            "both-edited finding, check strict",
+            |f| {
+                f.merge.findings.push(finding(FindingKind::BothEdited));
+                f.gates.check_strict = true;
+            },
+            Verdict::Blocked,
+            Category::Finding,
+        ),
+        (
             "finding, check optional",
             |f| {
                 f.merge.findings.push(finding(FindingKind::BrokenReference));
@@ -1579,6 +1601,20 @@ mod tests {
         assert!(!g.check_optional);
         assert_eq!(g.not_run.len(), 1);
         assert_eq!(g.not_run[0].kind, StepKind::Env);
+
+        // Only a required step's `strict` counts.
+        let check = "[[step]]\nkind = \"check\"\n";
+        let strict = format!("{check}strict = true\n");
+        let optional = format!("{strict}required = false\n");
+        for (steps, want) in [
+            (strict.clone(), true),
+            (check.to_string(), false),
+            (optional.clone(), false),
+            (format!("{optional}{check}"), false),
+            (format!("{check}{strict}"), true),
+        ] {
+            assert_eq!(gates(&steps, false).check_strict, want, "{steps}");
+        }
     }
 
     #[test]
@@ -1877,6 +1913,26 @@ mod tests {
         assert_eq!(facts.gates.source, CONFIG_PATH);
         let warn = |x: &Reason| x.category == Category::Finding && x.severity == Severity::Warn;
         assert!(d.reasons.iter().any(warn), "{d:#?}");
+    }
+
+    #[test]
+    fn repo_both_edited_blocks_only_when_check_is_strict() {
+        let body = "def f(x):\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    \
+                    return a + b + c + d + x\n";
+        let r = Repo::forked(
+            &[("f.py", body)],
+            &[("f.py", &body.replace("d = 4", "d = 40"))],
+            &[("f.py", &body.replace("a = 1", "a = 10"))],
+        );
+        let (facts, d) = r.ask();
+        let want = (Verdict::ReadyWithWarnings, Category::Finding);
+        assert_eq!(top(&d), want, "{d:#?}");
+        assert_eq!(facts.merge.findings[0].kind, FindingKind::BothEdited);
+
+        let ci = "main = \"main\"\n[[step]]\nkind = \"check\"\nstrict = true\n";
+        r.commit(&[(CONFIG_PATH, ci)]);
+        let (_, d) = r.ask();
+        assert_eq!(top(&d), (Verdict::Blocked, Category::Finding), "{d:#?}");
     }
 
     #[test]
