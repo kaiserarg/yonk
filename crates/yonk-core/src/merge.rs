@@ -3528,6 +3528,16 @@ fn merge_units(
             // this: git's conflict there comes only from where a leftover
             // blank line sits.
             (_, Some(o), Some(t)) if o == t => push(&mut out.text, o),
+            // One side unwrapped the definition from its block, the other added
+            // a statement after it there: git's clean result makes that dead
+            // code in the definition (see `reindent::strands_statement`).
+            (Some(b), Some(o), Some(t))
+                if lang == Language::Python
+                    && reindent::strands_statement([b, o, t], unit_names) =>
+            {
+                out.rescoped = true;
+                conflict(&mut out, opts, b, o, t);
+            }
             // A shared line contains multiple definitions. The single-unit
             // heuristics in unit_merge could silently combine competing edits.
             (Some(b), Some(o), Some(t)) if c.base.is_some_and(|i| joined.contains(&i)) => {
