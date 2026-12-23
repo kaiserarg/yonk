@@ -360,7 +360,7 @@ fn leaves_tick_open(line: &str) -> bool {
 /// Identifiers in the lines `side` has and `base` lacks (compared trimmed),
 /// outside string literals and `//` comments. A rough "added code" that
 /// needs no parse: enough to see that a side's new code names an entity.
-/// What `//` and quotes mean is inferred from both texts ([`Rules`]); every
+/// What `//` and quotes mean is inferred from both texts; every
 /// name counts on a line that can't be read for sure.
 pub fn added_identifiers(base: &str, side: &str) -> BTreeSet<String> {
     let rules = Rules::infer(base, side);
