@@ -19,6 +19,13 @@
 //! would otherwise silently change scope (run only under the `if`, or no
 //! longer under it). Anything else returns `None`, and the caller keeps the
 //! plain line merge's conflict.
+//!
+//! Inside a multi-line string indentation is content, not layout, so those
+//! lines are merged as they are and never re-indented. Only when the
+//! re-indenting side itself moved every string along with the block, as
+//! formatters do with docstrings, are they treated as code (see [`follow`]).
+
+use std::ops::Range;
 
 use super::{defines, line, line_merge, mentions, split_blank_prefix};
 
@@ -60,22 +67,66 @@ pub(super) fn merge(
         return None;
     }
     let shallow = *indents.iter().min_by_key(|s| s.len())?;
+    let mut pads = [""; 3];
+    for i in 0..3 {
+        pads[i] = indents[i].strip_prefix(shallow)?;
+    }
+    let python = python(lines[0][headers[0]]);
+    let [Some(b), Some(o), Some(t)] = bodies.map(|b| multiline_strings(b, python)) else {
+        return None;
+    };
+    let strings = [b, o, t];
+    let follow = follow(bodies, &strings, indents);
     let mut shapes: Vec<Shape> = Vec::with_capacity(3);
     for i in 0..3 {
-        let pad = indents[i].strip_prefix(shallow)?;
-        shapes.push(shape(bodies[i], &lines[i], headers[i], pad)?);
+        let raw = if follow {
+            vec![false; lines[i].len()]
+        } else {
+            inside(&lines[i], &strings[i])
+        };
+        shapes.push(shape(bodies[i], &lines[i], &raw, headers[i], pads[i])?);
     }
     let side = pick([0, 1, 2].map(|i| (shapes[i].wrapper, shapes[i].pad, shapes[i].export)))?;
     let (wrapper, pad, export) = (shapes[side].wrapper, shapes[side].pad, shapes[side].export);
     let m = line_merge(&shapes[0].core, &shapes[1].core, &shapes[2].core, opts);
-    if !m.is_clean() || !self_contained(&m.text, shallow, &names) {
+    if !m.is_clean() {
         return None;
     }
-    let core = exported(&m.text, export)?;
-    let mut out = String::with_capacity(prefix.len() + wrapper.len() + core.len() * 5 / 4);
+    let core: Vec<&str> = m.text.split_inclusive('\n').collect();
+    let merged = multiline_strings(&m.text, python)?;
+    let raw = if follow {
+        vec![false; core.len()]
+    } else {
+        // Lines of both sides in one string: which indentation is right?
+        let of = |i: usize, s: &str| {
+            strings[i]
+                .iter()
+                .any(|r| bodies[i].get(r.clone()) == Some(s))
+        };
+        if !merged
+            .iter()
+            .all(|r| m.text.get(r.clone()).is_some_and(|s| of(1, s) || of(2, s)))
+        {
+            return None;
+        }
+        inside(&core, &merged)
+    };
+    if !self_contained(&core, &raw, shallow, &names) {
+        return None;
+    }
+    let head = first_code(&core)?;
+    let mut out = String::with_capacity(prefix.len() + wrapper.len() + m.text.len() * 5 / 4);
     out.push_str(prefix);
     out.push_str(wrapper);
-    indent(&mut out, &core, pad);
+    for (i, l) in core.iter().enumerate() {
+        if !raw[i] && !blank(l) {
+            out.push_str(pad);
+        }
+        if i == head {
+            out.push_str(export);
+        }
+        out.push_str(l);
+    }
     Some((out, side))
 }
 
@@ -106,6 +157,33 @@ fn annotation(line: &str) -> bool {
     ["#", "//", "/*", "*", "@"].iter().any(|p| l.starts_with(p))
 }
 
+/// The first line of `lines` holding code: not blank, a decorator or
+/// (part of) a comment. Unlike [`annotation`], a line that only starts like
+/// a comment (`/* init */ setup();`, Python's `*rest, last = items()`) is
+/// code.
+fn first_code(lines: &[&str]) -> Option<usize> {
+    let mut in_comment = false;
+    lines.iter().position(|l| {
+        let mut l = l.trim();
+        loop {
+            if in_comment {
+                let Some((_, rest)) = l.split_once("*/") else {
+                    return false;
+                };
+                in_comment = false;
+                l = rest.trim_start();
+            }
+            match l.strip_prefix("/*") {
+                Some(rest) => {
+                    in_comment = true;
+                    l = rest;
+                }
+                None => return !l.is_empty() && !["#", "//", "@"].iter().any(|p| l.starts_with(p)),
+            }
+        }
+    })
+}
+
 /// The line holding the definition's header: the first defining `name`,
 /// else the first code line mentioning it (`class C:`).
 fn header(lines: &[&str], name: &str) -> Option<usize> {
@@ -121,10 +199,17 @@ fn header(lines: &[&str], name: &str) -> Option<usize> {
 
 /// Take `body` apart: the lines before the run of `pad`-indented (or blank)
 /// lines that holds the header are the wrapper; the rest, every line of it
-/// `pad`-indented or blank, loses `pad` and is the core. `None` if a line
+/// `pad`-indented or blank, loses `pad` and is the core. Lines inside a
+/// multi-line string (`raw`) are kept as they are. `None` if a line
 /// after the header is not indented by `pad` (the side put code outside the
 /// block in this unit).
-fn shape<'a>(body: &'a str, lines: &[&'a str], header: usize, pad: &'a str) -> Option<Shape<'a>> {
+fn shape<'a>(
+    body: &'a str,
+    lines: &[&'a str],
+    raw: &[bool],
+    header: usize,
+    pad: &'a str,
+) -> Option<Shape<'a>> {
     let mut start = header;
     while start > 0 && (blank(lines[start - 1]) || lines[start - 1].starts_with(pad)) {
         start -= 1;
@@ -139,7 +224,7 @@ fn shape<'a>(body: &'a str, lines: &[&'a str], header: usize, pad: &'a str) -> O
     let mut core = String::with_capacity(body.len());
     let mut export = "";
     for (i, l) in lines.iter().enumerate().skip(start) {
-        if blank(l) {
+        if blank(l) || raw[i] {
             core.push_str(l);
             continue;
         }
@@ -165,33 +250,181 @@ fn shape<'a>(body: &'a str, lines: &[&'a str], header: usize, pad: &'a str) -> O
 /// first.
 const EXPORTS: [&str; 2] = ["export default ", "export "];
 
-/// `core` (one self-contained definition) with `export` put back in front
-/// of its header line, the first line that is not blank or a comment or
-/// decorator.
-fn exported(core: &str, export: &str) -> Option<String> {
-    if export.is_empty() {
-        return Some(core.to_owned());
-    }
-    let mut out = String::with_capacity(core.len() + export.len());
-    let mut done = false;
-    for l in core.split_inclusive('\n') {
-        if !done && !blank(l) && !annotation(l) {
-            out.push_str(export);
-            done = true;
-        }
-        out.push_str(l);
-    }
-    done.then_some(out)
+/// Whether a definition with header line `head` is Python's: how to read
+/// comments and backticks.
+fn python(head: &str) -> bool {
+    let code = head.split('#').next().unwrap_or("").trim();
+    code.ends_with(':') || code.starts_with("def ") || code.starts_with("async def ")
 }
 
-/// Append `text` with `pad` in front of every non-blank line.
-fn indent(out: &mut String, text: &str, pad: &str) {
-    for l in text.split_inclusive('\n') {
-        if !blank(l) {
-            out.push_str(pad);
-        }
-        out.push_str(l);
+/// Whether the side that re-indented the definition also moved the lines of
+/// all of base's multi-line strings by as much, and the other side edited
+/// at most one string and added or removed none. Then a string's lines may
+/// be merged and re-indented like code. A changed string that is not in
+/// base's place (see [`same_place`]) may be a new one, not an edit. `strings`
+/// are the versions' strings in `bodies`, `indents` the versions'
+/// indentation.
+fn follow(bodies: [&str; 3], strings: &[Vec<Range<usize>>; 3], indents: [&str; 3]) -> bool {
+    let n = strings[0].len();
+    if n == 0 || strings.iter().any(|s| s.len() != n) {
+        return false;
     }
+    let text = |v: usize, i: usize| bodies[v].get(strings[v][i].clone()).unwrap_or("");
+    [(1, 2), (2, 1)].into_iter().any(|(moved, other)| {
+        indents[moved] != indents[0]
+            && indents[other] == indents[0]
+            && (0..n)
+                .all(|i| same_but_indent(text(0, i), text(moved, i), [indents[0], indents[moved]]))
+            && {
+                let mut changed = (0..n).filter(|&i| text(other, i) != text(0, i));
+                changed.next().map_or(true, |i| {
+                    changed.next().is_none()
+                        && same_place(
+                            [bodies[0], bodies[other]],
+                            [&strings[0][i], &strings[other][i]],
+                        )
+                })
+            }
+    })
+}
+
+/// Whether the string at `at[1]` in `texts[1]` is where the one at `at[0]`
+/// in `texts[0]` is: after the same code on its line, and with all the text
+/// before it or all the text after it the same. A string that replaced one
+/// elsewhere, or in another statement, is not.
+fn same_place(texts: [&str; 2], at: [&Range<usize>; 2]) -> bool {
+    let before = [0, 1].map(|i| texts[i].get(..at[i].start).unwrap_or(""));
+    let after = [0, 1].map(|i| texts[i].get(at[i].end..).unwrap_or(""));
+    let on_line = before.map(|b| b.rsplit('\n').next());
+    on_line[0] == on_line[1] && (before[0] == before[1] || after[0] == after[1])
+}
+
+/// For each of `lines`, whether it starts inside one of `strings` (ranges
+/// in the text the lines make up).
+fn inside(lines: &[&str], strings: &[Range<usize>]) -> Vec<bool> {
+    let mut at = 0;
+    let mut left = strings.iter().peekable();
+    lines
+        .iter()
+        .map(|l| {
+            while left.next_if(|r| r.end <= at).is_some() {}
+            let inside = left.peek().is_some_and(|r| r.start < at);
+            at += l.len();
+            inside
+        })
+        .collect()
+}
+
+/// Whether the string `b` is `a` with the indentation `from` of every
+/// non-blank line after the first replaced by `to`.
+fn same_but_indent(a: &str, b: &str, [from, to]: [&str; 2]) -> bool {
+    let (mut a, mut b) = (a.split('\n'), b.split('\n'));
+    if a.next() != b.next() {
+        return false;
+    }
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if blank(x) && blank(y) => {}
+            (Some(x), Some(y)) => match (x.strip_prefix(from), y.strip_prefix(to)) {
+                (Some(x), Some(y)) if x == y => {}
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+}
+
+/// Where the string literals in `text` that span lines are, in order,
+/// delimiters included: triple-quoted strings, strings continued by a
+/// backslash and, unless `python`, template literals. `None` when one never
+/// closes. An ordinary quote left open at the end of its line (an apostrophe
+/// in JSX text, a regex) opened no string.
+fn multiline_strings(text: &str, python: bool) -> Option<Vec<Range<usize>>> {
+    let b = text.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &b[i..];
+        let end = match b[i] {
+            b'#' if python => i + until(rest, b"\n").unwrap_or(rest.len()),
+            b'/' if !python && rest.starts_with(b"//") => {
+                i + until(rest, b"\n").unwrap_or(rest.len())
+            }
+            b'/' if !python && rest.starts_with(b"/*") => i + 4 + until(rest.get(2..)?, b"*/")?,
+            b'`' if !python => i + template_len(rest)?,
+            b'"' if rest.starts_with(b"\"\"\"") => i + quoted_len(rest, b"\"\"\"")?,
+            b'\'' if rest.starts_with(b"\'\'\'") => i + quoted_len(rest, b"\'\'\'")?,
+            b'"' | b'\'' => i + quoted_len(rest, &rest[..1]).unwrap_or(1),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        // Both ends are next to an ASCII byte or at the end of `text`.
+        let literal = text.get(i..end)?;
+        if literal.contains('\n') && !literal.starts_with('/') {
+            found.push(i..end);
+        }
+        i = end;
+    }
+    Some(found)
+}
+
+fn until(b: &[u8], what: &[u8]) -> Option<usize> {
+    b.windows(what.len()).position(|w| w == what)
+}
+
+/// The length of the string literal `b` starts with, delimited by `quote`;
+/// a one-character quote doesn't span lines unless a backslash continues it.
+fn quoted_len(b: &[u8], quote: &[u8]) -> Option<usize> {
+    let mut i = quote.len();
+    while i < b.len() {
+        if b[i..].starts_with(quote) {
+            return Some(i + quote.len());
+        }
+        match b[i] {
+            b'\\' if b[i + 1..].starts_with(b"\r\n") => i += 3,
+            b'\\' => i += 2,
+            b'\n' if quote.len() == 1 => return None,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The length of the template literal `b` starts with, the code in its
+/// `${}` and the templates nested there included.
+fn template_len(b: &[u8]) -> Option<usize> {
+    // Per open template, the open braces of its current `${}` (0: in text).
+    let mut open = vec![0usize];
+    let mut i = 1;
+    while i < b.len() {
+        let braces = open.last_mut()?;
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' if *braces == 0 => {
+                open.pop();
+                if open.is_empty() {
+                    return Some(i + 1);
+                }
+            }
+            b'`' => open.push(0),
+            b'$' if *braces == 0 && b.get(i + 1) == Some(&b'{') => {
+                *braces = 1;
+                i += 1;
+            }
+            b'{' if *braces > 0 => *braces += 1,
+            b'}' if *braces > 0 => *braces -= 1,
+            b'"' | b'\'' if *braces > 0 => {
+                i += quoted_len(&b[i..], &b[i..=i]).unwrap_or(1);
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// A line of only closing brackets and punctuation (`}`, `});`).
@@ -206,10 +439,10 @@ fn closer(line: &str) -> bool {
 /// `at`, except a last line of closers at `at`. A header not ending in `:`
 /// (a brace language) must also stay open, by bracket count, until that last
 /// line, so a one-line `function f() {}` followed by indented code is not
-/// taken for one definition.
-fn self_contained(text: &str, at: &str, names: &[&str; 3]) -> bool {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let Some(h) = lines.iter().position(|l| !blank(l) && !annotation(l)) else {
+/// taken for one definition. Lines inside a multi-line string (`raw`) may
+/// have any indentation.
+fn self_contained(lines: &[&str], raw: &[bool], at: &str, names: &[&str; 3]) -> bool {
+    let Some(h) = first_code(lines) else {
         return false;
     };
     let head = lines[h];
@@ -227,7 +460,7 @@ fn self_contained(text: &str, at: &str, names: &[&str; 3]) -> bool {
             .is_some_and(|r| r.starts_with([' ', '\t']))
     };
     for (i, l) in lines.iter().enumerate().take(last + 1).skip(h + 1) {
-        if blank(l) || deeper(l) || (i == last && indent_of(l) == at && closer(l)) {
+        if raw[i] || blank(l) || deeper(l) || (i == last && indent_of(l) == at && closer(l)) {
             continue;
         }
         return false;
@@ -362,8 +595,203 @@ mod tests {
         assert_eq!(run(base, &edited, wrapped, "f"), Some(want));
     }
 
+    /// `merge` both ways round, which must agree.
+    fn both(b: &str, o: &str, t: &str) -> Option<String> {
+        let r = run(b, o, t, "f");
+        assert_eq!(run(b, t, o, "f"), r);
+        r
+    }
+
+    const TS_BASE: &str = "function f(a) {\n  const x = a;\n  return x;\n}\n";
+    const TS_WRAPPED: &str =
+        "if (DEBUG) {\n  function f(a) {\n    const x = a;\n    return x;\n  }\n";
+
+    #[test]
+    fn an_added_multiline_string_is_never_reindented() {
+        // Shrunk from tests/property_reindent.rs: the block's indentation
+        // went into (or came out of) the new string's contents.
+        let py = |s: &str| {
+            s.replace(
+                "x = a + 1\n",
+                "x = a + 1; s = \"\"\"open\n            text\"\"\"\n",
+            )
+        };
+        let ts = |s: &str| {
+            s.replace(
+                "const x = a;\n",
+                "const x = a, s = `open\n          text`;\n",
+            )
+        };
+        for (b, m) in [(PY_BASE, PY_WRAPPED), (PY_WRAPPED, PY_BASE)] {
+            assert_eq!(both(b, m, &py(b)), Some(py(m)));
+        }
+        for (b, m) in [(TS_BASE, TS_WRAPPED), (TS_WRAPPED, TS_BASE)] {
+            assert_eq!(both(b, m, &ts(b)), Some(ts(m)));
+        }
+    }
+
+    #[test]
+    fn an_added_string_next_to_a_reindented_one_is_kept() {
+        // Shrunk: the added string, moved, equals base's; or base's, moved,
+        // equals the added one.
+        let s = |pad: &str, name: &str, at: usize| {
+            format!(
+                "{pad}    {name} = \"\"\"open\n{}text\"\"\"\n",
+                " ".repeat(at)
+            )
+        };
+        let put = |f: &str, pad: &str, s: &str| {
+            let x = format!("{pad}    x = a");
+            f.replace(&x, &format!("{s}{x}"))
+        };
+        for added in [4, 8, 12] {
+            let old = put(PY_BASE, "", &s("", "s0", 4));
+            let wrapped = put(PY_WRAPPED, "    ", &s("    ", "s0", 8));
+            let new = put(PY_BASE, "", &(s("", "s1", added) + &s("", "s0", 4)));
+            let want = s("    ", "s1", added) + &s("    ", "s0", 8);
+            assert_eq!(
+                both(&old, &wrapped, &new),
+                Some(put(PY_WRAPPED, "    ", &want))
+            );
+            let new = put(PY_WRAPPED, "    ", &want);
+            let want = s("", "s1", added) + &s("", "s0", 4);
+            assert_eq!(both(&wrapped, &old, &new), Some(put(PY_BASE, "", &want)));
+        }
+    }
+
+    #[test]
+    fn a_string_replaced_by_an_unrelated_one_is_not_reindented() {
+        // The moving side took base's string along; the other side dropped it
+        // and added a new one, whose contents must stay as written.
+        let doc = |pad: &str| format!("{pad}\"\"\"Doc.\n\n{pad}More.\n{pad}\"\"\"\n");
+        let base = format!("def f(a):\n{}    x = a\n    return x\n", doc("    "));
+        let wrapped = format!(
+            "if not DEBUG:\n    def f(a):\n{}        x = a\n        return x\n",
+            doc("        ")
+        );
+        let sql = "sql = \"\"\"\n    select 1\n      from t\n    \"\"\"\n";
+        let call = "run(\"\"\"\n    select 1\n    \"\"\")\n";
+        for new in [sql, call] {
+            // In the docstring's place, and further down.
+            for (from, to) in [
+                ("    x = a\n", format!("    {new}    x = a\n")),
+                ("    return x\n", format!("    {new}    return x\n")),
+            ] {
+                let edited = base.replace(&doc("    "), "").replace(from, &to);
+                assert_eq!(both(&base, &wrapped, &edited), None, "{edited}");
+            }
+        }
+
+        let ts = |pad: &str, first: &str, last: &str| {
+            format!(
+                "{pad}function f(a) {{\n{first}{pad}  const x = a;\n{last}{pad}  return x;\n{pad}}}\n"
+            )
+        };
+        let base = ts("", "  const s = `one\n  two`;\n", "");
+        let wrapped = format!(
+            "if (DEBUG) {{\n{}",
+            ts("  ", "    const s = `one\n    two`;\n", "")
+        );
+        let new = "  const q = `select\n  from t`;\n";
+        // Even assigned to the same name, elsewhere it is another string.
+        for new in [new.to_owned(), new.replace("q =", "s =")] {
+            assert_eq!(both(&base, &wrapped, &ts("", "", &new)), None, "{new}");
+        }
+        assert_eq!(both(&base, &wrapped, &ts("", new, "")), None);
+    }
+
+    #[test]
+    fn a_docstring_moved_with_its_block_takes_the_edit() {
+        let base = "def f(a):\n    \"\"\"Doc.\n\n    More.\n    \"\"\"\n    return a\n";
+        let wrapped = "if X:\n    def f(a):\n        \"\"\"Doc.\n\n        More.\n        \"\"\"\n        return a\n";
+        for (from, to) in [("More.", "Less."), ("return a", "return a + 1")] {
+            let edit = |s: &str| s.replace(from, to);
+            assert_eq!(both(base, wrapped, &edit(base)), Some(edit(wrapped)));
+            assert_eq!(both(wrapped, base, &edit(wrapped)), Some(edit(base)));
+        }
+        // Contents left where they were: an edit next to it keeps them.
+        let raw =
+            "if X:\n    def f(a):\n        \"\"\"Doc.\n\n    More.\n    \"\"\"\n        return a\n";
+        let edit = |s: &str| s.replace("return a", "return a + 1");
+        assert_eq!(both(base, raw, &edit(base)), Some(edit(raw)));
+    }
+
+    #[test]
+    fn code_that_starts_like_a_comment_is_none() {
+        // Added before `f` inside the block that the other side removed.
+        let py = PY_WRAPPED.replace("    def f", "    *rest, last = items()\n    def f");
+        assert_eq!(both(PY_WRAPPED, PY_BASE, &py), None);
+        let ts = TS_WRAPPED.replace("  function f", "  /* init */ setup();\n  function f");
+        assert_eq!(both(TS_WRAPPED, TS_BASE, &ts), None);
+        // A real comment there moves along.
+        let doc = |pad: &str, s: &str| {
+            s.replace(
+                &format!("{pad}function f"),
+                &format!("{pad}/**\n{pad} * Doc.\n{pad} */\n{pad}function f"),
+            )
+        };
+        assert_eq!(
+            both(TS_WRAPPED, TS_BASE, &doc("  ", TS_WRAPPED)),
+            Some(doc("", TS_BASE))
+        );
+    }
+
+    #[test]
+    fn multiline_strings_cases() {
+        let two = "x = \"\"\"a\n'b\"\"\" + '''c\nd'''\n";
+        let cases: [(&str, bool, Option<&[&str]>); 13] = [
+            ("x = 'a' + \"b\"\n", true, Some(&[])),
+            (two, true, Some(&["\"\"\"a\n'b\"\"\"", "'''c\nd'''"])),
+            ("# it's \"\"\"\nx = 1\n", true, Some(&[])),
+            ("x = 'a\\\n  b'\n", true, Some(&["'a\\\n  b'"])),
+            ("x = 'a\\\r\n  b'\r\n", true, Some(&["'a\\\r\n  b'"])),
+            (
+                "x = \"\"\"\\\"\"\"\n\"\"\"\n",
+                true,
+                Some(&["\"\"\"\\\"\"\"\n\"\"\""]),
+            ),
+            ("x = \"\"\"a\n", true, None),
+            (
+                "x = `é\n${g(`b\n${{}}`, '}')}\n`;\n",
+                false,
+                Some(&["`é\n${g(`b\n${{}}`, '}')}\n`"]),
+            ),
+            ("x = `a\n", false, None),
+            ("// `\n/* ` it's\n */ x = `a`;\n", false, Some(&[])),
+            ("<p>don't</p>\n<p>'</p>\n", false, Some(&[])),
+            ("/* a", false, None),
+            ("x = \"a\\", false, Some(&[])),
+        ];
+        for (text, python, want) in cases {
+            let found = multiline_strings(text, python);
+            let found: Option<Vec<&str>> = found.map(|v| v.into_iter().map(|r| &text[r]).collect());
+            assert_eq!(found.as_deref(), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn first_code_cases() {
+        let cases = [
+            ("\n# a\n@b\n// c\ndef f():\n", Some(4)),
+            ("/* a\n b\n * c */\nf()\n", Some(3)),
+            ("/* a */ f()\n", Some(0)),
+            ("/* a\n */ f()\n", Some(1)),
+            ("/* a */ /* b */ // c\n", None),
+            ("*a, b = c\n", Some(0)),
+            ("/* a\n", None),
+        ];
+        for (text, want) in cases {
+            let lines: Vec<&str> = text.split_inclusive('\n').collect();
+            assert_eq!(first_code(&lines), want, "{text}");
+        }
+    }
+
     #[test]
     fn self_contained_cases() {
+        let self_contained = |text: &str, at: &str, names: &[&str; 3]| {
+            let lines: Vec<&str> = text.split_inclusive('\n').collect();
+            super::self_contained(&lines, &vec![false; lines.len()], at, names)
+        };
         let names = ["f"; 3];
         let yes = [
             ("def f():\n    return 1\n", ""),
