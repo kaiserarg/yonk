@@ -39,6 +39,7 @@
 //! [`MAX_FILE_BYTES`] yields an empty list: a missed heads-up is fine, a
 //! crash is not.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -164,7 +165,8 @@ pub fn contract_changes(
             .filter(|e| e.kind != EntityKind::Interstitial)
             .collect()
     };
-    let (old_e, new_e) = (named(old.entities), named(new.entities));
+    let (old_e, mut new_e) = (named(old.entities), named(new.entities));
+    align_kinds(&old_e, &mut new_e);
     Ok(diff(lang, base, tip, &old_e, &new_e, &old_c, &new_c))
 }
 
@@ -190,6 +192,43 @@ fn family(lang: Language) -> Option<Family> {
         Some(Family::Java)
     } else {
         None
+    }
+}
+
+/// Give a tip entity the kind its name has in base, when each version
+/// declares the name as one kind only. The matcher keys on kind and name, but
+/// the kind follows the layout (a comment after the member of a TypeScript
+/// interface makes it a `Type` instead of a `Class`): without this the entity
+/// reads as gone, and may be paired as a rename of its unrelated neighbour.
+fn align_kinds(old: &[Entity], new: &mut [Entity]) {
+    fn kinds(es: &[Entity]) -> HashMap<&str, Option<EntityKind>> {
+        let mut map = HashMap::with_capacity(es.len());
+        for e in es {
+            map.entry(e.name.as_str())
+                .and_modify(|k| {
+                    if *k != Some(e.kind) {
+                        *k = None;
+                    }
+                })
+                .or_insert(Some(e.kind));
+        }
+        map
+    }
+    let old = kinds(old);
+    let aligned: Vec<Option<EntityKind>> = {
+        let now = kinds(new);
+        new.iter()
+            .map(|e| {
+                let name = e.name.as_str();
+                now.get(name).copied().flatten()?;
+                old.get(name).copied().flatten()
+            })
+            .collect()
+    };
+    for (e, kind) in new.iter_mut().zip(aligned) {
+        if let Some(kind) = kind {
+            e.kind = kind;
+        }
     }
 }
 
@@ -579,16 +618,25 @@ fn text<'a>(n: Node, src: &'a str) -> &'a str {
 }
 
 /// The leaf tokens of `node`, comments dropped, joined by single spaces:
-/// equal for two texts that differ only in whitespace and comments.
+/// equal for two texts that differ only in whitespace, comments and a
+/// trailing comma that means nothing ([`trailing_comma`]). A string or other
+/// literal is one token, exactly as written: whitespace in it counts, and
+/// some grammars give its text no node.
 /// Iterative, so a deeply nested type can't overflow the stack.
 fn tokens(node: Node, src: &str) -> String {
     let mut out = String::new();
+    // Where the ignored commas of the open lists start, innermost last.
+    let mut ignored: Vec<usize> = Vec::new();
     let mut c = node.walk();
     'walk: loop {
         let n = c.node();
         let comment = is_comment(n.kind());
-        if !comment && n.child_count() == 0 {
-            let t = text(n, src).trim();
+        let literal = is_literal(n.kind());
+        if n.kind() == "," && ignored.last() == Some(&n.start_byte()) {
+            ignored.pop();
+        } else if !comment && (literal || n.child_count() == 0) {
+            let t = text(n, src);
+            let t = if literal { t } else { t.trim() };
             if !t.is_empty() {
                 if !out.is_empty() {
                     out.push(' ');
@@ -596,8 +644,11 @@ fn tokens(node: Node, src: &str) -> String {
                 out.push_str(t);
             }
         }
-        if !comment && c.goto_first_child() {
-            continue;
+        if !comment && !literal {
+            ignored.extend(trailing_comma(n));
+            if c.goto_first_child() {
+                continue;
+            }
         }
         loop {
             if c.depth() == 0 {
@@ -612,6 +663,31 @@ fn tokens(node: Node, src: &str) -> String {
         }
     }
     out
+}
+
+/// Where the comma after the last entry of `list` starts, if it means
+/// nothing: in type parameters and arguments, parameter lists (a Go result
+/// too) and a Rust `where` clause. Not in a tuple, where `(u8,)` is not
+/// `(u8)`.
+fn trailing_comma(list: Node) -> Option<usize> {
+    if !matches!(
+        list.kind(),
+        "type_parameters"
+            | "type_parameter_list"
+            | "type_arguments"
+            | "formal_parameters"
+            | "parameters"
+            | "parameter_list"
+            | "where_clause"
+    ) {
+        return None;
+    }
+    let mut c = list.walk();
+    let last = list
+        .children(&mut c)
+        .filter(|ch| !is_comment(ch.kind()) && !matches!(ch.kind(), ">" | "]" | ")"))
+        .last()?;
+    (last.kind() == ",").then(|| last.start_byte())
 }
 
 /// The declaration from `outer` up to `body` (or all of it), on one line,
@@ -638,9 +714,31 @@ fn head(outer: Node, body: Option<Node>, src: &str) -> String {
 }
 
 /// A comment node: `comment` in most grammars, `line_comment` and
-/// `block_comment` in Rust and Java.
+/// `block_comment` in Rust and Java. Python's `line_continuation` (a
+/// backslash line break) counts as one: it may stand anywhere and means
+/// nothing.
 fn is_comment(kind: &str) -> bool {
-    matches!(kind, "comment" | "line_comment" | "block_comment")
+    matches!(
+        kind,
+        "comment" | "line_comment" | "block_comment" | "line_continuation"
+    )
+}
+
+/// A string, character or regex literal, in any of the grammars read here.
+fn is_literal(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string"
+            | "template_string"
+            | "template_literal_type"
+            | "regex"
+            | "interpreted_string_literal"
+            | "raw_string_literal"
+            | "rune_literal"
+            | "string_literal"
+            | "char_literal"
+            | "character_literal"
+    )
 }
 
 fn named_children(n: Node) -> Vec<Node> {
@@ -926,6 +1024,7 @@ fn py_stmt(node: Node, src: &str, in_class: bool, out: &mut Vec<Contract>) {
                 .map_or_else(Vec::new, |ps| {
                     py_param_list(ps)
                         .into_iter()
+                        .filter(|p| !is_comment(p.node.kind()))
                         .map(|p| tokens(p.node, src))
                         .collect()
                 });
@@ -1506,6 +1605,43 @@ mod tests {
             "export function f() { return 1 }\n\nexport function g() { return 2 }\n",
             &[],
         ),
+        // From `tests/property_contract.rs`.
+        (
+            "whitespace in a string default",
+            "a.ts",
+            "function f(a = \"\", b = `x`) {}\n",
+            "function f(a = \" \", b = `x `) {}\n",
+            &[("f", Params)],
+        ),
+        (
+            "text beside an escape in a string default",
+            "a.ts",
+            "function f(a = \"a \\n\") {}\n",
+            "function f(a = \"a\\n\") {}\n",
+            &[("f", Params)],
+        ),
+        (
+            "whitespace in a string literal type",
+            "a.ts",
+            "interface U { a: \"x\" }\nfunction f(): \"x\" {}\n",
+            "interface U { a: \"x \" }\nfunction f(): \"x \" {}\n",
+            &[("U", Fields), ("f", ReturnType)],
+        ),
+        // The comment makes `User` an entity of another kind.
+        (
+            "comment on a field beside a renamed type",
+            "a.ts",
+            "interface User {\n  a: number;\n}\n\ninterface Order {\n  a: number;\n}\n",
+            "interface User {\n  a: number; // note\n}\n\ninterface Omega {\n  a: number;\n}\n",
+            &[("Order", Renamed)],
+        ),
+        (
+            "trailing comma in type parameters",
+            "a.ts",
+            "function f<T, U>() {}\n",
+            "function f<\n  T,\n  U, // last\n>() {}\n",
+            &[],
+        ),
     ];
 
     const PY: &[Case] = &[
@@ -1613,6 +1749,35 @@ mod tests {
             "def f(a):\n    return a\n",
             "@cache\ndef f(a):\n    return a\n",
             &[],
+        ),
+        // From `tests/property_contract.rs`.
+        (
+            "whitespace in a string default",
+            "a.py",
+            "def f(sep=\"\"):\n    pass\n",
+            "def f(sep=\" \"):\n    pass\n",
+            &[("f", Params)],
+        ),
+        (
+            "text beside an escape in a string default",
+            "a.py",
+            "def f(end=\"a\\n\"):\n    pass\n",
+            "def f(end=\"b\\n\"):\n    pass\n",
+            &[("f", Params)],
+        ),
+        (
+            "backslash line breaks",
+            "a.py",
+            "def f(a: int, b=1) -> int:\n    pass\n",
+            "def f( \\\n    a: \\\n    int, \\\n    b=1 \\\n    ) -> int:\n    pass\n",
+            &[],
+        ),
+        (
+            "a one-element tuple's comma counts",
+            "a.py",
+            "def f(a=(1)):\n    pass\n",
+            "def f(a=(1,)):\n    pass\n",
+            &[("f", Params)],
         ),
     ];
 
@@ -1722,6 +1887,28 @@ mod tests {
             "package p\n\n// F does it.\nfunc F(a int, /* the b */ b string) int {\n\treturn a // same\n}\n",
             &[],
         ),
+        // From `tests/property_contract.rs`.
+        (
+            "trailing comma in type parameters",
+            "a.go",
+            "package p\n\nfunc F[T any, U any]() {}\n",
+            "package p\n\nfunc F[\n\tT any,\n\tU any,\n]() {}\n",
+            &[],
+        ),
+        (
+            "trailing comma in type arguments and results",
+            "a.go",
+            "package p\n\nfunc F(a P[int, string]) (int, error) {}\n",
+            "package p\n\nfunc F(\n\ta P[\n\t\tint,\n\t\tstring,\n\t],\n) (\n\tint,\n\terror,\n) {}\n",
+            &[],
+        ),
+        (
+            "whitespace in a field tag",
+            "a.go",
+            "package p\n\ntype S struct {\n\tA int \"a\\n\"\n}\n",
+            "package p\n\ntype S struct {\n\tA int \"b\\n\"\n}\n",
+            &[("S", Fields)],
+        ),
     ];
 
     fn run(cases: &[Case]) {
@@ -1748,6 +1935,21 @@ mod tests {
     #[test]
     fn go() {
         run(GO);
+    }
+
+    /// From `tests/property_contract.rs`: rustfmt's trailing commas.
+    #[test]
+    fn rust_trailing_commas() {
+        let base = "pub fn f<T, U>(a: Map<u8, T>) where T: Clone, U: Copy {}\n";
+        let tip = "pub fn f<\n    T,\n    U,\n>(\n    a: Map<\n        u8,\n        T,\n    >,\n)\nwhere\n    T: Clone,\n    U: Copy, // last\n{\n}\n";
+        assert_eq!(kinds("a.rs", base, tip), want(&[]));
+        let generic = "pub struct S<T, U> where T: Clone { pub a: Map<T, U> }\n";
+        let broken = "pub struct S<\n    T,\n    U,\n>\nwhere\n    T: Clone,\n{\n    pub a: Map<\n        T,\n        U,\n    >,\n}\n";
+        assert_eq!(kinds("a.rs", generic, broken), want(&[]));
+        // `(u8,)` is a tuple, `(u8)` is not.
+        let one = "pub fn f(a: (u8)) {}\n";
+        let tuple = "pub fn f(a: (u8,)) {}\n";
+        assert_eq!(kinds("a.rs", one, tuple), want(&[("f", Params)]));
     }
 
     #[test]
