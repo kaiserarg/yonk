@@ -137,13 +137,7 @@ struct Shape {
     edits: Vec<(u8, usize)>,
 }
 
-fn build(mut s: Shape) -> Case {
-    // Known false clean merge outside `moved.rs`: a move into a stub adds,
-    // deletes and renames nothing, so `merge.rs` returns git's line merge as
-    // `GitIdentical`, and git may put the edit in the near-copy.
-    if s.mover == Move::IntoStub {
-        s.near = None;
-    }
+fn build(s: Shape) -> Case {
     let f = def("f", (0..s.len).map(|i| format!("f{i}")));
     let mut body = f.body.clone();
     for (n, &(op, i)) in s.edits.iter().enumerate() {
