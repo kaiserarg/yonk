@@ -150,8 +150,16 @@ struct TestHistory {
     runs: Vec<Run>,
 }
 
+impl TestHistory {
+    /// Keep only the last [`WINDOW`] runs.
+    fn trim(&mut self) {
+        let extra = self.runs.len().saturating_sub(WINDOW);
+        self.runs.drain(..extra);
+    }
+}
+
 /// Pass/fail history of every tracked test.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct History {
     version: u32,
     /// Bumped on every record; orders tests by recency for eviction.
@@ -159,19 +167,29 @@ pub struct History {
     tests: BTreeMap<String, TestHistory>,
 }
 
+/// Same as [`History::new`]: a derived default would have version 0, which
+/// [`History::load`] rejects.
+impl Default for History {
+    fn default() -> Self {
+        History::new()
+    }
+}
+
 impl History {
     /// An empty history.
     pub fn new() -> Self {
         History {
             version: VERSION,
-            ..History::default()
+            clock: 0,
+            tests: BTreeMap::new(),
         }
     }
 
     /// Record one run of test `id`. Keeps the last [`WINDOW`] runs of the
     /// test and at most [`MAX_TESTS`] tests.
     pub fn record(&mut self, id: &str, outcome: Outcome, fingerprint: &str) {
-        self.clock += 1;
+        // Saturating: the clock comes from a file that may have been edited.
+        self.clock = self.clock.saturating_add(1);
         let clock = self.clock;
         let entry = match self.tests.get_mut(id) {
             Some(e) => e,
@@ -182,10 +200,7 @@ impl History {
             outcome,
             fingerprint: fingerprint.to_string(),
         });
-        if entry.runs.len() > WINDOW {
-            let extra = entry.runs.len() - WINDOW;
-            entry.runs.drain(..extra);
-        }
+        entry.trim();
         self.evict();
     }
 
@@ -254,13 +269,19 @@ impl History {
     }
 
     /// Load the history at `path`. Missing, unreadable, corrupt or
-    /// other-version files give an empty history.
+    /// other-version files give an empty history. Runs beyond the last
+    /// [`WINDOW`] of a test are dropped, as [`History::record`] does.
     pub fn load(path: &Path) -> History {
         let Ok(text) = std::fs::read_to_string(path) else {
             return History::new();
         };
         match serde_json::from_str::<History>(&text) {
-            Ok(h) if h.version == VERSION => h,
+            Ok(mut h) if h.version == VERSION => {
+                for test in h.tests.values_mut() {
+                    test.trim();
+                }
+                h
+            }
             _ => History::new(),
         }
     }
@@ -527,6 +548,45 @@ mod tests {
             std::fs::write(&path, bad).unwrap();
             assert!(History::load(&path).is_empty(), "{bad:?}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_history_survives_a_save() {
+        let dir = std::env::temp_dir().join(format!("yonk-flaky-default-{}", std::process::id()));
+        let path = history_path(&dir);
+        let mut h = History::default();
+        assert_eq!(h, History::new());
+        h.record("a", F, "x");
+        h.save(&path).unwrap();
+        assert_eq!(History::load(&path), h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edited_file_with_a_full_clock_or_too_many_runs() {
+        let dir = std::env::temp_dir().join(format!("yonk-flaky-edited-{}", std::process::id()));
+        let path = history_path(&dir);
+        // One flip, then WINDOW passes: the flip is outside the window.
+        let mut all = runs(&[(F, "a")]);
+        all.extend(runs(&[(P, "a"); WINDOW]));
+        let json = serde_json::json!({
+            "version": VERSION,
+            "clock": u64::MAX,
+            "tests": { "t": { "last_seen": 1, "runs": all } },
+        });
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json.to_string()).unwrap();
+
+        let mut h = History::load(&path);
+        assert_eq!(h.runs("t").len(), WINDOW);
+        let steady = Score {
+            reruns: WINDOW - 1,
+            flips: 0,
+        };
+        assert_eq!(h.score("t"), steady);
+        h.record("t", P, "a"); // must not overflow the clock
+        assert_eq!(h.score("t"), steady);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
