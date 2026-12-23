@@ -1851,6 +1851,7 @@ fn unbound_fallback(
 fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Merged {
     let mut out = Merged {
         text: String::with_capacity(ours.len() + theirs.len() + 64),
+        eol: "\n",
         conflicts: 0,
         conflicted: 0,
         conflicted_at: Vec::new(),
@@ -2988,6 +2989,8 @@ fn swap_sides(
 /// The merged text and its number of conflict blocks.
 struct Merged {
     text: String,
+    /// The line end [`push`] adds between units (see [`separator`]).
+    eol: &'static str,
     conflicts: usize,
     /// Named (non-interstitial) units that got a conflict block.
     conflicted: usize,
@@ -3040,7 +3043,7 @@ fn import_set(
     }
     match crate::imports::merge_imports(lang, b, o, t, [src.base, src.ours, src.theirs]) {
         Some(text) => {
-            push(&mut out.text, &text);
+            push(out, &text);
             out.import_sets += 1;
             true
         }
@@ -3278,6 +3281,7 @@ fn merge_units(
 ) -> Option<Merged> {
     let mut out = Merged {
         text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
+        eol: separator(src),
         conflicts: 0,
         conflicted: 0,
         conflicted_at: Vec::new(),
@@ -3527,13 +3531,13 @@ fn merge_units(
             // `promql/parser/ast.go`, in tests/fixtures/bench-wins) checked
             // this: git's conflict there comes only from where a leftover
             // blank line sits.
-            (_, Some(o), Some(t)) if o == t => push(&mut out.text, o),
+            (_, Some(o), Some(t)) if o == t => push(&mut out, o),
             // A shared line contains multiple definitions. The single-unit
             // heuristics in unit_merge could silently combine competing edits.
             (Some(b), Some(o), Some(t)) if c.base.is_some_and(|i| joined.contains(&i)) => {
                 let m = line_merge(b, o, t, opts);
                 out.conflicts += m.conflicts;
-                push(&mut out.text, &m.text);
+                push(&mut out, &m.text);
             }
             (Some(b), Some(o), Some(t)) if layout != Layout::Unmoved => {
                 // Merge the code, and take the leading blank lines from the
@@ -3548,7 +3552,7 @@ fn merge_units(
                     Layout::Ours { other_moved: false } if op == bp => tp,
                     _ => op,
                 };
-                push(&mut out.text, prefix);
+                push(&mut out, prefix);
                 if ob == tb || tb == bb {
                     out.text.push_str(ob);
                 } else if ob == bb {
@@ -3563,18 +3567,18 @@ fn merge_units(
             }
             (Some(b), Some(o), Some(t)) => {
                 if o == b {
-                    push(&mut out.text, t);
+                    push(&mut out, t);
                 } else if t == b {
-                    push(&mut out.text, o);
+                    push(&mut out, o);
                 } else if let Some((prefix, code)) = blank_lines_only(b, o, t) {
-                    push(&mut out.text, prefix);
+                    push(&mut out, prefix);
                     out.text.push_str(code);
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
                     let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
-                    push(&mut out.text, &m.text);
+                    push(&mut out, &m.text);
                 }
             }
             // Added on both sides with different text.
@@ -3604,7 +3608,7 @@ fn merge_units(
                         d.kind != EntityKind::Interstitial
                             && (d.ours.index.is_some() || d.theirs.index.is_some())
                     }) => {}
-            (None, Some(x), None) | (None, None, Some(x)) => push(&mut out.text, x),
+            (None, Some(x), None) | (None, None, Some(x)) => push(&mut out, x),
             // Deleted by theirs: fine if ours left its code alone. Its
             // leading blank lines don't count: they change with its
             // neighbours (a unit added, deleted or moved before it). Kept in another scope (moved
@@ -4444,11 +4448,30 @@ fn starts_mid_line(units: &[Entity], src: &str) -> bool {
 }
 
 /// Append `piece`, keeping units on separate lines.
-fn push(out: &mut String, piece: &str) {
-    if !piece.is_empty() && !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+fn push(out: &mut Merged, piece: &str) {
+    let text = &mut out.text;
+    if !piece.is_empty() && !text.is_empty() && !text.ends_with('\n') {
+        // A text cut inside a CRLF needs only its other half.
+        text.push_str(if text.ends_with('\r') { "\n" } else { out.eol });
     }
-    out.push_str(piece);
+    text.push_str(piece);
+}
+
+/// The line end [`push`] adds after a unit without one: CRLF when every line
+/// end in the three versions is CRLF, else LF.
+fn separator(src: Sources) -> &'static str {
+    let mut eol = "\n";
+    for line in [src.base, src.ours, src.theirs]
+        .into_iter()
+        .flat_map(|text| text.split_inclusive('\n'))
+    {
+        if line.ends_with("\r\n") {
+            eol = "\r\n";
+        } else if line.ends_with('\n') {
+            return "\n";
+        }
+    }
+    eol
 }
 
 /// Append a conflict block between two units, in `opts`' style and marker
@@ -4458,7 +4481,7 @@ fn push(out: &mut String, piece: &str) {
 fn conflict(out: &mut Merged, opts: &line::MergeOptions, base: &str, ours: &str, theirs: &str) {
     match narrow::narrow(opts, base, ours, theirs) {
         Some(m) => {
-            push(&mut out.text, &m.text);
+            push(out, &m.text);
             out.conflicts += m.conflicts;
         }
         None => {

@@ -2,7 +2,8 @@
 //! (bead yonk-yb2d): the delete wins. Any other edit to the deleted unit,
 //! even whitespace, still conflicts.
 
-use crate::merge::{merge_files_report, MergeOptions, MergeOutcome};
+use crate::matching::Sources;
+use crate::merge::{merge_files_report, separator, MergeOptions, MergeOutcome};
 use std::path::Path;
 
 fn run(path: &str, base: &str, ours: &str, theirs: &str) -> MergeOutcome {
@@ -165,4 +166,140 @@ fn delete_versus_a_real_edit_at_the_end_still_conflicts() {
     let deleted = "var a = 1;\n";
     assert!(run("a.js", base, edited, deleted).conflicts() > 0);
     assert!(run("a.js", base, deleted, edited).conflicts() > 0);
+}
+
+fn crlf(text: &str) -> String {
+    text.replace('\n', "\r\n")
+}
+
+/// `want` is the result for `ours` × `theirs`, `swapped` for the other order.
+struct Append {
+    name: &'static str,
+    path: &'static str,
+    base: &'static str,
+    ours: &'static str,
+    theirs: &'static str,
+    want: &'static str,
+    swapped: &'static str,
+}
+
+const GO_BOTH_APPEND: Append = Append {
+    name: "both append",
+    path: "a.go",
+    base: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}",
+    ours: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}\n\nfunc h() int {\n\treturn 3\n}",
+    theirs: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}\n\nfunc k() int {\n\treturn 4\n}",
+    want: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}\n\nfunc h() int {\n\treturn 3\n}\n\nfunc k() int {\n\treturn 4\n}",
+    swapped: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}\n\nfunc k() int {\n\treturn 4\n}\n\nfunc h() int {\n\treturn 3\n}",
+};
+
+const APPENDS: &[Append] = &[
+    Append {
+        name: "edit the last function, append another",
+        path: "a.go",
+        base: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}",
+        ours: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x + 5\n}",
+        theirs: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x\n}\n\nfunc h() int {\n\treturn 3\n}",
+        want: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x + 5\n}\n\nfunc h() int {\n\treturn 3\n}",
+        swapped: "package a\n\nfunc f() int {\n\treturn 1\n}\n\nfunc g() int {\n\tx := 2\n\treturn x + 5\n}\n\nfunc h() int {\n\treturn 3\n}",
+    },
+    GO_BOTH_APPEND,
+    Append {
+        name: "edit the last function, append another",
+        path: "a.ts",
+        base: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  const x = 2;\n  return x;\n}",
+        ours: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  const x = 2;\n  return x + 5;\n}",
+        theirs: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  const x = 2;\n  return x;\n}\n\nexport function h(): number {\n  return 3;\n}",
+        want: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  const x = 2;\n  return x + 5;\n}\n\nexport function h(): number {\n  return 3;\n}",
+        swapped: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  const x = 2;\n  return x + 5;\n}\n\nexport function h(): number {\n  return 3;\n}",
+    },
+    Append {
+        name: "both append",
+        path: "a.ts",
+        base: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}",
+        ours: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n\nexport function h(): number {\n  return 3;\n}",
+        theirs: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n\nexport function k(): number {\n  return 4;\n}",
+        want: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n\nexport function h(): number {\n  return 3;\n}\n\nexport function k(): number {\n  return 4;\n}",
+        swapped: "export function f(): number {\n  return 1;\n}\n\nexport function g(): number {\n  return 2;\n}\n\nexport function k(): number {\n  return 4;\n}\n\nexport function h(): number {\n  return 3;\n}",
+    },
+    Append {
+        name: "edit the last function, append another",
+        path: "a.py",
+        base: "def f():\n    return 1\n\n\ndef g():\n    x = 2\n    y = x\n    return y",
+        ours: "def f():\n    return 1\n\n\ndef g():\n    x = 5\n    y = x\n    return y",
+        theirs: "def f():\n    return 1\n\n\ndef g():\n    x = 2\n    y = x\n    return y\n\n\ndef h():\n    return 3",
+        want: "def f():\n    return 1\n\n\ndef g():\n    x = 5\n    y = x\n    return y\n\n\ndef h():\n    return 3",
+        swapped: "def f():\n    return 1\n\n\ndef g():\n    x = 5\n    y = x\n    return y\n\n\ndef h():\n    return 3",
+    },
+    Append {
+        name: "both append",
+        path: "a.py",
+        base: "def f():\n    return 1\n\n\ndef g():\n    return 2",
+        ours: "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3",
+        theirs: "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef k():\n    return 4",
+        want: "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return 3\n\n\ndef k():\n    return 4",
+        swapped: "def f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef k():\n    return 4\n\n\ndef h():\n    return 3",
+    },
+];
+
+impl Append {
+    /// Merge in both orders with `eol` applied to every input, and check
+    /// against `want` applied to both expected results.
+    fn check(&self, eol: fn(&str) -> String, want: fn(&str) -> String) {
+        let (b, o, t) = (eol(self.base), eol(self.ours), eol(self.theirs));
+        for (ours, theirs, expected) in [(&o, &t, self.want), (&t, &o, self.swapped)] {
+            assert_eq!(
+                run(self.path, &b, ours, theirs),
+                MergeOutcome::Clean(want(expected)),
+                "{} {}: {ours:?} {theirs:?}",
+                self.path,
+                self.name
+            );
+        }
+    }
+}
+
+/// A unit that was last, with no final newline, gets the file's own line end
+/// when another unit follows it in the result (bead yonk-gv1i).
+#[test]
+fn appending_after_no_final_newline_in_an_lf_file() {
+    for case in APPENDS {
+        case.check(str::to_owned, str::to_owned);
+    }
+}
+
+#[test]
+fn appending_after_no_final_newline_keeps_crlf() {
+    for case in APPENDS {
+        case.check(crlf, crlf);
+    }
+}
+
+/// A file that mixes line ends still gets a bare LF there.
+#[test]
+fn appending_after_no_final_newline_in_a_mixed_file_adds_lf() {
+    fn mixed(text: &str) -> String {
+        crlf(text).replacen("\r\n", "\n", 1)
+    }
+    fn want(text: &str) -> String {
+        let last = text.rfind("}\n\nfunc").expect("two functions");
+        let (head, tail) = text.split_at(last);
+        format!("{}{}", mixed(head), crlf(tail).replacen("\r\n", "\n", 1))
+    }
+    GO_BOTH_APPEND.check(mixed, want);
+}
+
+#[test]
+fn separator_is_crlf_only_when_every_line_end_is() {
+    for (name, base, ours, theirs, want) in [
+        ("all LF", "a\nb", "a\nc", "a\nd", "\n"),
+        ("all CRLF", "a\r\nb", "a\r\nc", "a\r\nd", "\r\n"),
+        ("one LF side", "a\r\nb", "a\r\nc", "a\nd", "\n"),
+        ("one mixed side", "a\r\nb", "a\r\nb\nc", "a\r\nd", "\n"),
+        ("no line ends", "a", "", "b", "\n"),
+        ("CRLF where there are any", "", "a", "a\r\nb", "\r\n"),
+        ("a lone CR is no line end", "a\rb", "a\r", "b", "\n"),
+    ] {
+        assert_eq!(separator(Sources { base, ours, theirs }), want, "{name}");
+    }
 }
