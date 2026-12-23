@@ -167,17 +167,19 @@ pub fn resolve_agent_id(
         .unwrap_or_else(|| top.to_string_lossy().into_owned())
 }
 
-/// The file name (without `.jsonl`) of an agent's queue. Simple ids are used
-/// as-is; any other id (a worktree path, say) is reduced to safe characters
-/// and suffixed with a hash of the full id, so distinct ids never share a
-/// file and no id can escape the queue directory.
+/// The file name (without `.jsonl`) of an agent's queue. Simple lowercase ids
+/// are used as-is; any other id (a worktree path, say) is reduced to safe
+/// characters and suffixed with a hash of the full id, so distinct ids never
+/// share a file and no id can escape the queue directory. An id with an
+/// uppercase letter is hashed too: on a case-insensitive file system (macOS,
+/// Windows) `Agent-B.jsonl` and `agent-b.jsonl` are the same file.
 pub fn queue_file_stem(agent: &str) -> String {
     let plain = !agent.is_empty()
         && agent.len() <= MAX_PLAIN_NAME
         && !agent.starts_with('.')
-        && agent
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        && agent.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        });
     if plain {
         return agent.to_string();
     }
@@ -348,10 +350,10 @@ impl Queue {
 }
 
 /// One line of a queue file: a note, or a line kept as it was because it
-/// does not parse.
+/// does not parse. Raw lines are bytes, since they may not be UTF-8.
 enum Line {
     Note(Box<Note>),
-    Raw(String),
+    Raw(Vec<u8>),
 }
 
 /// The lines of the queue file at `path`; a missing file has none. Blank
@@ -362,13 +364,12 @@ fn load(path: &Path) -> Result<Vec<Line>, QueueError> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_err(path)(e)),
     };
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| match serde_json::from_str::<Note>(l) {
+    Ok(bytes
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+        .map(|l| match serde_json::from_slice::<Note>(l) {
             Ok(n) => Line::Note(Box::new(n)),
-            Err(_) => Line::Raw(l.to_string()),
+            Err(_) => Line::Raw(l.to_vec()),
         })
         .collect())
 }
@@ -395,7 +396,7 @@ fn write_atomic(path: &Path, lines: &[Line]) -> Result<(), QueueError> {
     for l in lines {
         match l {
             Line::Note(n) => serde_json::to_writer(&mut buf, n).map_err(QueueError::Encode)?,
-            Line::Raw(s) => buf.extend_from_slice(s.as_bytes()),
+            Line::Raw(raw) => buf.extend_from_slice(raw),
         }
         buf.push(b'\n');
     }
@@ -638,6 +639,32 @@ mod tests {
     }
 
     #[test]
+    fn bad_lines_are_kept_byte_for_byte() {
+        let (_dir, q) = queue("bytes");
+        let n1 = note("agent-b", "a::f", "b::g", 1);
+        q.enqueue(std::slice::from_ref(&n1)).unwrap();
+        let path = q.file_for("agent-b");
+        // Not UTF-8, and ending in a carriage return.
+        let bad = b"\xff{bad\r\n";
+        let has_bad = || {
+            let bytes = fs::read(&path).unwrap();
+            bytes.windows(bad.len()).any(|w| w == bad)
+        };
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.extend_from_slice(bad);
+        fs::write(&path, bytes).unwrap();
+        let n2 = note("agent-b", "a::f", "b::h", 2);
+        assert_eq!(q.enqueue(std::slice::from_ref(&n2)).unwrap(), 1);
+        assert!(has_bad(), "kept by enqueue");
+        assert_eq!(q.mark_delivered("agent-b", &[&n1.id], 3).unwrap(), 1);
+        assert!(has_bad(), "kept by mark_delivered");
+        assert_eq!(q.pending("agent-b").unwrap(), vec![n2]);
+        assert_eq!(q.prune(0).unwrap(), 0);
+        assert!(!has_bad(), "dropped by prune");
+        assert_eq!(q.notes("agent-b").unwrap().len(), 2);
+    }
+
+    #[test]
     fn prune_drops_old_notes_in_every_queue() {
         let (_dir, q) = queue("prune");
         assert_eq!(q.prune(100).unwrap(), 0, "no queue dir yet");
@@ -738,6 +765,19 @@ mod tests {
             assert!(stems.insert(stem), "{id:?} collides");
         }
         assert!(queue_file_stem("/home/user/wt/yonk-dff.28.2").contains("yonk-dff"));
+    }
+
+    #[test]
+    fn ids_differing_only_in_case_get_distinct_files() {
+        // One file on a case-insensitive file system would mix the queues.
+        for (a, b) in [("Agent-B", "agent-b"), ("WT", "wt"), ("wT", "Wt")] {
+            assert_ne!(
+                queue_file_stem(a).to_ascii_lowercase(),
+                queue_file_stem(b).to_ascii_lowercase(),
+                "{a} and {b}"
+            );
+        }
+        assert_eq!(queue_file_stem("agent-b"), "agent-b");
     }
 
     #[test]
