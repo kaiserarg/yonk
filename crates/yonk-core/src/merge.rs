@@ -1158,10 +1158,12 @@ fn mixed_version(
 /// units ([`own_code_kept`]); looking for base's text in the new unit is not
 /// enough, as a Python body has no closer and still holds it after an append.
 ///
-/// The unit of an empty class or `impl` ends before its closer, so its core is
-/// cut there. When only the code folded before such a container changed beside
-/// its delete, git's result also has to hold every definition in its scope
-/// (`placed`): git may match the bare closers of two containers.
+/// The unit of an empty class or `impl` ends before its closer, so no core
+/// fits in it, and code folded before the container counts as an edit of it.
+/// A result caught that way is trusted after all if nothing is wrong with the
+/// container's header read as its core (`clip` in [`caught_reading`]) and the
+/// result holds every definition in its scope (`placed`): git may match the
+/// bare closers of two containers, and graft a member onto the wrong one.
 #[allow(clippy::too_many_arguments)]
 fn entity_caught(
     changes: &[EntityChange],
@@ -1171,6 +1173,82 @@ fn entity_caught(
     opts: &line::MergeOptions,
     loose_kept: &dyn Fn(&str) -> bool,
     placed: &dyn Fn(&str, &HashMap<&str, &str>) -> bool,
+    merged: &str,
+) -> bool {
+    let caught = |clip| caught_reading(changes, units, src, cores, opts, loose_kept, clip, merged);
+    if !caught(false) {
+        return false;
+    }
+    let trusted = !caught(true) && placed(merged, &renamed_containers(changes, units));
+    #[cfg(test)]
+    if trusted {
+        TRUSTED_EMPTY.set(true);
+    }
+    !trusted
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether [`entity_caught`] trusted a result for its `clip` reading.
+    static TRUSTED_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The containers a side renamed: their new name to their name in base. The
+/// matcher also pairs a deleted container with an unrelated new one, so a
+/// rename has to keep every member, of which there must be some (an empty
+/// container has nothing to tell it by), and to replace the old name with one
+/// base doesn't have.
+fn renamed_containers<'a>(
+    changes: &[EntityChange],
+    units: [&'a [Entity]; 3],
+) -> HashMap<&'a str, &'a str> {
+    fn members<'e>(units: &'e [Entity], of: &str) -> HashSet<&'e str> {
+        units
+            .iter()
+            .filter(|e| e.kind != EntityKind::Interstitial)
+            .filter_map(|e| family(&e.name).rsplit_once('.'))
+            .filter(|(scope, _)| *scope == of)
+            .map(|(_, member)| member)
+            .collect()
+    }
+    let class = |units: &'a [Entity], i: Option<usize>| {
+        let e = units.get(i?)?;
+        (e.kind == EntityKind::Class).then(|| family(&e.name))
+    };
+    let has = |units: &[Entity], name: &str| units.iter().any(|e| family(&e.name) == name);
+    let mut renamed = HashMap::new();
+    for c in changes {
+        let Some(was) = class(units[0], c.base) else {
+            continue;
+        };
+        for (side, i) in [(units[1], c.ours.index), (units[2], c.theirs.index)] {
+            let Some(now) = class(side, i).filter(|now| *now != was) else {
+                continue;
+            };
+            let kept = members(units[0], was);
+            if !kept.is_empty()
+                && kept.is_subset(&members(side, now))
+                && !has(side, was)
+                && !has(units[0], now)
+            {
+                renamed.insert(now, was);
+            }
+        }
+    }
+    renamed
+}
+
+/// [`entity_caught`] for one reading of an empty container's unit: with
+/// `clip`, its core is cut at the unit's end; without, it has no core.
+#[allow(clippy::too_many_arguments)]
+fn caught_reading(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    cores: &[Vec<std::ops::Range<usize>>; 3],
+    opts: &line::MergeOptions,
+    loose_kept: &dyn Fn(&str) -> bool,
+    clip: bool,
     merged: &str,
 ) -> bool {
     /// A side's units, text, cores and index in a change.
@@ -1184,23 +1262,18 @@ fn entity_caught(
         let e = side.0.get(i)?;
         Some((e, side.1.get(e.span.clone())?))
     }
-    /// The first definition that starts in `unit`.
-    fn core_range<'a>(side: Side<'a>, unit: &Entity) -> Option<&'a std::ops::Range<usize>> {
-        let first = side.2.partition_point(|r| r.start < unit.span.start);
-        side.2.get(first).filter(|r| r.start < unit.span.end)
-    }
     /// The definition's own code in `unit`: from its header to its end, or
-    /// to the unit's when that comes first (an empty container's closer is
-    /// not in its unit).
-    fn core_of<'a>(side: Side<'a>, unit: &Entity) -> Option<&'a str> {
-        let r = core_range(side, unit)?;
+    /// with `clip` to the unit's when that comes first.
+    fn code_in<'a>(side: Side<'a>, unit: &Entity, clip: bool) -> Option<&'a str> {
+        let first = side.2.partition_point(|r| r.start < unit.span.start);
+        let r = side.2[first..]
+            .iter()
+            .take_while(|r| r.start < unit.span.end)
+            .find(|r| clip || r.end <= unit.span.end)?;
         let code = side.1.get(r.start..r.end.min(unit.span.end))?;
         Some(from_header(code, short_name(&unit.name)))
     }
-    /// Whether that definition ends after its unit.
-    fn cut(side: Side, unit: &Entity) -> bool {
-        core_range(side, unit).is_some_and(|r| r.end > unit.span.end)
-    }
+    let core_of = |side, unit: &Entity| code_in(side, unit, clip);
     let base: Side = (units[0], src.base, &cores[0], |c| c.base);
     let ours: Side = (units[1], src.ours, &cores[1], |c| c.ours.index);
     let theirs: Side = (units[2], src.theirs, &cores[2], |c| c.theirs.index);
@@ -1263,9 +1336,9 @@ fn entity_caught(
             if unit.kind == EntityKind::Interstitial {
                 continue;
             }
-            // A cut core (an empty container's header) says too little here.
-            let cores = [(base, unit), (ours, oe), (theirs, te)]
-                .map(|(side, e)| core_of(side, e).filter(|_| !cut(side, e)));
+            // An empty container's header says too little here.
+            let cores =
+                [(base, unit), (ours, oe), (theirs, te)].map(|(side, e)| code_in(side, e, false));
             let [b, o, t] = [(cores[0], was), (cores[1], ot), (cores[2], tt)]
                 .map(|(core, whole)| core.unwrap_or(whole).trim());
             let want = if o == b && t == b {
@@ -1292,46 +1365,6 @@ fn entity_caught(
             .any(|(code, n)| merged.matches(&code).count() < n)
             || !loose_kept(merged)
         {
-            return true;
-        }
-    }
-    // An empty container whose unit no side has as it was: its header alone
-    // can't tell whether git kept the code around it in the right scope.
-    let emptied_beside_change = changes.iter().any(|c| {
-        let Some((unit, was)) = c.base.and_then(|i| text_of(base, i)) else {
-            return false;
-        };
-        let sides = [
-            c.ours.index.and_then(|i| text_of(ours, i)),
-            c.theirs.index.and_then(|i| text_of(theirs, i)),
-        ];
-        unit.kind == EntityKind::Class
-            && cut(base, unit)
-            && sides.iter().any(Option::is_some)
-            && sides
-                .iter()
-                .all(|s| s.map_or(true, |(_, now)| !now.contains(was)))
-    });
-    if emptied_beside_change {
-        // Containers a side renamed, by their new name.
-        let mut renamed = HashMap::new();
-        for c in changes {
-            let Some((was, _)) = c.base.and_then(|i| text_of(base, i)) else {
-                continue;
-            };
-            for (now, _) in [(ours, c.ours.index), (theirs, c.theirs.index)]
-                .into_iter()
-                .filter_map(|(side, i)| text_of(side, i?))
-            {
-                let class = [was, now].iter().all(|e| e.kind == EntityKind::Class);
-                if class && !same(now, was) {
-                    renamed.insert(family(&now.name), family(&was.name));
-                }
-            }
-        }
-        // The matcher can also pair an empty container with an unrelated new
-        // one, so either reading of the names will do.
-        if !placed(merged, &HashMap::new()) && (renamed.is_empty() || !placed(merged, &renamed)) {
             return true;
         }
     }
@@ -9736,7 +9769,7 @@ function defineGetter(obj, name, getter) {
 
             /// Per item, 0-2 keep, 3 edit a line (an empty container gets a
             /// member), 4-5 delete, 6 rename, 7 add a definition after it,
-            /// 8 add one before it, 9 append a member.
+            /// 8 add one before it, 9 append a member, 10 replace it with one.
             fn edit(items: &[Item], ops: &[(u8, u8)], side: &str) -> Edited {
                 let mut out = Edited {
                     kept: vec![],
@@ -9768,6 +9801,12 @@ function defineGetter(obj, name, getter) {
                         }
                         4 | 5 => {
                             out.kept.push(None);
+                            continue;
+                        }
+                        10 => {
+                            out.kept.push(None);
+                            out.file.push(new.clone());
+                            out.added.push(new);
                             continue;
                         }
                         6 => item.name = format!("{}_{side}", item.name),
@@ -9864,7 +9903,9 @@ function defineGetter(obj, name, getter) {
             }
 
             /// Known gap with another cause, on main before yonk-0qhx7: a false
-            /// clean merge. One side changed a container with members that
+            /// clean merge. Only for results that don't rest on the trust in
+            /// empty containers (`TRUSTED_EMPTY`), which are those main had
+            /// before; it never excuses one that does. One side changed a container with members that
             /// the other deleted while adding or renaming another container,
             /// or keeping another `impl` of that name: the change can land
             /// in the other container.
@@ -9881,6 +9922,28 @@ function defineGetter(obj, name, getter) {
                             && (new || copies > 1)
                             && b.kept[i].is_none()
                             && a.kept[i].as_ref().is_some_and(|k| k != item)
+                    })
+                })
+            }
+
+            /// Known gap, also older and excused the same way: a false clean
+            /// merge without any empty container. One side appended a member
+            /// to a container and deleted the item after it, and the other
+            /// added a container between the two: the member can land there.
+            fn appended_beside_added(lang: Lang, base: &[Item], o: &Edited, t: &Edited) -> bool {
+                let container = |i: &Item| i.func.is_none() || lang == Lang::Java;
+                [(o, t), (t, o)].into_iter().any(|(a, b)| {
+                    (1..base.len()).any(|i| {
+                        let appended = a.kept[i - 1]
+                            .as_ref()
+                            .is_some_and(|k| k.members.len() > base[i - 1].members.len());
+                        let after = b.kept[i - 1].as_ref().and_then(|k| {
+                            let at = b.file.iter().position(|f| f == k)?;
+                            b.file.get(at + 1)
+                        });
+                        appended
+                            && a.kept[i].is_none()
+                            && after.is_some_and(|f| container(f) && b.added.contains(f))
                     })
                 })
             }
@@ -9912,7 +9975,7 @@ function defineGetter(obj, name, getter) {
             type Case = (Lang, bool, Vec<(u8, bool)>, Vec<(u8, u8)>, Vec<(u8, u8)>);
 
             fn cases() -> impl Strategy<Value = Case> {
-                let ops = || proptest::collection::vec((0u8..10, any::<u8>()), 5);
+                let ops = || proptest::collection::vec((0u8..11, any::<u8>()), 5);
                 (
                     prop_oneof![Just(Lang::Ts), Just(Lang::Java), Just(Lang::Rust)],
                     any::<bool>(),
@@ -9948,7 +10011,7 @@ function defineGetter(obj, name, getter) {
                 let lang = *lang;
                 let units = items(lang, kinds);
                 let (o, t) = (edit(&units, o_ops, "o"), edit(&units, t_ops, "t"));
-                if ambiguous(&units, &o, &t) || grafted(lang, &units, &o, &t) {
+                if ambiguous(&units, &o, &t) {
                     return Ok((false, false));
                 }
                 let base = render(lang, &units, *blank);
@@ -9965,7 +10028,9 @@ function defineGetter(obj, name, getter) {
                     prop_assert_eq!(real, myers.is_clean());
                 }
                 let hist = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+                TRUSTED_EMPTY.set(false);
                 let r = run(lang.path(), &base, &ours, &theirs);
+                let trusted = TRUSTED_EMPTY.get();
                 let files = format!(
                     "{:?}\n--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
                     r.strategy,
@@ -9976,14 +10041,17 @@ function defineGetter(obj, name, getter) {
                     && [&o, &t]
                         .iter()
                         .any(|s| renamed_with_members(lang, &units, s));
-                if clean && !known {
+                let known = known
+                    || grafted(lang, &units, &o, &t)
+                    || appended_beside_added(lang, &units, &o, &t);
+                if clean && (trusted || !known) {
                     prop_assert!(want.is_some(), "clean although the edits clash: {files}");
                     let mut got = summary(lang, r.outcome.text());
                     // Known gap, also older: git's own clean text can bring
                     // an empty container back that one side deleted, when
                     // the other rewrote the code around it. Nothing is lost.
                     if let (true, Some(got), Some(want)) =
-                        (r.outcome.text() == myers.text, &mut got, &want)
+                        (!trusted && r.outcome.text() == myers.text, &mut got, &want)
                     {
                         for (i, item) in units.iter().enumerate() {
                             let only = Item::container(item.name.clone(), 0);
@@ -10106,6 +10174,24 @@ function defineGetter(obj, name, getter) {
                         let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
                         // Git is clean and right, and so is Yonk.
                         assert_eq!(check(&case).unwrap(), (true, true), "{case:?}");
+                    }
+                }
+            }
+
+            /// A container and the empty one after it replaced by another, beside
+            /// a member the other side appended to the first: git grafts the
+            /// member onto the new container, and no known gap excuses it.
+            #[test]
+            fn graft_beside_a_deleted_empty_container_conflicts() {
+                let kinds = vec![(3, false), (1, false)];
+                // Append a member, add a container; replace with one, delete.
+                let (a, b) = (vec![(9, 0), (8, 2)], vec![(10, 2), (4, 0)]);
+                for lang in [Lang::Ts, Lang::Java, Lang::Rust] {
+                    for blank in [false, true] {
+                        for (o, t) in [(&a, &b), (&b, &a)] {
+                            let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
+                            assert_eq!(check(&case).unwrap(), (false, false), "{case:?}");
+                        }
                     }
                 }
             }

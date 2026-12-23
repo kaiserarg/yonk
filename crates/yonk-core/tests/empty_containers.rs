@@ -271,3 +271,59 @@ fn one_line_empty_impl() {
         assert_eq!(defs("x.rs", &text), defs("x.rs", &want), "{text}");
     }
 }
+
+/// Both orders conflict: the members one side added must not land in the
+/// unrelated container the other side put in the place of theirs.
+fn assert_conflict(path: &str, [base, a, b]: [&str; 3]) {
+    assert_eq!(
+        merge(path, [base, a, b]),
+        [None, None],
+        "{path}\n--- base\n{base}--- a\n{a}--- b\n{b}"
+    );
+}
+
+/// `K1` and the empty `K2` deleted, with an unrelated `Nt` added, against a
+/// member appended to `K1` and a container added after it.
+#[test]
+fn a_member_never_lands_in_a_new_container_beside_a_deleted_empty_one() {
+    for lang in &LANGS {
+        // `trait` is Rust's other container.
+        for keyword in [lang.keyword, "trait"] {
+            if keyword == "trait" && lang.keyword != "impl" {
+                continue;
+            }
+            for sep in ["", "\n"] {
+                let c =
+                    |k: &str, m: &[&str]| (lang.container)(k, m).replacen(lang.keyword, keyword, 1);
+                let k2 = c("K2", &[]);
+                let base = [c("K1", &["a0", "a1"]), k2.clone()].join(sep);
+                let ours = [c("K1", &["a0", "a1", "ao"]), c("Nz", &["z"]), k2].join(sep);
+                assert_conflict(lang.path, [&base, &ours, &c("Nt", &["nt0"])]);
+            }
+        }
+    }
+}
+
+/// The same with an empty `K0` before `K1` that both sides keep: one edits the
+/// comment above it, the other gives it a member.
+#[test]
+fn a_member_never_lands_in_a_new_container_after_a_filled_empty_one() {
+    for lang in &LANGS {
+        for keyword in [lang.keyword, "trait"] {
+            if keyword == "trait" && lang.keyword != "impl" {
+                continue;
+            }
+            for sep in ["", "\n"] {
+                let c =
+                    |k: &str, m: &[&str]| (lang.container)(k, m).replacen(lang.keyword, keyword, 1);
+                let file = |comment: &str, k0: &[&str], next: String| {
+                    format!("// {comment}\n{}", [c("K0", k0), next].join(sep))
+                };
+                let base = file("c", &[], c("K1", &["a0", "a1"]));
+                let ours = file("c, edited", &[], c("K1", &["a0", "a1", "ao"]));
+                let theirs = file("c", &["k"], c("Nt", &["nt0"]));
+                assert_conflict(lang.path, [&base, &ours, &theirs]);
+            }
+        }
+    }
+}
