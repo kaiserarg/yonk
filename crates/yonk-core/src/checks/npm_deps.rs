@@ -712,7 +712,8 @@ fn specifier<'a>(node: Node, src: &'a str, lang: Language) -> Option<(&'a str, b
             }
             let args = node.child_by_field_name("arguments")?;
             let mut cursor = args.walk();
-            let first = args.named_children(&mut cursor).next()?;
+            // A comment (`/* webpackChunkName: "x" */`) is a named child too.
+            let first = args.named_children(&mut cursor).find(|n| !n.is_extra())?;
             first
         }
         _ => return None,
@@ -734,10 +735,12 @@ fn explicit_type(node: Node) -> bool {
         let result = n.children(&mut cursor).any(|c| c.kind() == "type");
         result
     };
-    if !matches!(node.kind(), "import_statement" | "export_statement") {
-        return false;
+    match node.kind() {
+        "import_statement" | "export_statement" => has_type(node),
+        // `import type x = require('p')`: `type` belongs to the statement.
+        "import_require_clause" => node.parent().is_some_and(has_type),
+        _ => false,
     }
-    has_type(node)
 }
 
 /// The npm package a bare specifier names: `lodash/fp` -> `lodash`,
@@ -895,6 +898,76 @@ mod tests {
         assert_eq!(manifest_dir("package.json"), Some(""));
         assert_eq!(manifest_dir("pkg/a/package.json"), Some("pkg/a"));
         assert_eq!(manifest_dir("xpackage.json"), None);
+    }
+
+    /// Shrunk from `tests/property_npm_deps.rs`: a comment before the
+    /// specifier hid the import.
+    #[test]
+    fn comment_before_the_specifier() {
+        for import in [
+            "const b0 = require(/* c */ 'lodash');\n",
+            "const b0 = import(/* webpackChunkName: \"x\" */ 'lodash');\n",
+            "const b0 = import(\n  // why\n  'lodash'\n);\n",
+        ] {
+            for path in ["y.ts", "y.tsx", "y.js"] {
+                let files = [
+                    FileVersions {
+                        path: "package.json",
+                        base: "{}",
+                        ours: "{}",
+                        theirs: r#"{"dependencies":{"lodash":"1"}}"#,
+                        merged: "{}",
+                    },
+                    FileVersions {
+                        path,
+                        base: "",
+                        ours: "",
+                        theirs: import,
+                        merged: import,
+                    },
+                ];
+                let found = check_merge(&files);
+                assert_eq!(found.len(), 1, "{path} {import}: {found:?}");
+                assert_eq!(found[0].symbol, "lodash");
+            }
+        }
+    }
+
+    /// Shrunk from `tests/property_npm_deps.rs`: `import type x = require()`
+    /// counted as a runtime import, which `@types/p` does not satisfy.
+    #[test]
+    fn import_type_require_is_type_only() {
+        let types = r#"{"devDependencies":{"@types/rxjs":"1"}}"#;
+        let both = r#"{"dependencies":{"rxjs":"1"},"devDependencies":{"@types/rxjs":"1"}}"#;
+        let type_only = "import type b0 = require('rxjs');\n";
+        let runtime = "import b0 = require('rxjs');\n";
+        for (import, ours, merged, want) in [
+            // Only the types were declared, and the merge dropped them.
+            (type_only, types, "{}", 1),
+            // The types are left: enough for a type import only.
+            (type_only, both, types, 0),
+            (runtime, both, types, 1),
+            (runtime, types, "{}", 0),
+        ] {
+            let files = [
+                FileVersions {
+                    path: "package.json",
+                    base: "{}",
+                    ours,
+                    theirs: "{}",
+                    merged,
+                },
+                FileVersions {
+                    path: "y.ts",
+                    base: "",
+                    ours: import,
+                    theirs: "",
+                    merged: import,
+                },
+            ];
+            let found = check_merge(&files);
+            assert_eq!(found.len(), want, "{import} {ours} {merged}: {found:?}");
+        }
     }
 
     const PKG_BASE: &str = r#"{"name":"x","dependencies":{"lodash":"^4","rxjs":"^7"}}"#;
