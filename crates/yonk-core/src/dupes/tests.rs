@@ -202,3 +202,82 @@ fn from_parts_round_trips() {
     );
     assert_eq!(f, g);
 }
+
+/// Each row: a function, a copy that must hash equal, and a variant that
+/// must not.
+fn assert_equal_and_not(rows: &[(Language, &str, &str, &str)]) {
+    for &(lang, base, same, other) in rows {
+        let f = one(lang, base);
+        assert_eq!(f.exact, one(lang, same).exact, "{base}\n==\n{same}");
+        assert_ne!(f.exact, one(lang, other).exact, "{base}\n!=\n{other}");
+    }
+}
+
+#[test]
+fn python_member_and_keyword_names_are_kept() {
+    assert_equal_and_not(&[
+        (
+            Language::Python,
+            "def f(o, n):\n    n = n + o.total\n    return n\n",
+            // A local that happens to share the member's name.
+            "def f(o, total):\n    total = total + o.total\n    return total\n",
+            "def f(o, n):\n    n = n + o.count\n    return n\n",
+        ),
+        (
+            Language::Python,
+            "def f(n):\n    return load(size=n, name=n)\n",
+            "def f(size):\n    return load(size=size, name=size)\n",
+            "def f(n):\n    return load(count=n, name=n)\n",
+        ),
+    ]);
+}
+
+#[test]
+fn go_block_layout_is_ignored() {
+    assert_equal_and_not(&[(
+        Language::Go,
+        "package p\n\nfunc f(a int, b int) int {\n\tif a < b { return a }\n\treturn b\n}\n",
+        "package p\n\nfunc f(a int, b int) int {\n\n\tif a < b {\n\t\treturn a\n\n\t}\n\treturn b }\n",
+        "package p\n\nfunc f(a int, b int) int {\n\tif a < b { return b }\n\treturn b\n}\n",
+    )]);
+}
+
+#[test]
+fn python_line_continuations_are_layout() {
+    assert_equal_and_not(&[(
+        Language::Python,
+        "def f(a, b):\n    c = a + b\n    return c\n",
+        "def f(a, b):\n    c = a + \\\n        b\n    return c\n",
+        "def f(a, b):\n    c = a - \\\n        b\n    return c\n",
+    )]);
+}
+
+#[test]
+fn interpolated_code_counts_but_string_text_does_not() {
+    assert_equal_and_not(&[
+        (
+            Language::TypeScript,
+            "function f(a, b) { return `x${a}\\n` + b; }\n",
+            "function f(c, d) { return `${c} other` + d; }\n",
+            "function f(a, b) { return `x${b}\\n` + b; }\n",
+        ),
+        (
+            Language::Python,
+            "def f(a, b):\n    return f\"x{a}\\n\" + b\n",
+            "def f(c, d):\n    return f'{c} other' + d\n",
+            "def f(a, b):\n    return f\"x{b}\\n\" + b\n",
+        ),
+        (
+            Language::Python,
+            "def f(a, b):\n    return \"xy\" + a + b\n",
+            "def f(a, b):\n    return \"x\" 'y' + a + b\n",
+            "def f(a, b):\n    return \"x\" f'{b}' + a + b\n",
+        ),
+        (
+            Language::Tsx,
+            "function f(a) { return <p id=\"x\" name={a.id}>{a.name}</p>; }\n",
+            "function f(b) { return <p id=\"&amp;y\" name={b.id}>{b.name}</p>; }\n",
+            "function f(a) { return <p id=\"x\" name={a.id}>{a.id}</p>; }\n",
+        ),
+    ]);
+}

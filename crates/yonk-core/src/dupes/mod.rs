@@ -13,13 +13,15 @@
 //!    every [`EntityKind::Function`] and [`EntityKind::Method`] entity is
 //!    fingerprinted on its own.
 //! 2. The leaves of the entity's syntax tree become a token stream:
-//!    keywords and punctuation as themselves, comments dropped, string and
-//!    number literals replaced by `$S` / `$N`, and identifiers *alpha-renamed*
-//!    by first use (`a`, `b`, `a` -> `v0`, `v1`, `v0`), so renaming a
-//!    variable, a parameter or the function itself changes nothing.
-//!    Member, field and type names (`obj.total`, `User`) are kept: they name
-//!    the API the code works on, and two helpers that read different fields
-//!    are not duplicates.
+//!    keywords and punctuation as themselves, comments and line
+//!    continuations dropped, string and number literals replaced by `$S` /
+//!    `$N`, and identifiers *alpha-renamed* by first use (`a`, `b`, `a` ->
+//!    `v0`, `v1`, `v0`), so renaming a variable, a parameter or the function
+//!    itself changes nothing. Code interpolated into a string (`${a}`,
+//!    `f"{a}"`) follows its `$S`; the text around it does not count.
+//!    Member, field and type names (`obj.total`, `User`) and Python keyword
+//!    arguments (`f(size=n)`) are kept: they name the API the code works
+//!    on, and two helpers that read different fields are not duplicates.
 //! 3. [`Fingerprint::exact`] hashes the whole stream: equal hashes are
 //!    structural clones. [`Fingerprint::shingles`] is the set of hashed
 //!    [`SHINGLE`]-token windows; [`similarity`] is their Jaccard index, so a
@@ -60,6 +62,12 @@ pub const ROWS: usize = 4;
 pub const DEFAULT_THRESHOLD: f64 = 0.8;
 /// Default minimum function size, in normalised tokens.
 pub const DEFAULT_MIN_TOKENS: usize = 40;
+
+/// Version of the normalisation, mixed into every [`Fingerprint::exact`].
+/// Bump it whenever a token stream changes for any language: the cache's
+/// probe ([`cache::probe`]) only fingerprints TypeScript, and would keep
+/// serving stale prints for the others.
+const ALGORITHM: u64 = 2;
 
 /// Tuning for fingerprinting and matching.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,7 +124,7 @@ impl Fingerprint {
     /// introduces a new name early does not shift every later name and
     /// change every shingle after it.
     fn from_tokens(tokens: &[Tok]) -> Self {
-        let mut exact = FNV_OFFSET;
+        let mut exact = fnv_u64(FNV_OFFSET, ALGORITHM);
         for t in tokens {
             exact = fnv_u64(exact, t.hash_global());
         }
@@ -251,6 +259,9 @@ enum Class {
     Skip,
     /// Emit this placeholder and skip the subtree.
     Literal(&'static str),
+    /// A string that may interpolate code: emit `$S`, then only the
+    /// interpolations under it.
+    Str,
     /// A name to alpha-rename.
     Rename,
     /// A name kept verbatim (member, field, type).
@@ -264,6 +275,8 @@ fn classify(kind: &str) -> Class {
         return Class::Skip;
     }
     match kind {
+        // Python's backslash-newline is layout.
+        "line_continuation" => Class::Skip,
         "identifier"
         | "shorthand_property_identifier"
         | "shorthand_property_identifier_pattern"
@@ -277,15 +290,13 @@ fn classify(kind: &str) -> Class {
         | "type_identifier"
         | "predefined_type"
         | "primitive_type" => Class::Keep,
-        "string"
-        | "string_literal"
-        | "template_string"
+        "string" | "template_string" | "concatenated_string" => Class::Str,
+        "string_literal"
         | "interpreted_string_literal"
         | "raw_string_literal"
         | "rune_literal"
         | "char_literal"
         | "character_literal"
-        | "concatenated_string"
         | "regex" => Class::Literal("$S"),
         "number"
         | "integer"
@@ -304,12 +315,31 @@ fn classify(kind: &str) -> Class {
     }
 }
 
+/// [`classify`], corrected by where the node sits: `parent` is the kind of
+/// its parent, `field` its field name there.
+fn classify_in(kind: &str, parent: &str, field: impl Fn() -> Option<&'static str>) -> Class {
+    match parent {
+        // Inside a string only interpolated code counts, not the quotes and
+        // text. The parts of `"a" "b"` share the `$S` of the whole.
+        "string" | "template_string" | "concatenated_string" => match kind {
+            "interpolation" | "template_substitution" | "string" => Class::Other,
+            _ => Class::Skip,
+        },
+        // Python spells `o.total` and `f(size=1)` with plain identifiers.
+        "attribute" if kind == "identifier" && field() == Some("attribute") => Class::Keep,
+        "keyword_argument" if kind == "identifier" && field() == Some("name") => Class::Keep,
+        _ => classify(kind),
+    }
+}
+
 /// Normalised, hashed tokens of the leaves of `root` inside `span`. The walk
 /// is iterative, so deep trees cannot overflow the stack.
 fn normalised_tokens(root: Node, src: &str, span: Range<usize>) -> Vec<Tok> {
     let mut names: HashMap<&str, u32> = HashMap::new();
     let mut out = Vec::new();
     let mut cursor = root.walk();
+    // Kinds of the cursor's ancestors: `Node::parent` searches from the root.
+    let mut parents: Vec<&'static str> = Vec::new();
     // Descend to the first node overlapping the span, then walk in order.
     'walk: loop {
         let node = cursor.node();
@@ -320,8 +350,13 @@ fn normalised_tokens(root: Node, src: &str, span: Range<usize>) -> Vec<Tok> {
         if inside && is_docstring(node) {
             // A bare string statement is documentation (Python docstrings).
         } else if inside {
-            match classify(node.kind()) {
+            let parent = parents.last().copied().unwrap_or_default();
+            match classify_in(node.kind(), parent, || cursor.field_name()) {
                 Class::Skip => {}
+                Class::Str => {
+                    out.push(Tok::Fixed(fnv_str("$S")));
+                    descend = true;
+                }
                 Class::Literal(p) => out.push(Tok::Fixed(fnv_str(p))),
                 Class::Rename => {
                     let text = src.get(r).unwrap_or_default();
@@ -347,12 +382,14 @@ fn normalised_tokens(root: Node, src: &str, span: Range<usize>) -> Vec<Tok> {
             descend = true;
         }
         if descend && cursor.goto_first_child() {
+            parents.push(node.kind());
             continue;
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
                 break 'walk;
             }
+            parents.pop();
         }
     }
     out
@@ -364,7 +401,7 @@ fn is_docstring(node: Node) -> bool {
         && node.named_child_count() == 1
         && node
             .named_child(0)
-            .is_some_and(|c| matches!(classify(c.kind()), Class::Literal("$S")))
+            .is_some_and(|c| matches!(classify(c.kind()), Class::Str | Class::Literal("$S")))
 }
 
 /// 1-based first and last line of `span`, skipping leading blank lines and
