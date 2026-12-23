@@ -210,7 +210,7 @@ fn list_rows(
         return Ok(Vec::new());
     }
     let n = format!("--max-count={max}");
-    let mut argv = vec!["log", "--no-color", "-z", FORMAT, &n];
+    let mut argv = vec!["log", "--no-color", "--no-show-signature", "-z", FORMAT, &n];
     if entities {
         argv.extend([
             "--raw",
@@ -266,22 +266,57 @@ fn list_rows(
     Ok(rows)
 }
 
+/// Take the text up to the next NUL off the front of `rest`.
+fn field<'a>(rest: &mut &'a str) -> Result<&'a str> {
+    let (head, tail) = rest
+        .split_once('\0')
+        .context("truncated `git log` output")?;
+    *rest = tail;
+    Ok(head)
+}
+
 /// Parse `git log -z` output in [`FORMAT`], with an optional `--raw` diff
-/// after each commit's fields.
+/// after each commit's fields. Records are read by NUL position only: git
+/// allows any other byte, the record separator included, in messages, author
+/// names and paths.
 fn parse_log(out: &str) -> Result<Vec<Commit>> {
     let mut commits = Vec::new();
-    for rec in out.split('\x1e').skip(1) {
-        let mut f = rec.splitn(7, '\0');
-        let mut next = || f.next().unwrap_or_default();
-        let (sha, parents, author, email, subject, body) =
-            (next(), next(), next(), next(), next(), next());
-        let rest = next();
-        if sha.is_empty() {
-            continue;
+    let mut rest = out;
+    while !rest.is_empty() {
+        rest = rest
+            .strip_prefix('\x1e')
+            .context("unexpected `git log` output between commits")?;
+        let sha = field(&mut rest)?;
+        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("unexpected commit id in `git log` output: {sha:?}");
         }
-        let raw = match rest.trim_start_matches(['\n', '\0']) {
-            "" => Vec::new(),
-            r => gitread::parse_raw(r)?,
+        let parents = field(&mut rest)?;
+        let author = field(&mut rest)?;
+        let email = field(&mut rest)?;
+        let subject = field(&mut rest)?;
+        let body = field(&mut rest)?;
+        // A diff, when there is one: a newline, then `:<meta>` and one path,
+        // or two for a rename or copy.
+        let raw = match rest.strip_prefix('\n') {
+            None => Vec::new(),
+            Some(diff) => {
+                rest = diff;
+                while rest.starts_with(':') {
+                    let meta = field(&mut rest)?;
+                    let status = meta.rsplit(' ').next().unwrap_or_default();
+                    let paths = if status.starts_with(['R', 'C']) { 2 } else { 1 };
+                    for _ in 0..paths {
+                        if field(&mut rest)?.is_empty() {
+                            bail!("empty path in `git log` output: {meta}");
+                        }
+                    }
+                }
+                let (entries, _) = diff.split_at(diff.len() - rest.len());
+                if entries.is_empty() {
+                    bail!("truncated `git log` output");
+                }
+                gitread::parse_raw(entries)?
+            }
         };
         commits.push(Commit {
             sha: sha.to_string(),
@@ -407,7 +442,14 @@ fn entity_rows(top: &Path, range: &str, path: &str, symbol: &str, max: usize) ->
     }
     // The walk knows subjects and beads; author email, body and parents
     // (for the author kind and the merge flag) come from one more git call.
-    let mut argv = vec!["log", "--no-color", "-z", "--no-walk=unsorted", FORMAT];
+    let mut argv = vec![
+        "log",
+        "--no-color",
+        "--no-show-signature",
+        "-z",
+        "--no-walk=unsorted",
+        FORMAT,
+    ];
     argv.extend(hits.iter().map(|h| h.sha.as_str()));
     argv.push("--");
     let meta = parse_log(&gitread::git(top, &argv)?)?;
@@ -511,7 +553,7 @@ fn ent_text(e: &EntChange) -> String {
 
 /// The text form of a file's entity changes: duplicates dropped, and a
 /// member left out when its class has the same change (`+Cart` covers
-/// `+Cart.add`).
+/// `+Cart.add`). A last item `(+N more)` counts what was left out.
 fn compact(ents: &[EntChange]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for e in ents {
@@ -527,9 +569,15 @@ fn compact(ents: &[EntChange]) -> Vec<String> {
             out.push(text);
         }
     }
+    let left_out = ents.len() - out.len();
+    if left_out > 0 {
+        out.push(format!("(+{left_out} more)"));
+    }
     out
 }
 
+/// One commit as one line: control characters (a newline in a path, an escape
+/// in a subject) are printed escaped, so no commit can look like two.
 fn render(r: &Row) -> String {
     let c = &r.commit;
     let mut line = format!(
@@ -563,7 +611,8 @@ fn render(r: &Row) -> String {
                     p.push_str(&format!("<-{from}"));
                 }
                 // A whole file added or deleted: its entities are all `+`
-                // or `-`, so the text names the file only (JSON lists them).
+                // or `-`, so the marker stands for all of them, without a
+                // count (JSON lists them).
                 match f.status {
                     "added" | "deleted" => p.push_str(&format!(" ({})", f.status)),
                     _ => {
@@ -579,6 +628,16 @@ fn render(r: &Row) -> String {
         if !parts.is_empty() {
             line.push_str(&format!(" | {}", parts.join("; ")));
         }
+    }
+    if line.contains(char::is_control) {
+        line = line.chars().fold(String::new(), |mut out, c| {
+            if c.is_control() {
+                out.extend(c.escape_default());
+            } else {
+                out.push(c);
+            }
+            out
+        });
     }
     line
 }
@@ -704,7 +763,14 @@ mod tests {
         ];
         assert_eq!(
             compact(&ents),
-            ["~total", "+Cart", "+Repo", "-Old.m", "~Shop.pay"]
+            [
+                "~total",
+                "+Cart",
+                "+Repo",
+                "-Old.m",
+                "~Shop.pay",
+                "(+2 more)"
+            ]
         );
     }
 
@@ -728,6 +794,135 @@ mod tests {
     }
 
     #[test]
+    fn a_record_separator_in_a_field_does_not_split_the_commit() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let out = format!(
+            "\x1e{a}\0{b}\0A\x1enn\0a@x\0a\x1eb\0one\x1e{b}\n\0\n\
+             :100644 100644 {a} {b} M\0\x1ex.ts\0\
+             \x1e{b}\0\0Bo\0b@x\0fix\0\0"
+        );
+        let c = parse_log(&out).unwrap();
+        assert_eq!(c.len(), 2);
+        assert_eq!(
+            (c[0].author.as_str(), c[0].subject.as_str()),
+            ("A\x1enn", "a\x1eb")
+        );
+        assert_eq!(c[0].body, format!("one\x1e{b}\n"));
+        assert_eq!(c[0].raw.len(), 1);
+        assert_eq!(c[0].raw[0].path, "\x1ex.ts");
+        assert_eq!((c[1].sha.as_str(), c[1].subject.as_str()), (&b[..], "fix"));
+    }
+
+    #[test]
+    fn cut_log_output_is_an_error() {
+        let a = "a".repeat(40);
+        let commit = format!("\x1e{a}\0\0Ann\0a@x\0fix\0\0");
+        let meta = format!(":100644 100644 {a} {a} M\0");
+        for cut in [
+            "\x1e".to_string(),
+            format!("\x1e{a}\0\0Ann\0a@"),
+            format!("\x1e{a}\0\0Ann\0a@x\0fix\0"),
+            format!("{commit}\n"),
+            format!("{commit}\n{meta}"),
+            format!("{commit}\n{meta}a.ts"),
+            format!("{commit}\n{meta}\0"),
+        ] {
+            assert!(parse_log(&cut).is_err(), "{cut:?}");
+        }
+        assert_eq!(parse_log(&commit).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_newline_in_a_path_stays_on_the_commits_line() {
+        let a = "a".repeat(40);
+        let out = format!(
+            "\x1e{a}\0\0Ann\0a@x\0f\x1b[31mix é\0\0\n:100644 100644 {a} {a} M\0a\nbbbbbbb person x\0"
+        );
+        let mut commit = parse_log(&out).unwrap().remove(0);
+        let raw = std::mem::take(&mut commit.raw);
+        let files = raw
+            .iter()
+            .map(|e| file_change(e, &HashMap::new(), &mut ParseCache::default()))
+            .collect();
+        let row = Row {
+            commit,
+            files: Some(files),
+            entity: None,
+        };
+        assert_eq!(
+            render(&row),
+            "aaaaaaa person f\\u{1b}[31mix é | a\\nbbbbbbb person x"
+        );
+    }
+
+    /// Real git output, with a record separator in the message and
+    /// `log.showSignature` on, which prints text before a signed commit.
+    #[test]
+    fn list_rows_reads_separators_and_signed_commits_from_git() {
+        let dir = std::env::temp_dir().join(format!("yonk-log-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env("GIT_AUTHOR_NAME", "T")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "T")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "log.showSignature", "true"]);
+        std::fs::write(dir.join("a.py"), "def f():\n    return 1\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "base"]);
+        std::fs::write(dir.join("a.py"), "def f():\n    return 2\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "a\x1eb\n\nwhy\x1enot"]);
+        // The same commit with a signature nobody can verify.
+        let object = run(&["cat-file", "commit", "HEAD"]);
+        let (head, message) = object.split_once("\n\n").unwrap();
+        let file = dir.join("signed");
+        std::fs::write(
+            &file,
+            format!(
+                "{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n eA==\n -----END PGP SIGNATURE-----\n\n{message}\n"
+            ),
+        )
+        .unwrap();
+        let signed = run(&["hash-object", "-t", "commit", "-w", "signed"]);
+
+        for entities in [false, true] {
+            let rows = list_rows(&dir, &signed, &[], 20, entities).unwrap();
+            assert_eq!(rows.len(), 2);
+            let c = &rows[0].commit;
+            assert_eq!((&c.sha, c.subject.as_str()), (&signed, "a\x1eb"));
+            assert_eq!(c.body, "why\x1enot\n");
+            assert_eq!(rows[1].commit.subject, "base");
+            let changes = if entities { " | a.py: ~f" } else { "" };
+            assert!(
+                render(&rows[0]).ends_with(&format!(" person a\\u{{1e}}b{changes}")),
+                "{}",
+                render(&rows[0])
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn entity_changes_name_renames_adds_and_deletes() {
         let old = "def keep():\n    return 1\n\n\ndef gone():\n    return 2\n\n\ndef old_name(a, b):\n    x = a + b\n    y = x * 2\n    return y\n";
         let new = "def keep():\n    return 10\n\n\ndef new_name(a, b):\n    x = a + b\n    y = x * 2\n    return y\n\n\ndef fresh():\n    return 3\n";
@@ -739,5 +934,485 @@ mod tests {
             .map(ent_text)
             .collect();
         assert_eq!(got, ["~keep", "old_name->new_name", "+fresh", "-gone"]);
+    }
+}
+
+/// Any commit message, author name and path is read back as it was written,
+/// and nothing is left out of the text without a count.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    /// At least 256 cases; a larger `PROPTEST_CASES` raises it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Never NUL: git can't store it in any of these fields.
+    const PIECES: &[&str] = &[
+        "\x1e",
+        "\x1f",
+        "\x1b[31m",
+        "\t",
+        "\r",
+        "\r\n",
+        "\n",
+        "\n\n",
+        "é",
+        "日本",
+        "🦀",
+        "\u{2028}",
+        "fix",
+        "a b",
+        "Bead: y-1",
+        "Co-Authored-By: Claude <a@x>",
+        ":100644 100644 a b M",
+        " | ",
+        " [merge]",
+        "\x1eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+
+    /// Text for a body or a path.
+    fn text() -> impl Strategy<Value = String> {
+        prop::collection::vec(select(PIECES), 0..6).prop_map(|p| p.concat())
+    }
+
+    /// Text for a subject, author or email, where git folds newlines.
+    fn line() -> impl Strategy<Value = String> {
+        text().prop_map(|t| t.replace('\n', ""))
+    }
+
+    fn path() -> impl Strategy<Value = String> {
+        (text(), select(&["a.ts", "b.py", "notes.txt"][..])).prop_map(|(t, end)| t + end)
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Kind {
+        Modified,
+        Added,
+        Deleted,
+        Renamed,
+        Copied,
+        Submodule,
+    }
+    use Kind::*;
+
+    #[derive(Debug, Clone)]
+    struct Entry {
+        kind: Kind,
+        path: String,
+        /// The second path of a rename or copy.
+        to: String,
+    }
+
+    /// `path`, `from`, `old` and `new` of a [`RawEntry`].
+    type Raw = (String, Option<String>, Option<String>, Option<String>);
+
+    fn raw(e: &RawEntry) -> Raw {
+        (e.path.clone(), e.from.clone(), e.old.clone(), e.new.clone())
+    }
+
+    impl Entry {
+        fn render(&self) -> String {
+            let (a, b, z) = ("a".repeat(40), "b".repeat(40), "0".repeat(40));
+            let Entry { kind, path, to } = self;
+            match kind {
+                Modified => format!(":100644 100755 {a} {b} M\0{path}\0"),
+                Added => format!(":000000 100644 {z} {b} A\0{path}\0"),
+                Deleted => format!(":100644 000000 {a} {z} D\0{path}\0"),
+                Renamed => format!(":100644 100644 {a} {b} R087\0{path}\0{to}\0"),
+                Copied => format!(":100644 100644 {a} {b} C100\0{path}\0{to}\0"),
+                Submodule => format!(":160000 160000 {a} {b} M\0{path}\0"),
+            }
+        }
+
+        /// What is read back; submodules are skipped.
+        fn expected(&self) -> Option<Raw> {
+            let (a, b) = (Some("a".repeat(40)), Some("b".repeat(40)));
+            let (path, to) = (self.path.clone(), self.to.clone());
+            Some(match self.kind {
+                Modified => (path, None, a, b),
+                Added => (path, None, None, b),
+                Deleted => (path, None, a, None),
+                Renamed => (to, Some(path), a, b),
+                Copied => (to, None, a, b),
+                Submodule => return None,
+            })
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct Spec {
+        parents: usize,
+        author: String,
+        email: String,
+        subject: String,
+        body: String,
+        entries: Vec<Entry>,
+    }
+
+    /// Every field of a commit, comparable.
+    type Fields = (String, Vec<String>, [String; 4], Vec<Raw>);
+
+    fn fields(c: &Commit) -> Fields {
+        (
+            c.sha.clone(),
+            c.parents.clone(),
+            [&c.author, &c.email, &c.subject, &c.body].map(String::clone),
+            c.raw.iter().map(raw).collect(),
+        )
+    }
+
+    fn sha(i: usize) -> String {
+        format!("{:040x}", i + 1)
+    }
+
+    impl Spec {
+        fn parents(&self) -> Vec<String> {
+            (0..self.parents).map(|p| sha(p + 100)).collect()
+        }
+
+        /// The `i`th commit with its first `entries` diff entries.
+        fn expected(&self, i: usize, entries: usize) -> Fields {
+            (
+                sha(i),
+                self.parents(),
+                [&self.author, &self.email, &self.subject, &self.body].map(String::clone),
+                self.entries[..entries]
+                    .iter()
+                    .filter_map(Entry::expected)
+                    .collect(),
+            )
+        }
+    }
+
+    fn specs() -> impl Strategy<Value = Vec<Spec>> {
+        let kind = select(&[Modified, Added, Deleted, Renamed, Copied, Submodule][..]);
+        let entry = (kind, path(), path()).prop_map(|(kind, path, to)| Entry { kind, path, to });
+        let spec = (
+            0usize..4,
+            line(),
+            line(),
+            line(),
+            text(),
+            prop::collection::vec(entry, 0..4),
+        )
+            .prop_map(|(parents, author, email, subject, body, entries)| Spec {
+                parents,
+                author,
+                email,
+                subject,
+                body,
+                entries,
+            });
+        prop::collection::vec(spec, 1..6)
+    }
+
+    /// An offset where cut output still parses: how many commits it holds,
+    /// and how many diff entries of the last one.
+    #[derive(Debug, Clone, Copy)]
+    struct Cut {
+        at: usize,
+        commits: usize,
+        entries: usize,
+    }
+
+    /// `git log` output for the commits, and every offset where it may be cut.
+    ///
+    /// The format has one limit: a cut exactly between a commit's message and
+    /// its diff, or between two diff entries, looks complete. `gitread::git`
+    /// fails when git exits non-zero, so such output is not parsed.
+    fn log_text(specs: &[Spec]) -> (String, Vec<Cut>) {
+        let mut out = String::new();
+        let mut cuts = vec![Cut {
+            at: 0,
+            commits: 0,
+            entries: 0,
+        }];
+        for (i, s) in specs.iter().enumerate() {
+            out.push_str(&format!(
+                "\x1e{}\0{}\0{}\0{}\0{}\0{}\0",
+                sha(i),
+                s.parents().join(" "),
+                s.author,
+                s.email,
+                s.subject,
+                s.body
+            ));
+            let mut cut = |at, entries| {
+                cuts.push(Cut {
+                    at,
+                    commits: i + 1,
+                    entries,
+                });
+            };
+            cut(out.len(), 0);
+            for (n, e) in s.entries.iter().enumerate() {
+                if n == 0 {
+                    out.push('\n');
+                }
+                out.push_str(&e.render());
+                cut(out.len(), n + 1);
+            }
+        }
+        (out, cuts)
+    }
+
+    fn expected(specs: &[Spec], cut: Cut) -> Vec<Fields> {
+        let commits = specs[..cut.commits].iter().enumerate();
+        commits
+            .map(|(i, s)| {
+                let last = i + 1 == cut.commits;
+                s.expected(i, if last { cut.entries } else { s.entries.len() })
+            })
+            .collect()
+    }
+
+    /// The offsets to cut at: some at random, the legal ones and their
+    /// neighbours.
+    fn offsets(text: &str, cuts: &[Cut], random: &[Index]) -> Vec<usize> {
+        let near = cuts
+            .iter()
+            .flat_map(|c| [c.at.saturating_sub(1), c.at, c.at + 1]);
+        random
+            .iter()
+            .map(|i| i.index(text.len() + 1))
+            .chain(near)
+            .filter(|&at| text.is_char_boundary(at))
+            .collect()
+    }
+
+    /// A row as `--entities` builds it, with `ents` in every file.
+    fn row(mut commit: Commit, ents: &[EntChange]) -> Row {
+        let files = std::mem::take(&mut commit.raw)
+            .iter()
+            .map(|e| FileChange {
+                entities: ents.to_vec(),
+                ..file_change(e, &HashMap::new(), &mut ParseCache::default())
+            })
+            .collect();
+        Row {
+            commit,
+            files: Some(files),
+            entity: None,
+        }
+    }
+
+    fn ents() -> impl Strategy<Value = Vec<EntChange>> {
+        let names = &["Cart", "Cart.add", "Cart.add.x", "Cartoon", "Repo", "é.m"][..];
+        let changes = &["modified", "added", "deleted", "renamed"][..];
+        let ent =
+            (select(names), select(changes), select(names)).prop_map(|(name, change, from)| {
+                EntChange {
+                    name: name.to_string(),
+                    kind: None,
+                    change,
+                    from: (change == "renamed").then(|| from.to_string()),
+                }
+            });
+        prop::collection::vec(ent, 0..9)
+    }
+
+    /// The items of [`compact`] and the count in its `(+N more)`, 0 if absent.
+    fn shown(ents: &[EntChange]) -> (Vec<String>, usize) {
+        let mut items = compact(ents);
+        let more = items.last().and_then(|l| {
+            let n = l.strip_prefix("(+")?.strip_suffix(" more)")?;
+            n.parse().ok()
+        });
+        if more.is_some() {
+            items.pop();
+        }
+        (items, more.unwrap_or(0))
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Edit {
+        Delete,
+        Duplicate,
+        Insert(char),
+    }
+
+    fn edits() -> impl Strategy<Value = Vec<(Index, Edit)>> {
+        let edit = prop_oneof![
+            Just(Edit::Delete),
+            Just(Edit::Duplicate),
+            select(&['\0', '\x1e', '\n', ':', ' ', 'R', 'é'][..]).prop_map(Edit::Insert),
+        ];
+        prop::collection::vec((any::<Index>(), edit), 1..5)
+    }
+
+    fn garble(text: &str, edits: &[(Index, Edit)]) -> String {
+        let mut chars: Vec<char> = text.chars().collect();
+        for (at, edit) in edits {
+            if chars.is_empty() {
+                break;
+            }
+            let at = at.index(chars.len());
+            match edit {
+                Edit::Delete => {
+                    chars.remove(at);
+                }
+                Edit::Duplicate => chars.insert(at, chars[at]),
+                Edit::Insert(c) => chars.insert(at, *c),
+            }
+        }
+        chars.into_iter().collect()
+    }
+
+    /// Parse any text and, if that works, print it in every form.
+    fn read_and_print(text: &str) {
+        if let Ok(commits) = parse_log(text) {
+            let rows: Vec<Row> = commits.into_iter().map(|c| row(c, &[])).collect();
+            for r in &rows {
+                render(r);
+            }
+            to_json("HEAD", &[], None, &rows);
+            git_bytes(&rows);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn every_commit_once_in_order(specs in specs()) {
+            let (text, cuts) = log_text(&specs);
+            let got: Vec<Fields> = parse_log(&text).unwrap().iter().map(fields).collect();
+            prop_assert_eq!(got, expected(&specs, cuts[cuts.len() - 1]));
+        }
+
+        #[test]
+        fn cut_output_is_an_error_or_whole_commits(
+            specs in specs(),
+            random in prop::collection::vec(any::<Index>(), 8),
+        ) {
+            let (text, cuts) = log_text(&specs);
+            for at in offsets(&text, &cuts, &random) {
+                let got = parse_log(&text[..at])
+                    .ok()
+                    .map(|c| c.iter().map(fields).collect::<Vec<_>>());
+                let want = cuts.iter().find(|c| c.at == at).map(|c| expected(&specs, *c));
+                prop_assert_eq!(got, want, "cut at {} of {:?}", at, text);
+            }
+        }
+
+        #[test]
+        fn garbage_never_panics(any in any::<String>(), specs in specs(), edits in edits()) {
+            read_and_print(&any);
+            read_and_print(&garble(&log_text(&specs).0, &edits));
+        }
+
+        #[test]
+        fn one_row_is_one_line(specs in specs(), ents in ents()) {
+            for c in parse_log(&log_text(&specs).0).unwrap() {
+                let mut subject = String::new();
+                for ch in c.subject.chars() {
+                    if ch.is_control() {
+                        subject.extend(ch.escape_default());
+                    } else {
+                        subject.push(ch);
+                    }
+                }
+                let start = short(&c.sha).to_string();
+                let line = render(&row(c, &ents));
+                prop_assert!(!line.contains(char::is_control), "{:?}", line);
+                prop_assert!(line.starts_with(&start), "{:?}", line);
+                prop_assert!(line.contains(&subject), "{:?} not in {:?}", subject, line);
+            }
+        }
+
+        #[test]
+        fn no_entity_is_dropped_silently(ents in ents(), specs in specs()) {
+            let (items, more) = shown(&ents);
+            prop_assert_eq!(items.len() + more, ents.len());
+            for e in &ents {
+                let covers = |p: &EntChange| {
+                    p.change == e.change
+                        && matches!(e.change, "added" | "deleted")
+                        && e.name.starts_with(&format!("{}.", p.name))
+                };
+                let named = items.contains(&ent_text(e))
+                    || ents.iter().any(|p| covers(p) && items.contains(&ent_text(p)));
+                prop_assert!(named, "{:?} missing from {:?}", e, items);
+            }
+            for status in ["modified", "renamed", "added", "deleted"] {
+                let file = FileChange {
+                    path: "a.ts".to_string(),
+                    from: None,
+                    status,
+                    entities: ents.clone(),
+                };
+                let (text, _) = log_text(&specs[..1]);
+                let commit = parse_log(&text).unwrap().remove(0);
+                let line = render(&Row { commit, files: Some(vec![file]), entity: None });
+                // The marker of a whole added or deleted file stands for all
+                // of its entities.
+                let end = match status {
+                    "added" | "deleted" => format!(" | a.ts ({status})"),
+                    _ if ents.is_empty() => " | a.ts".to_string(),
+                    _ => format!(" | a.ts: {}", compact(&ents).join(" ")),
+                };
+                prop_assert!(line.ends_with(&end), "{:?} does not end with {:?}", line, end);
+            }
+        }
+    }
+
+    /// The generator must produce what the properties are about.
+    #[test]
+    fn the_generator_reaches_the_parser() {
+        let counts = RefCell::new(BTreeMap::<&str, usize>::new());
+        let input = (specs(), prop::collection::vec(any::<Index>(), 8), ents());
+        TestRunner::new(config())
+            .run(&input, |(specs, random, ents)| {
+                let mut counts = counts.borrow_mut();
+                let mut count =
+                    |what, hit: bool| *counts.entry(what).or_default() += usize::from(hit);
+                let (text, cuts) = log_text(&specs);
+                for c in parse_log(&text).unwrap() {
+                    count("separator in subject", c.subject.contains('\x1e'));
+                    count("separator in body", c.body.contains('\x1e'));
+                    count("separator in author", c.author.contains('\x1e'));
+                    count(
+                        "separator in path",
+                        c.raw.iter().any(|e| e.path.contains('\x1e')),
+                    );
+                    count("merge", c.is_merge());
+                    count("rename", c.raw.iter().any(|e| e.from.is_some()));
+                    count("non-ASCII", !c.subject.is_ascii());
+                }
+                for at in offsets(&text, &cuts, &random) {
+                    let got = parse_log(&text[..at]);
+                    count(
+                        "cut accepted",
+                        at < text.len() && got.as_ref().is_ok_and(|c| !c.is_empty()),
+                    );
+                    count("cut rejected", got.is_err());
+                }
+                count("entities left out", shown(&ents).1 > 0);
+                Ok(())
+            })
+            .unwrap();
+        let counts = counts.into_inner();
+        assert_eq!(counts.len(), 10, "{counts:?}");
+        for (what, n) in &counts {
+            assert!(*n >= 20, "only {n} of {what}: {counts:?}");
+        }
     }
 }
