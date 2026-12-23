@@ -354,3 +354,21 @@ fn lands_on_the_remote() {
         "main",
     ]);
 }
+
+#[test]
+fn a_change_cannot_drop_a_gate_to_land_on_the_remote() {
+    let config = |steps: &[&str]| format!("remote = \"origin\"\n{}", pipeline(steps));
+    let f = Fixture::new(&config(&[FAIL, QUEUE]));
+    let bare = f.path().join("origin.git").display().to_string();
+    f.git(&["init", "-q", "--bare", "-b", "main", &bare]);
+    f.git(&["remote", "add", "origin", &bare]);
+    f.git(&["push", "-q", "origin", "main"]);
+    let before = f.rev("main");
+    f.feature(&[(".yonk/ci.toml", &config(&[QUEUE]))]);
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(statuses(&report), ["failed", "not-run"], "{report}");
+    let landed = f.git(&["--git-dir", &bare, "rev-parse", "main"]);
+    assert_eq!(landed.trim(), before);
+}

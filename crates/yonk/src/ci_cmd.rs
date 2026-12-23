@@ -15,6 +15,11 @@
 //! | `run`    | a shell command from the config                               |
 //! | `queue`  | lands the change on main through the merge queue              |
 //!
+//! `run` takes the steps from the config on main's tip, not the working
+//! tree's, so a change cannot remove or loosen its own gates. The working
+//! tree's config only says where main is; it runs as a whole when main has
+//! none yet. `plan` prints the working tree's.
+//!
 //! The steps that look at files (`env`, `verify`, `run`) see the head
 //! commit: in the repository when it is checked out and clean, else in a
 //! temporary worktree of it.
@@ -260,9 +265,10 @@ struct Change {
 }
 
 fn run_pipeline(root: &Path, args: &RunArgs) -> Result<ExitCode> {
-    let config = load(root)?;
+    let working = load(root)?;
     let head = commit(root, &args.head)?;
-    let base = main_tip(root, &config)?;
+    let base = main_tip(root, &working)?;
+    let config = base_pipeline(root, &base, working)?;
     let branch = match &args.branch {
         Some(b) => b.clone(),
         None => branch_of(root, &args.head),
@@ -307,6 +313,51 @@ fn main_tip(root: &Path, config: &Config) -> Result<String> {
         repo: root.to_path_buf(),
     };
     Ok(queue_backend(&git, config)?.tip()?)
+}
+
+/// The pipeline committed at `base`, main's tip. `working`, the working tree's,
+/// is used only when `base` has none: the change that adopts `yonk ci`.
+fn base_pipeline(root: &Path, base: &str, working: Config) -> Result<Config> {
+    let short = base.get(..10).unwrap_or(base);
+    let main = &working.main;
+    let Some(text) = crate::policy_cmd::read_at(root, base, CONFIG_PATH)? else {
+        // `read_at` also finds nothing when a tree object cannot be read;
+        // `ls-tree` fails then, and prints nothing only for an absent file.
+        let args = ["ls-tree", "--full-tree", "--name-only", base, "--"];
+        let listed = git(root, &[&args[..], &[CONFIG_PATH]].concat())
+            .with_context(|| format!("looking for {CONFIG_PATH} on {main} ({short})"))?;
+        if !listed.trim().is_empty() {
+            bail!("cannot read {CONFIG_PATH} on {main} ({short})");
+        }
+        eprintln!(
+            "yonk ci: no {CONFIG_PATH} on {main} ({short}); running the working tree's pipeline"
+        );
+        return Ok(working);
+    };
+    let config = Config::parse(&text)
+        .with_context(|| format!("invalid {CONFIG_PATH} on {main} (commit {base})"))?;
+    let refuse = |key: &str, ours: &str, theirs: &str| {
+        format!(
+            "the working tree's {CONFIG_PATH} has {key} = {ours}, but the one on {main} \
+             ({short}) has {key} = {theirs}: a change can't choose the branch it is gated by"
+        )
+    };
+    if config.main != working.main {
+        let (ours, theirs) = (&working.main, &config.main);
+        bail!(refuse("main", &format!("{ours:?}"), &format!("{theirs:?}")));
+    }
+    if config.remote != working.remote {
+        let show = |r: &Option<String>| match r {
+            Some(r) => format!("{r:?}"),
+            None => "(unset)".to_string(),
+        };
+        bail!(refuse(
+            "remote",
+            &show(&working.remote),
+            &show(&config.remote)
+        ));
+    }
+    Ok(config)
 }
 
 /// The merge queue's Git backend for the configured main.
