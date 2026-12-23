@@ -106,10 +106,11 @@ fn go_packages(lit: &str) -> (Option<&str>, Option<&str>) {
     (name.filter(|n| is_ident(n)), version)
 }
 
-/// Whether the file proves that `spec`, an unaliased Go import ending in
-/// `/vN`, binds `name`, the element before `vN`: `name` is used as a package
-/// and nothing else in the file can be what it refers to. When in doubt this
-/// is false, and the import counts for both names.
+/// Whether the file shows that `spec`, an unaliased Go import ending in
+/// `/vN`, binds `name`, the element before `vN`: some `name.Exported` is in
+/// scope of no local `name`, and no other import or top-level declaration of
+/// this file explains it. (Another file of the package still could.) When in
+/// doubt this is false, and the import counts for both names.
 fn binds_parent(spec: Node, src: &str, name: &str) -> bool {
     let qualifies = |(i, _): (usize, &str)| src[i + name.len()..].starts_with('.');
     if !src.match_indices(name).any(qualifies) {
@@ -122,27 +123,23 @@ fn binds_parent(spec: Node, src: &str, name: &str) -> bool {
     let mut proof = false;
     let mut cursor = root.walk();
     for child in root.named_children(&mut cursor) {
-        match child.kind() {
-            "package_clause" => {}
-            "import_declaration" => {
-                if other_import_binds(child, spec, src, name) {
-                    return false;
-                }
+        let explained = match child.kind() {
+            "package_clause" => continue,
+            "import_declaration" => other_import_binds(child, spec, src, name),
+            "function_declaration" => child
+                .child_by_field_name("name")
+                .is_some_and(|n| src.get(n.byte_range()) == Some(name)),
+            _ => declares(child, src, name),
+        };
+        if explained {
+            return false;
+        }
+        if child.kind() != "import_declaration" {
+            let (package, value) = free_uses(child, src, name);
+            if value {
+                return false;
             }
-            kind => {
-                let (package, other) = name_uses(child, src, name);
-                // A local or parameter hides the package in its own function
-                // only; a top-level declaration hides it everywhere.
-                let function = matches!(kind, "function_declaration" | "method_declaration");
-                let declares = kind == "function_declaration"
-                    && child
-                        .child_by_field_name("name")
-                        .is_some_and(|n| src.get(n.byte_range()) == Some(name));
-                if declares || (other && !function) {
-                    return false;
-                }
-                proof |= package && !other;
-            }
+            proof |= package;
         }
     }
     proof
@@ -175,33 +172,101 @@ fn other_import_binds(decl: Node, spec: Node, src: &str, name: &str) -> bool {
     false
 }
 
-/// How the code under `root` uses `name`: as a package (`name.Exported`), and
-/// as anything else (a local, a parameter, a declaration, `name.field`).
-fn name_uses(root: Node, src: &str, name: &str) -> (bool, bool) {
-    let (mut package, mut other) = (false, false);
+/// How the code under `root` uses the `name` that no local declaration hides:
+/// as a package (`name.Exported`, `name.Type`), and as a value
+/// (`name.field`, which no package has).
+fn free_uses(root: Node, src: &str, name: &str) -> (bool, bool) {
+    let (mut package, mut value) = (false, false);
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
-        let is_name = || src.get(n.byte_range()) == Some(name);
+        let is_name = |n: Node| src.get(n.byte_range()) == Some(name);
         match n.kind() {
-            "package_identifier" => package |= is_name(),
-            "identifier" | "type_identifier" if is_name() => {
+            "package_identifier" => package |= is_name(n),
+            "selector_expression" if n.child_by_field_name("operand").is_some_and(is_name) => {
                 let exported = n
-                    .parent()
-                    .filter(|p| p.kind() == "selector_expression")
-                    .filter(|p| p.child_by_field_name("operand") == Some(n))
-                    .and_then(|p| p.child_by_field_name("field"))
+                    .child_by_field_name("field")
                     .and_then(|f| src.get(f.byte_range()))
                     .is_some_and(|f| f.starts_with(char::is_uppercase));
                 package |= exported;
-                other |= !exported;
+                value |= !exported;
             }
             _ => {
+                // A Go local is in scope after its declaration, so only the
+                // later siblings lose sight of the package: the right side of
+                // `x := x.New()` still sees it. Parameters and the name in
+                // `switch x := v.(type)` reach the body alone.
+                let mut body_hidden = false;
                 let mut c = n.walk();
-                stack.extend(n.named_children(&mut c));
+                for child in n.named_children(&mut c) {
+                    let body = matches!(child.kind(), "block" | "type_case" | "default_case");
+                    if body_hidden && body {
+                        continue;
+                    }
+                    stack.push(child);
+                    match child.kind() {
+                        "parameter_list" => body_hidden |= declares(child, src, name),
+                        "expression_list" if n.kind() == "type_switch_statement" => {
+                            body_hidden |= lists(child, src, name);
+                        }
+                        _ if declares(child, src, name) => break,
+                        _ => {}
+                    }
+                }
             }
         }
     }
-    (package, other)
+    (package, value)
+}
+
+/// Whether the Go statement, clause or parameter list `node` declares `name`
+/// for the code after it (not for a scope nested inside it).
+fn declares(node: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        let mut c = n.walk();
+        let found = match n.kind() {
+            "var_declaration"
+            | "var_spec_list"
+            | "const_declaration"
+            | "type_declaration"
+            | "parameter_list"
+            | "type_parameter_list"
+            | "for_clause"
+            | "labeled_statement" => {
+                stack.extend(n.named_children(&mut c));
+                false
+            }
+            "var_spec"
+            | "const_spec"
+            | "type_spec"
+            | "type_alias"
+            | "parameter_declaration"
+            | "variadic_parameter_declaration"
+            | "type_parameter_declaration" => n
+                .children_by_field_name("name", &mut c)
+                .any(|n| src.get(n.byte_range()) == Some(name)),
+            "short_var_declaration" | "range_clause" | "receive_statement" => {
+                // `range` and a receive can also assign with a plain `=`.
+                n.children(&mut c).any(|n| n.kind() == ":=")
+                    && n.child_by_field_name("left")
+                        .is_some_and(|l| lists(l, src, name))
+            }
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the expression list `list` has `name` itself as an element.
+fn lists(list: Node, src: &str, name: &str) -> bool {
+    let mut c = list.walk();
+    let found = list
+        .named_children(&mut c)
+        .any(|n| src.get(n.byte_range()) == Some(name));
+    found
 }
 
 fn is_ident(s: &str) -> bool {
@@ -285,6 +350,76 @@ mod tests {
         ];
         for (lang, src, want) in cases {
             assert_eq!(all(*lang, src), *want, "{lang}");
+        }
+    }
+
+    /// `x.New()` proves that `x.io/x/v2` is package `x` exactly where Go
+    /// resolves that `x` to the import and not to a local.
+    #[test]
+    fn go_locals_hide_a_package_only_in_their_scope() {
+        let cases: &[(&str, bool)] = &[
+            // The package.
+            ("func f() { x := x.New(); x.Run() }", true),
+            ("func f() { x, err := x.New(); x.Run(err) }", true),
+            ("func f() { var x = x.New(); x.Run() }", true),
+            ("func f() { if x := x.New(); x.Ok() { x.Run() } }", true),
+            ("func f() { for x := x.New(); x.Ok(); x.Next() {} }", true),
+            ("func f() { for _, x := range x.All() { x.Run() } }", true),
+            ("func f() { switch x := x.New(); x.Kind() {} }", true),
+            (
+                "func f() { switch x := x.New().(type) { case int: x.Run() } }",
+                true,
+            ),
+            ("func f() { select { case x := <-x.C(): x.Run() } }", true),
+            ("func f() { x := func() { x.New() }; x() }", true),
+            ("func f() { { x := 1; g(x) }; x.New() }", true),
+            ("func f() { func(x T) { x.Run() }(x.New()) }", true),
+            ("func f(x x.T) { x.Run() }", true),
+            ("func f() { v := T{x: x.New()}; v.x.Run() }", true),
+            ("var q = T{x: x.New()}", true),
+            ("type T struct { x x.T }", true),
+            ("func (t T) x() { x.New() }", true),
+            // Something else.
+            ("func f() { x := y(); x.Run() }", false),
+            ("func f() { L: x := y(); x.Run() }", false),
+            ("func f() { var (\n\ta int\n\tx T\n)\n\tx.Run() }", false),
+            ("func f() { const a, x = 1, 2; x.Run() }", false),
+            (
+                "func f() { if x := y(); x.Ok() { x.Run() } else { x.Stop() } }",
+                false,
+            ),
+            (
+                "func f() { for x := y(); x.Ok(); x.Next() { x.Run() } }",
+                false,
+            ),
+            ("func f() { for _, x := range y() { x.Run() } }", false),
+            (
+                "func f() { switch x := y.(type) { case int: x.Run(); default: x.Stop() } }",
+                false,
+            ),
+            ("func f() { select { case x := <-y: x.Run() } }", false),
+            ("func f() { x := y(); func() { x.Run() }() }", false),
+            ("func f(a, x T) { x.Run() }", false),
+            ("func f(x ...T) { x.Run() }", false),
+            ("func f() (x T) { x.Run(); return }", false),
+            ("func (x T) f() { x.Run() }", false),
+            ("func f() { x.New() }\n\nvar x T", false),
+            ("func f() { x.New() }\n\nfunc x() {}", false),
+            // No package has a lowercase member, so `x` is a variable.
+            ("func f() { x.New() }\n\nfunc h() { x.run() }", false),
+        ];
+        for (code, package) in cases {
+            let src = format!("package p\n\nimport \"x.io/x/v2\"\n\n{code}\n");
+            assert!(
+                !parse_with_tree(Language::Go, &src)
+                    .unwrap()
+                    .tree
+                    .root_node()
+                    .has_error(),
+                "{code}"
+            );
+            let want: &[&str] = if *package { &["x"] } else { &["v2", "x"] };
+            assert_eq!(all(Language::Go, &src), want, "{code}");
         }
     }
 }

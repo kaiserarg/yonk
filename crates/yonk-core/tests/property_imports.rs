@@ -1028,6 +1028,25 @@ fn dropped_go_version_import_still_used() {
             "\nfunc a() {\n\tx := x.New()\n\tx.Run()\n}\n\nfunc b() {\n\tx.New()\n}\n",
             "v1.New()",
         ),
+        // The only use of the package is hidden by, or next to, its own name.
+        (
+            &["math/rand/v2"],
+            "v2 x.io/api/v2",
+            "\nfunc a() int {\n\trand := rand.New(src)\n\treturn rand.Int()\n}\n",
+            "v2.New()",
+        ),
+        (
+            &["x.io/x/v1"],
+            "v1 k8s.io/api/core/v1",
+            "\nfunc a() {\n\tx := x.New()\n\tx.Run()\n}\n",
+            "v1.New()",
+        ),
+        (
+            &["x.io/x/v1"],
+            "v1 k8s.io/api/core/v1",
+            "\nvar q = T{x: x.New()}\n",
+            "v1.New()",
+        ),
         // Something else is called `core`.
         (
             &["fmt"],
