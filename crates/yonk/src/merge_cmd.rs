@@ -12,7 +12,8 @@
 //!
 //! The driver must never fail on these settings: git would then keep OURS
 //! unchanged as the "merged" file. A bad marker size or style is reported on
-//! stderr and the default used instead.
+//! stderr and the default used instead. A text file that is not UTF-8 is
+//! merged line by line, byte for byte ([`merge_bytes`]).
 //!
 //! Whose new changelog entries go first where both sides added some is
 //! learned from the repo's past merges, or set with `git config
@@ -114,9 +115,12 @@ pub struct MergeArgs {
 }
 
 pub fn run(args: MergeArgs) -> Result<ExitCode> {
-    let read =
-        |p: &Path| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()));
-    let (b, o, t) = (read(&args.base)?, read(&args.ours)?, read(&args.theirs)?);
+    let read = |p: &Path| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
+    let bytes = [read(&args.base)?, read(&args.ours)?, read(&args.theirs)?];
+    let [b, o, t] = match bytes.each_ref().map(|v| std::str::from_utf8(v)) {
+        [Ok(b), Ok(o), Ok(t)] => [b, o, t].map(str::to_owned),
+        _ => return merge_bytes(&args, bytes.each_ref().map(Vec::as_slice)),
+    };
     let logical = args.path.as_deref().unwrap_or(&args.ours);
     // Replay refactors the other side recorded (`Yonk-Refactor:` trailers)
     // onto this side's code before merging; `None` keeps the originals.
@@ -127,12 +131,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     let dest = args.output.as_deref().unwrap_or(&args.ours);
 
     let marker_size = args.marker_size.as_deref().map_or(0, parse_marker_size);
-    let explicit = args.conflict_style.as_deref().map(|s| {
-        parse_style(s).unwrap_or_else(|| {
-            eprintln!("yonk merge: unknown conflict style {s:?}, using merge");
-            ConflictStyle::Merge
-        })
-    });
+    let explicit = explicit_style(&args);
     let mut policy = BumpPolicy::Higher;
     // Whose new changelog entries go first, learned from the repo's past
     // merges when it matters (bead yonk-qb11); git runs a driver at the top
@@ -208,11 +207,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             let conflicts = report.outcome.conflicts();
             json_out::print_merge(logical, dest, versions, conflicts, report.strategy, true);
         } else {
-            let result = match report.outcome.conflicts() {
-                0 => "clean".to_string(),
-                n => format!("{n} conflict(s)"),
-            };
-            println!("dry run: would write {} ({result})", dest.display());
+            print_dry_run(dest, report.outcome.conflicts());
         }
         return Ok(exit_code(&report.outcome));
     }
@@ -285,6 +280,90 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         }
     }
     Ok(exit_code(&report.outcome))
+}
+
+/// `--conflict-style`, if given; an unknown one is reported and means merge.
+fn explicit_style(args: &MergeArgs) -> Option<ConflictStyle> {
+    args.conflict_style.as_deref().map(|s| {
+        parse_style(s).unwrap_or_else(|| {
+            eprintln!("yonk merge: unknown conflict style {s:?}, using merge");
+            ConflictStyle::Merge
+        })
+    })
+}
+
+fn print_dry_run(dest: &Path, conflicts: usize) {
+    let result = match conflicts {
+        0 => "clean".to_string(),
+        n => format!("{n} conflict(s)"),
+    };
+    println!("dry run: would write {} ({result})", dest.display());
+}
+
+/// How far into a file git looks for a NUL byte to call it binary
+/// (`buffer_is_binary`).
+const BINARY_PROBE: usize = 8000;
+
+/// The driver for versions that are not all UTF-8 (a Latin-1 comment, say):
+/// git's line merge, byte for byte. Failing instead would make git keep OURS
+/// as the "merged" file with no markers in it. Each byte is merged as the
+/// char of the same value, which maps back without loss. A binary file (git's
+/// own test) is still an error: git then reports the conflict itself.
+/// No packet, stats or provenance is recorded, since those hold text.
+fn merge_bytes(args: &MergeArgs, versions: [&[u8]; 3]) -> Result<ExitCode> {
+    let logical = args.path.as_deref().unwrap_or(&args.ours);
+    let binary = |v: &[u8]| v.iter().take(BINARY_PROBE).any(|b| *b == 0);
+    if versions.into_iter().any(binary) {
+        anyhow::bail!("{}: cannot merge a binary file", logical.display());
+    }
+    let [b, o, t] = versions.map(|v| v.iter().map(|b| char::from(*b)).collect::<String>());
+    let marker_size = args.marker_size.as_deref().map_or(0, parse_marker_size);
+    let explicit = explicit_style(args);
+    let merge = |style| {
+        let opts = line::MergeOptions {
+            style,
+            marker_size,
+            diff_algorithm: GIT_MERGE_DIFF,
+            level: GIT_MERGE_LEVEL,
+        };
+        line::merge_lines_with_options(&b, &o, &t, &Default::default(), &opts)
+    };
+    // As in `run`: diff3 for jj, else git's style, asked for only on a conflict.
+    let default_style = if args.output.is_some() {
+        ConflictStyle::Diff3
+    } else {
+        ConflictStyle::default()
+    };
+    let mut merged = merge(explicit.unwrap_or(default_style));
+    if merged.conflicts > 0 && explicit.is_none() && args.output.is_none() {
+        let style = git_conflict_style();
+        if style != ConflictStyle::Merge {
+            merged = merge(style);
+        }
+    }
+    let line::LineMerge { text, conflicts } = merged;
+    let dest = args.output.as_deref().unwrap_or(&args.ours);
+    if !args.dry_run {
+        // Every char came from a byte or is an ASCII marker.
+        let bytes = text
+            .chars()
+            .map(u8::try_from)
+            .collect::<Result<Vec<u8>, _>>()
+            .context("mapping the merge back to bytes")?;
+        std::fs::write(dest, bytes).with_context(|| format!("writing {}", dest.display()))?;
+    }
+    if args.json {
+        let strategy = MergeStrategy::Line(FallbackReason::ParseError);
+        let versions = [b.as_str(), o.as_str(), t.as_str(), text.as_str()];
+        json_out::print_merge(logical, dest, versions, conflicts, strategy, args.dry_run);
+    } else if args.dry_run {
+        print_dry_run(dest, conflicts);
+    }
+    Ok(if conflicts == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
 
 /// The conflicted merge result of repo path `path` with the opening marker
@@ -1921,5 +2000,663 @@ mod tests {
         assert!(!full_hex(&sha[..39]));
         assert!(!full_hex(&format!("{sha}g")));
         assert!(!full_hex(&format!("{sha}\n")));
+    }
+}
+
+/// Bead yonk-spmzq: git trusts the driver's exit code and the file it
+/// leaves, so check the pair for arbitrary versions of a file.
+#[cfg(test)]
+mod driver_property {
+    use super::*;
+    use crate::test_support::TempDir;
+    use proptest::{
+        prelude::*,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+    use std::collections::HashSet;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    const CHILD: &str = "YONK_DRIVER_PROPERTY";
+
+    /// Run `body` in a child process whose current directory is an empty git
+    /// repo with no outside git config: the driver reads git config and
+    /// writes packets under the current directory, which a test must not
+    /// change for the whole process. `name` is the calling test's. The parent
+    /// gets the child's stdout, the child `None`.
+    fn isolated(name: &str, body: impl FnOnce()) -> Option<String> {
+        if std::env::var_os(CHILD).is_some() {
+            body();
+            return None;
+        }
+        let dir = TempDir::new("driver-property");
+        let clean = |program: &Path| {
+            let mut cmd = Command::new(program);
+            for (key, _) in std::env::vars_os() {
+                let k = key.to_string_lossy();
+                if k.starts_with("GIT") || k.starts_with("YONK") {
+                    cmd.env_remove(&key);
+                }
+            }
+            cmd.current_dir(&dir)
+                .stdin(Stdio::null())
+                .env("GIT_CONFIG_GLOBAL", dir.join("empty-config"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("YONK_STATS", "0");
+            cmd
+        };
+        std::fs::write(dir.join("empty-config"), "").unwrap();
+        let init = clean(Path::new("git")).args(["init", "-q"]).status();
+        assert!(init.unwrap().success(), "git init");
+        let out = clean(&std::env::current_exe().unwrap())
+            .args(["--exact", &format!("merge_cmd::driver_property::{name}")])
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Some(stdout)
+    }
+
+    const FILES: [&str; 3] = ["base.tmp", "ours.tmp", "theirs.tmp"];
+
+    fn driver_args(path: &str, size: Option<&str>, style: Option<&str>) -> MergeArgs {
+        let [base, ours, theirs] = FILES.map(PathBuf::from);
+        MergeArgs {
+            base,
+            ours,
+            theirs,
+            path: Some(path.into()),
+            output: None,
+            marker_size: size.map(str::to_owned),
+            conflict_style: style.map(str::to_owned),
+            json: false,
+            theirs_label: None,
+            dry_run: false,
+        }
+    }
+
+    fn write_versions(versions: &[Vec<u8>; 3]) {
+        for (file, bytes) in FILES.iter().zip(versions) {
+            std::fs::write(file, bytes).unwrap();
+        }
+    }
+
+    /// Run the driver as git does: whether it exited 0 (else 1), and the file
+    /// it left. Any other exit, or a changed input file, fails.
+    fn drive(versions: &[Vec<u8>; 3], args: MergeArgs) -> (bool, Vec<u8>) {
+        write_versions(versions);
+        let code = format!("{:?}", run(args).expect("the driver must not fail"));
+        let clean = code == format!("{:?}", ExitCode::SUCCESS);
+        assert!(
+            clean || code == format!("{:?}", ExitCode::from(1)),
+            "{code}"
+        );
+        assert!(
+            std::fs::read(FILES[0]).unwrap() == versions[0],
+            "base changed"
+        );
+        assert!(
+            std::fs::read(FILES[2]).unwrap() == versions[2],
+            "theirs changed"
+        );
+        (clean, std::fs::read(FILES[1]).unwrap())
+    }
+
+    const EXTS: [&str; 5] = ["ts", "py", "go", "json", "xyz"];
+    /// `%L` values and the marker size each must give.
+    const SIZES: [(Option<&str>, usize); 11] = [
+        (None, 7),
+        (Some("7"), 7),
+        (Some("0"), 7),
+        (Some(""), 7),
+        (Some("-3"), 7),
+        (Some("ten"), 7),
+        (Some("1"), 1),
+        (Some("3"), 3),
+        (Some("10"), 10),
+        (Some("40"), 40),
+        (Some("5000"), 1024),
+    ];
+    /// Conflict styles, and whether each shows the base.
+    const STYLES: [(Option<&str>, bool); 6] = [
+        (None, false),
+        (Some("merge"), false),
+        (Some("diff3"), true),
+        (Some("zdiff3"), true),
+        (Some("diff4"), false),
+        (Some(""), false),
+    ];
+    /// The header's word: ASCII, UTF-8 and Latin-1.
+    const WORDS: [&[u8]; 3] = [b"cafe", "caf\u{e9}".as_bytes(), b"caf\xe9"];
+
+    /// What one side does to one item of the base.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Op {
+        Keep,
+        Edit(usize),
+        /// An edit both sides may make alike.
+        Same(usize),
+        Insert(usize),
+        Delete,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Damage {
+        None,
+        Crlf,
+        NoFinalNewline,
+        Empty,
+        /// Cut after this many 1/1000 of the file.
+        Truncate(usize),
+        /// A line no parser takes, at this line (modulo the line count).
+        Garbage(usize),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Case {
+        ext: usize,
+        /// Body lines, then what ours and theirs do.
+        items: Vec<(usize, [Op; 2])>,
+        /// Where each side adds an item.
+        adds: [Option<usize>; 2],
+        /// Both sides add an item of the same name.
+        twin: bool,
+        words: [usize; 3],
+        crlf: bool,
+        damage: [Damage; 3],
+        size: usize,
+        style: usize,
+    }
+
+    fn case() -> impl Strategy<Value = Case> {
+        let op = prop_oneof![
+            6 => Just(Op::Keep),
+            2 => (0usize..3).prop_map(Op::Edit),
+            1 => (0usize..3).prop_map(Op::Same),
+            2 => (0usize..4).prop_map(Op::Insert),
+            1 => Just(Op::Delete),
+        ];
+        let damage = prop_oneof![
+            20 => Just(Damage::None),
+            1 => Just(Damage::Crlf),
+            1 => Just(Damage::NoFinalNewline),
+            1 => Just(Damage::Empty),
+            1 => (0usize..1000).prop_map(Damage::Truncate),
+            1 => (0usize..40).prop_map(Damage::Garbage),
+        ];
+        let word = prop_oneof![4 => Just(0usize), 2 => Just(1), 1 => Just(2)];
+        let words = (
+            word.clone(),
+            prop::array::uniform2(prop::option::weighted(0.1, word)),
+        )
+            .prop_map(|(b, [o, t])| [b, o.unwrap_or(b), t.unwrap_or(b)]);
+        let add = prop::option::weighted(0.4, 0usize..7);
+        (
+            0..EXTS.len(),
+            prop::collection::vec((2usize..4, [op.clone(), op]), 2..7),
+            [add.clone(), add],
+            prop::bool::weighted(0.1),
+            words,
+            prop::bool::weighted(0.15),
+            prop::array::uniform3(damage),
+            0..SIZES.len(),
+            0..STYLES.len(),
+        )
+            .prop_map(
+                |(ext, items, adds, twin, words, crlf, damage, size, style)| Case {
+                    ext,
+                    items,
+                    adds,
+                    twin,
+                    words,
+                    crlf,
+                    damage,
+                    size,
+                    style,
+                },
+            )
+    }
+
+    /// An item's name and its body: a key and a value per line.
+    type Item = (String, Vec<(String, String)>);
+
+    impl Case {
+        fn path(&self) -> String {
+            format!("src/gen.{}", EXTS[self.ext])
+        }
+
+        /// The items of the base (`None`), ours (0) or theirs (1). Every
+        /// value a side writes names the side, but for `Op::Same`.
+        fn model(&self, side: Option<usize>) -> Vec<Item> {
+            let mut out: Vec<Item> = Vec::new();
+            let who = side.map_or("base", |s| ["ours", "theirs"][s]);
+            for (i, (lines, ops)) in self.items.iter().enumerate() {
+                let mut body: Vec<_> = (0..*lines)
+                    .map(|k| (format!("k{k}"), format!("base_{i}_{k}")))
+                    .collect();
+                match side.map_or(Op::Keep, |s| ops[s]) {
+                    Op::Keep => {}
+                    Op::Edit(k) => body[k % lines].1 = format!("{who}_{i}"),
+                    Op::Same(k) => body[k % lines].1 = format!("both_{i}"),
+                    Op::Insert(k) => {
+                        body.insert(
+                            k % (lines + 1),
+                            (format!("{who}_key"), format!("{who}_{i}")),
+                        );
+                    }
+                    Op::Delete => continue,
+                }
+                out.push((format!("item{i}"), body));
+            }
+            if let Some(s) = side {
+                let new = |tag: &str| vec![("k0".to_owned(), format!("{who}_{tag}"))];
+                if let Some(at) = self.adds[s] {
+                    let at = at % (out.len() + 1);
+                    out.insert(at, (format!("{who}_item"), new("new")));
+                }
+                if self.twin {
+                    out.push(("twin".to_owned(), new("twin")));
+                }
+            }
+            out
+        }
+
+        fn render(&self, side: Option<usize>) -> Vec<u8> {
+            let ext = EXTS[self.ext];
+            let version = side.map_or(0, |s| s + 1);
+            // No line may start with a marker character.
+            let (before, after, open, line, close) = match ext {
+                "ts" => (
+                    "// ",
+                    "\n\n",
+                    "export function NAME(x: number): number {\n",
+                    "  set(\"KEY\", \"VALUE\");\n",
+                    "  return x;\n}\n\n",
+                ),
+                "py" => (
+                    "# ",
+                    "\n\n\n",
+                    "def NAME(x):\n",
+                    "    set(\"KEY\", \"VALUE\")\n",
+                    "    return x\n\n\n",
+                ),
+                "go" => (
+                    "// ",
+                    "\npackage p\n\n",
+                    "func NAME(x int) int {\n",
+                    "\tset(\"KEY\", \"VALUE\")\n",
+                    "\treturn x\n}\n\n",
+                ),
+                "json" => (
+                    "{\n  \"note\": \"",
+                    "\"",
+                    ",\n  \"NAME\": {\n",
+                    "    \"KEY\": \"VALUE\"",
+                    "\n  }",
+                ),
+                _ => ("note ", "\n\n", "item NAME\n", "  KEY VALUE\n", "end\n\n"),
+            };
+            let mut text = String::from(after);
+            for (name, body) in self.model(side) {
+                text += &open.replace("NAME", &name);
+                let lines: Vec<_> = body
+                    .iter()
+                    .map(|(k, v)| line.replace("KEY", k).replace("VALUE", v))
+                    .collect();
+                text += &lines.join(if ext == "json" { ",\n" } else { "" });
+                text += close;
+            }
+            if ext == "json" {
+                text += "\n}\n";
+            }
+            let mut out = [
+                before.as_bytes(),
+                WORDS[self.words[version]],
+                text.as_bytes(),
+            ]
+            .concat();
+            let damage = self.damage[version];
+            if let Damage::Garbage(at) = damage {
+                let mut lines: Vec<&[u8]> = out.split_inclusive(|b| *b == b'\n').collect();
+                let line = format!(")]}} garbage_{version} (((\n");
+                lines.insert(at % lines.len(), line.as_bytes());
+                out = lines.concat();
+            }
+            if self.crlf || damage == Damage::Crlf {
+                out = out
+                    .split_inclusive(|b| *b == b'\n')
+                    .flat_map(|l| match l.strip_suffix(b"\n") {
+                        Some(l) => [l, b"\r\n"].concat(),
+                        None => l.to_vec(),
+                    })
+                    .collect();
+            }
+            match damage {
+                Damage::Empty => out.clear(),
+                Damage::NoFinalNewline => {
+                    while out.last().is_some_and(u8::is_ascii_whitespace) {
+                        out.pop();
+                    }
+                }
+                Damage::Truncate(at) => {
+                    let mut end = out.len() * at / 1000;
+                    // Not inside a UTF-8 character.
+                    while out[end] & 0xC0 == 0x80 {
+                        end -= 1;
+                    }
+                    out.truncate(end);
+                }
+                _ => {}
+            }
+            out
+        }
+
+        fn versions(&self) -> [Vec<u8>; 3] {
+            [None, Some(0), Some(1)].map(|side| self.render(side))
+        }
+    }
+
+    /// The lines of a file, without line ends.
+    fn lines(file: &[u8]) -> impl Iterator<Item = &[u8]> {
+        file.split(|b| *b == b'\n')
+            .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+    }
+
+    /// The non-blank lines, without indentation or a trailing comma (which a
+    /// JSON merge may add or drop).
+    fn content(file: &[u8]) -> HashSet<&[u8]> {
+        lines(file)
+            .map(|l| {
+                let l = l.trim_ascii();
+                l.strip_suffix(b",").unwrap_or(l)
+            })
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    /// Conflict blocks in `file`, or what is wrong with its markers: every
+    /// line starting with a marker character (generated lines never do) must
+    /// be a whole marker of `size`, in the order git writes them.
+    fn blocks(file: &[u8], size: usize, shows_base: bool) -> Result<usize, String> {
+        let order: &[u8] = if shows_base { b"<|=>" } else { b"<=>" };
+        let (mut next, mut done) = (0, 0);
+        for l in lines(file) {
+            let Some(c) = l.first().filter(|c| b"<|=>".contains(c)) else {
+                continue;
+            };
+            let run = l.iter().take_while(|b| *b == c).count();
+            let label = &l[run..];
+            let labelled = match c {
+                b'<' => label == b" ours" || label.starts_with(b" ours (yonk: "),
+                b'|' => label == b" base",
+                b'>' => label == b" theirs",
+                _ => label.is_empty(),
+            };
+            if run != size || !labelled || *c != order[next] {
+                return Err(format!("bad marker {:?}", String::from_utf8_lossy(l)));
+            }
+            next = (next + 1) % order.len();
+            done += usize::from(next == 0);
+        }
+        if next != 0 {
+            return Err("unfinished conflict block".to_owned());
+        }
+        Ok(done)
+    }
+
+    /// git's line merge of the bytes, independent of `run`.
+    fn line_merge(v: &[Vec<u8>; 3], size: usize, style: ConflictStyle) -> Vec<u8> {
+        let [b, o, t] = v
+            .each_ref()
+            .map(|v| v.iter().map(|b| *b as char).collect::<String>());
+        let opts = line::MergeOptions {
+            style,
+            marker_size: size,
+            diff_algorithm: GIT_MERGE_DIFF,
+            level: GIT_MERGE_LEVEL,
+        };
+        let text = line::merge_lines_with_options(&b, &o, &t, &Default::default(), &opts).text;
+        text.chars().map(|c| c as u8).collect()
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        ext: [Cell<u32>; 5],
+        clean: Cell<u32>,
+        conflicted: Cell<u32>,
+        non_utf8: Cell<u32>,
+        non_utf8_conflicted: Cell<u32>,
+        bad_setting: Cell<u32>,
+        damaged: Cell<u32>,
+        both_add: Cell<u32>,
+        entity: Cell<u32>,
+        parse_error: Cell<u32>,
+    }
+
+    fn count(c: &Cell<u32>, yes: bool) {
+        c.set(c.get() + u32::from(yes));
+    }
+
+    fn check(case: &Case, seen: &Seen) -> Result<(), TestCaseError> {
+        let v = case.versions();
+        let [base, ours, theirs] = &v;
+        let path = case.path();
+        let (size_arg, size) = SIZES[case.size];
+        let (style_arg, shows_base) = STYLES[case.style];
+        let (clean, merged) = drive(&v, driver_args(&path, size_arg, style_arg));
+        let shown = String::from_utf8_lossy(&merged);
+
+        match blocks(&merged, size, shows_base) {
+            Ok(n) => prop_assert_eq!(clean, n == 0, "{} conflict blocks:\n{}", n, shown),
+            Err(e) => prop_assert!(false, "{e} (clean: {clean}):\n{shown}"),
+        }
+
+        let [in_base, in_ours, in_theirs] = v.each_ref().map(|v| content(v));
+        let kept = content(&merged);
+        let only = |side: &HashSet<&[u8]>, other: &HashSet<&[u8]>| {
+            let mut new = 0;
+            for l in side
+                .iter()
+                .filter(|l| !in_base.contains(*l) && !other.contains(*l))
+            {
+                new += 1;
+                let l_shown = String::from_utf8_lossy(l);
+                prop_assert!(
+                    kept.contains(l),
+                    "lost {l_shown:?} (clean: {clean}):\n{shown}"
+                );
+            }
+            Ok(new)
+        };
+        let new_ours = only(&in_ours, &in_theirs)?;
+        let new_theirs = only(&in_theirs, &in_ours)?;
+
+        if ours == base {
+            prop_assert!(clean && merged == *theirs, "not THEIRS:\n{shown}");
+        }
+        if theirs == base {
+            prop_assert!(clean && merged == *ours, "not OURS:\n{shown}");
+        }
+        let damaged = case.damage.iter().any(|d| *d != Damage::None);
+        let theirs_alone = |(_, [o, t]): &(usize, [Op; 2])| *o == Op::Keep && *t != Op::Keep;
+        if !damaged && case.items.iter().any(theirs_alone) {
+            prop_assert!(merged != *ours, "OURS untouched:\n{shown}");
+        }
+
+        // A bad setting is the default, not a failure.
+        let bad_size = matches!(size_arg, Some("" | "-3" | "ten" | "0"));
+        let bad_style = matches!(style_arg, Some("" | "diff4"));
+        if bad_size || bad_style {
+            let size_arg = if bad_size { Some("7") } else { size_arg };
+            let style_arg = if bad_style { Some("merge") } else { style_arg };
+            let want = drive(&v, driver_args(&path, size_arg, style_arg));
+            prop_assert!(
+                (clean, &merged) == (want.0, &want.1),
+                "bad setting:\n{shown}"
+            );
+        }
+
+        let text = v.each_ref().map(|v| std::str::from_utf8(v).ok());
+        let utf8 = text.iter().all(Option::is_some);
+        if !utf8 || EXTS[case.ext] == "xyz" {
+            let style = style_arg.and_then(parse_style).unwrap_or_default();
+            prop_assert!(merged == line_merge(&v, size, style), "not git's:\n{shown}");
+        }
+
+        if let [Some(b), Some(o), Some(t)] = text {
+            let (r, _) = merge_one(Path::new(&path), b, o, t, &MergeOptions::default());
+            count(&seen.entity, r.strategy == MergeStrategy::Entity);
+            let parse_error = MergeStrategy::Line(FallbackReason::ParseError);
+            count(&seen.parse_error, r.strategy == parse_error);
+        }
+        count(&seen.ext[case.ext], true);
+        count(&seen.clean, clean);
+        count(&seen.conflicted, !clean);
+        count(&seen.non_utf8, !utf8);
+        count(&seen.non_utf8_conflicted, !utf8 && !clean);
+        count(&seen.bad_setting, bad_size || bad_style);
+        count(&seen.damaged, damaged);
+        count(&seen.both_add, new_ours > 0 && new_theirs > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn exit_code_and_file_agree_and_no_side_is_lost() {
+        isolated("exit_code_and_file_agree_and_no_side_is_lost", || {
+            let config = config();
+            let cases = config.cases;
+            let seen = Seen::default();
+            if let Err(e) = TestRunner::new(config).run(&case(), |c| check(&c, &seen)) {
+                panic!("{e}");
+            }
+            // Not vacuous: the cases reach what the property is about.
+            let mut reached = vec![
+                ("clean", &seen.clean, 60),
+                ("conflicted", &seen.conflicted, 60),
+                ("not UTF-8", &seen.non_utf8, 20),
+                ("not UTF-8 and conflicted", &seen.non_utf8_conflicted, 8),
+                ("bad setting", &seen.bad_setting, 60),
+                ("damaged", &seen.damaged, 50),
+                ("lines from both sides", &seen.both_add, 100),
+                ("entity merge", &seen.entity, 40),
+                ("parse failure", &seen.parse_error, 8),
+            ];
+            reached.extend(EXTS.iter().zip(&seen.ext).map(|(e, n)| (*e, n, 25)));
+            for (what, n, min) in reached {
+                let (n, min) = (n.get(), min * (cases / 256));
+                println!("reached {what}: {n} of {cases}, at least {min}");
+                assert!(n >= min, "{what}: {n} of at least {min}");
+            }
+        });
+    }
+
+    /// One Latin-1 byte used to make the driver fail, so git kept OURS with
+    /// no markers and THEIRS was lost.
+    #[test]
+    fn non_utf8_text_is_merged_line_by_line() {
+        let out = isolated("non_utf8_text_is_merged_line_by_line", || {
+            let base = b"# caf\xe9\na = 1\nb = 1\nc = 1\nd = 1\ne = 1\n".to_vec();
+            let edit = |from: &str, to: &str| -> Vec<u8> {
+                let text: String = base.iter().map(|b| *b as char).collect();
+                text.replace(from, to).chars().map(|c| c as u8).collect()
+            };
+            let args = || driver_args("src/gen.py", None, None);
+
+            let apart = [base.clone(), edit("a = 1", "a = 2"), edit("e = 1", "e = 3")];
+            let want = b"# caf\xe9\na = 2\nb = 1\nc = 1\nd = 1\ne = 3\n";
+            assert_eq!(drive(&apart, args()), (true, want.to_vec()));
+
+            let clash = [base.clone(), edit("c = 1", "c = 2"), edit("c = 1", "c = 3")];
+            let want = b"# caf\xe9\na = 1\nb = 1\n<<<<<<< ours\nc = 2\n=======\nc = 3\n>>>>>>> theirs\nd = 1\ne = 1\n";
+            assert_eq!(drive(&clash, args()), (false, want.to_vec()));
+
+            // `--dry-run` writes nothing; `--output` (jj) leaves OURS alone
+            // and shows the base.
+            let dry = MergeArgs {
+                dry_run: true,
+                json: true,
+                ..args()
+            };
+            assert_eq!(drive(&clash, dry), (false, clash[1].clone()));
+            let output = MergeArgs {
+                output: Some("out.tmp".into()),
+                ..args()
+            };
+            assert_eq!(drive(&clash, output), (false, clash[1].clone()));
+            let out = std::fs::read("out.tmp").unwrap();
+            assert_eq!(blocks(&out, 7, true), Ok(1));
+
+            // git's own conflict style, asked for on a conflict.
+            let set = Command::new("git")
+                .args(["config", "merge.conflictStyle", "diff3"])
+                .status();
+            assert!(set.unwrap().success());
+            let (clean, merged) = drive(&clash, args());
+            assert_eq!((clean, blocks(&merged, 7, true)), (false, Ok(1)));
+        });
+        if let Some(out) = out {
+            assert!(out.contains(r#""fallback_reason":"parse-error""#), "{out}");
+        }
+    }
+
+    /// A binary file is never merged by lines: the driver fails and leaves
+    /// OURS, and git reports the conflict.
+    #[test]
+    fn a_binary_file_is_still_an_error() {
+        isolated("a_binary_file_is_still_an_error", || {
+            for nul in 0..3 {
+                let mut v = [b"\xe9\n1\n", b"\xe9\n2\n", b"\xe9\n3\n"].map(|v| v.to_vec());
+                v[nul].push(0);
+                write_versions(&v);
+                assert!(run(driver_args("logo.bin", None, None)).is_err());
+                for (file, bytes) in FILES.iter().zip(&v) {
+                    assert_eq!(std::fs::read(file).unwrap(), *bytes, "{file}");
+                }
+            }
+        });
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn setting_parsers_take_any_string(
+            s in prop_oneof![
+                any::<String>(),
+                "[ \t]*-?[0-9]{0,30}[ \n]*",
+                "[a-f0-9]{0,70} ?\\(?.{0,8}\\)?",
+                "[ ]?(MERGE|z?diff[34]|higher|conflict)[\r\n]?",
+            ],
+            n in any::<usize>(),
+            rev in "[a-f0-9]{7,40}",
+        ) {
+            parse_marker_size(&s);
+            parse_style(&s);
+            parse_bump_policy(&s);
+            if let Some(found) = pick_label_rev(Some(&s)) {
+                prop_assert!(s.contains(found));
+            }
+            prop_assert_eq!(parse_marker_size(&format!(" {n}\n")), n);
+            let label = format!("{rev} ({s})");
+            prop_assert_eq!(pick_label_rev(Some(&label)), Some(rev.as_str()));
+        }
     }
 }
