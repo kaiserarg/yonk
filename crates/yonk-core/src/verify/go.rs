@@ -287,11 +287,13 @@ pub(super) fn std_package_name(spec: &str) -> &str {
 /// Record the specs of a top-level `var` declaration that loading the
 /// package has to depend on (see [`ImportScan::load_at`]):
 ///
-/// - `var _ = f()`: it runs, and nothing can name it.
+/// - `var X = f()` and `var _ = f()`: the call runs when the test binary
+///   starts, so it can break a test that never names `X`.
 /// - `var a, B = f(), g()`, and a group whose specs share a row: one symbol,
 ///   named `a`, so code that uses only `B` has no edge to it.
 ///
-/// An ordinary `var X = f()` is left to the code that names `X`.
+/// A variable whose initialiser calls nothing is left to the code that
+/// names it.
 fn var_loads(decl: Node, src: &str, out: &mut ImportScan) {
     let mut specs = Vec::new();
     let mut whole = false;
@@ -317,17 +319,12 @@ fn var_loads(decl: Node, src: &str, out: &mut ImportScan) {
     let whole = whole && specs.len() > 1;
     for spec in specs {
         let mut cursor = spec.walk();
-        let names: Vec<&str> = spec
-            .children_by_field_name("name", &mut cursor)
-            .map(|n| text(n, src))
-            .collect();
+        let names = spec.children_by_field_name("name", &mut cursor).count();
         let runs = || {
-            names.contains(&"_")
-                && spec
-                    .child_by_field_name("value")
-                    .is_some_and(|value| calls_code(value, src))
+            spec.child_by_field_name("value")
+                .is_some_and(|value| calls_code(value, src))
         };
-        if whole || names.len() > 1 || runs() {
+        if whole || names > 1 || runs() {
             out.load_at.push(spec.start_byte());
         }
     }
@@ -342,10 +339,14 @@ fn starts_line(src: &str, at: usize) -> bool {
 
 /// Whether evaluating `value` may call a function of the repo. `new(T)`,
 /// `make(T)` and the conversion `(*T)(nil)`, as in the usual interface
-/// assertions, don't.
+/// assertions, don't, and neither does a function literal that is only
+/// stored: its body runs when something calls it.
 fn calls_code(value: Node, src: &str) -> bool {
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
+        if node.kind() == "func_literal" {
+            continue;
+        }
         if node.kind() == "call_expression" {
             let callee = node.child_by_field_name("function");
             let args = node.child_by_field_name("arguments");
@@ -549,5 +550,129 @@ mod test_function_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod package_var_tests {
+    use crate::verify::{ChangedEntity, TestMap};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const P: &str = "p/p_test.go";
+    const Q: &str = "q/q_test.go";
+
+    /// A scratch directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(files: &[(&str, &str)]) -> Scratch {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("yonk-verify-go-var-{}-{n}", std::process::id());
+            let dir = Scratch(std::env::temp_dir().join(name));
+            for (path, text) in files {
+                let path = dir.0.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            dir
+        }
+
+        /// The tests a change to one entity selects.
+        fn affected(&self, file: &str, entity: &str) -> Vec<String> {
+            let map = TestMap::build(&self.0, None).unwrap();
+            let sel = map.affected(&[ChangedEntity::entity(file, entity)]);
+            assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+            sel.tests.into_iter().map(|t| t.path).collect()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Package `p` with `var`, a package `q` that imports it, and an
+    /// unrelated package. No test names the variable, `f` or `Unused`.
+    fn repo(var: &str, extra: &[(&str, &str)]) -> Scratch {
+        let p = format!(
+            "package p\n\n{var}\n\nfunc f() int {{ return 1 }}\n\nfunc G() int {{ return 2 }}\n\nfunc Unused() int {{ return 3 }}\n"
+        );
+        let mut files = vec![
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/p.go", p.as_str()),
+            (
+                P,
+                "package p\n\nimport \"testing\"\n\nfunc TestG(t *testing.T) { G() }\n",
+            ),
+            (
+                "q/q.go",
+                "package q\n\nimport \"example.com/m/p\"\n\nfunc H() int { return p.G() }\n",
+            ),
+            (
+                Q,
+                "package q\n\nimport \"testing\"\n\nfunc TestH(t *testing.T) { H() }\n",
+            ),
+            (
+                "other/o_test.go",
+                "package other\n\nimport \"testing\"\n\nfunc TestO(t *testing.T) {}\n",
+            ),
+        ];
+        files.extend_from_slice(extra);
+        Scratch::new(&files)
+    }
+
+    #[test]
+    fn a_call_in_an_initialiser_runs_in_every_test_that_loads_the_package() {
+        // (declaration, changed entity, expected tests)
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("var X = f()", "f", &[P, Q]),
+            ("var (\n\ta = 0\n\tX = f()\n)", "f", &[P, Q]),
+            ("var X = f()", "X", &[P, Q]),
+            ("var X = func() int { return f() }()", "f", &[P, Q]),
+            // Nothing runs at start, or the changed code is not what runs.
+            ("var X = 1", "f", &[]),
+            ("var X = 1", "X", &[]),
+            ("var X = func() int { return f() }", "f", &[]),
+            ("var X = f()", "Unused", &[]),
+        ];
+        for (var, changed, want) in cases {
+            let got = repo(var, &[]).affected("p/p.go", changed);
+            assert_eq!(got, *want, "{var}: {changed} changed");
+        }
+    }
+
+    #[test]
+    fn a_variable_is_still_selected_by_the_test_that_names_it() {
+        let names_x = (
+            "p/x_test.go",
+            "package p\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { _ = X }\n",
+        );
+        let repo = repo("var X = 1", &[names_x]);
+        assert_eq!(repo.affected("p/p.go", "X"), ["p/x_test.go"]);
+    }
+
+    #[test]
+    fn a_registration_reaches_the_tests_that_import_the_plugin() {
+        let repo = Scratch::new(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            (
+                "registry/registry.go",
+                "package registry\n\nvar fns = map[string]func() string{}\n\nfunc Register(name string, f func() string) bool { fns[name] = f; return true }\n\nfunc Get(name string) func() string { return fns[name] }\n",
+            ),
+            (
+                "plugins/plugins.go",
+                "package plugins\n\nimport \"example.com/m/registry\"\n\nfunc Hello() string {\n\treturn \"hi\"\n}\n\nfunc Bye() string {\n\treturn \"bye\"\n}\n\nvar Registered = registry.Register(\"hello\", Hello)\n",
+            ),
+            (
+                "app/app_test.go",
+                "package app\n\nimport (\n\t\"testing\"\n\n\t_ \"example.com/m/plugins\"\n\t\"example.com/m/registry\"\n)\n\nfunc TestHello(t *testing.T) {\n\tif registry.Get(\"hello\")() != \"hi\" {\n\t\tt.Fatal(\"hello\")\n\t}\n}\n",
+            ),
+        ]);
+        let file = "plugins/plugins.go";
+        assert_eq!(repo.affected(file, "Hello"), ["app/app_test.go"]);
+        assert!(repo.affected(file, "Bye").is_empty());
     }
 }
