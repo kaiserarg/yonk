@@ -33,7 +33,9 @@
 //! their `self` or `cls`). A call is skipped when its argument count is not
 //! plain: keyword, spread or splat arguments (`f(k=1)`, `f(...xs)`,
 //! `f(*a)`, `f(xs...)`), a Go call whose only argument is another call (a
-//! multi-value return), or a tagged template.
+//! multi-value return), or a tagged template. So is a bare call whose name a
+//! parameter or another local hides (`function g(f) { f(1) }`), see
+//! [`shadows`]; a binding whose reach is not certain hides nothing.
 //!
 //! A finding needs all of these, so the name heuristic stays quiet on
 //! unrelated code: the signature is known in base, ours, theirs and the
@@ -56,12 +58,14 @@
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
 //! already hold, collecting definitions and calls. The merged tree is only
-//! walked when some signature changed on exactly one side.
+//! walked when some signature changed on exactly one side, and a tree is
+//! walked again for locals only when it calls a function whose signature did.
 
 use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Languages whose calls can reach each other's definitions.
@@ -137,8 +141,9 @@ type Key<'a> = (Callee, &'a str, &'a str);
 #[derive(Debug, Default)]
 struct Collected<'a> {
     defs: HashMap<Key<'a>, Sig>,
-    /// Calls with a plain argument count.
-    calls: Vec<(Key<'a>, usize)>,
+    /// Calls with a plain argument count: the callee, that count, and the
+    /// start byte of the callee's name.
+    calls: Vec<(Key<'a>, usize, usize)>,
 }
 
 /// Record `sig` for `key`; a second, different signature makes it unknown.
@@ -251,6 +256,24 @@ pub(super) fn arity_mismatches(
     }
     changed.retain(|fk, (_, _, new)| merged_sigs.get(fk) == Some(new));
 
+    // A call to a local of the same name is not a call to the function.
+    for ((f, fam, row), m) in scanned.iter_mut().zip(&mut merged) {
+        let names: HashSet<Key> = changed
+            .keys()
+            .filter(|(cfam, key)| cfam == fam && key.0 == Callee::Function)
+            .map(|&(_, key)| key)
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let [base, ours, theirs] = row;
+        for (v, c) in [(BASE, base), (OURS, ours), (THEIRS, theirs), (MERGED, m)] {
+            if let Some(tree) = f.trees[v].as_ref() {
+                drop_shadowed(*fam, tree, f.src[v], &names, c);
+            }
+        }
+    }
+
     // Every existing call must fit the signature its author saw; otherwise
     // the name also means something else and the check stays quiet.
     let row_index = |side: MergeSide| match side {
@@ -261,8 +284,9 @@ pub(super) fn arity_mismatches(
         let x = row_index(side);
         let y = row_index(side.other());
         scanned.iter().filter(|s| s.1 == fam).all(|(_, _, row)| {
-            let fits =
-                |c: &Collected, sig: Sig| c.calls.iter().all(|&(k, n)| k != key || sig.accepts(n));
+            let fits = |c: &Collected, sig: Sig| {
+                c.calls.iter().all(|&(k, n, _)| k != key || sig.accepts(n))
+            };
             fits(&row[0], old) && fits(&row[y], old) && fits(&row[x], new)
         })
     });
@@ -275,7 +299,7 @@ pub(super) fn arity_mismatches(
             let stale = |c: &Collected| {
                 c.calls
                     .iter()
-                    .filter(|&&(k, n)| k == key && old.accepts(n) && !new.accepts(n))
+                    .filter(|&&(k, n, _)| k == key && old.accepts(n) && !new.accepts(n))
                     .count()
             };
             let kept = stale(m);
@@ -360,6 +384,375 @@ fn collect<'a>(
 
 fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     src.get(n.byte_range())
+}
+
+// --------------------------------------------------------------- Locals
+
+/// Remove from `c` the calls to one of `names` that reach a local instead.
+/// Walks `tree` only if it has a call to one of them.
+fn drop_shadowed<'a>(
+    fam: Family,
+    tree: &Tree,
+    src: &'a str,
+    names: &HashSet<Key<'a>>,
+    c: &mut Collected<'a>,
+) {
+    let called: HashSet<&str> = c
+        .calls
+        .iter()
+        .filter(|(key, ..)| names.contains(key))
+        .map(|(key, ..)| key.2)
+        .collect();
+    if called.is_empty() {
+        return;
+    }
+    let shadows = shadows(fam, tree, src, &called);
+    if shadows.is_empty() {
+        return;
+    }
+    c.calls.retain(|&(key, _, at)| {
+        !names.contains(&key)
+            || !shadows.get(key.2).is_some_and(|s| s.hides(at))
+            // Go's `pkg.F(..)` names a field, which no local hides.
+            || tree
+                .root_node()
+                .descendant_for_byte_range(at, at + key.2.len())
+                .map_or(true, |n| n.kind() != "identifier")
+    });
+}
+
+/// Where locals hide one top-level name.
+#[derive(Debug, Default)]
+struct Shadows {
+    ranges: Vec<Range<usize>>,
+    /// Python bodies that declare `global name`: inside one, the name is the
+    /// top-level one again unless a scope nested in it binds it.
+    globals: Vec<Range<usize>>,
+}
+
+impl Shadows {
+    fn hides(&self, at: usize) -> bool {
+        // Scopes nest, so the innermost one starts last.
+        let inner = self
+            .ranges
+            .iter()
+            .filter(|r| r.contains(&at))
+            .max_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        inner.is_some_and(|r| {
+            !self
+                .globals
+                .iter()
+                .any(|g| g.contains(&at) && r.start <= g.start && g.end <= r.end)
+        })
+    }
+}
+
+/// The text in which a parameter or local hides each of `names`. A top-level
+/// binding hides nothing, and neither does a local function the check reads
+/// as a definition ([`define`] then compares the signatures). A range too
+/// wide would hide a broken call, so a form not known here is no shadow.
+fn shadows<'a>(
+    fam: Family,
+    tree: &Tree,
+    src: &'a str,
+    names: &HashSet<&str>,
+) -> HashMap<&'a str, Shadows> {
+    let mut out: HashMap<&str, Shadows> = HashMap::new();
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        if matches!(
+            node.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) {
+            if let Some(name) = text(node, src).filter(|n| names.contains(n)) {
+                let ranges = match fam {
+                    Family::Js => [js_shadow(node, src), None],
+                    Family::Python => py_shadow(node),
+                    Family::Go => [go_shadow(node), None],
+                };
+                for r in ranges.into_iter().flatten().filter(|r| !r.is_empty()) {
+                    out.entry(name).or_default().ranges.push(r);
+                }
+                if fam == Family::Python {
+                    if let Some(r) = py_global(node) {
+                        out.entry(name).or_default().globals.push(r);
+                    }
+                }
+            }
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                return out;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+/// Whether `node` is the child of `parent` in `field`.
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    let mut c = parent.walk();
+    let found = parent
+        .children_by_field_name(field, &mut c)
+        .any(|n| n.id() == node.id());
+    found
+}
+
+/// The nearest ancestor of `node` of one of `kinds`.
+fn ancestor<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
+    let mut at = node.parent()?;
+    while !kinds.contains(&at.kind()) {
+        at = at.parent()?;
+    }
+    Some(at)
+}
+
+/// Where the JavaScript or TypeScript binding at `node` hides its name.
+fn js_shadow(node: Node, src: &str) -> Option<Range<usize>> {
+    // Out of the patterns, on the side that binds.
+    let mut child = node;
+    let mut parent = node.parent()?;
+    while match parent.kind() {
+        "array_pattern" | "object_pattern" | "rest_pattern" => true,
+        "assignment_pattern" | "object_assignment_pattern" => is_field(parent, "left", child),
+        "pair_pattern" => is_field(parent, "value", child),
+        "required_parameter" | "optional_parameter" => is_field(parent, "pattern", child),
+        _ => false,
+    } {
+        child = parent;
+        parent = parent.parent()?;
+    }
+    match parent.kind() {
+        "formal_parameters" => {
+            // A function type or a signature has no body to hide it in.
+            let func = parent.parent()?;
+            func.child_by_field_name("body")?;
+            Some(parent.start_byte()..func.end_byte())
+        }
+        "arrow_function" if is_field(parent, "parameter", child) => Some(parent.byte_range()),
+        "catch_clause" if is_field(parent, "parameter", child) => Some(parent.byte_range()),
+        // Without `const`, `let` or `var` the loop assigns to an outer name.
+        "for_in_statement"
+            if is_field(parent, "left", child) && parent.child_by_field_name("kind").is_some() =>
+        {
+            Some(parent.byte_range())
+        }
+        "variable_declarator" if is_field(parent, "name", child) => {
+            let is_function = parent
+                .child_by_field_name("value")
+                .is_some_and(|v| JS_FUNCTION_VALUES.contains(&v.kind()));
+            if is_function && child.kind() == "identifier" {
+                return None; // Read as a definition.
+            }
+            // `const { f } = await import("./lib")` is the real `f`.
+            if parent
+                .child_by_field_name("value")
+                .is_some_and(|v| js_loads_module(v, src))
+            {
+                return None;
+            }
+            if parent.parent()?.kind() == "variable_declaration" {
+                let func = ancestor(parent, JS_VAR_SCOPES)?;
+                return Some(func.child_by_field_name("body")?.byte_range());
+            }
+            let block = ancestor(parent, &["statement_block", "switch_body", "for_statement"])?;
+            Some(block.byte_range())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `value` is `require(..)` or `import(..)`, awaited or not, or a
+/// member of one.
+fn js_loads_module(value: Node, src: &str) -> bool {
+    let mut at = Some(value);
+    while let Some(n) = at {
+        at = match n.kind() {
+            "await_expression" | "parenthesized_expression" => n.named_child(0),
+            "member_expression" => n.child_by_field_name("object"),
+            "call_expression" => {
+                return n
+                    .child_by_field_name("function")
+                    .is_some_and(|f| f.kind() == "import" || text(f, src) == Some("require"));
+            }
+            _ => None,
+        };
+    }
+    false
+}
+
+/// Values that make a `variable_declarator` a function definition.
+const JS_FUNCTION_VALUES: &[&str] = &["arrow_function", "function_expression", "function"];
+
+/// What a `var` is local to.
+const JS_VAR_SCOPES: &[&str] = &[
+    "function_declaration",
+    "function_expression",
+    "function",
+    "generator_function_declaration",
+    "generator_function",
+    "arrow_function",
+    "method_definition",
+    "class_static_block",
+    "internal_module",
+    "module",
+];
+
+/// Where the Python binding at `node` hides its name: up to two ranges, as a
+/// comprehension's first iterable is read outside it.
+fn py_shadow(node: Node) -> [Option<Range<usize>>; 2] {
+    let one = |r| [r, None];
+    let mut child = node;
+    let Some(mut parent) = node.parent() else {
+        return one(None);
+    };
+    while match parent.kind() {
+        "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "typed_parameter"
+        | "as_pattern_target" => true,
+        "default_parameter" | "typed_default_parameter" => is_field(parent, "name", child),
+        _ => false,
+    } {
+        child = parent;
+        let Some(up) = parent.parent() else {
+            return one(None);
+        };
+        parent = up;
+    }
+    let binds = match parent.kind() {
+        "parameters" | "lambda_parameters" => {
+            let body = parent.parent().and_then(|f| f.child_by_field_name("body"));
+            return one(body.map(|b| b.byte_range()));
+        }
+        "for_in_clause" if is_field(parent, "left", child) => {
+            return parent.parent().map_or([None, None], py_comprehension);
+        }
+        "assignment" | "for_statement" => is_field(parent, "left", child),
+        "as_pattern" => is_field(parent, "alias", child),
+        "named_expression" | "class_definition" => is_field(parent, "name", child),
+        "aliased_import" => is_field(parent, "alias", child),
+        "dotted_name" => parent.parent().is_some_and(|s| match s.kind() {
+            // `import a.b` binds the module `a`. `from m import f` binds
+            // what may well be the changed `f`, so it hides nothing.
+            "import_statement" => parent.named_child(0).is_some_and(|n| n.id() == child.id()),
+            _ => false,
+        }),
+        _ => false,
+    };
+    one(binds.then(|| py_body_around(parent)).flatten())
+}
+
+/// A Python comprehension without its first iterable.
+fn py_comprehension(comp: Node) -> [Option<Range<usize>>; 2] {
+    let mut c = comp.walk();
+    let first = comp
+        .named_children(&mut c)
+        .find(|n| n.kind() == "for_in_clause");
+    let Some(clause) = first else {
+        return [None, None];
+    };
+    let mut c = clause.walk();
+    let iterable = clause
+        .children_by_field_name("right", &mut c)
+        .map(|n| n.byte_range())
+        .reduce(|a, b| a.start..b.end);
+    let Some(iterable) = iterable else {
+        return [None, None];
+    };
+    [
+        Some(comp.start_byte()..iterable.start),
+        Some(iterable.end..comp.end_byte()),
+    ]
+}
+
+/// The body of the Python function or lambda whose local a binding at `node`
+/// makes; `None` at the top level and in a class body, whose names its
+/// methods don't see.
+fn py_body_around(node: Node) -> Option<Range<usize>> {
+    let mut child = node;
+    loop {
+        let parent = child.parent()?;
+        // Defaults, annotations and base classes belong to the scope around.
+        if is_field(parent, "body", child) {
+            match parent.kind() {
+                "function_definition" | "lambda" => return Some(child.byte_range()),
+                "class_definition" => return None,
+                _ => {}
+            }
+        }
+        child = parent;
+    }
+}
+
+/// The body in which a `global` statement at `node` declares its name.
+fn py_global(node: Node) -> Option<Range<usize>> {
+    let statement = node.parent().filter(|p| p.kind() == "global_statement")?;
+    let scope = ancestor(statement, &["function_definition", "class_definition"])?;
+    Some(scope.child_by_field_name("body")?.byte_range())
+}
+
+/// Where the Go binding at `node` hides its name. A local's scope starts
+/// after its declaration: the `f(1)` of `f := f(1)` calls the outer `f`.
+fn go_shadow(node: Node) -> Option<Range<usize>> {
+    let parent = node.parent()?;
+    let from = match parent.kind() {
+        "parameter_declaration" | "variadic_parameter_declaration"
+            if is_field(parent, "name", node) =>
+        {
+            // Parameters, results and the receiver; a function type or an
+            // interface method has no body.
+            let func = parent.parent()?.parent()?;
+            return Some(func.child_by_field_name("body")?.byte_range());
+        }
+        "var_spec" | "const_spec" if is_field(parent, "name", node) => parent.end_byte(),
+        "expression_list" => {
+            let statement = parent.parent()?;
+            let mut c = statement.walk();
+            let declares = statement.children(&mut c).any(|n| n.kind() == ":=");
+            match statement.kind() {
+                "short_var_declaration" if is_field(statement, "left", parent) => {
+                    statement.end_byte()
+                }
+                "range_clause" | "receive_statement"
+                    if declares && is_field(statement, "left", parent) =>
+                {
+                    statement.end_byte()
+                }
+                "type_switch_statement" if is_field(statement, "alias", parent) => {
+                    let value = statement.child_by_field_name("value")?;
+                    return Some(value.end_byte()..statement.end_byte());
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let scope = ancestor(
+        parent,
+        &[
+            "block",
+            "for_statement",
+            "if_statement",
+            "expression_switch_statement",
+            "type_switch_statement",
+            "select_statement",
+            "expression_case",
+            "type_case",
+            "communication_case",
+            "default_case",
+        ],
+    )?;
+    Some(from..scope.end_byte())
 }
 
 /// Positional parameters, in order, as "required" flags, plus whether a
@@ -458,7 +851,7 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
                     _ => n += 1,
                 }
             }
-            out.calls.push(((key.0, "", name), n));
+            out.calls.push(((key.0, "", name), n, key.1.start_byte()));
         }
         _ if !defs => {}
         "function_declaration" | "generator_function_declaration" | "function_signature" => {
@@ -489,12 +882,7 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
             ) else {
                 return;
             };
-            if name.kind() == "identifier"
-                && matches!(
-                    value.kind(),
-                    "arrow_function" | "function_expression" | "function"
-                )
-            {
+            if name.kind() == "identifier" && JS_FUNCTION_VALUES.contains(&value.kind()) {
                 js_define(value, Some(name), Callee::Function, src, out);
             }
         }
@@ -611,7 +999,7 @@ fn py_node<'a>(node: Node, src: &'a str, defs: bool, py: PyScope, out: &mut Coll
                 }
                 _ => return,
             };
-            out.calls.push(((key.0, "", name), n));
+            out.calls.push(((key.0, "", name), n, key.1.start_byte()));
         }
         "function_definition" if defs => py_define(node, src, py, out),
         _ => {}
@@ -1442,7 +1830,8 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             if n == 1 && only_call {
                 return; // `f(g())` may spread a multi-value result.
             }
-            out.calls.push(((key.0, key.1, name), n));
+            out.calls
+                .push(((key.0, key.1, name), n, key.2.start_byte()));
         }
         "function_declaration" if defs => {
             go_define(node, (Callee::Function, go.package), src, out);
@@ -2027,6 +2416,156 @@ mod tests {
                 expect: None,
             },
         ]);
+    }
+
+    /// A call to a parameter or local named like the changed function is not
+    /// a call to it (`property_arity.rs` shrank to the TypeScript parameter),
+    /// but a local that does not reach the call hides nothing.
+    #[test]
+    fn calls_to_a_shadowing_local_are_no_finding() {
+        let (ts, js, py, go) = (
+            Language::TypeScript,
+            Language::JavaScript,
+            Language::Python,
+            Language::Go,
+        );
+        // Theirs adds a function that calls `f(1)` while ours gives `f` a
+        // second parameter: (language, the added function, is `f` broken).
+        let cases = [
+            (ts, "function g(f: any) {\n  return f(1);\n}\n", false),
+            (ts, "function g({ a: [f] }: any) {\n  return f(1);\n}\n", false),
+            (ts, "function g({ f = 2 }: any) {\n  return f(1);\n}\n", false),
+            (ts, "function g(...f: any) {\n  return f(1);\n}\n", false),
+            (ts, "class A {\n  m(f?: any) {\n    return f(1);\n  }\n}\n", false),
+            (js, "const g = f => f(1);\n", false),
+            (js, "function g(f, x = f(1)) {}\n", false),
+            (ts, "function g() {\n  const f = h();\n  return f(1);\n}\n", false),
+            (ts, "function g() {\n  const { f } = h();\n  return () => f(1);\n}\n", false),
+            (ts, "function g() {\n  if (x) {\n    var f = h();\n  }\n  f(1);\n}\n", false),
+            (ts, "function g() {\n  try {} catch (f) {\n    f(1);\n  }\n}\n", false),
+            (ts, "function g() {\n  for (const f of xs) f(1);\n}\n", false),
+            (ts, "function g() {\n  for (let f = h(); ; ) f(1);\n}\n", false),
+            (ts, "function g() {\n  switch (x) {\n    case 1:\n      let f = h();\n      f(1);\n  }\n}\n", false),
+            (ts, "function g() {\n  {\n    const f = 1;\n  }\n  return f(1);\n}\n", true),
+            (ts, "function g() {\n  if (x) {\n    let f = h();\n  }\n  f(1);\n}\n", true),
+            (ts, "function g() {\n  for (const f of xs) {}\n  f(1);\n}\n", true),
+            (ts, "function g() {\n  try {} catch (f) {}\n  f(1);\n}\n", true),
+            (ts, "function g({ f: a, b = f(1) }: any) {}\n", true),
+            (ts, "function g(cb: (f: number) => void) {\n  f(1);\n}\n", true),
+            (ts, "function g() {\n  xs.map((f) => f);\n  f(1);\n}\n", true),
+            (py, "def g(f):\n    return f(1)\n", false),
+            (py, "def g(a, f: int = 2):\n    return f(1)\n", false),
+            (py, "def g(*f):\n    return f(1)\n", false),
+            (py, "g = lambda f: f(1)\n", false),
+            (py, "def g():\n    f = h()\n    return f(1)\n", false),
+            (py, "def g():\n    a, (b, f) = h()\n    return lambda: f(1)\n", false),
+            (py, "def g():\n    for f in xs:\n        f(1)\n", false),
+            (py, "def g():\n    with h() as f:\n        f(1)\n", false),
+            (py, "def g():\n    try:\n        pass\n    except E as f:\n        f(1)\n", false),
+            (py, "def g():\n    if (f := h()):\n        f(1)\n", false),
+            (py, "def g():\n    [0 for x in xs if (f := x)]\n    f(1)\n", false),
+            (py, "def g():\n    from m import h as f\n    f(1)\n", false),
+            (py, "def g():\n    import m as f\n    f(1)\n", false),
+            (py, "def g():\n    class f:\n        pass\n    f(1)\n", false),
+            (py, "def g():\n    return [f(1) for f in xs]\n", false),
+            (py, "def g():\n    global f\n    return lambda f: f(1)\n", false),
+            (py, "def g():\n    return [f for f in f(1)]\n", true),
+            (py, "def g():\n    a = [f for f in xs]\n    return f(1)\n", true),
+            (py, "def g(f=f(1)):\n    pass\n", true),
+            // Imported inside a function, it is still the changed `f`.
+            (py, "def g():\n    from m import f\n    f(1)\n", true),
+            (js, "function g() {\n  const { f } = require('./m');\n  f(1);\n}\n", true),
+            (ts, "async function g() {\n  const { f } = await import('./m');\n  f(1);\n}\n", true),
+            (ts, "async function g() {\n  const f = (await import('./m')).f;\n  f(1);\n}\n", true),
+            (py, "def g():\n    from m import f as h\n    f(1)\n", true),
+            (py, "def g():\n    global f\n    f = f(1)\n", true),
+            (py, "def g():\n    f = 1\n\n    def h():\n        global f\n        return f(1)\n", true),
+            (py, "class A:\n    f = 1\n\n    def m(self):\n        return f(1)\n", true),
+            (go, "func g(f func(int)) {\n\tf(1)\n}\n", false),
+            (go, "func g(f ...int) {\n\tf(1)\n}\n", false),
+            (go, "func (f T) g() {\n\tf(1)\n}\n", false),
+            (go, "func g() (f func(int)) {\n\tf(1)\n\treturn\n}\n", false),
+            (go, "func g() {\n\ta, f := h()\n\tf(1)\n}\n", false),
+            (go, "func g() {\n\tvar f = h()\n\tf(1)\n}\n", false),
+            (go, "func g() {\n\tif f := h(); true {\n\t\tf(1)\n\t}\n}\n", false),
+            (go, "func g() {\n\tfor _, f := range xs {\n\t\tf(1)\n\t}\n}\n", false),
+            (go, "func g() {\n\tfor f := h(); ; {\n\t\tf(1)\n\t}\n}\n", false),
+            (go, "func g() {\n\tswitch f := x.(type) {\n\tdefault:\n\t\tf(1)\n\t}\n}\n", false),
+            (go, "func g() {\n\tselect {\n\tcase f := <-ch:\n\t\tf(1)\n\t}\n}\n", false),
+            (go, "func g() {\n\tf := f(1)\n\tuse(f)\n}\n", true),
+            (go, "func g() {\n\tvar f = f(1)\n\tuse(f)\n}\n", true),
+            (go, "func g() {\n\tif x {\n\t\tf := 1\n\t\tuse(f)\n\t}\n\tf(1)\n}\n", true),
+            (go, "func g() {\n\tif f := h(); f {\n\t}\n\tf(1)\n}\n", true),
+            (go, "func g() {\n\tfor _, f := range f(1) {\n\t\tuse(f)\n\t}\n}\n", true),
+            (go, "func g() {\n\tswitch x {\n\tcase 1:\n\t\tf := 1\n\t\tuse(f)\n\tcase 2:\n\t\tf(1)\n\t}\n}\n", true),
+            (go, "func g(cb func(f int)) {\n\tf(1)\n}\n", true),
+        ];
+        for (lang, added, broken) in cases {
+            let (old, new) = match lang {
+                Language::Python => (
+                    "def f(a):\n    return a\n\n\n",
+                    "def f(a, b):\n    return a\n\n\n",
+                ),
+                Language::Go => (
+                    "package p\n\nfunc f(a int) int {\n\treturn a\n}\n\n",
+                    "package p\n\nfunc f(a, b int) int {\n\treturn a\n}\n\n",
+                ),
+                _ => (
+                    "function f(a) {\n  return a;\n}\n\n",
+                    "function f(a, b) {\n  return a;\n}\n\n",
+                ),
+            };
+            let theirs = format!("{old}{added}");
+            let merged = format!("{new}{added}");
+            let tree = crate::parse::parse_with_tree(lang, &merged).unwrap().tree;
+            assert!(!tree.root_node().has_error(), "{added}");
+            let found = check(lang, old, new, &theirs, &merged)
+                .iter()
+                .filter(|f| f.kind == FindingKind::ArityMismatch)
+                .count();
+            assert_eq!(found, usize::from(broken), "{added}");
+        }
+    }
+
+    /// No local hides the `F` of `pkg.F(..)`, and calls to a local don't
+    /// make the name ambiguous.
+    #[test]
+    fn shadows_leave_other_calls_alone() {
+        let lib = ["(a int)", "(a, b int)"].map(|p| format!("package util\n\nfunc F{p} {{}}\n"));
+        let head = "package main\n\nimport \"example.com/m/util\"\n\n";
+        let call = format!("{head}func g(F int) {{\n\tutil.F(1)\n}}\n");
+        let files = [
+            FileVersions {
+                path: "util/util.go",
+                base: &lib[0],
+                ours: &lib[1],
+                theirs: &lib[0],
+                merged: &lib[1],
+            },
+            FileVersions {
+                path: "main.go",
+                base: head,
+                ours: head,
+                theirs: &call,
+                merged: &call,
+            },
+        ];
+        assert_eq!(arity_in(&files).len(), 1);
+
+        // Base calls a local `f` with three arguments: the call theirs adds
+        // to the real `f` is still found.
+        let local = "function h(f) {\n  f(1, 2, 3);\n}\n";
+        let [old, new] = ["(a)", "(a, b)"].map(|p| format!("function f{p} {{}}\n{local}"));
+        let added = "function g() {\n  f(1);\n}\n";
+        let found = check(
+            Language::JavaScript,
+            &old,
+            &new,
+            &format!("{old}{added}"),
+            &format!("{new}{added}"),
+        );
+        let arity = |f: &&Finding| f.kind == FindingKind::ArityMismatch;
+        assert_eq!(found.iter().filter(arity).count(), 1, "{found:#?}");
     }
 
     /// The "no finding" cases above rely on these signatures being read,
