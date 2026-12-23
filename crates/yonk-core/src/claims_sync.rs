@@ -125,9 +125,36 @@ fn key(c: &Claim) -> Key {
     (c.path.clone(), c.symbol.clone(), c.agent.clone())
 }
 
+/// How exclusive an intent is. On an exact tie the most exclusive plan is
+/// kept, so that a tie never hides a conflict.
+fn intent_rank(intent: Intent) -> u8 {
+    match intent {
+        Intent::Read => 0,
+        Intent::Extend => 1,
+        Intent::Remove => 2,
+        Intent::Replace => 3,
+    }
+}
+
+/// Which claim of one key wins a merge: the greatest rank. With the key it
+/// covers every field of [`Claim`], so claims of equal rank are equal. The
+/// TTL still counts, because `expires_at` saturates.
+fn rank(c: &Claim) -> (u64, u64, u8, &str, u64) {
+    (
+        c.expires_at(),
+        c.created_at,
+        intent_rank(c.intent),
+        &c.branch,
+        c.ttl_secs,
+    )
+}
+
 /// Merge claim sets by entity and TTL: one claim per (path, symbol, agent),
-/// the one that expires last (ties: the one created last); expired claims
-/// are dropped. The result is sorted by path, symbol, agent.
+/// the one that expires last; expired claims are dropped. Ties go to the
+/// claim created last, then to the most exclusive intent (replace, remove,
+/// extend, read), then to the greatest branch name, then to the longest TTL,
+/// so the order of the sets, and of the claims in them, never matters. The
+/// result is sorted by path, symbol, agent.
 pub fn merge_claims<'a>(sets: impl IntoIterator<Item = &'a [Claim]>, now: u64) -> Vec<Claim> {
     let mut best: BTreeMap<Key, &Claim> = BTreeMap::new();
     for c in sets.into_iter().flatten() {
@@ -136,7 +163,7 @@ pub fn merge_claims<'a>(sets: impl IntoIterator<Item = &'a [Claim]>, now: u64) -
         }
         best.entry(key(c))
             .and_modify(|cur| {
-                if (c.expires_at(), c.created_at) > (cur.expires_at(), cur.created_at) {
+                if rank(c) > rank(cur) {
                     *cur = c;
                 }
             })
@@ -655,6 +682,61 @@ mod tests {
                 .map(|(a, t, n)| (a.to_string(), t.to_string(), n))
                 .collect();
             assert_eq!(got, want, "case {i}");
+        }
+    }
+
+    #[test]
+    fn exact_ties_do_not_depend_on_order() {
+        let base = || c("a", "x.rs::f", 5, 10);
+        let intent = |intent| Claim { intent, ..base() };
+        let on = |branch: &str, intent| Claim {
+            branch: branch.into(),
+            intent,
+            ..base()
+        };
+        // (what decides, winner, loser)
+        let cases = [
+            (
+                "replace over remove",
+                intent(Intent::Replace),
+                intent(Intent::Remove),
+            ),
+            (
+                "remove over extend",
+                intent(Intent::Remove),
+                intent(Intent::Extend),
+            ),
+            (
+                "extend over read",
+                intent(Intent::Extend),
+                intent(Intent::Read),
+            ),
+            (
+                "greatest branch",
+                on("b", Intent::Extend),
+                on("a", Intent::Extend),
+            ),
+            (
+                "intent before branch",
+                on("a", Intent::Replace),
+                on("b", Intent::Read),
+            ),
+            // Both expire at u64::MAX, where `expires_at` saturates.
+            (
+                "longest TTL",
+                c("a", "x.rs::f", 5, u64::MAX),
+                c("a", "x.rs::f", 5, u64::MAX - 1),
+            ),
+        ];
+        for (what, win, lose) in cases {
+            assert_eq!(win.expires_at(), lose.expires_at(), "{what}: not a tie");
+            let want = vec![win.clone()];
+            for pair in [[win.clone(), lose.clone()], [lose, win]] {
+                let [first, second] = &pair;
+                let apart = [std::slice::from_ref(first), std::slice::from_ref(second)];
+                assert_eq!(merge_claims(apart, 6), want, "{what}: two sets");
+                assert_eq!(merge_claims([&pair[..]], 6), want, "{what}: one set");
+            }
         }
     }
 
