@@ -40,20 +40,13 @@ pub(super) fn merge(
     let (was, now) = (idents(b.signature), idents(changed));
     let touched: HashSet<&str> = was.symmetric_difference(&now).copied().collect();
     let uses_changed = |l: &str| touched.iter().any(|w| mentions(l, w));
-    let clash = if go_decl.is_some() {
-        // A second copy of an existing line can introduce a new use.
-        let lines: Vec<_> = other_body.split_inclusive('\n').collect();
-        line::inserted_hunks(b.body, other_body)
-            .into_iter()
-            .flatten()
-            .any(|i| uses_changed(lines[i]))
-    } else {
-        let base_lines: HashSet<&str> = b.body.lines().map(str::trim).collect();
-        other_body
-            .lines()
-            .filter(|l| !base_lines.contains(l.trim()))
-            .any(uses_changed)
-    };
+    // Judge added lines by the merge's own diff, not by their text: a second
+    // or moved copy of a base line can introduce a new use too.
+    let lines: Vec<_> = other_body.split_inclusive('\n').collect();
+    let clash = line::diff_hunks(b.body, other_body, opts.diff_algorithm)
+        .into_iter()
+        .flat_map(|(_, added)| added)
+        .any(|i| uses_changed(lines[i]));
     if clash {
         return None;
     }
@@ -237,6 +230,59 @@ mod tests {
                 None,
                 "{why}"
             );
+        }
+    }
+
+    /// The other side adds a second copy of a base line using the dropped
+    /// parameter, or moves that line: the text is not new, the use is.
+    #[test]
+    fn refuses_a_copied_or_moved_use_of_a_dropped_parameter() {
+        let py = "def f(a, b):\n    x = a + 1\n    y = x * 2\n    log(b)\n    return y\n";
+        let ts =
+            "function f(a, b) {\n    x = a + 1;\n    y = x * 2;\n    log(b);\n    return y;\n}\n";
+        for (lang, base, log) in [
+            (Language::Python, py, "    log(b)\n"),
+            (Language::TypeScript, ts, "    log(b);\n"),
+        ] {
+            let dropped = base.replace("(a, b)", "(a)").replace(log, "");
+            let copied = base.replace("    x =", &format!("{log}    x ="));
+            let moved = base
+                .replace(log, "")
+                .replace("    x =", &format!("{log}    x ="));
+            for edit in [&copied, &moved] {
+                for (o, t) in [(&dropped, edit), (edit, &dropped)] {
+                    let got = merge([base, o, t], ["f"; 3], lang, EntityKind::Function, &opts());
+                    assert_eq!(got, None, "{o} vs {t}");
+                }
+            }
+        }
+    }
+
+    /// Every added line counts, not only those next to the signature.
+    #[test]
+    fn refuses_a_stale_use_far_from_the_signature() {
+        let base = "def f(a, b):\n    x = 1\n    y = 2\n    z = 3\n    return z\n";
+        let edit = base
+            .replace("    x = 1\n", "    w = 0\n    x = 1\n")
+            .replace("z = 3", "z = f(b, 3)");
+        for (changed, name) in [
+            (base.replace("(a, b)", "(a)"), "f"),
+            (base.replace("(a, b)", "(a, c)"), "f"),
+            (base.replace("def f", "def g"), "g"),
+        ] {
+            for (o, t, names) in [
+                (&changed, &edit, ["f", name, "f"]),
+                (&edit, &changed, ["f", "f", name]),
+            ] {
+                let got = merge(
+                    [base, o, t],
+                    names,
+                    Language::Python,
+                    EntityKind::Function,
+                    &opts(),
+                );
+                assert_eq!(got, None, "{o} vs {t}");
+            }
         }
     }
 
