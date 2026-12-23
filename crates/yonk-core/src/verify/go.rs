@@ -40,6 +40,13 @@ impl LangSupport for Go {
                         }
                     }
                 }
+                "function_declaration" => {
+                    let name = child.child_by_field_name("name");
+                    if name.is_some_and(|n| matches!(text(n, src), "init" | "TestMain")) {
+                        out.load_at.push(child.start_byte());
+                    }
+                }
+                "var_declaration" => var_loads(child, src, out),
                 _ => {}
             }
         }
@@ -275,6 +282,90 @@ pub(super) fn std_package_name(spec: &str) -> &str {
         Some(prev) if is_version => prev,
         _ => last,
     }
+}
+
+/// Record the specs of a top-level `var` declaration that loading the
+/// package has to depend on (see [`ImportScan::load_at`]):
+///
+/// - `var _ = f()`: it runs, and nothing can name it.
+/// - `var a, B = f(), g()`, and a group whose specs share a row: one symbol,
+///   named `a`, so code that uses only `B` has no edge to it.
+///
+/// An ordinary `var X = f()` is left to the code that names `X`.
+fn var_loads(decl: Node, src: &str, out: &mut ImportScan) {
+    let mut specs = Vec::new();
+    let mut whole = false;
+    for child in named_children(decl) {
+        match child.kind() {
+            "var_spec" => specs.push(child),
+            "var_spec_list" => {
+                let mut cursor = child.walk();
+                for part in child.children(&mut cursor) {
+                    // `parse/go.rs` splits a group only if each spec and
+                    // the closing parenthesis start a line.
+                    if matches!(part.kind(), "var_spec" | ")") {
+                        whole |= !starts_line(src, part.start_byte());
+                    }
+                    if part.kind() == "var_spec" {
+                        specs.push(part);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let whole = whole && specs.len() > 1;
+    for spec in specs {
+        let mut cursor = spec.walk();
+        let names: Vec<&str> = spec
+            .children_by_field_name("name", &mut cursor)
+            .map(|n| text(n, src))
+            .collect();
+        let runs = || {
+            names.contains(&"_")
+                && spec
+                    .child_by_field_name("value")
+                    .is_some_and(|value| calls_code(value, src))
+        };
+        if whole || names.len() > 1 || runs() {
+            out.load_at.push(spec.start_byte());
+        }
+    }
+}
+
+/// Whether only blanks precede byte `at` on its line.
+fn starts_line(src: &str, at: usize) -> bool {
+    let before = src.get(..at).unwrap_or("");
+    let line = before.rsplit('\n').next().unwrap_or("");
+    line.bytes().all(|b| b == b' ' || b == b'\t')
+}
+
+/// Whether evaluating `value` may call a function of the repo. `new(T)`,
+/// `make(T)` and the conversion `(*T)(nil)`, as in the usual interface
+/// assertions, don't.
+fn calls_code(value: Node, src: &str) -> bool {
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "call_expression" {
+            let callee = node.child_by_field_name("function");
+            let args = node.child_by_field_name("arguments");
+            let inert = callee.is_some_and(|f| match f.kind() {
+                "identifier" => matches!(text(f, src), "new" | "make"),
+                "parenthesized_expression" => text(f, src)
+                    .trim_start_matches(['(', ' '])
+                    .starts_with('*')
+                    && args.is_some_and(
+                        |a| matches!(named_children(a).as_slice(), [arg] if arg.kind() == "nil"),
+                    ),
+                _ => false,
+            });
+            if !inert {
+                return true;
+            }
+        }
+        stack.extend(named_children(node));
+    }
+    false
 }
 
 fn import_spec(node: Node, src: &str, out: &mut ImportScan) {
