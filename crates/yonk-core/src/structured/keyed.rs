@@ -494,3 +494,754 @@ mod tests {
         assert!(lines("").is_empty());
     }
 }
+
+/// The merge against a model: files of a small keyed format, whose right
+/// merge is known from the edits each side made.
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::{
+        collection::vec,
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestCaseError, TestRunner},
+    };
+    use std::{cell::Cell, collections::BTreeSet};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    // ---- The model. Every rendered line but blanks, `}` and `]` is unique
+    // in its file, so the merge can be checked line by line.
+
+    /// The last part of a key's path names its kind: `m`, `n` are maps, `l`
+    /// is a list and the rest are scalars.
+    #[derive(Clone, PartialEq, Debug)]
+    struct Node {
+        key: String,
+        blank: bool,
+        comment: Option<u8>,
+        val: Val,
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    enum Val {
+        Scalar(u8),
+        List([u8; 5]),
+        /// The members, and a comment after the last one.
+        Map(Vec<Node>, Option<u8>),
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Doc {
+        head: Option<u8>,
+        members: Vec<Node>,
+        tail: Option<u8>,
+    }
+
+    /// The names a map can hold: at most two levels of maps.
+    fn names(prefix: &str) -> &'static [&'static str] {
+        match prefix {
+            "" => &["a", "b", "c", "d", "l", "m", "n"],
+            "m." => &["a", "b", "l", "m"],
+            _ => &["a", "b", "l"],
+        }
+    }
+
+    /// `0` is no comment.
+    fn comment(v: u8) -> Option<u8> {
+        (v % 4).checked_sub(1)
+    }
+
+    impl Node {
+        fn new(prefix: &str, name: &str, seed: u8) -> Self {
+            let key = format!("{prefix}{name}");
+            let val = match name {
+                "m" | "n" => {
+                    let inner = format!("{key}.");
+                    let members = names(&inner).iter().map(|n| Node::new(&inner, n, seed));
+                    Val::Map(members.collect(), comment(seed / 4))
+                }
+                "l" => Val::List([0, 1, 2, 3, 4].map(|i| (seed + i) % 4)),
+                _ => Val::Scalar(seed % 4),
+            };
+            Node {
+                key,
+                blank: seed % 3 == 0,
+                comment: comment(seed),
+                val,
+            }
+        }
+
+        fn render(&self, pad: usize, out: &mut String) {
+            let (key, p) = (&self.key, " ".repeat(pad));
+            if self.blank {
+                out.push('\n');
+            }
+            if let Some(c) = self.comment {
+                *out += &format!("{p}# {key}.c{c}\n");
+            }
+            match &self.val {
+                Val::Scalar(v) => *out += &format!("{p}{key} = {key}.v{v}\n"),
+                Val::List(slots) => {
+                    *out += &format!("{p}{key} = [\n");
+                    for (i, v) in slots.iter().enumerate() {
+                        *out += &format!("{p}  {key}.s{i}.v{v},\n");
+                    }
+                    *out += &format!("{p}]\n");
+                }
+                Val::Map(members, tail) => {
+                    *out += &format!("{p}{key} {{\n");
+                    for m in members {
+                        m.render(pad + 2, out);
+                    }
+                    if let Some(t) = tail {
+                        *out += &format!("{p}  # {key}.t{t}\n");
+                    }
+                    *out += &format!("{p}}}\n");
+                }
+            }
+        }
+    }
+
+    impl Doc {
+        /// Every kind of entry at every level. `c` and `d` are left for the
+        /// sides to add.
+        fn full() -> Self {
+            let top = names("").iter().filter(|n| !matches!(**n, "c" | "d"));
+            Doc {
+                head: Some(0),
+                members: top.map(|n| Node::new("", n, 1)).collect(),
+                tail: Some(0),
+            }
+        }
+
+        // The tail comment always comes last. A side that appends a key after
+        // it turns it into that key's comment, and two such sides write it
+        // twice; that is for the formats to refuse (`comments_multiplied` in
+        // `toml.rs`), as this core cannot see it.
+        fn render(&self) -> String {
+            let mut out = String::new();
+            if let Some(h) = self.head {
+                out += &format!("%head.v{h}\n");
+            }
+            for m in &self.members {
+                m.render(0, &mut out);
+            }
+            if let Some(t) = self.tail {
+                out += &format!("# tail.v{t}\n");
+            }
+            out
+        }
+    }
+
+    // ---- The generator.
+
+    #[derive(Clone, Copy, Debug)]
+    enum Edit {
+        /// Delete a key, or insert it if it is absent.
+        Toggle,
+        Value,
+        /// Change one line of the map's list.
+        Slot,
+        Comment,
+        Blank,
+        Swap,
+        Head,
+        Tail,
+    }
+
+    #[derive(Clone, Debug)]
+    struct Op {
+        edit: Edit,
+        /// Picks the map to edit.
+        level: usize,
+        at: Index,
+        to: Index,
+        value: u8,
+    }
+
+    fn ops(edits: Vec<Edit>, max: usize) -> impl Strategy<Value = Vec<Op>> + Clone {
+        let op = (
+            select(edits),
+            0usize..60,
+            any::<Index>(),
+            any::<Index>(),
+            0u8..16,
+        );
+        let op = op.prop_map(|(edit, level, at, to, value)| Op {
+            edit,
+            level,
+            at,
+            to,
+            value,
+        });
+        vec(op, 0..max)
+    }
+
+    impl Op {
+        fn apply(&self, doc: &mut Doc) {
+            match self.edit {
+                Edit::Head => doc.head = comment(self.value),
+                Edit::Tail => doc.tail = comment(self.value),
+                _ => self.apply_to(&mut doc.members, "", self.level),
+            }
+        }
+
+        fn apply_to(&self, members: &mut Vec<Node>, prefix: &str, level: usize) {
+            let maps = members
+                .iter_mut()
+                .filter(|m| matches!(m.val, Val::Map(..)))
+                .collect::<Vec<_>>();
+            let choices = maps.len() + 1;
+            if let Some(m) = maps.into_iter().nth(level % choices) {
+                if let Val::Map(inner, _) = &mut m.val {
+                    return self.apply_to(inner, &format!("{}.", m.key), level / choices);
+                }
+            }
+            if let Edit::Toggle = self.edit {
+                let name = self.at.get(names(prefix));
+                let key = format!("{prefix}{name}");
+                match members.iter().position(|m| m.key == key) {
+                    Some(i) => drop(members.remove(i)),
+                    None => members.insert(
+                        self.to.index(members.len() + 1),
+                        Node::new(prefix, name, self.value),
+                    ),
+                }
+                return;
+            }
+            if members.is_empty() {
+                return;
+            }
+            let (mut at, to) = (self.at.index(members.len()), self.to.index(members.len()));
+            if let Edit::Slot = self.edit {
+                let list = members.iter().position(|m| matches!(m.val, Val::List(_)));
+                at = list.unwrap_or(at);
+            }
+            let m = &mut members[at];
+            match self.edit {
+                Edit::Value | Edit::Slot => match &mut m.val {
+                    Val::Scalar(v) => *v = self.value % 4,
+                    Val::List(slots) => slots[self.to.index(5)] = self.value % 4,
+                    Val::Map(_, tail) => *tail = comment(self.value),
+                },
+                Edit::Comment => m.comment = comment(self.value),
+                Edit::Blank => m.blank = !m.blank,
+                _ => members.swap(at, to),
+            }
+        }
+    }
+
+    /// A base and two edited versions of it.
+    fn versions() -> impl Strategy<Value = [Doc; 3]> {
+        use Edit::*;
+        let base = ops(
+            vec![Toggle, Toggle, Toggle, Value, Comment, Blank, Swap, Tail],
+            16,
+        );
+        let side = ops(
+            vec![
+                Toggle, Toggle, Toggle, Value, Value, Slot, Slot, Slot, Comment, Blank, Swap, Swap,
+                Head, Tail,
+            ],
+            8,
+        );
+        (base, side.clone(), side).prop_map(|(b, o, t)| {
+            let edited = |doc: &Doc, ops: &[Op]| {
+                let mut doc = doc.clone();
+                ops.iter().for_each(|op| op.apply(&mut doc));
+                doc
+            };
+            let base = edited(&Doc::full(), &b);
+            let (ours, theirs) = (edited(&base, &o), edited(&base, &t));
+            [base, ours, theirs]
+        })
+    }
+
+    // ---- A parser for the rendered format, as a caller of the merge has.
+
+    /// `None` on anything the format does not allow, repeated keys included.
+    fn parse(text: &str) -> Option<Body<'_>> {
+        if !text.is_empty() && !text.ends_with('\n') {
+            return None;
+        }
+        let ls = lines(text);
+        let mut i = usize::from(text.starts_with('%'));
+        let head = &text[..offset(text, &ls, i)];
+        let (members, tail) = members(text, &ls, &mut i, false)?;
+        let body = Body {
+            head,
+            members,
+            tail: &text[tail..],
+        };
+        (!body.has_duplicate_keys()).then_some(body)
+    }
+
+    fn offset(text: &str, ls: &[(usize, &str)], i: usize) -> usize {
+        ls.get(i).map_or(text.len(), |l| l.0)
+    }
+
+    /// The entries from line `i` to the end of their map (past its `}`), and
+    /// where the comments and blank lines after the last one start.
+    fn members<'a>(
+        text: &'a str,
+        ls: &[(usize, &'a str)],
+        i: &mut usize,
+        nested: bool,
+    ) -> Option<(Vec<Entry<'a>>, usize)> {
+        let mut out = Vec::new();
+        let mut start = offset(text, ls, *i);
+        while let Some((_, l)) = ls.get(*i) {
+            *i += 1;
+            let l = l.trim_start_matches(' ');
+            if l.is_empty() || l.starts_with("# ") {
+                continue;
+            }
+            if l == "}" {
+                return nested.then_some((out, start));
+            }
+            let (key, body) = if let Some(key) = l.strip_suffix(" {") {
+                let head = &text[start..offset(text, ls, *i)];
+                let (members, tail) = members(text, ls, i, true)?;
+                let tail = &text[tail..offset(text, ls, *i)];
+                let body = Body {
+                    head,
+                    members,
+                    tail,
+                };
+                if body.has_duplicate_keys() {
+                    return None;
+                }
+                (key, Some(body))
+            } else if let Some(key) = l.strip_suffix(" = [") {
+                loop {
+                    let l = ls.get(*i)?.1.trim_start_matches(' ');
+                    *i += 1;
+                    if l == "]" {
+                        break;
+                    }
+                    l.strip_suffix(',')?;
+                }
+                (key, None)
+            } else {
+                (l.split_once(" = ")?.0, None)
+            };
+            let end = offset(text, ls, *i);
+            out.push(Entry {
+                key: key.to_owned(),
+                text: &text[start..end],
+                body,
+            });
+            start = end;
+        }
+        (!nested).then_some((out, start))
+    }
+
+    fn ok(text: &str, ours: &Entry<'_>) -> bool {
+        parse(text).is_some_and(|d| {
+            d.head.is_empty()
+                && d.tail.is_empty()
+                && d.members.len() == 1
+                && d.members[0].key == ours.key
+                && d.members[0].body.is_some() == ours.body.is_some()
+        })
+    }
+
+    /// The merged text and its top-level keys; `None` is a conflict.
+    fn merge(b: &str, o: &str, t: &str) -> Option<(String, Vec<String>)> {
+        let [b, o, t] = [b, o, t].map(|s| parse(s).unwrap_or_else(|| panic!("unparsed:\n{s}")));
+        let (text, keys) = merge_body(Some(&b), &o, &t, &ok).ok()?;
+        Some((text, keys.into_iter().map(str::to_owned).collect()))
+    }
+
+    fn keys_of(members: &[Entry<'_>]) -> Vec<String> {
+        members.iter().map(|m| m.key.clone()).collect()
+    }
+
+    // ---- The oracle, from the model alone.
+
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    enum Verdict {
+        Clean,
+        /// Different edits inside one leaf: the line merge may join them, or
+        /// refuse them for being too close.
+        Either,
+        Conflict,
+    }
+    use Verdict::{Clean, Conflict as Refused, Either};
+
+    /// One value that cannot merge with another. `b` is `None` when the entry
+    /// it is part of is not in base.
+    fn atom<T: PartialEq>(b: Option<T>, o: T, t: T) -> Verdict {
+        let both_changed = b.is_none_or(|b| o != b && t != b);
+        if o != t && both_changed {
+            Refused
+        } else {
+            Clean
+        }
+    }
+
+    fn find<'n>(members: &'n [Node], key: &str) -> Option<&'n Node> {
+        members.iter().find(|m| m.key == key)
+    }
+
+    fn verdict_of_members(b: &[Node], o: &[Node], t: &[Node]) -> Verdict {
+        let keys: BTreeSet<&str> = [b, o, t].into_iter().flatten().map(|n| &*n.key).collect();
+        keys.into_iter()
+            .map(|k| verdict_of_entry(find(b, k), find(o, k), find(t, k)))
+            .max()
+            .unwrap_or(Clean)
+    }
+
+    fn verdict_of_entry(b: Option<&Node>, o: Option<&Node>, t: Option<&Node>) -> Verdict {
+        if o == t || o == b || t == b {
+            return Clean;
+        }
+        let (Some(o), Some(t)) = (o, t) else {
+            return Refused;
+        };
+        if let (Val::Map(om, ot), Val::Map(tm, tt)) = (&o.val, &t.val) {
+            let (bm, bt) = match b.map(|b| &b.val) {
+                Some(Val::Map(m, t)) => (&m[..], Some(*t)),
+                _ => (&[][..], None),
+            };
+            let head = |n: &Node| (n.blank, n.comment);
+            return atom(b.map(head), head(o), head(t))
+                .max(atom(bt, *ot, *tt))
+                .max(verdict_of_members(bm, om, tm));
+        }
+        let Some(b) = b else {
+            return Refused;
+        };
+        let value = match (&b.val, &o.val, &t.val) {
+            (Val::Scalar(b), Val::Scalar(o), Val::Scalar(t)) => atom(Some(b), o, t),
+            (Val::List(b), Val::List(o), Val::List(t)) => (0..5)
+                .map(|i| atom(Some(b[i]), o[i], t[i]))
+                .max()
+                .unwrap_or(Clean),
+            _ => unreachable!("a key's name fixes its kind"),
+        };
+        value
+            .max(atom(Some(b.comment), o.comment, t.comment))
+            .max(Either)
+    }
+
+    fn verdict(b: &Doc, o: &Doc, t: &Doc) -> Verdict {
+        atom(Some(b.head), o.head, t.head)
+            .max(atom(Some(b.tail), o.tail, t.tail))
+            .max(verdict_of_members(&b.members, &o.members, &t.members))
+    }
+
+    /// Whether `side` moved keys all three versions share.
+    fn moved(b: &[Node], side: &[Node], other: &[Node]) -> bool {
+        let shared = |m: &[Node]| -> Vec<String> {
+            m.iter()
+                .map(|n| n.key.clone())
+                .filter(|k| [b, side, other].iter().all(|v| find(v, k).is_some()))
+                .collect()
+        };
+        shared(b) != shared(side)
+    }
+
+    /// At every level, the keys of the side that leads keep their order.
+    fn check_order(
+        b: &[Node],
+        o: &[Node],
+        t: &[Node],
+        merged: &[Entry<'_>],
+    ) -> Result<(), TestCaseError> {
+        let lead = if moved(b, t, o) && !moved(b, o, t) {
+            t
+        } else {
+            o
+        };
+        let mut got = keys_of(merged);
+        let mut want: Vec<String> = lead.iter().map(|n| n.key.clone()).collect();
+        want.retain(|k| got.contains(k));
+        got.retain(|k| find(lead, k).is_some());
+        prop_assert_eq!(got, want, "order");
+        for m in merged {
+            let inner = |v| match find(v, &m.key).map(|n| &n.val) {
+                Some(Val::Map(inner, _)) => Some(&inner[..]),
+                _ => None,
+            };
+            if let (Some(body), Some(o), Some(t)) = (&m.body, inner(o), inner(t)) {
+                check_order(inner(b).unwrap_or(&[]), o, t, &body.members)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How often each line that names a key or a value occurs.
+    fn counts(text: &str) -> HashMap<&str, usize> {
+        let mut out = HashMap::new();
+        for l in text.lines() {
+            if !matches!(l.trim(), "" | "}" | "]") {
+                *out.entry(l).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// Every line one side added or changed is there once, every line a side
+    /// removed is gone, and nothing else is there.
+    fn check_lines(b: &str, o: &str, t: &str, merged: &str) -> Result<(), TestCaseError> {
+        let [b, o, t, merged] = [b, o, t, merged].map(counts);
+        for v in [&b, &o, &t] {
+            prop_assert!(v.values().all(|n| *n == 1), "generator repeats a line");
+        }
+        for l in [&b, &o, &t, &merged].into_iter().flat_map(HashMap::keys) {
+            let (in_o, in_t) = (o.contains_key(l), t.contains_key(l));
+            let want = if in_o == in_t {
+                in_o
+            } else {
+                !b.contains_key(l)
+            };
+            let got = merged.get(l).copied().unwrap_or(0);
+            prop_assert_eq!(got, usize::from(want), "line {:?}", l);
+        }
+        Ok(())
+    }
+
+    fn check_render(body: &Body<'_>, text: &str) -> Result<(), TestCaseError> {
+        prop_assert_eq!(body.render(), text);
+        for m in &body.members {
+            if let Some(inner) = &m.body {
+                check_render(inner, m.text)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How many cases reached a path, so a test cannot pass vacuously.
+    #[derive(Default)]
+    struct Seen(Cell<u32>);
+
+    impl Seen {
+        fn add(&self, yes: bool) {
+            self.0.set(self.0.get() + u32::from(yes));
+        }
+    }
+
+    #[test]
+    fn merges_keep_every_one_sided_change() {
+        let seen: [(&str, Seen); 6] = [
+            "clean, both sides changed",
+            "conflict",
+            "clean, one leaf changed on both sides",
+            "clean, one map changed on both sides",
+            "clean, only theirs moved keys",
+            "clean, key only theirs added",
+        ]
+        .map(|name| (name, Seen::default()));
+        TestRunner::new(config())
+            .run(&versions(), |docs| {
+                let [b, o, t] = &docs;
+                let texts = docs.each_ref().map(Doc::render);
+                let [bs, os, ts] = texts.each_ref().map(String::as_str);
+                for s in [bs, os, ts] {
+                    let body = parse(s);
+                    prop_assert!(body.is_some(), "unparsed:\n{}", s);
+                    check_render(&body.unwrap(), s)?;
+                }
+                for (x, doc) in [(os, o), (ts, t)] {
+                    let keys = doc.members.iter().map(|m| m.key.clone()).collect();
+                    let want = Some((x.to_owned(), keys));
+                    prop_assert_eq!(&merge(bs, x, bs), &want, "only ours changed");
+                    prop_assert_eq!(&merge(bs, bs, x), &want, "only theirs changed");
+                    prop_assert_eq!(&merge(bs, x, x), &want, "the same change");
+                }
+
+                let want = verdict(b, o, t);
+                let results = [merge(bs, os, ts), merge(bs, ts, os)];
+                prop_assert_eq!(results[0].is_some(), results[1].is_some(), "swapped sides");
+                let clean = results[0].is_some();
+                match want {
+                    Clean => prop_assert!(clean, "false conflict"),
+                    Refused => prop_assert!(!clean, "false clean merge: {:?}", results[0]),
+                    Either => (),
+                }
+                for (result, o, t) in [(&results[0], o, t), (&results[1], t, o)] {
+                    let Some((text, keys)) = result else { continue };
+                    check_lines(bs, os, ts, text)?;
+                    // Parsing also refuses a key repeated at any level.
+                    let body = parse(text);
+                    prop_assert!(body.is_some(), "unparsed merge:\n{}", text);
+                    let body = body.unwrap();
+                    prop_assert_eq!(&keys_of(&body.members), keys);
+                    check_order(&b.members, &o.members, &t.members, &body.members)?;
+                }
+
+                let map_on_both = b.members.iter().any(|n| {
+                    let (o, t) = (find(&o.members, &n.key), find(&t.members, &n.key));
+                    matches!(n.val, Val::Map(..)) && o != t && o != Some(n) && t != Some(n)
+                });
+                let added = |n: &Node| {
+                    find(&b.members, &n.key).is_none() && find(&o.members, &n.key).is_none()
+                };
+                let reached = [
+                    clean && o != b && t != b && o != t,
+                    !clean,
+                    clean && want == Either,
+                    clean && map_on_both,
+                    clean
+                        && moved(&b.members, &t.members, &o.members)
+                        && !moved(&b.members, &o.members, &t.members),
+                    clean && t.members.iter().any(added),
+                ];
+                seen.iter().zip(reached).for_each(|(s, yes)| s.1.add(yes));
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        for (name, n) in &seen {
+            assert!(n.0.get() >= 10, "{name}: only {} cases", n.0.get());
+        }
+    }
+
+    /// Three different versions of one value, or of an entry that one of them
+    /// lacks, are a conflict and never one side's value.
+    #[test]
+    fn divergent_values_conflict() {
+        for template in [
+            "a = V\n",
+            "l = [\n  x,\n  V,\n  y,\n]\n",
+            "# V\na = 1\n",
+            "%V\na = 1\n",
+            "a = 1\n# V\n",
+            "# V\nm {\n}\n",
+            "m {\n  a = 1\n  # V\n}\n",
+            "m {\n  n {\n    b = 1\n    a = V\n  }\n}\n",
+        ] {
+            let versions = ["", "1", "2", "3"].map(|v| match v {
+                "" => String::new(), // not there: deleted, or added by the others
+                v => template.replace('V', v),
+            });
+            for b in &versions {
+                for o in versions.iter().filter(|o| *o != b) {
+                    for t in versions.iter().filter(|t| *t != b && *t != o) {
+                        assert_eq!(merge(b, o, t), None, "{b:?} {o:?} {t:?}");
+                    }
+                }
+            }
+        }
+        // A scalar in base that one side turned into a map.
+        let (b, o) = ("m = 1\n", "m {\n  a = 1\n}\n");
+        for t in ["m = 2\n", "m {\n  a = 2\n}\n", ""] {
+            assert_eq!(merge(b, o, t), None, "{t:?}");
+            assert_eq!(merge(b, t, o), None, "{t:?}");
+        }
+    }
+
+    /// One entry per line, keyed by its first two characters, some with a
+    /// body. Keys may repeat, which callers refuse, so only panics count.
+    fn loose(text: &str) -> Body<'_> {
+        let leaf = |text, n| Entry {
+            key: str::chars(text).take(n).collect(),
+            text,
+            body: None,
+        };
+        let members = text.split_inclusive('\n').map(|l| {
+            let first = l.chars().next().map_or(0, char::len_utf8);
+            let (head, rest) = l.split_at(first);
+            let body = (l.len() % 3 == 0).then(|| Body {
+                head,
+                members: vec![leaf(rest, 1)],
+                tail: "",
+            });
+            Entry { body, ..leaf(l, 2) }
+        });
+        Body {
+            head: "",
+            members: members.collect(),
+            tail: "",
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    enum Damage {
+        Truncate(Index),
+        Insert(Index, &'static str),
+        Repeat(Index),
+    }
+
+    impl Damage {
+        fn apply(&self, text: &mut String) {
+            let boundary = |at: &Index| {
+                let mut i = at.index(text.len() + 1);
+                while !text.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            };
+            match self {
+                Damage::Truncate(at) => text.truncate(boundary(at)),
+                Damage::Insert(at, garbage) => text.insert_str(boundary(at), garbage),
+                Damage::Repeat(at) => {
+                    let mut ls: Vec<&str> = text.split_inclusive('\n').collect();
+                    if !ls.is_empty() {
+                        let i = at.index(ls.len());
+                        ls.insert(i, ls[i]);
+                        *text = ls.concat();
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_inputs_never_panic() {
+        let garbage = select(vec![
+            "é", "\r", "\r\n", "\n", "{", "}\n", "[", "]", "#", "%", " = ", ",", "\0",
+        ]);
+        let damage = prop_oneof![
+            1 => any::<Index>().prop_map(Damage::Truncate),
+            4 => (any::<Index>(), garbage).prop_map(|(at, g)| Damage::Insert(at, g)),
+            2 => any::<Index>().prop_map(Damage::Repeat),
+        ];
+        let (parsed, clean, refused) = (Seen::default(), Seen::default(), Seen::default());
+        TestRunner::new(config())
+            .run(&(versions(), vec(damage, 1..5)), |(docs, damage)| {
+                let [b, o, t] = docs.each_ref().map(Doc::render);
+                let mut bad = o.clone();
+                damage.iter().for_each(|d| d.apply(&mut bad));
+
+                for (start, l) in lines(&bad) {
+                    prop_assert!(bad[start..].starts_with(l));
+                }
+                let body = parse(&bad);
+                parsed.add(body.is_some());
+                if let Some(body) = body {
+                    check_render(&body, &bad)?;
+                }
+                let [b, o, t, bad_body] = [&b, &o, &t, &bad].map(|s| loose(s));
+                check_render(&bad_body, &bad)?;
+                for (b, o, t) in [
+                    (&bad_body, &o, &t),
+                    (&b, &bad_body, &t),
+                    (&b, &o, &bad_body),
+                ] {
+                    for accept in [true, false] {
+                        let result = merge_body(Some(b), o, t, &|_, _| accept);
+                        clean.add(result.is_ok());
+                        refused.add(result.is_err());
+                    }
+                }
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        for (name, n) in [("parsed", parsed), ("clean", clean), ("refused", refused)] {
+            assert!(n.0.get() >= 10, "{name}: only {} cases", n.0.get());
+        }
+    }
+}
