@@ -182,116 +182,13 @@ fn apply(base: &[Item], ops: &[Op], ver: char, mut next: usize, keep: Option<usi
     v
 }
 
-/// The unit of `v` the merge folds the call `id` into: the one before it, or
-/// the first after it when it leads the file. A unit is a function, a
-/// constant, or a string-keyed call of a group `once` marks (at most one in
-/// every version, so never numbered; `app.use(mw(..))` has no string key).
-/// The flag is set for a call before its unit.
-fn host(v: &[Item], id: usize, once: &[bool; 3]) -> Option<(String, bool)> {
-    let unit = |x: &Item| match x.group() {
-        None => Some(x.name()),
-        Some(g) => once[g].then(|| CALLS[g].to_owned()),
-    };
-    let i = v.iter().position(|x| x.id == id)?;
-    v[..i]
-        .iter()
-        .rev()
-        .find_map(unit)
-        .map(|u| (u, false))
-        .or_else(|| v[i..].iter().find_map(unit).map(|u| (u, true)))
-}
-
-/// KNOWN BUG, filtered out of the generator (it is in `merge.rs`'s units,
-/// not in `groups.rs`): a folded statement belongs to the unit next to it, so
-/// when a side changes which unit that is, the other side's change to the
-/// statement can be lost or misplaced. Shrunk cases, each merging cleanly:
-/// - base `const a = 0; foo(1); const c = 1;`, ours
-///   `const a = 0; function f() {} foo(2); const c = 1;`, theirs without
-///   `foo(1);`: keeps `foo(2)`;
-/// - base `foo(1); const c = 1;`, ours `foo(2);`, theirs `const c = 1;`:
-///   merges to `foo(2);`;
-/// - base `app.use(a); const c = 1; app.use(b);`, ours `app.use(b);`, theirs
-///   with `app.use(d);` added after `app.use(a)`: `d` lands after `b`;
-/// - ours appends an `app.use` to the calls and theirs adds a function in the
-///   middle of them: the appended call lands above the function, before the
-///   calls it followed (git keeps it last).
-///
-/// So: where a side changes the unit of one of base's runs of calls (or
-/// deletes it), the other side leaves that run alone: no edit, delete, move
-/// or addition. Remove this once that is fixed.
-fn keeps_runs(c: &Case) -> bool {
-    let once = [0, 1, 2].map(|g| {
-        g > 0
-            && [&c.base, &c.ours, &c.theirs]
-                .iter()
-                .all(|v| v.iter().filter(|x| x.group() == Some(g)).count() <= 1)
-    });
-    // Base's calls that are folded, with their run.
-    let calls: Vec<(Item, Option<(String, bool)>)> = c
-        .base
-        .iter()
-        .filter(|x| x.group().is_some_and(|g| !once[g]))
-        .map(|x| (*x, host(&c.base, x.id, &once)))
-        .collect();
-    let name = |run: &Option<(String, bool)>| run.as_ref().map(|(unit, _)| unit.clone());
-    let disturbed = |side: &[Item]| -> BTreeSet<Option<String>> {
-        calls
-            .iter()
-            .filter(|(x, run)| {
-                let now = host(side, x.id, &once);
-                let kept = now.is_some() || side.iter().any(|y| y.id == x.id);
-                let gone = run.as_ref().is_some_and(|(run, _)| {
-                    !side
-                        .iter()
-                        .any(|y| y.name() == *run || y.group().is_some_and(|g| CALLS[g] == run))
-                });
-                gone || (kept && now != *run)
-            })
-            .map(|(_, run)| name(run))
-            .collect()
-    };
-    let touched = |side: &[Item]| -> BTreeSet<Option<String>> {
-        let moved = moved(&c.base, side, |x| x.group().is_some());
-        let changed = calls
-            .iter()
-            .filter(|(x, _)| {
-                moved.contains(&x.name()) || !side.iter().any(|y| y.id == x.id && y.ver == 'b')
-            })
-            .map(|(_, run)| name(run));
-        // The runs each new call was added to: those of the base calls
-        // before and after it.
-        let run_of = |y: &Item| {
-            calls
-                .iter()
-                .find(|(x, _)| x.id == y.id)
-                .map(|(_, run)| name(run))
-        };
-        let added = side
-            .iter()
-            .enumerate()
-            .filter(|(_, x)| x.id >= 100 && x.group().is_some())
-            .flat_map(|(i, _)| {
-                [
-                    side[..i].iter().rev().find_map(run_of),
-                    side[i..].iter().find_map(run_of),
-                ]
-            })
-            .flatten();
-        changed.chain(added).collect()
-    };
-    let apart = [(&c.ours, &c.theirs), (&c.theirs, &c.ours)]
-        .iter()
-        .all(|(side, other)| disturbed(side).is_disjoint(&touched(other)));
-    apart && !splices_bodies(c)
-}
-
-/// KNOWN BUG, filtered out too (also `merge.rs`: the line merge inside a
-/// unit): both sides reorder the same calls of a group that has bodies, and
-/// the shared `(req, res) => {` and `});` lines let the default (Myers) diff
-/// splice a clean order that is neither side's, where `git merge-file` on the
-/// whole file conflicts. Base `A m1 m2 B`, ours `B m1 m2 A`, theirs
-/// `A B C m2 m1` (capitals: multi-line calls, C added), with a function
-/// added after them: merges cleanly to `B A C m2 m1`.
+/// KNOWN BUG, filtered out of the generator (it is in `merge.rs`'s line merge
+/// inside a unit, not in `groups.rs`): both sides reorder the same calls of a
+/// group that has bodies, and the shared `(req, res) => {` and `});` lines let
+/// the default (Myers) diff splice a clean order that is neither side's, where
+/// `git merge-file` on the whole file conflicts. Base `A m1 m2 B`, ours
+/// `B m1 m2 A`, theirs `A B C m2 m1` (capitals: multi-line calls, C added),
+/// with a function added after them: merges cleanly to `B A C m2 m1`.
 fn splices_bodies(c: &Case) -> bool {
     (0..CALLS.len()).any(|g| {
         let of = |x: &Item| x.group() == Some(g);
@@ -362,7 +259,7 @@ fn case() -> impl Strategy<Value = Case> {
             base,
             blank,
         })
-        .prop_filter("a changed run changes unit", keeps_runs)
+        .prop_filter("bodies spliced", |c| !splices_bodies(c))
 }
 
 /// One member edited by ours, and edited or deleted by theirs, among other
@@ -399,7 +296,7 @@ fn competing() -> impl Strategy<Value = Case> {
             };
             (target, c)
         })
-        .prop_filter("a changed run changes unit", |(_, c)| keeps_runs(c))
+        .prop_filter("bodies spliced", |(_, c)| !splices_bodies(c))
         // The other members may move around a deleted target.
         .prop_filter("the deleted target moved", |(target, c)| {
             !moved_past_delete(c, target)
