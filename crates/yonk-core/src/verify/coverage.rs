@@ -526,9 +526,12 @@ pub fn parse_go_cover(text: &str) -> Result<Vec<CoverageRecord>, CoverageError> 
         }
         let mut fields = line.rsplitn(3, ' ');
         let count = fields.next().ok_or_else(|| bad(n, "missing count"))?;
-        let _stmts = fields.next().ok_or_else(|| bad(n, "missing statements"))?;
+        let stmts = fields.next().ok_or_else(|| bad(n, "missing statements"))?;
         let block = fields.next().ok_or_else(|| bad(n, "missing block"))?;
         let count: u64 = count.parse().map_err(|_| bad(n, "bad count"))?;
+        // Unused, but a line cut before its count shifts the fields: part of
+        // a path with a space lands here, and the rest could pass as a block.
+        stmts.parse::<u64>().map_err(|_| bad(n, "bad statements"))?;
         let (file, range) = block.rsplit_once(':').ok_or_else(|| bad(n, "no ':'"))?;
         let (start, end) = range.split_once(',').ok_or_else(|| bad(n, "no ','"))?;
         let line_of = |pos: &str| -> Option<u32> { pos.split('.').next()?.parse().ok() };
@@ -1418,6 +1421,9 @@ example.com/m/registry/registry.go:7.38,7.58 1 1
             "a.go:x.1,2.1 1 1\n",
             "a.go:3.1,2.1 1 1\n",
             "a.go:1.1,2.1 1 -1\n",
+            "a.go:1.1,2.1 x 1\n",
+            // `x:1,2 y/b.go:5.1,6.1 3 0` cut before its count: not file `x`.
+            "x:1,2 y/b.go:5.1,6.1 3",
         ] {
             assert!(parse_go_cover(bad).is_err(), "{bad:?}");
         }
