@@ -20,6 +20,9 @@ impl LanguagePack for Go {
     fn grammar(&self) -> tree_sitter::Language {
         tree_sitter_go::LANGUAGE.into()
     }
+    fn needs_final_newline(&self) -> bool {
+        true
+    }
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
     }
@@ -1541,5 +1544,38 @@ mod tests {
         // No struct members anywhere: nothing to check.
         let flat = parse("package p\n\nfunc f() {}\n");
         assert!(!v(&[flat.clone(), flat.clone(), flat.clone(), flat]));
+    }
+
+    #[test]
+    fn a_declaration_may_end_the_file_without_a_newline() {
+        for src in [
+            "package p\n\ntype T struct {\n\tX int\n}",
+            "package p\nvar x = 1 // é",
+            "package p\r\n\r\nconst X = 1\r",
+        ] {
+            let parsed = crate::parse::parse_with_tree(GO, src).unwrap();
+            // No node reaches past the source: callers slice it by them.
+            let root = parsed.tree.root_node();
+            assert_eq!(root.end_byte(), src.len(), "{src:?}");
+            let mut stack = vec![root];
+            while let Some(node) = stack.pop() {
+                assert!(src.get(node.byte_range()).is_some(), "{node:?} in {src:?}");
+                stack.extend((0..node.child_count()).filter_map(|i| node.child(i as u32)));
+            }
+            let point = tree_sitter::Point {
+                row: src.matches('\n').count(),
+                column: src.len() - src.rfind('\n').unwrap() - 1,
+            };
+            assert_eq!(root.end_position(), point, "{src:?}");
+        }
+        // Such a file merges by entity: a field on one side, a function on
+        // the other.
+        assert_entity_merge(
+            "p.go",
+            "package p\n\ntype T struct {\n\tX int\n}",
+            "package p\n\ntype T struct {\n\tX int\n\tY int\n}",
+            "package p\n\nfunc f() {}\n\ntype T struct {\n\tX int\n}",
+            "package p\n\nfunc f() {}\n\ntype T struct {\n\tX int\n\tY int\n}",
+        );
     }
 }
