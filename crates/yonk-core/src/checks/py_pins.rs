@@ -25,7 +25,7 @@ use super::{FileVersions, Finding, FindingKind, MergeSide, MAX_FILE_BYTES};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Package name (PEP 503 normalized) to its pinned version, or `None` when
-/// the file pins it to different versions.
+/// the file pins it more than once, even to the same version.
 type Pins = HashMap<String, Option<String>>;
 
 fn is_pin_file(path: &str) -> bool {
@@ -126,11 +126,7 @@ fn pins(text: &str) -> Pins {
             };
             let version = version.to_string();
             out.entry(name)
-                .and_modify(|old| {
-                    if old.as_deref() != Some(&version) {
-                        *old = None;
-                    }
-                })
+                .and_modify(|old| *old = None)
                 .or_insert(Some(version));
             i = w;
         }
@@ -138,18 +134,23 @@ fn pins(text: &str) -> Pins {
     out
 }
 
-/// The one version of `name` pinned across `maps`, `Err` when they differ,
-/// `Ok(None)` when none pins it; also the number of pinning files.
+/// The one version of `name` pinned across `maps`, `Err` when they differ or
+/// one pins it more than once, `Ok(None)` when none pins it; also the number
+/// of pinning files.
 fn agreed<'a>(maps: &[&'a Pins], name: &str) -> Result<(Option<&'a str>, usize), ()> {
     let mut value: Option<&str> = None;
     let mut n = 0;
     for m in maps {
-        if let Some(Some(v)) = m.get(name) {
-            n += 1;
-            match value {
-                Some(old) if old != v => return Err(()),
-                _ => value = Some(v),
+        match m.get(name) {
+            Some(Some(v)) => {
+                n += 1;
+                match value {
+                    Some(old) if old != v => return Err(()),
+                    _ => value = Some(v),
+                }
             }
+            Some(None) => return Err(()),
+            None => {}
         }
     }
     Ok((value, n))
@@ -280,7 +281,7 @@ mod tests {
             ),
             ("naïve==1.0 é\n", "ve", some("1.0")),
             ("foo==1.0\nfoo==2.0\n", "foo", Some(None)),
-            ("foo==1.0\nfoo==1.0\n", "foo", some("1.0")),
+            ("foo==1.0\nfoo==1.0\n", "foo", Some(None)),
             ("", "foo", None),
         ];
         for (text, name, want) in cases {
@@ -403,5 +404,23 @@ mod tests {
         let added = ["", "", "0.153.0", "0.153.0"];
         let other = [b, b, b, b];
         assert!(run(&two(added, other)).is_empty());
+    }
+
+    #[test]
+    fn pinned_twice_is_silent() {
+        let other = ["1", "2", "3", "3"];
+        let twice = "zeroconf==2\nzeroconf==2\n";
+        let cases = [
+            ["zeroconf==1\nzeroconf==2\n", "2", "3", "2"],
+            ["1", twice, "3", twice],
+            // Shrunk by tests/property_py_pins.rs.
+            ["zeroconf==1\nzeroconf==1\n", "2", "3", "2"],
+            ["1", "2", "zeroconf==3\nzeroconf==3\n", "2"],
+        ];
+        for case in cases {
+            assert!(run(&two(case, other)).is_empty(), "{case:?}");
+        }
+        // The same files without the second pin are reported.
+        assert_eq!(run(&two(["1", "2", "3", "2"], other)).len(), 2);
     }
 }
