@@ -689,32 +689,66 @@ pub(super) fn read_blobs(
     Ok(result)
 }
 
-/// Indices of the functions of `tip` that are new or changed against
-/// `base`: not unchanged (same name, same exact fingerprint in the base)
-/// and not a rename (same exact fingerprint as a base function whose name
-/// is gone from the tip).
+/// Indices, ascending, of the functions of `tip` that are new or changed
+/// against `base`: not unchanged (same name, same exact fingerprint in the
+/// base) and not a rename (same exact fingerprint as a base function whose
+/// name is gone from the tip).
+///
+/// Names are compared as written in the source, without the parser's `#n`
+/// suffix, so reordering functions that share a name (overloads, Go `init`)
+/// changes nothing. Functions are counted, not only looked up: each base
+/// function excuses one tip function, so a second copy under the same name,
+/// or a copy next to a rename, is still reported.
 pub fn changed_fns(base: &[CachedFn], tip: &[CachedFn]) -> Vec<usize> {
-    let tip_names: HashSet<&str> = tip.iter().map(|f| f.name.as_str()).collect();
-    let mut by_name: HashMap<&str, Vec<(u64, u32)>> = HashMap::new();
-    let mut gone: HashSet<(u64, u32)> = HashSet::new();
-    for f in base {
-        let key = (f.print.exact, f.print.tokens);
-        by_name.entry(f.name.as_str()).or_default().push(key);
-        if !tip_names.contains(f.name.as_str()) {
-            gone.insert(key);
+    type Key = (u64, u32);
+    let key = |f: &CachedFn| -> Key { (f.print.exact, f.print.tokens) };
+    // Take one from a count, if there is one left.
+    fn take(count: Option<&mut usize>) -> bool {
+        match count {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
         }
     }
-    tip.iter()
-        .enumerate()
-        .filter(|(_, f)| {
-            let key = (f.print.exact, f.print.tokens);
-            let unchanged = by_name
-                .get(f.name.as_str())
-                .is_some_and(|keys| keys.contains(&key));
-            !unchanged && !gone.contains(&key)
-        })
-        .map(|(i, _)| i)
-        .collect()
+
+    // Base functions without an unchanged counterpart in the tip.
+    let mut left: HashMap<&str, HashMap<Key, usize>> = HashMap::new();
+    for f in base {
+        let keys = left.entry(written_name(&f.name)).or_default();
+        *keys.entry(key(f)).or_insert(0) += 1;
+    }
+    let mut rest: Vec<usize> = Vec::new();
+    // Tip functions in `rest`, per name.
+    let mut extra: HashMap<&str, usize> = HashMap::new();
+    for (i, f) in tip.iter().enumerate() {
+        let name = written_name(&f.name);
+        if !take(left.get_mut(name).and_then(|keys| keys.get_mut(&key(f)))) {
+            rest.push(i);
+            *extra.entry(name).or_insert(0) += 1;
+        }
+    }
+    // A name the tip has fewer of lost a function: it may have been renamed.
+    let mut gone: HashMap<Key, usize> = HashMap::new();
+    for (name, keys) in left {
+        if keys.values().sum::<usize>() > extra.get(name).copied().unwrap_or(0) {
+            for (k, n) in keys {
+                *gone.entry(k).or_insert(0) += n;
+            }
+        }
+    }
+    rest.retain(|&i| !tip.get(i).is_some_and(|f| take(gone.get_mut(&key(f)))));
+    rest
+}
+
+/// `init#2` -> `init`: the name without the parser's suffix for repeated
+/// names. A private `C.#x` stays whole.
+fn written_name(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => name,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -873,6 +907,9 @@ mod tests {
     fn only_new_or_changed_functions_count() {
         let both = format!("{HELPER}\n{OTHER}");
         let s = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // The bodies A (`chunk`) and B (`sum`) under other names.
+        let a = |name: &str| HELPER.replace("chunk", name);
+        let b = |name: &str| OTHER.replace("sum", name);
         // (base, tip, functions reported)
         let cases: Vec<(String, String, Vec<String>)> = vec![
             // Unchanged file: nothing.
@@ -904,6 +941,23 @@ mod tests {
                 both.clone(),
                 format!("{both}\n{}", HELPER.replace("chunk", "batches")),
                 s(&["batches"]),
+            ),
+            // Functions sharing a name, swapped: the parser numbers them the
+            // other way round, but nothing changed.
+            (a("init") + &b("init"), b("init") + &a("init"), s(&[])),
+            // One added above another of the same name: only the new one.
+            (a("init"), b("init") + &a("init"), s(&["init"])),
+            // A second copy under the same name.
+            (a("init"), a("init") + &a("init"), s(&["init#2"])),
+            // One of two functions sharing a name renamed.
+            (a("init") + &b("init"), a("init") + &b("setup"), s(&[])),
+            // The first of two deleted, the second copied.
+            (a("init") + &b("init"), b("init") + &b("copy"), s(&["copy"])),
+            // A rename and a copy: one gone function excuses only one.
+            (
+                HELPER.to_string(),
+                a("batches") + &a("pieces"),
+                s(&["pieces"]),
             ),
         ];
         for (base, tip, want) in cases {
