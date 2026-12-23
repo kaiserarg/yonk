@@ -86,7 +86,8 @@ pub(crate) struct Inputs<'a> {
 
 /// Check a clean merge result. `nested` lists, per emitted unit nested in a
 /// top-level block, its block-scoped names on ours and theirs (see
-/// [`blocks_kept`]). `members`, when some version has members of members
+/// [`blocks_kept`]), `top_level` the names of the functions, classes and
+/// types emitted outside any block (see [`top_level_kept`]). `members`, when some version has members of members
 /// (a Rust method split into its match's arms), lists every emitted member
 /// the same way (see [`members_kept`]). On success, returns the result's
 /// entities, so the caller's own checks need not parse it again.
@@ -94,6 +95,7 @@ pub(crate) fn validate(
     inputs: &Inputs,
     merged: &str,
     nested: &[[Option<String>; 2]],
+    top_level: &[[Option<String>; 2]],
     members: Option<&[[Option<String>; 2]]>,
 ) -> Result<Vec<Entity>, Rejection> {
     let Ok(parsed) = parse_with_tree(inputs.lang, merged) else {
@@ -115,6 +117,7 @@ pub(crate) fn validate(
     if !loose_lines_conserved(base, ours, theirs, &loose)
         || !untouched_lines_kept(inputs.src, merged)
         || !blocks_kept(nested, result)
+        || !top_level_kept(top_level, result)
         || members.is_some_and(|m| !members_kept(m, result))
     {
         return Err(Rejection::MisplacedCode);
@@ -299,6 +302,17 @@ pub(crate) fn blocks_kept(emitted: &[[Option<String>; 2]], result: &[Entity]) ->
     names_kept(emitted, result.iter().filter(|e| block_of(e).is_some()))
 }
 
+/// Whether every definition emitted at top level is still there in the
+/// result, under its ours or theirs name: one that landed inside a class or
+/// an `impl` block (bead yonk-tksjh) parses as a member, or not at all.
+/// The result may hold more: code folded into a unit can define names too.
+pub(crate) fn top_level_kept(emitted: &[[Option<String>; 2]], result: &[Entity]) -> bool {
+    let top = result
+        .iter()
+        .filter(|e| is_definition(e) && e.kind != EntityKind::Method);
+    names_left(emitted, top).is_some()
+}
+
 /// Whether a clean result holds exactly the emitted members, each under its
 /// ours or theirs name. With three levels (a Rust method's match arms), a
 /// unit that landed in the wrong scope can still parse: a method spliced
@@ -316,6 +330,15 @@ fn names_kept<'a>(
     emitted: &[[Option<String>; 2]],
     found: impl Iterator<Item = &'a Entity>,
 ) -> bool {
+    names_left(emitted, found) == Some(0)
+}
+
+/// How many of `found` are left when each `emitted` unit takes one entity
+/// named after one of its names, or `None` when a unit finds none.
+fn names_left<'a>(
+    emitted: &[[Option<String>; 2]],
+    found: impl Iterator<Item = &'a Entity>,
+) -> Option<usize> {
     let mut have: HashMap<&str, usize> = HashMap::new();
     for e in found {
         *have.entry(family(&e.name)).or_insert(0) += 1;
@@ -325,12 +348,9 @@ fn names_kept<'a>(
             .iter()
             .flatten()
             .find(|n| have.get(n.as_str()).is_some_and(|&c| c > 0));
-        match found.and_then(|n| have.get_mut(n.as_str())) {
-            Some(c) => *c -= 1,
-            None => return false,
-        }
+        *found.and_then(|n| have.get_mut(n.as_str()))? -= 1;
     }
-    have.values().all(|&c| c == 0)
+    Some(have.values().sum())
 }
 
 #[cfg(test)]
@@ -366,7 +386,37 @@ mod tests {
             changes: &changes,
             parsed: parsed.each_ref(),
         };
-        validate(&inputs, merged, &[], None).map(|_| ())
+        // The names the merge would emit at top level: a side's definition,
+        // unless the other side deleted it.
+        let top_level: Vec<_> = changes
+            .iter()
+            .filter(|c| matches!(c.kind, EntityKind::Function | EntityKind::Class))
+            .filter(|c| c.base.is_none() || (c.ours.index.is_some() && c.theirs.index.is_some()))
+            .map(|c| {
+                [(c.ours.index, &o), (c.theirs.index, &t)]
+                    .map(|(at, v)| at.map(|i| family(&v[i].name).to_owned()))
+            })
+            .collect();
+        validate(&inputs, merged, &[], &top_level, None).map(|_| ())
+    }
+
+    /// Bead yonk-tksjh: ours' new function inside the `impl` block above it
+    /// parses, and every line and closer is there.
+    #[test]
+    fn a_function_inside_the_block_above_it_is_rejected() {
+        let (k0, k2) = ("impl K0 {\n}\n", "impl K2 {\n}\n");
+        let (m1, no) = ("fn m1() {\n  a();\n}\n", "fn no() {\n  b();\n}\n");
+        let base = [k0, m1, k2].concat();
+        let ours = [k0, m1, no, k2].concat();
+        let theirs = [k0, k2].concat();
+        let rust = Language::from_path(std::path::Path::new("x.rs")).unwrap();
+        let sound = [k0, no, k2].concat();
+        assert_eq!(check(rust, &base, &ours, &theirs, &sound), Ok(()));
+        let inside = ["impl K0 {\n", no, "}\n", k2].concat();
+        assert_eq!(
+            check(rust, &base, &ours, &theirs, &inside),
+            Err(Rejection::MisplacedCode)
+        );
     }
 
     const PY_BASE: &str =
