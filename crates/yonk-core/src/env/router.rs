@@ -96,8 +96,10 @@ pub fn host_label(branch: &str) -> String {
     out
 }
 
-/// Label that stays unique even when two branches share a [`host_label`]:
-/// `<label>-<8 hex digits of a hash of the branch>`.
+/// Label that tells branches apart when they share a [`host_label`]:
+/// `<label>-<8 hex digits of a hash of the branch>`. Two branches can still
+/// get the same one if their hashes collide; [`RouteTable`] then routes it to
+/// neither.
 pub fn unique_label(branch: &str) -> String {
     let hash = format!("{:08x}", fnv1a(branch.as_bytes()) >> 32);
     let mut base = host_label(branch);
@@ -134,11 +136,13 @@ pub struct Route {
 /// Every branch is reachable at its [`unique_label`]; it also gets its plain
 /// [`host_label`] unless another branch in the table has the same one (then
 /// neither does, and a warning says so; routing a branch to its look-alike's
-/// app would be a silent wrong answer).
+/// app would be a silent wrong answer). In the rare case that two unique
+/// labels are equal, that label routes to neither branch either, with a
+/// warning.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RouteTable {
     routes: BTreeMap<String, Route>,
-    /// Branch per label, `None` when two branches claim the same plain label.
+    /// Branch per label, `None` when several branches claim it.
     labels: BTreeMap<String, Option<String>>,
     warnings: Vec<String>,
 }
@@ -176,9 +180,21 @@ impl RouteTable {
     fn reindex(&mut self) {
         self.labels.clear();
         self.warnings.clear();
+        let mut unique: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for branch in self.routes.keys() {
-            self.labels
-                .insert(unique_label(branch), Some(branch.clone()));
+            unique.entry(unique_label(branch)).or_default().push(branch);
+        }
+        for (label, branches) in unique {
+            let owner = if let [only] = branches.as_slice() {
+                Some(only.to_string())
+            } else {
+                self.warnings.push(format!(
+                    "branches {} share the unique name {label}.localhost, so it routes to none of them; rename one",
+                    branches.join(", ")
+                ));
+                None
+            };
+            self.labels.insert(label, owner);
         }
         let mut plain: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for branch in self.routes.keys() {
@@ -186,7 +202,7 @@ impl RouteTable {
         }
         for (label, branches) in plain {
             if let [only] = branches.as_slice() {
-                // A unique label of another branch wins; it is never ambiguous.
+                // Another branch's unique label wins over a plain one.
                 self.labels.entry(label).or_insert(Some(only.to_string()));
             } else {
                 self.warnings.push(format!(
@@ -245,16 +261,13 @@ impl RouteTable {
     }
 
     /// The names a branch answers to (`<label>.localhost`), unique one first.
+    /// Leaves out any name that does not route to this branch.
     pub fn hosts_for(&self, branch: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.routes.contains_key(branch) {
-            out.push(format!("{}.localhost", unique_label(branch)));
-            let plain = host_label(branch);
-            if matches!(self.labels.get(&plain), Some(Some(b)) if b == branch) {
-                out.push(format!("{plain}.localhost"));
-            }
-        }
-        out
+        [unique_label(branch), host_label(branch)]
+            .into_iter()
+            .filter(|label| matches!(self.labels.get(label), Some(Some(b)) if b == branch))
+            .map(|label| format!("{label}.localhost"))
+            .collect()
     }
 
     /// Ambiguous labels and skipped environments.
@@ -1122,6 +1135,40 @@ mod tests {
         assert!(t.warnings().is_empty());
         assert_eq!(t.resolve("feat-a.localhost").map(|r| r.backend), Some(a));
         assert_eq!(t.hosts_for("feat/a").len(), 2);
+    }
+
+    /// Two branches whose 32-bit hashes collide on top of the same plain
+    /// label: neither may open the other's app.
+    #[test]
+    fn colliding_unique_labels_route_to_neither() {
+        let (x, y) = (
+            "fix/LogiN.pAge-And.UsEr_meNu",
+            "fix_LOgIn/pagE_ANd.useR-menU",
+        );
+        let a: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:2".parse().unwrap();
+        assert_eq!(unique_label(x), unique_label(y));
+        let unique = format!("{}.localhost", unique_label(x));
+        let plain = format!("{}.localhost", host_label(x));
+        let mut t = RouteTable::new();
+        t.insert(x, a).unwrap();
+        t.insert(y, b).unwrap();
+        assert_eq!(t.resolve(&unique), None);
+        assert_eq!(t.resolve(&plain), None);
+        assert!(t.hosts_for(x).is_empty() && t.hosts_for(y).is_empty());
+        assert!(
+            t.warnings()
+                .iter()
+                .any(|w| w.contains("share the unique name") && w.contains(x) && w.contains(y)),
+            "{:?}",
+            t.warnings()
+        );
+        // Removing one gives the other both names back.
+        assert!(t.remove(x));
+        assert!(t.warnings().is_empty());
+        assert_eq!(t.resolve(&unique).map(|r| r.backend), Some(b));
+        assert_eq!(t.resolve(&plain).map(|r| r.backend), Some(b));
+        assert_eq!(t.hosts_for(y), vec![unique, plain]);
     }
 
     fn asg(service: &str, target: u16, protocol: &str, published: u16) -> Assignment {
