@@ -38,5 +38,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "checks"
+path = "fuzz_targets/checks.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
