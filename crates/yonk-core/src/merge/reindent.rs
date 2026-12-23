@@ -260,8 +260,10 @@ fn python(head: &str) -> bool {
 /// Whether the side that re-indented the definition also moved the lines of
 /// all of base's multi-line strings by as much, and the other side edited
 /// at most one string and added or removed none. Then a string's lines may
-/// be merged and re-indented like code. `strings` are the versions' strings
-/// in `bodies`, `indents` the versions' indentation.
+/// be merged and re-indented like code. A changed string that is not in
+/// base's place (see [`same_place`]) may be a new one, not an edit. `strings`
+/// are the versions' strings in `bodies`, `indents` the versions'
+/// indentation.
 fn follow(bodies: [&str; 3], strings: &[Vec<Range<usize>>; 3], indents: [&str; 3]) -> bool {
     let n = strings[0].len();
     if n == 0 || strings.iter().any(|s| s.len() != n) {
@@ -273,8 +275,28 @@ fn follow(bodies: [&str; 3], strings: &[Vec<Range<usize>>; 3], indents: [&str; 3
             && indents[other] == indents[0]
             && (0..n)
                 .all(|i| same_but_indent(text(0, i), text(moved, i), [indents[0], indents[moved]]))
-            && (0..n).filter(|&i| text(other, i) != text(0, i)).count() <= 1
+            && {
+                let mut changed = (0..n).filter(|&i| text(other, i) != text(0, i));
+                changed.next().map_or(true, |i| {
+                    changed.next().is_none()
+                        && same_place(
+                            [bodies[0], bodies[other]],
+                            [&strings[0][i], &strings[other][i]],
+                        )
+                })
+            }
     })
+}
+
+/// Whether the string at `at[1]` in `texts[1]` is where the one at `at[0]`
+/// in `texts[0]` is: after the same code on its line, and with all the text
+/// before it or all the text after it the same. A string that replaced one
+/// elsewhere, or in another statement, is not.
+fn same_place(texts: [&str; 2], at: [&Range<usize>; 2]) -> bool {
+    let before = [0, 1].map(|i| texts[i].get(..at[i].start).unwrap_or(""));
+    let after = [0, 1].map(|i| texts[i].get(at[i].end..).unwrap_or(""));
+    let on_line = before.map(|b| b.rsplit('\n').next());
+    on_line[0] == on_line[1] && (before[0] == before[1] || after[0] == after[1])
 }
 
 /// For each of `lines`, whether it starts inside one of `strings` (ranges
@@ -635,6 +657,47 @@ mod tests {
             let want = s("", "s1", added) + &s("", "s0", 4);
             assert_eq!(both(&wrapped, &old, &new), Some(put(PY_BASE, "", &want)));
         }
+    }
+
+    #[test]
+    fn a_string_replaced_by_an_unrelated_one_is_not_reindented() {
+        // The moving side took base's string along; the other side dropped it
+        // and added a new one, whose contents must stay as written.
+        let doc = |pad: &str| format!("{pad}\"\"\"Doc.\n\n{pad}More.\n{pad}\"\"\"\n");
+        let base = format!("def f(a):\n{}    x = a\n    return x\n", doc("    "));
+        let wrapped = format!(
+            "if not DEBUG:\n    def f(a):\n{}        x = a\n        return x\n",
+            doc("        ")
+        );
+        let sql = "sql = \"\"\"\n    select 1\n      from t\n    \"\"\"\n";
+        let call = "run(\"\"\"\n    select 1\n    \"\"\")\n";
+        for new in [sql, call] {
+            // In the docstring's place, and further down.
+            for (from, to) in [
+                ("    x = a\n", format!("    {new}    x = a\n")),
+                ("    return x\n", format!("    {new}    return x\n")),
+            ] {
+                let edited = base.replace(&doc("    "), "").replace(from, &to);
+                assert_eq!(both(&base, &wrapped, &edited), None, "{edited}");
+            }
+        }
+
+        let ts = |pad: &str, first: &str, last: &str| {
+            format!(
+                "{pad}function f(a) {{\n{first}{pad}  const x = a;\n{last}{pad}  return x;\n{pad}}}\n"
+            )
+        };
+        let base = ts("", "  const s = `one\n  two`;\n", "");
+        let wrapped = format!(
+            "if (DEBUG) {{\n{}",
+            ts("  ", "    const s = `one\n    two`;\n", "")
+        );
+        let new = "  const q = `select\n  from t`;\n";
+        // Even assigned to the same name, elsewhere it is another string.
+        for new in [new.to_owned(), new.replace("q =", "s =")] {
+            assert_eq!(both(&base, &wrapped, &ts("", "", &new)), None, "{new}");
+        }
+        assert_eq!(both(&base, &wrapped, &ts("", new, "")), None);
     }
 
     #[test]
