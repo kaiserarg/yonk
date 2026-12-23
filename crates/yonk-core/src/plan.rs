@@ -88,7 +88,8 @@ pub fn parse_tasks(text: &str) -> Result<Vec<Task>, PlanError> {
             TaskList::Bare(t) | TaskList::Wrapped { tasks: t } => t,
         }
     } else {
-        parse_markdown(text)
+        // Not `trimmed`: that would un-indent the first line.
+        parse_markdown(text.trim_start_matches('\u{feff}'))
     };
     if tasks.is_empty() {
         return Err(PlanError::NoTasks);
@@ -354,13 +355,21 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `./src//a.ts/` -> `src/a.ts`.
+/// `./src//a.ts/` and `app/../src/a.ts` -> `src/a.ts`. A `..` that leaves the
+/// repo is kept.
 fn normalize(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
-    path.split('/')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .collect::<Vec<_>>()
-        .join("/")
+    let mut segments: Vec<&str> = Vec::new();
+    for s in path.split('/') {
+        match s {
+            "" | "." => {}
+            ".." if segments.last().is_some_and(|last| *last != "..") => {
+                segments.pop();
+            }
+            _ => segments.push(s),
+        }
+    }
+    segments.join("/")
 }
 
 /// `outer` is `inner` or a directory containing it.
@@ -485,8 +494,9 @@ fn footprint(task: &Task, index: &EntityIndex) -> Footprint {
         if sym.is_empty() {
             continue;
         }
-        // `path::name` pins the symbol to one path.
-        let (pinned, name) = match sym.rsplit_once("::") {
+        // `path::name` pins the symbol to one path. The name itself may hold
+        // `::` (Rust's `fmt::Display for Point.fmt`), so split at the first.
+        let (pinned, name) = match sym.split_once("::") {
             Some((p, n)) if !p.is_empty() && !n.is_empty() => (Some(normalize(p)), n),
             _ => (None, sym),
         };
@@ -533,9 +543,9 @@ fn footprint(task: &Task, index: &EntityIndex) -> Footprint {
     fp
 }
 
-/// Split an `path::name` entity string.
+/// Split a `path::name` entity string at the first `::`; the name may hold more.
 fn split_entity(e: &str) -> (&str, &str) {
-    e.rsplit_once("::").unwrap_or((e, ""))
+    e.split_once("::").unwrap_or((e, ""))
 }
 
 /// Why two footprints overlap; empty when they don't.
@@ -752,6 +762,50 @@ mod tests {
             let p = run(vec![a.clone(), b.clone()]);
             assert_eq!(!p.serialize.is_empty(), *want, "{name}: {p:#?}");
         }
+    }
+
+    /// Rust trait impls are named after the trait's path (`fmt::Display`).
+    #[test]
+    fn entity_names_with_colons_overlap_their_file() {
+        let src = "use std::fmt;\n\nstruct Point;\n\nimpl fmt::Display for Point {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        Ok(())\n    }\n}\n";
+        let idx = EntityIndex::from_sources([("src/point.rs", src)]);
+        let entity = "src/point.rs::fmt::Display for Point.fmt";
+        for (a, b) in [
+            (task("a", &[], &["fmt"]), task("b", &["src/point.rs"], &[])),
+            (task("a", &[], &["fmt"]), task("b", &["src"], &[])),
+            (task("a", &[], &[entity]), task("b", &[], &["fmt"])),
+        ] {
+            let p = plan(&[a, b], &idx);
+            assert!(p.tasks[0].footprint.entities.contains(entity), "{p:#?}");
+            assert_eq!(p.serialize.len(), 1, "{p:#?}");
+            assert_eq!(p.serialize[0].reasons, vec![entity]);
+            assert_eq!(p.groups.len(), 2, "{p:#?}");
+        }
+    }
+
+    #[test]
+    fn normalize_table() {
+        for (path, want) in [
+            ("./src//a.ts/", "src/a.ts"),
+            ("src\\a.ts", "src/a.ts"),
+            ("app/../src/a.ts", "src/a.ts"),
+            ("a/b/../../c", "c"),
+            ("src/..", ""),
+            (".", ""),
+            ("../x", "../x"),
+            ("../../x", "../../x"),
+            ("a/../../x", "../x"),
+        ] {
+            assert_eq!(normalize(path), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn bom_does_not_hide_the_first_markdown_task() {
+        let t = parse_tasks("\u{feff}- A\n  paths: src\n").unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].title, "A");
+        assert_eq!(t[0].paths, ["src"]);
     }
 
     #[test]
