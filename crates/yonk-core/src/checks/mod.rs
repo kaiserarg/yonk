@@ -1201,7 +1201,7 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
                     && !f.simple[x].contains(*n)
                     && f.trees[MERGED]
                         .as_deref()
-                        .is_none_or(|t| imports::used_free(f.lang, t, f.src[MERGED], n))
+                        .map_or(true, |t| imports::used_free(f.lang, t, f.src[MERGED], n))
             })
             .collect();
         names.sort_unstable();
