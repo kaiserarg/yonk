@@ -1,0 +1,686 @@
+//! Property test for the re-indent merge (`merge/reindent.rs`), through the
+//! public file merger: one side wraps `f` in a block, unwraps it or changes
+//! the block's opener, the other edits `f` or adds a statement next to it.
+//! A clean merge must hold both changes, leave every statement in the block
+//! it was written in, and keep multi-line strings byte for byte.
+use proptest::{
+    prelude::*,
+    strategy::ValueTree,
+    test_runner::{Config, RngSeed, TestRunner},
+};
+use std::path::Path;
+use yonk_core::{line, merge_files, MergeOptions, MergeOutcome};
+
+fn config() -> Config {
+    let env = Config::default();
+    Config {
+        cases: env.cases.max(256),
+        rng_seed: match env.rng_seed {
+            RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+            fixed => fixed,
+        },
+        failure_persistence: None,
+        ..env
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lang {
+    Py,
+    Ts,
+    Js,
+}
+use Lang::*;
+
+impl Lang {
+    fn path(self) -> &'static Path {
+        Path::new(["m.py", "m.ts", "m.js"][self as usize])
+    }
+    fn unit(self) -> &'static str {
+        if self == Py {
+            "    "
+        } else {
+            "  "
+        }
+    }
+    fn quote(self) -> &'static str {
+        if self == Py {
+            "\"\"\""
+        } else {
+            "`"
+        }
+    }
+    fn end(self) -> &'static str {
+        if self == Py {
+            ""
+        } else {
+            ";"
+        }
+    }
+    fn comment(self) -> &'static str {
+        if self == Py {
+            "#"
+        } else {
+            "//"
+        }
+    }
+    fn opener(self, w: usize) -> String {
+        if self == Py {
+            format!("if not {}:", ["TYPE_CHECKING", "DEBUG", "LOCAL"][w])
+        } else {
+            format!("if ({}) {{", ["DEBUG", "TESTING", "LOCAL"][w])
+        }
+    }
+    /// A statement to put next to `f`: plain, or starting like a comment.
+    fn neighbour(self, tricky: bool) -> &'static str {
+        match (self, tricky) {
+            (Py, false) => "setup()",
+            (Py, true) => "*rest, last = items()",
+            (_, false) => "setup();",
+            (_, true) => "/* init */ setup();",
+        }
+    }
+}
+
+/// One item of `f`'s body.
+#[derive(Clone, Debug)]
+enum Item {
+    Code(String),
+    Comment(String),
+    Blank,
+    /// A multi-line string: per content line its indentation level and text
+    /// (level `None`: an empty line). `added` by the editing side.
+    Str {
+        name: String,
+        lines: Vec<(Option<usize>, String)>,
+        added: bool,
+    },
+}
+
+/// A statement next to `f`.
+#[derive(Clone, Copy, Debug)]
+struct Neighbour {
+    tricky: bool,
+    after: bool,
+    gap: bool,
+    /// Inside the block, when there is one.
+    inside: bool,
+}
+
+/// One version of the file.
+#[derive(Clone, Debug)]
+struct File {
+    lang: Lang,
+    g0: bool,
+    export: bool,
+    decorator: bool,
+    comment: bool,
+    /// A blank line after the block's opener.
+    airy: bool,
+    wrapper: Option<usize>,
+    /// Contents of base's strings follow the block's indentation.
+    strings_follow: bool,
+    body: Vec<Item>,
+    neighbour: Option<Neighbour>,
+}
+
+impl File {
+    fn pad(&self) -> &'static str {
+        self.wrapper.map_or("", |_| self.lang.unit())
+    }
+
+    /// A string statement, from its name to its closing delimiter.
+    fn string(&self, name: &str, lines: &[(Option<usize>, String)], added: bool) -> String {
+        let q = self.lang.quote();
+        let shift = if self.strings_follow && !added {
+            self.pad()
+        } else {
+            ""
+        };
+        let mut s = format!("{name} = {q}open");
+        for (level, text) in lines {
+            s.push('\n');
+            if let Some(n) = level {
+                s.push_str(shift);
+                s.push_str(&self.lang.unit().repeat(*n));
+                s.push_str(text);
+            }
+        }
+        s + q
+    }
+
+    /// `f` with its comment and decorator.
+    fn definition(&self) -> String {
+        let (l, pad, unit) = (self.lang, self.pad(), self.lang.unit());
+        let mut s = String::new();
+        if self.comment {
+            s += &format!("{pad}{} about f\n", l.comment());
+        }
+        if self.decorator && l == Py {
+            s += &format!("{pad}@deco\n");
+        }
+        s += &match l {
+            Py => format!("{pad}def f(a):\n"),
+            _ if self.export && self.wrapper.is_none() => {
+                format!("{pad}export function f(a) {{\n")
+            }
+            _ => format!("{pad}function f(a) {{\n"),
+        };
+        for item in &self.body {
+            s += &match item {
+                Item::Code(c) => format!("{pad}{unit}{c}{}\n", l.end()),
+                Item::Comment(c) => format!("{pad}{unit}{} {c}\n", l.comment()),
+                Item::Blank => "\n".into(),
+                Item::Str { name, lines, added } => {
+                    format!(
+                        "{pad}{unit}{}{}\n",
+                        self.string(name, lines, *added),
+                        l.end()
+                    )
+                }
+            };
+        }
+        s += &format!("{pad}{unit}return a{}\n", l.end());
+        if l != Py {
+            s += &format!("{pad}}}\n");
+        }
+        s
+    }
+
+    fn render(&self) -> String {
+        let l = self.lang;
+        let function = |name: &str| match l {
+            Py => format!("def {name}(a):\n    return a * 2\n"),
+            _ => format!("export function {name}(a) {{\n  return a * 2;\n}}\n"),
+        };
+        let mut inner = self.definition();
+        let mut outer = (String::new(), String::new());
+        if let Some(n) = self.neighbour {
+            let inside = n.inside && self.wrapper.is_some();
+            let pad = if inside { self.pad() } else { "" };
+            let stmt = format!("{pad}{}\n", l.neighbour(n.tricky));
+            let gap = if n.gap { "\n" } else { "" };
+            match (inside, n.after) {
+                (true, false) => inner = format!("{stmt}{gap}{inner}"),
+                (true, true) => inner = format!("{inner}{gap}{stmt}"),
+                (false, false) => outer.0 = stmt + gap,
+                (false, true) => outer.1 = format!("{gap}{stmt}"),
+            }
+        }
+        if let Some(w) = self.wrapper {
+            let airy = if self.airy { "\n" } else { "" };
+            let close = if l == Py { "" } else { "}\n" };
+            inner = format!("{}\n{airy}{inner}{close}", l.opener(w));
+        }
+        let import = match l {
+            Py => "import os\n",
+            _ => "import { x } from \"./x\";\n",
+        };
+        let g0 = if self.g0 {
+            function("g0") + "\n\n"
+        } else {
+            String::new()
+        };
+        format!(
+            "{import}\n\n{g0}{}{inner}{}\n\n{}",
+            outer.0,
+            outer.1,
+            function("g")
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Case {
+    base: File,
+    /// Only re-indented `f` or changed its wrapper.
+    moved: File,
+    /// Edited `f`'s body or added a statement next to `f`.
+    edited: File,
+}
+
+impl Case {
+    fn files(&self) -> [String; 3] {
+        [&self.base, &self.moved, &self.edited].map(File::render)
+    }
+}
+
+fn string_lines() -> impl Strategy<Value = Vec<(Option<usize>, String)>> {
+    let level = prop_oneof![1 => Just(None), 8 => (0usize..4).prop_map(Some)];
+    (prop::collection::vec(level, 0..3), 0usize..4).prop_map(|(mut levels, last)| {
+        // The closing delimiter ends the last content line.
+        levels.push(Some(last));
+        let text = |(i, l)| (l, format!("text {i}"));
+        levels.into_iter().enumerate().map(text).collect()
+    })
+}
+
+fn base() -> impl Strategy<Value = File> {
+    (
+        prop_oneof![Just(Py), Just(Ts), Just(Js)],
+        any::<[bool; 6]>(),
+        prop::option::weighted(0.45, 0usize..3),
+        3usize..7,
+        prop::option::weighted(0.4, (0usize..6, string_lines())),
+        prop::option::weighted(0.3, 0usize..6),
+        prop::option::weighted(0.3, 1usize..6),
+    )
+        .prop_map(|(lang, flags, wrapper, n, string, comment, blank)| {
+            let [g0, export, decorator, above, airy, strings_follow] = flags;
+            let mut body: Vec<Item> = (0..n)
+                .map(|i| Item::Code(format!("v{i} = a + {i}")))
+                .collect();
+            if let Some(at) = blank {
+                body.insert(at.min(n - 1), Item::Blank);
+            }
+            if let Some(at) = comment {
+                body.insert(at.min(n), Item::Comment("note".into()));
+            }
+            if let Some((at, lines)) = string {
+                let name = "s0".into();
+                let added = false;
+                body.insert(at.min(n), Item::Str { name, lines, added });
+            }
+            File {
+                lang,
+                g0,
+                export,
+                decorator,
+                comment: above,
+                airy,
+                wrapper,
+                strings_follow,
+                body,
+                neighbour: None,
+            }
+        })
+}
+
+/// Apply one edit to `f`'s body.
+fn edit(f: &mut File, op: u8, at: usize, lines: Vec<(Option<usize>, String)>) {
+    let is_code = |i: &usize| matches!(f.body[*i], Item::Code(_));
+    let code: Vec<usize> = (0..f.body.len()).filter(is_code).collect();
+    let i = code[at % code.len()];
+    let slot = at % (f.body.len() + 1);
+    match op {
+        0 => f.body[i] = Item::Code(format!("v{i} = a - 9{i}")),
+        1 => f.body.insert(slot, Item::Code("extra = a * 7".into())),
+        2 => drop(f.body.remove(i)),
+        3 => {
+            let name = "s1".into();
+            let added = true;
+            f.body.insert(slot, Item::Str { name, lines, added });
+        }
+        _ => {
+            for item in &mut f.body {
+                if let Item::Str { lines, .. } = item {
+                    let n = at % lines.len();
+                    if lines[n].0.is_none() {
+                        lines[n].0 = Some(1);
+                    }
+                    lines[n].1 = "changed".into();
+                    return;
+                }
+            }
+            f.body[i] = Item::Code(format!("v{i} = a - 9{i}"));
+        }
+    }
+}
+
+fn neighbours() -> impl Strategy<Value = Neighbour> {
+    any::<[bool; 4]>().prop_map(|[tricky, after, gap, inside]| Neighbour {
+        tricky,
+        after,
+        gap,
+        inside,
+    })
+}
+
+/// Shapes left out because code outside the re-indent merge, which returns
+/// `None` for them, merges them to a false clean result. In all of them one
+/// side wraps or unwraps `f` and the other adds a statement after `f`, in
+/// the scope `f` was in.
+fn known_bug(base: &File, moved: &File, n: Option<Neighbour>) -> bool {
+    let Some(n) = n else { return false };
+    let wraps = base.wrapper.is_none();
+    if !n.after || wraps == moved.wrapper.is_none() {
+        return false;
+    }
+    if base.lang == Py {
+        // The fallback to git's line merge: with a blank line before it, the
+        // statement doesn't touch the unwrapped lines, so git merges clean
+        // and leaves it, still indented, at the end of `f`'s body.
+        return !wraps && n.inside && n.gap;
+    }
+    // `merge/comments.rs`: any line starting with `/*` after a blank line is
+    // split off as a section comment, so the wrapper's `}` lands after it.
+    let comment = n.tricky && n.gap;
+    // `merge/whitespace.rs`: a line of `f` that re-indenting leaves alone (a
+    // blank line, a raw string's) splits the re-indent into hunks, and the
+    // one next to the statement is undone as a change of layout only.
+    let (b, m) = (base.definition(), moved.definition());
+    let layout = b.lines().zip(m.lines()).any(|(x, y)| x == y);
+    wraps && (comment || layout)
+}
+
+fn cases() -> impl Strategy<Value = Case> {
+    (
+        base(),
+        1usize..3,
+        prop::bool::weighted(0.75),
+        prop::option::weighted(0.85, (0u8..5, any::<usize>(), string_lines())),
+        prop::option::weighted(0.35, neighbours()),
+    )
+        .prop_map(|(base, w, unwrap, body, neighbour)| {
+            let mut moved = base.clone();
+            moved.wrapper = match base.wrapper {
+                None => Some(w),
+                Some(_) if unwrap => None,
+                Some(old) => Some((old + w) % 3),
+            };
+            let mut edited = base.clone();
+            if let Some((op, at, lines)) = body {
+                edit(&mut edited, op, at, lines);
+            }
+            edited.neighbour = neighbour;
+            if known_bug(&base, &moved, neighbour) {
+                edited.neighbour = None;
+            }
+            Case {
+                base,
+                moved,
+                edited,
+            }
+        })
+}
+
+fn run(lang: Lang, b: &str, o: &str, t: &str) -> Result<Option<String>, TestCaseError> {
+    match merge_files(lang.path(), b, o, t, &MergeOptions::default()) {
+        Ok(MergeOutcome::Clean(s)) => Ok(Some(s)),
+        Ok(MergeOutcome::Conflict { .. }) => Ok(None),
+        Err(e) => Err(TestCaseError::fail(format!("error {e}"))),
+    }
+}
+
+/// A line of a file and what encloses it.
+#[derive(Debug)]
+struct Row<'a> {
+    text: &'a str,
+    /// Starts inside a multi-line string.
+    in_string: bool,
+    /// The enclosing blocks' first lines, trimmed, outermost first.
+    scope: Vec<&'a str>,
+}
+
+fn rows(lang: Lang, text: &str) -> Vec<Row<'_>> {
+    let q = lang.quote();
+    let mut out = Vec::new();
+    let mut in_string = false;
+    let mut open: Vec<(usize, &str)> = Vec::new();
+    for l in text.lines() {
+        let code = l.trim();
+        let indent = l.len() - l.trim_start().len();
+        if lang == Py && !in_string && !code.is_empty() {
+            open.retain(|(i, _)| *i < indent);
+        }
+        out.push(Row {
+            text: l,
+            in_string,
+            scope: open.iter().map(|o| o.1).collect(),
+        });
+        // Quotes in the generated files are only ever multi-line string
+        // delimiters (or an import's path), braces only code or a string's.
+        let started = in_string;
+        for (n, part) in l.split(q).enumerate() {
+            if n > 0 {
+                in_string = !in_string;
+            }
+            if lang != Py && !in_string {
+                for c in part.split("//").next().unwrap_or("").chars() {
+                    match c {
+                        '{' => open.push((0, code)),
+                        '}' => drop(open.pop()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if lang == Py && !started && !code.is_empty() {
+            open.push((indent, code));
+        }
+    }
+    out
+}
+
+/// `text` without indentation outside strings (inside them too with
+/// `strings`) and without `f`'s `export`.
+fn flat(lang: Lang, text: &str, strings: bool) -> String {
+    let mut out = String::from("\n");
+    for r in rows(lang, text) {
+        let l = if r.in_string && !strings {
+            r.text
+        } else {
+            r.text.trim_start()
+        };
+        out += l
+            .strip_prefix("export ")
+            .filter(|l| l.starts_with("function f("))
+            .unwrap_or(l);
+        out.push('\n');
+    }
+    out
+}
+
+/// The enclosing blocks of each line that is `stmt`; wrappers are all alike.
+fn scopes(lang: Lang, text: &str, stmt: &str) -> Vec<Vec<String>> {
+    let openers = [0, 1, 2].map(|w| lang.opener(w));
+    let name = |s: &&str| {
+        if openers.iter().any(|o| o == s) {
+            "wrapper".to_owned()
+        } else {
+            (*s).to_owned()
+        }
+    };
+    rows(lang, text)
+        .iter()
+        .filter(|r| !r.in_string && r.text.trim() == stmt)
+        .map(|r| r.scope.iter().map(name).collect())
+        .collect()
+}
+
+fn sorted_lines(s: &str) -> Vec<&str> {
+    let mut v: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
+    v.sort_unstable();
+    v
+}
+
+/// What a clean merge of `c` must look like.
+fn check_clean(c: &Case, merged: &str, ctx: &str) -> Result<(), TestCaseError> {
+    let lang = c.base.lang;
+    // Where the moving side re-indented the strings itself, their contents'
+    // indentation is its change; elsewhere it must be kept.
+    let follow = c.base.strings_follow;
+    let got = flat(lang, merged, follow);
+    let f = flat(lang, &c.edited.definition(), follow);
+    prop_assert_eq!(got.matches(&f).count(), 1, "edited f, once {}", ctx);
+    for w in 0..3 {
+        let opener = format!("\n{}\n", lang.opener(w));
+        let want = usize::from(c.moved.wrapper == Some(w));
+        prop_assert_eq!(got.matches(&opener).count(), want, "wrapper {} {}", w, ctx);
+    }
+    // Nothing lost, doubled or invented anywhere in the file.
+    let mut want = c.moved.clone();
+    want.body.clone_from(&c.edited.body);
+    want.neighbour = c.edited.neighbour;
+    let want = flat(lang, &want.render(), follow);
+    prop_assert_eq!(sorted_lines(&got), sorted_lines(&want), "lines {}", ctx);
+
+    if let Some(n) = c.edited.neighbour {
+        let stmt = lang.neighbour(n.tricky);
+        let (was, is) = (
+            scopes(lang, &c.edited.render(), stmt),
+            scopes(lang, merged, stmt),
+        );
+        prop_assert_eq!(was.len(), 1);
+        prop_assert_eq!(is, was, "{} changed block {}", stmt, ctx);
+    }
+    // A string the editing side added is its own, byte for byte.
+    for item in &c.edited.body {
+        if let Item::Str {
+            name,
+            lines,
+            added: true,
+        } = item
+        {
+            let s = c.edited.string(name, lines, true);
+            prop_assert_eq!(merged.matches(&s).count(), 1, "added string {}", ctx);
+        }
+    }
+    // f itself is in the moving side's block.
+    let header = if lang == Py {
+        "def f(a):"
+    } else {
+        "function f(a) {"
+    };
+    let is = scopes(lang, &flat_export(merged), header);
+    let depth = usize::from(c.moved.wrapper.is_some());
+    prop_assert!(
+        is.len() == 1 && is[0].len() == depth,
+        "f's block {:?} {}",
+        is,
+        ctx
+    );
+    Ok(())
+}
+
+fn flat_export(text: &str) -> String {
+    text.replace("export function f(", "function f(")
+}
+
+fn context(lang: Lang, b: &str, o: &str, t: &str, r: Option<&str>) -> String {
+    let r = r.unwrap_or("(conflict)\n");
+    format!("{lang:?}\n--- base\n{b}--- ours\n{o}--- theirs\n{t}--- merged\n{r}")
+}
+
+fn check(c: &Case) -> Result<(), TestCaseError> {
+    let lang = c.base.lang;
+    let [b, m, e] = c.files();
+    for x in [&m, &e] {
+        for (o, t) in [(x, &b), (&b, x), (x, x)] {
+            let r = run(lang, &b, o, t)?;
+            prop_assert_eq!(r.as_ref(), Some(x), "trivial merge of\n{}", &b);
+        }
+    }
+    let mut clean = [false; 2];
+    for (i, (o, t)) in [(&m, &e), (&e, &m)].into_iter().enumerate() {
+        if let Some(r) = run(lang, &b, o, t)? {
+            clean[i] = true;
+            check_clean(c, &r, &context(lang, &b, o, t, Some(&r)))?;
+        }
+    }
+    let ctx = context(lang, &b, &m, &e, None);
+    prop_assert_eq!(clean[0], clean[1], "swapping sides decides {}", ctx);
+    Ok(())
+}
+
+/// `text` cut short, with garbage inserted, or with a line doubled.
+fn damage(text: &str, kind: u8, at: usize, junk: &str) -> String {
+    let mut i = at % (text.len() + 1);
+    while !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    match kind {
+        0 => text[..i].to_owned(),
+        1 => format!("{}{junk}{}", &text[..i], &text[i..]),
+        _ => {
+            let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+            if !lines.is_empty() {
+                let n = at % lines.len();
+                lines.insert(n, lines[n]);
+            }
+            lines.concat()
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    #[test]
+    fn clean_only_when_right(c in cases()) {
+        check(&c)?;
+    }
+
+    #[test]
+    fn different_wrappers_conflict(
+        base in base(),
+        body in prop::option::of((0u8..5, any::<usize>(), string_lines())),
+    ) {
+        // The two sides' wrappers, each unlike base's.
+        let pairs: &[(Option<usize>, Option<usize>)] = match base.wrapper {
+            None => &[(Some(0), Some(1)), (Some(2), Some(0))],
+            Some(0) => &[(Some(1), Some(2)), (None, Some(1))],
+            Some(1) => &[(Some(0), Some(2)), (None, Some(2))],
+            Some(_) => &[(Some(0), Some(1)), (None, Some(0))],
+        };
+        for &(x, y) in pairs {
+            let mut one = base.clone();
+            one.wrapper = x;
+            let mut two = base.clone();
+            two.wrapper = y;
+            if let Some((op, at, lines)) = body.clone() {
+                edit(&mut two, op, at, lines);
+            }
+            let [b, one, two] = [&base, &one, &two].map(File::render);
+            for (o, t) in [(&one, &two), (&two, &one)] {
+                let r = run(base.lang, &b, o, t)?;
+                prop_assert!(r.is_none(), "clean {}", context(base.lang, &b, o, t, r.as_deref()));
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_input_never_errors(
+        c in cases(),
+        kind in 0u8..3,
+        at in any::<usize>(),
+        junk in prop_oneof!["[{}()\\[\\]\"'`$/*#\\\\:\r\n\t é]{1,12}", "\\PC{0,12}"],
+    ) {
+        let files = c.files();
+        for i in 0..3 {
+            let mut v = files.clone();
+            v[i] = damage(&v[i], kind, at, &junk);
+            let [b, m, e] = v;
+            run(c.base.lang, &b, &m, &e)?;
+            run(c.base.lang, &b, &e, &m)?;
+        }
+    }
+}
+
+#[test]
+fn generator_reaches_the_merger() {
+    // Keep the coverage sample stable even when fuzzing with another seed.
+    let mut runner = TestRunner::new(Config {
+        rng_seed: RngSeed::Fixed(0x594f_4e4b),
+        ..config()
+    });
+    let strategy = cases();
+    // Clean merges git's line merge conflicts on, by language, for wraps
+    // and unwraps. Changed wrappers keep the indentation, so they never
+    // reach the re-indent merge and don't count.
+    let mut reached = [[0; 2]; 3];
+    for _ in 0..512 {
+        let c = strategy.new_tree(&mut runner).unwrap().current();
+        if c.base.wrapper.is_some() && c.moved.wrapper.is_some() {
+            continue;
+        }
+        let [b, m, e] = c.files();
+        if line::merge_lines(&b, &m, &e, &Default::default()).conflicts > 0
+            && run(c.base.lang, &b, &m, &e).unwrap().is_some()
+        {
+            reached[c.base.lang as usize][usize::from(c.base.wrapper.is_some())] += 1;
+        }
+    }
+    eprintln!("reached [wrap, unwrap] per language {reached:?}");
+    assert!(reached.iter().flatten().all(|n| *n >= 10), "{reached:?}");
+}
