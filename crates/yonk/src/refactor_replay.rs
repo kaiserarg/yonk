@@ -630,7 +630,8 @@ mod proptests {
         ("src/util.ts", "beta"),
     ];
     const NAMES: [&str; 5] = ["alpha", "beta", "gamma", "delta", "eps"];
-    /// Only a swap uses it, and gives it up again, so it is always free.
+    /// Only a swap uses it, and gives it up again, so it is always free. A swap
+    /// also keeps it out of `Sim::before`, so `Step::Back` can't return to it.
     const SWAP_NAME: &str = "swap_tmp";
 
     #[derive(Debug, Clone)]
@@ -698,6 +699,7 @@ mod proptests {
                         sim.rename(i, SWAP_NAME);
                         sim.rename(j, a);
                         sim.rename(i, b);
+                        sim.before[i] = Some(a);
                         sim.swapped = true;
                     }
                     Step::Swap(i, _) => sim.sig(i),
@@ -721,6 +723,7 @@ mod proptests {
         }
 
         fn rename(&mut self, id: usize, to: &'static str) {
+            assert!(!self.taken(id, to), "{to} is taken: {:?}", self.ops);
             let from = self.name[id];
             self.log.push((id, from));
             self.ops.push(rename(SYMBOLS[id].0, from, to));
@@ -731,14 +734,30 @@ mod proptests {
         /// Whether it renamed: a name taken in the file gives a signature
         /// change instead.
         fn rename_or_sig(&mut self, id: usize, to: &'static str) -> bool {
-            let file = SYMBOLS[id].0;
-            let taken = (0..SYMBOLS.len()).any(|o| SYMBOLS[o].0 == file && self.name[o] == to);
+            let taken = self.taken(id, to);
             if taken {
                 self.sig(id);
             } else {
                 self.rename(id, to);
             }
             !taken
+        }
+
+        /// Whether a symbol in `id`'s file, itself included, has this name.
+        fn taken(&self, id: usize, name: &str) -> bool {
+            let file = SYMBOLS[id].0;
+            (0..SYMBOLS.len()).any(|o| SYMBOLS[o].0 == file && self.name[o] == name)
+        }
+    }
+
+    #[test]
+    fn back_after_a_swap_returns_to_the_name_before_it() {
+        // Shrunk cases where the simulator went back to `SWAP_NAME`.
+        for (i, j, k) in [(1, 2, 0), (2, 0, 0)] {
+            let mut steps = vec![Step::Swap(i, j), Step::Back(i)];
+            assert_eq!(Sim::run(&steps).name[i], SYMBOLS[j].1);
+            steps.extend([Step::Swap(i, k), Step::Swap(k, i)]);
+            assert!(!Sim::run(&steps).name.contains(&SWAP_NAME));
         }
     }
 
