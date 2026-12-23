@@ -8,9 +8,9 @@
 //! [`MergeView`]), so nothing is merged again. A hunk is a block from a
 //! line of exactly N `<` (followed by a space or the line end) to a line of
 //! N `>`, where N is the file's `conflict-marker-size` attribute (default
-//! 7); its lines are ours' and theirs' lines, without the markers and
-//! without a diff3 base section. A file conflicted without markers (delete
-//! vs change, binary) counts as 0 hunks.
+//! 7), with a line of N `=` between them; its lines are ours' and theirs'
+//! lines, without the markers and without a diff3 base section. A file
+//! conflicted without markers (delete vs change, binary) counts as 0 hunks.
 //!
 //! Yonk's totals leave out the files git's run conflicted without markers
 //! (bead yonk-ops0): a lockfile under the repo's own `-merge` attribute
@@ -45,42 +45,54 @@ impl std::ops::AddAssign for HunkCount {
 }
 
 /// Whether `line` (without its line end) is a marker: exactly `size` times
-/// `c`, then a space or nothing.
+/// `c`, then nothing or (except `=`, which never has a label) a space.
 fn is_marker(line: &[u8], c: u8, size: usize) -> bool {
     line.len() >= size
         && line[..size].iter().all(|&b| b == c)
-        && matches!(line.get(size), None | Some(b' '))
+        && match line.get(size) {
+            None => true,
+            Some(b' ') => c != b'=',
+            Some(_) => false,
+        }
 }
 
-/// Count the conflict blocks of `text` with markers of `size`. A block left
-/// open at the end of the file is not counted.
+/// Where in a conflict block a line is.
+#[derive(Clone, Copy)]
+enum At {
+    Out,
+    Ours,
+    Base,
+    Theirs,
+}
+
+/// Count the conflict blocks of `text` with markers of `size`. A marker
+/// counts only where it can come next (as in `yonk conflicts`); elsewhere in
+/// a block it is content, like a `=======` Markdown heading in theirs. A
+/// block left open at the end of the file is not counted.
 pub fn count_hunks(text: &[u8], size: usize) -> HunkCount {
     let size = size.max(1);
     let mut count = HunkCount::default();
-    // In a block: lines counted so far, and whether we are in the base part.
-    let mut open: Option<(usize, bool)> = None;
+    let mut at = At::Out;
+    // Ours' and theirs' lines in the open block so far.
+    let mut lines = 0;
     for raw in text.split_inclusive(|&b| b == b'\n') {
         let mut line = raw.strip_suffix(b"\n").unwrap_or(raw);
         line = line.strip_suffix(b"\r").unwrap_or(line);
-        match open.as_mut() {
-            None => {
-                if is_marker(line, b'<', size) {
-                    open = Some((0, false));
-                }
+        let is = |c| is_marker(line, c, size);
+        match at {
+            At::Out if is(b'<') => {
+                at = At::Ours;
+                lines = 0;
             }
-            Some((lines, in_base)) => {
-                if is_marker(line, b'>', size) {
-                    count.hunks += 1;
-                    count.lines += *lines;
-                    open = None;
-                } else if is_marker(line, b'|', size) {
-                    *in_base = true;
-                } else if is_marker(line, b'=', size) {
-                    *in_base = false;
-                } else if !*in_base {
-                    *lines += 1;
-                }
+            At::Ours if is(b'|') => at = At::Base,
+            At::Ours | At::Base if is(b'=') => at = At::Theirs,
+            At::Theirs if is(b'>') => {
+                count.hunks += 1;
+                count.lines += lines;
+                at = At::Out;
             }
+            At::Ours | At::Theirs => lines += 1,
+            At::Out | At::Base => {}
         }
     }
     count
@@ -293,6 +305,28 @@ mod tests {
                 1,
                 2,
             ),
+            // A marker line where that marker can't come is content: a
+            // `=======` heading in theirs, a `|||||||` in theirs, a
+            // `>>>>>>>` in ours, and a `=======` with a label.
+            (
+                "<<<<<<< o\nTitle\n=======\nText\n=======\nb\n>>>>>>> t\n",
+                7,
+                1,
+                4,
+            ),
+            (
+                "<<<<<<< o\na\n=======\nb\n||||||| x\nc\n>>>>>>> t\n",
+                7,
+                1,
+                4,
+            ),
+            (
+                "<<<<<<< o\na\n>>>>>>> q\nb\n=======\nc\n>>>>>>> t\n",
+                7,
+                1,
+                4,
+            ),
+            ("<<<<<<< o\n======= x\na\n=======\nb\n>>>>>>> t\n", 7, 1, 3),
         ];
         for &(text, size, hunks, lines) in cases {
             assert_eq!(
@@ -338,5 +372,384 @@ mod tests {
         assert_eq!(t.yonk, c(2, 12));
         assert_eq!(t.yonk_git_markerless, c(162, 5531));
         assert_eq!(h.merge("other"), HunkTotals::default());
+    }
+}
+
+/// Properties of the counter against a model: the generator writes down each
+/// conflict's closing line and size as it renders, never by scanning the text.
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        strategy::ValueTree,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use yonk_core::line::{merge_lines_with_options, ConflictStyle, Labels, MergeOptions};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    fn style() -> impl Strategy<Value = ConflictStyle> {
+        prop_oneof![
+            Just(ConflictStyle::Merge),
+            Just(ConflictStyle::Diff3),
+            Just(ConflictStyle::Zdiff3),
+        ]
+    }
+
+    /// What a content line is drawn from: a kind and a detail (which word,
+    /// which character), turned into text by [`Case::content`].
+    type Draw = (u8, u8);
+
+    fn draws(max: usize) -> impl Strategy<Value = Vec<Draw>> {
+        prop::collection::vec((0u8..10, any::<u8>()), 0..max)
+    }
+
+    /// One conflict: which markers have a label, then the lines before it,
+    /// ours, base, theirs, and the lines zdiff3 moved out of either end.
+    type Block = (u8, [Vec<Draw>; 4], [Vec<Draw>; 2]);
+
+    fn block() -> impl Strategy<Value = Block> {
+        (
+            any::<u8>(),
+            [draws(4), draws(5), draws(5), draws(5)],
+            [draws(3), draws(3)],
+        )
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Place {
+        Outside,
+        Ours,
+        Base,
+        Theirs,
+        /// In a conflict that is never closed.
+        Unfinished,
+    }
+
+    #[derive(Debug, Clone)]
+    struct Case {
+        lines: Vec<String>,
+        size: usize,
+        style: ConflictStyle,
+        crlf: bool,
+        final_newline: bool,
+        /// Per conflict: the index of its closing line, its content lines.
+        closes: Vec<(usize, usize)>,
+        heading_inside: bool,
+        heading_outside: bool,
+        other_size: bool,
+        unfinished: bool,
+    }
+
+    impl Case {
+        /// The first `n` lines as a text.
+        fn text(&self, n: usize) -> String {
+            let eol = if self.crlf { "\r\n" } else { "\n" };
+            let mut s = String::new();
+            for (i, line) in self.lines[..n].iter().enumerate() {
+                s += line;
+                if self.final_newline || i + 1 < self.lines.len() {
+                    s += eol;
+                }
+            }
+            s
+        }
+
+        /// What the counter should say of the first `n` lines.
+        fn expected(&self, n: usize) -> HunkCount {
+            let mut count = HunkCount::default();
+            for &(_, lines) in self.closes.iter().filter(|(at, _)| *at < n) {
+                count += HunkCount { hunks: 1, lines };
+            }
+            count
+        }
+
+        /// Marker characters that are plain content at `place` even alone on
+        /// a line at full size. The others are left out because such a text
+        /// is ambiguous: without the three inputs nothing tells a `=======`
+        /// heading in a diff3 ours or base from the separator, a `>>>>>>>`
+        /// in theirs from the end, or a `<<<<<<<` outside from a start.
+        fn safe_markers(&self, place: Place) -> &'static [char] {
+            match place {
+                Place::Outside => &['=', '|', '>'],
+                Place::Ours if self.style == ConflictStyle::Merge => &['<', '='],
+                Place::Ours => &['<'],
+                Place::Base => &['|', '<', '>'],
+                Place::Theirs => &['=', '|', '<'],
+                Place::Unfinished => &[],
+            }
+        }
+
+        fn content(&mut self, place: Place, draws: &[Draw]) {
+            for &(kind, which) in draws {
+                let w = usize::from(which);
+                let c = ['<', '|', '=', '>'][w % 4];
+                let n = self.size;
+                let line = match kind {
+                    0..=2 => ["a", "let x = 1;", "Title", "é"][w % 4].to_owned(),
+                    3 => String::new(),
+                    4 => format!(" {}", c.to_string().repeat(n)),
+                    // A marker with text right behind it, or a labelled `=`.
+                    5 if c == '=' => format!("{} x", "=".repeat(n)),
+                    5 => format!("{}x", c.to_string().repeat(n)),
+                    6 | 7 => {
+                        self.other_size = true;
+                        let other = [n - 1, n + 1, if n == 7 { 8 } else { 7 }][w / 4 % 3];
+                        let label = if w / 12 % 2 == 0 { "" } else { " x" };
+                        c.to_string().repeat(other) + label
+                    }
+                    _ => match self.safe_markers(place) {
+                        [] => "b".to_owned(),
+                        safe => {
+                            let c = safe[w % safe.len()];
+                            if c == '=' {
+                                self.heading_outside |= place == Place::Outside;
+                                self.heading_inside |= place != Place::Outside;
+                            }
+                            let label = if c == '=' || w / 4 % 2 == 0 { "" } else { " x" };
+                            c.to_string().repeat(n) + label
+                        }
+                    },
+                };
+                self.lines.push(line);
+            }
+        }
+
+        fn marker(&mut self, c: char, label: bool) {
+            let label = if label { " some label" } else { "" };
+            self.lines.push(c.to_string().repeat(self.size) + label);
+        }
+
+        fn conflict(&mut self, (labels, [before, ours, base, theirs], shared): &Block) {
+            let zdiff3 = self.style == ConflictStyle::Zdiff3;
+            self.content(Place::Outside, before);
+            if zdiff3 {
+                self.content(Place::Outside, &shared[0]);
+            }
+            self.marker('<', labels & 1 != 0);
+            self.content(Place::Ours, ours);
+            if self.style != ConflictStyle::Merge {
+                self.marker('|', labels & 2 != 0);
+                self.content(Place::Base, base);
+            }
+            self.marker('=', false);
+            self.content(Place::Theirs, theirs);
+            self.closes
+                .push((self.lines.len(), ours.len() + theirs.len()));
+            self.marker('>', labels & 4 != 0);
+            if zdiff3 {
+                self.content(Place::Outside, &shared[1]);
+            }
+        }
+
+        /// A conflict cut off after `sections` of its markers.
+        fn cut_off(&mut self, sections: &[char], (labels, parts, _): &Block) {
+            self.unfinished = true;
+            for (&c, part) in sections.iter().zip(parts) {
+                self.marker(c, c != '=' && labels & 1 != 0);
+                self.content(Place::Unfinished, part);
+            }
+        }
+    }
+
+    fn case() -> impl Strategy<Value = Case> {
+        let cut_off = prop_oneof![
+            Just(&['<'][..]),
+            Just(&['<', '='][..]),
+            Just(&['<', '|', '='][..]),
+        ];
+        (
+            (5usize..=20, style(), any::<bool>(), any::<bool>()),
+            prop::collection::vec(block(), 0..=6),
+            draws(4),
+            // Last only: an open block would swallow what follows it.
+            prop::option::of((cut_off, block())),
+        )
+            .prop_map(|((size, style, crlf, final_newline), blocks, after, cut)| {
+                let mut c = Case {
+                    lines: Vec::new(),
+                    size,
+                    style,
+                    crlf,
+                    final_newline,
+                    closes: Vec::new(),
+                    heading_inside: false,
+                    heading_outside: false,
+                    other_size: false,
+                    unfinished: false,
+                };
+                for b in &blocks {
+                    c.conflict(b);
+                }
+                c.content(Place::Outside, &after);
+                if let Some((sections, b)) = &cut {
+                    c.cut_off(sections, b);
+                }
+                c
+            })
+    }
+
+    fn garbage() -> impl Strategy<Value = Vec<u8>> {
+        let run = prop_oneof![
+            6 => (prop::sample::select(&b"<|=>"[..]), 1usize..22)
+                .prop_map(|(c, n)| vec![c; n]),
+            6 => prop::sample::select(&b" \r\n\n\n\0"[..]).prop_map(|c| vec![c]),
+            1 => prop::collection::vec(any::<u8>(), 1..4),
+        ];
+        prop::collection::vec(run, 0..60).prop_map(|runs| runs.concat())
+    }
+
+    /// A small text of plain words, and edits of it: per line keep, drop,
+    /// replace, or insert before it.
+    fn versions() -> impl Strategy<Value = [Vec<u8>; 3]> {
+        let row = (0u8..6, 0u8..8, 0u8..8);
+        prop::collection::vec(row, 1..16).prop_map(|rows| {
+            let mut out = [Vec::new(), Vec::new(), Vec::new()];
+            for (word, ours, theirs) in rows {
+                out[0].push(word);
+                for (side, edit) in [(1, ours), (2, theirs)] {
+                    match edit {
+                        0..=3 => out[side].push(word),
+                        4 => {}
+                        5 | 6 => out[side].push(edit + 1),
+                        _ => out[side].extend([8, word]),
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    fn check_attr_value() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => (1usize..=1000).prop_map(|n| n.to_string()),
+            1 => prop::sample::select(vec!["0", "-3", "unspecified", "set", "10x"])
+                .prop_map(str::to_owned),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn count_equals_model(c in case()) {
+            let n = c.lines.len();
+            prop_assert_eq!(count_hunks(c.text(n).as_bytes(), c.size), c.expected(n));
+        }
+
+        #[test]
+        fn cut_at_a_line_equals_model(c in case(), cut in any::<prop::sample::Index>()) {
+            let n = cut.index(c.lines.len() + 1);
+            prop_assert_eq!(count_hunks(c.text(n).as_bytes(), c.size), c.expected(n));
+        }
+
+        /// Bytes cut anywhere, even in a character. Only bounds are checked:
+        /// a cut can turn a longer decoy into a real marker.
+        #[test]
+        fn never_panics_on_garbage(
+            c in case(),
+            cut in any::<prop::sample::Index>(),
+            noise in garbage(),
+            size in prop_oneof![9 => 0usize..=25, 1 => Just(usize::MAX)],
+        ) {
+            let text = c.text(c.lines.len());
+            let cut = &text.as_bytes()[..cut.index(text.len() + 1)];
+            for (bytes, size) in [(cut, c.size), (cut, size), (&noise[..], size)] {
+                let count = count_hunks(bytes, size);
+                let lines = bytes.split_inclusive(|&b| b == b'\n').count();
+                prop_assert!(3 * count.hunks + count.lines <= lines, "{:?}", count);
+                prop_assert!(parse_check_attr(bytes).values().all(|n| *n > 0));
+            }
+        }
+
+        /// An oracle that shares no code with the counter: the line merge
+        /// says how many conflicts it wrote.
+        #[test]
+        fn equals_conflicts_yonk_writes(
+            versions in versions(),
+            style in style(),
+            marker_size in 5usize..=20,
+            crlf in any::<bool>(),
+            final_newline in any::<bool>(),
+        ) {
+            let eol = if crlf { "\r\n" } else { "\n" };
+            let [base, ours, theirs] = versions.map(|words| {
+                let words: Vec<String> = words.iter().map(|w| format!("word{w}")).collect();
+                let end = if final_newline && !words.is_empty() { eol } else { "" };
+                words.join(eol) + end
+            });
+            let opts = MergeOptions { style, marker_size, ..Default::default() };
+            let merge = merge_lines_with_options(&base, &ours, &theirs, &Labels::default(), &opts);
+            prop_assert_eq!(
+                count_hunks(merge.text.as_bytes(), marker_size).hunks,
+                merge.conflicts,
+                "{:?}", merge.text
+            );
+        }
+
+        #[test]
+        fn check_attr_round_trip(
+            attrs in prop::collection::btree_map("[a-c é:\n/.]{1,8}", check_attr_value(), 0..8),
+        ) {
+            let out: String = attrs
+                .iter()
+                .map(|(path, value)| format!("{path}\0conflict-marker-size\0{value}\0"))
+                .collect();
+            let want: HashMap<String, usize> = attrs
+                .into_iter()
+                .filter_map(|(path, v)| Some((path, v.parse().ok().filter(|n| *n > 0)?)))
+                .collect();
+            prop_assert_eq!(parse_check_attr(out.as_bytes()), want);
+        }
+    }
+
+    /// Not vacuous: every shape the properties are about turns up often.
+    #[test]
+    fn generator_reaches_the_counter() {
+        let mut runner = TestRunner::new(config());
+        let (cases, merges) = (case(), (versions(), style()));
+        let mut seen = BTreeMap::<&str, usize>::new();
+        let (mut hunks, mut written) = (0, 0);
+        for _ in 0..256 {
+            let c = cases.new_tree(&mut runner).expect("a case").current();
+            for (what, hit) in [
+                ("merge", c.style == ConflictStyle::Merge),
+                ("diff3", c.style == ConflictStyle::Diff3),
+                ("zdiff3", c.style == ConflictStyle::Zdiff3),
+                ("crlf", c.crlf),
+                ("no conflict", c.closes.is_empty()),
+                ("2+ conflicts", c.closes.len() > 1),
+                ("heading inside", c.heading_inside),
+                ("heading outside", c.heading_outside),
+                ("other size", c.other_size),
+                ("unfinished", c.unfinished),
+            ] {
+                *seen.entry(what).or_default() += usize::from(hit);
+            }
+            hunks += count_hunks(c.text(c.lines.len()).as_bytes(), c.size).hunks;
+
+            let (versions, style) = merges.new_tree(&mut runner).expect("a merge").current();
+            let [b, o, t] =
+                versions.map(|v| v.iter().map(|w| format!("word{w}\n")).collect::<String>());
+            let opts = MergeOptions {
+                style,
+                ..Default::default()
+            };
+            written += merge_lines_with_options(&b, &o, &t, &Labels::default(), &opts).conflicts;
+        }
+        assert!(seen.values().all(|n| *n >= 20), "{seen:?}");
+        assert!(hunks >= 100 && written >= 100, "{hunks} {written}");
     }
 }
