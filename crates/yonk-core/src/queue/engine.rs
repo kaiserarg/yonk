@@ -24,6 +24,8 @@
 //! it is split in two halves that are queued ahead of everything else. Each
 //! half is rebuilt on the then-current main and tested again, so a half that
 //! passes lands as tested, and a single PR that fails on its own is ejected.
+//! A PR enqueued again while its batch was running may now sit behind an
+//! entry it overlaps; it then waits for that entry, in a half or not.
 
 use super::Result;
 
@@ -135,20 +137,32 @@ impl State {
         }
     }
 
-    /// The PRs the next step will build: the first split with a queued PR,
-    /// else a fresh [`batch`].
+    /// The PRs the next step will build: those of the first split with a PR
+    /// that may run now, else a fresh [`batch`]. A PR of a split waits while
+    /// an earlier entry overlaps it: it may have been enqueued again, behind
+    /// that entry, while its batch was running.
     pub fn next_batch(&self, max_batch: usize) -> Vec<u64> {
         for split in &self.splits {
-            let live: Vec<u64> = split
-                .iter()
-                .copied()
-                .filter(|&p| self.entry(p).is_some())
-                .collect();
+            let mut live: Vec<u64> = Vec::with_capacity(split.len());
+            for &pr in split {
+                if !live.contains(&pr) && self.may_run(pr) {
+                    live.push(pr);
+                }
+            }
             if !live.is_empty() {
                 return live;
             }
         }
         batch(&self.entries, max_batch)
+    }
+
+    /// Whether `pr` is queued and overlaps no entry ahead of it.
+    fn may_run(&self, pr: u64) -> bool {
+        let Some(at) = self.entries.iter().position(|e| e.pr == pr) else {
+            return false;
+        };
+        let (ahead, rest) = self.entries.split_at(at);
+        !ahead.iter().any(|e| e.overlaps(&rest[0]))
     }
 }
 
