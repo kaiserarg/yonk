@@ -30,7 +30,9 @@
 //! renamed on one side and edited on the other is merged at its new path and
 //! listed with `renamed_from`. Both sides renaming one file to different paths
 //! (rename/rename), or two files ending up at one path (rename/add,
-//! rename/rename onto one path), is a `rename` conflict.
+//! rename/rename onto one path), is a `rename` conflict. The second is
+//! conservative: git runs the driver on the two files, which may merge them.
+//! Only two files with the same contents are called clean.
 //!
 //! Directory renames are inferred the way merge-ort infers them: when one
 //! side removes a directory and the majority of its renamed files land in one
@@ -56,6 +58,8 @@
 //! - directory renames are applied once, never chained: a rename into a
 //!   directory the side itself renamed away is skipped (git's "Avoiding
 //!   applying x -> z rename to x/f, because z itself was renamed").
+//! - nor is a file moved whose path is one that a directory rename would send
+//!   a new file of the other side to;
 //! - a file whose new path is already a file or directory on the side that
 //!   renamed the directory stays put and is a `location` conflict, whatever
 //!   `merge.directoryRenames` says (git's "Existing file/dir ... in the way
@@ -216,6 +220,14 @@ struct Slot {
     stays: bool,
 }
 
+impl Slot {
+    /// Whether the sides renamed the file `key` to different paths.
+    fn renamed_apart(&self, key: &str) -> bool {
+        let [(p0, _), (p1, _)] = &self.sides;
+        p0 != p1 && p0 != key && p1 != key
+    }
+}
+
 /// The path(s) a slot ends up at: a side's new path when it renamed the file
 /// (both, when the sides renamed it to different paths), else its own.
 fn slot_paths<'a>(key: &'a str, slot: &'a Slot) -> Vec<&'a str> {
@@ -282,16 +294,32 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             slot.changed[side] = true;
         }
     }
+    // Whether side `s` added the file, or renamed it, to where it is.
+    let new_here = |key: &str, slot: &Slot, s: usize| {
+        let (path, blob) = &slot.sides[s];
+        slot.changed[s] && blob.is_some() && (slot.base.is_none() || path != key)
+    };
+    // Per side: where the other side's directory renames would send its new
+    // paths, chained or not.
+    let mut sent: [BTreeSet<String>; 2] = Default::default();
+    for (key, slot) in &slots {
+        for s in (0..2).filter(|&s| new_here(key, slot, s)) {
+            let to = moved_path(&dir_renames[1 - s], &BTreeMap::new(), &slot.sides[s].0);
+            sent[s].extend(to.flatten());
+        }
+    }
     // A path a side adds, or renames a file to, inside a directory the other
     // side renamed follows that directory.
     for (key, slot) in slots.iter_mut() {
         for s in 0..2 {
-            let (path, blob) = &slot.sides[s];
-            let new_here = slot.base.is_none() || path != key;
-            if !(slot.changed[s] && blob.is_some() && new_here) {
+            if !new_here(key, slot, s) {
                 continue;
             }
+            let path = &slot.sides[s].0;
             match moved_path(&dir_renames[1 - s], &dir_renames[s], path) {
+                // As in merge-ort, a path a file of the other side would be
+                // sent to is not moved on.
+                Some(Some(_)) if sent[1 - s].contains(path) => {}
                 Some(Some(to)) => {
                     let from = std::mem::replace(&mut slot.sides[s].0, to);
                     slot.moved[s] = Some(from);
@@ -324,8 +352,12 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
         }
     }
     let mut collided: BTreeMap<&str, &str> = BTreeMap::new(); // key -> path
+    let mut same: BTreeSet<&str> = BTreeSet::new();
     for (path, keys) in &targets {
         if keys.len() > 1 {
+            if same_file(path, keys, &slots, mode) {
+                same.insert(path);
+            }
             for key in keys {
                 collided.entry(key).or_insert(path);
             }
@@ -344,7 +376,7 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
 
     let mut files = Vec::new();
     for (key, slot) in &slots {
-        let [(p0, o), (p1, t)] = &slot.sides;
+        let [(_, o), (_, t)] = &slot.sides;
         let moved = slot.moved.iter().flatten().next();
         // A directory rename moved the file back to its own base path:
         // newer merge-ort releases conflict on it even when
@@ -366,8 +398,21 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             entities: Vec::new(),
             git_would_conflict: true,
         };
-        if let Some(path) = collided.get(key.as_str()) {
-            files.push(rename_conflict(path));
+        if slot.renamed_apart(key) {
+            // Both sides renamed it, to different paths.
+            files.push(rename_conflict(key));
+        } else if let Some(path) = collided.get(key.as_str()) {
+            files.push(if same.contains(path) {
+                FileOutcome {
+                    outcome: "clean",
+                    strategy: "trivial",
+                    conflicts: 0,
+                    git_would_conflict: false,
+                    ..rename_conflict(path)
+                }
+            } else {
+                rename_conflict(path)
+            });
         } else if !(slot.changed[0] && slot.changed[1]) {
             // Changed on one side only: that side's version wins, at the
             // path the other side's directory rename gives it.
@@ -384,9 +429,6 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
                     git_would_conflict: !clean,
                 });
             }
-        } else if p0 != p1 && p0 != key && p1 != key {
-            // Both sides renamed it, to different paths.
-            files.push(rename_conflict(key));
         } else {
             let path = slot_paths(key, slot)[0];
             let mut f = preview_file(repo, &ours, path, &slot.base, o, t, &blobs);
@@ -427,12 +469,40 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     })
 }
 
+/// Whether the files `keys` that end up at `path` are one from each side with
+/// the same contents, which git merges cleanly. Not when git conflicts
+/// whatever the contents: a renamed file the other side deleted, or a
+/// directory rename unless `merge.directoryRenames` is `true`. A renamed file
+/// the other side edited has contents only a merge knows: not the same.
+fn same_file(path: &str, keys: &[&str], slots: &BTreeMap<String, Slot>, mode: DirRenames) -> bool {
+    let mut blobs: [Option<&String>; 2] = [None, None];
+    for &key in keys {
+        let slot = &slots[key];
+        let Some(s) = (0..2).find(|&s| slot.changed[s] && slot.sides[s].0 == path) else {
+            return false;
+        };
+        let moved = slot.moved.iter().any(Option::is_some);
+        if slot.stays
+            || (moved && (mode != DirRenames::Move || key == path))
+            || slot.renamed_apart(key)
+            || slot.sides[1 - s].1 != slot.base
+            || blobs[s].is_some()
+        {
+            return false;
+        }
+        blobs[s] = slot.sides[s].1.as_ref();
+    }
+    blobs[0].is_some() && blobs[0] == blobs[1]
+}
+
 /// Undo the directory-rename moves whose new path is already a file or
 /// directory on either side or in the base: merge-ort
 /// leaves such a file where it was and conflicts ("Existing file/dir at ...
-/// in the way of implicit directory rename(s)"). A new path that another
-/// changed file also ends up at is left to the collision check, and one that
-/// is the file's own base path (moved back where it was) is not in the way.
+/// in the way of implicit directory rename(s)"). It does the same with two
+/// files of one side that would move to one path ("Cannot map more than one
+/// path"). A new path that only the other side puts a changed file at is left
+/// to the collision check, and one that is the file's own base path (moved
+/// back where it was) is not in the way.
 fn keep_paths_in_the_way(
     repo: &Path,
     base: &str,
@@ -442,20 +512,26 @@ fn keep_paths_in_the_way(
     if !slots.values().any(|s| s.moved.iter().any(Option::is_some)) {
         return Ok(());
     }
-    let ends: BTreeSet<String> = slots
-        .values()
-        .flat_map(|slot| {
-            (0..2)
-                .filter(|&s| {
-                    slot.changed[s] && slot.sides[s].1.is_some() && slot.moved[s].is_none()
-                })
-                .map(|s| slot.sides[s].0.clone())
-        })
-        .collect();
+    // Per side: the paths its changed files end up at by themselves, and how
+    // many files a directory rename sends to each path.
+    let mut ends: [BTreeSet<String>; 2] = Default::default();
+    let mut sent: [BTreeMap<String, usize>; 2] = Default::default();
+    for slot in slots.values() {
+        for s in 0..2 {
+            let (path, blob) = &slot.sides[s];
+            if slot.moved[s].is_some() {
+                *sent[s].entry(path.clone()).or_default() += 1;
+            } else if slot.changed[s] && blob.is_some() {
+                ends[s].insert(path.clone());
+            }
+        }
+    }
     for s in 0..2 {
         let in_way = |key: &str, slot: &Slot| {
             let to = &slot.sides[s].0;
-            slot.moved[s].is_some() && to != key && !ends.contains(to)
+            slot.moved[s].is_some()
+                && to != key
+                && (ends[s].contains(to) || sent[s][to] > 1 || !ends[1 - s].contains(to))
         };
         let wanted: Vec<String> = slots
             .iter()
@@ -478,7 +554,8 @@ fn keep_paths_in_the_way(
             );
         }
         for (key, slot) in slots.iter_mut() {
-            if in_way(key, slot) && present.contains(&slot.sides[s].0) {
+            let to = &slot.sides[s].0;
+            if in_way(key, slot) && (present.contains(to) || sent[s][to] > 1) {
                 if let Some(from) = slot.moved[s].take() {
                     slot.sides[s].0 = from;
                 }
@@ -669,6 +746,13 @@ fn paths_present<'a>(repo: &Path, commit: &str, paths: &[&'a str]) -> Result<BTr
     Ok(present)
 }
 
+/// The conflicts git's own line merge leaves.
+fn line_conflicts(r: &MergeReport, b: &str, o: &str, t: &str, opts: &MergeOptions) -> usize {
+    r.line_conflicts.unwrap_or_else(|| {
+        line::merge_lines_with_options(b, o, t, &Default::default(), &opts.line).conflicts
+    })
+}
+
 /// One file changed on both sides; blob ids `None` = absent on that side.
 /// `into` is the commit merged into, whose past merges set a changelog's
 /// side order as they would for the driver there.
@@ -698,6 +782,11 @@ fn preview_file(
         // Modified on one side, deleted on the other.
         return outcome(false, "delete", 1, Vec::new(), true);
     }
+    if b.is_some() && (b == o || b == t) {
+        // Edited on one side, only renamed on the other: the edit wins, also
+        // when the file is binary.
+        return outcome(true, "trivial", 0, Vec::new(), false);
+    }
     let text = |id: &Option<String>| -> Option<&str> {
         match id {
             None => Some(""),
@@ -709,17 +798,9 @@ fn preview_file(
         return outcome(false, "binary", 1, Vec::new(), true);
     };
     let file = Path::new(path);
-    let opts = MergeOptions {
-        line: line::MergeOptions {
-            diff_algorithm: GIT_MERGE_DIFF,
-            ..Default::default()
-        },
-        ..MergeOptions::default()
-    };
+    let opts = merge_options();
     let report = merge_driver(repo, into, file, bt, ot, tt, &opts);
-    let git_conflicts = report.line_conflicts.unwrap_or_else(|| {
-        line::merge_lines_with_options(bt, ot, tt, &Default::default(), &opts.line).conflicts
-    });
+    let git_conflicts = line_conflicts(&report, bt, ot, tt, &opts);
     let strategy = match report.strategy {
         MergeStrategy::Trivial => "trivial",
         MergeStrategy::Entity if report.entities.is_none() => "structured",
@@ -735,6 +816,18 @@ fn preview_file(
             conflicted_entities(file, bt, ot, tt, &opts),
             git_conflicts > 0,
         ),
+    }
+}
+
+/// The options the merge driver merges with, as far as they decide whether a
+/// merge is clean and what a clean merge contains.
+fn merge_options() -> MergeOptions {
+    MergeOptions {
+        line: line::MergeOptions {
+            diff_algorithm: GIT_MERGE_DIFF,
+            ..Default::default()
+        },
+        ..MergeOptions::default()
     }
 }
 
@@ -1048,5 +1141,1060 @@ mod tests {
             };
             assert_eq!(fixture::theirs_new_first(&text), want, "{o} {t}: {text}");
         }
+    }
+}
+
+/// Property tests (bead yonk-8zbvd): the preview predicts what a real
+/// `git merge` with the Yonk driver does, and never panics.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use clap::Parser;
+    use proptest::{
+        prelude::*,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::process::Output;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// The cases of [`predicts_git_merge`]. Each starts about 20 processes, so
+    /// 256 take about 20 seconds one by one (debug build); [`SHARDS`] threads
+    /// share them.
+    const GIT_CASES: u32 = 256;
+    const SHARDS: u32 = 4;
+
+    /// The configuration of one thread, with its own seed. Unlike
+    /// [`config`]'s, a smaller `PROPTEST_CASES` counts too.
+    fn git_config(shard: u32) -> Config {
+        let all = config();
+        let cases = if std::env::var_os("PROPTEST_CASES").is_some() {
+            Config::default().cases
+        } else {
+            GIT_CASES
+        };
+        let RngSeed::Fixed(seed) = all.rng_seed else {
+            unreachable!("config() fixes the seed");
+        };
+        Config {
+            cases: cases.div_ceil(SHARDS),
+            rng_seed: RngSeed::Fixed(seed.wrapping_add(u64::from(shard) << 32)),
+            ..all
+        }
+    }
+
+    // ---- The driver -----------------------------------------------------
+
+    /// `yonk merge` as clap parses it.
+    #[derive(Parser)]
+    struct Shim {
+        #[command(flatten)]
+        args: crate::merge_cmd::MergeArgs,
+    }
+
+    /// Not a test by itself: the merge driver git runs in
+    /// [`predicts_git_merge`]. A unit test has no `yonk` binary to install,
+    /// so the test binary runs this "test" with the driver's arguments in the
+    /// environment, and exits as `yonk merge` does.
+    #[test]
+    fn driver_shim() {
+        let var = |name: &str| std::env::var(format!("YONK_SHIM_{name}"));
+        let Ok(path) = var("P") else { return };
+        let [size, base, ours, theirs] = ["L", "O", "A", "B"].map(|n| var(n).unwrap());
+        let shim = Shim::parse_from([
+            "merge",
+            "--marker-size",
+            &size,
+            &base,
+            &ours,
+            &theirs,
+            &path,
+        ]);
+        let result = crate::merge_cmd::run(shim.args);
+        if let Err(e) = &result {
+            eprintln!("yonk merge: {e:#}");
+        }
+        let clean = result.is_ok_and(|code| code == ExitCode::SUCCESS);
+        std::process::exit(i32::from(!clean));
+    }
+
+    // ---- The generator --------------------------------------------------
+
+    /// Directories. The base uses the first three; the others are fresh
+    /// targets for a directory rename.
+    const DIRS: [&str; 5] = ["src", "lib", "pkg", "core", "util"];
+    const EXTS: [&str; 3] = ["ts", "py", "json"];
+    /// Names an added or renamed file takes: few, so they collide.
+    const NAMES: [&str; 2] = ["one", "two"];
+
+    /// A function or a JSON object with two independent values.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Entity {
+        id: u8,
+        values: [u8; 2],
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Damage {
+        /// Cut after this percentage of the text.
+        Cut(u8),
+        /// Not code at all; the kind and a value.
+        Garbage(u8, u8),
+    }
+
+    /// The kind of garbage that is not UTF-8.
+    const NOT_UTF8: u8 = 1;
+
+    fn damage() -> impl Strategy<Value = Damage> {
+        prop_oneof![
+            (20u8..95).prop_map(Damage::Cut),
+            (
+                prop::sample::select(&[0, NOT_UTF8, NOT_UTF8, 2, 3][..]),
+                0u8..2
+            )
+                .prop_map(|(kind, v)| Damage::Garbage(kind, v)),
+        ]
+    }
+
+    #[derive(Clone)]
+    struct File {
+        /// In every line and name, so no two files look alike or share names:
+        /// git then pairs renames unambiguously, and no file uses another's
+        /// entities.
+        tag: String,
+        ext: &'static str,
+        entities: Vec<Entity>,
+        damage: Option<Damage>,
+    }
+
+    /// On one line, so that a shrunk case is readable.
+    impl std::fmt::Debug for File {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}:", self.tag)?;
+            for Entity { id, values: [a, b] } in &self.entities {
+                write!(f, " {id}={a},{b}")?;
+            }
+            self.damage.map_or(Ok(()), |d| write!(f, " {d:?}"))
+        }
+    }
+
+    impl File {
+        fn new(tag: String, ext: usize, n: u8, value: u8) -> File {
+            let entity = |id| Entity {
+                id,
+                values: [value, 0],
+            };
+            File {
+                tag,
+                ext: EXTS[ext],
+                entities: (0..n).map(entity).collect(),
+                damage: None,
+            }
+        }
+
+        /// The file's bytes: never empty.
+        fn render(&self) -> Vec<u8> {
+            let t = &self.tag;
+            let one = |e: &Entity| {
+                let (i, [a, b]) = (e.id, e.values);
+                match self.ext {
+                    "ts" => format!(
+                        "export function {t}_f{i}({t}_x: number): number {{ // {t}\n  \
+                         const {t}_a{i} = {t}_x + {a};\n  \
+                         const {t}_m{i} = {t}_a{i} * 2;\n  \
+                         const {t}_n{i} = {t}_m{i} - {t}_x;\n  \
+                         const {t}_b{i} = {t}_n{i} + {b};\n  \
+                         return {t}_b{i};\n}} // {t}_f{i}\n"
+                    ),
+                    "py" => format!(
+                        "def {t}_f{i}({t}_x):\n    \
+                         {t}_a{i} = {t}_x + {a}\n    \
+                         {t}_m{i} = {t}_a{i} * 2\n    \
+                         {t}_n{i} = {t}_m{i} - {t}_x\n    \
+                         {t}_b{i} = {t}_n{i} + {b}\n    \
+                         return {t}_b{i}\n"
+                    ),
+                    _ => format!(
+                        "  \"{t}_k{i}\": {{\n    \
+                         \"{t}_a{i}\": {a},\n    \
+                         \"{t}_m{i}\": \"{t}_m\",\n    \
+                         \"{t}_n{i}\": \"{t}_n\",\n    \
+                         \"{t}_b{i}\": {b}\n  }}"
+                    ),
+                }
+            };
+            let parts: Vec<String> = self.entities.iter().map(one).collect();
+            let text = match self.ext {
+                "json" => format!("{{\n{}\n}}\n", parts.join(",\n")),
+                // A file whose entities are all deleted still has this line.
+                "py" => format!("# {t}\n{}", parts.join("\n")),
+                _ => format!("// {t}\n{}", parts.join("\n")),
+            };
+            match self.damage {
+                None => text.into_bytes(),
+                Some(Damage::Cut(percent)) => {
+                    let end = (text.len() * usize::from(percent) / 100).max(3);
+                    text.as_bytes()[..end.min(text.len())].to_vec()
+                }
+                Some(Damage::Garbage(kind, v)) => match kind {
+                    0 => format!("{t} )}}]({{ {v} \"'`\n{t} \\ /* {t}").into_bytes(),
+                    NOT_UTF8 => [&[0xff, 0xfe, b'\n'], t.as_bytes(), &[0x80, v]].concat(),
+                    2 => format!("<<<<<<< {t}\n{t} {v}\n=======\n>>>>>>> {t}\n").into_bytes(),
+                    _ => format!("{t}\0{v}\r\n\u{feff}{t}\r{t}\u{2028}\n").into_bytes(),
+                },
+            }
+        }
+    }
+
+    /// One change a side makes. `f` numbers the base's files; an op whose
+    /// file is gone, or whose target exists, does nothing.
+    #[derive(Clone, Debug)]
+    enum Op {
+        Edit {
+            f: usize,
+            e: usize,
+            slot: usize,
+            v: u8,
+        },
+        AddEntity {
+            f: usize,
+            id: u8,
+            v: u8,
+            at: usize,
+        },
+        DeleteEntity {
+            f: usize,
+            e: usize,
+        },
+        AddFile {
+            dir: usize,
+            name: usize,
+            ext: usize,
+            v: u8,
+        },
+        DeleteFile {
+            f: usize,
+        },
+        /// `name: None` keeps the file's name.
+        RenameFile {
+            f: usize,
+            dir: usize,
+            name: Option<usize>,
+        },
+        RenameDir {
+            from: usize,
+            to: usize,
+        },
+        Damage {
+            f: usize,
+            damage: Damage,
+        },
+    }
+
+    const MAX_FILES: usize = 7;
+
+    fn op() -> impl Strategy<Value = Op> {
+        let f = || 0..MAX_FILES;
+        prop_oneof![
+            8 => (f(), 0usize..4, 0usize..2, 1u8..4)
+                .prop_map(|(f, e, slot, v)| Op::Edit { f, e, slot, v }),
+            3 => (f(), 10u8..12, 0u8..2, 0usize..6)
+                .prop_map(|(f, id, v, at)| Op::AddEntity { f, id, v, at }),
+            2 => (f(), 0usize..5).prop_map(|(f, e)| Op::DeleteEntity { f, e }),
+            4 => (0usize..3, 0usize..2, 0usize..3, 0u8..2)
+                .prop_map(|(dir, name, ext, v)| Op::AddFile { dir, name, ext, v }),
+            1 => f().prop_map(|f| Op::DeleteFile { f }),
+            4 => (f(), 0usize..5, prop::option::of(0usize..2))
+                .prop_map(|(f, dir, name)| Op::RenameFile { f, dir, name }),
+            2 => (0usize..3, 0usize..5).prop_map(|(from, to)| Op::RenameDir { from, to }),
+            2 => (f(), damage()).prop_map(|(f, damage)| Op::Damage { f, damage }),
+        ]
+    }
+
+    /// A commit's files by path.
+    type Tree = BTreeMap<String, File>;
+
+    fn tag(n: usize) -> String {
+        format!("base{n}")
+    }
+
+    fn path_of<'a>(tree: &'a Tree, tag: &str) -> Option<&'a String> {
+        tree.iter().find(|(_, f)| f.tag == tag).map(|(p, _)| p)
+    }
+
+    fn rename(tree: &mut Tree, from: &str, to: String) {
+        if !tree.contains_key(&to) {
+            let file = tree.remove(from).unwrap();
+            tree.insert(to, file);
+        }
+    }
+
+    fn apply(tree: &mut Tree, op: &Op) {
+        let find = |tree: &Tree, f: usize| path_of(tree, &tag(f)).cloned();
+        let edit = |tree: &mut Tree, f: usize, change: &dyn Fn(&mut File)| {
+            if let Some(path) = find(tree, f) {
+                change(tree.get_mut(&path).unwrap());
+            }
+        };
+        match *op {
+            Op::Edit { f, e, slot, v } => edit(tree, f, &|file| {
+                if let Some(entity) = file.entities.get_mut(e) {
+                    entity.values[slot] = v;
+                }
+            }),
+            Op::AddEntity { f, id, v, at } => edit(tree, f, &|file| {
+                if file.entities.iter().all(|e| e.id != id) {
+                    let values = [v, v];
+                    let at = at.min(file.entities.len());
+                    file.entities.insert(at, Entity { id, values });
+                }
+            }),
+            Op::DeleteEntity { f, e } => edit(tree, f, &|file| {
+                if e < file.entities.len() {
+                    file.entities.remove(e);
+                }
+            }),
+            Op::AddFile { dir, name, ext, v } => {
+                let path = format!("{}/{}.{}", DIRS[dir], NAMES[name], EXTS[ext]);
+                let tag = format!("new{dir}{name}{ext}");
+                tree.entry(path)
+                    .or_insert_with(|| File::new(tag, ext, 3, v));
+            }
+            Op::DeleteFile { f } => {
+                if let Some(path) = find(tree, f) {
+                    tree.remove(&path);
+                }
+            }
+            Op::RenameFile { f, dir, name } => {
+                if let Some(path) = find(tree, f) {
+                    let file = path.rsplit('/').next().unwrap();
+                    let to = match name {
+                        Some(n) => format!("{}/{}.{}", DIRS[dir], NAMES[n], tree[&path].ext),
+                        None => format!("{}/{file}", DIRS[dir]),
+                    };
+                    rename(tree, &path, to);
+                }
+            }
+            Op::RenameDir { from, to } => {
+                let inside: Vec<String> = tree
+                    .keys()
+                    .filter(|p| parent(p) == DIRS[from])
+                    .cloned()
+                    .collect();
+                let to = |p: &str| format!("{}{}", DIRS[to], &p[DIRS[from].len()..]);
+                if inside.iter().all(|p| !tree.contains_key(&to(p))) {
+                    for path in inside {
+                        rename(tree, &path, to(&path));
+                    }
+                }
+            }
+            Op::Damage { f, damage } => edit(tree, f, &|file| file.damage = Some(damage)),
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct Case {
+        base: Tree,
+        /// `main` (merged into) and `feature`.
+        sides: [Tree; 2],
+        /// `merge.directoryRenames`.
+        mode: &'static str,
+    }
+
+    fn case() -> impl Strategy<Value = Case> {
+        let file = (
+            0usize..3,
+            0usize..3,
+            3u8..6,
+            prop::option::weighted(0.05, damage()),
+        );
+        // Both sides first put a file at one path: ours renames `f` there,
+        // theirs renames `g` or adds a file.
+        let meet = (0..4usize, 0..4usize, 0usize..3, 0usize..2, any::<bool>());
+        (
+            prop::collection::vec(file, 4..=MAX_FILES),
+            prop::option::weighted(0.15, meet),
+            prop::collection::vec(op(), 3..14),
+            prop::collection::vec(op(), 3..14),
+            prop::sample::select(&["conflict", "true", "false"][..]),
+        )
+            .prop_map(|(files, meet, mut ours, mut theirs, mode)| {
+                if let Some((f, g, dir, name, add)) = meet {
+                    let to = |f| Op::RenameFile {
+                        f,
+                        dir,
+                        name: Some(name),
+                    };
+                    ours.insert(0, to(f));
+                    let ext = files[f].1;
+                    let new = Op::AddFile {
+                        dir,
+                        name,
+                        ext,
+                        v: 0,
+                    };
+                    theirs.insert(0, if add { new } else { to(g) });
+                }
+                let mut base = Tree::new();
+                for (n, (dir, ext, len, damage)) in files.into_iter().enumerate() {
+                    let mut file = File::new(tag(n), ext, len, 0);
+                    file.damage = damage;
+                    base.insert(format!("{}/{}.{}", DIRS[dir], tag(n), EXTS[ext]), file);
+                }
+                let sides = [ours, theirs].map(|ops| {
+                    let mut tree = base.clone();
+                    ops.iter().for_each(|op| apply(&mut tree, op));
+                    tree
+                });
+                let mut case = Case { base, sides, mode };
+                case.clash_collisions();
+                if case.moves_back() {
+                    case.mode = "false";
+                }
+                case
+            })
+    }
+
+    impl Case {
+        /// Whether a directory rename may move a file one side renamed back
+        /// to its own base path. The preview calls that a conflict on
+        /// purpose, as newer git does (see the module docs). git 2.43 can
+        /// exit 0 on it, even after printing `CONFLICT (file location)`, or
+        /// report it as renamed to two paths, so there is no one answer to
+        /// compare with: such a case runs without directory renames.
+        fn moves_back(&self) -> bool {
+            (0..2).any(|s| {
+                self.sides[s].iter().any(|(path, file)| {
+                    let Some(home) = path_of(&self.base, &file.tag) else {
+                        return false;
+                    };
+                    home != path
+                        && self.sides[1 - s].iter().any(|(to, moved)| {
+                            path_of(&self.base, &moved.tag)
+                                .is_some_and(|from| parent(from) == parent(path))
+                                && parent(to) == parent(home)
+                        })
+                })
+            })
+        }
+
+        /// Make two files that may end up at one path conflict there. git
+        /// runs the driver on such a pair (after merging each renamed file
+        /// with the other side's edits), and the driver merges two files with
+        /// different functions cleanly, while the preview always says
+        /// conflict. So both get contents that only merge line by line, with
+        /// no line in common; the base has them too, so the renames stand.
+        fn clash_collisions(&mut self) {
+            let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+            let mut tags: BTreeSet<String> = BTreeSet::new();
+            for (p, a) in &self.sides[0] {
+                for (q, b) in &self.sides[1] {
+                    // Two versions of one added file become the same file.
+                    let added = p != q && path_of(&self.base, &a.tag).is_none();
+                    if name(p) == name(q) && (a.tag != b.tag || added) {
+                        tags.extend([a.tag.clone(), b.tag.clone()]);
+                    }
+                }
+            }
+            let [ours, theirs] = &mut self.sides;
+            for tree in [&mut self.base, ours, theirs] {
+                for file in tree.values_mut().filter(|f| tags.contains(&f.tag)) {
+                    file.damage = Some(Damage::Garbage(0, 0));
+                }
+            }
+        }
+
+        /// The file `tree` holds for a report entry: at its path, at its old
+        /// path, or wherever the side moved the base's file.
+        fn find<'a>(&self, tree: &'a Tree, f: &FileOutcome) -> Option<&'a File> {
+            let Some(old) = &f.renamed_from else {
+                return tree.get(&f.path);
+            };
+            tree.get(&f.path).or_else(|| tree.get(old)).or_else(|| {
+                let path = path_of(tree, &self.base.get(old)?.tag)?;
+                tree.get(path)
+            })
+        }
+    }
+
+    // ---- The repository -------------------------------------------------
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> TempDir {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("yonk-preview-property-{}-{n}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn run_git(dir: &Path, args: &[&str], input: &[u8]) -> Output {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // git reads all of its input before it writes more than a line.
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn git_ok(dir: &Path, args: &[&str], input: &[u8]) -> Vec<u8> {
+        let out = run_git(dir, args, input);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {err}");
+        out.stdout
+    }
+
+    /// A repository with the case's three commits, `main` checked out, the
+    /// driver installed and one untracked file. The commits come from one
+    /// `git fast-import`, much faster than add and commit.
+    fn build(case: &Case) -> TempDir {
+        let tmp = TempDir::new();
+        let dir = &tmp.0;
+        git_ok(dir, &["init", "-q", "-b", "main", "--template="], b"");
+        let exe = std::env::current_exe().unwrap();
+        let config = format!(
+            "[user]\n\tname = T\n\temail = t@example.com\n\
+             [core]\n\tautocrlf = false\n\
+             [merge]\n\tdirectoryRenames = {}\n\
+             [merge \"yonk\"]\n\tname = Yonk\n\tdriver = \"YONK_SHIM_L=%L YONK_SHIM_O=%O \
+             YONK_SHIM_A=%A YONK_SHIM_B=%B YONK_SHIM_P=%P '{}' --exact \
+             preview::property::driver_shim --nocapture\"\n",
+            case.mode,
+            exe.display()
+        );
+        let git_dir = dir.join(".git");
+        let mut all = std::fs::read_to_string(git_dir.join("config")).unwrap();
+        all.push_str(&config);
+        std::fs::write(git_dir.join("config"), all).unwrap();
+        std::fs::create_dir_all(git_dir.join("info")).unwrap();
+        let attributes = "*.ts merge=yonk\n*.py merge=yonk\n*.json merge=yonk\n";
+        std::fs::write(git_dir.join("info/attributes"), attributes).unwrap();
+
+        let mut stream = Vec::new();
+        let [ours, theirs] = &case.sides;
+        let commits = [
+            ("base", "", &case.base),
+            ("main", "from refs/heads/base\n", ours),
+            ("feature", "from refs/heads/base\n", theirs),
+        ];
+        for (name, from, tree) in commits {
+            let head = format!(
+                "commit refs/heads/{name}\ncommitter T <t@example.com> 1700000000 +0000\n\
+                 data {}\n{name}\n{from}deleteall\n",
+                name.len()
+            );
+            stream.extend_from_slice(head.as_bytes());
+            for (path, file) in tree {
+                let bytes = file.render();
+                let head = format!("M 100644 inline {path}\ndata {}\n", bytes.len());
+                stream.extend_from_slice(head.as_bytes());
+                stream.extend_from_slice(&bytes);
+                stream.push(b'\n');
+            }
+        }
+        git_ok(dir, &["fast-import", "--quiet"], &stream);
+        git_ok(dir, &["reset", "-q", "--hard", "main"], b"");
+        std::fs::write(dir.join("untracked.txt"), "mine\n").unwrap();
+        tmp
+    }
+
+    /// Every file below `dir`, `.git` included.
+    fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let (mut files, mut dirs) = (BTreeMap::new(), vec![dir.to_path_buf()]);
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    // Also notice an added or removed empty directory.
+                    files.insert(path.clone(), Vec::new());
+                    dirs.push(path);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    files.insert(path, bytes);
+                }
+            }
+        }
+        files
+    }
+
+    /// `git ls-files -u`: the stages of each conflicted path.
+    fn unmerged(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        let out = String::from_utf8(git_ok(dir, &["ls-files", "-u", "-z"], b"")).unwrap();
+        let mut paths: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for line in out.split_terminator('\0') {
+            let (meta, path) = line.split_once('\t').unwrap();
+            let stage = meta.as_bytes()[meta.len() - 1] - b'0';
+            paths.entry(path.to_string()).or_default().push(stage);
+        }
+        paths
+    }
+
+    /// The report's conflicted paths are git's. Only two shapes may differ,
+    /// where the index can't hold what the report says.
+    fn same_conflicts(
+        report: &Report,
+        git: &BTreeMap<String, Vec<u8>>,
+        stdout: &str,
+    ) -> Result<(), TestCaseError> {
+        let conflicted = || report.files.iter().filter(|f| f.outcome == "conflict");
+        let mine: BTreeSet<&str> = conflicted().map(|f| f.path.as_str()).collect();
+        for f in conflicted().filter(|f| !git.contains_key(&f.path)) {
+            // A file that stays in a split directory, or whose new path is
+            // taken, is a conflict git prints but doesn't record.
+            let printed = stdout.contains("CONFLICT (directory rename split)")
+                || stdout.contains("CONFLICT (implicit dir rename)");
+            prop_assert!(
+                f.strategy == "location" && printed,
+                "only the preview conflicts on {}",
+                f.path
+            );
+        }
+        // Renamed to two paths: the report lists the old path; git lists it
+        // with the base's version only, and each new path with one side's,
+        // unless another file is there too (then the report lists that one).
+        let split = conflicted()
+            .filter(|f| f.strategy == "rename" && git.get(&f.path).is_some_and(|s| s == &[1]))
+            .count();
+        let shared = conflicted()
+            .filter(|f| f.strategy == "rename" && git.get(&f.path).is_some_and(|s| s == &[2, 3]))
+            .count();
+        let extra: Vec<_> = git
+            .iter()
+            .filter(|(p, _)| !mine.contains(p.as_str()))
+            .collect();
+        // Counted by stage: two such files may share a new path.
+        let of = |stage: u8| extra.iter().filter(|(_, s)| s.contains(&stage)).count();
+        prop_assert!(
+            of(1) == 0 && of(2) <= split && of(3) <= split && of(2) + of(3) + shared >= 2 * split,
+            "only git conflicts on some of {:?}",
+            extra
+        );
+        Ok(())
+    }
+
+    /// What a file the report calls clean must contain after the merge.
+    fn clean_content(case: &Case, dir: &Path, f: &FileOutcome) -> Option<Vec<u8>> {
+        let [ours, theirs] = &case.sides;
+        let [b, o, t] = [&case.base, ours, theirs].map(|tree| case.find(tree, f));
+        let bytes = |f: Option<&File>| f.map(File::render);
+        let text = |f: Option<&File>| String::from_utf8(bytes(f).unwrap_or_default()).unwrap();
+        let merge = |path: &str, b: &str, o: &str, t: &str| {
+            let r = merge_driver(dir, "main", Path::new(path), b, o, t, &merge_options());
+            match r.outcome {
+                MergeOutcome::Clean(text) => text,
+                MergeOutcome::Conflict { .. } => panic!("{path} conflicts"),
+            }
+        };
+        match f.strategy {
+            // The same change on both sides, a deletion included, or edited
+            // on one side and only renamed on the other.
+            "trivial" => {
+                let (b, o, t) = (bytes(b), bytes(o), bytes(t));
+                assert!(o == t || o == b || t == b, "{}: not trivial", f.path);
+                if o == b {
+                    t
+                } else {
+                    o
+                }
+            }
+            // Changed on one side only: that side's version.
+            "location" => {
+                let (b, o, t) = (bytes(b), bytes(o), bytes(t));
+                if o.is_none() || o == b {
+                    t
+                } else {
+                    o
+                }
+            }
+            _ => Some(merge(&f.path, &text(b), &text(o), &text(t)).into_bytes()),
+        }
+    }
+
+    /// The names and counters of what [`predicts_git_merge`] must reach.
+    const REACH: [&str; 14] = [
+        "clean entity merge",
+        "clean line or structured merge",
+        "content conflict",
+        "delete",
+        "rename",
+        "location conflict",
+        "clean location",
+        "binary",
+        "renamed_from",
+        "damaged and changed on both sides",
+        "both add one path",
+        "two files at one path",
+        "clean merge",
+        "driver ran",
+    ];
+
+    /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
+    /// seed gives.
+    const LEAST: [u32; REACH.len()] = [41, 20, 29, 36, 35, 6, 6, 6, 83, 27, 16, 10, 32, 82];
+
+    /// The same for [`never_panics_on_garbage`], in 256 cases.
+    const LEAST_GARBAGE: [u32; 5] = [15, 35, 14, 23, 17];
+
+    fn check(case: &Case, seen: &[Cell<u32>; REACH.len()]) -> Result<Report, TestCaseError> {
+        let tmp = build(case);
+        let dir = &tmp.0;
+
+        // No git command between the snapshots: `git status` alone may
+        // rewrite the index.
+        let before = snapshot(dir);
+        let report = preview(dir, "feature", "main").unwrap();
+        let after = snapshot(dir);
+        prop_assert!(before == after, "the preview changed the repository");
+
+        let merge = run_git(dir, &["merge", "--no-commit", "--no-ff", "feature"], b"");
+        let stdout = String::from_utf8_lossy(&merge.stdout);
+        let stderr = String::from_utf8_lossy(&merge.stderr);
+        let context = format!("{report:#?}\n{stdout}\n{stderr}");
+        let git_dir = dir.join(".git");
+        prop_assert!(git_dir.join("MERGE_HEAD").exists(), "no merge: {context}");
+        prop_assert!(!stderr.contains("panicked at"), "{context}");
+        let git = unmerged(dir);
+        prop_assert_eq!(
+            report.clean,
+            merge.status.success(),
+            "git: {:?}\n{}",
+            git,
+            context
+        );
+        if let Err(e) = same_conflicts(&report, &git, &stdout) {
+            return Err(TestCaseError::fail(format!("{e}\ngit: {git:?}\n{context}")));
+        }
+        for f in report.files.iter().filter(|f| f.outcome == "clean") {
+            let want = clean_content(case, dir, f);
+            let got = std::fs::read(dir.join(&f.path)).ok();
+            prop_assert!(
+                got == want,
+                "{}: merged as\n{}\nnot\n{}\n{context}",
+                f.path,
+                String::from_utf8_lossy(&got.unwrap_or_default()),
+                String::from_utf8_lossy(&want.unwrap_or_default())
+            );
+        }
+
+        let any = |p: &dyn Fn(&FileOutcome) -> bool| report.files.iter().any(p);
+        let is = |f: &FileOutcome, outcome, strategies: &[&str]| {
+            f.outcome == outcome && strategies.contains(&f.strategy)
+        };
+        let damaged = |f: &FileOutcome| {
+            let files = case.sides.each_ref().map(|tree| case.find(tree, f));
+            files.iter().flatten().any(|f| f.damage.is_some())
+        };
+        let content = ["entity", "structured", "line"];
+        let reached = [
+            any(&|f| is(f, "clean", &["entity"])),
+            any(&|f| is(f, "clean", &["structured", "line"])),
+            any(&|f| is(f, "conflict", &content)),
+            any(&|f| is(f, "conflict", &["delete"])),
+            any(&|f| is(f, "conflict", &["rename"])),
+            any(&|f| is(f, "conflict", &["location"])),
+            any(&|f| is(f, "clean", &["location"])),
+            any(&|f| is(f, "conflict", &["binary"])),
+            any(&|f| f.renamed_from.is_some()),
+            any(&|f| content.contains(&f.strategy) && damaged(f)),
+            git.values().any(|stages| stages == &[2, 3]),
+            report.files.windows(2).any(|w| w[0].path == w[1].path),
+            report.clean && !report.files.is_empty(),
+            git_dir.join("yonk").exists(),
+        ];
+        for (count, yes) in seen.iter().zip(reached) {
+            count.set(count.get() + u32::from(yes));
+        }
+        Ok(report)
+    }
+
+    #[test]
+    fn predicts_git_merge() {
+        let shard = |n| {
+            let seen: [Cell<u32>; REACH.len()] = Default::default();
+            TestRunner::new(git_config(n))
+                .run(&case(), |case| check(&case, &seen).map(|_| ()))
+                .unwrap_or_else(|e| panic!("{e}"));
+            seen.map(|c| c.get())
+        };
+        let mut seen = [0; REACH.len()];
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..SHARDS).map(|n| scope.spawn(move || shard(n))).collect();
+            for thread in threads {
+                let counts = thread.join().expect("a case failed, see above");
+                seen.iter_mut().zip(counts).for_each(|(sum, n)| *sum += n);
+            }
+        });
+        let seen: Vec<_> = REACH.into_iter().zip(seen).collect();
+        println!("{seen:?}");
+        // A run with fewer cases can't reach everything.
+        let enough = git_config(0).cases * SHARDS >= GIT_CASES;
+        for (&(name, count), least) in seen.iter().zip(LEAST) {
+            assert!(!enough || count >= least, "{name}: {count} < {least}");
+        }
+    }
+
+    /// The bugs [`predicts_git_merge`] found, shrunk.
+    #[test]
+    fn regressions() {
+        // (path, tag, first value) of each file. A tag `base<n>` names a file
+        // of the base.
+        type Files = &'static [(&'static str, &'static str, u8)];
+        const GARBAGE: u8 = 99;
+        let tree = |files: Files| -> Tree {
+            let file = |&(path, tag, v): &(&str, &str, u8)| {
+                let mut file = File::new(tag.to_string(), 0, 3, 0);
+                if v == GARBAGE {
+                    file.damage = Some(Damage::Garbage(NOT_UTF8, 0));
+                } else {
+                    file.entities[usize::from(v > 1)].values[0] = v;
+                }
+                (path.to_string(), file)
+            };
+            files.iter().map(file).collect()
+        };
+        // (name, merge.directoryRenames, base, ours, theirs, want)
+        type Want = &'static [(&'static str, &'static str, bool)];
+        let cases: [(&str, &str, Files, Files, Files, Want); 6] = [
+            (
+                "one file added on both sides, met through a directory rename, is clean",
+                "true",
+                &[("src/base0.ts", "base0", 0)],
+                &[("src/base0.ts", "base0", 0), ("src/one.ts", "new", 0)],
+                &[("lib/base0.ts", "base0", 0), ("lib/one.ts", "new", 0)],
+                &[("lib/one.ts", "", true), ("lib/one.ts", "src/one.ts", true)],
+            ),
+            (
+                "a file renamed apart is listed at its old path, whatever is at the new ones",
+                "conflict",
+                &[("src/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[("lib/one.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("lib/one.ts", "new", 0),
+                    ("lib/two.ts", "base0", 0),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("lib/one.ts", "", false), ("src/base0.ts", "", false)],
+            ),
+            (
+                "a binary edit of a file the other side only renamed is clean",
+                "conflict",
+                &[("src/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("src/base0.ts", "base0", GARBAGE),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("lib/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[("lib/base0.ts", "src/base0.ts", true)],
+            ),
+            (
+                "a file stays when its own side has a file at the new path",
+                "true",
+                &[("lib/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("lib/base0.ts", "base0", 0),
+                    ("lib/one.ts", "new1", 0),
+                    ("src/base1.ts", "base1", 0),
+                    ("src/one.ts", "new2", 0),
+                ],
+                &[("src/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[("lib/one.ts", "", false)],
+            ),
+            (
+                "two files of one side stay when both would move to one path",
+                "true",
+                &[("lib/base0.ts", "base0", 0), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("lib/base0.ts", "base0", 0),
+                    ("lib/one.ts", "new1", 0),
+                    ("src/base1.ts", "base1", 0),
+                    ("src/one.ts", "new2", 0),
+                ],
+                &[("pkg/base0.ts", "base0", 0), ("pkg/base1.ts", "base1", 0)],
+                &[("lib/one.ts", "", false), ("src/one.ts", "", false)],
+            ),
+            (
+                "a file stays where the other side's directory rename sends another",
+                "true",
+                &[
+                    ("lib/base0.ts", "base0", 0),
+                    ("pkg/base1.ts", "base1", 0),
+                    ("src/base2.ts", "base2", 0),
+                ],
+                &[
+                    ("lib/base0.ts", "base0", 0),
+                    ("pkg/base1.ts", "base1", 0),
+                    ("pkg/one.ts", "base2", 0),
+                ],
+                &[
+                    ("lib/base0.ts", "base0", 0),
+                    ("lib/base1.ts", "base1", 0),
+                    ("src/base2.ts", "base2", 0),
+                    ("src/one.ts", "new", 0),
+                ],
+                &[],
+            ),
+        ];
+        for (name, mode, base, ours, theirs, want) in cases {
+            let sides = [tree(ours), tree(theirs)];
+            let base = tree(base);
+            let case = Case { base, sides, mode };
+            let report =
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got: Vec<_> = report
+                .files
+                .iter()
+                .map(|f| {
+                    let from = f.renamed_from.as_deref().unwrap_or("");
+                    (f.path.as_str(), from, f.outcome == "clean")
+                })
+                .collect();
+            assert_eq!(got, want, "{name}: {report:#?}");
+        }
+    }
+
+    // ---- Garbage, without git -------------------------------------------
+
+    /// One version of a file: the bytes, or absent. The flag loses the blob
+    /// (`git cat-file` says "missing").
+    type Version = (Option<Vec<u8>>, bool);
+
+    fn versions() -> impl Strategy<Value = (usize, [Version; 3])> {
+        let change = prop_oneof![
+            6 => (0usize..4, 0usize..2, 1u8..4).prop_map(|(e, slot, v)| Op::Edit { f: 0, e, slot, v }),
+            3 => (10u8..12, 0u8..2, 0usize..6)
+                .prop_map(|(id, v, at)| Op::AddEntity { f: 0, id, v, at }),
+            2 => (0usize..4).prop_map(|e| Op::DeleteEntity { f: 0, e }),
+            3 => damage().prop_map(|damage| Op::Damage { f: 0, damage }),
+            1 => Just(Op::DeleteFile { f: 0 }),
+        ];
+        let side = (
+            prop::collection::vec(change, 0..5),
+            prop::bool::weighted(0.03),
+        );
+        let base = (
+            prop::option::weighted(0.2, damage()),
+            prop::bool::weighted(0.8),
+        );
+        (0usize..3, base, prop::array::uniform3(side)).prop_map(
+            |(ext, (damage, has_base), sides)| {
+                let mut file = File::new(tag(0), ext, 4, 0);
+                file.damage = damage;
+                let base = Tree::from([("x".to_string(), file)]);
+                let mut n = 0;
+                let versions = sides.map(|(ops, lost)| {
+                    let mut tree = base.clone();
+                    // The first is the base's version, unchanged.
+                    if n > 0 {
+                        ops.iter().for_each(|op| apply(&mut tree, op));
+                    } else if !has_base {
+                        tree.clear();
+                    }
+                    n += 1;
+                    (tree.values().next().map(File::render), lost)
+                });
+                (ext, versions)
+            },
+        )
+    }
+
+    #[test]
+    fn never_panics_on_garbage() {
+        let [merged, conflicts, binary, deleted, added] = <[Cell<u32>; 5]>::default();
+        let add = |c: &Cell<u32>, yes: bool| c.set(c.get() + u32::from(yes));
+        TestRunner::new(config())
+            .run(&versions(), |(ext, versions)| {
+                // Equal contents have equal ids, as in git.
+                let ids = versions
+                    .each_ref()
+                    .map(|(v, _)| v.as_ref().map(|v| format!("{v:?}")));
+                let mut blobs = HashMap::new();
+                for (id, (bytes, lost)) in ids.iter().zip(&versions) {
+                    if let (Some(id), Some(bytes), false) = (id, bytes, lost) {
+                        blobs.insert(id.as_str(), String::from_utf8(bytes.clone()).ok());
+                    }
+                }
+                let path = format!("x.{}", EXTS[ext]);
+                let dir = Path::new(".");
+                let [b, o, t] = &ids;
+                let f = preview_file(dir, "HEAD", &path, b, o, t, &blobs);
+                prop_assert_eq!(f.outcome == "clean", f.conflicts == 0, "{:#?}", f);
+                prop_assert!(["clean", "conflict"].contains(&f.outcome), "{f:#?}");
+                let gone = b.is_some() && (o.is_none() || t.is_none());
+                if o == t || gone {
+                    let want = if o == t { "trivial" } else { "delete" };
+                    prop_assert_eq!(f.strategy, want);
+                    add(&deleted, gone && o != t);
+                    return Ok(());
+                }
+                if b.is_some() && (b == o || b == t) {
+                    prop_assert_eq!((f.outcome, f.strategy), ("clean", "trivial"));
+                    return Ok(());
+                }
+                let text = |id: &Option<String>| match id {
+                    None => Some(String::new()),
+                    Some(id) => blobs.get(id.as_str()).cloned().flatten(),
+                };
+                let (Some(bt), Some(ot), Some(tt)) = (text(b), text(o), text(t)) else {
+                    prop_assert_eq!((f.outcome, f.strategy), ("conflict", "binary"));
+                    add(&binary, true);
+                    return Ok(());
+                };
+                let opts = merge_options();
+                let r = merge_driver(dir, "HEAD", Path::new(&path), &bt, &ot, &tt, &opts);
+                let left = r.outcome.conflicts();
+                prop_assert_eq!(
+                    f.outcome == "clean",
+                    matches!(r.outcome, MergeOutcome::Clean(_))
+                );
+                prop_assert_eq!(f.conflicts, left, "{:#?}", f);
+                add(&merged, left == 0);
+                add(&conflicts, left > 0);
+                add(&added, b.is_none());
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let seen = [merged, conflicts, binary, deleted, added].map(|c| c.get());
+        println!("merged, conflicts, binary, deleted, added: {seen:?}");
+        assert!(
+            seen.iter().zip(LEAST_GARBAGE).all(|(n, least)| *n >= least),
+            "{seen:?}"
+        );
     }
 }
