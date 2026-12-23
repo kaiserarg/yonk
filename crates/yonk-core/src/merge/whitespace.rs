@@ -52,6 +52,13 @@
 //! [`slide_insertions`]), more strictly: only over keyed lines. Neither
 //! slide passes a line the other side changed.
 //!
+//! None of this runs when one side moved the unit into or out of a block
+//! ([`same_block`], bead yonk-a9k0j). Its re-indentation is then not mere
+//! layout: undoing it next to a statement the other side added would merge
+//! clean with that statement inside the block. The block's `}` is in a later
+//! unit and its opener in this one or an earlier one, so the unit either
+//! leaves another number of brackets open or is only indented deeper.
+//!
 //! Among clean alignments that preserve the first result's ordered content
 //! lines, prefer one with ours plus theirs minus base blank lines. Otherwise
 //! retain the first result. Slides over repeated lines can change which
@@ -95,6 +102,9 @@ fn visit_clean(
     mut accept: impl FnMut(String) -> bool,
 ) {
     let [b, o, t] = texts.map(|text| lines(text, go));
+    if !same_block([&b, &o, &t]) {
+        return;
+    }
     let ho = line::diff_hunks(texts[0], texts[1], opts.diff_algorithm);
     let ht = line::diff_hunks(texts[0], texts[2], opts.diff_algorithm);
     if let Some(text) = merge_aligned(texts[0], [(&o, &ho), (&t, &ht)], &b, opts, go) {
@@ -143,6 +153,27 @@ fn visit_clean(
     }
 }
 
+/// Whether the unit is in the same block in every version, as far as its
+/// own text shows:
+///
+/// - all three leave the same number of brackets open. All three, not just
+///   the sides: a bracket miscounted in a regex on one side could otherwise
+///   hide a block the other side opened;
+/// - neither side's first code line is indented deeper than the other's.
+///   Other indentation (tabs for spaces) is a change of layout.
+fn same_block(versions: [&[Line]; 3]) -> bool {
+    let [b, o, t] = versions.map(|v| v.last().map_or(0, |l| l.depth));
+    let indent = |v: &[Line<'_>]| {
+        let raw = v.iter().find(|l| l.starts_code)?.raw;
+        Some(raw.chars().take_while(|&c| is_ws(c)).collect::<String>())
+    };
+    let deeper = match (indent(versions[1]), indent(versions[2])) {
+        (Some(o), Some(t)) => o != t && (o.starts_with(&t) || t.starts_with(&o)),
+        _ => false,
+    };
+    b == o && b == t && !deeper
+}
+
 /// Only keyed blank lines are layout. Keep even empty lines in literals.
 fn content_lines(text: &str, go: bool) -> Vec<&str> {
     lines(text, go)
@@ -187,22 +218,27 @@ fn layout_lang(texts: [&str; 3], lang: Language) -> Option<bool> {
 /// The adjusted sides (ours, theirs) are, token for token, the sides they
 /// came from, so a caller may hand them to another merge (the statement
 /// merge) in their place. `None` when the language's whitespace is not
-/// layout or nothing was adjusted.
+/// layout, a side moved the unit into or out of a block ([`same_block`]) or
+/// nothing was adjusted.
 pub(super) fn undo_touching(
     texts: [&str; 3],
     opts: &line::MergeOptions,
     lang: Language,
 ) -> Option<[String; 2]> {
     let go = layout_lang(texts, lang)?;
-    let b = lines(texts[0], go);
+    let [b, o, t] = texts.map(|text| lines(text, go));
+    if !same_block([&b, &o, &t]) {
+        return None;
+    }
+    let sides = [o, t];
     let raw = [1, 2].map(|i| line::diff_hunks(texts[0], texts[i], opts.diff_algorithm));
     let keyed_b = keyed_text(&b);
     let mut changed = false;
     let mut out = [String::new(), String::new()];
     for me in 0..2 {
-        let side = lines(texts[me + 1], go);
+        let side = &sides[me];
         let other = &raw[1 - me];
-        let keyed = line::diff_hunks(&keyed_b, &keyed_text(&side), opts.diff_algorithm);
+        let keyed = line::diff_hunks(&keyed_b, &keyed_text(side), opts.diff_algorithm);
         // Walk the line pairs the keyed diff matched (between its hunks).
         let (mut i, mut j) = (0, 0);
         let mut repl: Vec<(std::ops::Range<usize>, String)> = Vec::new();
@@ -231,11 +267,11 @@ pub(super) fn undo_touching(
         if repl.is_empty() {
             out[me] = texts[me + 1].to_owned();
         } else {
-            if !one_reading(&b, &side, &keyed) {
+            if !one_reading(&b, side, &keyed) {
                 return None;
             }
             changed = true;
-            out[me] = splice(&side, repl)?;
+            out[me] = splice(side, repl)?;
         }
     }
     changed.then_some(out)
@@ -863,6 +899,13 @@ struct Line<'a> {
     /// The line's tokens with layout whitespace dropped; `None` when its
     /// whitespace may be content.
     key: Option<String>,
+    /// Brackets open at the end of the line, counted from the start of the
+    /// text: negative when it closes more than it opens. Only those in code
+    /// count, not the `${` and `}` around a substitution.
+    depth: i64,
+    /// The line's first token is code: not blank, not a comment, and not
+    /// inside a string, comment or template that started above.
+    starts_code: bool,
 }
 
 /// Whether `text` may hold JSX, where whitespace in text is content.
@@ -889,10 +932,15 @@ fn lines(text: &str, go: bool) -> Vec<Line<'_>> {
     // Open `${` substitutions of JS template literals: brace depth in each.
     let mut subst: Vec<u32> = Vec::new();
     let mut poisoned = false;
+    let mut depth = 0i64;
     let mut out = Vec::new();
     for raw in text.split_inclusive('\n') {
         let body = raw.trim_end_matches(['\n', '\r']);
         let mut safe = !poisoned && mode == Mode::Code && subst.is_empty();
+        let first = body.trim_start_matches(is_ws);
+        let starts_code = mode == Mode::Code
+            && subst.is_empty()
+            && !(first.is_empty() || first.starts_with("//") || first.starts_with("/*"));
         let mut key = String::with_capacity(body.len());
         let mut pending_ws = false;
         let chars: Vec<char> = body.chars().collect();
@@ -977,6 +1025,7 @@ fn lines(text: &str, go: bool) -> Vec<Line<'_>> {
                             if let Some(d) = subst.last_mut() {
                                 *d += 1;
                             }
+                            depth += 1;
                             key.push(c);
                         }
                         '}' if !subst.is_empty() => {
@@ -985,12 +1034,22 @@ fn lines(text: &str, go: bool) -> Vec<Line<'_>> {
                                     subst.pop();
                                     mode = Mode::Template;
                                 }
-                                Some(d) => *d -= 1,
+                                Some(d) => {
+                                    *d -= 1;
+                                    depth -= 1;
+                                }
                                 None => {}
                             }
                             key.push(c);
                         }
-                        _ => key.push(c),
+                        _ => {
+                            match c {
+                                '(' | '[' | '{' => depth += 1,
+                                ')' | ']' | '}' => depth -= 1,
+                                _ => {}
+                            }
+                            key.push(c);
+                        }
                     }
                 }
             }
@@ -1010,6 +1069,8 @@ fn lines(text: &str, go: bool) -> Vec<Line<'_>> {
         out.push(Line {
             raw,
             key: safe.then_some(key),
+            depth,
+            starts_code,
         });
     }
     out
@@ -1949,5 +2010,63 @@ mod tests {
             assert_eq!(run([b, o, t], lang).as_deref(), Some(want));
         }
         assert_eq!(blank_count("a\n\n  \n\t\r\nb\n"), 3);
+    }
+
+    /// Bead yonk-a9k0j: a side's unit for a wrapped `f` lacks the wrapper's
+    /// `}`, and its opener too when that is a unit of its own (nothing above
+    /// it in the file). Its indentation must not be undone.
+    #[test]
+    fn a_unit_moved_into_a_block_is_not_layout() {
+        let base = "// f\nfunction f(x) {\n  a(x);\n\n  b(x);\n}\n";
+        let dent = "  function f(x) {\n    a(x);\n\n    b(x);\n  }\n";
+        let wraps = [
+            format!("if (A) {{\n  // f\n{dent}"),
+            format!("  // f\n{dent}"),
+            // The comment says nothing about the block.
+            format!("// f\n{dent}"),
+        ];
+        let stmt = format!("{base}setup();\n");
+        let opts = line::MergeOptions::default();
+        for lang in [Language::TypeScript, Language::JavaScript] {
+            for wrap in &wraps {
+                for texts in [[base, wrap, &stmt], [base, &stmt, wrap]] {
+                    assert_eq!(run(texts, lang), None, "{texts:#?}");
+                    assert_eq!(undo_touching(texts, &opts, lang), None, "{texts:#?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tabs_for_spaces_are_still_layout() {
+        let base = "  m() {\n    a(1);\n\n    b(1);\n  }\n";
+        let tabs = "\tm() {\n\t\ta(1);\n\n\t\tb(1);\n\t}\n";
+        let edit = base.replace("b(1)", "b(2)");
+        let js = Language::JavaScript;
+        for texts in [[base, tabs, &edit], [base, &edit, tabs]] {
+            let got = run(texts, js).expect("clean");
+            assert!(got.contains("b(2);") && !got.contains("b(1);"), "{got}");
+        }
+    }
+
+    #[test]
+    fn depth_counts_brackets_in_code_only() {
+        // (text, Go, depth at the end of each line)
+        let cases: &[(&str, bool, &[i64])] = &[
+            ("if (a) {\n  f([\n  ]);\n}\n", false, &[1, 3, 1, 0]),
+            ("}\n)\n{\n", false, &[-1, -2, -1]),
+            (
+                "f('({[', \"}\"); // {\n/* { */ x();\n/*\n{\n*/\n",
+                false,
+                &[0; 5],
+            ),
+            ("x = `{ (\n[ ${ {a: 1} } }\n`;\n", false, &[0; 3]),
+            ("x = `${ f({\n  a }) }`;\n", false, &[2, 0]),
+            ("x := `{ ${\n`\nf(func() {\n", true, &[0, 0, 2]),
+        ];
+        for &(text, go, want) in cases {
+            let got: Vec<i64> = lines(text, go).iter().map(|l| l.depth).collect();
+            assert_eq!(got, want, "{text:?}");
+        }
     }
 }

@@ -112,6 +112,9 @@ struct Neighbour {
 #[derive(Clone, Debug)]
 struct File {
     lang: Lang,
+    /// An import on top; without it (and `g0`) the block's opener is the
+    /// first line, a unit of its own.
+    import: bool,
     g0: bool,
     export: bool,
     decorator: bool,
@@ -218,8 +221,9 @@ impl File {
             inner = format!("{}\n{airy}{inner}{close}", l.opener(w));
         }
         let import = match l {
-            Py => "import os\n",
-            _ => "import { x } from \"./x\";\n",
+            _ if !self.import => "",
+            Py => "import os\n\n\n",
+            _ => "import { x } from \"./x\";\n\n\n",
         };
         let g0 = if self.g0 {
             function("g0") + "\n\n"
@@ -227,7 +231,7 @@ impl File {
             String::new()
         };
         format!(
-            "{import}\n\n{g0}{}{inner}{}\n\n{}",
+            "{import}{g0}{}{inner}{}\n\n{}",
             outer.0,
             outer.1,
             function("g")
@@ -263,7 +267,7 @@ fn string_lines() -> impl Strategy<Value = Vec<(Option<usize>, String)>> {
 fn base() -> impl Strategy<Value = File> {
     (
         prop_oneof![Just(Py), Just(Ts), Just(Js)],
-        any::<[bool; 6]>(),
+        any::<[bool; 7]>(),
         prop::option::weighted(0.45, 0usize..3),
         3usize..7,
         prop::option::weighted(0.4, (0usize..6, string_lines(), any::<bool>())),
@@ -271,7 +275,7 @@ fn base() -> impl Strategy<Value = File> {
         prop::option::weighted(0.3, 1usize..6),
     )
         .prop_map(|(lang, flags, wrapper, n, string, comment, blank)| {
-            let [g0, export, decorator, above, airy, strings_follow] = flags;
+            let [import, g0, export, decorator, above, airy, strings_follow] = flags;
             let mut body: Vec<Item> = (0..n)
                 .map(|i| Item::Code(format!("v{i} = a + {i}")))
                 .collect();
@@ -288,6 +292,7 @@ fn base() -> impl Strategy<Value = File> {
             }
             File {
                 lang,
+                import,
                 g0,
                 export,
                 decorator,
@@ -387,31 +392,25 @@ fn neighbours() -> impl Strategy<Value = Neighbour> {
     })
 }
 
-/// Shapes left out because code outside the re-indent merge, which returns
-/// `None` for them, merges them to a false clean result. In all of them one
-/// side wraps or unwraps `f` and the other adds a statement after `f`, in
-/// the scope `f` was in.
+/// The shape left out because git's line merge, which the file merger falls
+/// back to, merges it to a false clean result: Python, one side unwraps `f`
+/// and the other adds a statement after `f` in the block, with a blank line
+/// before it. The statement doesn't touch the unwrapped lines, so it stays,
+/// still indented, at the end of `f`'s body. Shrunk:
+///
+/// ```text
+/// base                 ours                theirs
+/// if not DEBUG:        def f(a):           if not DEBUG:
+///     def f(a):            return a            def f(a):
+///         return a                                 return a
+///
+///                                              setup()
+/// ```
+///
+/// each followed by two blank lines and `def g(a):`.
 fn known_bug(base: &File, moved: &File, n: Option<Neighbour>) -> bool {
-    let Some(n) = n else { return false };
-    let wraps = base.wrapper.is_none();
-    if !n.after || wraps == moved.wrapper.is_none() {
-        return false;
-    }
-    if base.lang == Py {
-        // The fallback to git's line merge: with a blank line before it, the
-        // statement doesn't touch the unwrapped lines, so git merges clean
-        // and leaves it, still indented, at the end of `f`'s body.
-        return !wraps && n.inside && n.gap;
-    }
-    // `merge/comments.rs`: any line starting with `/*` after a blank line is
-    // split off as a section comment, so the wrapper's `}` lands after it.
-    let comment = n.tricky && n.gap;
-    // `merge/whitespace.rs`: a line of `f` that re-indenting leaves alone (a
-    // blank line, a raw string's) splits the re-indent into hunks, and the
-    // one next to the statement is undone as a change of layout only.
-    let (b, m) = (base.definition(), moved.definition());
-    let layout = b.lines().zip(m.lines()).any(|(x, y)| x == y);
-    wraps && (comment || layout)
+    let unwraps = base.wrapper.is_some() && moved.wrapper.is_none();
+    base.lang == Py && unwraps && n.is_some_and(|n| n.after && n.inside && n.gap)
 }
 
 fn cases() -> impl Strategy<Value = Case> {
@@ -705,6 +704,55 @@ proptest! {
             let [b, m, e] = v;
             run(c.base.lang, &b, &m, &e)?;
             run(c.base.lang, &b, &e, &m)?;
+        }
+    }
+}
+
+/// Bead yonk-a9k0j: one side wraps `f` in a block, the other adds a
+/// statement after `f`. The statement must not end up in the block.
+#[test]
+fn statement_after_a_wrapped_function_stays_outside() {
+    const PLAIN: &str = "setup();";
+    const TRICKY: &str = "/* init */ setup();";
+    const G: &str = "\nfunction g(x) {\n  return x;\n}\n";
+    // (what, body of `f`, text between `f` and the statement, the statement,
+    // rest of the file)
+    let table = [
+        ("blank line in f", "  a(x);\n\n  b(x);\n", "", PLAIN, G),
+        ("comment first", "  a(x);\n  b(x);\n", "\n", TRICKY, G),
+        ("both", "  a(x);\n\n  b(x);\n", "\n", TRICKY, G),
+        ("blank line ends f", "  a(x);\n  b(x);\n\n", "", PLAIN, G),
+        ("string", "  a(`x\n  y\nz`);\n  b(x);\n", "", PLAIN, G),
+        ("f is last", "  a(x);\n\n  b(x);\n", "", PLAIN, ""),
+        ("f is last, comment", "  a(x);\n  b(x);\n", "\n", TRICKY, ""),
+    ];
+    for (what, body, gap, stmt, rest) in table {
+        let f = format!("function f(x) {{\n{body}}}\n");
+        // Re-indented, but for blank lines and the string's contents.
+        let mut wrapped = String::new();
+        for r in rows(Ts, &f) {
+            let pad = if r.in_string || r.text.is_empty() {
+                ""
+            } else {
+                "  "
+            };
+            wrapped += &format!("{pad}{}\n", r.text);
+        }
+        let opener = Ts.opener(0);
+        let base = format!("{f}{rest}");
+        let wraps = format!("{opener}\n{wrapped}}}\n{rest}");
+        let adds = format!("{f}{gap}{stmt}\n{rest}");
+        for lang in [Ts, Js] {
+            for (o, t) in [(&wraps, &adds), (&adds, &wraps)] {
+                let Some(m) = run(lang, &base, o, t).unwrap() else {
+                    continue;
+                };
+                let ctx = format!("{what} {}", context(lang, &base, o, t, Some(&m)));
+                let outside = [Vec::<String>::new()];
+                assert_eq!(scopes(lang, &m, stmt), outside, "{ctx}");
+                assert_eq!(m.matches("setup();").count(), 1, "{ctx}");
+                assert_eq!(m.matches(&opener).count(), 1, "{ctx}");
+            }
         }
     }
 }
