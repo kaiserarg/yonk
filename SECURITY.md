@@ -39,6 +39,20 @@ Please include:
 
 We will keep you updated in the private advisory thread while we work on it.
 
+## Verify a download
+
+Every release carries signed build provenance: proof that this repository's
+release workflow built the file. With the
+[GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify yonk-x86_64-unknown-linux-gnu.tar.gz --repo kaiserarg/yonk
+```
+
+`SHA256SUMS` on each release lists the archives' checksums, and
+`yonk.cdx.json` is the software bill of materials (CycloneDX): every crate in
+the binary, with its version, licence and checksum.
+
 ## Scope
 
 Yonk runs as a Git merge driver, so it reads file contents that other people
