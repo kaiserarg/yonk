@@ -6,14 +6,19 @@ Run: python3 -m unittest discover -s bench/agent-prs   (or: cd bench/agent-prs &
 from __future__ import annotations
 
 import collections
+import contextlib
+import hashlib
+import io
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -417,6 +422,300 @@ class Corpus(unittest.TestCase):
             repos = {r["name"]: r["lang"] for r in tomllib.load(f)["repo"]}
         for e in self.entries:
             self.assertEqual(repos.get(e["repo"]), e["lang"], e["repo"])
+
+
+DAY = 86400
+
+
+def pair_fixture_records(case: dict) -> list[dict]:
+    """fixtures/pair_prs.json gives times in days, to stay readable."""
+    out = []
+    for r in case["records"]:
+        states = [{"head": s["head"], "base": "0" * 40, "base_date": s["base_day"] * DAY,
+                   "start": s["start_day"] * DAY, "files": s["files"]} for s in r["states"]]
+        out.append({"pr": r["pr"], "agent": r["agent"], "signal": "x", "merge": f"{r['pr']:040x}",
+                    "end": r["end_day"] * DAY, "states": states, "keys": r["keys"]})
+    return out
+
+
+def select(records: list[dict], seeds: list[dict] = ()) -> list[collect.Pair]:
+    return collect.eligible_pairs("o/r", "go", records, collect.stack_ids("o/r", records, seeds))
+
+
+def many_records(n: int) -> list[dict]:
+    """n PRs, all open together, all touching one file, each its own stack."""
+    return [{"pr": i, "agent": "codex", "signal": "x", "merge": f"{i:040x}", "end": (10 + i % 3) * DAY,
+             "keys": [f"k{i}"], "states": [{"head": f"{i + 1000:040x}", "base": "0" * 40, "base_date": DAY,
+                                            "start": 2 * DAY, "files": ["x.go"]}]} for i in range(1, n + 1)]
+
+
+class PairSelection(unittest.TestCase):
+    def test_table(self):
+        for case in json.loads((HERE / "fixtures" / "pair_prs.json").read_text()):
+            with self.subTest(case["name"]):
+                got = select(pair_fixture_records(case), case.get("seeds", ()))
+                self.assertEqual([[p.prs, p.parents] for p in got], case["expect"])
+
+    def test_a_pr_is_used_at_most_twice(self):
+        pairs = select(many_records(9))
+        uses = collections.Counter(pr for p in pairs for pr in p.prs)
+        self.assertEqual(max(uses.values()), collect.PAIRS_PER_PR)
+
+    def test_agents_and_stacks_follow_the_pr_order(self):
+        recs = many_records(2)
+        recs[0].update(end=20 * DAY, agent="cursor")
+        p = select(recs)[0]
+        self.assertEqual((p.prs, p.agents, p.stacks), ([2, 1], ["codex", "cursor"], ["o/r#2", "o/r#1"]))
+
+    def test_input_order_does_not_change_the_result(self):
+        recs = many_records(20)
+        recs[3]["keys"] += recs[7]["keys"]
+        want = collect.dump_pairs(select(recs))
+        self.assertIn("[[pair]]", want)
+        for seed in range(5):
+            random.Random(seed).shuffle(recs)
+            self.assertEqual(collect.dump_pairs(select(recs)), want)
+
+    def test_order_is_the_hash_not_the_pr_number(self):
+        def digest(p):
+            return hashlib.sha256("o/r#{}#{}".format(*sorted(p.prs)).encode()).hexdigest()
+        pairs = select(many_records(20))
+        self.assertEqual([digest(p) for p in pairs], sorted(map(digest, pairs)))
+
+
+class PairGitLayer(unittest.TestCase):
+    """Records and conflict counts from a real repo with fixed dates."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.day = 0
+        lines = [f"line {i}\n" for i in range(30)]
+        self.text = lambda **kw: "".join(kw.get(f"l{i}", x) for i, x in enumerate(lines))
+        _git(self.d, "init", "-q", "-b", "main")
+        self.commit(1, "root", {"a.py": self.text(), "notes.md": "n\n"})
+
+    def commit(self, day, msg, files, *git_args):
+        date = f"2026-03-{day:02d}T00:00:00+00:00"
+        with mock.patch.dict(os.environ, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date):
+            if git_args:
+                _git(self.d, *git_args)
+                return _git(self.d, "rev-parse", "HEAD")
+            return _commit_files(self.d, msg, files)
+
+    def branch(self, name, start="main"):
+        _git(self.d, "checkout", "-q", "-B", name, start)
+
+    def squash(self, day, pr, files):
+        _git(self.d, "checkout", "-q", "main")
+        return self.commit(day, f"PR (#{pr})\n\nCo-authored-by: Cursor <cursoragent@cursor.com>", files)
+
+    def build(self):
+        heads = {}
+        self.branch("p1")
+        heads[1] = self.commit(2, "one \u2028 odd\x85subject", {"a.py": self.text(l3="one\n"), "notes.md": "one\n"})
+        self.branch("p2")
+        old2 = self.commit(3, "two", {"a.py": self.text(l3="two\n"), "notes.md": "two\n"})
+        self.branch("p3")
+        heads[3] = self.commit(3, "three", {"a.py": self.text(l25="three\n")})
+        self.squash(5, 1, {"a.py": self.text(l3="one\n"), "notes.md": "one\n"})
+        # PR 2 is updated from main after PR 1 landed, and its author resolves the conflict.
+        _git(self.d, "checkout", "-q", "p2")
+        self.commit(6, "", {}, "merge", "-q", "-s", "ours", "main", "-m", "Merge branch 'main' into p2")
+        heads[2] = _git(self.d, "rev-parse", "HEAD")
+        self.squash(7, 2, {"a.py": self.text(l3="two\n"), "notes.md": "two\n"})
+        self.squash(8, 3, {"a.py": self.text(l3="two\n", l25="three\n")})
+        return heads, old2
+
+    def records(self, heads, until="2026-04-01", exclude=frozenset()):
+        return collect.pr_records("o/r", self.d, "2026-01-01", until, exclude, heads)
+
+    def test_conflicting_and_clean_pairs(self):
+        heads, old2 = self.build()
+        recs = self.records(heads)
+        self.assertEqual([r["pr"] for r in recs], [1, 2, 3])
+        self.assertEqual([s["head"] for s in recs[1]["states"]], [heads[2], old2])
+        self.assertTrue(any("\u2028" in k for k in recs[0]["keys"]))
+        merged = {r["pr"]: r["merge"] for r in recs}
+        got = {tuple(p.prs): collect.count_conflicts(self.d, p, merged[p.prs[0]]) for p in select(recs)}
+        self.assertEqual({k: (p.git_conflicts, p.code_conflicts, p.shared_conflicts) for k, p in got.items()},
+                         {(1, 2): (2, 1, 2), (1, 3): (0, 0, 0), (2, 3): (0, 0, 0)})
+        self.assertEqual(got[1, 2].parents, [heads[1], old2])
+        self.assertEqual(got[1, 2].base, _git(self.d, "merge-base", heads[1], old2))
+        self.assertEqual(collect.validate_pair(tomllib.loads(collect.dump_pairs([got[1, 2]]))["pair"][0]), [])
+
+    def test_until_and_exclude(self):
+        heads, _ = self.build()
+        self.assertEqual([r["pr"] for r in self.records(heads, until="2026-03-07")], [1])
+        self.assertEqual([r["pr"] for r in self.records(heads, exclude={("o/r", 1)})], [2, 3])
+
+    def test_integration_branches_are_left_out(self):
+        heads, _ = self.build()
+        with mock.patch.object(collect, "PAIR_MAX_COMMITS", 1):  # PR 2 has two commits
+            self.assertEqual([r["pr"] for r in self.records(heads)], [1, 3])
+
+    def test_unusable_merges_are_dropped(self):
+        heads, old2 = self.build()
+        merge1 = next(r["merge"] for r in self.records(heads) if r["pr"] == 1)
+        root = _git(self.d, "merge-base", heads[1], old2)
+        table = [("later head contains the earlier merge", [heads[1], heads[2]], root, merge1),
+                 ("base is a parent", [root, old2], root, None),
+                 ("missing commit", [heads[1], "f" * 40], root, None),
+                 ("diverged targets: merge-base is neither PR's base", [heads[1], old2], merge1, None)]
+        for name, parents, base, merged in table:
+            with self.subTest(name):
+                p = collect.Pair("o/r", "go", [1, 2], ["codex"] * 2, parents, base, [base] * 2, ["x"] * 2, ["o/r#1", "o/r#2"])
+                self.assertIsNone(collect.count_conflicts(self.d, p, merged))
+
+    def test_user_git_config_does_not_change_the_count(self):
+        heads, old2 = self.build()
+        cfg = self.d / "user.gitconfig"
+        cfg.write_text(f"[merge]\n\tdefault = ours\n[core]\n\tattributesFile = {self.d}/attrs\n")
+        (self.d / "attrs").write_text("* merge=union\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(cfg)):
+            self.assertEqual(collect.conflicted_files(self.d, heads[1], old2), ["a.py", "notes.md"])
+
+
+class PairCaps(unittest.TestCase):
+    TARGET = 100  # repo cap 15, stack cap 5
+
+    def pair(self, n, a, b):
+        return collect.Pair("o/r", "go", [a, b], ["codex"] * 2, ["a" * 40, "b" * 40], "c" * 40, ["c" * 40] * 2, ["x"] * 2,
+                            [f"o/r#{a}", f"o/r#{b}"], n, 0)
+
+    def kept(self, pairs, seeds=()):
+        return [p.prs for p in collect.cap_pairs(iter(pairs), seeds, self.TARGET)]
+
+    def test_repo_cap(self):
+        pairs = [self.pair(4, 2 * i, 2 * i + 1) for i in range(1, 6)] + [self.pair(3, 20, 21), self.pair(0, 22, 23)]
+        # 4+4+4 fit, two more 4s would pass 15, the 3 fits exactly, then the repo stops.
+        self.assertEqual(self.kept(pairs), [[2, 3], [4, 5], [6, 7], [20, 21]])
+
+    def test_stack_cap_through_either_pr(self):
+        pairs = [self.pair(3, 1, 2), self.pair(3, 1, 3), self.pair(3, 4, 2), self.pair(2, 5, 1), self.pair(3, 6, 7)]
+        self.assertEqual(self.kept(pairs), [[1, 2], [5, 1], [6, 7]])
+
+    def test_seeds_count_towards_both_caps(self):
+        seeds = [dict(repo="o/r", pr=1, stack="o/r#1", git_conflicts=5), dict(repo="o/r", pr=9, stack="o/r#9", git_conflicts=5)]
+        pairs = [self.pair(1, 1, 2), self.pair(0, 1, 3), self.pair(5, 4, 5), self.pair(1, 6, 7)]
+        self.assertEqual(self.kept(pairs, seeds), [[1, 3], [4, 5]])
+
+    def test_oversized_pair_is_skipped_and_the_walk_goes_on(self):
+        self.assertEqual(self.kept([self.pair(6, 1, 2), self.pair(5, 3, 4)]), [[3, 4]])
+
+    def test_clean_pairs_stay_up_to_the_pair_limit(self):
+        pairs = [self.pair(0, 2 * i, 2 * i + 1) for i in range(1, collect.PAIRS_PER_REPO + 9)]
+        self.assertEqual(len(self.kept(pairs)), collect.PAIRS_PER_REPO)
+
+    def test_shortfall_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "corpus.toml"
+            out.write_text("# untouched\n")
+            seeds = [dict(repo="o/r", pr=1, stack="o/r#1", git_conflicts=4)]
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(collect.write_pairs(out, [self.pair(5, 1, 2)], seeds, 10), 1)
+                self.assertEqual(out.read_text(), "# untouched\n")
+                self.assertEqual(collect.write_pairs(out, [self.pair(5, 1, 2)], seeds, 9), 0)
+            self.assertEqual(len(collect.load_pairs(out)), 1)
+
+
+class PairFormat(unittest.TestCase):
+    def good(self, **kw):
+        p = {"repo": "o/r", "lang": "go", "kind": "pair", "prs": [3, 2], "agents": ["codex", "cursor"],
+             "parents": ["a" * 40, "b" * 40], "base": "c" * 40, "bases": ["c" * 40, "e" * 40], "signals": ["x", "y"], "stacks": ["o/r#3", "o/r#2"],
+             "git_conflicts": 2, "code_conflicts": 1, "shared_conflicts": 2}
+        p.update(kw)
+        return p
+
+    def test_validate_pair(self):
+        self.assertEqual(collect.validate_pair(self.good()), [])
+        for kw in ({"merge": "d" * 40}, {"kind": "merge"}, {"repo": "x"}, {"lang": "rust"}, {"prs": [3, 3]},
+                   {"prs": [3]}, {"agents": ["codex", "human"]}, {"parents": ["a" * 40, "b"]}, {"base": "a" * 40},
+                   {"base": None}, {"signals": ["x", ""]}, {"stacks": ["o/r#3", "o/r#3"]}, {"stacks": ["p/q#3", "o/r#2"]},
+                   {"git_conflicts": -1}, {"code_conflicts": 3},
+                   {"shared_conflicts": 3}, {"bases": ["e" * 40, "e" * 40]}):
+            with self.subTest(kw=kw):
+                self.assertNotEqual(collect.validate_pair(self.good(**kw)), [])
+
+    def test_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = {k: v for k, v in self.good(signals=['text:quote " and \\', "y"]).items() if k != "kind"}
+            pair = collect.Pair(**raw)
+            out = Path(tmp) / "corpus.toml"
+            collect.write_corpus(out, [], [pair])
+            self.assertEqual(collect.load_pairs(out), [pair])
+            self.assertEqual(collect.load_corpus(out), [])
+
+    def test_default_and_append_modes_keep_the_pairs(self):
+        merge = collect.Entry("o/r", "go", "codex", "squash", 1, "1" * 40, ["a" * 40, "b" * 40], "c" * 40, "x")
+        pair = collect.Pair(**{k: v for k, v in self.good().items() if k != "kind"})
+        with tempfile.TemporaryDirectory() as tmp:
+            out, repos = Path(tmp) / "corpus.toml", Path(tmp) / "repos.toml"
+            repos.write_text("repo = []\n")
+            for mode, merges in ((["--append"], 1), ([], 0)):
+                with self.subTest(mode=mode), contextlib.redirect_stderr(io.StringIO()):
+                    collect.write_corpus(out, [merge], [pair])
+                    self.assertEqual(collect.main([*mode, "--out", str(out), "--repos", str(repos)]), 0)
+                    self.assertEqual(collect.load_pairs(out), [pair])
+                    self.assertEqual(len(collect.load_corpus(out)), merges)
+
+
+class CommittedPairs(unittest.TestCase):
+    """The pairs in the committed corpus.toml, old conflicted entries included."""
+
+    MERGES_SHA256 = "35ca2af829ab1f187f2715982b5202cb71fceccfebc131e7d2609115097f4dd1"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (HERE / "corpus.toml").read_text()
+        cls.raw = tomllib.loads(cls.text)
+        cls.pairs = collect.load_pairs(HERE / "corpus.toml")
+        cls.seeds = collect.load_seeds(HERE / "git_conflicts.toml")
+        cls.total = sum(x["git_conflicts"] for x in cls.raw["pair"] + cls.seeds)
+
+    def test_first_305_entries_are_unchanged(self):
+        self.assertEqual(len(self.raw["merge"]), 305)
+        old = self.text.partition("\n# Pairs: ")[0]
+        self.assertEqual(old.count("[[merge]]\n"), 305)
+        self.assertEqual(hashlib.sha256(old.encode()).hexdigest(), self.MERGES_SHA256)
+
+    def test_every_pair_is_valid_and_unique(self):
+        for p in self.raw["pair"]:
+            self.assertEqual(collect.validate_pair(p), [], p)
+        keys = [(p.repo, *sorted(p.prs)) for p in self.pairs]
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def test_enough_conflicted_files(self):
+        self.assertGreaterEqual(self.total, 200)  # the bead's bar
+        self.assertGreaterEqual(self.total, collect.PAIR_TARGET)  # what makes the caps percentages
+
+    def test_repo_and_stack_caps_hold(self):
+        repos, stacks = collections.Counter(), collections.Counter()
+        for s in self.seeds:
+            repos[s["repo"]] += s["git_conflicts"]
+            stacks[s["stack"]] += s["git_conflicts"]
+        for p in self.pairs:
+            repos[p.repo] += p.git_conflicts
+            for s in p.stacks:
+                stacks[s] += p.git_conflicts
+        self.assertLessEqual(max(repos.values()) / self.total, 0.15)
+        self.assertLessEqual(max(stacks.values()) / self.total, 0.05)
+
+    def test_seeds_are_corpus_entries(self):
+        merges = {(m["repo"], m["pr"]) for m in self.raw["merge"]}
+        self.assertTrue({(s["repo"], s["pr"]) for s in self.seeds} <= merges)
+        self.assertEqual(sum(s["git_conflicts"] for s in self.seeds), 26)
+
+    def test_no_excluded_pr(self):
+        excl = collect.load_excludes(HERE / "exclude.toml")
+        self.assertFalse({(p.repo, pr) for p in self.pairs for pr in p.prs} & excl)
+
+    def test_readme_tables_are_the_stats_output(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(collect.main(["--stats"]), 0)
+        self.assertIn(out.getvalue(), (HERE / "README.md").read_text())
 
 
 if __name__ == "__main__":
