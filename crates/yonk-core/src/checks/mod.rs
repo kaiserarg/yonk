@@ -97,6 +97,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
@@ -962,8 +963,8 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 /// beyond the merge (see [`Context`]).
 fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
     let mut out = Vec::new();
-    broken_references(files, opaque, &mut out);
     broken_enum_members(files, opaque, &mut out);
+    broken_references(files, opaque, &mut out);
     dropped_definitions(files, opaque, &mut out);
     for f in files {
         broken_imports(f, context.rebound_imports, &mut out);
@@ -978,9 +979,10 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     out
 }
 
-/// Check 1: uses of a symbol that one side renamed or deleted. A name whose
-/// base definitions are all TypeScript enum members is left to
-/// [`broken_enum_members`], which knows `E.B` from an unrelated `B`.
+/// Check 1: uses of a symbol that one side renamed or deleted. For a name
+/// whose base definitions are all TypeScript enum members, only the uses that
+/// may be of the member count ([`LostMember`]), and a file
+/// [`broken_enum_members`] (which runs first) reported is not repeated.
 fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let defined = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
     let base_names: BTreeSet<&str> = files
@@ -988,6 +990,7 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
         .flat_map(|f| f.simple[BASE].iter().map(String::as_str))
         .collect();
     let base_enums: OnceCell<Vec<Option<TsEnums>>> = OnceCell::new();
+    let merged_enums: OnceCell<Vec<Option<TsEnums>>> = OnceCell::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
         for &name in &base_names {
@@ -997,15 +1000,26 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
             }
             let enums =
                 base_enums.get_or_init(|| files.iter().map(|f| file_enums(f, BASE)).collect());
-            if only_enum_members(files, enums, name) {
-                continue;
+            let lost = if only_enum_members(files, enums, name) {
+                let merged = merged_enums
+                    .get_or_init(|| files.iter().map(|f| file_enums(f, MERGED)).collect());
+                LostMember::new(files, enums, merged, name)
+            } else {
+                None
+            };
+            if lost.as_ref().is_some_and(|l| l.enums.is_empty()) {
+                continue; // Every enum that had it still offers it.
             }
             // Identifier scans happen here, lazily. A file whose scan fails
             // is treated like an opaque one: its uses are unknown, so the
             // name is not reported anywhere rather than reported wrongly.
             let mut uses = Vec::with_capacity(files.len());
             for f in files {
-                match (f.refs(MERGED, name), f.refs(x, name)) {
+                let refs = |v: usize| match &lost {
+                    Some(l) => l.possible_uses(f, v),
+                    None => f.refs(v, name),
+                };
+                match (refs(MERGED), refs(x)) {
                     (Some(merged), Some(removing)) => uses.push((f, merged, removing)),
                     _ => {
                         uses.clear();
@@ -1014,7 +1028,14 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
                 }
             }
             for (f, merged, removing) in uses {
-                if merged > removing {
+                let reported = lost.is_some()
+                    && out.iter().any(|o| {
+                        o.kind == FindingKind::BrokenReference
+                            && o.path.as_deref() == f.path
+                            && o.symbol == name
+                            && o.side == Some(side)
+                    });
+                if merged > removing && !reported {
                     let extra = merged - removing;
                     out.push(Finding {
                         path: f.path.map(str::to_string),
@@ -1132,6 +1153,293 @@ fn only_enum_members(files: &[FileAnalysis], enums: &[Option<TsEnums>], name: &s
     })
 }
 
+/// Whether `lang` can use a TypeScript enum.
+fn uses_ts(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    )
+}
+
+/// `node` without the parentheses and `!` around it: `(E)`, `E!` -> `E`.
+fn unwrapped(mut node: Node) -> Node {
+    while matches!(
+        node.kind(),
+        "parenthesized_expression" | "non_null_expression"
+    ) {
+        let Some(inner) = node.named_child(0) else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+/// Whether `value` is an object literal with a key `member`, also as
+/// `{..} as const`, `{..} satisfies T` or `Object.freeze({..})`.
+fn object_has_key(value: Node, src: &str, member: &str) -> bool {
+    let mut node = value;
+    loop {
+        node = unwrapped(node);
+        let inner = match node.kind() {
+            "as_expression" | "satisfies_expression" => node.named_child(0),
+            "call_expression" if node_field(node, "function", src) == Some("Object.freeze") => node
+                .child_by_field_name("arguments")
+                .and_then(|a| a.named_child(0)),
+            _ => break,
+        };
+        let Some(inner) = inner else {
+            return false;
+        };
+        node = inner;
+    }
+    if node.kind() != "object" {
+        return false;
+    }
+    let mut c = node.walk();
+    let found = node.named_children(&mut c).any(|entry| {
+        let key = match entry.kind() {
+            "pair" => entry.child_by_field_name("key"),
+            "method_definition" => entry.child_by_field_name("name"),
+            "shorthand_property_identifier" => {
+                return src.get(entry.byte_range()) == Some(member);
+            }
+            _ => None,
+        };
+        key.and_then(|k| enum_member_name(k, src)) == Some(member)
+    });
+    found
+}
+
+/// Whether `tree` declares a variable `name` that is an object literal with
+/// a key `member`: what an enum of that name may have become.
+fn object_declared(tree: &Tree, src: &str, name: &str, member: &str) -> bool {
+    let mut found = false;
+    walk(tree, |node| {
+        found = found
+            || (node.kind() == "variable_declarator"
+                && node_field(node, "name", src) == Some(name)
+                && node
+                    .child_by_field_name("value")
+                    .is_some_and(|v| object_has_key(v, src, member)));
+    });
+    found
+}
+
+/// A name only TypeScript enum members had in base, which one side removed.
+/// [`broken_references`] counts its uses with this: every `X.B` where `X` is
+/// not known to be something else. `X` may be the enum under a name nothing
+/// here can resolve (`require`, a default import, a barrel file's alias), so
+/// an unresolved one counts.
+struct LostMember<'a> {
+    member: &'a str,
+    /// The enums that had the member and no longer offer it.
+    enums: HashSet<&'a str>,
+    /// Enums and objects of the merge that do offer a member of that name.
+    offering: HashSet<&'a str>,
+}
+
+impl<'a> LostMember<'a> {
+    /// `None` if some file's enums are unknown.
+    fn new(
+        files: &[FileAnalysis],
+        base: &[Option<TsEnums<'a>>],
+        merged: &[Option<TsEnums<'a>>],
+        member: &'a str,
+    ) -> Option<Self> {
+        let mut offering = HashSet::new();
+        for enums in merged {
+            let having = enums.as_ref()?.members.iter();
+            offering.extend(having.filter(|(_, m)| *m == member).map(|(e, _)| *e));
+        }
+        let mut lost = HashSet::new();
+        for (f, enums) in files.iter().zip(base) {
+            for &(name, m) in &enums.as_ref()?.members {
+                if m != member || offering.contains(name) {
+                    continue;
+                }
+                let tree = f.trees[MERGED].as_deref()?;
+                let src = f.src[MERGED];
+                if object_declared(tree, src, name, member)
+                    || namespace_mentions(tree, src, name, member)
+                {
+                    offering.insert(name);
+                } else {
+                    lost.insert(name);
+                }
+            }
+        }
+        offering.retain(|name| !lost.contains(name));
+        Some(Self {
+            member,
+            enums: lost,
+            offering,
+        })
+    }
+
+    /// How often version `v` of `f` may use the member: `X.B` (also in a
+    /// type) and `const { B } = ..`, but no bare `B` (one in the enum's own
+    /// body is [`broken_enum_members`]' to report) and no key `{ B: 1 }`.
+    /// `None` without a tree.
+    fn possible_uses(&self, f: &FileAnalysis, v: usize) -> Option<usize> {
+        if !uses_ts(f.lang) || !f.src[v].contains(self.member) {
+            return Some(0);
+        }
+        let (tree, src) = (f.trees[v].as_deref()?, f.src[v]);
+        let names = LocalNames::new(tree, src, self.member);
+        let unrelated = |object: Option<Node>| {
+            object.map(unwrapped).is_some_and(|o| match o.kind() {
+                "identifier" => src.get(o.byte_range()).is_some_and(|name| {
+                    names.is_other_value(name, o.start_byte())
+                        || (!names.unknown.contains(name)
+                            && self
+                                .offering
+                                .contains(names.imports.get(name).unwrap_or(&name)))
+                }),
+                "member_expression" | "nested_identifier" => {
+                    node_field(o, "property", src).is_some_and(|p| self.offering.contains(p))
+                }
+                _ => false,
+            })
+        };
+        let mut uses = 0;
+        walk(tree, |node| {
+            let (key, object) = match node.kind() {
+                "member_expression" | "nested_identifier" => ("property", "object"),
+                "nested_type_identifier" => ("name", "module"),
+                "pair_pattern" => {
+                    uses += usize::from(node_field(node, "key", src) == Some(self.member));
+                    return;
+                }
+                "shorthand_property_identifier_pattern" => {
+                    uses += usize::from(src.get(node.byte_range()) == Some(self.member));
+                    return;
+                }
+                _ => return,
+            };
+            if node_field(node, key, src) == Some(self.member)
+                && !unrelated(node.child_by_field_name(object))
+            {
+                uses += 1;
+            }
+        });
+        Some(uses)
+    }
+}
+
+/// What the names one file binds are, as far as [`LostMember`] needs it.
+struct LocalNames<'a> {
+    /// Imported names by the local name they get: `{ F as G }` is `G` -> `F`.
+    imports: HashMap<&'a str, &'a str>,
+    /// Variables that are an object literal with the member as a key.
+    objects: HashSet<&'a str>,
+    /// Parameters with a type that is no enum object (`any`, `string`,
+    /// `{ .. }`), each with the function it belongs to.
+    params: HashMap<&'a str, Vec<Range<usize>>>,
+    /// Names something else binds, which could be the enum: `const X = E`,
+    /// `const { E } = require(..)`, a parameter of unknown type.
+    unknown: HashSet<&'a str>,
+}
+
+impl<'a> LocalNames<'a> {
+    fn new(tree: &Tree, src: &'a str, member: &str) -> Self {
+        let mut out = Self {
+            imports: HashMap::new(),
+            objects: HashSet::new(),
+            params: HashMap::new(),
+            unknown: HashSet::new(),
+        };
+        let ident = |n: Node| {
+            (n.kind() == "identifier")
+                .then(|| src.get(n.byte_range()))
+                .flatten()
+        };
+        walk(tree, |node| {
+            match node.kind() {
+                "import_specifier" => {
+                    if let (Some(name), Some(alias)) = (
+                        node_field(node, "name", src),
+                        node_field(node, "alias", src),
+                    ) {
+                        out.imports.insert(alias, name);
+                    }
+                }
+                "variable_declarator" => {
+                    let object = node
+                        .child_by_field_name("value")
+                        .is_some_and(|v| object_has_key(v, src, member));
+                    if let Some(name) = node.child_by_field_name("name").and_then(ident) {
+                        if object {
+                            out.objects.insert(name);
+                        } else {
+                            out.unknown.insert(name);
+                        }
+                    }
+                }
+                "shorthand_property_identifier_pattern" => {
+                    out.unknown.extend(src.get(node.byte_range()));
+                }
+                "pair_pattern"
+                | "array_pattern"
+                | "rest_pattern"
+                | "assignment_pattern"
+                | "object_assignment_pattern" => {
+                    let mut c = node.walk();
+                    out.unknown
+                        .extend(node.named_children(&mut c).filter_map(ident));
+                }
+                "for_in_statement" => {
+                    let left = node.child_by_field_name("left");
+                    out.unknown.extend(left.and_then(ident));
+                }
+                "function_declaration"
+                | "generator_function_declaration"
+                | "class_declaration"
+                | "abstract_class_declaration" => {
+                    out.unknown.extend(node_field(node, "name", src));
+                }
+                _ => {}
+            }
+            // `o => ..`, then every form with a parameter list.
+            if node.kind() == "arrow_function" {
+                let only = node.child_by_field_name("parameter");
+                out.unknown.extend(only.and_then(ident));
+            }
+            let Some(list) = node.child_by_field_name("parameters") else {
+                return;
+            };
+            let mut c = list.walk();
+            for p in list.named_children(&mut c) {
+                let Some(name) = p.child_by_field_name("pattern").or(Some(p)).and_then(ident)
+                else {
+                    continue;
+                };
+                let plain = p
+                    .child_by_field_name("type")
+                    .and_then(|t| t.named_child(0))
+                    .is_some_and(|t| matches!(t.kind(), "predefined_type" | "object_type"));
+                if plain {
+                    out.params.entry(name).or_default().push(node.byte_range());
+                } else {
+                    out.unknown.insert(name);
+                }
+            }
+        });
+        out
+    }
+
+    /// Whether `name`, used at byte `at`, is known to be a value that is not
+    /// an enum.
+    fn is_other_value(&self, name: &str, at: usize) -> bool {
+        !self.unknown.contains(name)
+            && (self.objects.contains(name)
+                || self
+                    .params
+                    .get(name)
+                    .is_some_and(|fns| fns.iter().any(|f| f.contains(&at))))
+    }
+}
+
 /// How often `tree` uses member `B` of enum `E` (`key`): `E.B` and `E['B']`,
 /// also in a type, where `E` is the enum the file declares or imports, under
 /// its local name, or `ns.E` for a namespace the file imports or declares.
@@ -1174,7 +1482,7 @@ fn ts_enum_uses(tree: &Tree, src: &str, key: (&str, &str), bare: bool) -> usize 
         return 0;
     }
     let is_enum = |node: Option<Node>| {
-        node.is_some_and(|n| match n.kind() {
+        node.map(unwrapped).is_some_and(|n| match n.kind() {
             "identifier" => text(n).is_some_and(|t| locals.contains(t)),
             "member_expression" | "nested_identifier" => {
                 node_field(n, "property", src) == Some(name)
@@ -1239,7 +1547,8 @@ fn namespace_mentions(tree: &Tree, src: &str, name: &str, member: &str) -> bool 
 /// [`broken_references`] sees no `B` there, and it could not tell `E.B` from
 /// another `B` anyway (bead yonk-zdx9t).
 ///
-/// A removed enum is that rule's to report. An imported `E` is matched by
+/// Uses it can't tie to `E` are that rule's to report, where the parser did
+/// make `B` an entity, and so is a removed enum. An imported `E` is matched by
 /// name, not by the module it comes from: two enums of one name count as one.
 fn broken_enum_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let may_lose = |f: &FileAnalysis| {
@@ -1285,12 +1594,7 @@ fn broken_enum_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
             if elsewhere {
                 continue;
             }
-            for f in files.iter().filter(|f| {
-                matches!(
-                    f.lang,
-                    Language::TypeScript | Language::Tsx | Language::JavaScript
-                )
-            }) {
+            for f in files.iter().filter(|f| uses_ts(f.lang)) {
                 let (Some(merged), Some(removing)) =
                     (f.trees[MERGED].as_deref(), f.trees[x].as_deref())
                 else {
