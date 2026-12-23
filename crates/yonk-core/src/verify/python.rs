@@ -33,34 +33,32 @@ impl LangSupport for Python {
 
     /// Every use but `ns.member`: `getattr(ns, name)`, `f(ns)`, `x = ns`,
     /// and a local that rebinds the name (`core = ...`). The `member` of
-    /// `obj.member` names no local at all.
+    /// `obj.member` names no local at all. `getattr(ns.sub, name)` may look
+    /// up any member of `ns.sub`, so it is a use too.
     fn bare_use(&self, node: Node) -> bool {
-        !matches!(node.parent(), Some(p) if p.kind() == "attribute")
+        if !matches!(node.parent(), Some(p) if p.kind() == "attribute") {
+            return true;
+        }
+        // No source text here: a builtin of the family is told by its
+        // length, which can only add uses.
+        looked_up(attribute_chain(node))
+            .is_some_and(|(func, name)| name.is_some() && func.byte_range().len() == 7)
     }
 
     /// `getattr(ns, "Kind")`, `getattr(ns, "Kind", None)`, `hasattr`,
     /// `setattr` and `delattr` with a plain identifier-shaped string literal
     /// as the name: the same lookup as `ns.Kind`. A computed name
     /// (`"do_" + x`, a variable, an f-string with fields, escapes) is not
-    /// literal and stays a bare use.
+    /// literal and stays a bare use. `getattr(ns.sub, "f")` is `ns.sub.f`.
     fn literal_member<'s>(&self, node: Node, src: &'s str) -> Option<&'s str> {
-        let args = node.parent().filter(|p| p.kind() == "argument_list")?;
-        let call = args.parent().filter(|c| c.kind() == "call")?;
-        let func = call.child_by_field_name("function")?;
-        if func.kind() != "identifier"
-            || !matches!(
-                text(func, src),
-                "getattr" | "hasattr" | "setattr" | "delattr"
-            )
-        {
+        let (func, name) = looked_up(attribute_chain(node))?;
+        if !matches!(
+            text(func, src),
+            "getattr" | "hasattr" | "setattr" | "delattr"
+        ) {
             return None;
         }
-        let mut cursor = args.walk();
-        let mut named = args.named_children(&mut cursor);
-        if named.next()? != node {
-            return None;
-        }
-        let name = named.next().filter(|n| n.kind() == "string")?;
+        let name = name.filter(|n| n.kind() == "string")?;
         // `string_start`, one `string_content`, `string_end`: no
         // interpolation, no implicit concatenation.
         let mut cursor = name.walk();
@@ -87,6 +85,7 @@ impl LangSupport for Python {
             }
         }
         super::python_classes::scan(root, src, out);
+        let mut fixtures_by_string = false;
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             match node.kind() {
@@ -99,6 +98,9 @@ impl LangSupport for Python {
                     import_from(node, src, out);
                 }
                 "future_import_statement" => out.ranges.push(node.byte_range()),
+                "identifier" if matches!(text(node, src), "usefixtures" | "getfixturevalue") => {
+                    fixtures_by_string = true;
+                }
                 _ => {
                     let mut cursor = node.walk();
                     stack.extend(node.children(&mut cursor));
@@ -107,6 +109,9 @@ impl LangSupport for Python {
         }
         super::python_classes::imported_calls(root, src, out);
         pytest_plugins(root, src, out);
+        if fixtures_by_string {
+            conftests_as_a_whole(out);
+        }
     }
 
     /// `spec` is a dotted module name, optionally relative (`.m`, `..pkg.m`).
@@ -256,6 +261,42 @@ impl LangSupport for Python {
         }
         out
     }
+}
+
+/// The longest attribute chain `node` starts: `ns.sub.f` for `ns`.
+fn attribute_chain(node: Node) -> Node {
+    let mut chain = node;
+    while let Some(p) = chain
+        .parent()
+        .filter(|p| p.kind() == "attribute" && p.child_by_field_name("object") == Some(chain))
+    {
+        chain = p;
+    }
+    chain
+}
+
+/// For `node`, the first argument of a call of a plain name: that name and
+/// the second argument (`getattr(node, "f")`).
+fn looked_up<'t>(node: Node<'t>) -> Option<(Node<'t>, Option<Node<'t>>)> {
+    let args = node.parent().filter(|p| p.kind() == "argument_list")?;
+    let call = args.parent().filter(|c| c.kind() == "call")?;
+    let func = call
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "identifier")?;
+    let mut cursor = args.walk();
+    let mut named = args.named_children(&mut cursor);
+    (named.next()? == node).then(|| (func, named.next()))
+}
+
+/// `@pytest.mark.usefixtures("db")` and `request.getfixturevalue("db")` name
+/// a fixture by a string, which may be computed: a file with either depends
+/// on every fixture of the `conftest.py` files above it. A spec with more
+/// dots than the file has parents resolves to nothing.
+fn conftests_as_a_whole(out: &mut ImportScan) {
+    out.imports
+        .extend((1..=MAX_NESTING).map(|dots| Import::Opaque {
+            spec: format!("{}conftest", ".".repeat(dots)),
+        }));
 }
 
 /// The directories an absolute import in `from` may resolve against,
