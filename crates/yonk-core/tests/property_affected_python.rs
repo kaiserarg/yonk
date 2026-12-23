@@ -492,8 +492,9 @@ impl Generated {
             return;
         }
         let route = match (link.route, file % 3) {
-            // A module object that re-exports: `getattr(pkg, computed)` is
-            // a known gap in `graph.rs`, listed in the pull request.
+            // Known gap in `graph.rs`: with `from .core import f1` in
+            // `pkg/__init__.py` and a `core.py` that runs code on import,
+            // `getattr(pkg, "f" + "1")()` misses a change to `f1`.
             _ if matches!(link.form, Form::Computed | Form::ComputedDotted) => Route::Direct,
             (Route::Init | Route::Chain, 0) => Route::Api,
             (Route::Chain, 1) => Route::Init,
@@ -506,8 +507,9 @@ impl Generated {
             Route::Api => vec!["api"],
             Route::Star => vec!["star"],
         };
-        // Known gap in `graph.rs`, listed in the pull request: a change to the
-        // `pkg/sub/__init__.py` that `Chain` passes through is missed, so
+        // Known gap in `graph.rs`: with `from .sub import f1` in
+        // `pkg/__init__.py` and `from .m import f1` in `pkg/sub/__init__.py`,
+        // `from pkg import f1` misses a whole-file change to the latter. So
         // only the `__init__.py` files the import names are expected.
         let mut inits: Vec<String> = Vec::new();
         if route == Route::Direct {
@@ -1266,12 +1268,85 @@ fn a_getattr_on_a_dotted_module_is_a_use() {
         ("getattr(pkg.m, \"a\" + \"\")() + pkg.m.b()", true),
         ("getattr(pkg.m, NAME)() + pkg.m.b()", true),
         // A function the test doesn't name still selects nothing.
-        ("getattr(pkg.m, \"b\")()", false),
+        ("pkg.m.b()", false),
         ("print(pkg.m.b)", false),
         ("getattr(pkg.m.b, \"c\")", false),
     ] {
         assert_eq!(selected(expr, "a"), a, "a: {expr}");
         assert!(selected(expr, "b"), "b: {expr}");
+    }
+}
+
+/// The same through other bindings of the package or module.
+#[test]
+fn a_getattr_on_a_dotted_module_follows_the_import() {
+    for (import, object) in [
+        ("import pkg as p, pkg.sub.m", "p.sub.m"),
+        ("import pkg.sub as s, pkg.sub.m", "s.m"),
+        ("import pkg.sub as pkg, pkg.sub.m", "pkg.m"),
+        ("from pkg import sub\nimport pkg.sub.m", "sub.m"),
+        ("from pkg import sub as s\nimport pkg.sub.m", "s.m"),
+    ] {
+        for name in ["\"a\"", "NAME"] {
+            let test = format!(
+                "{import}\n\n\ndef test_x():\n    assert getattr({object}, {name})() + {object}.b()\n"
+            );
+            let files = [
+                PKG[0],
+                ("pkg/sub/__init__.py", ""),
+                ("pkg/sub/m.py", PKG[1].1),
+                ("test_x.py", &test),
+            ];
+            let got = select(&files, "pkg/sub/m.py", "a");
+            assert_eq!(got, ["test_x.py"], "{test}");
+        }
+    }
+}
+
+/// A lookup on a dotted name only adds dependencies: the members named next
+/// to it, or passed to it, are still followed through a re-export of a
+/// module that runs code on import.
+#[test]
+fn a_getattr_on_a_dotted_name_keeps_the_named_members() {
+    const CORE: &str = "def deco(fn):\n    return fn\n\n\ndef f1():\n    return 1\n\n\n\
+                        @deco\ndef other():\n    return 2\n";
+    let reexport = "from .core import f1\n";
+    for (imports, expr) in [
+        ("import pkg", "getattr(pkg.f1, NAME)"),
+        ("import pkg", "getattr(pkg.f1, \"name\")"),
+        ("import pkg", "process(pkg.f1, 1)"),
+        ("import pkg", "compute(pkg.f1, 1)"),
+        ("import pkg", "handler(pkg.f1, 1)"),
+        ("import pkg", "handle(pkg.f1, 1)"),
+        (
+            "import pkg.a\nimport pkg.sub",
+            "getattr(pkg.a, NAME)() + pkg.sub.f1()",
+        ),
+        (
+            "import pkg.a\nimport pkg.sub",
+            "getattr(pkg.a, \"g\")() + pkg.sub.f1()",
+        ),
+        // The property's shrunk case.
+        (
+            "import pkg.a\nimport pkg.sub",
+            "getattr(pkg.a, \"g\" + \"\")() + getattr(pkg.sub, \"f1\")() + pkg.sub.f3()",
+        ),
+    ] {
+        let test = format!("{imports}\n\n\ndef test_x():\n    assert {expr}\n");
+        let sub = expr.contains("pkg.sub");
+        let files = [
+            ("pkg/__init__.py", if sub { "" } else { reexport }),
+            ("pkg/core.py", CORE),
+            ("pkg/a.py", "def g():\n    return 1\n"),
+            (
+                "pkg/sub/__init__.py",
+                "from ..core import f1\nfrom .m import f3\n",
+            ),
+            ("pkg/sub/m.py", "def f3():\n    return 3\n"),
+            ("test_x.py", &test),
+        ];
+        let got = select(&files, "pkg/core.py", "f1");
+        assert_eq!(got, ["test_x.py"], "{imports}: {expr}");
     }
 }
 

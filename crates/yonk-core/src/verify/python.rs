@@ -33,32 +33,34 @@ impl LangSupport for Python {
 
     /// Every use but `ns.member`: `getattr(ns, name)`, `f(ns)`, `x = ns`,
     /// and a local that rebinds the name (`core = ...`). The `member` of
-    /// `obj.member` names no local at all. `getattr(ns.sub, name)` may look
-    /// up any member of `ns.sub`, so it is a use too.
+    /// `obj.member` names no local at all.
     fn bare_use(&self, node: Node) -> bool {
-        if !matches!(node.parent(), Some(p) if p.kind() == "attribute") {
-            return true;
-        }
-        // No source text here: a builtin of the family is told by its
-        // length, which can only add uses.
-        looked_up(attribute_chain(node))
-            .is_some_and(|(func, name)| name.is_some() && func.byte_range().len() == 7)
+        !matches!(node.parent(), Some(p) if p.kind() == "attribute")
     }
 
     /// `getattr(ns, "Kind")`, `getattr(ns, "Kind", None)`, `hasattr`,
     /// `setattr` and `delattr` with a plain identifier-shaped string literal
     /// as the name: the same lookup as `ns.Kind`. A computed name
     /// (`"do_" + x`, a variable, an f-string with fields, escapes) is not
-    /// literal and stays a bare use. `getattr(ns.sub, "f")` is `ns.sub.f`.
+    /// literal and stays a bare use.
     fn literal_member<'s>(&self, node: Node, src: &'s str) -> Option<&'s str> {
-        let (func, name) = looked_up(attribute_chain(node))?;
-        if !matches!(
-            text(func, src),
-            "getattr" | "hasattr" | "setattr" | "delattr"
-        ) {
+        let args = node.parent().filter(|p| p.kind() == "argument_list")?;
+        let call = args.parent().filter(|c| c.kind() == "call")?;
+        let func = call.child_by_field_name("function")?;
+        if func.kind() != "identifier"
+            || !matches!(
+                text(func, src),
+                "getattr" | "hasattr" | "setattr" | "delattr"
+            )
+        {
             return None;
         }
-        let name = name.filter(|n| n.kind() == "string")?;
+        let mut cursor = args.walk();
+        let mut named = args.named_children(&mut cursor);
+        if named.next()? != node {
+            return None;
+        }
+        let name = named.next().filter(|n| n.kind() == "string")?;
         // `string_start`, one `string_content`, `string_end`: no
         // interpolation, no implicit concatenation.
         let mut cursor = name.walk();
@@ -86,6 +88,7 @@ impl LangSupport for Python {
         }
         super::python_classes::scan(root, src, out);
         let mut fixtures_by_string = false;
+        let mut lookups: BTreeSet<Lookup> = BTreeSet::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             match node.kind() {
@@ -101,7 +104,10 @@ impl LangSupport for Python {
                 "identifier" if matches!(text(node, src), "usefixtures" | "getfixturevalue") => {
                     fixtures_by_string = true;
                 }
-                _ => {
+                kind => {
+                    if kind == "call" {
+                        lookups.extend(dotted_lookup(node, src));
+                    }
                     let mut cursor = node.walk();
                     stack.extend(node.children(&mut cursor));
                 }
@@ -112,6 +118,7 @@ impl LangSupport for Python {
         if fixtures_by_string {
             conftests_as_a_whole(out);
         }
+        bind_lookups(&lookups, out);
     }
 
     /// `spec` is a dotted module name, optionally relative (`.m`, `..pkg.m`).
@@ -263,29 +270,91 @@ impl LangSupport for Python {
     }
 }
 
-/// The longest attribute chain `node` starts: `ns.sub.f` for `ns`.
-fn attribute_chain(node: Node) -> Node {
-    let mut chain = node;
-    while let Some(p) = chain
-        .parent()
-        .filter(|p| p.kind() == "attribute" && p.child_by_field_name("object") == Some(chain))
+/// A lookup by name on a dotted object, `getattr(ns.sub.m, "f")`: the first
+/// name (`ns`), the rest of the path (`sub.m`), and the member, or
+/// [`ANY_NAME`] for a computed one.
+type Lookup<'s> = (&'s str, String, &'s str);
+
+/// A member no module has: an import of it depends on the whole module.
+const ANY_NAME: &str = "*";
+
+/// The [`Lookup`] `call` makes, if it is one. A lookup on a plain name is
+/// [`LangSupport::literal_member`]'s or a bare use.
+fn dotted_lookup<'s>(call: Node, src: &'s str) -> Option<Lookup<'s>> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "identifier"
+        || !matches!(
+            text(func, src),
+            "getattr" | "hasattr" | "setattr" | "delattr"
+        )
     {
-        chain = p;
+        return None;
     }
-    chain
+    let args = named_children(call.child_by_field_name("arguments")?);
+    let mut args = args.into_iter().filter(|a| a.kind() != "comment");
+    let mut object = args.next()?;
+    let mut path: Vec<&str> = Vec::new();
+    while object.kind() == "attribute" {
+        path.push(text(object.child_by_field_name("attribute")?, src));
+        object = object.child_by_field_name("object")?;
+    }
+    if path.is_empty() || object.kind() != "identifier" {
+        return None;
+    }
+    path.reverse();
+    let parts = args
+        .next()
+        .filter(|n| n.kind() == "string")
+        .map(named_children)
+        .unwrap_or_default();
+    let member = match parts.as_slice() {
+        [_, name, _] if name.kind() == "string_content" && name.named_child_count() == 0 => {
+            Some(text(*name, src)).filter(|s| is_identifier(s))
+        }
+        _ => None,
+    };
+    Some((
+        text(object, src),
+        path.join("."),
+        member.unwrap_or(ANY_NAME),
+    ))
 }
 
-/// For `node`, the first argument of a call of a plain name: that name and
-/// the second argument (`getattr(node, "f")`).
-fn looked_up<'t>(node: Node<'t>) -> Option<(Node<'t>, Option<Node<'t>>)> {
-    let args = node.parent().filter(|p| p.kind() == "argument_list")?;
-    let call = args.parent().filter(|c| c.kind() == "call")?;
-    let func = call
-        .child_by_field_name("function")
-        .filter(|f| f.kind() == "identifier")?;
-    let mut cursor = args.walk();
-    let mut named = args.named_children(&mut cursor);
-    (named.next()? == node).then(|| (func, named.next()))
+/// Make every use of `ns` in this file also depend on what
+/// `getattr(ns.sub, "f")` looks up, as if `ns` were bound by `from ns.sub
+/// import f` too. The name `ns` keeps its own bindings and the code its
+/// references, so this only adds dependencies: naming `f` as a member of
+/// `ns`, or `ns` as used bare, would replace the ones `ns.other` has. A path
+/// that is no module (`getattr(ns.Class, "f")`) resolves to nothing.
+fn bind_lookups(lookups: &BTreeSet<Lookup>, out: &mut ImportScan) {
+    let mut added: BTreeSet<(&str, String, &str)> = BTreeSet::new();
+    for (local, path, member) in lookups {
+        for import in &out.imports {
+            let base = match import {
+                // `import a.b` is recorded for `a` too: that one is the base.
+                Import::Namespace { local: l, spec } if l == local => spec.clone(),
+                Import::Named {
+                    local: l,
+                    spec,
+                    name,
+                } if l == local => {
+                    let dot = if spec.ends_with('.') { "" } else { "." };
+                    format!("{spec}{dot}{name}")
+                }
+                _ => continue,
+            };
+            added.insert((local, format!("{base}.{path}"), member));
+        }
+    }
+    let added: Vec<Import> = added
+        .into_iter()
+        .map(|(local, spec, name)| Import::Named {
+            local: local.to_string(),
+            spec,
+            name: name.to_string(),
+        })
+        .collect();
+    out.imports.extend(added);
 }
 
 /// `@pytest.mark.usefixtures("db")` and `request.getfixturevalue("db")` name
