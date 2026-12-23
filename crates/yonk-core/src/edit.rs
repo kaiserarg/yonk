@@ -219,10 +219,21 @@ pub fn reindent(text: &str, indent: &str) -> String {
 }
 
 /// The splice that replaces the whole lines `range` covers with `text`,
-/// re-indented to the range's first line.
+/// re-indented to the range's first line. A range that ends mid-line (the
+/// header of `class A: x = 1`) gets no final newline, so the rest of the
+/// line stays on it.
 pub fn replace(src: &str, range: Range<usize>, text: &str) -> Splice {
     let indent = indent_of(src, range.start);
-    Splice::new(range, reindent(text, indent))
+    let mut body = reindent(text, indent);
+    let mid_line =
+        range.end > 0 && range.end < src.len() && src.as_bytes().get(range.end - 1) != Some(&b'\n');
+    if mid_line && body.ends_with('\n') {
+        body.pop();
+        if body.ends_with('\r') {
+            body.pop();
+        }
+    }
+    Splice::new(range, body)
 }
 
 /// The splice that inserts `text` after the entity on lines `range`, at its
@@ -710,6 +721,39 @@ mod tests {
         let out = apply(src, &[s]).unwrap();
         assert_eq!(out, "class A {\n  m() {\n    return 2;\n  }\n}\n");
         verify(Language::TypeScript, &out).unwrap();
+    }
+
+    /// An entity can end mid-line (a one-line Python class's header does).
+    /// Replacing it must not break the line, which would move `x` out of `A`.
+    #[test]
+    fn replace_mid_line_adds_no_newline() {
+        let lang = Language::Python;
+        let keys = |src: &str| -> Vec<_> {
+            let entities = verify(lang, src).unwrap();
+            entities.into_iter().map(|e| (e.kind, e.name)).collect()
+        };
+        for src in ["class A: x = 1\n", "class A: x = 1\r\n"] {
+            let entities = verify(lang, src).unwrap();
+            let span = entities
+                .iter()
+                .find(|e| e.name == "A")
+                .unwrap()
+                .span
+                .clone();
+            assert!(!src[..span.end].ends_with('\n'), "{span:?}");
+            let own = &src[span.clone()];
+            let out = apply(src, &[replace(src, span.clone(), own)]).unwrap();
+            assert_eq!(out, src);
+            assert_eq!(keys(&out), keys(src));
+        }
+        // Only the line ending `reindent` ends with goes, `\r\n` as a whole.
+        assert_eq!(replace("a b\r\n", 0..1, "c\r\nd\r\n").text, "c\r\nd");
+        // Whole lines keep theirs, and one is still added at the end of a
+        // file without a final newline.
+        assert_eq!(replace("a\nb\n", 0..2, "c").text, "c\n");
+        assert_eq!(replace("a\nb", 2..3, "c").text, "c\n");
+        // An insertion at the start of a line is whole lines too.
+        assert_eq!(replace("a\n", 0..0, "c").text, "c\n");
     }
 
     #[test]
