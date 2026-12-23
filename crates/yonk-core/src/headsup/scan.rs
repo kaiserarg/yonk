@@ -36,8 +36,11 @@
 //!    counts where the entity names it outside comments or may depend on
 //!    its position. An added or newly
 //!    required field counts at every use, since builders that never name it
-//!    may break too. Only uses inside entities the target added or changed
-//!    (against its merge base) become notes.
+//!    may break too. A Go import must name the changed package exactly when
+//!    its `go.mod` can be read at the sender's merge base. Only uses the
+//!    target wrote (against its merge base) become notes: those inside
+//!    entities it added or changed, and those in unchanged entities that did
+//!    not use the changed entity before, since only the import was edited.
 //! 4. **Self notes.** The default branch's tip is scanned the same way
 //!    (every file): each use there whose entity this worktree has not changed
 //!    is a caller the agent has not updated yet, and becomes a note for the
@@ -167,7 +170,7 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanReport, ScanError> {
     if report.changes.is_empty() {
         return Ok(report);
     }
-    let wanted = Wanted::from_changes(&report.changes);
+    let wanted = Wanted::from_changes(&report.changes).with_go_modules(top, &base);
 
     // 2. Targets: other worktrees, and local branches with their own
     // commits (the default branch is the self scan).
@@ -268,7 +271,7 @@ pub fn scan_incoming(opts: &ScanOptions) -> Result<IncomingReport, ScanError> {
         Ctx {
             top,
             default_tip: &default_tip,
-            wanted: &Wanted::from_changes(&changes),
+            wanted: &Wanted::from_changes(&changes).with_go_modules(top, &base),
             changes: &changes,
             opts: &sender,
             from_branch: &src.branch,
@@ -561,6 +564,20 @@ struct Want {
     owner: Option<String>,
     /// Removed or retyped fields to check alongside positional uses.
     fields: Option<Vec<String>>,
+    /// Go: the import path of the changed package, when its `go.mod` could
+    /// be read (see [`Wanted::with_go_modules`]).
+    go_import: Option<String>,
+}
+
+impl Want {
+    /// Whether the module specifier `spec`, written in the file at
+    /// `importer`, names the changed file's module.
+    fn imported_by(&self, importer: &str, spec: &str) -> bool {
+        match &self.go_import {
+            Some(import) => spec == import,
+            None => module_matches(self.fam, importer, spec, &self.path),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -594,9 +611,50 @@ impl Wanted {
                 simple: simple.to_string(),
                 owner: owner.map(str::to_string),
                 fields: c.change.fields.clone(),
+                go_import: None,
             });
         }
         w
+    }
+
+    /// Read the import path of each changed Go package from the nearest
+    /// `go.mod` above it in `rev`: other packages, here or in another
+    /// module, may be in a directory of the same name. Without a readable
+    /// `go.mod` an import still matches by its trailing path.
+    fn with_go_modules(mut self, dir: &Path, rev: &str) -> Self {
+        let mut roots: BTreeSet<&str> = BTreeSet::new();
+        for w in self.wants.iter().filter(|w| w.fam == Fam::Go) {
+            roots.extend(ancestors(parent_dir(&w.path)));
+        }
+        let names = roots.iter().map(|d| match *d {
+            "" => format!("{rev}:go.mod"),
+            d => format!("{rev}:{d}/go.mod"),
+        });
+        let Ok(blobs) = cat_blobs(dir, names) else {
+            return self;
+        };
+        // A `go.mod` that names no module still ends the search.
+        let modules: HashMap<String, Option<String>> = roots
+            .iter()
+            .zip(blobs)
+            .filter_map(|(d, b)| {
+                let text = String::from_utf8(b?).ok();
+                Some((d.to_string(), text.as_deref().and_then(go_module)))
+            })
+            .collect();
+        for w in self.wants.iter_mut().filter(|w| w.fam == Fam::Go) {
+            let pkg = parent_dir(&w.path);
+            let found = ancestors(pkg).find_map(|d| Some((d, modules.get(d)?)));
+            let Some((root, Some(module))) = found else {
+                continue;
+            };
+            let below = pkg.strip_prefix(root).unwrap_or(pkg);
+            w.go_import = Some(match below.trim_start_matches('/') {
+                "" => module.clone(),
+                below => format!("{module}/{below}"),
+            });
+        }
+        self
     }
 
     fn names(&self) -> BTreeSet<&str> {
@@ -646,6 +704,16 @@ struct Use {
     text: String,
     /// 1-based line of the first use.
     line: u32,
+}
+
+impl Use {
+    /// Whether `old`, from another version of the file, is this use.
+    /// Top-level uses share one name, so there the line's text tells.
+    fn same_use(&self, old: &Use) -> bool {
+        self.change == old.change
+            && self.entity == old.entity
+            && (self.entity != TOP_LEVEL || self.text.trim() == old.text.trim())
+    }
 }
 
 const TOP_LEVEL: &str = "(top level)";
@@ -738,9 +806,19 @@ impl Ctx<'_> {
                 .as_ref()
                 .and_then(|b| std::str::from_utf8(b).ok());
             let old = EntityTexts::new(path, base_src);
+            let old_uses = OnceCell::new();
             for u in uses {
-                // Only code the target wrote: new or changed since its base.
-                if old.unchanged(&u) {
+                // Only uses the target wrote: in code new or changed since
+                // its base, or in old code that an edited import now points
+                // at the changed module.
+                if old.unchanged(&u)
+                    && old_uses
+                        .get_or_init(|| {
+                            file_uses(path, base_src.unwrap_or_default(), self.wanted, &hier)
+                        })
+                        .iter()
+                        .any(|o| u.same_use(o))
+                {
                     continue;
                 }
                 notes.push(self.note(agent, path, &u));
@@ -1137,11 +1215,9 @@ fn file_uses(path: &str, src: &str, wanted: &Wanted, hier: &dyn Related) -> Vec<
         let same = same_module(fam, path, &w.path);
         let module_of = |b: &Binding| -> bool {
             match b.imported {
-                None => module_matches(fam, path, b.module, &w.path),
+                None => w.imported_by(path, b.module),
                 // Python's `from pkg import billing` binds a module too.
-                Some(x) => {
-                    fam == Fam::Py && module_matches(fam, path, &py_join(b.module, x), &w.path)
-                }
+                Some(x) => fam == Fam::Py && w.imported_by(path, &py_join(b.module, x)),
             }
         };
         let namespaces: Vec<&str> = scan
@@ -1156,8 +1232,7 @@ fn file_uses(path: &str, src: &str, wanted: &Wanted, hier: &dyn Related) -> Vec<
                     .bindings
                     .iter()
                     .filter(|b| {
-                        b.imported == Some(w.simple.as_str())
-                            && module_matches(fam, path, b.module, &w.path)
+                        b.imported == Some(w.simple.as_str()) && w.imported_by(path, b.module)
                     })
                     .map(|b| b.local)
                     .collect();
@@ -1182,8 +1257,7 @@ fn file_uses(path: &str, src: &str, wanted: &Wanted, hier: &dyn Related) -> Vec<
                 let visible = same
                     || !namespaces.is_empty()
                     || scan.bindings.iter().any(|b| {
-                        b.imported == Some(owner.as_str())
-                            && module_matches(fam, path, b.module, &w.path)
+                        b.imported == Some(owner.as_str()) && w.imported_by(path, b.module)
                     });
                 if visible {
                     for (qi, q) in scan.qualified.iter().enumerate() {
@@ -1876,6 +1950,23 @@ fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
+/// `dir` and every directory above it, up to the root (`""`).
+fn ancestors(dir: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(dir), |d| (!d.is_empty()).then(|| parent_dir(d)))
+}
+
+/// The module path a `go.mod` declares.
+fn go_module(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.split("//").next()?.trim().strip_prefix("module")?;
+        let path = rest.trim().trim_matches(['"', '`']);
+        let ok = rest.starts_with([' ', '\t', '"', '`'])
+            && !path.is_empty()
+            && !path.contains([' ', '\t', '(']);
+        ok.then(|| path.to_string())
+    })
+}
+
 /// Whether a file at `importer` sees the entities of the file at `target`
 /// without an import: the same file, or the same Go package directory.
 fn same_module(fam: Fam, importer: &str, target: &str) -> bool {
@@ -2190,6 +2281,142 @@ mod tests {
         commit(a, "rename");
         git(&repo, &["worktree", "remove", a.to_str().unwrap()]);
         empty(); // The branch still exists without a worktree.
+    }
+
+    /// Shrunk from `property_headsup_scan`: only the import line changes, so
+    /// the caller's own text is what it was when it used the other module.
+    #[test]
+    fn retargeted_import_is_a_new_use() {
+        let caller = |module: &str| {
+            format!("import {{ charge }} from './{module}';\n\nexport function relay(n: number) {{\n  return charge(n);\n}}\n\ncharge(1);\n")
+        };
+        let (old, new) = (caller("legacy"), caller("billing"));
+        let tmp = TempDir::new("headsup-retarget");
+        let (_repo, wts) = fixture(
+            &tmp,
+            &[
+                ("src/billing.ts", BILLING_TS),
+                ("src/legacy.ts", BILLING_TS),
+                ("src/relay.ts", &old),
+                ("src/kept.ts", &new),
+            ],
+            &[
+                ("a", &[]),
+                ("b", &[("src/relay.ts", &new)]),
+                // An inherited use stays quiet in a file edited elsewhere.
+                (
+                    "c",
+                    &[("src/kept.ts", &format!("{new}\nexport const x = 1;\n"))],
+                ),
+            ],
+        );
+        let edited = BILLING_TS.replace("amount: number)", "amount: number, currency: string)");
+        write(&wts[0], &[("src/billing.ts", &edited)]);
+        let report = scan(&opts(&wts[0])).unwrap();
+        let b = wts[1].display().to_string();
+        let mut got: Vec<(&str, &str)> = report
+            .notes
+            .iter()
+            .map(|n| (n.to_agent.as_str(), n.target.entity.as_str()))
+            .collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                (b.as_str(), "src/relay.ts::(top level)"),
+                (b.as_str(), "src/relay.ts::relay"),
+            ],
+            "{report:#?}"
+        );
+    }
+
+    /// Shrunk from `property_headsup_scan`: a Go package in a directory of
+    /// the same name, in this module or another, is not the changed one.
+    #[test]
+    fn go_import_names_the_changed_package_exactly() {
+        let lib = "package billing\n\nfunc Charge(a int) int {\n\treturn a\n}\n";
+        let edited = lib.replace("a int)", "a int, b string)");
+        let caller = |spec: &str| {
+            format!("package cmd\n\nimport \"{spec}\"\n\nfunc run() int {{\n\treturn billing.Charge(1)\n}}\n")
+        };
+        // (the go.mod's directory, its text, [(import, noted)])
+        type Row = (&'static str, &'static str, [(&'static str, bool); 3]);
+        let rows: &[Row] = &[
+            (
+                "",
+                "module example.com/m\n",
+                [
+                    ("example.com/m/billing", true),
+                    ("example.com/m/other/billing", false),
+                    ("example.org/x/billing", false),
+                ],
+            ),
+            // The module's directory is not part of the import path.
+            (
+                "svc/",
+                "module \"example.com/svc\" // quoted\n",
+                [
+                    ("example.com/svc/billing", true),
+                    ("example.com/m/svc/billing", false),
+                    ("example.com/m/billing", false),
+                ],
+            ),
+            // No module path to compare with: by trailing path, as before.
+            (
+                "",
+                "go 1.22\n",
+                [
+                    ("example.com/m/billing", true),
+                    ("example.com/m/other/billing", true),
+                    ("example.com/m/legacy", false),
+                ],
+            ),
+        ];
+        for (dir, go_mod, imports) in rows {
+            let tmp = TempDir::new("headsup-go-import");
+            let changed = format!("{dir}billing/billing.go");
+            let texts = imports.map(|(spec, _)| caller(spec));
+            let files = [0, 1, 2].map(|i| [("cmd/run.go", texts[i].as_str())]);
+            let (_repo, wts) = fixture(
+                &tmp,
+                &[(&format!("{dir}go.mod"), go_mod), (&changed, lib)],
+                &[
+                    ("a", &[]),
+                    ("b", &files[0]),
+                    ("c", &files[1]),
+                    ("d", &files[2]),
+                ],
+            );
+            write(&wts[0], &[(&changed, &edited)]);
+            let report = scan(&opts(&wts[0])).unwrap();
+            for (wt, (spec, noted)) in wts[1..].iter().zip(imports) {
+                let to = wt.display().to_string();
+                let got = report.notes.iter().any(|n| n.to_agent == to);
+                assert_eq!(got, *noted, "{go_mod}{spec}: {report:#?}");
+                let incoming = scan_incoming(&opts(wt)).unwrap();
+                assert_eq!(!incoming.notes.is_empty(), *noted, "incoming {spec}");
+            }
+        }
+    }
+
+    #[test]
+    fn go_mod_module_line() {
+        for (text, want) in [
+            ("module example.com/m\n\ngo 1.22\n", Some("example.com/m")),
+            (
+                "// x\nmodule\t`example.com/m` // y\r\n",
+                Some("example.com/m"),
+            ),
+            ("module\"example.com/m\"\n", Some("example.com/m")),
+            ("modules example.com/m\n", None),
+            ("module\n", None),
+            ("module (\n\texample.com/m\n)\n", None),
+            ("", None),
+        ] {
+            assert_eq!(go_module(text).as_deref(), want, "{text:?}");
+        }
+        assert_eq!(ancestors("a/b").collect::<Vec<_>>(), ["a/b", "a", ""]);
+        assert_eq!(ancestors("").collect::<Vec<_>>(), [""]);
     }
 
     fn summary(notes: &[Note]) -> Vec<(String, String, String, String)> {
