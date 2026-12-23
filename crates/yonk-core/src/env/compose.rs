@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -342,12 +343,18 @@ struct PortEntry {
     extra: Map<String, Value>,
 }
 
+/// A binding's place in the output, and its host address.
+type Binding<'a> = (usize, Option<&'a str>);
+
 /// Rewrite `compose` for environment `env` under compose project `project`,
 /// allocating its host ports in `registry` (see [`PortRegistry::allocate`]).
 ///
 /// * Every published (or to-be-published) container port gets a stable host
 ///   port from `range`; `host_ip` and protocol are kept. Ports become long
-///   syntax.
+///   syntax. Entries that publish one container port on different `host_ip`s
+///   share its host port. An entry whose address another entry for the same
+///   container port already covers (the same one, `0.0.0.0` or `::` for its
+///   family, or no `host_ip` at all) is dropped, with its extra fields.
 /// * Services with `network_mode: host` keep their ports (they cannot be
 ///   remapped) and produce a warning.
 /// * `container_name` gets a `-<project>` suffix; explicitly named volumes and
@@ -408,37 +415,50 @@ pub fn plan(
             let Some(svc) = services.get_mut(&name).and_then(Value::as_object_mut) else {
                 continue;
             };
+            // One container port is one key with one host port, however often
+            // it is published (`8080:80` and `8081:80`). Emit it once per
+            // address: Docker can't bind the same address and port twice, but
+            // `127.0.0.1` and `::1` can share a port number.
+            let flat: Vec<(u16, &PortEntry)> = entries
+                .iter()
+                .flat_map(|e| e.targets.iter().map(move |&t| (t, e)))
+                .collect();
+            let mut bindings: BTreeMap<(u16, &str), Vec<Binding>> = BTreeMap::new();
+            for (i, (t, e)) in flat.iter().enumerate() {
+                let same_port = bindings.entry((*t, &e.protocol)).or_default();
+                same_port.push((i, e.host_ip.as_deref()));
+            }
             let mut out = Vec::new();
-            // One container port published twice (`8080:80` and `8081:80`)
-            // is one key with one host port: emit it once, or Docker would
-            // bind the same host port twice.
-            let mut emitted = std::collections::BTreeSet::new();
-            for e in entries {
-                for t in e.targets {
-                    let key = PortKey {
+            for (i, &(t, e)) in flat.iter().enumerate() {
+                let key = PortKey {
+                    service: name.clone(),
+                    target: t,
+                    protocol: e.protocol.clone(),
+                };
+                let Some(&published) = lookup.get(&key) else {
+                    return Err(ComposeError::BadPort {
                         service: name.clone(),
-                        target: t,
-                        protocol: e.protocol.clone(),
-                    };
-                    let Some(&published) = lookup.get(&key) else {
-                        return Err(ComposeError::BadPort {
-                            service: name.clone(),
-                            spec: key.to_string(),
-                            reason: "no host port was allocated for it",
-                        });
-                    };
-                    if !emitted.insert(key) {
-                        continue;
-                    }
-                    let mut m = e.extra.clone();
-                    m.insert("target".into(), Value::from(t));
-                    m.insert("published".into(), Value::from(published.to_string()));
-                    m.insert("protocol".into(), Value::from(e.protocol.clone()));
-                    if let Some(ip) = &e.host_ip {
-                        m.insert("host_ip".into(), Value::from(ip.clone()));
-                    }
-                    out.push(Value::Object(m));
+                        spec: key.to_string(),
+                        reason: "no host port was allocated for it",
+                    });
+                };
+                let ip = e.host_ip.as_deref();
+                let same_port = bindings.get(&(t, e.protocol.as_str()));
+                // Of two bindings that cover each other, the earlier one stays.
+                let covered = same_port.into_iter().flatten().any(|&(j, other)| {
+                    j != i && covers(other, ip) && (j < i || !covers(ip, other))
+                });
+                if covered {
+                    continue;
                 }
+                let mut m = e.extra.clone();
+                m.insert("target".into(), Value::from(t));
+                m.insert("published".into(), Value::from(published.to_string()));
+                m.insert("protocol".into(), Value::from(e.protocol.clone()));
+                if let Some(ip) = ip {
+                    m.insert("host_ip".into(), Value::from(ip));
+                }
+                out.push(Value::Object(m));
             }
             svc.insert("ports".into(), Value::Array(out));
         }
@@ -480,6 +500,21 @@ pub fn plan(
         ports,
         warnings,
     })
+}
+
+/// Whether publishing a port on host address `a` already publishes it on `b`.
+/// No address means every address; an unspecified one (`0.0.0.0`, `::`) means
+/// every address of its own family. Text that is no IP only covers itself.
+fn covers(a: Option<&str>, b: Option<&str>) -> bool {
+    let (a, b) = match (a, b) {
+        (None, _) => return true,
+        (Some(_), None) => return false,
+        (Some(a), Some(b)) => (a, b),
+    };
+    match (a.parse::<IpAddr>(), b.parse::<IpAddr>()) {
+        (Ok(a), Ok(b)) => a == b || (a.is_unspecified() && a.is_ipv4() == b.is_ipv4()),
+        _ => a == b,
+    }
 }
 
 /// `name` scoped to `project`: `<project>_<name>`, re-prefixing a name that
@@ -970,6 +1005,62 @@ mod tests {
         assert_eq!(ports.len(), 2);
         assert_eq!(plan.ports.len(), 2);
         assert!(parse_port_range("1000-2023").is_ok());
+    }
+
+    #[test]
+    fn one_container_port_on_several_addresses() {
+        // Input host IPs for `web:80`, and the ones still published.
+        type Ips = &'static [Option<&'static str>];
+        const V4: Option<&str> = Some("127.0.0.1");
+        const V6: Option<&str> = Some("::1");
+        const ANY4: Option<&str> = Some("0.0.0.0");
+        const ANY6: Option<&str> = Some("::");
+        const NAME: Option<&str> = Some("host");
+        let cases: [(Ips, Ips); 9] = [
+            (&[V4, V6], &[V4, V6]),
+            (&[V4, None], &[None]),
+            (&[None, V4], &[None]),
+            (&[ANY4, V6], &[ANY4, V6]),
+            (&[V4, ANY4, V6, ANY6], &[ANY4, ANY6]),
+            (&[V4, V4], &[V4]),
+            (&[V6, Some("0:0:0:0:0:0:0:1")], &[V6]),
+            (&[NAME, V4, NAME], &[NAME, V4]),
+            (&[None, None], &[None]),
+        ];
+        for (input, want) in cases {
+            let ports: Vec<Value> = input
+                .iter()
+                .map(|ip| json!({"target": 80, "host_ip": ip}))
+                .collect();
+            let compose = json!({"services": {"web": {"ports": ports}}});
+            let mut reg = PortRegistry::default();
+            let plan = up(&mut reg, &compose, "main", PortRange::default()).unwrap();
+            assert_eq!(plan.ports.len(), 1, "{input:?}");
+            let published = json!(plan.ports[0].published.to_string());
+            let out = plan.compose["services"]["web"]["ports"].as_array().unwrap();
+            let ips: Vec<_> = out.iter().map(|p| p["host_ip"].as_str()).collect();
+            assert_eq!(ips, want, "{input:?}");
+            assert!(out.iter().all(|p| p["published"] == published), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn a_covered_port_of_a_range_is_dropped_alone() {
+        // Shrunk from tests/property_env_ports.rs: port 80 stayed on
+        // 127.0.0.1 only, although the second entry publishes it everywhere.
+        let compose = json!({"services": {"web": {"ports": ["127.0.0.1:8080-8082:80-82", 80]}}});
+        let mut reg = PortRegistry::default();
+        let plan = up(&mut reg, &compose, "main", PortRange::default()).unwrap();
+        let out = plan.compose["services"]["web"]["ports"].as_array().unwrap();
+        let got: Vec<_> = out
+            .iter()
+            .map(|p| (p["target"].as_u64(), p["host_ip"].as_str()))
+            .collect();
+        let local = Some("127.0.0.1");
+        assert_eq!(
+            got,
+            [(Some(81), local), (Some(82), local), (Some(80), None)]
+        );
     }
 
     #[test]
