@@ -963,6 +963,7 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
     let mut out = Vec::new();
     broken_references(files, opaque, &mut out);
+    broken_enum_members(files, opaque, &mut out);
     dropped_definitions(files, opaque, &mut out);
     for f in files {
         broken_imports(f, context.rebound_imports, &mut out);
@@ -977,18 +978,26 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     out
 }
 
-/// Check 1: uses of a symbol that one side renamed or deleted.
+/// Check 1: uses of a symbol that one side renamed or deleted. A name whose
+/// base definitions are all TypeScript enum members is left to
+/// [`broken_enum_members`], which knows `E.B` from an unrelated `B`.
 fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let defined = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
     let base_names: BTreeSet<&str> = files
         .iter()
         .flat_map(|f| f.simple[BASE].iter().map(String::as_str))
         .collect();
+    let base_enums: OnceCell<Vec<Option<TsEnums>>> = OnceCell::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
         for &name in &base_names {
             let gone = !defined(x, name) && defined(y, name) && !defined(MERGED, name);
             if !gone || opaque.iter().any(|text| mentions(text, name)) {
+                continue;
+            }
+            let enums =
+                base_enums.get_or_init(|| files.iter().map(|f| file_enums(f, BASE)).collect());
+            if only_enum_members(files, enums, name) {
                 continue;
             }
             // Identifier scans happen here, lazily. A file whose scan fails
@@ -1015,6 +1024,292 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
                         message: format!(
                             "`{name}` was renamed or deleted by {}, but {} added {extra} \
                              use{} of it that the merge kept",
+                            side.name(),
+                            side.other().name(),
+                            if extra == 1 { "" } else { "s" },
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// The enums one version of a TypeScript file declares, at any depth: plain,
+/// `const`, `declare` and exported ones.
+#[derive(Default)]
+struct TsEnums<'a> {
+    names: HashSet<&'a str>,
+    /// (enum, member) pairs; a string-named member without its quotes.
+    members: HashSet<(&'a str, &'a str)>,
+}
+
+/// The enums version `v` of `f` declares; none for another language. `None`
+/// if they are unknown: no tree, or an enum with a syntax error.
+fn file_enums<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<TsEnums<'a>> {
+    let src = f.src[v];
+    if !matches!(f.lang, Language::TypeScript | Language::Tsx) || !src.contains("enum") {
+        return Some(TsEnums::default());
+    }
+    ts_enums(f.trees[v].as_deref()?, src)
+}
+
+fn ts_enums<'a>(tree: &Tree, src: &'a str) -> Option<TsEnums<'a>> {
+    let mut out = TsEnums::default();
+    let mut broken = false;
+    walk(tree, |node| {
+        if node.kind() != "enum_declaration" {
+            return;
+        }
+        broken |= node.has_error();
+        let (Some(name), Some(body)) = (
+            node_field(node, "name", src),
+            node.child_by_field_name("body"),
+        ) else {
+            return;
+        };
+        out.names.insert(name);
+        let mut c = body.walk();
+        for child in body.named_children(&mut c) {
+            let key = match child.kind() {
+                "enum_assignment" => child.child_by_field_name("name"),
+                _ => Some(child),
+            };
+            if let Some(member) = key.and_then(|k| enum_member_name(k, src)) {
+                out.members.insert((name, member));
+            }
+        }
+    });
+    (!broken).then_some(out)
+}
+
+fn node_field<'a>(node: Node, field: &str, src: &'a str) -> Option<&'a str> {
+    src.get(node.child_by_field_name(field)?.byte_range())
+}
+
+/// The name an enum member's name node gives it: `B`, `'B'` or `['B']`.
+fn enum_member_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    match node.kind() {
+        "property_identifier" => src.get(node.byte_range()),
+        "string" => plain_string(node, src),
+        "computed_property_name" => node.named_child(0).and_then(|n| plain_string(n, src)),
+        _ => None,
+    }
+}
+
+/// The value of a non-empty string literal without escapes.
+fn plain_string<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    if node.kind() != "string" {
+        return None;
+    }
+    let text = src.get(node.byte_range())?;
+    let inner = text.get(1..text.len().checked_sub(1)?)?;
+    (!inner.is_empty() && !inner.contains('\\')).then_some(inner)
+}
+
+/// Whether every base definition of `name` is a member of a TypeScript enum
+/// (`enums`: each file's base enums). The parser makes members entities only
+/// in some enums, so the name-only rule can't judge them.
+fn only_enum_members(files: &[FileAnalysis], enums: &[Option<TsEnums>], name: &str) -> bool {
+    files.iter().zip(enums).all(|(f, enums)| {
+        if !f.simple[BASE].contains(name) {
+            return true;
+        }
+        let Some(enums) = enums else {
+            return false;
+        };
+        f.entities[BASE]
+            .iter()
+            .filter(|e| is_definition(e))
+            .map(|e| strip_dup_suffix(&e.name))
+            .filter(|n| simple_name(n) == Some(name))
+            .all(|n| {
+                n.rsplit_once('.').is_some_and(|(container, member)| {
+                    let owner = container.rsplit(['.', '/']).next().unwrap_or(container);
+                    enums.members.contains(&(strip_dup_suffix(owner), member))
+                })
+            })
+    })
+}
+
+/// How often `tree` uses member `B` of enum `E` (`key`): `E.B` and `E['B']`,
+/// also in a type, where `E` is the enum the file declares or imports, under
+/// its local name, or `ns.E` for a namespace the file imports or declares.
+/// With `bare`, also a plain `B` inside the body of `E` itself (`C = B | 4`).
+fn ts_enum_uses(tree: &Tree, src: &str, key: (&str, &str), bare: bool) -> usize {
+    let (name, member) = key;
+    if !src.contains(member) {
+        return 0;
+    }
+    let text = |n: Node| src.get(n.byte_range());
+    let mut locals: HashSet<&str> = HashSet::new();
+    let mut spaces: HashSet<&str> = HashSet::new();
+    walk(tree, |node| match node.kind() {
+        "enum_declaration" if node_field(node, "name", src) == Some(name) => {
+            locals.insert(name);
+        }
+        "import_clause" => {
+            let mut c = node.walk();
+            let default = node
+                .named_children(&mut c)
+                .find(|n| n.kind() == "identifier");
+            if default.and_then(text) == Some(name) {
+                locals.insert(name);
+            }
+        }
+        "import_specifier" if node_field(node, "name", src) == Some(name) => {
+            locals.extend(node_field(node, "alias", src).or(Some(name)));
+        }
+        "namespace_import" => {
+            let mut c = node.walk();
+            let id = node
+                .named_children(&mut c)
+                .find(|n| n.kind() == "identifier");
+            spaces.extend(id.and_then(text));
+        }
+        "internal_module" => spaces.extend(node_field(node, "name", src)),
+        _ => {}
+    });
+    if locals.is_empty() && spaces.is_empty() {
+        return 0;
+    }
+    let is_enum = |node: Option<Node>| {
+        node.is_some_and(|n| match n.kind() {
+            "identifier" => text(n).is_some_and(|t| locals.contains(t)),
+            "member_expression" | "nested_identifier" => {
+                node_field(n, "property", src) == Some(name)
+                    && node_field(n, "object", src).is_some_and(|o| spaces.contains(o))
+            }
+            _ => false,
+        })
+    };
+    let mut uses = 0;
+    let mut own_body = 0..0;
+    walk(tree, |node| {
+        let used = match node.kind() {
+            "member_expression" => {
+                node_field(node, "property", src) == Some(member)
+                    && is_enum(node.child_by_field_name("object"))
+            }
+            "subscript_expression" => {
+                node.child_by_field_name("index")
+                    .and_then(|i| plain_string(i, src))
+                    == Some(member)
+                    && is_enum(node.child_by_field_name("object"))
+            }
+            "nested_type_identifier" => {
+                node_field(node, "name", src) == Some(member)
+                    && is_enum(node.child_by_field_name("module"))
+            }
+            "enum_declaration" => {
+                if node_field(node, "name", src) == Some(name) {
+                    own_body = node
+                        .child_by_field_name("body")
+                        .map_or(0..0, |b| b.byte_range());
+                }
+                false
+            }
+            // Member names are property identifiers: this is in a value.
+            "identifier" => {
+                bare && own_body.contains(&node.start_byte()) && text(node) == Some(member)
+            }
+            _ => false,
+        };
+        uses += usize::from(used);
+    });
+    uses
+}
+
+/// Whether a namespace called `name` (which TypeScript merges with an enum of
+/// that name) mentions `member`, and so may export it.
+fn namespace_mentions(tree: &Tree, src: &str, name: &str, member: &str) -> bool {
+    let mut found = false;
+    walk(tree, |node| {
+        found = found
+            || (matches!(node.kind(), "internal_module" | "module")
+                && node_field(node, "name", src).and_then(|n| n.rsplit('.').next()) == Some(name)
+                && node_field(node, "body", src).is_some_and(|b| mentions(b, member)));
+    });
+    found
+}
+
+/// Check 1, for TypeScript enum members: one side removed `B` from enum `E`,
+/// which stays, and the other side added a use of it ([`ts_enum_uses`]).
+/// The parser keeps an enum with implicit values whole, so
+/// [`broken_references`] sees no `B` there, and it could not tell `E.B` from
+/// another `B` anyway (bead yonk-zdx9t).
+///
+/// A removed enum is that rule's to report. An imported `E` is matched by
+/// name, not by the module it comes from: two enums of one name count as one.
+fn broken_enum_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let may_lose = |f: &FileAnalysis| {
+        matches!(f.lang, Language::TypeScript | Language::Tsx)
+            && f.src[BASE] != f.src[MERGED]
+            && f.src[BASE].contains("enum")
+    };
+    if !files.iter().any(may_lose) {
+        return;
+    }
+    let mut enums: [TsEnums; 4] = Default::default();
+    for f in files {
+        for (v, all) in enums.iter_mut().enumerate() {
+            let Some(e) = file_enums(f, v) else {
+                return; // Unknown members: report nothing.
+            };
+            all.names.extend(e.names);
+            all.members.extend(e.members);
+        }
+    }
+    let has = |v: usize, key: &(&str, &str)| enums[v].members.contains(key);
+    let base: BTreeSet<(&str, &str)> = enums[BASE]
+        .members
+        .iter()
+        .filter(|key| !has(MERGED, key) && enums[MERGED].names.contains(key.0))
+        .copied()
+        .collect();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        for &key in &base {
+            let (name, member) = key;
+            if has(x, &key) || !has(y, &key) || !enums[x].names.contains(name) {
+                continue;
+            }
+            let elsewhere = opaque
+                .iter()
+                .any(|text| mentions(text, name) && mentions(text, member))
+                || files.iter().any(|f| {
+                    f.trees[MERGED]
+                        .as_deref()
+                        .is_some_and(|t| namespace_mentions(t, f.src[MERGED], name, member))
+                });
+            if elsewhere {
+                continue;
+            }
+            for f in files.iter().filter(|f| {
+                matches!(
+                    f.lang,
+                    Language::TypeScript | Language::Tsx | Language::JavaScript
+                )
+            }) {
+                let (Some(merged), Some(removing)) =
+                    (f.trees[MERGED].as_deref(), f.trees[x].as_deref())
+                else {
+                    continue;
+                };
+                // A `B` the file binds itself is what a bare `B` means.
+                let bare = !f.simple[MERGED].contains(member)
+                    && f.imported(MERGED).is_some_and(|i| !i.contains(member));
+                let extra = ts_enum_uses(merged, f.src[MERGED], key, bare)
+                    .saturating_sub(ts_enum_uses(removing, f.src[x], key, bare));
+                if extra > 0 {
+                    out.push(Finding {
+                        path: f.path.map(str::to_string),
+                        kind: FindingKind::BrokenReference,
+                        symbol: member.to_string(),
+                        side: Some(side),
+                        message: format!(
+                            "`{name}.{member}` was renamed or deleted by {}, but {} added \
+                             {extra} use{} of it that the merge kept",
                             side.name(),
                             side.other().name(),
                             if extra == 1 { "" } else { "s" },
