@@ -10,10 +10,12 @@
 //! * Content: every function and method with at least one normalised
 //!   token. [`super::DupesOptions::min_tokens`] is applied on load, so one
 //!   cache serves every `--min-tokens`.
-//! * Format: compact little-endian binary behind a magic, a format version
-//!   and a *probe*: the fingerprint of a fixed snippet. When the
-//!   fingerprinting algorithm changes, the probe changes and the old cache
-//!   is ignored instead of returning stale prints.
+//! * Format: compact little-endian binary behind a magic, a format version,
+//!   a *probe* and a checksum of everything after it. The probe is the
+//!   fingerprint of a fixed snippet: when the fingerprinting algorithm
+//!   changes, the probe changes and the old cache is ignored instead of
+//!   returning stale prints. The checksum rejects a damaged file that would
+//!   still parse, as other prints than were stored.
 //! * Writes are atomic (temp file + rename); a concurrent writer simply
 //!   wins. A missing, truncated or corrupt cache is ignored, never an error.
 //! * Size is bounded: past [`MAX_ENTRIES`] blobs, entries not used by the
@@ -32,7 +34,7 @@ pub const FILE_NAME: &str = "dupes-cache.v1";
 pub const MAX_ENTRIES: usize = 20_000;
 
 const MAGIC: &[u8; 8] = b"YONKDUPC";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// One function of a cached blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,22 +210,39 @@ fn kind_code(k: EntityKind) -> u8 {
     }
 }
 
-/// Serialize entries (any order).
+/// Checksum of the entries. Each step is a bijection of `h` for a given word
+/// and of the word for a given `h`, so damage within one 8-byte word (any
+/// flipped byte) always changes the result.
+fn checksum(body: &[u8]) -> u64 {
+    let mut h = super::FNV_OFFSET ^ body.len() as u64;
+    for chunk in body.chunks(8) {
+        let mut word = [0; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        h = (h ^ u64::from_le_bytes(word))
+            .wrapping_mul(super::FNV_PRIME)
+            .rotate_left(29);
+    }
+    h
+}
+
+/// Serialize entries (any order). An entry with a key or name too long for
+/// its `u16` length is left out: a miss is safe, a cut name is not.
 pub fn encode<'a>(entries: impl Iterator<Item = (&'a str, &'a [CachedFn])>, probe: u64) -> Vec<u8> {
-    let entries: Vec<_> = entries.collect();
+    let fits = |s: &str| s.len() <= usize::from(u16::MAX);
+    let entries: Vec<_> = entries
+        .filter(|(key, fns)| fits(key) && fns.iter().all(|f| fits(&f.name)))
+        .collect();
     let mut out = Vec::with_capacity(64 + entries.len() * 128);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT.to_le_bytes());
     out.extend_from_slice(&probe.to_le_bytes());
+    let sum_at = out.len();
+    out.extend_from_slice(&[0; 8]); // the checksum, filled in below
+    let body_at = out.len();
     out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
     let put_str = |out: &mut Vec<u8>, s: &str| {
-        // Names are short; a longer one is cut at a char boundary.
-        let mut n = s.len().min(u16::MAX as usize);
-        while !s.is_char_boundary(n) {
-            n -= 1;
-        }
-        out.extend_from_slice(&(n as u16).to_le_bytes());
-        out.extend_from_slice(&s.as_bytes()[..n]);
+        out.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
     };
     for (key, fns) in entries {
         put_str(&mut out, key);
@@ -241,6 +260,8 @@ pub fn encode<'a>(entries: impl Iterator<Item = (&'a str, &'a [CachedFn])>, prob
             }
         }
     }
+    let sum = checksum(&out[body_at..]);
+    out[sum_at..body_at].copy_from_slice(&sum.to_le_bytes());
     out
 }
 
@@ -280,6 +301,10 @@ impl<'a> Reader<'a> {
 pub fn decode(bytes: &[u8], probe: u64) -> Option<Vec<(String, Vec<CachedFn>)>> {
     let mut r = Reader { buf: bytes };
     if r.take(MAGIC.len())? != MAGIC || r.u32()? != FORMAT || r.u64()? != probe {
+        return None;
+    }
+    // Before anything is allocated from what the body claims.
+    if r.u64()? != checksum(r.buf) {
         return None;
     }
     let count = r.u32()? as usize;
@@ -357,6 +382,85 @@ mod tests {
     }
 
     #[test]
+    fn any_flipped_byte_is_rejected() {
+        let fns = fingerprint_all(Language::TypeScript, SRC);
+        let bytes = encode([("abc", &fns[..]), ("é", &[][..])].into_iter(), 7);
+        for at in 0..bytes.len() {
+            for mask in [1, 0x80, 0xff] {
+                let mut bad = bytes.clone();
+                bad[at] ^= mask;
+                assert!(decode(&bad, 7).is_none(), "byte {at} ^ {mask:#x}");
+            }
+        }
+    }
+
+    /// Shrunk by `tests/property_dupes_cache.rs`: without a checksum, one
+    /// flipped bit in a shingle gave another fingerprint.
+    #[test]
+    fn flipped_bit_in_a_shingle_is_rejected() {
+        let src = "function a(a, b) {\n  return a;\n}\n";
+        let fns = fingerprint_all(Language::TypeScript, src);
+        let shingles = &fns[0].print.shingles;
+        let mut bytes = encode([("a0", &fns[..])].into_iter(), 7);
+        // The shingles of the only function end the file.
+        let at = bytes.len() - 8 * shingles.len();
+        assert_eq!(bytes[at..at + 8], shingles[0].to_le_bytes());
+        bytes[at] ^= 1;
+        assert!(decode(&bytes, 7).is_none());
+    }
+
+    #[test]
+    fn absurd_counts_are_rejected() {
+        const HUGE: [u8; 4] = u32::MAX.to_le_bytes();
+        const ONE: [u8; 4] = 1u32.to_le_bytes();
+        // Key "k"; function "f": kind, lines, exact hash and tokens all 0.
+        let key: &[u8] = b"\x01\0k";
+        let function: &[u8] = &[&b"\x01\0f"[..], &[0; 21]].concat();
+        let file = |body: &[u8]| {
+            let mut bytes = encode(std::iter::empty(), 7);
+            bytes.truncate(20);
+            bytes.extend_from_slice(&checksum(body).to_le_bytes());
+            bytes.extend_from_slice(body);
+            bytes
+        };
+        // The hand-made layout is right: with sane counts it decodes.
+        let sane = [&ONE[..], key, &ONE, function, &[0; 4]].concat();
+        assert_eq!(decode(&file(&sane), 7).expect("decodes")[0].1.len(), 1);
+        for (what, body) in [
+            ("entries", HUGE.to_vec()),
+            ("entries, one there", [&HUGE[..], key, &[0; 4]].concat()),
+            ("functions", [&ONE[..], key, &HUGE].concat()),
+            (
+                "shingles",
+                [&ONE[..], key, &ONE, function, &HUGE, &[0; 8]].concat(),
+            ),
+        ] {
+            assert!(decode(&file(&body), 7).is_none(), "{what}");
+        }
+    }
+
+    #[test]
+    fn overlong_names_are_not_cached() {
+        let fns = fingerprint_all(Language::TypeScript, SRC);
+        let named = |name: String| {
+            let mut fns = fns.clone();
+            fns[1].name = name;
+            fns
+        };
+        let long = "é".repeat(35_000);
+        let limit = "k".repeat(usize::from(u16::MAX));
+        let (bad, edge) = (named(long.clone()), named(limit.clone()));
+        let entries = [
+            ("long name", &bad[..]),
+            (&long, &fns),
+            (&limit, &edge),
+            ("ok", &fns),
+        ];
+        let back = decode(&encode(entries.into_iter(), 7), 7).expect("decodes");
+        assert_eq!(back, [(limit.clone(), edge), ("ok".to_string(), fns)]);
+    }
+
+    #[test]
     fn save_and_load_through_the_file() {
         let path = tmp("file");
         let fns = Arc::new(fingerprint_all(Language::TypeScript, SRC));
@@ -372,7 +476,7 @@ mod tests {
         assert_eq!(again.get("oid1").as_deref(), Some(&*fns));
 
         // A corrupt file is an empty cache, and is replaced on save.
-        std::fs::write(&path, b"YONKDUPC\x01\0\0\0broken").unwrap();
+        std::fs::write(&path, b"YONKDUPC\x02\0\0\0broken").unwrap();
         let broken = Cache::load(path.clone());
         assert!(broken.is_empty());
         broken.put("oid2", fns);
