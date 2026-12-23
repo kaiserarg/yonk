@@ -83,13 +83,14 @@ impl Lang {
 }
 
 /// One item of `f`'s body.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Item {
     Code(String),
     Comment(String),
     Blank,
     /// A multi-line string: per content line its indentation level and text
-    /// (level `None`: an empty line). `added` by the editing side.
+    /// (level `None`: an empty line). `added` by the editing side. Without
+    /// a name it stands alone, like a docstring.
     Str {
         name: String,
         lines: Vec<(Option<usize>, String)>,
@@ -137,7 +138,11 @@ impl File {
         } else {
             ""
         };
-        let mut s = format!("{name} = {q}open");
+        let mut s = if name.is_empty() {
+            format!("{q}open")
+        } else {
+            format!("{name} = {q}open")
+        };
         for (level, text) in lines {
             s.push('\n');
             if let Some(n) = level {
@@ -261,7 +266,7 @@ fn base() -> impl Strategy<Value = File> {
         any::<[bool; 6]>(),
         prop::option::weighted(0.45, 0usize..3),
         3usize..7,
-        prop::option::weighted(0.4, (0usize..6, string_lines())),
+        prop::option::weighted(0.4, (0usize..6, string_lines(), any::<bool>())),
         prop::option::weighted(0.3, 0usize..6),
         prop::option::weighted(0.3, 1usize..6),
     )
@@ -276,8 +281,8 @@ fn base() -> impl Strategy<Value = File> {
             if let Some(at) = comment {
                 body.insert(at.min(n), Item::Comment("note".into()));
             }
-            if let Some((at, lines)) = string {
-                let name = "s0".into();
+            if let Some((at, lines, bare)) = string {
+                let name = if bare { "" } else { "s0" }.into();
                 let added = false;
                 body.insert(at.min(n), Item::Str { name, lines, added });
             }
@@ -296,6 +301,40 @@ fn base() -> impl Strategy<Value = File> {
         })
 }
 
+type Edit = (u8, usize, Vec<(Option<usize>, String)>);
+
+fn an_edit() -> impl Strategy<Value = Edit> {
+    (0u8..6, any::<usize>(), string_lines())
+}
+
+/// Apply `edits` to `f`'s body.
+fn edit_all(f: &mut File, edits: Vec<Edit>) {
+    let old = f.body.clone();
+    for (op, at, lines) in edits {
+        edit(f, op, at, lines);
+    }
+    // A new string in the very place of base's, assigned to the same name,
+    // can't be told from an edit of base's: give it another name.
+    let place = |body: &[Item], added: bool| {
+        let i = body
+            .iter()
+            .position(|i| matches!(i, Item::Str { added: a, .. } if *a == added))?;
+        Some((body[..i].to_vec(), body[i + 1..].to_vec()))
+    };
+    if let (Some(was), Some(is)) = (place(&old, false), place(&f.body, true)) {
+        if was.0 == is.0 || was.1 == is.1 {
+            for item in &mut f.body {
+                if let Item::Str {
+                    name, added: true, ..
+                } = item
+                {
+                    *name = "s1".into();
+                }
+            }
+        }
+    }
+}
+
 /// Apply one edit to `f`'s body.
 fn edit(f: &mut File, op: u8, at: usize, lines: Vec<(Option<usize>, String)>) {
     let is_code = |i: &usize| matches!(f.body[*i], Item::Code(_));
@@ -309,6 +348,18 @@ fn edit(f: &mut File, op: u8, at: usize, lines: Vec<(Option<usize>, String)>) {
         3 => {
             let name = "s1".into();
             let added = true;
+            f.body.insert(slot, Item::Str { name, lines, added });
+        }
+        4 => {
+            // Base's string out, an unrelated one in, anywhere.
+            f.body.retain(|i| !matches!(i, Item::Str { .. }));
+            let mut lines = lines;
+            for (_, text) in &mut lines {
+                *text = text.replace("text", "fresh");
+            }
+            let name = ["", "s0", "s1"][at / 7 % 3].into();
+            let added = true;
+            let slot = at % (f.body.len() + 1);
             f.body.insert(slot, Item::Str { name, lines, added });
         }
         _ => {
@@ -368,7 +419,11 @@ fn cases() -> impl Strategy<Value = Case> {
         base(),
         1usize..3,
         prop::bool::weighted(0.75),
-        prop::option::weighted(0.85, (0u8..5, any::<usize>(), string_lines())),
+        prop_oneof![
+            1 => Just(vec![]),
+            4 => prop::collection::vec(an_edit(), 1),
+            1 => prop::collection::vec(an_edit(), 2),
+        ],
         prop::option::weighted(0.35, neighbours()),
     )
         .prop_map(|(base, w, unwrap, body, neighbour)| {
@@ -379,9 +434,7 @@ fn cases() -> impl Strategy<Value = Case> {
                 Some(old) => Some((old + w) % 3),
             };
             let mut edited = base.clone();
-            if let Some((op, at, lines)) = body {
-                edit(&mut edited, op, at, lines);
-            }
+            edit_all(&mut edited, body);
             edited.neighbour = neighbour;
             if known_bug(&base, &moved, neighbour) {
                 edited.neighbour = None;
@@ -533,7 +586,8 @@ fn check_clean(c: &Case, merged: &str, ctx: &str) -> Result<(), TestCaseError> {
         } = item
         {
             let s = c.edited.string(name, lines, true);
-            prop_assert_eq!(merged.matches(&s).count(), 1, "added string {}", ctx);
+            let want = c.edited.render().matches(&s).count();
+            prop_assert_eq!(merged.matches(&s).count(), want, "added string {}", ctx);
         }
     }
     // f itself is in the moving side's block.
@@ -614,7 +668,7 @@ proptest! {
     #[test]
     fn different_wrappers_conflict(
         base in base(),
-        body in prop::option::of((0u8..5, any::<usize>(), string_lines())),
+        body in prop::collection::vec(an_edit(), 0..3),
     ) {
         // The two sides' wrappers, each unlike base's.
         let pairs: &[(Option<usize>, Option<usize>)] = match base.wrapper {
@@ -628,9 +682,7 @@ proptest! {
             one.wrapper = x;
             let mut two = base.clone();
             two.wrapper = y;
-            if let Some((op, at, lines)) = body.clone() {
-                edit(&mut two, op, at, lines);
-            }
+            edit_all(&mut two, body.clone());
             let [b, one, two] = [&base, &one, &two].map(File::render);
             for (o, t) in [(&one, &two), (&two, &one)] {
                 let r = run(base.lang, &b, o, t)?;
