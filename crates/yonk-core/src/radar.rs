@@ -15,8 +15,9 @@
 //!    straight from the worktree.
 //! 3. [`entity_changes`] parses base and theirs once each and compares
 //!    entities by identity (kind + name), so edits to different functions
-//!    of one file are not reported. Interstitial edits (comments, imports
-//!    outside entities) only count when the whole file was asked about.
+//!    of one file are not reported. Edits that change no entity (comments
+//!    between them, a reorder) are one file-level change, and only when the
+//!    whole file was asked about.
 //!
 //! When the file cannot be split into entities (unsupported language, syntax
 //! error, binary), radar reports a file-level change instead: a missed
@@ -187,12 +188,23 @@ pub fn kind_name(kind: EntityKind) -> &'static str {
 }
 
 /// Whether entity `name` is covered by the queried `symbol`: the same name,
-/// or a member of it (`Class.method` under `Class`).
+/// a repeat of it (the parser names a second overload of `f` `f#2`), or a
+/// member of either (`Class.method` under `Class`).
 fn covers(symbol: &str, name: &str) -> bool {
-    name == symbol
-        || name
-            .strip_prefix(symbol)
-            .is_some_and(|rest| rest.starts_with('.'))
+    let Some(rest) = name.strip_prefix(symbol) else {
+        return false;
+    };
+    let rest = match rest.strip_prefix('#') {
+        Some(n) => {
+            let tail = n.trim_start_matches(|c: char| c.is_ascii_digit());
+            if tail.len() == n.len() {
+                return false; // `#` without a number
+            }
+            tail
+        }
+        None => rest,
+    };
+    rest.is_empty() || rest.starts_with('.')
 }
 
 /// Entities of one side of a file, keyed by (kind name, entity name).
@@ -229,7 +241,8 @@ pub fn entity_label<'a>(
 /// Entities of `path` that differ between `base` and `theirs` (`None` =
 /// the file does not exist on that side), optionally only those covered by
 /// `symbol`. Falls back to one file-level change when the file can't be
-/// split into entities on either side.
+/// split into entities on either side, or when the whole file was asked
+/// about and it differs but no entity does.
 pub fn entity_changes(
     path: &str,
     base: Option<&[u8]>,
@@ -274,22 +287,17 @@ pub fn entity_changes(
     };
     let index = |src: &'_ str, ents: &[crate::Entity]| {
         let mut map: EntityMap = BTreeMap::new();
-        let mut inter = Vec::new();
-        for e in ents {
+        for e in ents.iter().filter(|e| e.kind != EntityKind::Interstitial) {
             let text = src.get(e.span.clone()).unwrap_or_default().to_string();
-            if e.kind == EntityKind::Interstitial {
-                inter.push(text);
-            } else {
-                map.entry((kind_name(e.kind), e.name.clone()))
-                    .or_insert_with(|| (e.kind, Vec::new()))
-                    .1
-                    .push(text);
-            }
+            map.entry((kind_name(e.kind), e.name.clone()))
+                .or_insert_with(|| (e.kind, Vec::new()))
+                .1
+                .push(text);
         }
-        (map, inter)
+        map
     };
-    let (base_map, base_inter) = index(&base_src, &base_ents);
-    let (their_map, their_inter) = index(&their_src, &their_ents);
+    let base_map = index(&base_src, &base_ents);
+    let their_map = index(&their_src, &their_ents);
 
     let keys: BTreeSet<&(&'static str, String)> = base_map.keys().chain(their_map.keys()).collect();
     let mut out = Vec::new();
@@ -328,15 +336,10 @@ pub fn entity_changes(
             theirs: t.map(|v| v.join("")),
         });
     }
-    // Edits between entities matter only when the whole file was asked about.
-    if symbol.is_none() && out.is_empty() && base_inter != their_inter {
-        out.push(EntityChange {
-            name: None,
-            kind: None,
-            label: None,
-            change: ChangeKind::File,
-            theirs: Some(their_src),
-        });
+    // The file differs but no entity does (comments, a reorder, a file with
+    // no entities): that matters only when the whole file was asked about.
+    if symbol.is_none() && out.is_empty() {
+        return file_level();
     }
     out
 }
@@ -832,7 +835,36 @@ mod tests {
                 vec![(None, ChangeKind::File)],
             ),
         ];
-        for (path, base, theirs, sym, want) in cases {
+        let swapped = "function bar() {\n  return 2;\n}\n\nfunction foo() {\n  return 1;\n}\n";
+        let overloads = "class K {\n  m() { return 1; }\n\n  m() { return 2; }\n}\n";
+        let second = overloads.replace("return 2", "return 3");
+        let file = |change| vec![(None, change)];
+        let more: Vec<Case> = vec![
+            // No entity on either side: still added or deleted, never empty.
+            ("a.py", None, Some("# x\n"), None, file(ChangeKind::Added)),
+            ("a.py", Some("# x\n"), None, None, file(ChangeKind::Deleted)),
+            ("a.py", None, Some(""), None, file(ChangeKind::Added)),
+            ("a.py", Some(""), None, None, file(ChangeKind::Deleted)),
+            ("a.py", None, Some("# x\n"), Some("f"), vec![]),
+            // A reorder with the same gaps.
+            (
+                "a.ts",
+                Some(BASE),
+                Some(swapped),
+                None,
+                file(ChangeKind::File),
+            ),
+            ("a.ts", Some(BASE), Some(swapped), Some("foo"), vec![]),
+            // The second `K.m` is named `K.m#2`.
+            (
+                "a.ts",
+                Some(overloads),
+                Some(&second),
+                Some("K.m"),
+                vec![(Some("K.m#2"), ChangeKind::Modified)],
+            ),
+        ];
+        for (path, base, theirs, sym, want) in cases.into_iter().chain(more) {
             let got = entity_changes(
                 path,
                 base.map(str::as_bytes),
@@ -840,6 +872,10 @@ mod tests {
                 sym,
             );
             assert_eq!(names(&got), want, "{path} {sym:?} {theirs:?}");
+            for c in got {
+                let gone = c.change == ChangeKind::Deleted;
+                assert_eq!(c.theirs.is_none(), gone, "{path} {sym:?} {theirs:?}");
+            }
         }
     }
 
@@ -922,6 +958,26 @@ mod tests {
         );
         assert!(got.is_empty());
         assert!(covers("A", "A.m") && !covers("A", "AB.m") && !covers("A.m", "A"));
+    }
+
+    #[test]
+    fn symbol_covers_its_repeats() {
+        for (symbol, name, want) in [
+            ("f", "f#2", true),
+            ("f", "f#12", true),
+            ("K.m", "K.m#2", true),
+            ("K", "K#2.m", true),
+            ("K", "K.m#2", true),
+            ("f#2", "f#2", true),
+            ("f", "f1", false),
+            ("f", "f#", false),
+            ("f", "f#x", false),
+            ("f", "f#2x", false),
+            ("f#1", "f#12", false),
+            ("f#2", "f", false),
+        ] {
+            assert_eq!(covers(symbol, name), want, "{symbol} {name}");
+        }
     }
 
     #[test]
