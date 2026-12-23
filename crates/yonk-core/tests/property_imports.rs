@@ -167,9 +167,14 @@ impl File {
             Py => format!("\n\ndef {name}():\n    return call({args})\n"),
             Go => format!("\nfunc {name}() int {{\n\treturn call({args})\n}}\n"),
         };
+        // Go uses a package only as `name.X`; a bare name is something else.
+        let value = |used: &str| match self.lang {
+            Go => format!("{used}.New()"),
+            _ => used.to_owned(),
+        };
         let mut s = self.block();
         for (name, used, _) in self.added.iter().filter(|f| f.2) {
-            s.push_str(&function(name, used));
+            s.push_str(&function(name, &value(used)));
         }
         for id in 0..self.users {
             // A side that drops or renames an import updates its user.
@@ -179,12 +184,13 @@ impl File {
                 .filter(|i| i.id == Some(id))
                 .flat_map(|i| atoms(self.lang, &self.import_lines(i)))
                 .filter_map(|a| a.bound)
+                .map(|name| value(&name))
                 .collect();
             s.push_str(&function(&format!("u{id}"), &used.join(", ")));
         }
         s.push_str(&function("g", "0"));
         for (name, used, _) in self.added.iter().filter(|f| !f.2) {
-            s.push_str(&function(name, used));
+            s.push_str(&function(name, &value(used)));
         }
         s
     }
@@ -743,22 +749,14 @@ fn files(lang: Lang, case: &Case, narrow: bool) -> [File; 3] {
         // if `merge_imports` refuses (or isn't asked, as one side left the
         // block alone). Its own guard then catches a use of an import the
         // other side dropped, but not of one it re-aliased: `import m as r`
-        // still spells `m`. In Go it misses a package named `vN`, which
-        // `checks/imports.rs` takes for a major version (`k8s.io/api/core/v1`
-        // read as `core`). Those are bugs outside `imports.rs`,
-        // so leave out just those shapes; `set_merges_are_sound` keeps it.
+        // still spells `m`. That is a bug outside `imports.rs`, so leave out
+        // just that shape; `set_merges_are_sound` keeps it.
         if narrow && git_clean(b, o, t) {
             let kept = bound(&others);
             let spelled: BTreeSet<&str> = other
                 .split(|c: char| !(c.is_alphanumeric() || c == '_'))
                 .collect();
-            names.retain(|n| {
-                kept.contains(n)
-                    || match lang {
-                        Go => !["v1", "v2", "v3"].contains(n),
-                        _ => !spelled.contains(n),
-                    }
-            });
+            names.retain(|n| lang == Go || kept.contains(n) || !spelled.contains(n));
         }
         let names: Vec<&str> = names.into_iter().collect();
         for (n, &(op, index, sub, _)) in edits.iter().enumerate() {
@@ -766,6 +764,21 @@ fn files(lang: Lang, case: &Case, narrow: bool) -> [File; 3] {
                 let used = names[index % names.len()].to_owned();
                 f.added.push((format!("h_{p}{n}"), used, sub % 2 == 0));
             }
+        }
+        // Go rejects an unused import, and only a use tells whether
+        // `x.io/m/v2` is package `m` or `v2`, so use the ones this side added.
+        if narrow && lang == Go {
+            let added = f.imports.iter().filter(|i| {
+                i.id.is_none()
+                    && i.items[0].1.is_none()
+                    && i.module.starts_with("x.io/")
+                    && i.module.ends_with("/v2")
+            });
+            let users: Vec<_> = added
+                .enumerate()
+                .map(|(k, i)| (format!("w_{p}{k}"), go_name(&i.module).to_owned(), false))
+                .collect();
+            f.added.extend(users);
         }
     }
     if narrow && header_takes_over([&base, &ours, &theirs]) {
@@ -976,5 +989,130 @@ fn go_packages_named_like_a_version() {
     for [b, o, t] in &cases {
         assert_eq!(merge(Go, b, o, t), None, "{o}\n{t}");
         assert_eq!(merge(Go, b, t, o), None, "{o}\n{t}");
+    }
+}
+
+/// Go code with `imports` (an entry with a space has an alias), then
+/// `before`, `func g` and `after`.
+fn go_file(imports: &[&str], before: &str, after: &str) -> String {
+    let specs: String = imports
+        .iter()
+        .map(|i| match i.split_once(' ') {
+            Some((alias, path)) => format!("\t{alias} \"{path}\"\n"),
+            None => format!("\t\"{i}\"\n"),
+        })
+        .collect();
+    format!("package p\n\nimport (\n{specs})\n{before}\nfunc g() int {{\n\treturn 0\n}}\n{after}")
+}
+
+/// Ours drops an import whose path ends in `/vN` and theirs adds a use of the
+/// package: git is clean, the result doesn't compile.
+#[test]
+fn dropped_go_version_import_still_used() {
+    const CORE: &str = "k8s.io/api/core/v1";
+    // Imports that stay, the import ours drops, code in every version, the
+    // use theirs adds.
+    let cases: &[(&[&str], &str, &str, &str)] = &[
+        (&["fmt"], CORE, "", "v1.New()"),
+        (&["fmt"], "math/rand/v2", "", "rand.Int()"),
+        // `x.io/x/v1` is package `x`, so it doesn't bind `v1`.
+        (
+            &["x.io/x/v1"],
+            CORE,
+            "\nfunc a() {\n\tx.New()\n}\n",
+            "v1.New()",
+        ),
+        (
+            &["x.io/x/v1"],
+            "v1 k8s.io/api/core/v1",
+            "\nfunc a() {\n\tx := x.New()\n\tx.Run()\n}\n\nfunc b() {\n\tx.New()\n}\n",
+            "v1.New()",
+        ),
+        // The only use of the package is hidden by, or next to, its own name.
+        (
+            &["math/rand/v2"],
+            "v2 x.io/api/v2",
+            "\nfunc a() int {\n\trand := rand.New(src)\n\treturn rand.Int()\n}\n",
+            "v2.New()",
+        ),
+        (
+            &["x.io/x/v1"],
+            "v1 k8s.io/api/core/v1",
+            "\nfunc a() {\n\tx := x.New()\n\tx.Run()\n}\n",
+            "v1.New()",
+        ),
+        (
+            &["x.io/x/v1"],
+            "v1 k8s.io/api/core/v1",
+            "\nvar q = T{x: x.New()}\n",
+            "v1.New()",
+        ),
+        // Something else is called `core`.
+        (
+            &["fmt"],
+            CORE,
+            "\nfunc c(core T) int {\n\treturn core.Name\n}\n",
+            "v1.New()",
+        ),
+        (
+            &["fmt", "x.io/core"],
+            CORE,
+            "\nfunc c() {\n\tcore.Run()\n}\n",
+            "v1.New()",
+        ),
+    ];
+    for (stay, dropped, code, used) in cases {
+        let all = [*stay, &[*dropped]].concat();
+        let b = go_file(&all, code, "");
+        let o = go_file(stay, code, "");
+        let t = go_file(&all, code, &format!("\nfunc h() {{\n\t{used}\n}}\n"));
+        assert!(git_clean(&b, &o, &t), "{b}\n{t}");
+        assert_eq!(merge(Go, &b, &o, &t), None, "{b}\n{t}");
+        assert_eq!(merge(Go, &b, &t, &o), None, "{b}\n{t}");
+    }
+}
+
+/// Controls for the test above: nothing is lost, so nothing conflicts.
+#[test]
+fn dropped_go_version_import_not_needed() {
+    let core = &["fmt", "k8s.io/api/core/v1"][..];
+    let uses = |code: &str| format!("\nfunc h() {{\n\t{code}\n}}\n");
+    let rand_user = "\nfunc r() {\n\trand.Int()\n}\n";
+    // Imports and leading code of base (and theirs), those of ours, and the
+    // code theirs adds.
+    let cases = [
+        // Another import still binds the name.
+        (
+            (core, ""),
+            (&["fmt", "v1 k8s.io/api/apps/v1"][..], ""),
+            uses("v1.New()"),
+        ),
+        (
+            (core, ""),
+            (&["fmt", "k8s.io/api/apps/v1"][..], ""),
+            uses("v1.New()"),
+        ),
+        (
+            (&["fmt", "math/rand"][..], ""),
+            (&["fmt", "math/rand/v2"][..], ""),
+            uses("rand.Int()"),
+        ),
+        // The import was unused.
+        ((core, ""), (&["fmt"][..], ""), uses("fmt.Println()")),
+        // `v2` is a local; the import bound `rand`.
+        (
+            (&["fmt", "math/rand/v2"][..], rand_user),
+            (&["fmt"][..], ""),
+            uses("v2 := 1\n\tfmt.Println(v2)"),
+        ),
+    ];
+    for ((imports, code), (our_imports, our_code), added) in &cases {
+        let b = go_file(imports, code, "");
+        let o = go_file(our_imports, our_code, "");
+        let t = go_file(imports, code, added);
+        let want = go_file(our_imports, our_code, added);
+        assert!(git_clean(&b, &o, &t), "{o}\n{t}");
+        assert_eq!(merge(Go, &b, &o, &t).as_ref(), Some(&want), "{o}\n{t}");
+        assert_eq!(merge(Go, &b, &t, &o).as_ref(), Some(&want), "{o}\n{t}");
     }
 }
