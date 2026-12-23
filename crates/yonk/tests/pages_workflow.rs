@@ -106,6 +106,30 @@ fn pages_workflow_runs_vnu_and_lighthouse_on_the_built_site() {
     assert!(!build.contains("npx lhci") && !build.contains("npm install"));
 }
 
+/// yonk-q0ugl: the playground is built before the site, is required in it, and
+/// matches the CLI before anything is uploaded.
+#[test]
+fn pages_workflow_builds_and_tests_the_playground() {
+    let wf = read(".github/workflows/pages.yml");
+    let build = job_block(&wf, "build");
+    let steps = [
+        "targets: wasm32-unknown-unknown",
+        "cargo install wasm-bindgen-cli --version \"$version\" --locked",
+        "run: bash site/playground/build.sh",
+        "run: sh site/build.sh --out \"$RUNNER_TEMP/site\" --require-playground",
+        "run: node site/playground/test/compare.mjs --yonk target/debug/yonk --chrome google-chrome",
+        "uses: actions/upload-pages-artifact@v3",
+    ];
+    let mut last = 0;
+    for needle in steps {
+        let at = build
+            .find(needle)
+            .unwrap_or_else(|| panic!("build job lacks `{needle}`:\n{build}"));
+        assert!(at >= last, "build job runs `{needle}` out of order");
+        last = at;
+    }
+}
+
 /// The versions are exact, and the lockfile pins them (and everything they
 /// pull in), so a new release can't change the result.
 #[test]

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Yonk playground: semantic merge in your browser</title>
 <meta name="description" content="Paste base, ours and theirs and watch Yonk merge them function by function. Runs entirely in your browser (WebAssembly).">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="playground.css">
 </head>
 <body>
@@ -35,11 +36,11 @@
 <main>
   <div class="inputs">
     <label class="pane"><span class="pane-title">Base <small>(common ancestor)</small></span>
-      <textarea id="base" spellcheck="false" wrap="off"></textarea></label>
+      <textarea id="base" spellcheck="false"></textarea></label>
     <label class="pane"><span class="pane-title">Ours</span>
-      <textarea id="ours" spellcheck="false" wrap="off"></textarea></label>
+      <textarea id="ours" spellcheck="false"></textarea></label>
     <label class="pane"><span class="pane-title">Theirs</span>
-      <textarea id="theirs" spellcheck="false" wrap="off"></textarea></label>
+      <textarea id="theirs" spellcheck="false"></textarea></label>
   </div>
   <section class="result" aria-label="Merge result">
     <div class="pane-title">Merged
