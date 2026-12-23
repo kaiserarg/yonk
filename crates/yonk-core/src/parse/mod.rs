@@ -111,6 +111,14 @@ pub(crate) trait LanguagePack: Sync {
         None
     }
 
+    /// Whether the grammar only ends a top-level declaration at a newline,
+    /// so a valid file whose last line has none is a syntax error to it
+    /// (tree-sitter-go, for `type`, `const` and `var`). Such a source is
+    /// parsed as if it ended with one; the tree still fits the source.
+    fn needs_final_newline(&self) -> bool {
+        false
+    }
+
     /// The entity queries: push one [`Item`] per named top-level entity of
     /// the error-free tree rooted at `root`. Gaps become interstitials during
     /// tiling, so items need not cover the file, but they must not overlap.
@@ -777,13 +785,18 @@ fn with_parser<T>(
 fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<Item>), ParseError> {
     #[cfg(test)]
     tests::record_attempt(&grammar.language());
-    let tree =
-        with_parser(lang, grammar, |parser| bounded_parse(parser, src))?.map_err(|cancelled| {
-            match cancelled {
-                Some(Cancelled) => ParseError::Cancelled(lang),
-                None => ParseError::NoTree(lang),
-            }
-        })?;
+    let padded = (grammar.pack.needs_final_newline() && !src.is_empty() && !src.ends_with('\n'))
+        .then(|| format!("{src}\n"));
+    let input = padded.as_deref().unwrap_or(src);
+    let mut tree = with_parser(lang, grammar, |parser| bounded_parse(parser, input))?.map_err(
+        |cancelled| match cancelled {
+            Some(Cancelled) => ParseError::Cancelled(lang),
+            None => ParseError::NoTree(lang),
+        },
+    )?;
+    if padded.is_some() {
+        drop_added_newline(&mut tree, src);
+    }
     let root = tree.root_node();
     if root.has_error() {
         return Err(ParseError::Syntax {
@@ -794,6 +807,26 @@ fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<I
     let mut items = Vec::new();
     grammar.pack.collect(root, src, &mut items);
     Ok((tree, items))
+}
+
+/// Shrink a tree parsed from `src` plus a newline (see
+/// [`LanguagePack::needs_final_newline`]) back to `src`, so no node's range
+/// reaches past the source.
+fn drop_added_newline(tree: &mut Tree, src: &str) {
+    let row = src.bytes().filter(|&b| b == b'\n').count();
+    let column = src.len() - src.rfind('\n').map_or(0, |i| i + 1);
+    let end = tree_sitter::Point { row, column };
+    tree.edit(&tree_sitter::InputEdit {
+        start_byte: src.len(),
+        old_end_byte: src.len() + 1,
+        new_end_byte: src.len(),
+        start_position: end,
+        old_end_position: tree_sitter::Point {
+            row: row + 1,
+            column: 0,
+        },
+        new_end_position: end,
+    });
 }
 
 /// Limits on one tree-sitter parse (bead yonk-slg.43). tree-sitter calls
