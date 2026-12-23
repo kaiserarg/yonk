@@ -74,6 +74,17 @@ fn invalid_lines() {
             "boolean",
         ),
         ("main='m'\n[[step]]\nkind='env'\nkind='env'", 4, "duplicate"),
+        (
+            "main='m'\n[[step]]\nkind='check'\nstrict='true'",
+            4,
+            "boolean",
+        ),
+        (
+            "main='m'\n[[step]]\nkind='check'\nstrict=true\nstrict=false",
+            5,
+            "duplicate",
+        ),
+        ("strict=true", 1, "unknown key"),
         ("main='m'\n[[step]]\nreqired=false", 3, "unknown key"),
         ("main='m'\n[[step]]\nkind='run'\ncommand=' '", 4, "blank"),
         ("main='m'\n[[step]]\nkind='run'\ncommand=false", 4, "string"),
@@ -102,6 +113,38 @@ fn invalid_lines() {
             err.starts_with(&format!("line {line}: ")) && err.contains(fragment),
             "{input:?}: {err}"
         );
+    }
+}
+
+#[test]
+fn strict_is_parsed_on_a_check_step() {
+    for (steps, expected) in [
+        ("[[step]]\nkind='check'", vec![false]),
+        ("[[step]]\nkind='check'\nstrict=true", vec![true]),
+        ("[[step]]\nkind='check'\nstrict = false # c", vec![false]),
+        ("[[step]]\nstrict = true\nkind='check'", vec![true]),
+        (
+            "[[step]]\nkind='check'\n[[step]]\nkind='check'\nstrict=true",
+            vec![false, true],
+        ),
+    ] {
+        let c = Config::parse(&format!("main='m'\n{steps}")).unwrap();
+        let strict: Vec<bool> = c.steps.iter().map(|s| s.strict).collect();
+        assert_eq!(strict, expected, "{steps:?}");
+    }
+}
+#[test]
+fn strict_is_refused_on_other_kinds() {
+    for kind in ["claim", "env", "verify", "policy", "queue", "run"] {
+        let command = if kind == "run" { "command='x'" } else { "" };
+        for strict in [true, false] {
+            let input = format!("main='m'\n[[step]]\nkind='{kind}'\n{command}\nstrict={strict}");
+            let err = Config::parse(&input).unwrap_err().to_string();
+            assert!(
+                err.starts_with("line 5: ") && err.contains("only allowed for check"),
+                "{input:?}: {err}"
+            );
+        }
     }
 }
 

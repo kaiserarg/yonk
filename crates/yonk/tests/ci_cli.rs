@@ -338,6 +338,48 @@ fn a_function_both_sides_edited_fails_only_with_strict() {
     assert_eq!(code, 0, "{report}");
     let (code, report) = f.run(&["--head", "feature", "--strict"]);
     assert_eq!(code, 1, "{report}");
+
+    // The config can ask for it too; the flag tightens and never loosens it.
+    for (strict, flag, exit, status) in [
+        (true, false, 1, "failed"),
+        (false, false, 0, "passed"),
+        (false, true, 1, "failed"),
+        (true, true, 1, "failed"),
+    ] {
+        let step = format!("{CHECK}\nstrict = {strict}");
+        f.write(".yonk/ci.toml", &pipeline(&[&step]));
+        let mut args = vec!["--head", "feature"];
+        if flag {
+            args.push("--strict");
+        }
+        let (code, report) = f.run(&args);
+        assert_eq!(code, exit, "strict = {strict}, flag {flag}: {report}");
+        assert_eq!(statuses(&report), [status], "{report}");
+    }
+}
+
+#[test]
+fn plan_shows_strict() {
+    let strict = format!("{CHECK}\nstrict = true");
+    let f = Fixture::new(&pipeline(&[&strict, CHECK, VERIFY]));
+
+    let plan = f.yonk(&["ci", "plan"]);
+    assert!(plan.status.success(), "{}", text(&plan));
+    let shown = String::from_utf8_lossy(&plan.stdout);
+    let marked: Vec<bool> = shown
+        .lines()
+        .skip(1)
+        .map(|l| l.contains("strict"))
+        .collect();
+    assert_eq!(marked, [true, false, false], "{shown}");
+
+    let plan = f.yonk(&["ci", "plan", "--json"]);
+    assert!(plan.status.success(), "{}", text(&plan));
+    let doc: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(doc["steps"][0]["strict"], true, "{doc}");
+    for i in [1, 2] {
+        assert_eq!(doc["steps"][i].get("strict"), None, "{doc}");
+    }
 }
 
 #[test]

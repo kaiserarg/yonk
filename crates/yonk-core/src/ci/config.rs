@@ -15,6 +15,8 @@ pub struct StepConfig {
     pub name: String,
     pub required: bool,
     pub command: Option<String>,
+    /// `check` steps only: fail on any finding, both-edited ones included.
+    pub strict: bool,
     pub line: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -157,6 +159,14 @@ impl Table<'_> {
                 ))
             }
         }
+        let strict = match self.fields.get("strict") {
+            None => false,
+            Some((line, _)) if kind != StepKind::Check => {
+                return Err(invalid(*line, "strict only allowed for check"))
+            }
+            Some((_, Value::Bool(b))) => *b,
+            Some((line, _)) => return Err(invalid(*line, "strict must be a boolean")),
+        };
         let required = match self.fields.get("required") {
             None => true,
             Some((_, Value::Bool(b))) => *b,
@@ -167,6 +177,7 @@ impl Table<'_> {
             name: self.string("name")?.unwrap_or_else(|| kind.as_str().into()),
             required,
             command,
+            strict,
             line: self.header,
         })
     }
@@ -215,7 +226,7 @@ impl Config {
             let known = if steps.is_empty() {
                 matches!(key, "main" | "remote")
             } else {
-                matches!(key, "name" | "kind" | "command" | "required")
+                matches!(key, "name" | "kind" | "command" | "required" | "strict")
             };
             if !known {
                 return Err(invalid(line, format!("unknown key {key}")));
