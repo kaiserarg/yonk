@@ -1,10 +1,6 @@
 //! Signature refactors checked against a model that binds arguments to
 //! parameters: apply the changes to the model, render both files again, and
 //! expect `plan` to give exactly those bytes, or to refuse when the model does.
-//!
-//! Rest parameters (`...rest`, `*args`, `xs ...int`) are left out: removing one
-//! drops only one of the arguments it collects, a known gap that needs the
-//! caller of `rewrite_params` to know whether calls exist.
 use proptest::{
     prelude::*,
     test_runner::{Config, RngSeed, TestCaseError, TestRunner},
@@ -76,6 +72,11 @@ struct Call {
     omit: usize,
     /// Arguments passed by keyword, from the end (Python).
     keywords: usize,
+    /// Arguments the rest parameter collects, when there is one and the call
+    /// passes every parameter before it by position.
+    extra: Vec<Arg>,
+    /// A spread argument in place of `extra`.
+    spread: bool,
     style: Style,
 }
 
@@ -90,6 +91,8 @@ struct RawChange {
 #[derive(Clone, Debug)]
 struct Case {
     params: usize,
+    /// A rest parameter after them (not in Rust, which has none).
+    rest: bool,
     style: Style,
     /// Each call, and whether it stands in the defining file.
     calls: Vec<(Call, bool)>,
@@ -122,31 +125,42 @@ fn call(params: usize, depth: usize) -> BoxedStrategy<Call> {
         prop_oneof![5 => atom, 1 => call(params, depth - 1).prop_map(Arg::Call)].boxed()
     };
     let few = || prop_oneof![8 => Just(0usize), 1 => 1..6usize];
-    (prop::collection::vec(arg, params), few(), few(), style())
-        .prop_map(|(args, omit, keywords, style)| Call {
+    (
+        prop::collection::vec(arg.clone(), params),
+        few(),
+        few(),
+        prop::collection::vec(arg, 0..4),
+        prop::bool::weighted(0.05),
+        style(),
+    )
+        .prop_map(|(args, omit, keywords, extra, spread, style)| Call {
             args,
             omit,
             keywords,
+            extra,
+            spread,
             style,
         })
         .boxed()
 }
 
 fn cases() -> impl Strategy<Value = Case> {
-    let change = (0..3u8, 0..60usize, 0..60usize, 0..ATOMS)
+    let change = (0..4u8, 0..60usize, 0..60usize, 0..ATOMS)
         .prop_map(|(kind, a, b, text)| RawChange { kind, a, b, text });
     (0..6usize)
         .prop_flat_map(move |params| {
             (
                 Just(params),
+                prop::bool::weighted(0.33),
                 style(),
                 prop::collection::vec((call(params, 2), any::<bool>()), 1..5),
                 prop::collection::vec(change.clone(), 1..4),
                 any::<bool>(),
             )
         })
-        .prop_map(|(params, style, calls, changes, crlf)| Case {
+        .prop_map(|(params, rest, style, calls, changes, crlf)| Case {
             params,
+            rest,
             style,
             calls,
             changes,
@@ -202,6 +216,17 @@ fn param(l: Language, i: usize) -> &'static str {
     all[i]
 }
 
+/// The rest parameter's name in the model.
+const REST: &str = "rs";
+
+fn rest_param(l: Language) -> &'static str {
+    match l {
+        TS => "...rs: number[]",
+        PY => "*rs",
+        _ => "rs ...int",
+    }
+}
+
 fn new_param(l: Language, name: &str, text: usize) -> String {
     let ty = match (l, text % 2) {
         (TS, 0) => ": [number, string]",
@@ -222,6 +247,8 @@ fn new_param(l: Language, name: &str, text: usize) -> String {
 enum Text {
     Plain(String),
     Call(List),
+    /// `...w`, `*w`, `w...`.
+    Spread,
 }
 
 /// An item and the parameter it declares or is bound to.
@@ -258,6 +285,7 @@ struct Refused;
 struct Lower {
     lang: Language,
     comments: usize,
+    rest: bool,
 }
 
 impl Lower {
@@ -282,6 +310,13 @@ impl Lower {
         }
     }
 
+    fn arg(&mut self, a: &Arg, depth: usize) -> Text {
+        match a {
+            Arg::Atom(k) => Text::Plain(atom(self.lang, *k).into()),
+            Arg::Call(c) => Text::Call(self.call(c, depth + 1)),
+        }
+    }
+
     fn call(&mut self, c: &Call, depth: usize) -> List {
         let n = c.args.len();
         let omits = self.lang == TS || self.lang == PY;
@@ -292,34 +327,60 @@ impl Lower {
             } else {
                 0
             };
-        let items = c.args[..passed]
+        let mut items: Vec<Item> = c.args[..passed]
             .iter()
             .enumerate()
             .map(|(i, a)| Item {
                 param: format!("p{i}"),
                 keyword: i >= positional,
-                text: match a {
-                    Arg::Atom(k) => Text::Plain(atom(self.lang, *k).into()),
-                    Arg::Call(c) => Text::Call(self.call(c, depth + 1)),
-                },
+                text: self.arg(a, depth),
             })
             .collect();
+        if self.rest && positional == n {
+            let mut collected = |text| {
+                items.push(Item {
+                    param: REST.into(),
+                    keyword: false,
+                    text,
+                })
+            };
+            if c.spread {
+                collected(Text::Spread);
+            } else {
+                c.extra.iter().for_each(|a| collected(self.arg(a, depth)));
+            }
+        }
         self.list(items, c.style, depth)
     }
 }
 
 fn lower(lang: Language, case: &Case) -> Model {
-    let mut lo = Lower { lang, comments: 0 };
-    let params = (0..case.params)
+    let rest = case.rest && matches!(lang, TS | PY | GO);
+    let mut lo = Lower {
+        lang,
+        comments: 0,
+        rest,
+    };
+    let mut params: Vec<Item> = (0..case.params)
         .map(|i| Item {
             param: format!("p{i}"),
             keyword: false,
             text: Text::Plain(param(lang, i).into()),
         })
         .collect();
+    let mut style = case.style;
+    if rest {
+        params.push(Item {
+            param: REST.into(),
+            keyword: false,
+            text: Text::Plain(rest_param(lang).into()),
+        });
+        // A comma after a rest parameter is a syntax error in TypeScript.
+        style.trailing &= lang != TS;
+    }
     Model {
         lang,
-        params: lo.list(params, case.style, 0),
+        params: lo.list(params, style, 0),
         calls: case
             .calls
             .iter()
@@ -339,6 +400,14 @@ fn resolve(l: Language, params: usize, raw: &[RawChange]) -> Vec<SigChange> {
                 len -= 1;
                 SigChange::Remove {
                     index: r.a % (len + 1),
+                    name: None,
+                }
+            }
+            // The last one, where a rest parameter stands.
+            3 if len > 0 => {
+                len -= 1;
+                SigChange::Remove {
+                    index: len,
                     name: None,
                 }
             }
@@ -409,7 +478,7 @@ fn orders(params: &List, changes: &[SigChange]) -> Vec<Vec<String>> {
     for c in changes {
         match c {
             SigChange::Add { index, param, .. } => now.insert(*index, param[..2].to_string()),
-            SigChange::Remove { index, .. } => {
+            SigChange::Remove { index, .. } | SigChange::RemoveRest { index, .. } => {
                 now.remove(*index);
             }
             SigChange::Move { from, to } => {
@@ -433,6 +502,8 @@ fn change_call(
     let mut items = Vec::new();
     for i in &call.items {
         let text = match &i.text {
+            // It may pass any number of arguments.
+            Text::Spread => return Err(Refused),
             Text::Call(c) => Text::Call(change_call(l, c, changes, orders)?),
             plain => plain.clone(),
         };
@@ -453,7 +524,9 @@ fn change_call(
                     text: Text::Plain(arg.clone()),
                 });
             }
-            SigChange::Remove { index, .. } => items.retain(|i| i.param != old[*index]),
+            SigChange::Remove { index, .. } | SigChange::RemoveRest { index, .. } => {
+                items.retain(|i| i.param != old[*index])
+            }
             SigChange::Move { from, to } => {
                 let (lo, hi) = (*from.min(to), *from.max(to));
                 if lo < positional && hi >= positional {
@@ -473,6 +546,17 @@ impl Model {
         let orders = orders(&self.params, changes);
         let mut declared: Vec<Item> = self.params.items.clone();
         for (k, c) in changes.iter().enumerate() {
+            // Positions after a rest parameter mean nothing to a call.
+            if let Some(rest) = orders[k].iter().position(|p| p == REST) {
+                let past = match c {
+                    SigChange::Add { index, .. } => *index > rest,
+                    SigChange::Move { from, to } => *from.max(to) >= rest,
+                    _ => false,
+                };
+                if past {
+                    return Err(Refused);
+                }
+            }
             if let SigChange::Add { index, param, .. } = c {
                 declared.push(Item {
                     param: orders[k + 1][*index].clone(),
@@ -594,6 +678,11 @@ impl List {
             match &i.text {
                 Text::Plain(t) => s.push_str(t),
                 Text::Call(c) => s.push_str(&format!("foo{}", c.render(l))),
+                Text::Spread => s.push_str(match l {
+                    TS => "...w",
+                    PY => "*w",
+                    _ => "w...",
+                }),
             }
         }
         if self.trailing {
@@ -641,6 +730,9 @@ struct Reached {
     tall: u32,
     commented: u32,
     refused: u32,
+    /// Accepted, and removed a rest parameter for which a call passes two
+    /// arguments or more.
+    rest: u32,
 }
 
 fn check(l: Language, case: &Case, reached: &mut Reached) -> Result<(), TestCaseError> {
@@ -649,7 +741,7 @@ fn check(l: Language, case: &Case, reached: &mut Reached) -> Result<(), TestCase
     for (path, text) in &files {
         prop_assert!(verify(l, text).is_ok(), "generated {}:\n{}", path, text);
     }
-    let changes = resolve(l, case.params, &case.changes);
+    let changes = resolve(l, model.params.items.len(), &case.changes);
     let got = run(l, &files, changes.clone());
     match model.apply(&changes) {
         Err(Refused) => {
@@ -679,6 +771,11 @@ fn check(l: Language, case: &Case, reached: &mut Reached) -> Result<(), TestCase
                 reached.nested += calls(&|c| c.depth > 1);
                 reached.tall += calls(&|c| c.tall && !c.items.is_empty());
                 reached.commented += calls(&|c| c.comment.is_some());
+                let kept = orders(&model.params, &changes)
+                    .last()
+                    .is_some_and(|o| o.iter().any(|p| p == REST));
+                let collects = |c: &List| c.items.iter().filter(|i| i.param == REST).count() > 1;
+                reached.rest += if kept { 0 } else { calls(&collects) };
             }
         }
     }
@@ -706,7 +803,8 @@ fn rewrites_match_the_model() {
                 && r.nested >= cases_run / 8
                 && r.tall >= cases_run / 8
                 && r.commented >= cases_run / 16
-                && r.refused >= cases_run / 8,
+                && r.refused >= cases_run / 8
+                && (!matches!(*l, TS | PY | GO) || r.rest >= cases_run / 64),
             "{l:?} of {cases_run}: {r:?}"
         );
     }
@@ -739,6 +837,7 @@ proptest! {
             // outside Python every call passes the arguments before the new one.
             let mut limit = case.params;
             let mut tame = |c: &mut List| {
+                c.items.retain(|i| !matches!(i.text, Text::Spread));
                 let empty = c.items.is_empty();
                 c.comment.take_if(|(at, _)| empty || *at == At::Between);
                 if l != PY {
@@ -775,10 +874,11 @@ proptest! {
         far in prop::option::of((0..3u8, prop_oneof![0..12usize, Just(usize::MAX)])),
     ) {
         for l in langs() {
-            let mut files = lower(l, &case).render();
+            let model = lower(l, &case);
+            let mut files = model.render();
             files[0].1 = damage(&files[0].1, hows.0, ats.0.into(), &noise);
             files[1].1 = damage(&files[1].1, hows.1, ats.1.into(), &noise);
-            let mut changes = resolve(l, case.params, &case.changes);
+            let mut changes = resolve(l, model.params.items.len(), &case.changes);
             match far {
                 Some((0, index)) => changes.push(SigChange::Add {
                     index,
@@ -818,6 +918,7 @@ fn swapped_nested_calls() {
         };
         let case = Case {
             params: 2,
+            rest: false,
             style: Style {
                 tall: false,
                 trailing: false,
