@@ -429,12 +429,7 @@ impl Generated {
             });
             return;
         }
-        let mut via = match link.form {
-            // Known gap, listed in the pull request: a barrel used as a
-            // whole does not stand for the modules it re-exports.
-            Form::Computed | Form::RequireInline | Form::DynamicImport => Via::Direct,
-            _ => link.via,
-        };
+        let mut via = link.via;
         if self.exported(to, via).is_none() {
             via = Via::Rename;
         }
@@ -1047,5 +1042,147 @@ fn literal_members_do_not_widen_to_the_module() {
         let files = [("m.ts", AB), ("x.test.ts", case)];
         assert_eq!(select(&files, "m.ts", "a"), ["x.test.ts"], "{case}");
         assert!(select(&files, "m.ts", "b").is_empty(), "{case}");
+    }
+}
+
+const N: &str = "export function n() { return 3; }\n";
+/// Uses `n.ts` only: a change to `m.ts` never selects it.
+const Y_TEST: &str = "import { n } from './n';\ntest('y', () => n());\n";
+
+/// Bodies that use the module `B` as a whole.
+const WHOLE_USES: [&str; 3] = [
+    "test('x', async () => { const m = await import('B'); return m['a' + '']() });",
+    "test('x', () => require('B')['a' + '']());",
+    "import * as ns from 'B';\ntest('x', () => ns[key()]() + ns.b());",
+];
+
+/// What a change to `entity` of `path` selects in a repo of `m.ts`, `n.ts`,
+/// `y.test.ts`, `barrels` and `x.test.ts`, which holds `test`.
+fn select_behind(barrels: &[(&str, &str)], test: &str, path: &str, entity: &str) -> Vec<String> {
+    let mut files = vec![
+        ("m.ts", AB),
+        ("n.ts", N),
+        ("y.test.ts", Y_TEST),
+        ("x.test.ts", test),
+    ];
+    files.extend(barrels);
+    select(&files, path, entity)
+}
+
+/// A barrel used as a whole stands for what it re-exports (yonk-hwz5c).
+#[test]
+fn a_barrel_used_as_a_whole_reaches_what_it_re_exports() {
+    let named = |from: &str| format!("export {{ a, b }} from '{from}';\n");
+    let star = |from: &str| format!("export * from '{from}';\n");
+    for case in WHOLE_USES {
+        for inner in [named("./m"), star("./m")] {
+            for outer in [named("./one"), star("./one")] {
+                let barrels = [("one.ts", inner.as_str()), ("two.ts", outer.as_str())];
+                for module in ["./one", "./two"] {
+                    let test = case.replace('B', module);
+                    let at = format!("{module} {barrels:?}: {test}");
+                    let got = select_behind(&barrels, &test, "m.ts", "a");
+                    assert_eq!(got, ["x.test.ts"], "{at}");
+                    let got = select_behind(&barrels, &test, "n.ts", "n");
+                    assert_eq!(got, ["y.test.ts"], "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_barrel_used_as_a_whole_reaches_only_what_it_re_exports() {
+    // No `ns.b()` here: `b` must come from nowhere else.
+    let computed = "import * as ns from './barrel';\ntest('x', () => ns[key()]());";
+    let barrels = [("barrel.ts", "export { a } from './m';\n")];
+    for case in [WHOLE_USES[0], WHOLE_USES[1], computed] {
+        let test = case.replace('B', "./barrel");
+        assert_eq!(select_behind(&barrels, &test, "m.ts", "a"), ["x.test.ts"]);
+        assert!(
+            select_behind(&barrels, &test, "m.ts", "b").is_empty(),
+            "{test}"
+        );
+    }
+    // A named import that leaves the repo is no use of the whole barrel.
+    let barrels = [(
+        "barrel.ts",
+        "export * from './m';\nexport { z } from 'zod';\n",
+    )];
+    let test = "import { z } from './barrel';\ntest('x', () => z());";
+    assert!(select_behind(&barrels, test, "m.ts", "a").is_empty());
+}
+
+#[test]
+fn a_barrel_used_as_a_whole_reaches_every_shape_of_re_export() {
+    for barrel in [
+        "import { a } from './m';\nexport { a };\n",
+        "import { a as c } from './m';\nexport { c as a };\n",
+        "export * as ns from './m';\n",
+        "import * as ns from './m';\nexport { ns };\n",
+    ] {
+        for case in WHOLE_USES {
+            let test = case.replace('B', "./barrel");
+            let got = select_behind(&[("barrel.ts", barrel)], &test, "m.ts", "a");
+            assert_eq!(got, ["x.test.ts"], "{barrel}{test}");
+        }
+    }
+}
+
+#[test]
+fn cyclic_and_long_barrel_chains_are_followed_to_the_end() {
+    let chain: Vec<(String, String)> = (0..40)
+        .map(|i| {
+            let next = match i {
+                39 => "./m".to_string(),
+                _ => format!("./b{}", i + 1),
+            };
+            (
+                format!("b{i}.ts"),
+                format!("export {{ a }} from '{next}';\n"),
+            )
+        })
+        .collect();
+    let chain: Vec<(&str, &str)> = chain
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let stars = [
+        ("b0.ts", "export * from './b1';\n"),
+        ("b1.ts", "export * from './b0';\nexport * from './m';\n"),
+    ];
+    let namespaces = [
+        (
+            "b0.ts",
+            "export * as p from './b1';\nexport { x } from './b1';\n",
+        ),
+        (
+            "b1.ts",
+            "export * as q from './b0';\nexport { x } from './b0';\nexport { a } from './m';\n",
+        ),
+    ];
+    for barrels in [&chain[..], &stars[..], &namespaces[..]] {
+        for case in WHOLE_USES {
+            let test = case.replace('B', "./b0");
+            let got = select_behind(barrels, &test, "m.ts", "a");
+            assert_eq!(got, ["x.test.ts"], "{barrels:?}: {test}");
+        }
+    }
+}
+
+/// An unparseable module may export any name, but hides no other module.
+#[test]
+fn a_broken_module_behind_a_barrel_does_not_hide_the_others() {
+    let barrels = [
+        ("broken.ts", "function ("),
+        (
+            "barrel.ts",
+            "export * from './broken';\nexport * from './m';\n",
+        ),
+    ];
+    for case in WHOLE_USES {
+        let test = case.replace('B', "./barrel");
+        let got = select_behind(&barrels, &test, "m.ts", "a");
+        assert_eq!(got, ["x.test.ts"], "{test}");
     }
 }

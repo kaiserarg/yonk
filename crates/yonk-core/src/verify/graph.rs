@@ -40,7 +40,8 @@ struct Links {
     peers: Vec<u32>,
     /// Files loaded (top-level code run) when this one is.
     loads: Vec<u32>,
-    /// Modules used opaquely: the whole file depends on all of them.
+    /// Modules used opaquely: the whole file depends on all of them, and on
+    /// what they re-export (see [`Resolver::open`]).
     opaque: Vec<u32>,
     /// Symbols the whole file depends on: `(file, symbol)` (a Rust glob
     /// import of an inline module, `use a::inner::*`).
@@ -137,9 +138,7 @@ impl Graph {
                 let names = graph.names[i];
                 edges.extend(out.drain(..).map(|t| (names, t)));
             }
-            for &t in &l.opaque {
-                graph.whole(t, &mut out);
-            }
+            resolver.open(l.opaque.clone(), &mut out);
             // `from pkg import *` of a re-exporting package: any name may
             // come from any module it re-exports from.
             for &t in &l.stars {
@@ -1282,6 +1281,10 @@ struct ExportWalk<'v> {
     /// Cleared by an opaque module, a missing target, a cycle or the depth
     /// cutoff: the nodes found may not be all.
     certain: bool,
+    /// Modules the name stands for as a whole (a re-exported namespace, or
+    /// where the depth cutoff hit). The walk pushes only their own nodes: the
+    /// caller follows what they re-export with [`Resolver::open`].
+    wide: Vec<u32>,
     /// See [`Resolver::pass`].
     via: &'v mut Vec<u32>,
 }
@@ -1291,6 +1294,7 @@ impl<'v> ExportWalk<'v> {
         ExportWalk {
             seen: HashSet::new(),
             certain: true,
+            wide: Vec::new(),
             via,
         }
     }
@@ -1328,6 +1332,12 @@ impl Resolver<'_> {
             }
             if let Some(bound) = l.entities.get(n) {
                 for (t, name) in bound {
+                    // `ns[key]`: tested first, as an unparseable module
+                    // behind a barrel "exports" every name, this one too.
+                    if name == ANY_MEMBER {
+                        self.open(vec![*t], out);
+                        continue;
+                    }
                     self.pass(file, *t, name, via);
                     if !self.export(*t, name, out, via) {
                         self.graph.whole(*t, out);
@@ -1345,9 +1355,7 @@ impl Resolver<'_> {
             // `getattr(ns, name)`, `f(ns)`: any member, whatever else the
             // symbol names (a local `core` must not stand for `ns.core`).
             if bare.binary_search(local).is_ok() {
-                for &t in targets {
-                    self.graph.whole(t, out);
-                }
+                self.open(targets.clone(), out);
                 continue;
             }
             // `ns.member`: depend on the members named in this symbol. If
@@ -1367,9 +1375,7 @@ impl Resolver<'_> {
                 }
             }
             if !matched {
-                for &t in targets {
-                    self.graph.whole(t, out);
-                }
+                self.open(targets.clone(), out);
             }
         }
     }
@@ -1421,7 +1427,71 @@ impl Resolver<'_> {
     /// the modules it is re-exported through ([`Resolver::pass`]). Returns
     /// whether `file` exports `name` at all.
     fn export(&self, file: u32, name: &str, out: &mut Vec<u32>, via: &mut Vec<u32>) -> bool {
-        self.export_in(file, name, out, &mut ExportWalk::new(via), 0)
+        let mut walk = ExportWalk::new(via);
+        let found = self.export_in(file, name, out, &mut walk, 0);
+        let wide = walk.wide;
+        if !wide.is_empty() {
+            self.open(wide, out);
+        }
+        found
+    }
+
+    /// Push every node of the modules on `stack`, used as a whole
+    /// (`await import('./index')`, `ns[key]`), and what they re-export, by
+    /// name or with `export *`, through any number of barrels. Only
+    /// TypeScript and JavaScript modules are followed; the others have
+    /// [`Graph::whole`]. A named import that fails to resolve must not come
+    /// here: it would depend on everything behind the barrel.
+    ///
+    /// Barrels may form cycles, so this loops over modules, each once, and
+    /// calls neither itself nor [`Resolver::export`].
+    fn open(&self, mut stack: Vec<u32>, out: &mut Vec<u32>) {
+        let mut via = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
+        while let Some(f) = stack.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            self.graph.whole(f, out);
+            let file = &self.files[f as usize];
+            let Some(scan) = file.scan.as_ref() else {
+                continue;
+            };
+            if !super::ecma::supports(file.lang) {
+                continue;
+            }
+            let l = &self.links[f as usize];
+            for (t, name) in l.reexports.values().flatten() {
+                let mut walk = ExportWalk::new(&mut via);
+                if !self.export_in(*t, name, out, &mut walk, 0) {
+                    self.graph.whole(*t, out);
+                }
+                stack.append(&mut walk.wide);
+            }
+            // `import { f } from './core'; export { f }`. Names the
+            // file declares are in already.
+            for name in l.aliases.keys() {
+                let mut walk = ExportWalk::new(&mut via);
+                self.export_in(f, name, out, &mut walk, 0);
+                stack.append(&mut walk.wide);
+            }
+            stack.extend(&l.reexport_all);
+            // `export * as ns from` scans like `import * as ns from`, but
+            // nothing in the file mentions `ns`. A mentioned one has edges
+            // of its own, and following it here would add all that a
+            // CommonJS file requires.
+            for (local, targets) in &l.namespaces {
+                let mentioned = scan.module_refs.binary_search(local).is_ok()
+                    || scan
+                        .symbols
+                        .iter()
+                        .any(|s| s.refs.binary_search(local).is_ok());
+                if !mentioned {
+                    stack.extend(targets);
+                }
+            }
+        }
+        out.append(&mut via);
     }
 
     /// [`Resolver::export`], additionally reporting that no opaque module,
@@ -1453,6 +1523,7 @@ impl Resolver<'_> {
         }
         if depth > MAX_DEPTH {
             self.graph.whole(file, out);
+            walk.wide.push(file);
             walk.certain = false;
             return true;
         }
@@ -1487,6 +1558,7 @@ impl Resolver<'_> {
         }
         for &t in l.namespaces.get(name).into_iter().flatten() {
             self.graph.whole(t, out);
+            walk.wide.push(t);
             walk.certain = false;
             found = true;
         }
