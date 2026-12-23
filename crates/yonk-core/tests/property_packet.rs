@@ -360,6 +360,8 @@ fn check_texts(files: &Files, texts: &[String; 3], blocks: &[Block], packet: &Pa
                 for side in &sides {
                     assert!(version.contains(side), "side {v}: {side:?}\n{version}");
                 }
+                // Several blocks: the text is their sides joined, which need
+                // not be one stretch of the version. Each was checked above.
                 if own.len() > 1 {
                     continue;
                 }
