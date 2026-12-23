@@ -153,6 +153,62 @@ fn a_lost_use_conflicts() {
     }
 }
 
+/// The removing side still spells the name, but never as the import.
+#[test]
+fn an_unrelated_mention_on_the_removing_side_hides_nothing() {
+    let codec = |what, head| Case {
+        what,
+        head,
+        broken: Some("Codec"),
+        ..CASE
+    };
+    let now = |what, head| Case {
+        what,
+        uses: ["use a::now;\nuse b::Z;\n", "use b::Z;\n"],
+        head,
+        added: "fn h() { now(); }\n",
+        broken: Some("now"),
+    };
+    for case in [
+        codec(
+            "a qualified path",
+            ["fn o(c: &Codec) {}\n\n", "fn o(c: &a::Codec) {}\n\n"],
+        ),
+        codec(
+            "a generic",
+            ["fn o(c: Codec) {}\n\n", "fn o<Codec>(c: Codec) {}\n\n"],
+        ),
+        codec(
+            "an enum variant",
+            ["fn o(c: &Codec) {}\n\n", "fn o() { g(E::Codec); }\n\n"],
+        ),
+        codec(
+            "an enum with that variant",
+            ["", "enum E {\n    Codec,\n}\n\n"],
+        ),
+        now(
+            "a local",
+            [
+                "fn o() { now(); }\n\n",
+                "fn o() { let now = 1; g(now); }\n\n",
+            ],
+        ),
+        now(
+            "an associated function",
+            ["", "impl S {\n    fn now() {}\n}\n\n"],
+        ),
+        Case {
+            what: "a standard derive",
+            uses: ["use std::fmt::Debug;\nuse b::Z;\n", "use b::Z;\n"],
+            head: ["#[derive(Debug)]\nstruct S;\n\n"; 2],
+            added: "fn h(c: &dyn Debug) {}\n",
+            broken: Some("Debug"),
+        },
+    ] {
+        run(&case);
+    }
+}
+
 #[test]
 fn a_name_still_bound_stays_clean() {
     let head = ["fn old(c: &Codec) {}\n\n", ""];
@@ -188,6 +244,26 @@ fn a_name_still_bound_stays_clean() {
             uses: ["use a::now;\nuse b::Z;\n", "use b::Z;\n"],
             head: ["fn old() { now(); }\n\n", ""],
             added: "fn h(now: u8) { g(now); }\n",
+            ..CASE
+        },
+        // The prelude binds it: the removing side uses it with no import.
+        Case {
+            what: "a prelude name",
+            uses: ["use a::Result;\nuse b::Z;\n", "use b::Z;\n"],
+            head: ["fn o() -> Result<A, B> { x() }\n\n"; 2],
+            added: "fn h() -> Result<A, B> { x() }\n",
+            ..CASE
+        },
+        Case {
+            what: "a standard derive",
+            uses: ["use std::fmt::Debug;\nuse b::Z;\n", "use b::Z;\n"],
+            added: "#[derive(Debug)]\nstruct S;\n",
+            ..CASE
+        },
+        Case {
+            what: "an integer type",
+            uses: ["use std::u32;\nuse b::Z;\n", "use b::Z;\n"],
+            added: "fn h() -> u32 { u32::MAX }\n",
             ..CASE
         },
         Case {

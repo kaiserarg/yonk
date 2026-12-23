@@ -161,7 +161,14 @@ pub(super) fn lost<'a>(
                     };
                 }
             }
-            used && !bound && (!scoped(lang) || reads::definite(lang, texts[v], parsed[v], n))
+            // In Rust, `a::n`, a local or a generic is no use of the lost import.
+            let lost_import = || {
+                let [used, own] = [3 - v, v].map(|v| (&parsed[v].tree, texts[v]));
+                crate::checks::lost_uses(lang, used, own, n).is_some_and(|n| n > 0)
+            };
+            used && !bound
+                && (!scoped(lang) || reads::definite(lang, texts[v], parsed[v], n))
+                && !lost_import()
         })
     };
     wanted.into_iter().filter(|n| !unbound_use(n)).collect()

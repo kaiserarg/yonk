@@ -19,7 +19,8 @@
 //!   and neither does a lone crate name (`use serde_json;`), which resolves
 //!   without the import too. Rust locals and generics often share an imported
 //!   name, so a finding there also needs a use nothing nearer binds
-//!   ([`used_free`]).
+//!   ([`used_free`]), and only such a use on the removing side shows that the
+//!   name is bound without the import ([`lost_uses`]).
 
 use crate::Language;
 use tree_sitter::{Node, Tree};
@@ -337,12 +338,53 @@ enum Space {
 
 /// Whether the code in `tree` uses `name` where nothing nearer than the
 /// file's imports binds it: a local, a parameter, a generic, an item of the
-/// same block or a glob import. Always true outside Rust, which is not
+/// same block or file, or a glob import. Always true outside Rust, which is not
 /// analyzed here. When unsure this is true: a break that goes unreported is
 /// worse than a needless conflict.
 pub(super) fn used_free(lang: Language, tree: &Tree, src: &str, name: &str) -> bool {
+    lang.name() != "rust" || rust_free(tree, src, name, true) != [0; 3]
+}
+
+/// How many uses of the Rust `name` in `used` lost their import: those that
+/// nothing in the file binds, of a [`Space`] in which `removing`, the side
+/// without the import, has no such use itself. (If it has one, the name comes
+/// from elsewhere, as `Result` does from the prelude.) A qualified path, a
+/// local, a generic or a method of that name on that side shows nothing.
+/// `None` outside Rust.
+pub(crate) fn lost_uses(
+    lang: Language,
+    used: (&Tree, &str),
+    removing: (&Tree, &str),
+    name: &str,
+) -> Option<usize> {
     if lang.name() != "rust" {
-        return true;
+        return None;
+    }
+    let own = rust_free(removing.0, removing.1, name, false);
+    let uses = rust_free(used.0, used.1, name, true);
+    Some(
+        uses.iter()
+            .zip(own)
+            .filter(|(_, own)| *own == 0)
+            .map(|(n, _)| n)
+            .sum(),
+    )
+}
+
+/// Count the uses of `name` in `tree` that nothing nearer than the file's
+/// imports binds, by [`Space`]. Without `macro_values`, a value in a macro's
+/// arguments doesn't count: the macro may bind it itself
+/// (`select! { now = f() => now }`).
+fn rust_free(tree: &Tree, src: &str, name: &str, macro_values: bool) -> [usize; 3] {
+    // An integer type or `char` needs no import (`u32::MAX` after dropping
+    // `use std::u32`). `str` and the floats do: `f64::consts` is a module.
+    const PRIMITIVES: &[&str] = &[
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "char",
+    ];
+    let mut free = [0; 3];
+    if PRIMITIVES.contains(&name) {
+        return free;
     }
     let root = tree.root_node();
     let mut lone = Vec::new();
@@ -350,13 +392,13 @@ pub(super) fn used_free(lang: Language, tree: &Tree, src: &str, name: &str) -> b
     for item in root.named_children(&mut c) {
         if item.kind() == "use_declaration" {
             if has_glob(item, src, false) {
-                return false;
+                return free;
             }
             rust_use(item, src, true, &mut lone);
         }
     }
     if lone.contains(&name) {
-        return false;
+        return free;
     }
     let mut uses = Vec::new();
     super::walk(tree, |n| {
@@ -366,8 +408,19 @@ pub(super) fn used_free(lang: Language, tree: &Tree, src: &str, name: &str) -> b
             uses.extend(rust_space(n, src).map(|space| (n, space)));
         }
     });
-    uses.into_iter()
-        .any(|(n, space)| !rust_hidden(n, space, src, name))
+    for (n, space) in uses {
+        let in_macro = || {
+            n.parent()
+                .is_some_and(|p| matches!(p.kind(), "token_tree" | "token_repetition"))
+        };
+        if !macro_values && space == Space::Value && in_macro() {
+            continue;
+        }
+        if !rust_hidden(n, space, src, name) {
+            free[space as usize] += 1;
+        }
+    }
+    free
 }
 
 /// How the identifier `n` uses its name; `None` if it is no use of a name in
@@ -448,6 +501,25 @@ fn rust_token(n: Node, tree: Node, src: &str) -> Option<Space> {
     }
     if after.starts_with("::") {
         return Some(Space::Type);
+    }
+    if derives(tree) {
+        // The standard derives need no import, and don't show that the trait
+        // of the same name (`use std::fmt::Debug`) is bound.
+        const STANDARD: &[&str] = &[
+            "Clone",
+            "Copy",
+            "Debug",
+            "Default",
+            "Eq",
+            "Hash",
+            "Ord",
+            "PartialEq",
+            "PartialOrd",
+        ];
+        let standard = src
+            .get(n.byte_range())
+            .is_some_and(|t| STANDARD.contains(&t));
+        return (!standard).then_some(Space::Macro);
     }
     let assigned = after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=>");
     if after.starts_with(':') || assigned {
@@ -578,6 +650,7 @@ fn rust_hidden(node: Node, space: Space, src: &str, name: &str) -> bool {
                 scope.parent().is_some_and(|p| p.kind() == "mod_item")
                     && block_binds(scope, at, space, false, src, name)
             }
+            "source_file" => block_binds(scope, at, space, false, src, name),
             _ => false,
         };
         if hidden || (inside && generic_binds(field("type_parameters"), space, src, name)) {
@@ -588,8 +661,8 @@ fn rust_hidden(node: Node, space: Space, src: &str, name: &str) -> bool {
     false
 }
 
-/// Whether a direct child of `block` (a block or the body of an inline
-/// `mod`) binds `name`: an item or a glob import anywhere in it, or, with
+/// Whether a direct child of `block` (a block, the body of an inline `mod`
+/// or the file) binds `name`: an item or a glob import anywhere in it, or, with
 /// `locals`, a `let` that ends before byte `at`.
 fn block_binds(block: Node, at: usize, space: Space, locals: bool, src: &str, name: &str) -> bool {
     let in_mod = block.kind() == "declaration_list";
@@ -877,7 +950,20 @@ mod tests {
                 true,
             ),
             ("Codec", "mod m { use b::*; }\nfn f(c: Codec) {}", true),
+            ("now", "impl S { fn now() {} }\nfn f() { now() }", true),
+            ("Codec", "enum E { Codec }\nfn f(c: Codec) {}", true),
+            ("now", "mod now;\nfn f() { now() }", true),
+            (
+                "Debug",
+                "#[derive(Debug)]\nstruct S;\nimpl Debug for T {}",
+                true,
+            ),
+            ("f64", "fn f() { f64::consts::PI }", true),
             // Bound nearer, or no use.
+            ("Debug", "#[derive(Debug)]\nstruct S;", false),
+            ("u32", "fn f() { u32::MAX }", false),
+            ("now", "fn now() {}\nfn f() { now() }", false),
+            ("Codec", "struct Codec;\nfn f(c: Codec) {}", false),
             ("Codec", "fn f(c: b::Codec) { b::Codec::new() }", false),
             ("Codec", "fn f<Codec>(c: Codec) -> Codec { c }", false),
             ("Codec", "impl<Codec> S<Codec> { fn f(c: Codec) {} }", false),
@@ -973,6 +1059,55 @@ mod tests {
             assert!(!parsed.tree.root_node().has_error(), "{src}");
             let got = used_free(rust(), &parsed.tree, src, name);
             assert_eq!(got, *want, "{name}: {src}");
+        }
+    }
+
+    /// Which uses a removed import leaves unbound, given the removing side.
+    #[test]
+    fn rust_uses_the_removing_side_does_not_explain() {
+        let cases: &[(&str, &str, &str, usize)] = &[
+            // It gets the name from elsewhere.
+            (
+                "Result",
+                "fn f() -> Result<A, B> {}",
+                "fn g() -> Result<A> {}",
+                0,
+            ),
+            ("json", "fn f() { json!(1) }", "fn g() { json!(2) }", 0),
+            // Its own uses are of something else.
+            (
+                "Codec",
+                "fn f(c: a::Codec) {}",
+                "fn g(c: Codec, d: Codec) {}",
+                2,
+            ),
+            ("Codec", "fn f<Codec>(c: Codec) {}", "fn g(c: Codec) {}", 1),
+            ("Codec", "fn f() { E::Codec }", "fn g(c: Codec) {}", 1),
+            (
+                "now",
+                "fn f() { let now = 1; g(now) }",
+                "fn g() { now() }",
+                1,
+            ),
+            ("now", "impl S { fn now() {} }", "fn g() { now() }", 1),
+            ("test", "#[test]\nfn f() {}", "fn g() { test() }", 1),
+            (
+                "Debug",
+                "#[derive(Debug)]\nstruct S;",
+                "impl Debug for T {}",
+                1,
+            ),
+            (
+                "now",
+                "fn f() { select! { now = g() => h(now) } }",
+                "fn g() { now() }",
+                1,
+            ),
+        ];
+        for (name, removing, used, want) in cases {
+            let [r, u] = [removing, used].map(|s| parse_with_tree(rust(), s).unwrap().tree);
+            let got = lost_uses(rust(), (&u, used), (&r, removing), name);
+            assert_eq!(got, Some(*want), "{name}: {removing} / {used}");
         }
     }
 }
