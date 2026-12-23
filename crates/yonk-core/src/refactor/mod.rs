@@ -85,6 +85,19 @@ pub enum SigChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Remove the rest parameter at `index` (`...rest`, `*args`, `**kw`,
+    /// `xs ...int`) and every argument it collects. [`plan`] records this in
+    /// place of a [`SigChange::Remove`] that names one: a merge replay sees
+    /// only the callers, so the operation has to say so.
+    RemoveRest {
+        index: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// The position in a call of the first argument it collects; `None`
+        /// for Python's `**kw`, which collects keyword arguments.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_arg: Option<usize>,
+    },
     /// Move the parameter at `from` to `to`, and the arguments with it.
     Move { from: usize, to: usize },
 }
@@ -196,6 +209,10 @@ impl Op {
                         SigChange::Remove { index, name } => match name {
                             Some(n) => format!("remove `{n}`"),
                             None => format!("remove parameter {index}"),
+                        },
+                        SigChange::RemoveRest { index, name, .. } => match name {
+                            Some(n) => format!("remove rest parameter `{n}`"),
+                            None => format!("remove rest parameter {index}"),
                         },
                         SigChange::Move { from, to } => format!("move parameter {from} to {to}"),
                     })
