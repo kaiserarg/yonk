@@ -121,7 +121,10 @@ pub struct FileDiff {
     /// Changed entities in new-file order (deleted ones where they stood).
     pub entities: Vec<EntityDelta>,
     /// Lines added and removed outside every entity (comments, blank lines,
-    /// unkeyed statements between entities).
+    /// unkeyed statements between entities): what the entities' counts leave
+    /// of the file's, and at least what the text between entities changed by
+    /// (the file diff can align lines of two unrelated entities, so the
+    /// entities alone may add up to more than the file).
     pub other_added: usize,
     pub other_removed: usize,
     /// Set when the file was not split into entities.
@@ -187,9 +190,20 @@ pub fn diff_file(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> FileDiff
         .entities
         .iter()
         .fold((0, 0), |(x, y), d| (x + d.added, y + d.removed));
-    out.other_added = out.added.saturating_sub(ea);
-    out.other_removed = out.removed.saturating_sub(er);
+    // A deleted and an added function can share a `}` in the file diff, so
+    // the subtraction alone could cancel out a real edit between entities.
+    let (ga, gr) = line_counts(&gaps(a, &old_ents), &gaps(b, &new_ents));
+    out.other_added = out.added.saturating_sub(ea).max(ga.min(out.added));
+    out.other_removed = out.removed.saturating_sub(er).max(gr.min(out.removed));
     out
+}
+
+/// The text of `text` outside every named entity.
+fn gaps(text: &str, ents: &[Entity]) -> String {
+    ents.iter()
+        .filter(|e| e.kind == EntityKind::Interstitial)
+        .filter_map(|e| text.get(e.span.clone()))
+        .collect()
 }
 
 /// Match the named entities of two parsed versions and classify each pair.
@@ -478,3 +492,21 @@ pub fn line_of(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 #[path = "entity_diff_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regressions {
+    use super::*;
+
+    #[test]
+    fn a_shared_brace_does_not_hide_an_edit_between_entities() {
+        let old = "setup(1, 0);\n\nfunction f1() {\n  one();\n}\n";
+        let new = "setup(1, 1);\n\nfunction f2() {\n  two();\n}\n";
+        let d = diff_file("a.ts", Some(old.as_bytes()), Some(new.as_bytes()));
+        let names: Vec<_> = d.entities.iter().map(|e| (e.change, &*e.name)).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&(DeltaKind::Deleted, "f1")), "{names:?}");
+        assert!(names.contains(&(DeltaKind::Added, "f2")), "{names:?}");
+        assert_eq!((d.added, d.removed), (3, 3));
+        assert_eq!((d.other_added, d.other_removed), (1, 1));
+    }
+}
