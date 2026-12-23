@@ -233,6 +233,17 @@ pub fn merge_imports(
             return None;
         }
     }
+    let packages: HashSet<&str> = result
+        .stmts
+        .iter()
+        .flat_map(|s| s.packages.iter().map(String::as_str))
+        .collect();
+    if packages
+        .iter()
+        .any(|p| result.package_clash(p) && !o.package_clash(p) && !t.package_clash(p))
+    {
+        return None;
+    }
     // Every statement of the result is accounted for exactly once.
     let want = synthesized + merged.values().filter(|v| v.is_some()).count();
     if result.stmts.len() != want {
@@ -247,6 +258,13 @@ pub fn merge_imports(
             .flat_map(|s| s.names.iter())
             .map(String::as_str)
             .filter(|n| !nr.contains_key(n))
+            .chain(
+                side.stmts
+                    .iter()
+                    .flat_map(|s| s.packages.iter())
+                    .map(String::as_str)
+                    .filter(|p| !nr.contains_key(p) && !packages.contains(p)),
+            )
             .collect();
         if !dropped.is_empty() && still_used(syn, &dropped, side, files[0], file) {
             return None;
@@ -463,7 +481,14 @@ struct Stmt<'a> {
     key: String,
     /// Names the statement binds in the file's scope.
     names: Vec<String>,
+    /// Packages its unaliased dotted imports bind (Python `import a.b`
+    /// binds `a`). Kept apart from `names` because several statements may
+    /// bind one package to the same object.
+    packages: Vec<String>,
 }
+
+/// What [`identity`] reads from a statement: its key, names and packages.
+type Identity = (String, Vec<String>, Vec<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item<'a> {
@@ -574,9 +599,14 @@ impl<'a> Block<'a> {
         for &(s, e, is_stmt) in &pieces[first..=last] {
             let text = &src[s..e];
             if is_stmt {
-                let (key, names) = identity(syn, text)?;
+                let (key, names, packages) = identity(syn, text)?;
                 items.push(Item::Stmt(stmts.len()));
-                stmts.push(Stmt { text, key, names });
+                stmts.push(Stmt {
+                    text,
+                    key,
+                    names,
+                    packages,
+                });
             } else {
                 let tr = text.trim();
                 let allowed = tr.is_empty()
@@ -636,6 +666,21 @@ impl<'a> Block<'a> {
             }
         }
         m
+    }
+
+    /// Whether one statement binds `package` with a dotted import and
+    /// another binds the same name to something else (`import os.path` and
+    /// `from x import os`; `import os` is the same package).
+    fn package_clash(&self, package: &str) -> bool {
+        let has = |v: &[String]| v.iter().any(|n| n == package);
+        self.stmts.iter().enumerate().any(|(i, s)| {
+            has(&s.packages)
+                && self.stmts.iter().enumerate().any(|(j, other)| {
+                    i != j
+                        && has(&other.names)
+                        && other.key.strip_prefix("import ") != Some(package)
+                })
+        })
     }
 }
 
@@ -812,9 +857,9 @@ fn comment_start(syn: Syntax, line: &str) -> Option<usize> {
     None
 }
 
-/// The key a statement is merged by, and the names it binds. `None` if the
-/// statement is not understood.
-fn identity(syn: Syntax, text: &str) -> Option<(String, Vec<String>)> {
+/// The key a statement is merged by, and the names and packages it binds.
+/// `None` if the statement is not understood.
+fn identity(syn: Syntax, text: &str) -> Option<Identity> {
     let s = normalize(syn, text);
     match syn {
         Syntax::Python => python_identity(&s),
@@ -1017,7 +1062,7 @@ fn python_relayouts<'a>(
     Some(result)
 }
 
-fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
+fn python_identity(s: &str) -> Option<Identity> {
     let s = s.trim_end_matches(';').trim();
     if s.starts_with("from ") {
         let (module, items) = python_from(s)?;
@@ -1028,11 +1073,11 @@ fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
             }
             bound_names.push(bound(&item)?);
         }
-        return Some((format!("from {module}"), bound_names));
+        return Some((format!("from {module}"), bound_names, Vec::new()));
     }
     let rest = s.strip_prefix("import ")?.replace('\\', " ");
     let mut first = None;
-    let mut names = Vec::new();
+    let (mut names, mut packages) = (Vec::new(), Vec::new());
     for item in rest.split(',').map(str::trim) {
         let (module, alias) = match item.split_once(" as ") {
             Some((m, a)) => (m.trim(), Some(a.trim())),
@@ -1045,8 +1090,11 @@ fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
         let name = match alias {
             Some(a) => a,
             // `import a.b` and `import a.c` both bind `a` to the same
-            // package: harmless, so not counted.
-            None if module.contains('.') => continue,
+            // package: harmless, so not counted among the names.
+            None if module.contains('.') => {
+                packages.extend(module.split('.').next().map(str::to_owned));
+                continue;
+            }
             None => module,
         };
         if !is_ident(name) {
@@ -1054,7 +1102,7 @@ fn python_identity(s: &str) -> Option<(String, Vec<String>)> {
         }
         names.push(name.to_owned());
     }
-    Some((format!("import {}", first?), names))
+    Some((format!("import {}", first?), names, packages))
 }
 
 /// The string literal `s` starts with, quotes included, and what follows.
@@ -1064,7 +1112,7 @@ fn literal(s: &str) -> Option<(&str, &str)> {
     Some((&s[..=end], &s[end + 1..]))
 }
 
-fn ecma_identity(s: &str) -> Option<(String, Vec<String>)> {
+fn ecma_identity(s: &str) -> Option<Identity> {
     let s = s.trim().trim_end_matches(';').trim_end();
     let rest = s.strip_prefix("import")?.trim_start();
     // `import 'side-effect';`
@@ -1072,7 +1120,7 @@ fn ecma_identity(s: &str) -> Option<(String, Vec<String>)> {
         return tail
             .trim()
             .is_empty()
-            .then(|| (format!("side {lit}"), Vec::new()));
+            .then(|| (format!("side {lit}"), Vec::new(), Vec::new()));
     }
     let at = rest.rfind("from")?;
     let (clause, src) = (rest[..at].trim(), rest[at + 4..].trim());
@@ -1117,10 +1165,10 @@ fn ecma_identity(s: &str) -> Option<(String, Vec<String>)> {
     } else {
         lit.to_owned()
     };
-    Some((key, names))
+    Some((key, names, Vec::new()))
 }
 
-fn go_identity(s: &str) -> Option<(String, Vec<String>)> {
+fn go_identity(s: &str) -> Option<Identity> {
     let s = s.trim();
     let spec = s.strip_prefix("import ").unwrap_or(s).trim();
     let (alias, path) = match spec.split_once(' ') {
@@ -1135,9 +1183,29 @@ fn go_identity(s: &str) -> Option<(String, Vec<String>)> {
         Some("_") | Some(".") => Vec::new(),
         Some(a) if is_ident(a) => vec![a.to_owned()],
         Some(_) => return None,
-        None => vec![body.rsplit('/').next()?.to_owned()],
+        None => vec![go_package(body)?.to_owned()],
     };
-    Some((path.to_owned(), names))
+    Some((path.to_owned(), names, Vec::new()))
+}
+
+/// The package name Go tools assume for an import path: its last segment,
+/// skipping a major version (`math/rand/v2`) and a `.vN` suffix
+/// (`gopkg.in/yaml.v3`). The raw last segment when that is no identifier.
+fn go_package(path: &str) -> Option<&str> {
+    let is_version =
+        |s: &str| s.len() > 1 && s.starts_with('v') && s[1..].bytes().all(|b| b.is_ascii_digit());
+    let mut parts = path.rsplit('/');
+    let raw = parts.next()?;
+    let last = if is_version(raw) {
+        parts.next().unwrap_or(raw)
+    } else {
+        raw
+    };
+    let name = match last.rsplit_once('.') {
+        Some((head, tail)) if is_version(tail) => head,
+        _ => last,
+    };
+    Some(if is_ident(name) { name } else { raw })
 }
 
 #[cfg(test)]
@@ -1657,6 +1725,23 @@ mod tests {
              Some("import os\nimport a.b\nimport a.c\n")),
             ("python name bound twice", py,
              "import os\n", "import os\nfrom x import f\n", "import os\nfrom y import f\n", None),
+            ("python dotted import binds its package", py,
+             "import re\n", "import re\nimport os.path\n", "import re\nfrom x import os\n", None),
+            ("python alias over a dotted import's package", py,
+             "import re\n", "import re\nimport x as os\n", "import re\nimport os.path\n", None),
+            ("python dotted and plain import of one package", py,
+             "import re\n", "import re\nimport a.b\n", "import re\nimport a\n",
+             Some("import re\nimport a.b\nimport a\n")),
+            ("go gopkg.in version suffix", go,
+             "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\t\"gopkg.in/yaml.v3\"\n)\n",
+             "import (\n\t\"fmt\"\n\t\"sigs.k8s.io/yaml\"\n)\n", None),
+            ("go major version element", go,
+             "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\t\"math/rand\"\n)\n",
+             "import (\n\t\"fmt\"\n\t\"math/rand/v2\"\n)\n", None),
+            ("go two packages at v2", go,
+             "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\t\"x.io/a/v2\"\n)\n",
+             "import (\n\t\"fmt\"\n\t\"x.io/b/v2\"\n)\n",
+             Some("import (\n\t\"fmt\"\n\t\"x.io/a/v2\"\n\t\"x.io/b/v2\"\n)\n")),
             ("go removed on both sides while adding", go,
              "import (\n\t\"a\"\n\t\"b\"\n)\n", "import (\n\t\"b\"\n\t\"x\"\n)\n", "import (\n\t\"b\"\n\t\"y\"\n)\n", None),
             ("multi-line python statement", py,
@@ -1714,6 +1799,42 @@ mod tests {
         ];
         for (name, lang, b, o, t, want) in cases {
             assert_eq!(merge_imports(*lang, b, o, t, [b, o, t]).as_deref(), *want, "{name}");
+        }
+    }
+
+    /// One side drops the import that binds a name, the other adds code
+    /// using it, where the bound name is not the last path segment.
+    #[test]
+    fn dropped_package_still_used() {
+        let cases = [
+            (
+                Language::Python,
+                "import re\nimport os.path\n",
+                "import re\n",
+                "def f():\n    return os.path.sep\n",
+            ),
+            (
+                Language::Go,
+                "import (\n\t\"fmt\"\n\t\"gopkg.in/yaml.v3\"\n)\n",
+                "import (\n\t\"fmt\"\n)\n",
+                "func f() { yaml.Marshal(1) }\n",
+            ),
+        ];
+        for (lang, base, ours, code) in cases {
+            let theirs = format!("{base}{code}");
+            assert_eq!(
+                merge_imports(lang, base, ours, base, [base, ours, &theirs]),
+                None
+            );
+            assert_eq!(
+                merge_imports(lang, base, base, ours, [base, &theirs, ours]),
+                None
+            );
+            let files = [base, ours, base];
+            assert_eq!(
+                merge_imports(lang, base, ours, base, files).as_deref(),
+                Some(ours)
+            );
         }
     }
 
