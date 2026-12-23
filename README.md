@@ -102,8 +102,6 @@ at the same version.
 
 | You have | Install | Notes |
 | --- | --- | --- |
-| uv | `uvx yonk --version` | runs without installing; `uv tool install yonk` to keep it |
-| pipx | `pipx install yonk` | PyPI package `yonk` (the binary in a wheel) |
 | Node 18+ | `npx yonk-cli setup` | or `npm i -g yonk-cli`; the command is `yonk` |
 | Homebrew | `brew install kaiserarg/yonk/yonk` | macOS and Linux |
 | a shell | `curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh \| sh` | checksum-verified, into `~/.local/bin` |

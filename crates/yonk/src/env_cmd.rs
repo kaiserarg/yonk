@@ -266,7 +266,8 @@ pub fn exec_args(t: &ExecTarget<'_>, env_names: &[&str], cmd: &[String]) -> Vec<
 /// The real `docker` CLI (`$YONK_DOCKER` overrides the binary).
 pub struct DockerCli {
     bin: OsString,
-    quiet: bool,
+    /// Discard what `docker compose` prints on stdout.
+    pub(crate) quiet: bool,
 }
 
 impl DockerCli {
@@ -416,7 +417,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    fn detect(branch: Option<String>) -> Result<Self> {
+    pub(crate) fn detect(branch: Option<String>) -> Result<Self> {
         let root = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?);
         let git_dir = PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?);
         let common = common_git_dir()?;
@@ -537,7 +538,7 @@ fn git_bytes_at(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 /// True if nothing on this machine is listening on `port`.
-fn host_port_free(port: u16) -> bool {
+pub(crate) fn host_port_free(port: u16) -> bool {
     std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
 }
 

@@ -923,6 +923,78 @@
       "writes": null
     },
     {
+      "about": "Write a starting pipeline to .yonk/ci.toml",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: writing the file is the whole effect",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--force",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "ci init",
+      "usage": "yonk ci init [OPTIONS]",
+      "writes": ".yonk/ci.toml"
+    },
+    {
+      "about": "Print the pipeline of .yonk/ci.toml",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--json",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "ci plan",
+      "usage": "yonk ci plan [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk ci plan` shows the steps without running them",
+      "exit_codes": {
+        "0": "passed",
+        "1": "a required step did not pass",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--head <REV>",
+        "--branch <BRANCH>",
+        "--agent <AGENT>",
+        "--actor <ACTOR>",
+        "--strict",
+        "--json",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "ci run",
+      "usage": "yonk ci run [OPTIONS]",
+      "writes": "claims and an environment it removes again, and whatever the pipeline's tests and commands write"
+    },
+    {
       "about": "Add a PR to the queue (again, after a new push: it goes to the back)",
       "changes_files": true,
       "dry_run": "refused",

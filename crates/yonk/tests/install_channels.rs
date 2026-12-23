@@ -77,7 +77,11 @@ fn pypi_package_ships_the_binary_with_the_workspace_version() {
     assert_eq!(toml_str(build, "build-backend").as_deref(), Some("maturin"));
 
     let project = toml_table(&py, "project");
-    assert_eq!(toml_str(project, "name").as_deref(), Some("yonk"));
+    // `yonk` on PyPI is an unrelated project; `yonk-cli` matches npm.
+    assert_eq!(toml_str(project, "name").as_deref(), Some("yonk-cli"));
+    // The upload step refuses files that don't carry this name and version.
+    let release = read(".github/workflows/release.yml");
+    assert!(release.contains(r#""yonk_cli-${VERSION}-"*.whl | "yonk_cli-${VERSION}.tar.gz") ;;"#));
     // The version comes from Cargo.toml (maturin), never a second copy here.
     assert!(
         project.contains(r#"dynamic = ["version"]"#),
@@ -93,6 +97,8 @@ fn pypi_package_ships_the_binary_with_the_workspace_version() {
 
     let maturin = toml_table(&py, "tool.maturin");
     assert_eq!(toml_str(maturin, "bindings").as_deref(), Some("bin"));
+    // Ships the `yonk-cli` launcher too, which is what `uvx yonk-cli` runs.
+    assert!(maturin.contains(r#"features = ["pypi-alias"]"#));
     let manifest = toml_str(maturin, "manifest-path").expect("tool.maturin manifest-path");
     let manifest = repo_root().join("packaging/pypi").join(manifest);
     let crate_toml = std::fs::read_to_string(&manifest)
@@ -163,7 +169,7 @@ fn binstall_metadata_resolves_to_release_assets() {
     // release.yml puts the binary at the archive root.
     assert_eq!(
         toml_str(meta, "bin-dir").as_deref(),
-        Some("yonk{ binary-ext }")
+        Some("{ bin }{ binary-ext }")
     );
     assert!(
         release.contains(r#"tar -C stage -czf "dist/${asset}" yonk"#)
@@ -222,7 +228,7 @@ fn binstall_metadata_resolves_to_release_assets() {
 }
 
 // ---------------------------------------------------------------------------
-// README: one install table with all six channels, plus Windows.
+// README: one install table with every channel users can install from.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -239,8 +245,6 @@ fn readme_install_table_lists_every_channel() {
     // `\|` is a literal pipe inside a Markdown table cell.
     let table = table.join("\n").replace("\\|", "|");
     for cmd in [
-        "uvx yonk",
-        "pipx install yonk",
         "npx yonk-cli",
         "brew install kaiserarg/yonk/yonk",
         "curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh",
@@ -250,6 +254,14 @@ fn readme_install_table_lists_every_channel() {
         assert!(
             table.contains(cmd),
             "README install table lacks `{cmd}`:\n{table}"
+        );
+    }
+    // The PyPI name `yonk` belongs to an unrelated project, so these commands
+    // would install someone else's package.
+    for cmd in ["uvx yonk", "pipx install yonk", "uv tool install yonk"] {
+        assert!(
+            !readme.contains(cmd),
+            "README must not suggest `{cmd}`: that PyPI package is not ours"
         );
     }
 }

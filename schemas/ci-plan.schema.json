@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk ci plan --json",
+  "description": "Pretty-printed JSON on stdout after `yonk ci plan --json`: the pipeline of .yonk/ci.toml, steps in the order they run. A missing or invalid config is an error (exit 2).",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "config", "main", "remote", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/ci-plan" },
+    "schema_version": { "const": 1 },
+    "config": { "type": "string", "description": "The config's repo-relative path." },
+    "main": { "type": "string", "description": "The branch the change lands on." },
+    "remote": { "type": ["string", "null"], "description": "The remote main is read from." },
+    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["name", "kind", "required", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "enum": ["claim", "env", "check", "verify", "policy", "queue", "run"] },
+        "required": { "type": "boolean" },
+        "command": { "type": ["string", "null"], "description": "The shell command of a `run` step." }
+      }
+    }
+  }
+}

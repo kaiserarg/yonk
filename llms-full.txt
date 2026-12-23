@@ -79,6 +79,7 @@ Check it is registered: `git config --get merge.yonk.driver` prints a line.
 | `yonk status` | Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too). Flags: `--json`. |
 | `yonk audit` | List and filter the audit log of agent merges (`--agent`, `--since`, `--path`), or `verify` its hash chain (exits 1 if tampered). Flags: `--until`, `--kind`, `--limit`, `--json`, `--log`. |
 | `yonk policy` | Run the policy rules (`.yonk/policy.json` on the base) on a branch's changes: `yonk policy check --base <rev>`. Exits 1 on deny. |
+| `yonk ci` | Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run. Flags: `--repo`. |
 | `yonk queue` | Merge queue: batch non-overlapping PRs, test the merge, land it. Flags: `--repo`, `--remote`, `--main`. |
 | `yonk sync` | Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks. Flags: `--remote`, `--onto`, `--save`, `--json`. |
 | `yonk sync-pr` | For CI: merge the base into a PR branch with the yonk driver in a temp worktree, run `yonk check`, push only a clean merge (never forced). Exits 1 on conflicts (files listed) or breaks. Flags: `--base`, `--remote`, `--no-push`, `--json`. |

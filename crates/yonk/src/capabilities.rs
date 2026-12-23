@@ -447,6 +447,31 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["policy", "check", "--base", "main"],
     },
     CommandSpec {
+        name: "ci init",
+        writes: ".yonk/ci.toml",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused: writing the file is the whole effect",
+        exit_codes: &[OK, ERR],
+        example: &["ci", "init"],
+    },
+    CommandSpec {
+        name: "ci plan",
+        writes: "",
+        dry_run: DryRun::NoOp,
+        dry_run_note: NO_OP,
+        exit_codes: &[OK, ERR],
+        example: &["ci", "plan"],
+    },
+    CommandSpec {
+        name: "ci run",
+        writes: "claims and an environment it removes again, and whatever the pipeline's \
+                 tests and commands write",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused: `yonk ci plan` shows the steps without running them",
+        exit_codes: &[(0, "passed"), (1, "a required step did not pass"), ERR],
+        example: &["ci", "run"],
+    },
+    CommandSpec {
         name: "queue enqueue",
         writes: "the queue ref refs/yonk/queue (and the remote's, with --remote)",
         dry_run: DryRun::Refused,
@@ -1053,6 +1078,18 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
             return Err(refuse(
                 "explain --install-hooks",
                 "drop --install-hooks to read a merge's provenance without writing hooks",
+            ))
+        }
+        Cmd::Ci(a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Init { .. }) => {
+            return Err(refuse(
+                "ci init",
+                "writing .yonk/ci.toml is the whole effect",
+            ))
+        }
+        Cmd::Ci(a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Run(_)) => {
+            return Err(refuse(
+                "ci run",
+                "`yonk ci plan` shows the steps without running them",
             ))
         }
         Cmd::Report(_) => {

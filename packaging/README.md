@@ -147,12 +147,14 @@ and then `yonk --version` (on `pwsh` or `powershell` when found;
 `YONK_REQUIRE_PWSH=1` makes a missing PowerShell a failure).
 A `windows-latest` CI job that runs it is not wired up yet.
 
-## PyPI (`uvx yonk`, `pipx install yonk`)
+## PyPI (`uvx yonk-cli`, `pipx install yonk-cli`)
 
-`pypi/pyproject.toml` builds the PyPI package `yonk` with maturin
-`bindings = "bin"`: each wheel holds only the `yonk` binary for one platform,
-installed as a script, so `uvx yonk` and `pipx install yonk` put `yonk` on
-`PATH`. The version is read from the workspace `Cargo.toml` (it is `dynamic`
+`pypi/pyproject.toml` builds the PyPI package `yonk-cli` with maturin
+`bindings = "bin"`. The name matches npm; `yonk` on PyPI is an unrelated
+project. Each wheel holds the `yonk` binary for one platform, so `pipx install
+yonk-cli` puts `yonk` on `PATH`, and a small `yonk-cli` launcher for the
+`yonk` next to it, because `uvx yonk-cli` runs the executable named like the
+package (feature `pypi-alias`, which no other channel builds). The version is read from the workspace `Cargo.toml` (it is `dynamic`
 in `pyproject.toml`), so the wheel always matches the crate, npm and the
 GitHub Release.
 

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk ci run --json",
+  "description": "Pretty-printed JSON on stdout after `yonk ci run --json`: what each step did. Exit code 1 when a required step did not pass.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "base", "head", "branch", "agent", "passed", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/ci-run" },
+    "schema_version": { "const": 1 },
+    "base": { "type": "string", "description": "Main's commit." },
+    "head": { "type": "string", "description": "The --head commit." },
+    "branch": { "type": "string" },
+    "agent": { "type": "string", "description": "The agent id claims were made under." },
+    "passed": { "type": "boolean" },
+    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["name", "kind", "required", "status", "detail", "duration_ms", "cleanup_error"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "enum": ["claim", "env", "check", "verify", "policy", "queue", "run"] },
+        "required": { "type": "boolean" },
+        "status": { "enum": ["passed", "failed", "errored", "no-runner", "not-run"] },
+        "detail": { "type": ["string", "null"], "description": "Why the step did not pass." },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "cleanup_error": { "type": ["string", "null"], "description": "Releasing claims or stopping the environment failed; the status is unchanged." }
+      }
+    }
+  }
+}

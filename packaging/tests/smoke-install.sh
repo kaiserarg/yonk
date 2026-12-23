@@ -10,7 +10,7 @@
 # Channels (YONK_SMOKE_CHANNELS, default all of them):
 #   curl      install.sh from a fake GitHub Release directory
 #   npm       `npm install` of the staged yonk-cli + platform tarballs, then npx
-#   uvx       `uvx --from <wheel> yonk`
+#   uvx       `uvx --from <wheel> yonk`, then its `yonk-cli` launcher
 #   pipx      `pipx install <wheel>`
 #   brew      the rendered Homebrew formula, pointed at file:// archives,
 #             installed from a throwaway local tap
@@ -179,10 +179,10 @@ find_wheel() {
             fail "pypi: maturin build failed"
         }
     fi
-    for f in "$dir"/yonk-"$version"-*.whl; do
+    for f in "$dir"/yonk_cli-"$version"-*.whl; do
         [ -f "$f" ] && wheel=$f && break
     done
-    [ -n "$wheel" ] || fail "pypi: no yonk-$version-*.whl in $dir (version drift?)"
+    [ -n "$wheel" ] || fail "pypi: no yonk_cli-$version-*.whl in $dir (version drift?)"
 }
 
 if wants uvx; then
@@ -192,6 +192,8 @@ if wants uvx; then
         skip uvx "no YONK_WHEEL_DIR and no maturin to build the wheel"
     else
         check_version uvx env UV_CACHE_DIR="$work/uv-cache" uvx --offline --from "$wheel" yonk
+        # What `uvx yonk-cli` runs once the package is on PyPI.
+        check_version "uvx yonk-cli" env UV_CACHE_DIR="$work/uv-cache" uvx --offline --from "$wheel" yonk-cli
     fi
 fi
 

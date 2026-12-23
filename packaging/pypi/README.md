@@ -1,4 +1,4 @@
-# yonk
+# yonk-cli
 
 **Semantic merge for parallel AI coding agents.** Yonk is a Git merge driver
 that merges code function by function instead of line by line, so parallel
@@ -6,10 +6,11 @@ agents stop hitting false merge conflicts, and it flags the semantic breaks Git
 lets through.
 
 This PyPI package ships the native `yonk` binary; there is no Python API.
+The PyPI package named `yonk` is an unrelated project.
 
 ```sh
-uvx yonk --version      # run without installing
-pipx install yonk       # or: uv tool install yonk
+uvx yonk-cli --version  # run without installing
+pipx install yonk-cli   # or: uv tool install yonk-cli; the command is `yonk`
 yonk setup              # inside a git repository
 ```
 

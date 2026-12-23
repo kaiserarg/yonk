@@ -17,6 +17,7 @@ mod capabilities;
 mod changelog_order;
 mod check;
 mod check_cmd;
+mod ci_cmd;
 mod claim_board;
 mod claims_cmd;
 mod completions;
@@ -148,6 +149,8 @@ enum Cmd {
     Audit(audit_cmd::AuditArgs),
     /// Run the policy rules (`.yonk/policy.json` on the base) on a branch's changes: `yonk policy check --base <rev>`. Exits 1 on deny.
     Policy(policy_cmd::PolicyArgs),
+    /// Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run.
+    Ci(ci_cmd::CiArgs),
     /// Merge queue: batch non-overlapping PRs, test the merge, land it.
     Queue(queue::QueueArgs),
     /// Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks.
@@ -253,6 +256,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Edit(args) => edit_cmd::run(args),
         Cmd::Audit(args) => audit_cmd::run(args),
         Cmd::Policy(args) => policy_cmd::run(args),
+        Cmd::Ci(args) => ci_cmd::run(args),
         Cmd::Queue(args) => queue::run(args),
         Cmd::Sync(args) => sync_cmd::run(args),
         Cmd::SyncPr(args) => sync_pr::run(args),

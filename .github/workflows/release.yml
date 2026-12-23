@@ -5,7 +5,7 @@ name: Release
 # the archives and SHA256SUMS, publishes yonk-core then yonk to crates.io,
 # and, once brew audit passes on it, pushes the rendered Homebrew formula to
 # the tap repo. It also publishes the npm packages and the self-hosted runner
-# image ghcr.io/kaiserarg/yonk-runner. The PyPI package `yonk` (packaging/pypi,
+# image ghcr.io/kaiserarg/yonk-runner. The PyPI package `yonk-cli` (packaging/pypi,
 # maturin bin bindings) is built for the same targets and uploaded only when
 # the PYPI_API_TOKEN secret is set.
 #
@@ -381,7 +381,7 @@ jobs:
           # resolve the yonk-core it depends on right after.
           cargo publish --locked -p yonk-core
           cargo publish --locked -p yonk
-  # PyPI wheels (`uvx yonk`, `pipx install yonk`): the yonk binary in a wheel,
+  # PyPI wheels (`uvx yonk-cli`, `pipx install yonk-cli`): the yonk binary in a wheel,
   # built by maturin from packaging/pypi/pyproject.toml. The version comes
   # from Cargo.toml, so it matches the tag checked above.
   pypi-wheels:
@@ -482,7 +482,7 @@ jobs:
           # Every file must carry the tag's version (maturin reads Cargo.toml).
           for f in dist/*; do
             case "$(basename "$f")" in
-              "yonk-${VERSION}-"*.whl | "yonk-${VERSION}.tar.gz") ;;
+              "yonk_cli-${VERSION}-"*.whl | "yonk_cli-${VERSION}.tar.gz") ;;
               *) echo "::error::$f does not carry version ${VERSION}"; exit 1 ;;
             esac
           done

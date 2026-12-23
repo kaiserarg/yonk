@@ -597,6 +597,18 @@ fn json_outputs_match_schemas() {
     repo.write("m/base", "a\nb\nc\n");
     repo.write("m/ours", "x\nb\nc\n");
     repo.write("m/theirs", "y\nb\nc\n");
+    // A repository of its own for `yonk ci`: a config and one commit.
+    repo.write(
+        "m/ci/.yonk/ci.toml",
+        "main = \"main\"\n[[step]]\nkind = \"check\"\n[[step]]\nkind = \"queue\"\n",
+    );
+    for args in [
+        &["-C", "m/ci", "init", "-q", "-b", "main"][..],
+        &["-C", "m/ci", "add", "-A"],
+        &["-C", "m/ci", "commit", "-q", "-m", "ci"],
+    ] {
+        repo.git(args);
+    }
     let policy = repo.0.join("m/policy.json");
     std::fs::write(
         &policy,
@@ -813,6 +825,12 @@ fn json_outputs_match_schemas() {
             &[0, 1],
         ),
         case("queue-status", &["queue", "status", "--json"], &[0]),
+        case("ci-plan", &["ci", "plan", "--json", "--repo", "m/ci"], &[0]),
+        case(
+            "ci-run",
+            &["ci", "run", "--json", "--repo", "m/ci"],
+            &[0, 1],
+        ),
         case("diff", &["diff", "--json", "HEAD~3..HEAD"], &[0]),
         case(
             "diff",

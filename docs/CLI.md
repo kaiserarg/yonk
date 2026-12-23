@@ -36,6 +36,7 @@ Commands:
   status        Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too)
   audit         List and filter the audit log of agent merges (`--agent`, `--since`, `--path`), or `verify` its hash chain (exits 1 if tampered)
   policy        Run the policy rules (`.yonk/policy.json` on the base) on a branch's changes: `yonk policy check --base <rev>`. Exits 1 on deny
+  ci            Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run
   queue         Merge queue: batch non-overlapping PRs, test the merge, land it
   sync          Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks
   sync-pr       For CI: merge the base into a PR branch with the yonk driver in a temp worktree, run `yonk check`, push only a clean merge (never forced). Exits 1 on conflicts (files listed) or breaks
@@ -109,6 +110,10 @@ Options:
 - [`yonk audit verify`](#yonk-audit-verify): Check the hash chain end to end, and the head anchored in the git ref refs/yonk/audit-head (catches a full rewrite); exits 1 and names the first bad record if it is broken
 - [`yonk policy`](#yonk-policy): Run the policy rules (`.yonk/policy.json` on the base) on a branch's changes: `yonk policy check --base <rev>`. Exits 1 on deny
 - [`yonk policy check`](#yonk-policy-check): Evaluate the policy on the changes `--head` made since it forked from `--base`. Exits 1 on deny
+- [`yonk ci`](#yonk-ci): Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run
+- [`yonk ci init`](#yonk-ci-init): Write a starting pipeline to .yonk/ci.toml
+- [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
+- [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
 - [`yonk queue dequeue`](#yonk-queue-dequeue): Take a PR out of the queue
@@ -1259,6 +1264,108 @@ Example:
 
 ```bash
 yonk policy check --help
+```
+
+## `yonk ci`
+
+Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run
+
+```text
+Usage: yonk ci [OPTIONS] <COMMAND>
+
+Commands:
+  init  Write a starting pipeline to .yonk/ci.toml
+  plan  Print the pipeline of .yonk/ci.toml
+  run   Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --repo <DIR>                 The repository (default: the current directory)
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci --help
+```
+
+## `yonk ci init`
+
+Write a starting pipeline to .yonk/ci.toml
+
+```text
+Usage: yonk ci init [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --force                      Overwrite an existing config
+      --repo <DIR>                 The repository (default: the current directory)
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci init --help
+```
+
+## `yonk ci plan`
+
+Print the pipeline of .yonk/ci.toml
+
+```text
+Usage: yonk ci plan [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --json                       Print JSON
+      --repo <DIR>                 The repository (default: the current directory)
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci plan --help
+```
+
+## `yonk ci run`
+
+Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+
+```text
+Usage: yonk ci run [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --head <REV>                 The change's head commit or branch [default: HEAD]
+      --branch <BRANCH>            The change's branch name (default: `--head` if it is a branch, else the current one)
+      --agent <AGENT>              Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path)
+      --actor <ACTOR>              Who made the change, for the policy step [default: agent] [possible values: agent, human, bot]
+      --repo <DIR>                 The repository (default: the current directory)
+      --strict                     Fail the check step on any finding, a function both sides edited included
+      --json                       Print the report as JSON
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci run --help
 ```
 
 ## `yonk queue`

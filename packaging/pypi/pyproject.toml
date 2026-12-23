@@ -1,10 +1,12 @@
-# PyPI package `yonk`: the `yonk` Rust binary in a wheel, built by maturin with
+# PyPI package `yonk-cli` (as on npm; the name `yonk` on PyPI is an unrelated
+# project): the `yonk` Rust binary in a wheel, built by maturin with
 # `bindings = "bin"` (no Python code, nothing imported). This is what makes
 #
-#   uvx yonk --version
-#   pipx install yonk
+#   uvx yonk-cli --version
+#   pipx install yonk-cli      # the command is `yonk`
 #
-# work. The version is not written here: maturin reads it from the workspace
+# work. uvx runs the executable named like the package, so the wheel also ships
+# `yonk-cli`, a small launcher for the `yonk` next to it. The version is not written here: maturin reads it from the workspace
 # Cargo.toml through crates/yonk/Cargo.toml, so the wheel, the crate, the npm
 # package and the GitHub Release always carry the same version.
 #
@@ -19,7 +21,7 @@ requires = ["maturin>=1.5,<2"]
 build-backend = "maturin"
 
 [project]
-name = "yonk"
+name = "yonk-cli"
 dynamic = ["version"]
 description = "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts."
 readme = "README.md"
@@ -46,4 +48,5 @@ Issues = "https://github.com/kaiserarg/yonk/issues"
 [tool.maturin]
 bindings = "bin"
 manifest-path = "../../crates/yonk/Cargo.toml"
+features = ["pypi-alias"]
 strip = true

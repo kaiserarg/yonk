@@ -42,6 +42,70 @@ fn count_in(text: &str, line: &str) -> usize {
     text.lines().filter(|s| s.trim() == line).count()
 }
 
+/// How often `run` occurs in `text` as adjacent lines; 0 for an empty run.
+fn runs(text: &[&str], run: &[&str]) -> usize {
+    if run.is_empty() {
+        return 0;
+    }
+    text.windows(run.len()).filter(|w| *w == run).count()
+}
+
+/// Whether the edit `core` to `other_core` sits in `merged` in the code
+/// `mover` moved, not in a look-alike of it. Counting lines over the whole
+/// file can't tell: git may line the edit up with a near-copy.
+///
+/// The changed range of the definition's code lines is grown with its
+/// neighbours while `mover` still holds it, until it is unmistakable: once
+/// in `mover`, nowhere else in `base`. That range, edited, must then occur
+/// once in `merged`, and unedited not at all. Anything ambiguous is `false`,
+/// which keeps the conflict.
+fn landed_in_moved(core: &str, other_core: &str, base: &str, mover: &str, merged: &str) -> bool {
+    fn code(text: &str) -> Vec<&str> {
+        text.lines().filter_map(super::code_line).collect()
+    }
+    let (a, b) = (code(core), code(other_core));
+    let rest = base.replacen(core, "", 1);
+    let (rest, mover, merged) = (code(&rest), code(mover), code(merged));
+    let lo = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let tail = a[lo..]
+        .iter()
+        .rev()
+        .zip(b[lo..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let hi = a.len() - tail;
+    if lo < hi && runs(&mover, &a[lo..hi]) == 0 {
+        return false;
+    }
+    // Which neighbour to take first decides what a grown range can reach.
+    [true, false].into_iter().any(|left_first| {
+        let (mut from, mut to) = (lo, hi);
+        for left in [left_first, !left_first] {
+            loop {
+                let (f, t) = match left {
+                    true if from > 0 => (from - 1, to),
+                    false if to < a.len() => (from, to + 1),
+                    _ => break,
+                };
+                if runs(&mover, &a[f..t]) == 0 {
+                    break;
+                }
+                (from, to) = (f, t);
+            }
+        }
+        // The same range of `other_core`: both end `a.len() - to` lines early.
+        let (was, now) = (&a[from..to], b.get(from..(b.len() + to) - a.len()));
+        let Some(now) = now.filter(|now| !now.is_empty()) else {
+            return false;
+        };
+        runs(&mover, was) == 1
+            && runs(&rest, was) == 0
+            && runs(&merged, now) == 1
+            // An insertion at the edge leaves the old range inside the new.
+            && (runs(&merged, was) == 0 || runs(now, was) > 0)
+    })
+}
+
 /// Whether git's clean result `merged` holds `other`'s edit to a definition
 /// whose code `mover` took out of it but kept in the file:
 ///
@@ -53,6 +117,8 @@ fn count_in(text: &str, line: &str) -> usize {
 ///   (`core` against `other_core`) appears in `merged` exactly as often as
 ///   the two sides' changes add up to: `mover` + `other` - `base`. A dropped
 ///   edit, an edit grafted twice, or a line both sides changed fails this.
+/// - the edit sits in the moved code itself, not in a near-copy of it
+///   ([`landed_in_moved`]).
 ///
 /// `base`, `mover`, `other` and `merged` are whole files.
 pub(super) fn moved_edit(
@@ -86,10 +152,11 @@ pub(super) fn moved_edit(
         return false;
     }
     edited.sort_unstable();
-    edited.iter().all(|l| {
+    let counted = edited.iter().all(|l| {
         let want = (count_in(mover, l) + count_in(other, l)).checked_sub(count_in(base, l));
         want == Some(count_in(merged, l))
-    })
+    });
+    counted && landed_in_moved(core, other_core, base, mover, merged)
 }
 
 #[cfg(test)]
@@ -129,6 +196,66 @@ func Lint(x int) {
     fn edit_applied_to_moved_code() {
         let merged = OURS.replace("check(b, \".yaml\")", "check(b, isYaml)");
         assert!(moved_edit(BASE, "", THEIRS, BASE, OURS, THEIRS, &merged));
+    }
+
+    /// `f`'s body moves into `d0`, above its near-copy `g`, and the other
+    /// side edits a line `f` and `g` share.
+    fn near_copy(second: &str) -> [String; 4] {
+        let f = "func f() {\n\ta()\n\tb()\n\tc()\n}\n";
+        let g = format!("func g() {{\n\ta()\n\t{second}\n\tc()\n}}\n");
+        let base = format!("func d0() {{\n\tz()\n}}\n{g}{f}");
+        let mover = format!("func d0() {{\n\tz()\n\ta()\n\tb()\n\tc()\n}}\n{g}");
+        let other = f.replace("a()\n", "a()\n\te()\n");
+        [f.to_owned(), other, base, mover]
+    }
+
+    fn accepts(second: &str, edit: impl Fn(&str) -> String) -> bool {
+        let [core, other_core, base, mover] = near_copy(second);
+        let other = base.replace(&core, &other_core);
+        let merged = edit(&mover);
+        moved_edit(&core, "", &other_core, &base, &mover, &other, &merged)
+    }
+
+    #[test]
+    fn edit_in_a_near_copy_is_caught() {
+        // Git puts the new line in `g`.
+        assert!(!accepts("y()", |m| m.replace("a()\n\ty()", "a()\n\te()\n\ty()")));
+    }
+
+    #[test]
+    fn edit_in_moved_code_beside_a_near_copy() {
+        assert!(accepts("y()", |m| m.replace("a()\n\tb()", "a()\n\te()\n\tb()")));
+    }
+
+    #[test]
+    fn edit_beside_an_exact_copy_is_caught() {
+        assert!(!accepts("b()", |m| m.replacen(
+            "a()\n\tb()",
+            "a()\n\te()\n\tb()",
+            1
+        )));
+    }
+
+    #[test]
+    fn insertion_at_the_edge_of_moved_code() {
+        let merged = OURS.replace("\treport(b)\n", "\treport(b)\n\tdone()\n");
+        let theirs = BASE.replace("\treport(b)\n", "\treport(b)\n\tdone()\n");
+        assert!(moved_edit(BASE, "", &theirs, BASE, OURS, &theirs, &merged));
+    }
+
+    #[test]
+    fn deletion_in_moved_code() {
+        let cut = |s: &str| s.replace("\tcheck(b, \".yaml\")\n", "");
+        let theirs = cut(BASE);
+        assert!(moved_edit(
+            BASE,
+            "",
+            &theirs,
+            BASE,
+            OURS,
+            &theirs,
+            &cut(OURS)
+        ));
     }
 
     #[test]

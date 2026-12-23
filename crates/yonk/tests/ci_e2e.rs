@@ -1,0 +1,356 @@
+//! `yonk ci run` from claim to merged main, through the merge queue (bead
+//! yonk-mub.1.3). `pytest` is a stand-in script. No network, no Docker.
+
+#![cfg(unix)]
+
+#[path = "../src/test_support.rs"]
+mod test_support;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+use test_support::TempDir;
+
+const CALC: &str = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n";
+const GOOD: &str = "def add(a, b):\n    return b + a\n\n\ndef sub(a, b):\n    return a - b\n";
+const TEST_CALC: &str = "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n";
+
+/// A pipeline of the given step tables.
+fn pipeline(steps: &[&str]) -> String {
+    let mut s = String::from("main = \"main\"\n");
+    for step in steps {
+        s.push_str("[[step]]\n");
+        s.push_str(step);
+        s.push('\n');
+    }
+    s
+}
+
+const CLAIM: &str = "kind = \"claim\"";
+const CHECK: &str = "kind = \"check\"";
+const VERIFY: &str = "kind = \"verify\"";
+const QUEUE: &str = "kind = \"queue\"";
+const FAIL: &str = "kind = \"run\"\nname = \"lint\"\ncommand = \"false\"";
+
+struct Fixture {
+    dir: TempDir,
+}
+
+impl Fixture {
+    /// `repo/` with `calc.py`, its test and `.yonk/ci.toml` on `main`, and a
+    /// `pytest` that runs `pytest_body` after printing to stdout.
+    fn new(config: &str) -> Self {
+        let f = Fixture {
+            dir: TempDir::new("ci-e2e"),
+        };
+        for d in ["repo", "bin", "home"] {
+            fs::create_dir_all(f.path().join(d)).unwrap();
+        }
+        f.pytest("true");
+        f.git(&["init", "-q", "-b", "main"]);
+        f.write("calc.py", CALC);
+        f.write("tests/test_calc.py", TEST_CALC);
+        f.write(".yonk/ci.toml", config);
+        f.commit("init");
+        f
+    }
+
+    fn pytest(&self, body: &str) {
+        self.script("pytest", &format!("echo 'pytest noise on stdout'\n{body}"));
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+    fn repo(&self) -> PathBuf {
+        self.path().join("repo")
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        let p = self.path().join("bin").join(name);
+        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn cmd(&self, program: &str) -> Command {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(self.path().join("bin")).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
+        let mut c = Command::new(program);
+        c.current_dir(self.repo())
+            .env("PATH", path)
+            .env("HOME", self.path().join("home"))
+            .env("YONK_AGENT", "a1")
+            .env_remove("YONK_AGENT_ID")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com");
+        c
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = self.cmd("git").args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let p = self.repo().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+
+    fn commit(&self, msg: &str) {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", msg]);
+    }
+
+    /// Check out a new `feature` branch and commit `files` on it.
+    fn feature(&self, files: &[(&str, &str)]) {
+        self.git(&["checkout", "-q", "-b", "feature"]);
+        for (rel, text) in files {
+            self.write(rel, text);
+        }
+        self.commit("feature");
+    }
+
+    fn yonk(&self, args: &[&str]) -> Output {
+        self.cmd(env!("CARGO_BIN_EXE_yonk"))
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// `yonk ci run --json`: the exit code and the report.
+    fn run(&self, extra: &[&str]) -> (i32, Value) {
+        let out = self.yonk(&[&["ci", "run", "--json"], extra].concat());
+        let report = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("stdout is not one JSON document ({e}): {}", text(&out)));
+        (out.status.code().unwrap(), report)
+    }
+
+    fn claims(&self) -> Vec<(String, String)> {
+        let out = self.yonk(&["who", "--json"]);
+        assert!(out.status.success(), "{}", text(&out));
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        doc["claims"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{doc}"))
+            .iter()
+            .map(|c| {
+                (
+                    c["agent"].as_str().unwrap().to_string(),
+                    c["symbol"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn rev(&self, rev: &str) -> String {
+        self.git(&["rev-parse", rev]).trim().to_string()
+    }
+
+    /// Commit `files` on `main` after `feature` forked, ending on `feature`.
+    fn advance_main(&self, files: &[(&str, &str)]) {
+        self.git(&["checkout", "-q", "main"]);
+        for (rel, text) in files {
+            self.write(rel, text);
+        }
+        self.commit("main moves");
+        self.git(&["checkout", "-q", "feature"]);
+    }
+
+    fn is_on_main(&self, commit: &str) -> bool {
+        self.cmd("git")
+            .args(["merge-base", "--is-ancestor", commit, "main"])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// The ids in the queue ref.
+    fn queued(&self) -> Vec<u64> {
+        let out = self.yonk(&["queue", "status", "--json"]);
+        assert!(out.status.success(), "{}", text(&out));
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        doc["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["pr"].as_u64().unwrap())
+            .collect()
+    }
+
+    /// Nothing of a finished run is left behind.
+    fn assert_clean(&self) {
+        assert_eq!(self.queued(), Vec::<u64>::new());
+        assert!(self.claims().is_empty());
+        let list = self.git(&["worktree", "list"]);
+        assert_eq!(list.lines().count(), 1, "{list}");
+    }
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn statuses(report: &Value) -> Vec<&str> {
+    report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["status"].as_str().unwrap())
+        .collect()
+}
+
+fn detail(report: &Value, step: usize) -> &str {
+    report["steps"][step]["detail"].as_str().unwrap_or_default()
+}
+
+#[test]
+fn claim_to_merged_main() {
+    let dir = TempDir::new("ci-e2e-claims");
+    let saved = dir.path().join("who.json");
+    let record = format!(
+        "kind = \"run\"\ncommand = \"'{}' who --json > '{}'\"",
+        env!("CARGO_BIN_EXE_yonk"),
+        saved.display()
+    );
+    let f = Fixture::new(&pipeline(&[CLAIM, CHECK, VERIFY, &record, QUEUE]));
+    f.feature(&[("calc.py", GOOD)]);
+    f.advance_main(&[("other.py", "X = 1\n")]);
+    let head = f.rev("feature");
+    let before = f.rev("main");
+
+    // `run` checks that stdout is one JSON document.
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(statuses(&report), ["passed"; 5], "{report}");
+
+    let who: Value = serde_json::from_str(&fs::read_to_string(&saved).unwrap()).unwrap();
+    let claimed: Vec<&str> = who["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["symbol"].as_str())
+        .collect();
+    assert_eq!(claimed, ["add"], "{who}");
+
+    assert_ne!(f.rev("main"), before);
+    assert_eq!(f.git(&["show", "main:calc.py"]), GOOD);
+    assert_eq!(f.git(&["show", "main:other.py"]), "X = 1\n");
+    assert!(f.is_on_main(&head));
+    f.assert_clean();
+}
+
+#[test]
+fn a_failed_required_step_enqueues_nothing() {
+    let f = Fixture::new(&pipeline(&[CLAIM, FAIL, QUEUE]));
+    f.feature(&[("calc.py", GOOD)]);
+    let before = f.rev("main");
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(
+        statuses(&report),
+        ["passed", "failed", "not-run"],
+        "{report}"
+    );
+    assert_eq!(f.git(&["for-each-ref", "refs/yonk/queue"]), "");
+    assert_eq!(f.rev("main"), before);
+    assert!(f.claims().is_empty());
+}
+
+#[test]
+fn a_conflict_is_rejected() {
+    // No check step, so the queue is what finds the conflict.
+    let f = Fixture::new(&pipeline(&[CLAIM, QUEUE]));
+    f.feature(&[("calc.py", GOOD)]);
+    f.advance_main(&[("calc.py", &CALC.replace("a + b", "a + b + 0"))]);
+    let before = f.rev("main");
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(statuses(&report), ["passed", "failed"], "{report}");
+    assert!(detail(&report, 1).contains("conflicts"), "{report}");
+    assert_eq!(f.rev("main"), before);
+    f.assert_clean();
+}
+
+#[test]
+fn failing_tests_on_the_merged_result_are_rejected() {
+    let f = Fixture::new(&pipeline(&[CLAIM, CHECK, VERIFY, QUEUE]));
+    // Fails only when the change and main's new file are together.
+    f.pytest("! { grep -q 'b + a' calc.py && test -f limits.py; }");
+    f.feature(&[("calc.py", GOOD)]);
+    f.advance_main(&[("limits.py", "LIMIT = 1\n")]);
+    let before = f.rev("main");
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(
+        statuses(&report),
+        ["passed", "passed", "passed", "failed"],
+        "{report}"
+    );
+    assert!(detail(&report, 3).contains("tests failed"), "{report}");
+    assert_eq!(f.rev("main"), before);
+    f.assert_clean();
+}
+
+#[test]
+fn a_real_pr_in_the_queue_is_kept() {
+    let f = Fixture::new(&pipeline(&[QUEUE]));
+    f.git(&["checkout", "-q", "-b", "pr"]);
+    f.write("other.py", "X = 1\n");
+    f.commit("pr");
+    let pr = f.rev("pr");
+    f.git(&["checkout", "-q", "main"]);
+    f.feature(&[("calc.py", GOOD)]);
+    let head = f.rev("feature");
+    let out = f.yonk(&["queue", "enqueue", "--pr", "1", "--head", "pr"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert!(f.is_on_main(&pr), "{report}");
+    assert!(f.is_on_main(&head), "{report}");
+    f.assert_clean();
+}
+
+#[test]
+fn lands_on_the_remote() {
+    let f = Fixture::new(&format!("remote = \"origin\"\n{}", pipeline(&[QUEUE])));
+    let bare = f.path().join("origin.git").display().to_string();
+    f.git(&["init", "-q", "--bare", "-b", "main", &bare]);
+    f.git(&["remote", "add", "origin", &bare]);
+    f.git(&["push", "-q", "origin", "main"]);
+    f.feature(&[("calc.py", GOOD)]);
+    let head = f.rev("feature");
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    f.git(&[
+        "--git-dir",
+        &bare,
+        "merge-base",
+        "--is-ancestor",
+        &head,
+        "main",
+    ]);
+}

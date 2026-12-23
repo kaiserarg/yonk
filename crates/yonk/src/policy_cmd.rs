@@ -211,7 +211,7 @@ fn render(d: &Decision, changes: usize, source: &Source) -> String {
 }
 
 /// `path` as committed in `rev`, or `None` when it is not there.
-fn read_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
+pub(crate) fn read_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
     let spec = format!("{rev}:{path}");
     let Ok(id) = git(repo, &["rev-parse", "--verify", "--quiet", &spec]) else {
         return Ok(None);
@@ -226,7 +226,7 @@ fn read_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
 
 /// The changes `head` made since it forked from `base`: one [`Change`] per
 /// path, with its changed entities (empty when unknown).
-fn branch_changes(repo: &Path, base: &str, head: &str) -> Result<Vec<Change>> {
+pub(crate) fn branch_changes(repo: &Path, base: &str, head: &str) -> Result<Vec<Change>> {
     let fork = git(repo, &["merge-base", base, head])
         .with_context(|| format!("`{base}` and `{head}` have no common ancestor"))?;
     let fork = fork.trim();

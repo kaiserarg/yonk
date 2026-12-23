@@ -546,7 +546,59 @@ fn code(node: Node, src: &str, out: &mut String, depth: usize) {
 struct Scan<'a> {
     entries: HashMap<String, Vec<Value<'a>>>,
     order: Vec<String>,
+    /// Indices into `order` of the spread entries.
+    spreads: Vec<usize>,
 }
+
+impl Scan<'_> {
+    /// Key spread number `i` by its position among the spreads instead of
+    /// its text, so the versions of one edited spread count as one entry.
+    fn pair(&mut self, i: usize) {
+        let Some(slot) = self.spreads.get(i).and_then(|&at| self.order.get_mut(at)) else {
+            return;
+        };
+        let key = format!("{SPREAD}{i}");
+        let old = std::mem::replace(slot, key.clone());
+        let Some(values) = self.entries.get_mut(&old) else {
+            return;
+        };
+        let value = values.pop();
+        if values.is_empty() {
+            self.entries.remove(&old);
+        }
+        if let Some(value) = value {
+            self.entries.entry(key).or_default().push(value);
+        }
+    }
+
+    fn spread_key(&self, i: usize) -> Option<&String> {
+        self.order.get(*self.spreads.get(i)?)
+    }
+}
+
+/// The spreads to pair by position: those both sides edited, differently.
+/// Empty unless all three have as many spreads.
+fn edited_spreads(b: &Scan, o: &Scan, t: &Scan) -> Vec<usize> {
+    let n = b.spreads.len();
+    if o.spreads.len() != n || t.spreads.len() != n {
+        return Vec::new();
+    }
+    (0..n)
+        .filter(|&i| {
+            let [Some(bk), Some(ok), Some(tk)] = [b, o, t].map(|s| s.spread_key(i)) else {
+                return false;
+            };
+            !o.entries.contains_key(bk)
+                && !t.entries.contains_key(bk)
+                && !b.entries.contains_key(ok)
+                && !b.entries.contains_key(tk)
+                && ok != tk
+        })
+        .collect()
+}
+
+/// The entries of an object by key. An entry without a plain key is keyed by
+/// `\0` and its text, except a getter or setter: `\0`, its kind and its name.
 fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
     let parsed = parse_with_tree(lang, src).ok()?;
     let obj = assigned(parsed.tree.root_node(), lang == Language::Python)?;
@@ -562,13 +614,16 @@ fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
         let name = node.child_by_field_name("name");
         let key = key_of(node, src, lang == Language::Python)
             .or_else(|| {
-                if node.kind() == "method_definition"
-                    && !matches!(node.child(0)?.kind(), "get" | "set")
-                {
-                    plain_key(name?, src, false)
-                } else {
-                    None
+                if node.kind() != "method_definition" {
+                    return None;
                 }
+                let kind = node.child(0)?.kind();
+                if !matches!(kind, "get" | "set") {
+                    return plain_key(name?, src, false);
+                }
+                let raw = src.get(name?.byte_range())?;
+                let name = plain_key(name?, src, false).unwrap_or_else(|| raw.to_owned());
+                Some(format!("\0{kind} {name}"))
             })
             .unwrap_or_else(|| {
                 let id = node
@@ -583,6 +638,9 @@ fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
             .entry(key.clone())
             .or_default()
             .push(Value { text, code: tree });
+        if matches!(node.kind(), "spread_element" | "dictionary_splat") {
+            out.spreads.push(out.order.len());
+        }
         out.order.push(key);
     }
     Some(out)
@@ -616,6 +674,89 @@ fn nested(lang: Language, entries: [&str; 3], depth: usize) -> bool {
     depth >= 16 || check(lang, [&b, &o, &t], depth + 1)
 }
 
+/// Prefix of the key [`Scan::pair`] gives a spread.
+const SPREAD: &str = "\0...#";
+
+/// Whether `key` names an entry that can differ between versions while its
+/// contents still clash: a getter, a setter or a paired spread.
+fn keyed_opaque(key: &str) -> bool {
+    ["\0get ", "\0set ", SPREAD]
+        .iter()
+        .any(|p| key.starts_with(p))
+}
+
+/// `root` and every node under it, in document order.
+fn descendants(root: Node<'_>) -> Vec<Node<'_>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        out.push(node);
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    out
+}
+
+/// The text of every object or dict literal inside `entry`.
+fn objects_in(lang: Language, entry: &str) -> Option<Vec<String>> {
+    let src = assignment(lang, &format!("{{{entry}}}"));
+    let parsed = parse_with_tree(lang, &src).ok()?;
+    let obj = assigned(parsed.tree.root_node(), lang == Language::Python)?;
+    descendants(obj.named_child(0)?)
+        .into_iter()
+        .filter(|n| matches!(n.kind(), "object" | "dictionary"))
+        .map(|n| src.get(n.byte_range()).map(str::to_owned))
+        .collect()
+}
+
+/// Whether an object inside a getter, setter or spread that both sides
+/// changed has a key clash. Objects are paired in document order.
+fn inner_clash(lang: Language, entries: [&str; 3], depth: usize) -> bool {
+    if depth >= 16 {
+        return true;
+    }
+    let [Some(b), Some(o), Some(t)] = entries.map(|e| objects_in(lang, e)) else {
+        return true;
+    };
+    if o == b || t == b {
+        return false;
+    }
+    if o.len() != b.len() || t.len() != b.len() {
+        return true;
+    }
+    b.iter().zip(&o).zip(&t).any(|((b, o), t)| {
+        if b == o || b == t || o == t {
+            return false;
+        }
+        let [b, o, t] = [b, o, t].map(|s| assignment(lang, s));
+        // Deeper steps bound the repeated work on nested spreads.
+        check(lang, [&b, &o, &t], depth + 4)
+    })
+}
+
+/// Whether a call in the Python entry `entry` passes one keyword twice.
+fn repeats_keyword(lang: Language, entry: &str) -> bool {
+    if lang != Language::Python {
+        return false;
+    }
+    let src = assignment(lang, &format!("{{{entry}}}"));
+    let Ok(parsed) = parse_with_tree(lang, &src) else {
+        return true;
+    };
+    descendants(parsed.tree.root_node())
+        .into_iter()
+        .filter(|n| n.kind() == "argument_list")
+        .any(|args| {
+            let mut seen = HashSet::new();
+            named_children(args)
+                .into_iter()
+                .filter(|a| a.kind() == "keyword_argument")
+                .filter_map(|a| src.get(a.child_by_field_name("name")?.byte_range()))
+                .any(|name| !seen.insert(name))
+        })
+}
+
 // Compare only shared keys so insertions and deletions don't look like moves.
 fn same_order(a: &Scan, b: &Scan) -> bool {
     a.order
@@ -632,10 +773,18 @@ pub(super) fn clashes(lang: Language, base: &str, ours: &str, theirs: &str) -> b
     }
     check(lang, [base, ours, theirs], 0)
 }
+/// Whether the three versions of a literal clash on a key. A spread both sides
+/// edited counts as one entry, paired by its position among the spreads.
 fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
-    let [Some(b), Some(o), Some(t)] = units.map(|s| scan(lang, s)) else {
+    let [Some(mut b), Some(mut o), Some(mut t)] = units.map(|s| scan(lang, s)) else {
         return false;
     };
+    let paired = edited_spreads(&b, &o, &t);
+    for &i in &paired {
+        for side in [&mut b, &mut o, &mut t] {
+            side.pair(i);
+        }
+    }
     let [base, ours, theirs] = units;
     // Validate nested entries once per level, independent of diff algorithm.
     for (k, bv) in &b.entries {
@@ -644,7 +793,10 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
         };
         if bv != ov && bv != tv && ov != tv {
             if let ([x], [y], [z]) = (bv.as_slice(), ov.as_slice(), tv.as_slice()) {
-                if nested(lang, [x.text, y.text, z.text], depth) {
+                let entries = [x.text, y.text, z.text];
+                if nested(lang, entries, depth)
+                    || (keyed_opaque(k) && inner_clash(lang, entries, depth))
+                {
                     return true;
                 }
             }
@@ -675,9 +827,13 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
         };
         let m = line::merge_lines_with_options(base, ours, theirs, &Labels::default(), &opts);
         let g = if m.is_clean() {
-            let Some(g) = scan(lang, &m.text) else {
+            let Some(mut g) = scan(lang, &m.text) else {
                 return true;
             };
+            // Otherwise the paired keys are missing, which reads as a clash.
+            if g.spreads.len() == b.spreads.len() {
+                paired.iter().for_each(|&i| g.pair(i));
+            }
             g
         } else {
             Scan::default()
@@ -709,7 +865,10 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
                 let labels = Labels::default();
                 let entry = line::merge_lines_with_options(x.text, y.text, z.text, &labels, &opts);
                 let written = matches!(got, [g] if g.text == entry.text);
-                if !entry.is_clean() || (m.is_clean() && !written) {
+                if !entry.is_clean()
+                    || (keyed_opaque(k) && repeats_keyword(lang, &entry.text))
+                    || (m.is_clean() && !written)
+                {
                     return true;
                 }
                 continue;
@@ -919,9 +1078,165 @@ mod tests {
     }
 
     fn both_ways(base: &str, ours: &str, theirs: &str) -> [crate::MergeOutcome; 2] {
+        both_ways_in("x.ts", base, ours, theirs)
+    }
+
+    fn both_ways_in(path: &str, base: &str, ours: &str, theirs: &str) -> [crate::MergeOutcome; 2] {
         [(ours, theirs), (theirs, ours)].map(|(l, r)| {
-            crate::merge_files("x.ts".as_ref(), base, l, r, &Default::default()).unwrap()
+            crate::merge_files(path.as_ref(), base, l, r, &Default::default()).unwrap()
         })
+    }
+
+    fn unit(path: &str, entries: &[&str]) -> String {
+        let body: String = entries.iter().map(|e| format!("  {e},\n")).collect();
+        if path.ends_with(".py") {
+            format!("x = {{\n{body}}}\n\ndef f():\n    pass\n")
+        } else {
+            format!("export const x = {{\n{body}}};\nfunction f() {{}}\n")
+        }
+    }
+
+    fn edit(entry: &str, edits: &[(&str, &str)]) -> String {
+        edits.iter().fold(entry.to_owned(), |s, (from, to)| {
+            assert!(s.contains(from), "{from}");
+            s.replace(from, to)
+        })
+    }
+
+    const GET: &str =
+        "get a() {\n    const p = 1;\n    const q = 2;\n    const r = 3;\n    const s = 4;\n    return p;\n  }";
+    const SET: &str =
+        "set a(v) {\n    const p = 1;\n    const q = 2;\n    const r = 3;\n    const s = 4;\n    this.v = v;\n  }";
+    const MK: &str = "...mk({\n    p: 1,\n    q: 2,\n    r: 3,\n    s: 4,\n  })";
+    const PY_DICT: &str =
+        "**mk({\n      'p': 1,\n      'q': 2,\n      'r': 3,\n      's': 4,\n  })";
+    const PY_KW: &str = "**mk(\n      p=1,\n      q=2,\n      r=3,\n      s=4,\n  )";
+
+    #[test]
+    fn getter_and_spread_edits_in_different_places_merge() {
+        for (path, entry, from) in [
+            ("x.ts", GET, ["p = 1", "s = 4"]),
+            ("x.ts", SET, ["p = 1", "s = 4"]),
+            ("x.ts", MK, ["p: 1", "s: 4"]),
+            ("x.py", PY_DICT, ["'p': 1", "'s': 4"]),
+            ("x.py", PY_KW, ["p=1", "s=4"]),
+        ] {
+            let to = from.map(|f| format!("{f}9"));
+            let base = unit(path, &[entry, "'b': 1"]);
+            let ours = unit(path, &[&edit(entry, &[(from[0], &to[0])]), "'b': 1"]);
+            let theirs = unit(path, &[&edit(entry, &[(from[1], &to[1])]), "'b': 1"]);
+            for m in both_ways_in(path, &base, &ours, &theirs) {
+                assert_eq!(m.conflicts(), 0, "{}", m.text());
+                assert!(to.iter().all(|t| m.text().contains(t)), "{}", m.text());
+            }
+        }
+    }
+
+    #[test]
+    fn getters_setters_and_spreads_are_told_apart() {
+        let get = "get a() {\n    return 1;\n  }";
+        let set = "set a(v) {\n    this.v = v;\n  }";
+        let [d, e] = ["...d({\n    k: 1,\n  })", "...e({\n    k: 1,\n  })"];
+        for [base, ours, theirs] in [
+            [
+                vec![get, "b: 1", set],
+                vec!["get a() {\n    return 9;\n  }", "b: 1", set],
+                vec![get, "b: 1", "set a(v) {\n    this.w = v;\n  }"],
+            ],
+            [
+                vec!["b: 1", "c: 2"],
+                vec!["...m", "b: 1", "c: 2"],
+                vec!["b: 1", "c: 2", "...n"],
+            ],
+            [
+                vec![d, "b: 1", e],
+                vec!["...d({\n    k: 9,\n  })", "b: 1", e],
+                vec![d, "b: 1", "...e({\n    k: 8,\n  })"],
+            ],
+        ] {
+            let [b, o, t] = [&base, &ours, &theirs].map(|s| unit("x.ts", s));
+            for m in both_ways(&b, &o, &t) {
+                assert_eq!(m.conflicts(), 0, "{}", m.text());
+                for entry in ours.iter().chain(&theirs) {
+                    if !base.contains(entry) {
+                        assert!(m.text().contains(entry), "{}", m.text());
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_conflicts(path: &str, base: &[&str], ours: &[&str], theirs: &[&str]) {
+        let [b, o, t] = [base, ours, theirs].map(|s| unit(path, s));
+        for m in both_ways_in(path, &b, &o, &t) {
+            assert!(m.conflicts() > 0, "{}", m.text());
+        }
+    }
+
+    #[test]
+    fn same_line_of_a_getter_or_spread_conflicts() {
+        for (entry, line) in [(GET, "p = 1"), (MK, "p: 1")] {
+            let [o, t] = ["9", "8"].map(|n| edit(entry, &[(line, &format!("{line}{n}"))]));
+            assert_conflicts("x.ts", &[entry, "b: 1"], &[&o, "b: 1"], &[&t, "b: 1"]);
+        }
+    }
+
+    #[test]
+    fn getter_added_on_both_sides_conflicts() {
+        let [o, t] = [1, 2].map(|n| format!("get x() {{\n    return {n};\n  }}"));
+        let base = ["b: 1", "c: 2", "d: 3"];
+        // At the same place, then at opposite ends.
+        assert_conflicts(
+            "x.ts",
+            &base,
+            &["b: 1", "c: 2", "d: 3", &o],
+            &["b: 1", "c: 2", "d: 3", &t],
+        );
+        assert_conflicts(
+            "x.ts",
+            &base,
+            &[&o, "b: 1", "c: 2", "d: 3"],
+            &["b: 1", "c: 2", "d: 3", &t],
+        );
+    }
+
+    #[test]
+    fn key_clash_inside_a_getter_or_spread_conflicts() {
+        let returned =
+            "get a() {\n    return {\n      p: 1,\n      q: 2,\n      r: 3,\n    };\n  }";
+        for (path, entry, first, last, x) in [
+            ("x.ts", MK, "p: 1,", "s: 4,", ["x: 1,", "x: 2,"]),
+            ("x.ts", returned, "p: 1,", "r: 3,", ["x: 1,", "x: 2,"]),
+            (
+                "x.py",
+                PY_DICT,
+                "'p': 1,",
+                "'s': 4,",
+                ["'x': 1,", "'x': 2,"],
+            ),
+            ("x.py", PY_KW, "p=1,", "s=4,", ["x=1,", "x=2,"]),
+        ] {
+            let ours = edit(entry, &[(first, &format!("{}\n      {first}", x[0]))]);
+            let theirs = edit(entry, &[(last, &format!("{last}\n      {}", x[1]))]);
+            assert_conflicts(
+                path,
+                &[entry, "'b': 1"],
+                &[&ours, "'b': 1"],
+                &[&theirs, "'b': 1"],
+            );
+        }
+    }
+
+    #[test]
+    fn keys_moved_across_an_edited_spread_conflict() {
+        let o = edit(MK, &[("p: 1", "p: 9")]);
+        let t = edit(MK, &[("s: 4", "s: 8")]);
+        assert_conflicts(
+            "x.ts",
+            &["k: 0", "b: 1", MK, "c: 2", "d: 3"],
+            &["b: 1", &o, "k: 0", "c: 2", "d: 3"],
+            &["b: 1", &t, "c: 2", "d: 3", "k: 0"],
+        );
     }
 
     #[test]

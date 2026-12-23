@@ -1,5 +1,6 @@
 [package]
 name = "yonk"
+default-run = "yonk"
 description = "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts."
 version.workspace = true
 edition.workspace = true
@@ -17,7 +18,9 @@ categories = ["development-tools", "command-line-utilities"]
 # check them against release.yml.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/yonk-{ target }.tar.gz"
-bin-dir = "yonk{ binary-ext }"
+# `{ bin }`, not `yonk`: the feature-gated `yonk-cli` bin must not map to the same
+# file. It is absent from the archive, and binstall skips it.
+bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
@@ -31,6 +34,16 @@ pkg-fmt = "zip"
 [[bin]]
 name = "yonk"
 path = "src/main.rs"
+
+# Runs the `yonk` beside it. Only the PyPI wheel builds it (packaging/pypi).
+[[bin]]
+name = "yonk-cli"
+path = "src/bin/yonk-cli.rs"
+required-features = ["pypi-alias"]
+
+[features]
+# Also build `yonk-cli`, the launcher `uvx yonk-cli` needs.
+pypi-alias = []
 
 [dependencies]
 anyhow.workspace = true

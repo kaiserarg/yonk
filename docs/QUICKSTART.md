@@ -11,7 +11,7 @@ against a real run.
 curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh
 ```
 
-Homebrew, npm, uv, pipx, cargo-binstall and Windows are in the
+Homebrew, npm, cargo-binstall and Windows are in the
 [install table](../README.md#install). Until the first release, build from
 source instead (a few minutes with a Rust toolchain):
 

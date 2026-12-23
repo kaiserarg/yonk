@@ -36,7 +36,7 @@ gh secret list --repo kaiserarg/yonk
 | `CARGO_REGISTRY_TOKEN` | <https://crates.io/settings/tokens>, scopes `publish-new` and `publish-update`, crates `yonk` and `yonk-core` | `cargo publish` of `yonk-core`, then `yonk` |
 | `NPM_TOKEN` | <https://www.npmjs.com/settings/~/tokens>, an Automation (or granular publish) token for `yonk-cli` and `yonk-node`, and the `@yonk-cli` scope (a granular token must be allowed to publish new packages in it: `@yonk-cli/node-*` does not exist until the first release) | the `npm` and `node-npm` jobs (see below) |
 | `HOMEBREW_TAP_TOKEN` | <https://github.com/settings/personal-access-tokens>, a fine-grained token with access to `kaiserarg/homebrew-yonk` only, permission Contents: Read and write | the `homebrew` job: pushing `Formula/yonk.rb` to the tap (section 6) |
-| `PYPI_API_TOKEN` | <https://pypi.org/manage/account/token/>, an API token (scoped to project `yonk` once it exists) | the `pypi` job in `release.yml`: wheels and sdist of `packaging/pypi`; skipped with a warning when unset |
+| `PYPI_API_TOKEN` | <https://pypi.org/manage/account/token/>, an API token (scoped to project `yonk-cli` once it exists) | the `pypi` job in `release.yml`: wheels and sdist of `packaging/pypi`; skipped with a warning when unset |
 | `GITHUB_TOKEN` | provided by Actions; nothing to add | creating the GitHub Release and uploading assets |
 
 When `CARGO_REGISTRY_TOKEN` is missing the crates.io step is skipped with a
