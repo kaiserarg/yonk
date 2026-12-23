@@ -389,7 +389,9 @@ pub fn merge_files_traced(
         return git_fallback(parse_failure_reason(&parsed));
     };
     let src = Sources { base, ours, theirs };
-    entity_merge(lang, src, [&pb, &po, &pt], Some([gb, go, gt]), opts, trace)
+    let grouped = Some([gb, go, gt]);
+    let calls = Default::default();
+    entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, trace)
 }
 
 /// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
@@ -414,12 +416,14 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// `groups`), those statements are units of their own, paired by order
 /// where that is safe; when keeping them would make the merge fall back,
 /// or come out clean but doubtful, it runs again without them, from the
-/// plain parse's entities: exactly the merge without groups.
+/// plain parse's entities: exactly the merge without groups. That run gets
+/// the `calls` the first one found in the groups (empty in the first).
 fn entity_merge(
     lang: Language,
     src: Sources,
     parses: [&Parsed; 3],
     grouped: Option<[Vec<Entity>; 3]>,
+    mut calls: [Vec<groups::Call>; 3],
     opts: &MergeOptions,
     mut trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
@@ -465,6 +469,9 @@ fn entity_merge(
         loose_lines(&o, ours),
         loose_lines(&t, theirs),
     );
+    // Without groups every one of their calls is folded, not just the
+    // unstable groups'.
+    let refold = grouped.is_none();
     // Repeated statements are units of their own, paired by order, only in
     // the groups where that is safe (see `groups`).
     if let Some([mut rb, mut ro, mut rt]) = grouped {
@@ -473,6 +480,7 @@ fn entity_merge(
             .into_iter()
             .map(str::to_owned)
             .collect();
+        calls = groups::calls([&rb, &ro, &rt], &unstable);
         let pick = |e: &Entity| unstable.contains(family(&e.name));
         (b, o, t) = (
             groups::fold(rb, pick),
@@ -484,7 +492,7 @@ fn entity_merge(
     let kept = [&b, &o, &t].iter().any(|v| v.iter().any(groups::grouped));
     macro_rules! retry {
         () => {
-            entity_merge(lang, src, parses, None, opts, trace)
+            entity_merge(lang, src, parses, None, calls, opts, trace)
         };
     }
     // Each version's named entities, before folding: the code itself,
@@ -606,6 +614,13 @@ fn entity_merge(
     if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
         return checked(fallback(FallbackReason::Ambiguous), &changes);
     }
+    // A folded call belongs to the unit next to it, which a side can change:
+    // the units then can't say what the other side did to it, and folding
+    // more can't help (bead yonk-l0ic9). Acted on once the units are merged.
+    let folded = calls
+        .each_ref()
+        .map(|v| v.iter().filter(|c| refold || c.folded).collect::<Vec<_>>());
+    let rehosted = groups::rehosted_run_changed([&b, &o, &t], [base, ours, theirs], folded);
     // The matcher lays the units out in ours' order. If only theirs
     // reordered units, match the other way round so the output follows
     // theirs' layout and theirs' move is kept.
@@ -763,6 +778,19 @@ fn entity_merge(
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
+    // A run of folded calls changed units: a clean result may have lost or
+    // misplaced the other side's change to it, so the line merge decides. It
+    // also does when it conflicts itself, as it shows that change too; where
+    // it is clean, the units' conflict is handled like any other below.
+    if rehosted {
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        if merged.conflicts == 0 || !lm.is_clean() {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+        }
+        git = Some(lm);
+    }
     // With rival units, only a merge that is clean and valid without
     // forcing them is trusted outside them (checked below): on any other
     // path the line merge decides, as before bead yonk-ysd4.

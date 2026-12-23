@@ -21,6 +21,7 @@
 use super::family;
 use crate::{Entity, EntityKind};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// Whether `e` is a statement numbered within its group.
 pub(super) fn grouped(e: &Entity) -> bool {
@@ -93,6 +94,162 @@ fn closer_elsewhere(bm: &[&str], j: usize, side: &str) -> bool {
     bm.iter()
         .enumerate()
         .any(|(i, base)| i != j && shared(base) > here)
+}
+
+/// A statement that is folded into the unit next to it, or would be with
+/// every group folded.
+#[derive(Clone, Debug)]
+pub(super) struct Call {
+    pub(super) span: Range<usize>,
+    /// Whether its group is one of the [`unstable`] ones, folded at once;
+    /// the others only fold when the merge retries without groups.
+    pub(super) folded: bool,
+}
+
+/// Each version's members of the groups any version numbers, in order. That
+/// includes a member its version has only once, as for [`fold`].
+pub(super) fn calls(versions: [&[Entity]; 3], unstable: &HashSet<String>) -> [Vec<Call>; 3] {
+    let keys: HashSet<&str> = versions
+        .iter()
+        .flat_map(|v| v.iter())
+        .filter(|e| grouped(e))
+        .map(|e| family(&e.name))
+        .collect();
+    if keys.is_empty() {
+        return Default::default();
+    }
+    versions.map(|v| {
+        v.iter()
+            .filter(|e| e.kind == EntityKind::Statement && keys.contains(family(&e.name)))
+            .map(|e| Call {
+                span: e.span.clone(),
+                folded: unstable.contains(family(&e.name)),
+            })
+            .collect()
+    })
+}
+
+/// Whether one side moved a run of base's folded calls to another unit and
+/// the other side changed that run. Folding gives a call to the unit next to
+/// it in each version separately, so a side that adds or deletes that unit
+/// hands the call to another one, and a merge by units then loses or
+/// misplaces the other side's edit, delete or addition (bead yonk-l0ic9).
+/// `units` are the final units, `calls` the folded calls of each version.
+pub(super) fn rehosted_run_changed(
+    units: [&[Entity]; 3],
+    src: [&str; 3],
+    calls: [Vec<&Call>; 3],
+) -> bool {
+    if calls[0].is_empty() {
+        return false;
+    }
+    // Each call as (the unit holding it, its text).
+    let place = |k: usize| -> Option<Vec<(&str, &str)>> {
+        calls[k]
+            .iter()
+            .map(|c| {
+                let at = units[k].partition_point(|u| u.span.end <= c.span.start);
+                let host = units[k].get(at)?;
+                Some((host.name.as_str(), src[k].get(c.span.clone())?.trim()))
+            })
+            .collect()
+    };
+    let (Some(base), Some(ours), Some(theirs)) = (place(0), place(1), place(2)) else {
+        // Spans that don't index the sources: never trust the units.
+        return true;
+    };
+    let [ours, theirs] = [(1, &ours), (2, &theirs)].map(|(k, calls)| Side {
+        units: units[k],
+        calls,
+        disturbed: Disturbed::new(units[k], &base, calls),
+    });
+    let names: HashSet<&str> = units[0].iter().map(|u| u.name.as_str()).collect();
+    let mut end = 0;
+    base.chunk_by(|x, y| x.0 == y.0).any(|run| {
+        let (host, start) = (run[0].0, end);
+        end += run.len();
+        [(&ours, &theirs), (&theirs, &ours)]
+            .iter()
+            .any(|(side, other)| {
+                side.disturbed.disturbs(host)
+                    && (touched(&base, start..end, other.calls)
+                        || added_after(host, other.units, &names))
+            })
+    })
+}
+
+/// One side's units and folded calls, against base's.
+struct Side<'a, 'b> {
+    units: &'a [Entity],
+    calls: &'b [(&'a str, &'a str)],
+    disturbed: Disturbed<'a>,
+}
+
+/// Whether a side added a unit right after `host`, so after the calls it
+/// holds: a function, or a string-keyed call that repeats nowhere and so is
+/// no folded call. It goes after `host` in the result, which is before those
+/// calls once the other side handed them to a later unit.
+fn added_after(host: &str, side: &[Entity], base: &HashSet<&str>) -> bool {
+    side.windows(2)
+        .any(|w| w[0].name == host && !base.contains(w[1].name.as_str()))
+}
+
+/// How one side changed which units hold base's folded calls.
+struct Disturbed<'a> {
+    units: HashSet<&'a str>,
+    /// Units holding a call fewer, or one more, than in base.
+    lost: HashSet<&'a str>,
+    gained: HashSet<&'a str>,
+}
+
+impl<'a> Disturbed<'a> {
+    fn new(units: &'a [Entity], base: &[(&'a str, &'a str)], side: &[(&'a str, &'a str)]) -> Self {
+        let mut counts: HashMap<(&str, &str), isize> = HashMap::new();
+        for &call in side {
+            *counts.entry(call).or_insert(0) += 1;
+        }
+        for &call in base {
+            *counts.entry(call).or_insert(0) -= 1;
+        }
+        let hosts = |pick: fn(isize) -> bool| {
+            counts
+                .iter()
+                .filter(|(_, n)| pick(**n))
+                .map(|((host, _), _)| *host)
+                .collect()
+        };
+        Disturbed {
+            units: units.iter().map(|u| u.name.as_str()).collect(),
+            lost: hosts(|n| n < 0),
+            gained: hosts(|n| n > 0),
+        }
+    }
+
+    /// Whether the calls `host` holds in base may have another host here: it
+    /// is gone, or it lost a call and another unit gained one (perhaps
+    /// edited too, so the texts need not match).
+    fn disturbs(&self, host: &str) -> bool {
+        !self.units.contains(host)
+            || (self.lost.contains(host) && self.gained.iter().any(|g| *g != host))
+    }
+}
+
+/// Whether `side` changed base's calls `run`: they no longer stand together,
+/// in order, between the same two calls (or the file's ends) as in base.
+fn touched(base: &[(&str, &str)], run: Range<usize>, side: &[(&str, &str)]) -> bool {
+    fn around<'a>(v: &[(&'a str, &'a str)], at: Range<usize>) -> [Option<&'a str>; 2] {
+        let before = at.start.checked_sub(1).and_then(|i| v.get(i));
+        [before, v.get(at.end)].map(|c| c.map(|(_, text)| *text))
+    }
+    let n = run.len();
+    let want = around(base, run.clone());
+    !(0..(side.len() + 1).saturating_sub(n)).any(|at| {
+        let same = side[at..at + n]
+            .iter()
+            .zip(&base[run.clone()])
+            .all(|(x, y)| x.1 == y.1);
+        same && around(side, at..at + n) == want
+    })
 }
 
 /// `entities` with each statement that `fold` picks turned back into code
@@ -222,6 +379,102 @@ mod tests {
             let (t, ts) = render(t);
             let got = unstable([(&b, &bs), (&o, &os), (&t, &ts)]);
             assert_eq!(got.contains("app.use(…)"), *want, "case {k}");
+        }
+    }
+
+    /// Base `f` holding `a` and `b`, then `g` holding `c`.
+    #[test]
+    fn a_rehosted_run_the_other_side_changed_is_found() {
+        /// A version's units: each one's name and the calls it holds.
+        type Units<'a> = &'a [(&'a str, &'a [&'a str])];
+        let render = |v: Units| -> (Vec<Entity>, String, Vec<Call>) {
+            let (mut units, mut src, mut calls) = (Vec::new(), String::new(), Vec::new());
+            for (name, texts) in v {
+                let from = src.len();
+                src.push_str(&format!("{name};\n"));
+                for t in *texts {
+                    let start = src.len();
+                    src.push_str(&format!("{t}\n"));
+                    calls.push(Call {
+                        span: start..src.len(),
+                        folded: true,
+                    });
+                }
+                units.push(ent(EntityKind::Function, name, from..src.len()));
+            }
+            (units, src, calls)
+        };
+        let base: Units = &[("f", &["a", "b"]), ("g", &["c"])];
+        let none: Units = &[("f", &[]), ("g", &[])];
+        // (base, one side, the other, found)
+        let cases: &[(&str, Units, Units, Units, bool)] = &[
+            (
+                "host gone, call deleted",
+                base,
+                &[("g", &["a", "b", "c"])],
+                &[("f", &["a"]), ("g", &["c"])],
+                true,
+            ),
+            (
+                "rehosted, call edited",
+                base,
+                &[("f", &["a"]), ("n", &["b"]), ("g", &["c"])],
+                &[("f", &["a", "b2"]), ("g", &["c"])],
+                true,
+            ),
+            (
+                "rehosted and edited, call deleted",
+                base,
+                &[("f", &[]), ("n", &["a2", "b"]), ("g", &["c"])],
+                &[("f", &["b"]), ("g", &["c"])],
+                true,
+            ),
+            (
+                "rehosted, call added beside the run",
+                base,
+                &[("f", &[]), ("n", &["a", "b"]), ("g", &["c"])],
+                &[("f", &["a", "b", "d"]), ("g", &["c"])],
+                true,
+            ),
+            (
+                "one of two alike rehosted, one deleted",
+                &[("f", &["a", "a"]), ("g", &["c"])],
+                &[("f", &["a"]), ("n", &["a"]), ("g", &["c"])],
+                &[("f", &["a"]), ("g", &["c"])],
+                true,
+            ),
+            (
+                "rehosted, run left alone",
+                base,
+                &[("f", &[]), ("n", &["a", "b"]), ("g", &["c"])],
+                &[("f", &["a", "b"]), ("g", &["c"]), ("h", &[])],
+                false,
+            ),
+            (
+                "edited in place, call deleted",
+                base,
+                &[("f", &["a2", "b"]), ("g", &["c"])],
+                &[("f", &["a"]), ("g", &["c"])],
+                false,
+            ),
+            (
+                "no base calls",
+                none,
+                &[("g", &["a"])],
+                &[("f", &["b"]), ("g", &[])],
+                false,
+            ),
+        ];
+        for (what, b, o, t, want) in cases {
+            for (o, t) in [(o, t), (t, o)] {
+                let [b, o, t] = [b, o, t].map(|v| render(v));
+                let got = rehosted_run_changed(
+                    [&b.0, &o.0, &t.0],
+                    [&b.1, &o.1, &t.1],
+                    [&b.2, &o.2, &t.2].map(|v| v.iter().collect()),
+                );
+                assert_eq!(got, *want, "{what}");
+            }
         }
     }
 
@@ -422,6 +675,125 @@ mod merge_tests {
                     (MergeOutcome::Clean(m), None) => panic!("case {k}: false clean merge {m:?}"),
                 }
             }
+        }
+    }
+
+    /// A folded call a side hands to another unit (it added or deleted the
+    /// one next to it), which the other side deleted (bead yonk-l0ic9).
+    #[test]
+    fn a_call_edited_in_another_unit_conflicts_with_its_delete() {
+        // Two functions swapped by one side: with a group kept, the merge
+        // retries with every group folded.
+        let (p, q) = (
+            "function p() {\n  return 1;\n}\n",
+            "function q() {\n  return 2;\n}\n",
+        );
+        let stable = "app.use(x);\napp.use(y);\n";
+        let retry = |head: &str, first: &str, second: &str| {
+            format!("{head}const c = 1;\n{stable}{first}{second}")
+        };
+        let case_1 = [
+            "const a = 0;\nfoo(1);\n",
+            "const a = 0;\nfunction f() {}\nfoo(2);\n",
+            "const a = 0;\n",
+        ];
+        let cases: [(&str, [String; 3]); 4] = [
+            ("a new unit", case_1.map(|s| format!("{s}const c = 1;\n"))),
+            (
+                "its unit deleted",
+                ["foo(1);\nconst c = 1;\n", "foo(2);\n", "const c = 1;\n"].map(str::to_owned),
+            ),
+            (
+                "retry, the editor swaps",
+                [
+                    retry(case_1[0], p, q),
+                    retry(case_1[1], q, p),
+                    retry(case_1[2], p, q),
+                ],
+            ),
+            (
+                "retry, the deleter swaps",
+                [
+                    retry(case_1[0], p, q),
+                    retry(case_1[1], p, q),
+                    retry(case_1[2], q, p),
+                ],
+            ),
+        ];
+        for (what, [base, ours, theirs]) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let got = merge("x.ts", base, o, t).0;
+                assert!(got.conflicts() > 0, "{what}: false clean {:?}", got.text());
+            }
+        }
+    }
+
+    /// The retry without groups folds calls the first run kept as units: it
+    /// must look at those too, not only at the unstable groups'. Here theirs
+    /// deletes `get(4)` and adds another further down, so the count holds.
+    #[test]
+    fn a_kept_group_folded_by_the_retry_is_checked_too() {
+        let get = |n: u8| format!("app.get('/x', mw({n}));\n");
+        let (g1, g3, g4, g5) = (&get(1), &get(3), &get(4), &get(5));
+        let (m0, m1, m2) = ("app.use(m0);\n", "app.use(m1);\n", "app.use(m2);\n");
+        let (a, b, c) = ("const a = 2;\n", "const b = 5;\n", "const c = 6;\n");
+        let f = "function f() {\n  return 1;\n}\n";
+        let base = [m0, g1, a, g3, g4, b, c].join("\n");
+        let ours = [m1, g1, a, g3, f, g4, b, c].join("\n");
+        let theirs = [m0, m2, g1, a, g3, b, g5, c].join("\n");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            if let MergeOutcome::Clean(m) = merge("x.ts", &base, o, t).0 {
+                assert!(!m.contains(g4), "deleted call is back {m:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_added_beside_a_rehosted_run_lands_where_git_puts_it() {
+        // (base, one side, the other)
+        let cases = [
+            // `d` added after a run the other side deleted with its unit.
+            (
+                "app.use(a);\nconst c = 1;\napp.use(b);\n",
+                "app.use(b);\n",
+                "app.use(a);\napp.use(d);\nconst c = 1;\napp.use(b);\n",
+            ),
+            // One appended, a function added in the middle of the others.
+            (
+                "const c = 1;\napp.use(a);\napp.use(b);\napp.use(d);\n",
+                "const c = 1;\napp.use(a);\napp.use(b);\napp.use(d);\napp.use(e);\n",
+                "const c = 1;\napp.use(a);\nfunction f() {}\napp.use(b);\napp.use(d);\n",
+            ),
+            // The same, but the appended call repeats nowhere: a unit of its
+            // own, not a folded call.
+            (
+                "app.use(a);\napp.use(b);\napp.use(d);\nconst c = 1;\n",
+                "app.use(a);\napp.use(b);\napp.use(d);\napp.get('/x', e);\nconst c = 1;\n",
+                "app.use(a);\nfunction f() {}\napp.use(d);\nconst c = 1;\n",
+            ),
+        ];
+        for (k, (base, ours, theirs)) in cases.into_iter().enumerate() {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let git = crate::line::merge_lines(base, o, t, &Default::default());
+                if let MergeOutcome::Clean(m) = merge("x.ts", base, o, t).0 {
+                    assert_eq!((git.conflicts, &git.text), (0, &m), "case {k}");
+                }
+            }
+        }
+    }
+
+    /// Only a run both sides touch is git's: elsewhere units still merge.
+    #[test]
+    fn a_rehosted_run_the_other_side_left_alone_merges_by_units() {
+        let base =
+            "const a = 0;\nfoo(1);\nfoo(2);\nconst c = 1;\n\nfunction g() {\n  return 1;\n}\n";
+        let ours = base.replace("foo(1);\n", "function f() {}\nfoo(1);\nfoo(3);\n");
+        let theirs = base.replace("return 1", "return 2");
+        let want = ours.replace("return 1", "return 2");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let (got, strategy) = merge("x.ts", base, o, t);
+            assert_eq!(got, MergeOutcome::Clean(want.clone()));
+            assert_eq!(strategy, MergeStrategy::Entity);
         }
     }
 
