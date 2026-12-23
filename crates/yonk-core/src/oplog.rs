@@ -31,11 +31,11 @@
 //! only the last [`KEEP`] ops are kept. Ignored files, git config, stashes,
 //! remote-tracking refs and anything already pushed are not undone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How many ops each worktree's log keeps.
 pub const KEEP: usize = 50;
@@ -352,6 +352,22 @@ impl Repo {
             .map(|o| ("100644", "blob", o.as_str(), o.clone()))
             .collect();
         self.mktree(&entries).ok()
+    }
+
+    /// What an index says, without its cached stats: each entry's flags,
+    /// mode, id, stage and path.
+    fn list_index(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let tmp = self
+            .git_dir
+            .join(format!("yonk-oplog-list.{}", std::process::id()));
+        let result = std::fs::write(&tmp, bytes)
+            .map_err(io(&tmp))
+            .and_then(|()| {
+                let env = [("GIT_INDEX_FILE", tmp.as_path())];
+                self.git_raw(&["ls-files", "-s", "-v", "-z"], None, &env)
+            });
+        let _ = std::fs::remove_file(&tmp);
+        result
     }
 
     /// A tree of the conflict packets under `<git_dir>/yonk/conflicts`, or
@@ -831,17 +847,10 @@ fn plan_in(repo: &Repo, n: usize, current_worktree: Option<String>) -> Result<Pl
             kept.push(path);
             continue;
         }
-        // A path the current snapshot lacks but the disk has is ignored:
-        // writing over it would lose it.
-        if c == 'A' && std::fs::symlink_metadata(repo.top.join(&path)).is_ok() {
-            return Err(OplogError::Unrestorable(format!(
-                "undo would overwrite the ignored `{path}`; move it away first"
-            )));
-        }
         files.push((c, path));
     }
-    let index_now = std::fs::read(repo.git_path("index")).ok();
-    let index_then = repo.read_blob(&format!("{}:index", target.commit))?;
+    refuse_overwrites(&repo.top, &files)?;
+    let index_changes = index_changes(repo, &target)?;
     let mut state_removed = Vec::new();
     let mut state_restored = Vec::new();
     for name in STATE_FILES {
@@ -876,10 +885,120 @@ fn plan_in(repo: &Repo, n: usize, current_worktree: Option<String>) -> Result<Pl
         to,
         files,
         kept,
-        index_changes: index_now != index_then,
+        index_changes,
         state_removed,
         state_restored,
     })
+}
+
+/// Refuses an undo that would write over something the current snapshot
+/// lacks: it is on disk but ignored (or a nested repository), so it would be
+/// lost. `checkout-index -f` replaces a directory in the way with all it
+/// holds, and a file in the way of a parent directory, so both are checked.
+fn refuse_overwrites(top: &Path, files: &[(char, String)]) -> Result<()> {
+    let removed: HashSet<&str> = files
+        .iter()
+        .filter(|(c, _)| *c == 'D')
+        .map(|(_, p)| p.as_str())
+        .collect();
+    let refuse = |path: &str| {
+        Err(OplogError::Unrestorable(format!(
+            "undo would overwrite the ignored `{path}`; move it away first"
+        )))
+    };
+    'files: for (_, path) in files.iter().filter(|(c, _)| *c == 'A') {
+        for (i, _) in path.match_indices('/') {
+            let parent = &path[..i];
+            match std::fs::symlink_metadata(top.join(parent)) {
+                Ok(m) if m.is_dir() => {}
+                // A file or symlink where the directory was.
+                Ok(_) if removed.contains(parent) => continue 'files,
+                Ok(_) => return refuse(parent),
+                Err(_) => continue 'files,
+            }
+        }
+        let full = top.join(path);
+        match std::fs::symlink_metadata(&full) {
+            Err(_) => {}
+            Ok(m) if m.is_dir() => {
+                if !holds_only(&full, path, &removed)? {
+                    return Err(OplogError::Unrestorable(format!(
+                        "undo would replace the directory `{path}`, which holds ignored files; \
+                         move it away first"
+                    )));
+                }
+            }
+            Ok(_) => return refuse(path),
+        }
+    }
+    Ok(())
+}
+
+/// Whether every file under `dir` (`rel` from the top) is in `removed`.
+/// Symlinks aren't followed.
+fn holds_only(dir: &Path, rel: &str, removed: &HashSet<&str>) -> Result<bool> {
+    let mut stack = vec![(dir.to_path_buf(), rel.to_owned())];
+    while let Some((dir, rel)) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(io(&dir))? {
+            let entry = entry.map_err(io(&dir))?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return Ok(false);
+            };
+            let rel = format!("{rel}/{name}");
+            if entry.file_type().map_err(io(&dir))?.is_dir() {
+                stack.push((entry.path(), rel));
+            } else if !removed.contains(rel.as_str()) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Whether restoring `target`'s index changes what the index says. A refresh
+/// rewrites only its cached stats, which is no change. An op whose index git
+/// can't read is refused; when in doubt, the index changes.
+fn index_changes(repo: &Repo, target: &Op) -> Result<bool> {
+    let now = std::fs::read(repo.git_path("index")).ok();
+    let then = repo.read_blob(&format!("{}:index", target.commit))?;
+    if now == then {
+        return Ok(false);
+    }
+    let Some(then) = then else {
+        return Ok(true);
+    };
+    let then = repo.list_index(&then).map_err(|e| match e {
+        OplogError::Git { stderr, .. } => OplogError::Unrestorable(format!(
+            "op {} has an index git can't read: {stderr}",
+            target.seq
+        )),
+        e => e,
+    })?;
+    let Some(now) = now.and_then(|bytes| repo.list_index(&bytes).ok()) else {
+        return Ok(true);
+    };
+    // `<tag> <mode> <oid> <stage>\t<path>`
+    let unmerged = |list: &[u8]| {
+        list.split(|b| *b == 0).any(|e| {
+            let meta = e.split(|b| *b == b'\t').next().unwrap_or(e);
+            !meta.is_empty() && !meta.ends_with(b" 0")
+        })
+    };
+    if now != then || unmerged(&now) {
+        return Ok(true);
+    }
+    // `add -N` lists like a staged empty file, but isn't in the tree.
+    let objects = repo
+        .git(&[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{}:index-objects", target.commit),
+        ])
+        .ok()
+        .map(|s| s.trim().to_owned());
+    Ok(objects.is_none() || repo.index_objects() != objects)
 }
 
 /// The conflict packets an undo to op `commit` changes: the packets now
@@ -1030,7 +1149,19 @@ fn restore(repo: &Repo, plan: &Plan) -> Result<()> {
     // 4. The index, byte for byte.
     let index = repo.git_path("index");
     match repo.read_blob(&format!("{commit}:index"))? {
-        Some(bytes) => std::fs::write(&index, bytes).map_err(io(&index))?,
+        Some(bytes) => {
+            std::fs::write(&index, bytes).map_err(io(&index))?;
+            // Git trusts an entry's cached stat only when it is older than
+            // the index file. A new mtime would hide a same-size edit that
+            // was "racily clean" when recorded, so date the index before
+            // every entry: the refresh then compares contents. (Not 0, which
+            // git takes for "no timestamp".)
+            std::fs::File::options()
+                .write(true)
+                .open(&index)
+                .and_then(|f| f.set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+                .map_err(io(&index))?;
+        }
         None => remove_path(&index)?,
     }
     let _ = repo.git(&["update-index", "-q", "--unmerged", "--refresh"]);
@@ -1532,5 +1663,140 @@ mod tests {
     fn not_a_repo() {
         let d = TempDir::new("oplog-none");
         assert!(matches!(record(&d, "save"), Err(OplogError::NotARepo)));
+    }
+
+    fn set_mtime(p: &Path, t: SystemTime) {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_modified(t).unwrap();
+    }
+
+    /// Undo rewrites the index, so its mtime is new. A same-size edit with
+    /// the mtime of its index entry was visible only through the old one.
+    #[test]
+    fn a_racily_clean_edit_is_still_seen_after_an_undo() {
+        let d = repo("oplog-racy-undo");
+        git(&d, &["config", "core.trustctime", "false"]);
+        let t = SystemTime::now() - Duration::from_secs(100);
+        set_mtime(&d.join("a.txt"), t);
+        git(&d, &["add", "a.txt"]);
+        std::fs::write(d.join("a.txt"), "two\n").unwrap();
+        set_mtime(&d.join("a.txt"), t);
+        set_mtime(&d.join(".git/index"), t);
+        record(&d, "save").unwrap();
+        std::fs::write(d.join("b.txt"), "b\n").unwrap();
+        git(&d, &["add", "b.txt"]);
+        undo(&d, 1).unwrap();
+        assert_eq!(git(&d, &["status", "--porcelain"]), "M a.txt");
+        let op = record(&d, "save").unwrap().unwrap();
+        let spec = format!("{}:worktree/a.txt", op.commit);
+        assert_eq!(git(&d, &["cat-file", "-p", &spec]), "two");
+    }
+
+    #[test]
+    fn a_stat_only_index_refresh_is_a_noop() {
+        let d = repo("oplog-stat-only");
+        record(&d, "save").unwrap();
+        let index = std::fs::read(d.join(".git/index")).unwrap();
+        std::fs::write(d.join("a.txt"), "one\n").unwrap();
+        let t = SystemTime::now() - Duration::from_secs(100);
+        set_mtime(&d.join("a.txt"), t);
+        git(&d, &["add", "a.txt"]);
+        assert_ne!(std::fs::read(d.join(".git/index")).unwrap(), index);
+        let p = plan(&d, 1).unwrap();
+        assert!(p.is_noop(), "{p:?}");
+    }
+
+    #[test]
+    fn index_changes_the_listing_hides_are_still_changes() {
+        // `add -N` and a staged empty file list the same.
+        let d = repo("oplog-intent");
+        std::fs::write(d.join("e.txt"), "").unwrap();
+        git(&d, &["add", "-N", "e.txt"]);
+        record(&d, "save").unwrap();
+        git(&d, &["add", "e.txt"]);
+        assert!(plan(&d, 1).unwrap().index_changes);
+        // So does a flag, but for the tag `-v` prints.
+        let d = repo("oplog-assume");
+        record(&d, "save").unwrap();
+        git(&d, &["update-index", "--assume-unchanged", "a.txt"]);
+        assert!(plan(&d, 1).unwrap().index_changes);
+    }
+
+    #[test]
+    fn a_garbage_index_in_the_snapshot_is_refused_before_anything_changes() {
+        let d = repo("oplog-bad-index");
+        let op = record(&d, "save").unwrap().unwrap();
+        std::fs::write(d.join("bad"), "not an index").unwrap();
+        let blob = git(&d, &["hash-object", "-w", "bad"]);
+        std::fs::remove_file(d.join("bad")).unwrap();
+        let tree = git(&d, &["ls-tree", &op.commit]);
+        let old = git(&d, &["rev-parse", &format!("{}:index", op.commit)]);
+        std::fs::write(d.join(".git/tree"), tree.replace(&old, &blob) + "\n").unwrap();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&*d)
+            .arg("mktree")
+            .stdin(std::fs::File::open(d.join(".git/tree")).unwrap())
+            .output()
+            .unwrap();
+        let tree = String::from_utf8(out.stdout).unwrap();
+        let commit = git(&d, &["commit-tree", "-m", "yonk op: save", tree.trim()]);
+        git(&d, &["update-ref", &op.refname, &commit]);
+        std::fs::write(d.join("a.txt"), "two\n").unwrap();
+        let before = state(&d);
+        assert!(matches!(undo(&d, 1), Err(OplogError::Unrestorable(m)) if m.contains("index")));
+        assert_eq!(state(&d), before);
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "two\n");
+        assert_eq!(list(&d).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_became_a_directory_comes_back() {
+        let d = repo("oplog-dir-swap");
+        std::fs::write(d.join("p"), "file\n").unwrap();
+        record(&d, "save").unwrap();
+        std::fs::remove_file(d.join("p")).unwrap();
+        std::fs::create_dir_all(d.join("p/deep")).unwrap();
+        std::fs::write(d.join("p/q"), "q\n").unwrap();
+        std::fs::write(d.join("p/deep/r"), "r\n").unwrap();
+        undo(&d, 1).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("p")).unwrap(), "file\n");
+        undo(&d, 1).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("p/q")).unwrap(), "q\n");
+        assert_eq!(std::fs::read_to_string(d.join("p/deep/r")).unwrap(), "r\n");
+    }
+
+    #[test]
+    fn a_directory_holding_an_ignored_file_is_not_replaced() {
+        let d = repo("oplog-dir-ignored");
+        std::fs::write(d.join(".git/info/exclude"), "*.ign\n").unwrap();
+        std::fs::write(d.join("p"), "file\n").unwrap();
+        record(&d, "save").unwrap();
+        std::fs::remove_file(d.join("p")).unwrap();
+        std::fs::create_dir_all(d.join("p/deep")).unwrap();
+        std::fs::write(d.join("p/q"), "q\n").unwrap();
+        std::fs::write(d.join("p/deep/x.ign"), "precious\n").unwrap();
+        assert!(matches!(undo(&d, 1), Err(OplogError::Unrestorable(m)) if m.contains("`p`")));
+        assert_eq!(
+            std::fs::read_to_string(d.join("p/deep/x.ign")).unwrap(),
+            "precious\n"
+        );
+        assert_eq!(std::fs::read_to_string(d.join("p/q")).unwrap(), "q\n");
+    }
+
+    #[test]
+    fn an_ignored_file_where_a_directory_was_is_refused() {
+        let d = repo("oplog-ignored-parent");
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("out/b.txt"), "b\n").unwrap();
+        record(&d, "save").unwrap();
+        std::fs::remove_dir_all(d.join("out")).unwrap();
+        std::fs::write(d.join(".git/info/exclude"), "out\n").unwrap();
+        std::fs::write(d.join("out"), "precious\n").unwrap();
+        assert!(matches!(undo(&d, 1), Err(OplogError::Unrestorable(m)) if m.contains("`out`")));
+        assert_eq!(
+            std::fs::read_to_string(d.join("out")).unwrap(),
+            "precious\n"
+        );
     }
 }
