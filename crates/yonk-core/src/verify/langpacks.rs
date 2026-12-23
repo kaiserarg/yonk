@@ -36,6 +36,11 @@
 //! in `a.rs`) depends on that inline module's symbol `inner` of `a.rs`, not
 //! on all of `a.rs`.
 //!
+//! A module may also be reached through a re-export: `pub use a::*` or
+//! `pub use a as z` in the file a path goes through, a `pub use` inside an
+//! inline module, or `extern crate x as y`. Such a path depends on every
+//! file it may lead to (see [`via`]), on top of what it names directly.
+//!
 //! Blind spots, which only lose precision where noted: `#[path]` inside an
 //! inline module or under `cfg_attr` (the module's file is then not found),
 //! the child modules of a `#[path]` file, macros that expand to items, and
@@ -120,9 +125,26 @@ impl LangSupport for Rust {
         while let Some((node, depth)) = stack.pop() {
             match node.kind() {
                 "use_declaration" => {
-                    out.ranges.push(node.byte_range());
+                    let mut cursor = node.walk();
+                    let visible = node
+                        .children(&mut cursor)
+                        .any(|c| c.kind() == "visibility_modifier");
+                    // The names a `pub use` in an inline module binds are
+                    // references of that module's symbol, so its users
+                    // reach what it re-exports.
+                    let inline = visible && depth > 0;
+                    if !inline {
+                        out.ranges.push(node.byte_range());
+                    }
+                    let before = out.imports.len();
                     if let Some(arg) = node.child_by_field_name("argument") {
                         use_tree(arg, "", depth, src, out);
+                    }
+                    if inline && out.imports[before..].iter().any(is_own_glob) {
+                        out.imports.push(Import::ModPath {
+                            name: "*".to_string(),
+                            path: String::new(),
+                        });
                     }
                     continue;
                 }
@@ -147,8 +169,19 @@ impl LangSupport for Rust {
                     }
                     continue;
                 }
+                "mod_item" => {
+                    // `mod x { .. }`: a `ModPath` with no path says that
+                    // `x` is an inline module of this file.
+                    if let Some(name) = node.child_by_field_name("name") {
+                        out.imports.push(Import::ModPath {
+                            name: text(name, src).to_string(),
+                            path: String::new(),
+                        });
+                    }
+                }
                 "extern_crate_declaration" => {
                     out.ranges.push(node.byte_range());
+                    extern_crate(node, src, out);
                     continue;
                 }
                 "attribute_item" | "inner_attribute_item" => {
@@ -186,21 +219,32 @@ impl LangSupport for Rust {
                 bind(&path, &name, out);
             }
         }
+        use_primitive_names(out);
         expand_first_segments(&bound, out);
+        add_via_imports(out);
     }
 
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
-        rust_path(spec, from, repo).0
+        match spec.strip_prefix(VIA) {
+            Some(path) => via(path, from, repo),
+            None => rust_path(spec, from, repo).0,
+        }
     }
 
     /// The first segment of `spec` past its last module file: an inline
     /// module, a type or an enum of that file (`inner` in `a::inner`).
     fn inner_item(&self, spec: &str, from: &str, repo: &Repo) -> Option<String> {
+        if spec.starts_with(VIA) {
+            return None;
+        }
         rust_walk(spec, from, repo).1
     }
 
     /// `use a::b` binds module `b` when `a::b` is a module file.
     fn submodule(&self, spec: &str, name: &str, from: &str, repo: &Repo) -> Vec<String> {
+        if spec.starts_with(VIA) {
+            return Vec::new();
+        }
         let (files, complete) = rust_path(&format!("{spec}::{name}"), from, repo);
         if complete {
             files
@@ -208,6 +252,71 @@ impl LangSupport for Rust {
             Vec::new()
         }
     }
+}
+
+/// Marks an import added by [`add_via_imports`]: its spec is the whole path
+/// of an item, to be resolved by [`via`].
+const VIA: char = '~';
+
+/// Starts the path of a crate bound by `extern crate x as y` (`extern x`):
+/// only a crate, never a module of that name.
+const EXTERN: &str = "extern ";
+
+/// The names tree-sitter reads as `primitive_type`, not as identifiers.
+const PRIMITIVES: &[&str] = &[
+    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16",
+    "u32", "u64", "u128", "usize",
+];
+
+/// `use m::f as u8;`: a use of `u8` in a macro is no reference to it, so
+/// the whole file depends on what it is bound to.
+fn use_primitive_names(out: &mut ImportScan) {
+    let bound: Vec<Import> = out
+        .imports
+        .iter()
+        .filter(|imp| !is_declaration(imp))
+        .filter_map(import_path)
+        .filter_map(|(how, spec)| match how {
+            PathUse::Bind(local) if PRIMITIVES.contains(&local.as_str()) => {
+                Some(Import::Opaque { spec })
+            }
+            _ => None,
+        })
+        .collect();
+    out.imports.extend(bound);
+}
+
+/// `mod z;`, which binds `z` to the child module itself.
+fn is_declaration(imp: &Import) -> bool {
+    matches!(imp, Import::Named { local, spec, name } if spec == "self" && name == local)
+}
+
+/// `use super::*` in an inline module: a glob of the file itself.
+fn is_own_glob(imp: &Import) -> bool {
+    matches!(imp, Import::Star { spec } if spec == "self")
+}
+
+/// `extern crate x;`, `extern crate x as y;`, `extern crate self as y;`.
+fn extern_crate(node: Node, src: &str, out: &mut ImportScan) {
+    let Some(name) = node.child_by_field_name("name") else {
+        return;
+    };
+    let name = text(name, src);
+    if matches!(name, "std" | "core" | "alloc") {
+        return;
+    }
+    let spec = match name {
+        "self" => "crate".to_string(),
+        _ => format!("{EXTERN}{name}"),
+    };
+    let alias = node.child_by_field_name("alias").map(|n| text(n, src));
+    out.imports.push(match alias.unwrap_or(name) {
+        "_" => Import::Opaque { spec },
+        local => Import::Namespace {
+            local: local.to_string(),
+            spec,
+        },
+    });
 }
 
 /// One `use` tree under `prefix` (`a::b` for `use a::b::{..}`).
@@ -399,7 +508,57 @@ fn first_segment(path: &str) -> Option<(&str, &str)> {
         path = rest;
     }
     let (first, rest) = path.split_once("::").unwrap_or((path, ""));
-    (!matches!(first, "crate" | "self" | "super")).then_some((first, rest))
+    let fixed = matches!(first, "crate" | "self" | "super") || first.starts_with(EXTERN);
+    (!fixed).then_some((first, rest))
+}
+
+/// For each import whose path may go through a re-export, also import what
+/// [`via`] finds there. A path's items are not told from its modules, so
+/// every prefix that has a module before it counts: `my_app::z::inner::f`
+/// may be `f` of a file, or part of the symbol `inner` of one. Imports are
+/// only ever added.
+fn add_via_imports(out: &mut ImportScan) {
+    let mut seen = BTreeSet::new();
+    let mut added = Vec::new();
+    for (how, path) in out.imports.iter().filter_map(import_path) {
+        let segs: Vec<&str> = path.split("::").collect();
+        let mut add = |how: PathUse, path: String| {
+            if seen.len() < MAX_EXPANDED && seen.insert((how.clone(), path.clone())) {
+                let spec = format!("{VIA}{path}");
+                added.push(match how {
+                    PathUse::Star => Import::Star { spec },
+                    PathUse::Opaque => Import::Opaque { spec },
+                    PathUse::Bind(local) => {
+                        let name = path.rsplit("::").next().unwrap_or(&path);
+                        let name = name.trim_start_matches('?').to_string();
+                        Import::Named { local, spec, name }
+                    }
+                });
+            }
+        };
+        match how {
+            PathUse::Bind(_) => {
+                for n in 3..=segs.len() {
+                    add(how.clone(), segs[..n].join("::"));
+                }
+            }
+            PathUse::Star => {
+                if segs.len() >= 2 {
+                    add(PathUse::Star, format!("{path}::*"));
+                }
+                // The glob of an enum or of an inline module.
+                if segs.len() >= 3 {
+                    add(PathUse::Opaque, path);
+                }
+            }
+            PathUse::Opaque => {
+                if segs.len() >= 3 {
+                    add(PathUse::Opaque, path);
+                }
+            }
+        }
+    }
+    out.imports.extend(added);
 }
 
 fn through_glob(glob: &str, first: &str, rest: &str) -> String {
@@ -420,7 +579,8 @@ fn token_paths(node: Node, src: &str) -> Vec<String> {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         match child.kind() {
-            "identifier" | "crate" | "self" | "super" => {
+            // `primitive_type`: a module may be called `str` or `i8`.
+            "identifier" | "primitive_type" | "crate" | "self" | "super" => {
                 if !after_colons {
                     flush(&mut segs, &mut paths);
                 }
@@ -677,15 +837,7 @@ fn rust_walk(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, Option<String
     let Some(first) = segs.next() else {
         return (Vec::new(), None);
     };
-    let mut cur = match first {
-        "crate" => crate_root(from, repo),
-        "self" => vec![from.to_string()],
-        "super" => super_module(from, repo),
-        name => match child_module(from, name, repo) {
-            Some(child) => vec![child],
-            None => named_crate(name, repo),
-        },
-    };
+    let mut cur = first_files(first, from, repo);
     for seg in segs {
         if cur.is_empty() {
             return (cur, None);
@@ -714,6 +866,276 @@ fn rust_walk(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, Option<String
         cur = next;
     }
     (cur, None)
+}
+
+/// The files the first segment of a path written in `from` names.
+fn first_files(first: &str, from: &str, repo: &Repo) -> Vec<String> {
+    match first {
+        "crate" => return crate_root(from, repo),
+        "self" => return vec![from.to_string()],
+        "super" => return super_module(from, repo),
+        _ => {}
+    }
+    if let Some(name) = first.strip_prefix(EXTERN) {
+        return named_crate(name, repo);
+    }
+    if let Some(child) = child_module(from, first, repo) {
+        return vec![child];
+    }
+    let mut files = named_crate(first, repo);
+    if files.is_empty() {
+        // `extern crate x as y;` in the crate root names `y` in all of it.
+        for root in crate_root(from, repo) {
+            for path in bindings(&root, first, repo) {
+                if path == "crate" {
+                    files.push(root.clone());
+                } else if let Some(name) = path.strip_prefix(EXTERN) {
+                    if !name.contains("::") {
+                        files.extend(named_crate(name, repo));
+                    }
+                }
+            }
+        }
+    }
+    files
+}
+
+/// The key of [`rust_mod_paths`] for the `n`th path `file` binds `name` to,
+/// or globs (`*`). No path segment starts with `#`.
+fn binding_key(file: &str, name: &str, n: usize) -> (String, String) {
+    (file.to_string(), format!("#{n} {name}"))
+}
+
+/// The key of [`rust_mod_paths`] that says `name` is an inline module.
+fn inline_key(file: &str, name: &str) -> (String, String) {
+    (file.to_string(), format!("#mod {name}"))
+}
+
+/// The paths `file` binds `name` to; its glob imports for `*`.
+fn bindings<'a>(file: &'a str, name: &'a str, repo: &'a Repo) -> impl Iterator<Item = &'a str> {
+    (0..).map_while(move |n| {
+        repo.rust_mod_paths
+            .get(&binding_key(file, name, n))
+            .map(String::as_str)
+    })
+}
+
+fn has_inline(file: &str, name: &str, repo: &Repo) -> bool {
+    repo.rust_mod_paths.contains_key(&inline_key(file, name))
+}
+
+/// Most lookups of one [`via`] walk, against repos made to be slow; each is
+/// done once per pass, so real ones stay far below.
+const MAX_VIA_STEPS: usize = 1 << 14;
+
+/// Most lookups nested in one another. A deeper one is taken up by the next
+/// pass, from what this one found.
+const MAX_VIA_DEPTH: usize = 64;
+
+/// A module a path may lead to.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    file: String,
+    /// In an inline module of `file`, not known which: the imports of a
+    /// file's inline modules are not told apart.
+    inline: bool,
+    /// Reached through a re-export, so [`rust_walk`] does not find it.
+    used: bool,
+}
+
+impl Place {
+    fn new(file: &str, inline: bool, used: bool) -> Self {
+        Place {
+            file: file.to_string(),
+            inline,
+            used,
+        }
+    }
+
+    fn used_if(mut self, used: bool) -> Self {
+        self.used |= used;
+        self
+    }
+}
+
+/// The files where the last segment of `path` may live when a re-export
+/// leads there: what [`rust_walk`] can't see. Every candidate counts, since
+/// a name may come from any of a file's imports. Empty when no re-export is
+/// involved.
+fn via(path: &str, from: &str, repo: &Repo) -> Vec<String> {
+    let path = path.replace('?', "");
+    let Some((modules, _)) = path.rsplit_once("::") else {
+        return Vec::new();
+    };
+    let mut walk = Via {
+        repo,
+        from,
+        steps: 0,
+        depth: 0,
+        found: HashMap::new(),
+        done: BTreeSet::new(),
+        changed: false,
+    };
+    loop {
+        let files = walk.files(modules);
+        // Modules that glob each other ask for a lookup under way, which
+        // answers with what it has: repeat until that is all there is.
+        if !walk.changed || walk.steps >= MAX_VIA_STEPS {
+            return files.into_iter().collect();
+        }
+        walk.changed = false;
+        walk.done.clear();
+    }
+}
+
+/// A name looked up in a file, or in an inline module of it; `*` for the
+/// modules its globs name.
+type Lookup = (String, bool, String);
+
+struct Via<'a> {
+    repo: &'a Repo,
+    /// The file the path is written in.
+    from: &'a str,
+    steps: usize,
+    depth: usize,
+    /// What each lookup found so far. It only grows.
+    found: HashMap<Lookup, BTreeSet<Place>>,
+    /// The lookups begun in this pass.
+    done: BTreeSet<Lookup>,
+    /// Whether this pass found anything new.
+    changed: bool,
+}
+
+impl Via<'_> {
+    /// The files `modules` leads to through a re-export.
+    fn files(&mut self, modules: &str) -> BTreeSet<String> {
+        let mut segs = modules.split("::");
+        let first = segs.next().unwrap_or_default();
+        // What `from` itself binds `first` to is an import of its own (see
+        // [`expand_first_segments`]).
+        let mut start = self.first(first, self.from);
+        if has_inline(self.from, first, self.repo) {
+            start.insert(Place::new(self.from, true, false));
+        }
+        let mut files = BTreeSet::new();
+        // An inline module's own items belong to its symbol; its globs
+        // bring in those of other files.
+        let mut inline: Vec<String> = Vec::new();
+        for place in self.steps(start, segs) {
+            if place.inline {
+                inline.push(place.file);
+            } else if place.used {
+                files.insert(place.file);
+            }
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(file) = inline.pop() {
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            for place in self.look_up(&file, false, "*") {
+                if place.inline {
+                    inline.push(place.file);
+                } else {
+                    files.insert(place.file);
+                }
+            }
+        }
+        files
+    }
+
+    fn first(&self, first: &str, from: &str) -> BTreeSet<Place> {
+        first_files(first, from, self.repo)
+            .iter()
+            .map(|f| Place::new(f, false, false))
+            .collect()
+    }
+
+    /// The modules `path`, imported by `file`, may name.
+    fn imported(&mut self, path: &str, file: &str) -> BTreeSet<Place> {
+        let mut segs = path.split("::");
+        let first = segs.next().unwrap_or_default();
+        let mut start = self.first(first, file);
+        if first_segment(first).is_some() {
+            start.extend(self.look_up(file, false, first));
+        }
+        self.steps(start, segs)
+    }
+
+    fn steps<'s>(
+        &mut self,
+        start: BTreeSet<Place>,
+        segs: impl Iterator<Item = &'s str>,
+    ) -> BTreeSet<Place> {
+        segs.fold(start, |cur, seg| {
+            cur.iter().flat_map(|p| self.step(p, seg)).collect()
+        })
+    }
+
+    /// The modules `seg` may name in `at`.
+    fn step(&mut self, at: &Place, seg: &str) -> BTreeSet<Place> {
+        let found = match seg {
+            "self" => return BTreeSet::from([at.clone()]),
+            "super" if at.inline => BTreeSet::from([Place::new(&at.file, false, false)]),
+            "super" => super_module(&at.file, self.repo)
+                .iter()
+                .map(|f| Place::new(f, false, false))
+                .collect(),
+            _ => self.look_up(&at.file, at.inline, seg),
+        };
+        found.into_iter().map(|p| p.used_if(at.used)).collect()
+    }
+
+    fn look_up(&mut self, file: &str, inline: bool, name: &str) -> BTreeSet<Place> {
+        let key = (file.to_string(), inline, name.to_string());
+        if self.depth >= MAX_VIA_DEPTH
+            || self.steps >= MAX_VIA_STEPS
+            || !self.done.insert(key.clone())
+        {
+            return self.found.get(&key).cloned().unwrap_or_default();
+        }
+        self.steps += 1;
+        self.depth += 1;
+        let new = if name == "*" {
+            bindings(file, "*", self.repo)
+                .flat_map(|path| self.imported(path, file))
+                .collect()
+        } else {
+            self.named(file, inline, name)
+        };
+        self.depth -= 1;
+        let old = self.found.entry(key).or_default();
+        let before = old.len();
+        old.extend(new);
+        self.changed |= old.len() > before;
+        old.clone()
+    }
+
+    fn named(&mut self, file: &str, inline: bool, name: &str) -> BTreeSet<Place> {
+        let repo = self.repo;
+        let mut out = BTreeSet::new();
+        let child = child_module(file, name, repo);
+        // A module file declared here hides what globs bring in. Other
+        // names may be those of an inline module, which hide nothing.
+        let hides_globs = child.is_some() && !inline;
+        // From an inline module, a child of the file is a re-export
+        // (`pub use super::m;`).
+        out.extend(child.map(|f| Place::new(&f, false, inline)));
+        if has_inline(file, name, repo) {
+            out.insert(Place::new(file, true, false));
+        }
+        for path in bindings(file, name, repo) {
+            let found = self.imported(path, file);
+            out.extend(found.into_iter().map(|p| p.used_if(true)));
+        }
+        if !hides_globs {
+            for place in self.look_up(file, false, "*") {
+                let found = self.step(&place, name);
+                out.extend(found.into_iter().map(|p| p.used_if(true)));
+            }
+        }
+        out
+    }
 }
 
 /// A plain Rust identifier (`r#` raw identifiers excluded).
@@ -754,6 +1176,10 @@ fn path_attribute(node: Node, src: &str) -> Option<String> {
 /// Every `#[path]` module of the indexed Rust files, both ways:
 /// `(declaring file, module name) -> file` and `file -> declaring file`.
 /// Targets that are not indexed files are left out.
+///
+/// The first map also holds what [`via`] looks up: the paths a file binds a
+/// name to or globs ([`binding_key`]), and its inline modules
+/// ([`inline_key`]).
 #[allow(clippy::type_complexity)]
 pub(super) fn rust_mod_paths(
     files: &[FileRec],
@@ -765,10 +1191,36 @@ pub(super) fn rust_mod_paths(
         if f.lang.name() != "rust" {
             continue;
         }
-        for imp in f.scan.iter().flat_map(|s| &s.imports) {
+        let imports = f.scan.as_ref().map_or(&[][..], |s| &s.imports);
+        // Whether an inline module has a `pub use super::*;`. The private
+        // one of every `mod tests` re-exports nothing.
+        let own_glob = imports
+            .iter()
+            .any(|i| matches!(i, Import::ModPath { name, path } if name == "*" && path.is_empty()));
+        let mut bound: HashMap<String, usize> = HashMap::new();
+        for imp in imports {
             let Import::ModPath { name, path } = imp else {
+                if is_declaration(imp) || (is_own_glob(imp) && !own_glob) {
+                    continue;
+                }
+                let (local, path) = match import_path(imp) {
+                    // [`Via`] looks through globs itself: no guesses.
+                    Some((_, path)) if path.starts_with(VIA) || path.contains('?') => continue,
+                    Some((PathUse::Bind(local), path)) if is_module_segment(&local) => {
+                        (local, path)
+                    }
+                    Some((PathUse::Star, path)) => ("*".to_string(), path),
+                    _ => continue,
+                };
+                let n = bound.entry(local.clone()).or_default();
+                down.insert(binding_key(&f.path, &local, *n), path);
+                *n += 1;
                 continue;
             };
+            if path.is_empty() {
+                down.insert(inline_key(&f.path, name), f.path.clone());
+                continue;
+            }
             let Some(target) = normalize(&join(parent(&f.path), path)) else {
                 continue;
             };

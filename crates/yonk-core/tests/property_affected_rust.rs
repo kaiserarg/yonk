@@ -2,10 +2,6 @@
 //! whose calls lead to the changed function is always selected. The oracle
 //! is the generated call graph; nothing is compiled or run. Extra tests are
 //! allowed, except in a crate that nothing connects to the change.
-//!
-//! Not generated, because the map misses them (listed in the pull request):
-//! a module reached through `pub use a::*` or `pub use b as z`, `pub use`
-//! inside an inline module, and `extern crate x as y`.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -135,8 +131,22 @@ enum Form {
     ReExport,
     /// The same, called after `use P::k::q as g;`.
     UseReExport,
+    /// `pub use a::*;` in lib.rs, called as `P::m::f()`, for an `m` nested
+    /// in `a`; else `UseMod`.
+    GlobModule,
+    /// `pub use a as za;` in lib.rs, called as `P::za::m::f()`.
+    ModAlias,
+    /// `pub mod i { pub use crate::m::f as j; }` in lib.rs, called as
+    /// `P::i::j()`.
+    InlineItem,
+    /// `pub mod wa { pub use crate::a; }` in lib.rs, called as
+    /// `P::wa::a::m::f()`.
+    InlineMod,
+    /// `extern crate my_app as x; x::m::f()`, or `me::m::f()` with
+    /// `extern crate self as me;` in lib.rs.
+    ExternCrate,
 }
-const FORMS: [Form; 18] = [
+const FORMS: [Form; 23] = [
     Form::Use,
     Form::UseAs,
     Form::UseSelf,
@@ -155,6 +165,11 @@ const FORMS: [Form; 18] = [
     Form::UseRootReExport,
     Form::ReExport,
     Form::UseReExport,
+    Form::GlobModule,
+    Form::ModAlias,
+    Form::InlineItem,
+    Form::InlineMod,
+    Form::ExternCrate,
 ];
 
 #[derive(Debug, Clone)]
@@ -202,7 +217,9 @@ struct Plan {
 
 fn plan() -> impl Strategy<Value = Plan> {
     let link = || {
-        let form = prop::sample::select(&FORMS[..]);
+        // These two often fall back to `Path`: ask for them more.
+        let rare = [Form::Child, Form::ChildUse].repeat(2);
+        let form = prop::sample::select([&FORMS[..], &rare].concat());
         (any::<Index>(), form, any::<Index>()).prop_map(|(callee, form, via)| Link {
             callee,
             form,
@@ -454,7 +471,7 @@ impl Generated {
             !site.in_tests && in_child.is_some_and(|rest| rest.first() == Some(name))
         };
         let form = match link.form {
-            Form::UseParent if target.len() < 2 => Form::UseMod,
+            Form::UseParent | Form::GlobModule if target.len() < 2 => Form::UseMod,
             form => form,
         };
         let form = match form {
@@ -478,6 +495,11 @@ impl Generated {
         } else {
             "super"
         };
+        let mut in_root = |line: String| {
+            let root = format!("{}src/lib.rs", self.root());
+            re_exports.entry(root).or_default().insert(line);
+        };
+        let top = &target[0];
         let g = self.alias(to, "g");
         let name = match form {
             Form::Use => {
@@ -536,10 +558,7 @@ impl Generated {
             }
             Form::RootReExport | Form::UseRootReExport => {
                 let r = self.alias(to, "r");
-                re_exports
-                    .entry(format!("{}src/lib.rs", self.root()))
-                    .or_default()
-                    .insert(format!("pub use {} as {r};", below(target)));
+                in_root(format!("pub use {} as {r};", below(target)));
                 if form == Form::RootReExport {
                     format!("{p}::{r}")
                 } else {
@@ -563,6 +582,35 @@ impl Generated {
                     scope.bind(&w, format!("use {path} as {w};"));
                     w
                 }
+            }
+            Form::GlobModule => {
+                let parent = &target[..target.len() - 1];
+                in_root(format!("pub use {}::*;", parent.join("::")));
+                format!("{p}::{module}::{item}")
+            }
+            Form::ModAlias => {
+                in_root(format!("pub use {top} as z{top};"));
+                format!("{p}::z{top}::{}", below(&target[1..]))
+            }
+            Form::InlineItem => {
+                let j = self.alias(to, "j");
+                let path = below(target);
+                in_root(format!(
+                    "pub mod i{to} {{\n    pub use crate::{path} as {j};\n}}"
+                ));
+                format!("{p}::i{to}::{j}")
+            }
+            Form::InlineMod => {
+                in_root(format!("pub mod w{top} {{\n    pub use crate::{top};\n}}"));
+                format!("{p}::w{top}::{}", below(target))
+            }
+            Form::ExternCrate if site.module.is_some() => {
+                in_root("extern crate self as me;".into());
+                format!("me::{}", below(target))
+            }
+            Form::ExternCrate => {
+                scope.bind("x", "extern crate my_app as x;".into());
+                format!("x::{}", below(target))
             }
         };
         self.call_of(to, &name)
@@ -958,8 +1006,10 @@ enum Damage {
     NotUtf8,
 }
 
-const SOUP: [&str; 24] = [
+const SOUP: [&str; 26] = [
     "use",
+    "pub use",
+    "extern crate",
     "::",
     "{",
     "}",
@@ -1122,6 +1172,229 @@ fn cycles_of_use_names_end() {
         ("src/lib.rs", "pub mod m;\n"),
         ("src/m.rs", C),
         ("tests/t.rs", test),
+    ];
+    assert_eq!(select(&files, "src/m.rs", "f"), ["tests/t.rs"]);
+}
+
+/// A module reached through a re-export or a renamed crate is linked, and
+/// the test of an unrelated module is not selected.
+#[test]
+fn modules_behind_re_exports_are_linked() {
+    const LIB: &str = "pub mod a;\npub mod other;\n";
+    const GLOB: &str = "pub use a::*;";
+    const RENAME: &str = "pub use a as z;";
+    // (extra lines of lib.rs, extra lines of a.rs, tests/t.rs)
+    let cases = [
+        // `pub use a::*`.
+        (GLOB, "", "fn t() { my_app::b::f(); }"),
+        (GLOB, "", "fn t() { assert_eq!(my_app::b::f(), ()); }"),
+        (GLOB, "", "use my_app::b;\nfn t() { b::f(); }"),
+        (GLOB, "", "use my_app::b::f as g;\nfn t() { g(); }"),
+        (GLOB, "", "use my_app::b::*;\nfn t() { f(); }"),
+        (GLOB, "", "use my_app::*;\nfn t() { b::f(); }"),
+        (GLOB, "pub use b::*;", "fn t() { my_app::c::f(); }"),
+        // An inline module's `b` is not the one of the crate root.
+        (
+            "pub use a::*;\npub mod i { pub use crate::other as b; }",
+            "",
+            "fn t() { my_app::b::f(); }",
+        ),
+        // `pub use a as z`.
+        (RENAME, "", "fn t() { my_app::z::b::f(); }"),
+        (RENAME, "", "use my_app::z;\nfn t() { z::b::f(); }"),
+        (RENAME, "", "use my_app::z::b::f;\nfn t() { f(); }"),
+        (RENAME, "", "use my_app::*;\nfn t() { z::b::f(); }"),
+        ("", "pub use b as y;", "fn t() { my_app::a::y::f(); }"),
+        (
+            RENAME,
+            "pub mod i { pub use super::b::f as q; }",
+            "fn t() { my_app::z::i::q(); }",
+        ),
+        // `pub use` in an inline module: a function, a module, a glob.
+        (
+            "pub mod i { pub use crate::a::b::f as q; }",
+            "",
+            "fn t() { my_app::i::q(); }",
+        ),
+        (
+            "pub mod i { pub use crate::a::b; }",
+            "",
+            "fn t() { my_app::i::b::f(); }",
+        ),
+        (
+            "pub mod i { pub use super::a; }",
+            "",
+            "fn t() { my_app::i::a::b::f(); }",
+        ),
+        (
+            "pub mod i { pub use super::*; }",
+            "",
+            "fn t() { my_app::i::a::b::f(); }",
+        ),
+        (
+            "pub mod i { pub use crate::a::b::*; }",
+            "",
+            "fn t() { my_app::i::f(); }",
+        ),
+        (
+            "pub mod i { pub use crate::a::b::*; }",
+            "",
+            "use my_app::i::*;\nfn t() { f(); }",
+        ),
+        // `extern crate x as y`.
+        (
+            "",
+            "",
+            "extern crate my_app as y;\nfn t() { y::a::b::f(); }",
+        ),
+        (
+            "",
+            "",
+            "extern crate my_app as y;\nuse y::a::b;\nfn t() { b::f(); }",
+        ),
+        (GLOB, "", "extern crate my_app as y;\nfn t() { y::b::f(); }"),
+        (
+            "extern crate self as me;",
+            "pub fn g() { me::a::b::f(); }",
+            "fn t() { my_app::a::g(); }",
+        ),
+        (
+            "extern crate self as me;",
+            "",
+            "fn t() { my_app::me::a::b::f(); }",
+        ),
+    ];
+    for (lib, a, test) in cases {
+        let what = format!("{lib} | {a} | {test}");
+        let lib = format!("{LIB}{lib}\n");
+        let a = format!("pub mod b;\n{a}\n");
+        let test = test.replace("fn t()", "#[test]\nfn t()");
+        // `f` is in c.rs in the two-glob chain.
+        let (b, changed) = match test.contains("c::f") {
+            true => ("pub mod c;\n", "src/a/b/c.rs"),
+            false => (C, "src/a/b.rs"),
+        };
+        let files = [
+            ("src/lib.rs", lib.as_str()),
+            ("src/a.rs", a.as_str()),
+            ("src/a/b.rs", b),
+            ("src/a/b/c.rs", C),
+            ("src/other.rs", C),
+            ("tests/t.rs", test.as_str()),
+            (
+                "tests/other.rs",
+                "#[test]\nfn t() { my_app::other::f(); }\n",
+            ),
+        ];
+        assert_eq!(select(&files, changed, "f"), ["tests/t.rs"], "{what}");
+    }
+}
+
+/// The private `use super::*` of `mod tests` re-exports nothing: a path into
+/// an inline module beside it depends on that module only.
+#[test]
+fn a_private_glob_does_not_widen_an_inline_module() {
+    let m = "pub fn f() {}\npub mod i { pub fn q() {} }\n
+#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t() { f(); }\n}\n";
+    let files = [
+        ("src/lib.rs", "pub mod m;\n"),
+        ("src/m.rs", m),
+        ("tests/t.rs", "#[test]\nfn t() { my_app::m::i::q(); }\n"),
+    ];
+    assert_eq!(select(&files, "src/m.rs", "f"), ["src/m.rs"]);
+    assert_eq!(
+        select(&files, "src/m.rs", "i.q"),
+        ["src/m.rs", "tests/t.rs"]
+    );
+}
+
+/// The property found this: a module named like a primitive type cut a path
+/// in a macro's arguments.
+#[test]
+fn a_module_named_like_a_primitive_type_is_linked_in_a_macro() {
+    let files = [
+        ("src/lib.rs", "pub mod str;\npub mod other;\n"),
+        ("src/str.rs", C),
+        ("src/other.rs", C),
+        (
+            "tests/t.rs",
+            "#[test]\nfn t() { assert_eq!(my_app::str::f(), ()); }\n",
+        ),
+        (
+            "tests/other.rs",
+            "#[test]\nfn t() { my_app::other::f(); }\n",
+        ),
+    ];
+    assert_eq!(select(&files, "src/str.rs", "f"), ["tests/t.rs"]);
+    // The same for a function.
+    for test in [
+        "use my_app::m;\nuse m::f as u8;\n#[test]\nfn t() { assert_eq!(u8(), ()); }\n",
+        "#[test]\nfn t() { assert_eq!(my_app::u8(), ()); }\n",
+    ] {
+        let files = [
+            (
+                "src/lib.rs",
+                "pub mod m;\npub mod other;\npub use m::f as u8;\n",
+            ),
+            ("src/m.rs", C),
+            ("src/other.rs", C),
+            ("tests/t.rs", test),
+        ];
+        assert_eq!(select(&files, "src/m.rs", "f"), ["tests/t.rs"], "{test}");
+    }
+}
+
+/// The property found this: the crate root and `a` glob each other, and the
+/// walk gave up before it got to `b`.
+#[test]
+fn globs_of_each_other_do_not_hide_a_module() {
+    let lib = "pub mod a;\npub mod m;\npub use a::*;\npub mod w { pub use crate::a; }\n";
+    let files = [
+        ("src/lib.rs", lib),
+        ("src/a.rs", "use crate::*;\npub mod b;\n"),
+        ("src/a/b.rs", C),
+        ("src/m.rs", "pub fn g() { crate::w::a::b::f(); }\n"),
+        ("tests/t.rs", "#[test]\nfn t() { my_app::m::g(); }\n"),
+    ];
+    assert_eq!(select(&files, "src/a/b.rs", "f"), ["tests/t.rs"]);
+}
+
+/// Many modules that all glob each other: every one is looked through, once.
+#[test]
+fn a_mesh_of_globs_is_searched_to_the_end() {
+    let n = 24;
+    let mods: String = (0..n).map(|i| format!("pub mod x{i};\n")).collect();
+    let lib = format!("{mods}pub mod m;\n");
+    let globs: String = (0..n)
+        .map(|i| format!("pub use crate::x{i}::*;\n"))
+        .collect();
+    let last = format!("{globs}pub use crate::m as z;\n");
+    let paths: Vec<String> = (0..n).map(|i| format!("src/x{i}.rs")).collect();
+    let mut files = vec![
+        ("src/lib.rs", lib.as_str()),
+        ("src/m.rs", C),
+        ("tests/t.rs", "#[test]\nfn t() { my_app::x0::z::f(); }\n"),
+    ];
+    for (i, path) in paths.iter().enumerate() {
+        files.push((path, if i + 1 == n { &last } else { &globs }));
+    }
+    assert_eq!(select(&files, "src/m.rs", "f"), ["tests/t.rs"]);
+}
+
+/// Modules that re-export each other end, and what they lead to is found.
+#[test]
+fn cycles_of_re_exports_end() {
+    let lib = "pub mod x;\npub mod y;\npub mod m;\npub use crate::*;\npub use x::*;
+pub use p as q;\npub use q as p;\npub mod i { pub use super::*; pub use super::i as j; }\n";
+    let files = [
+        ("src/lib.rs", lib),
+        ("src/x.rs", "pub use crate::y::*;\npub use crate::m as n;\n"),
+        ("src/y.rs", "pub use crate::x::*;\npub use crate::*;\n"),
+        ("src/m.rs", C),
+        (
+            "tests/t.rs",
+            "#[test]\nfn t() { my_app::y::n::f(); my_app::q::p::f(); my_app::i::j::i::none::f(); }",
+        ),
     ];
     assert_eq!(select(&files, "src/m.rs", "f"), ["tests/t.rs"]);
 }
