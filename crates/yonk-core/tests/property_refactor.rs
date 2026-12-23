@@ -83,8 +83,6 @@ fn names(l: Language, i: usize) -> (&'static str, &'static str) {
         ("foo", ["zqBar", "z9", "zqMuchLongerName"][i])
     }
 }
-// Foreign imports of foo under another alias are excluded: ecma refuses the
-// reverse rename for them.
 
 fn binding(l: Language, k: usize) -> String {
     match l {
@@ -169,6 +167,8 @@ impl Repo {
                 };
                 let text = format!(
                     r#"{head}
+import {{ foo as foreign }} from './other';
+export {{ foo as reexported }} from './other';
 // foo(1) 日本
 class C {{ foo() {{}} }}
 const obj = new C(); obj.foo();

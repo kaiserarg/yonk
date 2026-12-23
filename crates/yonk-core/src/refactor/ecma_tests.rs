@@ -278,6 +278,36 @@ fn renames() {
     }
 }
 
+/// A name of another module's export is not a local name; it collides only
+/// where this file would then export the new name twice.
+#[test]
+fn foreign_names_are_not_collisions() {
+    let cases: Vec<Case> = vec![
+("aliased foreign import", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { bar as b } from './other';\nfoo();\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "import { bar } from './lib';\nimport { bar as b } from './other';\nbar();\n")])),
+("aliased foreign type import", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { type bar as b } from './other';\nfoo();\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "import { bar } from './lib';\nimport { type bar as b } from './other';\nbar();\n")])),
+("the reverse rename beside an aliased foreign import", vec![("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "import { bar } from './lib';\nimport { foo as x } from './other';\nbar();\n")], rename("src/lib.ts", "bar", "foo"), Want::Ok(&[("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { foo as x } from './other';\nfoo();\n")])),
+("aliased foreign import and re-export in the defining file", vec![("src/lib.ts", "export function foo() {}\nimport { bar as b } from './other';\nexport { bar as c } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\nimport { bar as b } from './other';\nexport { bar as c } from './other';\n")])),
+("aliased foreign re-export in a barrel", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "export { foo } from './lib';\nexport { bar as b } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "export { bar } from './lib';\nexport { bar as b } from './other';\n")])),
+("foreign re-export in an importer that does not re-export the function", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nexport { bar } from './other';\nfoo();\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "import { bar } from './lib';\nexport { bar } from './other';\nbar();\n")])),
+("foreign re-export under the new name in an importer that does not re-export the function", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nexport { y as bar } from './other';\nfoo();\n")], rename("src/lib.ts", "foo", "bar"), Want::Ok(&[("src/lib.ts", "export function bar() {}\n"), ("src/app.ts", "import { bar } from './lib';\nexport { y as bar } from './other';\nbar();\n")])),
+("foreign import binds the new name", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 2)),
+("foreign import under the new name binds the new name", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { y as bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 2)),
+("foreign import aliased to itself binds the new name", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "import { foo } from './lib';\nimport { bar as bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 2)),
+("foreign re-export in the defining file", vec![("src/lib.ts", "export function foo() {}\nexport { bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/lib.ts", 2)),
+("foreign re-export under the new name in the defining file", vec![("src/lib.ts", "export function foo() {}\nexport { y as bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/lib.ts", 2)),
+("foreign re-export with a string alias in the defining file", vec![("src/lib.ts", "export function foo() {}\nexport { bar as \"bar\" } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/lib.ts", 2)),
+("foreign namespace export in the defining file", vec![("src/lib.ts", "export function foo() {}\nexport * as bar from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/lib.ts", 2)),
+("local export under the new name in the defining file", vec![("src/lib.ts", "export function foo() {}\nimport { y } from './other';\nexport { y as bar };\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/lib.ts", 3)),
+("named barrel that already exports the new name", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "export { foo } from './lib';\nexport { y as bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 2)),
+("star barrel that already exports the new name", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "export * from './lib';\nexport { y as bar } from './other';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 2)),
+("foreign re-export before the local re-export of the function", vec![("src/lib.ts", "export function foo() {}\n"), ("src/app.ts", "export { bar } from './other';\nimport { foo } from './lib';\nexport { foo };\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 1)),
+("aliased import of the new name from the defining module", vec![("src/lib.ts", "export function foo() {}\nexport interface bar {}\n"), ("src/app.ts", "import { foo, bar as b } from './lib';\n")], rename("src/lib.ts", "foo", "bar"), Want::Collision("src/app.ts", 1)),
+    ];
+    for (name, files, op, want) in &cases {
+        check(name, files, op, want);
+    }
+}
+
 #[test]
 fn class_names_are_value_bindings() {
     let cases: Vec<Case> = vec![
