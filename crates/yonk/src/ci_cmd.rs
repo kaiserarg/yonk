@@ -197,12 +197,17 @@ fn plan(root: &Path, json: bool) -> Result<ExitCode> {
             .steps
             .iter()
             .map(|s| {
-                json!({
+                let mut v = json!({
                     "name": s.name,
                     "kind": s.kind.as_str(),
                     "required": s.required,
                     "command": s.command,
-                })
+                });
+                // Only on strict steps: other plans keep their published shape.
+                if s.strict {
+                    v["strict"] = json!(true);
+                }
+                v
             })
             .collect();
         let doc = json!({
@@ -228,11 +233,12 @@ fn plan(root: &Path, json: bool) -> Result<ExitCode> {
             .map(|c| format!("  `{c}`"))
             .unwrap_or_default();
         println!(
-            "  {}. {:<10} {:<7} {}{command}",
+            "  {}. {:<10} {:<7} {}{}{command}",
             i + 1,
             s.name,
             s.kind.as_str(),
             if s.required { "required" } else { "optional" },
+            if s.strict { "  strict" } else { "" },
         );
     }
     Ok(ExitCode::SUCCESS)
@@ -658,7 +664,7 @@ impl Step for EnvStep<'_> {
 struct CheckStep<'a>(&'a Change);
 
 impl Step for CheckStep<'_> {
-    fn run(&mut self, _: &Config, _: &StepConfig) -> Result<Outcome, String> {
+    fn run(&mut self, _: &Config, step: &StepConfig) -> Result<Outcome, String> {
         let c = self.0;
         let report = crate::check_cmd::check_refs(&c.root, &c.base, &c.head).map_err(text)?;
         for l in &report.findings {
@@ -671,7 +677,7 @@ impl Step for CheckStep<'_> {
             )));
         }
         Ok(match report.findings.first() {
-            Some(first) if report.breaks(c.strict) => Outcome::Failed(format!(
+            Some(first) if report.breaks(c.strict || step.strict) => Outcome::Failed(format!(
                 "{} finding(s), first: {}",
                 report.findings.len(),
                 first.finding.message
