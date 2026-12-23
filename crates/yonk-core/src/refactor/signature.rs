@@ -3,12 +3,36 @@
 //! only reorders item texts and keeps the list's layout (one line, or one
 //! item per line with a trailing comma).
 
-use super::scan::List;
+use super::scan::{List, ListItem};
 use super::{Op, RefactorError, SigChange, Splice};
 use crate::Language;
 
+/// What a parameter of the definition is to its calls. One that a change
+/// added is always `Plain`, even `*xs`: every call got one argument for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    /// Python's `/`, which calls don't pass.
+    Slash,
+    /// Collects every positional argument from its position on.
+    Rest,
+    /// Python's `**kw`: collects keyword arguments.
+    KwRest,
+}
+
+fn kind(item: &ListItem, src: &str) -> Kind {
+    let text = src.get(item.range.clone()).unwrap_or("");
+    match item.spread {
+        true if text.starts_with("**") => Kind::KwRest,
+        true => Kind::Rest,
+        false if text == "/" => Kind::Slash,
+        false => Kind::Plain,
+    }
+}
+
 /// `op` with each [`SigChange::Remove`]'s parameter name filled in from the
-/// definition's parameter list, after checking every index is in range.
+/// definition's parameter list, and turned into a [`SigChange::RemoveRest`]
+/// for a rest parameter, after checking every index is in range.
 pub(super) fn name_params(op: &Op, params: &List, src: &str) -> Result<Op, RefactorError> {
     let Op::Signature {
         file,
@@ -19,7 +43,11 @@ pub(super) fn name_params(op: &Op, params: &List, src: &str) -> Result<Op, Refac
     else {
         return Ok(op.clone());
     };
-    let mut names: Vec<Option<String>> = params.items.iter().map(|i| i.name.clone()).collect();
+    let mut names: Vec<(Option<String>, Kind)> = params
+        .items
+        .iter()
+        .map(|i| (i.name.clone(), kind(i, src)))
+        .collect();
     let mut out = Vec::with_capacity(changes.len());
     let bad = |c: &SigChange, len: usize| {
         RefactorError::BadOp(format!(
@@ -35,17 +63,30 @@ pub(super) fn name_params(op: &Op, params: &List, src: &str) -> Result<Op, Refac
                 if *index > len {
                     return Err(bad(c, len));
                 }
-                names.insert(*index, param_name(param));
+                names.insert(*index, (param_name(param), Kind::Plain));
                 out.push(c.clone());
             }
-            SigChange::Remove { index, name } => {
-                if *index >= len {
+            SigChange::Remove { index, name } | SigChange::RemoveRest { index, name, .. } => {
+                let index = *index;
+                if index >= len {
                     return Err(bad(c, len));
                 }
-                let found = names.remove(*index);
-                out.push(SigChange::Remove {
-                    index: *index,
-                    name: name.clone().or(found),
+                let (found, kind) = names.remove(index);
+                let slashes = names[..index].iter().filter(|n| n.1 == Kind::Slash);
+                let first_arg = match kind {
+                    Kind::Rest => Some(index - slashes.count()),
+                    _ => None,
+                };
+                let name = name.clone().or(found);
+                out.push(match (kind, c) {
+                    (Kind::Rest | Kind::KwRest, _) => SigChange::RemoveRest {
+                        index,
+                        name,
+                        first_arg,
+                    },
+                    (_, SigChange::Remove { .. }) => SigChange::Remove { index, name },
+                    // Not a rest parameter: `rewrite_params` refuses it.
+                    _ => c.clone(),
                 });
             }
             SigChange::Move { from, to } => {
@@ -84,6 +125,10 @@ const AFTER_SLASH: &str =
     "the change is after the `/` in the parameter list, which calls don't pass; change this signature by hand";
 const BARE_MARKER: &str =
     "the change leaves `/` or `*` with no parameter to apply to; change this signature by hand";
+const NOT_REST: &str =
+    "the change removes a rest parameter, but the parameter there is not one; change this signature by hand";
+const REST_AS_ONE: &str =
+    "the change removes one argument, but the parameter there is a rest parameter, which takes any number; change this signature by hand";
 const LOST_COMMENT: &str =
     "a comment in the list has no place in the new one; rewrite this list by hand";
 
@@ -94,10 +139,12 @@ pub(super) fn rewrite_params(
     list: &List,
     changes: &[SigChange],
 ) -> Result<Option<Splice>, &'static str> {
-    // Each parameter's text, and whether it is a rest parameter.
-    let mut items: Vec<(String, bool)> = texts(src, list)?
+    // Each parameter's text, whether it is a rest parameter, and what it
+    // is to the calls.
+    let mut items: Vec<(String, bool, Kind)> = texts(src, list)?
         .into_iter()
-        .zip(list.items.iter().map(|i| i.spread))
+        .zip(&list.items)
+        .map(|(text, i)| (text, i.spread, kind(i, src)))
         .collect();
     for c in changes {
         // Calls match arguments to parameters by index, which only works
@@ -116,13 +163,17 @@ pub(super) fn rewrite_params(
                     return Err(AFTER_SLASH);
                 }
                 let param = param.trim();
-                items.insert(*index, (param.to_string(), is_rest(param)));
+                items.insert(*index, (param.to_string(), is_rest(param), Kind::Plain));
             }
             SigChange::Remove { index, .. } => {
                 let Some(item) = items.get(*index) else {
                     return Err("no parameter at that position");
                 };
-                // Removing the rest parameter itself is allowed.
+                if matches!(item.2, Kind::Rest | Kind::KwRest) {
+                    return Err(REST_AS_ONE);
+                }
+                // Removing a rest parameter an earlier change added is
+                // allowed: each call got one argument for it.
                 if !item.1 {
                     if *index > rest {
                         return Err(AFTER_REST);
@@ -130,6 +181,26 @@ pub(super) fn rewrite_params(
                     if *index >= slash {
                         return Err(AFTER_SLASH);
                     }
+                }
+                items.remove(*index);
+            }
+            SigChange::RemoveRest {
+                index, first_arg, ..
+            } => {
+                let Some(item) = items.get(*index) else {
+                    return Err("no parameter at that position");
+                };
+                // The calls drop their arguments from `first_arg` on, so it
+                // must be where this list's rest parameter starts: a side
+                // that turned `(a, /, *args)` into `(a, b, *args)` would
+                // lose `b`'s argument too.
+                let slashes = items[..*index].iter().filter(|i| i.2 == Kind::Slash);
+                let want = match first_arg {
+                    Some(n) => item.2 == Kind::Rest && *n == *index - slashes.count(),
+                    None => item.2 == Kind::KwRest,
+                };
+                if !want {
+                    return Err(NOT_REST);
                 }
                 items.remove(*index);
             }
@@ -274,6 +345,28 @@ pub(super) fn rewrite_args_nested(
                     if let Some(k) = args.iter().position(|a| a.keyword.as_deref() == Some(n)) {
                         args.remove(k);
                     }
+                }
+            }
+            SigChange::RemoveRest {
+                first_arg: Some(from),
+                ..
+            } => {
+                // Only `foo(g())`, with `g` returning several values, passes
+                // fewer arguments than there are parameters in Go.
+                if lang.name() == "go" && args.len() < *from {
+                    return Err(
+                        "the call passes several results of another call at once; rewrite this call by hand",
+                    );
+                }
+                args.drain((*from).min(npos)..npos);
+            }
+            SigChange::RemoveRest {
+                first_arg: None, ..
+            } => {
+                if args.iter().any(|a| a.keyword.is_some()) {
+                    return Err(
+                        "the removed `**` parameter may collect a keyword argument here; rewrite this call by hand",
+                    );
                 }
             }
             SigChange::Move { from, to } => {
@@ -579,7 +672,17 @@ mod tests {
     }
 
     fn params(src: &str, items: &[&str], changes: &[SigChange]) -> Result<String, &'static str> {
-        let sp = rewrite_params(src, &list_of(src, items), changes)?;
+        let l = list_of(src, items);
+        let op = Op::Signature {
+            file: "lib".into(),
+            symbol: "foo".into(),
+            changes: changes.to_vec(),
+            via: Vec::new(),
+        };
+        let Ok(Op::Signature { changes, .. }) = name_params(&op, &l, src) else {
+            return Err("out of range");
+        };
+        let sp = rewrite_params(src, &l, &changes)?;
         Ok(sp.map_or_else(|| src.to_string(), |sp| format!("({})", sp.text)))
     }
 
@@ -727,5 +830,246 @@ mod tests {
             Some("verbose")
         );
         assert_eq!(param_name("{ a }"), None);
+    }
+
+    /// `foo` with `params` and its calls, one per line, in one file.
+    fn one_file(lang: Language, params: &str, calls: &[&str]) -> (&'static str, String) {
+        let each =
+            |line: &dyn Fn(&str) -> String| calls.iter().map(|c| line(c)).collect::<String>();
+        match lang.name() {
+            "python" => (
+                "lib.py",
+                format!(
+                    "def foo{params}:\n    pass\n{}",
+                    each(&|c| format!("{c}\n"))
+                ),
+            ),
+            "go" => (
+                "m/a.go",
+                format!(
+                    "package m\n\nfunc foo{params} int {{ return 0 }}\n\nfunc u() {{\n{}}}\n",
+                    each(&|c| format!("\t_ = {c}\n"))
+                ),
+            ),
+            _ => (
+                "src/lib.ts",
+                format!(
+                    "export function foo{params} {{}}\n{}",
+                    each(&|c| format!("{c};\n"))
+                ),
+            ),
+        }
+    }
+
+    fn plan_one(
+        path: &str,
+        text: &str,
+        changes: Vec<SigChange>,
+    ) -> Result<crate::refactor::Plan, RefactorError> {
+        let op = Op::Signature {
+            file: path.into(),
+            symbol: "foo".into(),
+            changes,
+            via: Vec::new(),
+        };
+        crate::refactor::plan(&[crate::refactor::SourceFile { path, text }], &op)
+    }
+
+    /// Plan `changes` on [`one_file`]: the file must become the one with
+    /// `want`'s parameters and call, or be refused when `want` is `None`.
+    fn check_one(
+        lang: Language,
+        (params, call): (&str, &str),
+        changes: Vec<SigChange>,
+        want: Option<(&str, &str)>,
+    ) {
+        let (path, text) = one_file(lang, params, &[call]);
+        let got = plan_one(path, &text, changes.clone());
+        match want {
+            Some((params, call)) => {
+                let want = one_file(lang, params, &[call]).1;
+                let got = got.map(|p| p.changes[0].new_text.clone());
+                assert_eq!(got, Ok(want), "{text} {changes:?}");
+            }
+            None => assert!(
+                matches!(got, Err(RefactorError::CannotRewrite { .. })),
+                "{text} {changes:?} -> {got:?}"
+            ),
+        }
+    }
+
+    #[test]
+    fn removes_every_collected_argument() {
+        let langs = [
+            (Language::TypeScript, "(a, ...rest)", "(a)", "foo(1, ...w)"),
+            (Language::Python, "(a, *args)", "(a)", "foo(1, *w)"),
+            (
+                Language::Go,
+                "(a int, xs ...int)",
+                "(a int)",
+                "foo(1, w...)",
+            ),
+        ];
+        for (lang, old, new, spread) in langs {
+            for call in [
+                "foo(1)",
+                "foo(1, 2)",
+                "foo(1, 2, 3, 4)",
+                "foo(1, foo(2, 3), 4)",
+            ] {
+                check_one(lang, (old, call), vec![rm(1)], Some((new, "foo(1)")));
+            }
+            check_one(lang, (old, spread), vec![rm(1)], None);
+        }
+    }
+
+    #[test]
+    fn removes_rest_among_other_parameters() {
+        let (ts, py, go) = (Language::TypeScript, Language::Python, Language::Go);
+        type Case<'a> = (
+            Language,
+            (&'a str, &'a str),
+            Vec<SigChange>,
+            Option<(&'a str, &'a str)>,
+        );
+        let cases: &[Case] = &[
+            (
+                py,
+                ("(a, *args, c=1)", "foo(1, 2, 3, c=4)"),
+                vec![rm(1)],
+                Some(("(a, c=1)", "foo(1, c=4)")),
+            ),
+            // Then the parameter after it, passed by keyword.
+            (
+                py,
+                ("(a, *args, c=1)", "foo(1, 2, 3, c=4)"),
+                vec![rm(1), rm(1)],
+                Some(("(a)", "foo(1)")),
+            ),
+            // Calls don't pass `/`.
+            (
+                py,
+                ("(a, /, b, *args)", "foo(1, 2, 3, 4)"),
+                vec![rm(3)],
+                Some(("(a, /, b)", "foo(1, 2)")),
+            ),
+            // Fewer arguments than there are parameters before it.
+            (
+                py,
+                ("(a, b=2, *args)", "foo(1)"),
+                vec![rm(2)],
+                Some(("(a, b=2)", "foo(1)")),
+            ),
+            (
+                py,
+                ("(a, **kw)", "foo(1)"),
+                vec![rm(1)],
+                Some(("(a)", "foo(1)")),
+            ),
+            (py, ("(a, **kw)", "foo(1, x=2)"), vec![rm(1)], None),
+            (py, ("(a, **kw)", "foo(1, **w)"), vec![rm(1)], None),
+            (
+                ts,
+                ("(a, ...rest)", "foo(1, 2, 3)"),
+                vec![add(0, "x", "0"), rm(2)],
+                Some(("(x, a)", "foo(0, 1)")),
+            ),
+            (
+                ts,
+                ("(...rest)", "foo(1, 2, 3)"),
+                vec![rm(0)],
+                Some(("()", "foo()")),
+            ),
+            // `foo(g())` passes every result of `g`.
+            (
+                go,
+                ("(a int, b int, xs ...int)", "foo(g())"),
+                vec![rm(2)],
+                None,
+            ),
+        ];
+        for (lang, from, changes, want) in cases {
+            check_one(*lang, *from, changes.clone(), *want);
+        }
+    }
+
+    #[test]
+    fn an_added_rest_parameter_stands_for_one_argument() {
+        let (path, text) = one_file(Language::TypeScript, "(a)", &["foo(1)"]);
+        let plan = plan_one(path, &text, vec![add(1, "...xs", "2"), rm(1)]).unwrap();
+        assert_eq!(plan.changes, []);
+        let Op::Signature { changes, .. } = &plan.op else {
+            panic!("{:?}", plan.op);
+        };
+        assert!(matches!(&changes[1], SigChange::Remove { index: 1, .. }));
+    }
+
+    #[test]
+    fn a_recorded_removal_replays_on_a_caller() {
+        use crate::refactor::{apply_to_file, trailer};
+        let (path, text) = one_file(Language::TypeScript, "(a, ...rest)", &[]);
+        let op = plan_one(path, &text, vec![rm(1)]).unwrap().op;
+        assert_eq!(
+            op.summary(),
+            "change signature of src/lib.ts::foo: remove rest parameter `rest`"
+        );
+        let op = trailer::parse_line(&trailer::format(&op)).expect("the trailer parses");
+        let caller = |call: &str| format!("import {{ foo }} from './lib';\n{call};\n");
+        assert_eq!(
+            apply_to_file(&op, "src/app.ts", &caller("foo(1, 2, 3, 4)")),
+            Ok(Some(caller("foo(1)")))
+        );
+        assert!(apply_to_file(&op, "src/app.ts", &caller("foo(1, ...w)")).is_err());
+        // The other branch made it an ordinary parameter.
+        let (_, plain) = one_file(Language::TypeScript, "(a, rest)", &[]);
+        assert!(apply_to_file(&op, path, &plain).is_err());
+        // A trailer recorded before `RemoveRest` can't say it.
+        let old = Op::Signature {
+            file: path.into(),
+            symbol: "foo".into(),
+            changes: vec![rm(1)],
+            via: Vec::new(),
+        };
+        assert!(apply_to_file(&old, path, &text).is_err());
+    }
+
+    #[test]
+    fn a_rest_position_from_a_trailer_is_not_trusted() {
+        let far = |first_arg| SigChange::RemoveRest {
+            index: usize::MAX,
+            name: None,
+            first_arg,
+        };
+        for from in [Some(usize::MAX), None] {
+            let got = args(Language::TypeScript, "(a, b)", &[far(from)]);
+            assert_eq!(got.as_deref(), Ok("(a, b)"));
+            assert!(params("(a)", &["a"], &[far(from)]).is_err());
+            let l = list_of("(a)", &["a"]);
+            assert!(rewrite_params("(a)", &l, &[far(from)]).is_err());
+        }
+        assert!(args(Language::Go, "(a, b)", &[far(Some(usize::MAX))]).is_err());
+    }
+
+    /// The recorded position must be where this definition's rest parameter
+    /// starts collecting: the other branch may have changed what comes before.
+    #[test]
+    fn a_rest_position_must_match_the_definition() {
+        let cases: [(&str, &[&str], usize, bool); 5] = [
+            ("(a, ...rest)", &["a", "...rest"], 0, false),
+            ("(a, ...rest)", &["a", "...rest"], 1, true),
+            // Recorded on `(a, /, *args)`.
+            ("(a, b, *args)", &["a", "b", "*args"], 1, false),
+            ("(a, b, *args)", &["a", "b", "*args"], 2, true),
+            ("(a, /, *args)", &["a", "/", "*args"], 1, true),
+        ];
+        for (src, items, first_arg, ok) in cases {
+            let change = SigChange::RemoveRest {
+                index: items.len() - 1,
+                name: None,
+                first_arg: Some(first_arg),
+            };
+            let got = rewrite_params(src, &list_of(src, items), &[change]);
+            assert_eq!(got.is_ok(), ok, "{src} {first_arg}: {got:?}");
+        }
     }
 }

@@ -370,7 +370,9 @@ impl Call {
                         val: Val::Text(arg.clone()),
                     });
                 }
-                SigChange::Remove { index, .. } => out.args.retain(|a| a.param != old[*index]),
+                SigChange::Remove { index, .. } | SigChange::RemoveRest { index, .. } => {
+                    out.args.retain(|a| a.param != old[*index])
+                }
                 SigChange::Move { from, to } => {
                     if *from.min(to) < positional && *from.max(to) >= positional {
                         return Err(Refused);
@@ -469,7 +471,7 @@ impl World {
                 SigChange::Add { index, param, .. } => {
                     params.insert(*index, (param[..2].to_string(), param.clone()));
                 }
-                SigChange::Remove { index, .. } => {
+                SigChange::Remove { index, .. } | SigChange::RemoveRest { index, .. } => {
                     params.remove(*index);
                 }
                 SigChange::Move { from, to } => {

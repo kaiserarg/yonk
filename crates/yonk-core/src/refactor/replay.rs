@@ -170,7 +170,13 @@ fn mentions(ops: &[Op], names: &[String]) -> bool {
     ops.iter().any(|op| match op {
         Op::Signature { changes, .. } => changes.iter().any(|c| match c {
             SigChange::Add { param, arg, .. } => any(param) || any(arg),
-            SigChange::Remove { .. } | SigChange::Move { .. } => false,
+            // These insert no text, so they can't bring in an old call.
+            // `RemoveRest` is replayed like `Remove`: arguments it drops
+            // that call the other side's function are caught by comparing
+            // the two orders on the base in `prepare_in`.
+            SigChange::Remove { .. } | SigChange::RemoveRest { .. } | SigChange::Move { .. } => {
+                false
+            }
         }),
         Op::Rename { .. } => false,
     })
@@ -483,6 +489,58 @@ mod tests {
         let foo_op = signature("foo", vec![remove]);
         let bar_op = signature("bar", vec![add("q: number", "9")]);
         assert_eq!(either_way(base, a, b, &foo_op, &bar_op), None);
+    }
+
+    fn remove_rest() -> Op {
+        let change = SigChange::RemoveRest {
+            index: 1,
+            name: Some("rest".into()),
+            first_arg: Some(1),
+        };
+        signature("foo", vec![change])
+    }
+
+    /// Bead yonk-rt7nj: theirs removed `...rest`; a caller ours added loses
+    /// every argument it collected, not just the first.
+    #[test]
+    fn removed_rest_parameter_reaches_new_callers() {
+        let base =
+            "import { foo } from './lib';\n\nexport function a() {\n  return foo(1, 2);\n}\n";
+        let theirs = base.replace("foo(1, 2)", "foo(1)");
+        let ours = |call: &str| format!("{base}\nexport function b() {{\n  return {call};\n}}\n");
+        let op = remove_rest();
+        let got = merged(
+            "app.ts",
+            base,
+            &ours("foo(3, 4, 5)"),
+            &theirs,
+            std::slice::from_ref(&op),
+        );
+        assert_eq!(got, ours("foo(3)").replace("foo(1, 2)", "foo(1)"));
+        // A spread hides which arguments the parameter collects.
+        let spread = ours("foo(3, ...xs)");
+        assert_eq!(prepare("app.ts", base, &spread, &theirs, &[], &[op]), None);
+    }
+
+    /// Ours made `rest` an ordinary parameter: it isn't the one theirs removed.
+    #[test]
+    fn removed_rest_parameter_that_is_no_longer_one_is_refused() {
+        let base = "export function foo(a: number, ...rest: number[]) {\n  return a;\n}\n";
+        let ours = base.replace("...rest: number[]", "rest: number[]");
+        let theirs = base.replace(", ...rest: number[]", "");
+        let op = remove_rest();
+        assert_eq!(prepare("lib.ts", base, &ours, &theirs, &[], &[op]), None);
+    }
+
+    /// As [`base_refused_in_one_order_is_refused_in_both`], for the
+    /// arguments a rest parameter collects.
+    #[test]
+    fn dropped_rest_arguments_calling_the_other_sides_function() {
+        let base = "import { foo, bar } from './lib';\nfoo(1, bar(...xs));\n";
+        let a = "import { foo, bar } from './lib';\nfoo(1);\n";
+        let b = "import { foo, bar } from './lib';\nfoo(1, bar(9, 2));\nfoo(3, 4, 5);\n";
+        let bar_op = signature("bar", vec![add("q: number", "9")]);
+        assert_eq!(either_way(base, a, b, &remove_rest(), &bar_op), None);
     }
 
     /// Independent operations of the two sides are both replayed.
