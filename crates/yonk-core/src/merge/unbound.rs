@@ -19,13 +19,41 @@
 //! version and decides.
 
 use super::mentions;
-use crate::checks::{check_parsed, FindingKind};
+use crate::checks::{check_parsed, check_parsed_strict, FindingKind, MergeSide};
 use crate::matching::{Change, EntityChange, Sources};
 use crate::parse::Parsed;
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 
 mod reads;
+
+fn scoped(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Python
+            | Language::Go
+    )
+}
+
+/// [`unresolved`]'s result: the names, and which of them the merged text
+/// reads in a scope that doesn't bind them itself (scoped languages only),
+/// noted here so the merged text is parsed once.
+#[derive(Default)]
+pub(super) struct Unresolved {
+    names: Vec<String>,
+    read: Vec<String>,
+}
+
+impl std::ops::Deref for Unresolved {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        &self.names
+    }
+}
 
 /// The names the merged text uses but one side stopped binding (renamed,
 /// deleted, or no longer imported): the checks' broken references. Base,
@@ -35,20 +63,50 @@ pub(super) fn unresolved(
     src: Sources,
     parsed: [&Parsed; 3],
     merged: &str,
-) -> Vec<String> {
+) -> Unresolved {
     let [b, o, t] = parsed;
-    let mut names: Vec<String> = check_parsed(
-        lang,
-        [src.base, src.ours, src.theirs, merged],
-        [Some(b), Some(o), Some(t), None],
-    )
-    .into_iter()
-    .filter(|f| f.kind == FindingKind::BrokenReference)
-    .map(|f| f.symbol)
-    .collect();
+    let Ok(tree) = crate::parse::parse_with_tree(lang, merged) else {
+        return Unresolved::default();
+    };
+    let texts = [src.base, src.ours, src.theirs, merged];
+    let trees = [Some(b), Some(o), Some(t), Some(&tree)];
+    let strict: Vec<_> = check_parsed_strict(lang, texts, trees)
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .collect();
+    if strict.is_empty() {
+        return Unresolved::default();
+    }
+    let mut names: Vec<_> = check_parsed(lang, texts, trees)
+        .into_iter()
+        .filter(|f| f.kind == FindingKind::BrokenReference)
+        .map(|f| f.symbol)
+        .collect();
+    // A strict-only import finding identifies the removing side directly.
+    // Local shadows there don't establish an ambient global.
+    for f in strict {
+        if names.contains(&f.symbol) {
+            continue;
+        }
+        let (text, parsed) = match f.side {
+            Some(MergeSide::Ours) => (src.ours, o),
+            Some(MergeSide::Theirs) => (src.theirs, t),
+            None => continue,
+        };
+        if !reads::definite(lang, text, parsed, &f.symbol)
+            && reads::reads(lang, merged, Some(&tree), &f.symbol)
+        {
+            names.push(f.symbol);
+        }
+    }
     names.sort_unstable();
     names.dedup();
-    names
+    let read = names
+        .iter()
+        .filter(|n| reads::reads(lang, merged, Some(&tree), n))
+        .cloned()
+        .collect();
+    Unresolved { names, read }
 }
 
 /// The `names` ([`unresolved`]) a side lost a binding for: each is a real
@@ -103,7 +161,7 @@ pub(super) fn lost<'a>(
                     };
                 }
             }
-            used && !bound
+            used && !bound && (!scoped(lang) || reads::definite(lang, texts[v], parsed[v], n))
         })
     };
     wanted.into_iter().filter(|n| !unbound_use(n)).collect()
@@ -128,7 +186,7 @@ pub(super) fn units(
     units: [&[Entity]; 3],
     parsed: [&Parsed; 3],
     src: Sources,
-    names: &[String],
+    names: &Unresolved,
     imports: &[&str],
     merged: &str,
 ) -> HashSet<usize> {
@@ -159,16 +217,17 @@ pub(super) fn units(
 /// removing side uses it nowhere.
 ///
 /// The checks match names only (a deleted `run` collides with any `x.run`,
-/// a comment or a method `run() {}`), so only bare uses count here (see
-/// [`calls`]): a call `n(` not after `.`, `::`, `->` or a defining keyword,
+/// a comment or a method `run() {}`), so only bare uses count here. In the
+/// scoped languages that is a read off the syntax tree ([`reads::reads`]).
+/// Elsewhere it is textual (see [`calls`]): a call `n(` not after `.`, `::`, `->` or a defining keyword,
 /// and not a method header; or a member read `n.x` / `n?.x` (bead
 /// yonk-1a81: a false clean merge is the worst bug, so a deleted constant
 /// the other side still reads conflicts like a deleted function it still
 /// calls) not after `.`, `::`, `->`, `@`, a quote or `/`; both outside
-/// comment lines. Since bead yonk-7l79 a plain value read counts too
-/// (`[n]`, `f(n)`, `x = n`, `{ n }`, a type `x: N`): read off the syntax
-/// tree ([`reads::reads`]), so keys, keyword arguments, members, comments
-/// and strings named `n` never count, nor does a read inside a scope that
+/// comment lines. The tree reads also cover plain value reads (bead
+/// yonk-7l79: `[n]`, `f(n)`, `x = n`, `{ n }`, a type `x: N`), and never
+/// count keys, keyword arguments, members, comments or strings named `n`,
+/// nor a read inside a scope that
 /// binds `n` itself (a parameter or local of that name). A removing side
 /// that still uses `n`, or
 /// imports it, gets it from elsewhere (it moved the definition to another
@@ -182,7 +241,7 @@ fn definitions(
     units: [&[Entity]; 3],
     parsed: [&Parsed; 3],
     src: Sources,
-    names: &[String],
+    names: &Unresolved,
     merged: &str,
 ) -> Vec<usize> {
     let texts = [src.base, src.ours, src.theirs];
@@ -220,16 +279,20 @@ fn definitions(
                 // An import of the name, or one that binds names unseen
                 // (Python's `from m import *`, Go's `import . "m"`), may
                 // bring it back (bead yonk-r2ga).
-                EntityKind::Import => t.lines().any(|l| mentions(l, name) || star_import(lang, l)),
-                _ => calls(t, name) > 0,
+                EntityKind::Import => t
+                    .lines()
+                    .any(|l| import_binds(lang, l, name) || star_import(lang, l)),
+                _ => !scoped(lang) && calls(t, name) > 0,
             };
         }
-        // Text rules first; the value reads parse (merged) or walk a tree
-        // only when those found nothing.
-        if elsewhere
-            || (calls(merged, name) == 0 && !reads::reads(lang, merged, None, name))
-            || reads::reads(lang, texts[v], Some(parsed[v]), name)
-        {
+        // Both sides of the rule judge by scope where they can: a shadowed
+        // or quoted mention in the merged text is no use of the definition.
+        let used = if scoped(lang) {
+            names.read.contains(name)
+        } else {
+            calls(merged, name) > 0
+        };
+        if elsewhere || !used || reads::definite(lang, texts[v], parsed[v], name) {
             continue;
         }
         if lang == Language::Go
@@ -242,6 +305,51 @@ fn definitions(
         out.push(i);
     }
     out
+}
+
+/// A path or the original name of an aliased import doesn't rebind a
+/// removed definition. Keep the conservative mention rule for other packs.
+fn import_binds(lang: Language, line: &str, name: &str) -> bool {
+    if !scoped(lang) {
+        return mentions(line, name);
+    }
+    if lang == Language::Go {
+        let spec = line
+            .trim()
+            .strip_prefix("import ")
+            .unwrap_or(line)
+            .trim()
+            .trim_start_matches('(')
+            .trim();
+        let Some((alias, path)) = spec.split_once(['"', '`']) else {
+            return false;
+        };
+        if !alias.trim().is_empty() {
+            return alias.trim() == name;
+        }
+        return path
+            .split(['"', '`'])
+            .next()
+            .and_then(|p| p.rsplit('/').next())
+            == Some(name);
+    }
+    let spec = if lang == Language::Python {
+        line.split_once("import ").map_or(line, |(_, names)| names)
+    } else {
+        line.split(['"', '\'']).next().unwrap_or_default()
+    };
+    for part in spec.split(',') {
+        let mut words = part
+            .split(|c: char| !(c.is_alphanumeric() || "_$.".contains(c)))
+            .filter(|w| !w.is_empty())
+            .peekable();
+        while let Some(word) = words.next() {
+            if word.split('.').next() == Some(name) && words.peek() != Some(&"as") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Whether import line `l` binds names it doesn't spell out: Python's
@@ -369,6 +477,279 @@ mod tests {
     use crate::merge::{merge_files_report, MergeStrategy};
     use crate::{MergeOptions, MergeOutcome};
     use std::path::Path;
+
+    #[test]
+    fn unrelated_mentions_do_not_hide_removed_bindings() {
+        let function = "function run(x) { g(x) }\n";
+        for (name, binding, noise) in [
+            (
+                "codec",
+                "import { codec } from './codec';\n",
+                "function shadow(codec) { codec(1) }\n",
+            ),
+            ("run", function, "function literal() { g(\"run(1)\") }\n"),
+            ("run", function, "import { run as enc } from './run';\n"),
+        ] {
+            let render = |keep: bool, add: bool| {
+                let declaration = if keep { binding } else { "" };
+                let old = if keep {
+                    format!("{name}(0)")
+                } else {
+                    String::new()
+                };
+                let new = if add {
+                    format!("{name}(1)")
+                } else {
+                    String::new()
+                };
+                format!("{noise}{declaration}function f0() {{ {old} }}\nconst anchor = 1;\nfunction f2() {{ {new} }}\n")
+            };
+            let base = render(true, false);
+            let removed = render(false, false);
+            let added = render(true, true);
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                assert!(
+                    crate::merge_files(Path::new("x.ts"), &base, o, t, &Default::default())
+                        .unwrap()
+                        .conflicts()
+                        > 0,
+                    "{noise}"
+                );
+            }
+        }
+    }
+
+    /// New uses that sit next to a local of the same name, which doesn't
+    /// reach them.
+    #[test]
+    fn a_read_beside_a_local_of_the_same_name_conflicts() {
+        let ts = ("x.ts", "function run(x) { g(x) }\n");
+        let py = ("x.py", "def run(x):\n    g(x)\n");
+        let go = ("x.go", "func run(x int) int {\n\treturn x\n}\n");
+        for ((path, def), new) in [
+            (ts, "const h = function run() { }; run(1)"),
+            (py, "xs = [run for run in run(1)]"),
+            (py, "class A:\n        run = run(1)"),
+            (
+                go,
+                "switch run := any(run(1)).(type) {\n\tdefault:\n\t\tg(run)\n\t}",
+            ),
+            (go, "for run := range run(1) {\n\t\tg(run)\n\t}"),
+            (go, "select {\n\tcase run := <-run(1):\n\t\tg(run)\n\t}"),
+            (go, "xs := []int{run: 1}\n\tg(xs)"),
+            (py, "from run import h\n    run(1)"),
+            (
+                py,
+                "run = 1\n\n    def b():\n        global run\n        return run(1)",
+            ),
+            (
+                py,
+                "run = 1\n    def c():\n        global run\n        return [run(1) for z in y]",
+            ),
+            (
+                py,
+                "run = 1\n    def c():\n        global run\n        return lambda: run(1)",
+            ),
+            (ts, "class C {\n        [run(1)](run) {}\n    }"),
+        ] {
+            let file = |keep: bool, add: bool| {
+                let (def, old) = if keep { (def, "run(0)") } else { ("", "g(0)") };
+                let new = if add { new } else { "g(2)" };
+                match path {
+                    "x.ts" => format!(
+                        "{def}function f0() {{ {old} }}\nconst anchor = 1;\nfunction f2() {{\n    {new}\n}}\n"
+                    ),
+                    "x.py" => format!(
+                        "{def}def f0():\n    {old}\nanchor = 1\n\ndef f2():\n    {new}\n"
+                    ),
+                    _ => format!(
+                        "package p\n\n{def}func f0() {{\n\t{old}\n}}\nconst anchor = 1\n\nfunc f2() {{\n\t{new}\n}}\n"
+                    ),
+                }
+            };
+            let (base, removed, added) = (file(true, false), file(false, false), file(true, true));
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(
+                    crate::line::merge_lines(&base, o, t, &Default::default()).is_clean(),
+                    "{new}"
+                );
+                let out =
+                    crate::merge_files(Path::new(path), &base, o, t, &Default::default()).unwrap();
+                assert!(out.conflicts() > 0, "{new}: {}", out.text());
+                assert!(out.text().contains(def), "{new}: {}", out.text());
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_names_do_not_mask_a_deleted_binding() {
+        let ts = (
+            "x.ts",
+            "function run() {}\n",
+            "function added() { run() }\n",
+        );
+        let py = ("x.py", "def run(x): pass\n", "def added(): run(1)\n");
+        let mut missed = Vec::new();
+        for ((path, def, new), noise) in [
+            (py, "class V:\n    if c:\n        def run(self): pass\n    else:\n        def run(self): pass\n    y = run\n"),
+            (py, "class V:\n    try:\n        from m import run\n    except E:\n        run = None\n    y = run\n"),
+            (py, "class V:\n    with c:\n        run = 1\n    y = run\n"),
+            (ts, "export { run } from './run';\n"),
+            (ts, "type M = { [run: string]: number };\n"),
+            (ts, "function v(c) { if (c) { var run = 1 } return run }\n"),
+            (
+                ("x.py", "def run(): pass\n", "def added(): run()\n"),
+                "def m(v):\n    match v:\n        case run: return run\n",
+            ),
+        ] {
+            let base = format!("{def}{noise}");
+            let removed = noise.to_string();
+            let added = format!("{base}{new}");
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let out =
+                    crate::merge_files(Path::new(path), &base, o, t, &Default::default()).unwrap();
+                if out.conflicts() == 0 || !out.text().contains(def) {
+                    missed.push(out.text().to_owned());
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{missed:?}");
+    }
+
+    /// A value of the same name hides no type.
+    #[test]
+    fn a_type_read_beside_a_value_of_the_same_name_conflicts() {
+        for (def, ty) in [
+            ("enum run { A }\n", "run.A"),
+            ("type run = number;\n", "run"),
+            ("class run {}\n", "run"),
+            ("interface run {}\n", "run"),
+        ] {
+            let base = format!(
+                "{def}function f0(x: {ty}) {{ }}\nconst anchor = 1;\nfunction f2() {{\n}}\n"
+            );
+            let removed = base.replace(def, "").replace(&format!("x: {ty}"), "");
+            let added = base.replace(
+                "function f2() {\n}",
+                &format!("function f2() {{\n    function h(run: {ty}) {{ g(run) }}\n}}"),
+            );
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let r = crate::merge_files(Path::new("x.ts"), &base, o, t, &Default::default())
+                    .unwrap();
+                assert!(r.conflicts() > 0, "{def}: {}", r.text());
+                assert!(r.text().contains(def), "{def}: {}", r.text());
+            }
+        }
+    }
+
+    /// A shadow of the deleted name elsewhere in the file, and a new member,
+    /// key or keyword named like it, are no use of the definition.
+    #[test]
+    fn shadows_and_members_named_like_a_deleted_definition_stay_clean() {
+        let ts = (
+            "x.ts",
+            "function run(x) { g(x) }\n",
+            "function shadow(run) { return run(1); }\n",
+            "function f0() { run(0) }\n",
+            "function f0() { }\n",
+            "function f2() { }\n",
+            ["g(j.run)", "g({run: 1})"],
+            "function f2() { @ }\n",
+        );
+        let py = (
+            "x.py",
+            "def run(x):\n    g(x)\n",
+            "def shadow(run):\n    return run(1)\n",
+            "def f0():\n    run(0)\n",
+            "def f0():\n    g(0)\n",
+            "def f2():\n    g(2)\n",
+            ["g(j.run)", "g(run=1)"],
+            "def f2():\n    g(2)\n    @\n",
+        );
+        let go = (
+            "x.go",
+            "func run(x int) {\n\tg(x)\n}\n",
+            "func shadow(run func(int)) {\n\trun(1)\n}\n",
+            "func f0() {\n\trun(0)\n}\n",
+            "func f0() {\n}\n",
+            "func f2() {\n}\n",
+            ["g(j.run)", "g(T{run: 1})"],
+            "func f2() {\n\t@\n}\n",
+        );
+        for (path, def, shadow, old, dropped, before, uses, after) in [ts, py, go] {
+            let head = if path == "x.go" { "package p\n\n" } else { "" };
+            let file = |def: &str, f0: &str, f2: &str| {
+                format!("{head}{shadow}\n{def}\n{f0}\nanchor = 1\n\n{f2}")
+            };
+            for new in uses {
+                let base = file(def, old, before);
+                let removed = file("", dropped, before);
+                let added = file(def, old, &after.replace('@', new));
+                for (o, t) in [(&removed, &added), (&added, &removed)] {
+                    assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                    let r = crate::merge_files(Path::new(path), &base, o, t, &Default::default())
+                        .unwrap();
+                    assert_eq!(r.conflicts(), 0, "{path} {new}: {}", r.text());
+                }
+            }
+        }
+    }
+
+    /// A read ahead of a local of the same name (Go's `run := run(1)`) is
+    /// still of the deleted definition.
+    #[test]
+    fn a_read_before_a_go_local_of_the_same_name_conflicts() {
+        let base = "package p\n\nfunc run(x int) int {\n\treturn x\n}\n\nfunc f0() {\n\trun(0)\n}\n\nvar anchor = 1\n\nfunc f2() {\n}\n";
+        let removed = base
+            .replace("func run(x int) int {\n\treturn x\n}\n\n", "")
+            .replace("\trun(0)\n", "");
+        let added = base.replace(
+            "func f2() {\n}\n",
+            "func f2() {\n\trun := run(1)\n\tg(run)\n}\n",
+        );
+        for (o, t) in [(&removed, &added), (&added, &removed)] {
+            let r = crate::merge_files(Path::new("x.go"), base, o, t, &Default::default()).unwrap();
+            assert!(r.conflicts() > 0, "{}", r.text());
+        }
+    }
+
+    /// Python's `match` patterns read the name they qualify or construct.
+    #[test]
+    fn match_patterns_naming_a_deleted_definition_conflict() {
+        for (def, old, pattern) in [
+            ("limit = 42\n", "g(limit)", "limit.MAX"),
+            ("def run(x):\n    g(x)\n", "run(0)", "run()"),
+            ("class run:\n    pass\n", "run()", "run(x=1)"),
+        ] {
+            let base =
+                format!("{def}\ndef f0():\n    {old}\n\nanchor = 1\n\ndef f2(v):\n    pass\n");
+            let removed = base.replace(def, "").replace(old, "g(0)");
+            let added = base.replace(
+                "    pass\n",
+                &format!("    match v:\n        case {pattern}:\n            pass\n"),
+            );
+            // The class case's own `pass` must stay as base has it.
+            let added = if def.starts_with("class") {
+                base.replace(
+                    "def f2(v):\n    pass\n",
+                    &format!(
+                        "def f2(v):\n    match v:\n        case {pattern}:\n            pass\n"
+                    ),
+                )
+            } else {
+                added
+            };
+            for (o, t) in [(&removed, &added), (&added, &removed)] {
+                assert!(crate::line::merge_lines(&base, o, t, &Default::default()).is_clean());
+                let r = crate::merge_files(Path::new("x.py"), &base, o, t, &Default::default())
+                    .unwrap();
+                assert!(r.conflicts() > 0, "{pattern}: {}", r.text());
+            }
+        }
+    }
 
     macro_rules! fixture {
         ($dir:literal, $ext:literal) => {
