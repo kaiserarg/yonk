@@ -29,7 +29,9 @@
 //!   fields, constructor parameter properties, instance methods, index
 //!   signatures and other unreadable instance members make a class shape
 //!   unknown. Index, call and construct signatures make an interface or object
-//!   type unknown. A literal is an object checked against the type:
+//!   type unknown. A type with no fields (`interface Name {}`) accepts any
+//!   object literal, so removing the last field breaks none. A literal is an
+//!   object checked against the type:
 //!   `const x: Name = { .. }`,
 //!   `{ .. } satisfies Name`, `return { .. }` (or an arrow's `({ .. })`
 //!   body) in a function declared to return `Name` (or `Promise<Name>` when
@@ -150,11 +152,14 @@ impl Literal<'_> {
         self.name == name && self.module.as_deref() == Some(module)
     }
 
-    /// Whether the literal compiles against `shape`.
-    fn fits(&self, shape: &Shape) -> bool {
+    /// Whether the literal compiles against `shape`, a type of family `fam`.
+    fn fits(&self, fam: Family, shape: &Shape) -> bool {
         let Shape::Known { fields, required } = shape else {
             return false;
         };
+        if fam == Family::Ts && fields.is_empty() {
+            return true; // `{}` has no excess property check.
+        }
         if self.open {
             return true;
         }
@@ -432,7 +437,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 c.literals
                     .iter()
                     .filter(|l| l.is(module, name))
-                    .all(|l| l.fits(shape))
+                    .all(|l| l.fits(*fam, shape))
             };
             fits(&row[0], old) && fits(&row[y], old) && fits(&row[x], new)
         })
@@ -447,7 +452,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
             let stale = |c: &'_ Collected<'_>| -> usize {
                 c.literals
                     .iter()
-                    .filter(|l| l.is(module, name) && l.fits(old) && !l.fits(new))
+                    .filter(|l| l.is(module, name) && l.fits(*cfam, old) && !l.fits(*cfam, new))
                     .count()
             };
             let kept = stale(m);
@@ -2908,6 +2913,65 @@ mod tests {
                 new: "class P:\n    x: int\n    y: int",
                 lit: "p = P(x=1)",
                 expect: None,
+            },
+        ]);
+    }
+
+    #[test]
+    fn only_typescript_accepts_any_literal_of_an_empty_type() {
+        let ts = |name, old, new, lit, expect| Case {
+            name,
+            lang: Language::TypeScript,
+            old,
+            new,
+            lit,
+            expect,
+        };
+        let lit = "const p: P = { a: 1 };";
+        run(&[
+            ts(
+                "interface emptied",
+                "interface P {\n  a: number;\n}",
+                "interface P {}",
+                lit,
+                None,
+            ),
+            ts(
+                "alias emptied",
+                "type P = { a: number };",
+                "type P = {};",
+                lit,
+                None,
+            ),
+            ts(
+                "class emptied",
+                "class P {\n  a: number = 1;\n}",
+                "class P {}",
+                lit,
+                None,
+            ),
+            ts(
+                "field added to an empty interface",
+                "interface P {}",
+                "interface P {\n  b: number;\n}",
+                lit,
+                Some("P"),
+            ),
+            Case {
+                name: "rust: struct emptied",
+                lang: rust(),
+                old: "struct P {\n    x: i32,\n}",
+                new: "struct P {}",
+                lit: "fn p() -> P {\n    P { x: 1 }\n}",
+                expect: Some("P"),
+            },
+            Case {
+                name: "go: struct emptied",
+                lang: Language::Go,
+                old: "type P struct {\n\tX int\n}",
+                new: "type P struct{}",
+                lit: "func Make() P {\n\treturn P{X: 1}\n}",
+                expect: Some("P"),
             },
         ]);
     }
