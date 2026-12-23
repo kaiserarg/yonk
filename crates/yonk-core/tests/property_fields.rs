@@ -1,6 +1,8 @@
 //! Check missing struct fields (`checks/fields.rs`) against a model of what
 //! each language's compiler accepts: one side adds or removes a field of a
 //! type, the other adds literals written for the old fields.
+use std::collections::BTreeSet;
+
 use proptest::{
     prelude::*,
     strategy::ValueTree,
@@ -101,13 +103,16 @@ struct Literal<'a> {
 
 const TS_FORMS: usize = 9;
 const TS_AS: usize = 8;
+const GO_FORMS: usize = 12;
+/// The first Go form that leaves out the literal's type (`[]P{{1}}`).
+const GO_ELIDED: usize = 3;
 
 impl Literal<'_> {
     fn form(&self, lang: Lang) -> usize {
         match lang {
-            _ if self.style.decoy => 0,
+            _ if self.style.decoy && lang != Go => 0,
             Rust => self.style.form % 4,
-            Go => self.style.form % 3,
+            Go => self.style.form % GO_FORMS,
             Interface | Alias | Class => self.style.form % TS_FORMS,
         }
     }
@@ -159,14 +164,38 @@ impl Literal<'_> {
             }
             Go => {
                 let body = items.join(", ");
-                match form {
-                    1 => format!("func {f}() *P {{\n\treturn &P{{{body}}}\n}}\n"),
+                // The function's result type, and its literal's type and body.
+                let (ret, lit_ty, lit) = match form {
+                    1 => (format!("*{ty}"), format!("&{ty}"), body),
                     2 => {
                         let lines: String = items.iter().map(|i| format!("\t\t{i},\n")).collect();
-                        format!("func {f}() P {{\n\treturn P{{\n{lines}\t}}\n}}\n")
+                        (ty.into(), ty.into(), format!("\n{lines}\t"))
                     }
-                    _ => format!("func {f}() {ty} {{\n\treturn {ty}{{{body}}}\n}}\n"),
-                }
+                    // `[...]P` is only a type in a literal.
+                    5 => (
+                        format!("[1]{ty}"),
+                        format!("[...]{ty}"),
+                        format!("{{{body}}}"),
+                    ),
+                    _ => {
+                        let (t, lit) = match form {
+                            3 => (format!("[]{ty}"), format!("{{{body}}}")),
+                            4 => (format!("[1]{ty}"), format!("{{{body}}}")),
+                            6 => (format!("map[string]{ty}"), format!("\"a\": {{{body}}}")),
+                            7 => (format!("map[{ty}]string"), format!("{{{body}}}: \"a\"")),
+                            8 => (format!("[][]{ty}"), format!("{{{{{body}}}}}")),
+                            9 => (format!("[]*{ty}"), format!("{{{body}}}")),
+                            10 => (
+                                format!("map[string][]{ty}"),
+                                format!("\"a\": {{{{{body}}}}}"),
+                            ),
+                            11 => (format!("[]{ty}"), format!("0: {{{body}}}")),
+                            _ => (ty.into(), body),
+                        };
+                        (t.clone(), t, lit)
+                    }
+                };
+                format!("func {f}() {ret} {{\n\treturn {lit_ty}{{{lit}}}\n}}\n")
             }
             Interface | Alias | Class => {
                 let mut param = String::new();
@@ -606,6 +635,8 @@ fn generator_reaches_the_check() {
     let mut still_valid = [0; 3];
     let mut open = [0; 3];
     let mut emptied = 0;
+    // Go forms of the literals that must be reported.
+    let mut stale_go_forms = BTreeSet::new();
     for _ in 0..256 {
         let c = strategy.new_tree(&mut runner).unwrap().current();
         let i = c.lang.family();
@@ -623,6 +654,9 @@ fn generator_reaches_the_check() {
         valid[i] += usize::from(merged.iter().any(|l| !l.style.decoy && compile(&l)));
         still_valid[i] += usize::from(kept.iter().any(compile));
         open[i] += usize::from(kept.iter().any(|l| l.style.open));
+        if c.lang == Go {
+            stale_go_forms.extend(kept.iter().filter(|l| !compile(l)).map(|l| l.form(Go)));
+        }
         // The removed field is still set, and the empty type accepts it.
         emptied += usize::from(
             c.lang.is_ts()
@@ -634,11 +668,13 @@ fn generator_reaches_the_check() {
     }
     eprintln!(
         "reported {reported:?}, in use file {in_use_file:?}, valid {valid:?}, \
-         still valid {still_valid:?}, open {open:?}, emptied {emptied}"
+         still valid {still_valid:?}, open {open:?}, emptied {emptied}, \
+         stale Go forms {stale_go_forms:?}"
     );
     assert!(reported.iter().all(|n| *n >= 10));
     assert!(in_use_file.iter().all(|n| *n >= 5));
     assert!(valid.iter().all(|n| *n >= 10));
     assert!(still_valid[1] >= 10 && still_valid[2] >= 10);
     assert!(open[0] > 0 && open[2] > 0 && emptied > 0);
+    assert!((GO_ELIDED..GO_FORMS).all(|form| stale_go_forms.contains(&form)));
 }

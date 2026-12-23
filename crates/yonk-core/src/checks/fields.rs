@@ -19,7 +19,10 @@
 //! - **Go**: a `type Name struct { .. }`. A keyed literal (`T{A: 1}`) may
 //!   omit fields, so it only breaks when it names a field that is gone; an
 //!   unkeyed literal (`T{1, 2}`) must list every field, so it breaks when the
-//!   field count changes.
+//!   field count changes. In a slice, array or map literal, the elements, map
+//!   values and map keys written without their type (`[]T{{1, 2}}`,
+//!   `map[string]*T{"a": {1, 2}}`) count too. Literals of a named container
+//!   type (`type Ts []T`, then `Ts{{1, 2}}`) are not followed.
 //! - **TypeScript**: an `interface` (without `extends`), a
 //!   `type Name = { .. }`, or a named `class` / `abstract class` without
 //!   `extends`; a property without `?` is required. Class shapes contain
@@ -1428,51 +1431,126 @@ fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
             ) else {
                 return;
             };
-            let Some(name) = go_type_name(ty, src) else {
-                return;
-            };
-            let mut keys = BTreeSet::new();
-            let mut values = 0;
-            let mut open = false;
-            let mut c = body.walk();
-            for e in body.named_children(&mut c) {
-                match e.kind() {
-                    "keyed_element" => {
-                        let key = e
-                            .child_by_field_name("key")
-                            .or_else(|| e.named_child(0))
-                            .and_then(|k| text(k, src))
-                            .map(str::trim);
-                        match key {
-                            Some(k) if is_ident(k) => {
-                                keys.insert(k);
-                            }
-                            _ => open = true,
-                        }
-                    }
-                    "literal_element" => values += 1,
-                    "comment" => {}
-                    _ => open = true,
-                }
-            }
-            let positional = match (values, keys.is_empty()) {
-                (0, _) => None,
-                (n, true) => Some(n),
-                _ => {
-                    open = true; // Mixed: not valid Go.
-                    None
-                }
-            };
-            out.literals.push(Literal {
-                name,
-                keys,
-                positional,
-                open,
-                ..Literal::default()
-            });
+            go_literals(ty, body, src, out);
         }
         _ => {}
     }
+}
+
+/// Record the literal of type `ty` with `body` or, if `ty` is a slice, array
+/// or map, the literals in it that leave out their type (`[]P{{1, 2}}`). The
+/// tree walk never sees those as literals, and visits the typed ones itself.
+fn go_literals<'t, 'a>(ty: Node<'t>, body: Node<'t>, src: &'a str, out: &mut Collected<'a>) {
+    // Iterative: deep nesting must not overflow the stack.
+    let mut work = vec![(ty, body)];
+    while let Some((ty, body)) = work.pop() {
+        if let Some(name) = go_type_name(ty, src) {
+            out.literals.push(go_literal(name, body, src));
+            continue;
+        }
+        let (key_ty, elem_ty) = match ty.kind() {
+            "slice_type" | "array_type" | "implicit_length_array_type" => {
+                (None, ty.child_by_field_name("element"))
+            }
+            "map_type" => (
+                ty.child_by_field_name("key"),
+                ty.child_by_field_name("value"),
+            ),
+            _ => continue,
+        };
+        let key_ty = key_ty.and_then(go_elided_type);
+        let elem_ty = elem_ty.and_then(go_elided_type);
+        let mut push = |ty: Option<Node<'t>>, element: Option<Node<'t>>| {
+            let (Some(ty), Some(element)) = (ty, element) else {
+                return;
+            };
+            let mut c = element.walk();
+            let inner = element
+                .named_children(&mut c)
+                .find(|n| n.kind() == "literal_value");
+            if let Some(inner) = inner {
+                work.push((ty, inner));
+            }
+        };
+        let mut c = body.walk();
+        for e in body.named_children(&mut c) {
+            match e.kind() {
+                "literal_element" => push(elem_ty, Some(e)),
+                "keyed_element" => {
+                    push(key_ty, e.child_by_field_name("key"));
+                    push(elem_ty, e.child_by_field_name("value"));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Read the keys or values of a literal of the struct `name`.
+fn go_literal<'a>(name: &'a str, body: Node, src: &'a str) -> Literal<'a> {
+    let mut keys = BTreeSet::new();
+    let mut values = 0;
+    let mut open = false;
+    let mut c = body.walk();
+    for e in body.named_children(&mut c) {
+        match e.kind() {
+            "keyed_element" => {
+                let key = e
+                    .child_by_field_name("key")
+                    .or_else(|| e.named_child(0))
+                    .and_then(|k| text(k, src))
+                    .map(str::trim);
+                match key {
+                    Some(k) if is_ident(k) => {
+                        keys.insert(k);
+                    }
+                    _ => open = true,
+                }
+            }
+            "literal_element" => values += 1,
+            "comment" => {}
+            _ => open = true,
+        }
+    }
+    let positional = match (values, keys.is_empty()) {
+        (0, _) => None,
+        (n, true) => Some(n),
+        _ => {
+            open = true; // Mixed: not valid Go.
+            None
+        }
+    };
+    Literal {
+        name,
+        keys,
+        positional,
+        open,
+        ..Literal::default()
+    }
+}
+
+/// The type of a literal that leaves it out, where the element type is `ty`:
+/// `P` for `P` and for `*P` (Go reads `{..}` as `&P{..}`), but not for `**P`.
+fn go_elided_type(ty: Node) -> Option<Node> {
+    let ty = go_unparen(ty)?;
+    if ty.kind() == "pointer_type" {
+        return go_unparen(go_inner(ty)?);
+    }
+    Some(ty)
+}
+
+fn go_unparen(mut ty: Node) -> Option<Node> {
+    while ty.kind() == "parenthesized_type" {
+        ty = go_inner(ty)?;
+    }
+    Some(ty)
+}
+
+/// The first named child that isn't a comment.
+fn go_inner(ty: Node) -> Option<Node> {
+    let mut c = ty.walk();
+    let inner = ty.named_children(&mut c).find(|n| n.kind() != "comment");
+    inner
 }
 
 /// One field of a Go struct, as [`go_struct_members`] reads it.
@@ -2915,6 +2993,104 @@ mod tests {
                 expect: None,
             },
         ]);
+    }
+
+    #[test]
+    fn go_literals_with_an_elided_type() {
+        const OLD: &str = "type P struct {\n\tX, Y int\n}";
+        const ADDED: &str = "type P struct {\n\tX, Y, Z int\n}";
+        const REMOVED: &str = "type P struct {\n\tX int\n}";
+        let case = |new, lit, expect| Case {
+            name: lit,
+            lang: Language::Go,
+            old: OLD,
+            new,
+            lit,
+            expect,
+        };
+        let stale = [
+            "var V = []P{{1, 2}}",
+            "var V = [1]P{{1, 2}}",
+            "var V = [...]P{{1, 2}}",
+            "var V = map[string]P{\"a\": {1, 2}}",
+            "var V = map[P]string{{1, 2}: \"a\"}",
+            "var V = [][]P{{{1, 2}}}",
+            "var V = []*P{{1, 2}}",
+            "var V = []P{0: {1, 2}}",
+            "var V = map[string][]*P{\"a\": {{1, 2}}}",
+            "var V = [](P){{1, 2}}",
+            "var V = []*(P){{1, 2}}",
+            "var V = []pkg.P{{1, 2}}",
+            "var V = []P{ /* c */ {1, 2}, // d\n}",
+        ];
+        let fine = [
+            // Keyed: the new field may be left out.
+            "var V = []P{{X: 1}}",
+            "var V = map[string]P{\"a\": {X: 1}}",
+            "var V = map[P]string{{X: 1}: \"a\"}",
+            "var V = []*P{{X: 1}}",
+            // Written for the new field.
+            "var V = []P{{1, 2, 3}}",
+            "var V = [1]P{{1, 2, 3}}",
+            "var V = [...]P{{1, 2, 3}}",
+            "var V = map[string]P{\"a\": {1, 2, 3}}",
+            "var V = map[P]string{{1, 2, 3}: \"a\"}",
+            "var V = [][]P{{{1, 2, 3}}}",
+            "var V = []*P{{1, 2, 3}}",
+            // No values, or not a literal of `P`.
+            "var V = []P{{}}",
+            "var V = []Q{{1, 2}}",
+            "var V = []struct{ A, B int }{{1, 2}}",
+            "var V = []struct{ A []int }{{[]int{1, 2}}}",
+            "var V = map[P][]int{{}: {1, 2}}",
+            // Go elides one pointer only: this never compiled.
+            "var V = []**P{{1, 2}}",
+        ];
+        let cases: Vec<Case> = stale
+            .into_iter()
+            .map(|lit| case(ADDED, lit, Some("P")))
+            .chain(fine.into_iter().map(|lit| case(ADDED, lit, None)))
+            .chain([case(REMOVED, "var V = []P{{X: 1, Y: 2}}", Some("P"))])
+            .collect();
+        run(&cases);
+    }
+
+    #[test]
+    fn go_elided_literals_are_counted_once() {
+        let old = "package p\n\ntype P struct {\n\tX, Y int\n}\n";
+        let new = "package p\n\ntype P struct {\n\tX, Y, Z int\n}\n";
+        for lit in [
+            "map[P]P{{1, 2}: {3, 4}}",
+            "[]P{P{1, 2}, {3, 4}}",
+            "[]*P{&P{1, 2}, {3, 4}}",
+            "[][]P{{{1, 2}}, []P{{3, 4}}}",
+        ] {
+            let with = |ty: &str| format!("{ty}\nvar V = {lit}\n");
+            let findings = check(Language::Go, old, new, &with(old), &with(new));
+            let found = missing(&findings);
+            assert_eq!(found.len(), 1, "{lit}: {findings:#?}");
+            assert!(
+                found[0].message.contains("added 2 `P` literals"),
+                "{lit}: {}",
+                found[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn deeply_nested_go_literal_does_not_overflow() {
+        let old = "package p\n\ntype P struct {\n\tX int\n}\n";
+        let new = "package p\n\ntype P struct {\n\tX, Y int\n}\n";
+        let n = 300;
+        let lit = format!(
+            "{}P{}1{}",
+            "[]".repeat(n),
+            "{".repeat(n + 1),
+            "}".repeat(n + 1)
+        );
+        let with = |ty: &str| format!("{ty}\nvar V = {lit}\n");
+        let findings = check(Language::Go, old, new, &with(old), &with(new));
+        assert_eq!(missing(&findings).len(), 1, "{findings:#?}");
     }
 
     #[test]
