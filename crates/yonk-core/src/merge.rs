@@ -499,6 +499,10 @@ fn entity_merge(
     // all three versions (see `comments`).
     let openers = comments::openers(lang);
     let ends = split_end::split_ends([&b, &o, &t]);
+    let shared_closers =
+        [(&b, base), (&o, ours), (&t, theirs)].map(|(v, s)| split_end::shared_closers(v, s));
+    let member_closer_moved =
+        split_end::member_closer_moved([(&b, base), (&o, ours), (&t, theirs)]);
     let emptied = emptied_openers([&b, &o, &t], [base, ours, theirs]);
     let (mut b, mut o, mut t) = (
         units_with_ends(b, base, nested, openers, &emptied, &ends),
@@ -615,9 +619,15 @@ fn entity_merge(
     // `x = 1; y = 2`, or a comment `units` could not hand back) can't be
     // emitted on a line of its own without splitting that line, which
     // breaks Python's indentation: the line merge decides (bead yonk-l7ev).
+    // So it does when a container's closer shares its last member's line
+    // (`}}`) in only some versions: it is in that member's unit there and in
+    // another one elsewhere, so code added after the container could land
+    // inside it (bead yonk-6epq).
     if [(&b, base), (&o, ours), (&t, theirs)]
         .into_iter()
         .any(|(v, s)| starts_mid_line(v, s))
+        || member_closer_moved
+        || split_end::closer_line_changed(&changes, [&b, &o, &t], &shared_closers)
     {
         return if kept {
             retry!()
