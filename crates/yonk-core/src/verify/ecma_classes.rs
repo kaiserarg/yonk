@@ -63,6 +63,9 @@
 //! `inst.toISO()`. `C` may be a value import; the graph narrows the call only
 //! when that name resolves to one split class. An imported static factory
 //! keeps its plain mention, since this file cannot check its return values.
+//! A call of a same-file helper whose every return is such an instance of one
+//! class is a receiver too (bead yonk-dywjv); a helper returning an imported
+//! static factory's result is not.
 //! `this.f.m` in an instance method or constructor of a top-level class `C`
 //! without bases or subclasses resolves the same way when field `f` is only
 //! ever assigned instances of one class `D` during construction, with no
@@ -273,6 +276,7 @@ pub(super) fn scan(root: Node, src: &str, out: &mut ImportScan) {
         &lexical,
         &candidates,
         &imported,
+        &keys,
         src,
         &mut this_members,
     );
