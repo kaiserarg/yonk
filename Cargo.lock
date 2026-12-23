@@ -1299,6 +1299,7 @@ dependencies = [
 name = "yonk-wasm"
 version = "0.0.1"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "wasm-bindgen",
