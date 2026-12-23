@@ -6,6 +6,13 @@
 //!   heading there, using GitHub's heading slugs.
 //! - `comparison_has_sources`: every row of every table in
 //!   `docs/COMPARISON.md` has at least one link, so each claim is sourced.
+//! - `comparison_feature_cells_have_sources`: every cell of its feature table
+//!   has a link, not just every row.
+//! - `comparison_covers_aura_and_origin`: Aura has a column and a section,
+//!   Origin has a section sourced only from Cursor's own pages, and neither
+//!   has benchmark numbers.
+//! - `comparison_languages_cell_matches_the_packs`: the Yonk cell of the
+//!   languages row names every registered language pack.
 //! - `comparison_semantic_checks_cell_matches_the_code`: the Yonk cell of the
 //!   semantic-checks row matches what the driver and `yonk setup` do.
 //!
@@ -310,6 +317,148 @@ fn comparison_has_sources() {
     }
 }
 
+/// The `## <heading>` section of a Markdown file, up to the next `## `.
+fn section<'a>(md: &'a str, heading: &str) -> &'a str {
+    let marker = format!("\n## {heading}\n");
+    let start = md
+        .find(&marker)
+        .unwrap_or_else(|| panic!("no `## {heading}` section"))
+        + 1;
+    let rest = &md[start..];
+    let end = rest[3..].find("\n## ").map_or(rest.len(), |i| i + 4);
+    &rest[..end]
+}
+
+/// Problems in a table where every cell after the row label needs a link and
+/// every row needs `columns` cells.
+fn unsourced_cells(md: &str, columns: usize) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (n, cells) in table_rows(md) {
+        if cells.len() != columns {
+            errors.push(format!(
+                "row {:?} (line {n}): {} cells, expected {columns}",
+                cells[0],
+                cells.len()
+            ));
+        }
+        for (col, cell) in cells.iter().enumerate().skip(1) {
+            if link_targets(&strip_code_spans(cell)).is_empty() {
+                errors.push(format!(
+                    "row {:?} (line {n}), column {}: no link in {cell:?}",
+                    cells[0],
+                    col + 1
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// The column names of the feature table.
+fn feature_columns(feature_table: &str) -> Vec<&str> {
+    let header = feature_table
+        .lines()
+        .find(|l| l.starts_with("| Feature |"))
+        .expect("feature table header");
+    header
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect()
+}
+
+#[test]
+fn comparison_feature_cells_have_sources() {
+    let text = std::fs::read_to_string(repo_root().join("docs/COMPARISON.md")).expect("read");
+    let table = section(&text, "Feature table");
+    assert!(table_rows(table).len() >= 8, "feature table too small");
+    let errors = unsourced_cells(table, feature_columns(table).len());
+    assert!(
+        errors.is_empty(),
+        "feature-table cells without a source link:\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn unsourced_cells_are_reported() {
+    let table = "| F | A | B |\n| - | - | - |\n\
+                 | ok | x ([s](u)) | none ([s](u)) |\n\
+                 | bare | x ([s](u)) | none |\n\
+                 | code | `[s](u)` | x ([s](u)) |\n\
+                 | short | x ([s](u)) |\n";
+    let errors = unsourced_cells(table, 3);
+    assert_eq!(errors.len(), 3, "{errors:#?}");
+    assert!(errors[0].contains("\"bare\"") && errors[0].contains("column 3"));
+    assert!(errors[1].contains("\"code\"") && errors[1].contains("column 2"));
+    assert!(errors[2].contains("\"short\"") && errors[2].contains("2 cells"));
+}
+
+/// Aura is a feature-table column and Cursor Origin a section (bead
+/// yonk-ccmsd.1). Origin's facts come only from Cursor's own pages, and Aura
+/// has no benchmark column until it is run on the same merges.
+#[test]
+fn comparison_covers_aura_and_origin() {
+    let text = std::fs::read_to_string(repo_root().join("docs/COMPARISON.md")).expect("read");
+    let columns = feature_columns(section(&text, "Feature table"));
+    assert!(columns.contains(&"Aura"), "no Aura column: {columns:?}");
+    assert!(
+        !columns.iter().any(|c| c.contains("Origin")),
+        "Origin is a hosted forge, so it is a section, not a column: {columns:?}"
+    );
+    assert!(section(&text, "Aura").contains("Where Aura is ahead"));
+
+    let origin = section(&text, "Cursor Origin");
+    assert!(origin.contains("Where Origin is ahead"));
+    let links: Vec<String> = origin
+        .lines()
+        .flat_map(|l| link_targets(&strip_code_spans(l)))
+        .collect();
+    assert!(!links.is_empty(), "the Origin section has no sources");
+    for link in &links {
+        assert!(
+            ["https://cursor.com/", "https://forum.cursor.com/"]
+                .iter()
+                .any(|own| link.starts_with(own)),
+            "Origin source is not one of Cursor's own pages: {link}"
+        );
+    }
+
+    let bench_header = benchmark_section(&text)
+        .lines()
+        .find(|l| l.starts_with("| Benchmark |"))
+        .expect("benchmark table header");
+    assert!(
+        !bench_header.contains("Aura") && !bench_header.contains("Origin"),
+        "no benchmark column without a run on the same merges: {bench_header}"
+    );
+}
+
+/// The Yonk cell of the languages row names every language Yonk merges entity
+/// by entity, so a new pack cannot leave the page underselling it.
+#[test]
+fn comparison_languages_cell_matches_the_packs() {
+    let text = std::fs::read_to_string(repo_root().join("docs/COMPARISON.md")).expect("read");
+    let table = section(&text, "Feature table");
+    let yonk = feature_columns(table)
+        .iter()
+        .position(|c| *c == "Yonk")
+        .expect("Yonk column");
+    let rows = table_rows(table);
+    let (_, cells) = rows
+        .iter()
+        .find(|(_, cells)| cells[0] == "Languages")
+        .expect("languages row");
+    let cell = strip_links(&cells[yonk]).to_lowercase();
+    let named: HashSet<&str> = cell.split(|c: char| !c.is_alphanumeric()).collect();
+    let missing: Vec<&str> = yonk_core::Language::all()
+        .map(|l| l.name())
+        .filter(|name| !named.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "languages not named: {missing:?}");
+}
+
 /// No invented benchmark numbers: until docs/BENCHMARK.md exists, the
 /// comparison says the head-to-head is pending. Once it exists, every number
 /// in the comparison's benchmark table must appear in BENCHMARK.md, and the
@@ -538,12 +687,9 @@ fn comparison_semantic_checks_cell_matches_the_code() {
     }
 }
 
-/// The `## Benchmark` section of a Markdown file, up to the next `## `.
+/// The `## Benchmark` section of a Markdown file.
 fn benchmark_section(md: &str) -> &str {
-    let start = md.find("\n## Benchmark\n").expect("## Benchmark section") + 1;
-    let rest = &md[start..];
-    let end = rest[3..].find("\n## ").map_or(rest.len(), |i| i + 4);
-    &rest[..end]
+    section(md, "Benchmark")
 }
 
 /// The text with each `[label](target)` reduced to its label, and inline
