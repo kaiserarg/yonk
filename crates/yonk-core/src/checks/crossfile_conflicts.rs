@@ -242,17 +242,135 @@ pub fn short_name(name: &str) -> Option<&str> {
     (last.chars().count() >= 3 && last.chars().all(is_ident_char)).then_some(last)
 }
 
+/// What the text of a file says about its comments and quotes. The callers
+/// give no path, so [`Rules::infer`] reads it off the lines. Each rule errs
+/// towards counting a name: that keeps git's conflict at worst, while a
+/// missed name loses a link.
+#[derive(Debug, Clone, Copy, Default)]
+struct Rules {
+    /// `//` starts a comment (in Python it divides).
+    slash_comments: bool,
+    /// `'` opens a char literal or a lifetime, not a string.
+    rust: bool,
+    /// Some backtick string spans lines, so a line may start inside one.
+    multi_tick: bool,
+    /// The same for `"""` and `'''` strings.
+    multi_triple: bool,
+}
+
+impl Rules {
+    /// One pass over the lines of both texts.
+    fn infer(base: &str, side: &str) -> Rules {
+        let mut rules = Rules::default();
+        let (mut python, mut braces) = (false, false);
+        for line in base.lines().chain(side.lines()).map(str::trim) {
+            python = python || is_python_line(line);
+            braces = braces || line.contains(['{', '}', ';']);
+            rules.rust = rules.rust || is_rust_line(line);
+            rules.multi_tick = rules.multi_tick || leaves_tick_open(line);
+            rules.multi_triple = rules.multi_triple
+                || line.matches("\"\"\"").count() % 2 == 1
+                || line.matches("'''").count() % 2 == 1;
+        }
+        rules.slash_comments = braces && !python;
+        rules
+    }
+
+    /// Whether skipping `text`, a string or a comment, could skip code: it
+    /// has a `${`, or a quote that may end a string of an earlier line.
+    fn doubtful(self, text: &str) -> bool {
+        text.contains("${")
+            || (self.multi_tick && text.contains('`'))
+            || (self.multi_triple && (text.contains("\"\"\"") || text.contains("'''")))
+    }
+}
+
+/// A line only Python has: an import without quotes or `;`, or the head of a
+/// block that ends with `:`.
+fn is_python_line(line: &str) -> bool {
+    let code = line.split(" #").next().unwrap_or(line).trim_end();
+    if let Some(from) = code.strip_prefix("from ") {
+        return from.contains(" import ");
+    }
+    if let Some(names) = code.strip_prefix("import ") {
+        return names
+            .chars()
+            .all(|c| is_ident_char(c) || matches!(c, '.' | ',' | ' '));
+    }
+    const HEADS: [&str; 11] = [
+        "def ",
+        "async def ",
+        "class ",
+        "if ",
+        "elif ",
+        "for ",
+        "while ",
+        "with ",
+        "try",
+        "except",
+        "else",
+    ];
+    code.ends_with(':') && HEADS.iter().any(|h| code.starts_with(h))
+}
+
+/// A line only Rust has: a `fn` or `impl`, `let mut`, an attribute, or a type
+/// with a lifetime.
+fn is_rust_line(line: &str) -> bool {
+    if line.starts_with("let mut ") || line.starts_with("#[") {
+        return true;
+    }
+    let mut item = line;
+    if let Some(rest) = item.strip_prefix("pub(") {
+        item = rest
+            .split_once(')')
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    while let Some(rest) = ["pub ", "async ", "const ", "unsafe "]
+        .iter()
+        .find_map(|p| item.strip_prefix(p))
+    {
+        item = rest.trim_start();
+    }
+    let starts = |heads: &[&str]| heads.iter().any(|h| item.starts_with(h));
+    // Not `fn = path;`, which is JS.
+    let is_fn = item.strip_prefix("fn ").is_some_and(|rest| {
+        let after = rest.trim_start_matches(is_ident_char);
+        after.len() < rest.len() && after.starts_with(['(', '<'])
+    });
+    is_fn
+        || starts(&["impl ", "impl<"])
+        || (starts(&["struct ", "enum ", "trait "]) && item.contains("<'"))
+}
+
+/// Whether a backtick string, or a `${` in one, may go on after `line`.
+fn leaves_tick_open(line: &str) -> bool {
+    if !line.contains('`') {
+        return false;
+    }
+    let (mut odd, mut escaped) = (false, false);
+    for b in line.bytes() {
+        odd ^= b == b'`' && !escaped;
+        escaped = b == b'\\' && !escaped;
+    }
+    odd || line
+        .rsplit_once("${")
+        .is_some_and(|(_, rest)| !rest.contains('}'))
+}
+
 /// Identifiers in the lines `side` has and `base` lacks (compared trimmed),
 /// outside string literals and `//` comments. A rough "added code" that
 /// needs no parse: enough to see that a side's new code names an entity.
+/// What `//` and quotes mean is inferred from both texts ([`Rules`]); every
+/// name counts on a line that can't be read for sure.
 pub fn added_identifiers(base: &str, side: &str) -> BTreeSet<String> {
+    let rules = Rules::infer(base, side);
     let old: std::collections::HashSet<&str> = base.lines().map(str::trim).collect();
     let mut out = BTreeSet::new();
     for line in side.lines().map(str::trim) {
         if line.is_empty() || old.contains(line) {
             continue;
         }
-        identifiers(line, &mut out);
+        identifiers(line, rules, &mut out);
     }
     out
 }
@@ -269,57 +387,276 @@ fn is_ident_char(c: char) -> bool {
 }
 
 /// Push the identifiers of one line, skipping quoted strings and a `//`
-/// comment. Identifiers start with a letter, `_` or `$`. A quote the line
-/// never closes (an apostrophe in JSX text, the end of a multi-line string) is
-/// punctuation: skipping the rest of the line would miss the names after it.
-fn identifiers(line: &str, out: &mut BTreeSet<String>) {
-    let mut chars = line.char_indices().peekable();
-    // Quotes found to be unclosed, so a long line is not scanned again for each.
-    let mut unclosed = String::new();
+/// comment, but not the code in a template literal's `${...}`. Identifiers
+/// start with a letter, `_` or `$`. A quote the line never closes (an
+/// apostrophe in JSX text, the end of a multi-line string) is punctuation:
+/// skipping the rest of the line would miss the names after it. When the line
+/// can't be read for sure, push every name on it.
+fn identifiers(line: &str, rules: Rules, out: &mut BTreeSet<String>) {
+    // `out` is a set, so the names a doubtful scan already found do no harm.
+    if scan(line, rules, out).is_none() {
+        all_names(line, out);
+    }
+}
+
+/// Every name in `text`, quoted, commented out or not.
+fn all_names(text: &str, out: &mut BTreeSet<String>) {
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if let Some((end, is_name)) = word_end(text, at) {
+            if is_name {
+                out.insert(text[at..end].to_owned());
+            }
+            at = end;
+        } else {
+            at += c.len_utf8();
+        }
+    }
+}
+
+/// The end of the word that starts at `at`, and whether it is an identifier
+/// or a number literal (`0x1f`, `1e9`). The `$` of a `${` is in no word.
+fn word_end(line: &str, at: usize) -> Option<(usize, bool)> {
+    let word = &line[at..];
+    let len = word
+        .char_indices()
+        .find(|&(i, c)| !is_ident_char(c) || (c == '$' && word[i + 1..].starts_with('{')))
+        .map_or(word.len(), |(i, _)| i);
+    let first = word[..len].chars().next()?;
+    let is_name = first == '_' || first == '$' || first.is_alphabetic();
+    (is_name || first.is_ascii_digit()).then_some((at + len, is_name))
+}
+
+/// What the code before a `/` is, which tells a division from a regex.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Before {
+    /// An operand: `/` divides it.
+    Value,
+    /// A `)` or `}`: it ends an operand, or `if (x)` or a block.
+    Close,
+    /// Anything else: `/` opens a regex.
+    Operator,
+}
+
+/// Words a value follows, so a `/` after them opens a regex.
+const VALUE_FOLLOWS: [&str; 13] = [
+    "return", "typeof", "case", "in", "of", "do", "else", "void", "delete", "throw", "new",
+    "await", "yield",
+];
+
+/// The kinds of quotes; a kind's index is its bit in the sets of [`scan`].
+const QUOTES: [&str; 5] = ["\"\"\"", "'''", "\"", "'", "`"];
+
+/// The work of [`identifiers`]; `None` when the line can't be read for sure.
+/// Linear: text is scanned again only for a quote that never closes, once per
+/// kind of quote.
+fn scan(line: &str, rules: Rules, out: &mut BTreeSet<String>) -> Option<()> {
+    let has_hole = line.contains("${");
+    // Kinds of quotes that delimited a skipped string, or found to be unclosed.
+    let (mut skipped, mut unclosed) = (0u8, 0u8);
+    // The depth of braces in each `${` that is open.
+    let mut holes: Vec<usize> = Vec::new();
+    let mut before = Before::Operator;
+    let mut at = 0;
+    while let Some(c) = line[at..].chars().next() {
+        let start = at;
+        if let Some((end, is_name)) = word_end(line, start) {
+            let word = &line[start..end];
+            before = Before::Value;
+            if is_name {
+                out.insert(word.to_owned());
+                if VALUE_FOLLOWS.contains(&word) {
+                    before = Before::Operator;
+                }
+            }
+            at = end;
+            continue;
+        }
+        at += c.len_utf8();
+        match c {
+            // `${` outside a template: the line starts inside one.
+            '$' => return None,
+            '`' if has_hole => {
+                if rules.multi_tick {
+                    return None;
+                }
+                before = template_text(line, &mut at, &mut holes)?;
+            }
+            '}' if holes.last() == Some(&0) => {
+                holes.pop();
+                before = template_text(line, &mut at, &mut holes)?;
+            }
+            '{' | '}' => {
+                if let Some(depth) = holes.last_mut() {
+                    // Not 0 for a `}`: that ended the hole above.
+                    *depth = if c == '{' { *depth + 1 } else { *depth - 1 };
+                }
+                before = if c == '{' {
+                    Before::Operator
+                } else {
+                    Before::Close
+                };
+            }
+            ')' => before = Before::Close,
+            ']' => before = Before::Value,
+            '\'' if rules.rust => {
+                if let Some(end) = char_literal_end(line, at) {
+                    at = end;
+                    before = Before::Value;
+                } else if line[at..]
+                    .split_once('\'')
+                    .is_some_and(|(text, _)| text.contains(['"', '`']))
+                {
+                    // A string after all, when the file is not Rust.
+                    return None;
+                }
+            }
+            '"' | '\'' | '`' => {
+                let rest = &line[start..];
+                let Some(kind) = QUOTES.iter().position(|q| rest.starts_with(q)) else {
+                    continue;
+                };
+                let (quote, bit) = (QUOTES[kind], 1u8 << kind);
+                at = start + quote.len();
+                let end = if unclosed & bit == 0 {
+                    closing(line, at, quote)
+                } else {
+                    None
+                };
+                if let Some(end) = end {
+                    let own_doubt = match quote {
+                        "`" => rules.multi_tick,
+                        "\"" | "'" => false,
+                        _ => rules.multi_triple,
+                    };
+                    if own_doubt || rules.doubtful(&line[at..end]) {
+                        return None;
+                    }
+                    skipped |= bit;
+                    at = end + quote.len();
+                    before = Before::Value;
+                } else {
+                    // After a string with the same quote, that one may have
+                    // been the code between two strings.
+                    if skipped & bit != 0 || !holes.is_empty() {
+                        return None;
+                    }
+                    unclosed |= bit;
+                    before = Before::Operator;
+                }
+            }
+            '/' if !holes.is_empty() => return None,
+            '/' if line[at..].starts_with('/') => {
+                if rules.slash_comments {
+                    return (!rules.doubtful(&line[at..])).then_some(());
+                }
+                at += 1;
+                before = Before::Operator;
+            }
+            '/' => {
+                let next = line[at..].chars().next();
+                // `/*`, `*/`, `</p>` and `<br/>` are no regex.
+                let regex = !matches!(next, Some('*' | '>'))
+                    && !line[..start].ends_with(['<', '*'])
+                    && match before {
+                        Before::Value => false,
+                        Before::Close => !next.is_some_and(char::is_whitespace),
+                        Before::Operator => true,
+                    };
+                before = Before::Operator;
+                if regex {
+                    if let Some(end) = regex_end(line, at) {
+                        let body = &line[at..end];
+                        if body.contains(['"', '\'', '`']) {
+                            return None;
+                        }
+                        all_names(body, out);
+                        at = end + 1;
+                        before = Before::Value;
+                    } else if line[at..].contains('/') {
+                        return None;
+                    }
+                }
+            }
+            c if c.is_whitespace() => {}
+            _ => before = Before::Operator,
+        }
+    }
+    holes.is_empty().then_some(())
+}
+
+/// Move `at` past template text, to the code after its next `${` (a new hole)
+/// or after its closing backtick; `None` when the line has neither.
+fn template_text(line: &str, at: &mut usize, holes: &mut Vec<usize>) -> Option<Before> {
+    let mut chars = line[*at..].char_indices();
     while let Some((i, c)) = chars.next() {
         match c {
-            '"' | '\'' | '`' if !unclosed.contains(c) => {
-                // Skip to the closing quote, honouring backslash escapes.
-                let mut rest = chars.clone();
-                let mut escaped = false;
-                let mut closed = false;
-                for (_, d) in rest.by_ref() {
-                    if escaped {
-                        escaped = false;
-                    } else if d == '\\' {
-                        escaped = true;
-                    } else if d == c {
-                        closed = true;
-                        break;
-                    }
-                }
-                if closed {
-                    chars = rest;
-                } else {
-                    unclosed.push(c);
-                }
+            '\\' => {
+                chars.next();
             }
-            '/' if line[i + 1..].starts_with('/') => return,
-            c if c == '_' || c == '$' || c.is_alphabetic() => {
-                let mut end = i + c.len_utf8();
-                while let Some(&(j, d)) = chars.peek() {
-                    if !is_ident_char(d) {
-                        break;
-                    }
-                    end = j + d.len_utf8();
-                    chars.next();
-                }
-                out.insert(line[i..end].to_owned());
+            '`' => {
+                *at += i + 1;
+                return Some(Before::Value);
             }
-            c if c.is_ascii_digit() => {
-                // A number literal (`0x1f`, `1e9`): not an identifier.
-                while chars.peek().is_some_and(|&(_, d)| is_ident_char(d)) {
-                    chars.next();
-                }
+            '$' if chars.as_str().starts_with('{') => {
+                *at += i + 2;
+                holes.push(0);
+                return Some(Before::Operator);
             }
             _ => {}
         }
     }
+    None
+}
+
+/// Where the string that starts at `at` has its closing `quote`, honouring
+/// backslash escapes.
+fn closing(line: &str, at: usize, quote: &str) -> Option<usize> {
+    let mut chars = line[at..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if line[at + i..].starts_with(quote) {
+            return Some(at + i);
+        }
+    }
+    None
+}
+
+/// The end of the Rust char literal whose quote opens before `at` (`'x'`,
+/// `'\''`, `'\u{1F980}'`); `None` for a lifetime.
+fn char_literal_end(line: &str, at: usize) -> Option<usize> {
+    let mut chars = line[at..].char_indices();
+    let (_, first) = chars.next()?;
+    let more = if first == '\\' {
+        chars.next()?;
+        10
+    } else {
+        0
+    };
+    chars
+        .take(more + 1)
+        .find(|&(_, c)| c == '\'')
+        .map(|(i, _)| at + i + 1)
+}
+
+/// Where the regex literal that starts at `at` has its closing `/`: not an
+/// escaped one, nor one in a `[...]` class.
+fn regex_end(line: &str, at: usize) -> Option<usize> {
+    let mut in_class = false;
+    let mut chars = line[at..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '/' if !in_class => return Some(at + i),
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -401,6 +738,210 @@ mod tests {
             (r"a' \' callMe \'", &["a", "callMe"]),
         ] {
             assert_eq!(added_identifiers("", line), set(want), "{line:?}");
+        }
+    }
+
+    /// The names each line adds to a file that holds `file` already.
+    fn check_lines(file: &str, cases: &[(&str, &[&str])]) {
+        let failed: Vec<String> = cases
+            .iter()
+            .filter_map(|(line, want)| {
+                let got = added_identifiers(file, &format!("{file}{line}\n"));
+                (got != set(want)).then(|| format!("{line:?}: {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(failed.is_empty(), "in {file:?}:\n{}", failed.join("\n"));
+    }
+
+    const JS: &str = "const z = {};\n";
+    const GO: &str = "package p\nvar z = T{}\n";
+    const RUST: &str = "pub(crate) fn z() {}\n";
+
+    #[test]
+    fn python_floor_division_is_not_a_comment() {
+        for file in [
+            "import m\n",
+            "import a.b, c as d  # why\nx = {}\n",
+            "from m import (\nx = {}\n",
+            "async def f(a):\n    d = {}\n",
+            "try:\n    d = {}\n",
+            // No sign of a language with `//` comments.
+            "",
+        ] {
+            check_lines(
+                file,
+                &[
+                    ("x = n // callMe(y)", &["x", "n", "callMe", "y"]),
+                    // A continuation line.
+                    ("// callMe(y)", &["callMe", "y"]),
+                    ("x = n // callMe('hiddenA')", &["x", "n", "callMe"]),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn rust_lifetimes_and_char_literals_are_not_strings() {
+        for file in [
+            RUST,
+            "impl<'a> T<'a> {\n",
+            "let mut x = 1;\n",
+            "#[test]\n",
+            "pub struct S<'a> {\n",
+            // Python inside a Rust test.
+            "fn z() {\nimport os\n",
+        ] {
+            check_lines(
+                file,
+                &[
+                    ("fn f<'a>(p: Parser<'a>)", &["fn", "f", "a", "p", "Parser"]),
+                    (r#"('"', callMe("hiddenA"))"#, &["callMe"]),
+                    (r#"('\'', callMe("hiddenA"))"#, &["callMe"]),
+                    (r#"('\u{1F980}', '🦀', callMe("hiddenA"))"#, &["callMe"]),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn code_that_looks_like_rust_keeps_its_names() {
+        let line = r#"'hiddenA "' + callMe(x) + '"'"#;
+        check_lines("fn = path;\n", &[(line, &["callMe", "x"])]);
+        // Rust in a JS string: read in doubt.
+        check_lines(
+            "const s = `\nfn z() {}\n`;\n",
+            &[(line, &["hiddenA", "callMe", "x"])],
+        );
+    }
+
+    #[test]
+    fn regex_literals_do_not_open_strings_or_comments() {
+        check_lines(
+            JS,
+            &[
+                (r#"/"/.test(callMe("a"))"#, &["test", "callMe", "a"]),
+                (
+                    r#"return /"/.test(callMe("a"))"#,
+                    &["return", "test", "callMe", "a"],
+                ),
+                (r#"f(/"/, callMe("a"))"#, &["f", "callMe", "a"]),
+                (
+                    r#"if (x) /"/.test(callMe("a"))"#,
+                    &["if", "x", "test", "callMe", "a"],
+                ),
+                (r"/a\//.test(callMe())", &["a", "test", "callMe"]),
+                (r"/[/]/.test(callMe())", &["test", "callMe"]),
+                // Division, tags and block comments are no regex.
+                (r#"a / callMe("hiddenA") / b"#, &["a", "callMe", "b"]),
+                (r#"(a) / callMe("hiddenA") / b"#, &["a", "callMe", "b"]),
+                (
+                    r#"<b/><i x="hiddenA"></i>{callMe()}"#,
+                    &["b", "i", "x", "callMe"],
+                ),
+                (
+                    r#"/* b */ callMe("hiddenA") /* c */"#,
+                    &["b", "callMe", "c"],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn template_literals_show_their_calls() {
+        check_lines(
+            JS,
+            &[
+                ("f(`${callMe()}`)", &["f", "callMe"]),
+                ("`hiddenA ${x} hiddenA`", &["x"]),
+                (
+                    "`hiddenA ${a({b: `hiddenA ${callMe('hiddenA')}`})} hiddenA`",
+                    &["a", "b", "callMe"],
+                ),
+                ("`http://hiddenA/${callMe()}`", &["callMe"]),
+                // Read in doubt: every name counts.
+                ("`t ${a / callMe()}`", &["t", "a", "callMe"]),
+                // The middle of a multi-line template.
+                ("http://x/${callMe()}", &["http", "x", "callMe"]),
+                ("say \"${callMe()}\"", &["say", "callMe"]),
+            ],
+        );
+        // A multi-line `${`.
+        check_lines(JS, &[("`t ${callMe(", &["t", "callMe"])]);
+    }
+
+    #[test]
+    fn the_end_of_a_multi_line_string_hides_no_code() {
+        check_lines(JS, &[("end` + callMe(`x`)", &["end", "callMe", "x"])]);
+        check_lines(
+            "const z = {};\nconst s = `start\n",
+            &[
+                ("end` + callMe(`", &["end", "callMe"]),
+                ("a \" b` + callMe(\"x\")", &["a", "b", "callMe", "x"]),
+                ("http://a` + callMe()", &["http", "a", "callMe"]),
+                // Other strings and comments still hide their names.
+                ("callMe(\"hiddenA\") // hiddenA", &["callMe"]),
+            ],
+        );
+        check_lines(
+            "import m\ns = \"\"\"start\n",
+            &[("end\"\"\" + callMe(\"\"\"", &["end", "callMe"])],
+        );
+    }
+
+    #[test]
+    fn names_only_in_comments_and_strings_stay_hidden() {
+        for file in [JS, GO, RUST] {
+            check_lines(
+                file,
+                &[
+                    ("callMe() // hiddenA", &["callMe"]),
+                    ("// hiddenA", &[]),
+                    ("(a / b) // hiddenA", &["a", "b"]),
+                    ("callMe(\"hiddenA\", `hiddenA`)", &["callMe"]),
+                ],
+            );
+        }
+        for file in [JS, GO, "import m\n"] {
+            check_lines(file, &[("callMe('hiddenA')", &["callMe"])]);
+        }
+        check_lines(
+            "import m\n",
+            &[("callMe(\"\"\"hiddenA \" hiddenA\"\"\")", &["callMe"])],
+        );
+    }
+
+    #[test]
+    fn rival_tests_pair_on_a_call_in_a_template() {
+        let log = RunLog {
+            conflicts: vec![("lib.js".into(), "callMe".into())],
+            ..RunLog::default()
+        };
+        let side = |title: &str, text: &str| {
+            format!("describe('s', () => {{\n  it('{title}', () => {{\n    {text}\n  }})\n}})\n")
+        };
+        let pair = |a: &str, b: &str| {
+            let (ours, theirs) = (side("a", a), side("b", b));
+            log.rival_tests("x.test.js", "", &ours, &theirs)
+                .map(|r| (r.ours, r.theirs))
+        };
+        assert_eq!(
+            pair("f(`${callMe(1)}`)", "g(`x ${callMe(2)}`)"),
+            Some(("a".into(), "b".into()))
+        );
+        assert_eq!(pair("f(`${callMe(1)}`)", "g(`callMe ${x}`)"), None);
+        assert_eq!(pair("f(callMe(1))", "g() // callMe"), None);
+    }
+
+    #[test]
+    fn long_and_odd_lines_are_read_in_one_pass() {
+        for file in [JS, RUST, "import m\n"] {
+            for piece in [
+                "(/[", "`", "\"\"\"\\", "'", "'\\", "`${", "${", "}/é", "🦀'é'", "/", "//", "\\\"",
+            ] {
+                let line = piece.repeat(200_000 / piece.len());
+                added_identifiers(file, &line);
+                added_identifiers(file, &format!("{line}\nx{line}é"));
+            }
         }
     }
 
@@ -576,8 +1117,14 @@ impl RunLog {
             return None;
         }
         let old = base.lines().map(str::trim).collect();
-        let theirs = side_tests(&old, theirs);
-        for a in side_tests(&old, ours) {
+        // The path says JS or TS, whatever its strings hold.
+        let rules = |side: &str| Rules {
+            slash_comments: true,
+            rust: false,
+            ..Rules::infer(base, side)
+        };
+        let theirs = side_tests(&old, theirs, rules(theirs));
+        for a in side_tests(&old, ours, rules(ours)) {
             for b in &theirs {
                 if a.block != b.block || (a.title == b.title && a.lines == b.lines) {
                     continue;
@@ -606,7 +1153,11 @@ struct SideTest<'a> {
     ids: BTreeSet<String>,
 }
 
-fn side_tests<'a>(old: &std::collections::HashSet<&str>, side: &'a str) -> Vec<SideTest<'a>> {
+fn side_tests<'a>(
+    old: &std::collections::HashSet<&str>,
+    side: &'a str,
+    rules: Rules,
+) -> Vec<SideTest<'a>> {
     let mut tests = Vec::new();
     let mut block = None;
     let mut current: Option<&mut SideTest> = None;
@@ -643,7 +1194,7 @@ fn side_tests<'a>(old: &std::collections::HashSet<&str>, side: &'a str) -> Vec<S
         };
         if !line.is_empty() && !old.contains(line) {
             test.lines.push(line);
-            identifiers(line, &mut test.ids);
+            identifiers(line, rules, &mut test.ids);
         }
         // A deeper closing line can belong to a nested callback.
         let inline = declaration.is_some() && line.trim_end_matches(';').ends_with(')');

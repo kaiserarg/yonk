@@ -3,14 +3,14 @@
 //! valid log, and a file is linked exactly when its added code uses a name in
 //! conflict in another file.
 //!
-//! The scan for added names is per line and knows no language, so these
-//! shapes are left out of the generated code (each hides a name, or shows one):
-//! - Python floor division: `n // callMe(x)` reads as a comment;
-//! - paired Rust lifetimes: `fn f<'a>(p: Parser<'a>)` hides `Parser`;
-//! - regex literals that hold quotes or `//`: `/"/.test(callMe("a"))`;
-//! - calls inside a template literal: `${callMe()}`;
-//! - the last line of a multi-line string, when it opens another string with
-//!   the same quote: `` end` + callMe(`x`) ``.
+//! The scan for added names is per line and infers the language from the
+//! text, so these shapes are left out of the generated code (each hides a
+//! name, or shows one):
+//! - calls inside a Python f-string: `f"{callMe()}"`;
+//! - two apostrophes in JSX text around a call: `Don't {callMe()} don't`;
+//! - the last line of a multi-line Rust `"` string, when it opens another
+//!   string it doesn't close: `end" + callMe("`;
+//! - `//` in JSX text: `<p>http://x {callMe()}</p>`.
 use std::{
     cell::Cell,
     collections::{BTreeSet, HashSet},
@@ -435,18 +435,76 @@ fn conflict_used_by_matches_model() {
     });
 }
 
+/// The language of all versions of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lang {
+    Js,
+    Go,
+    Python,
+    Rust,
+}
+
+impl Lang {
+    /// The first line of every version, which shows the language.
+    fn marker(self) -> &'static str {
+        match self {
+            Lang::Js => "const z = {};",
+            Lang::Go => "package p; var z = T{}",
+            Lang::Python => "import os",
+            Lang::Rust => "fn z() {}",
+        }
+    }
+}
+
+/// A quote whose strings may span lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Multi {
+    Tick,
+    Triple,
+}
+
+/// The shapes that need the language or the other lines to be read.
+const SHAPES: [&str; 5] = [
+    "floor division",
+    "lifetime or char literal",
+    "regex literal",
+    "template literal",
+    "multi-line string",
+];
+
 /// A line of code and the identifiers it uses outside strings and comments.
 #[derive(Debug, Clone)]
 struct Line {
     text: String,
     ids: Vec<&'static str>,
+    /// Every name on the line, strings included. They all count when the line
+    /// has a string (`closes`) that may be the code between two strings,
+    /// because a line of either version leaves such a string open (`opens`).
+    unsure_ids: Vec<&'static str>,
+    closes: Option<Multi>,
+    opens: Option<Multi>,
     hides: bool,
     unclosed: bool,
+    /// Its index in `SHAPES`.
+    shape: Option<usize>,
 }
 
-fn line() -> impl Strategy<Value = Line> {
+/// The shapes of `line` that fit `lang`: the common ones (`//` comments and
+/// `'` strings only where the language has them), and those of `SHAPES`.
+fn shapes(lang: Lang) -> (Vec<u8>, Vec<u8>) {
+    match lang {
+        Lang::Js => ((0..=10).collect(), vec![20, 21, 22, 30, 31, 32, 40, 41, 42]),
+        Lang::Go => ((0..=10).collect(), vec![40, 41, 42]),
+        Lang::Python => (vec![0, 1, 3, 5, 6, 7, 9], vec![11, 12, 43, 44]),
+        Lang::Rust => (vec![0, 2, 3, 4, 5, 6, 8, 9, 10], vec![13, 14]),
+    }
+}
+
+fn line(lang: Lang) -> impl Strategy<Value = Line> {
+    use Multi::{Tick, Triple};
+    let (common, special) = shapes(lang);
     (
-        0..10u8,
+        prop_oneof![select(common), select(special)],
         select(&USED[..]),
         select(&USED[..]),
         select(&HIDDEN[..]),
@@ -471,20 +529,87 @@ fn line() -> impl Strategy<Value = Line> {
                     format!("<p>Don't {{{a}(\"{h}\")}} // {h}"),
                     vec!["p", "Don", "t", a],
                 ),
-                _ => (format!("}}{a}.{b};"), vec![a, b]),
+                9 => (format!("}}{a}.{b};"), vec![a, b]),
+                // A division is no regex.
+                10 => (format!("({a} / {b}) // {h}"), vec![a, b]),
+                // Python's floor division, also on a continuation line.
+                11 => (format!("v = {a} // {b}(\"{h}\")"), vec!["v", a, b]),
+                12 => (format!("// {a}({b})"), vec![a, b]),
+                // Rust's lifetimes and char literals.
+                13 => (
+                    format!("fn f<'a>(p: {a}<'a>) -> {b}<'a>"),
+                    vec!["fn", "f", "a", "p", a, b],
+                ),
+                14 => (
+                    format!(r#"v = ('"', {a}("{h}"), '\'', {b}("{h}"))"#),
+                    vec!["v", a, b],
+                ),
+                // Regex literals; one with a quote makes every name count.
+                20 => (
+                    format!(r#"/"/.test({a}("{h}"), {b})"#),
+                    vec!["test", a, h, b],
+                ),
+                21 => (format!(r"/x\//.test({a}({b}))"), vec!["x", "test", a, b]),
+                22 => (
+                    format!(r#"if ({b}) /['"]/.test({a}("{h}"))"#),
+                    vec!["if", b, "test", a, h],
+                ),
+                // Template literals, and the middle line of one.
+                30 => (format!("`{h} ${{{a}({b})}} http://{h}`"), vec![a, b]),
+                31 => (
+                    format!("`{h} ${{{a}({{v: `{h} ${{{b}(\"{h}\")}}`}})}}`"),
+                    vec![a, "v", b],
+                ),
+                32 => (format!("http://x/${{{a}()}}"), vec!["http", "x", a]),
+                // The first line of a multi-line string, and last lines that
+                // open another string with the same quote.
+                40 => (format!("v = {a}(`{h}"), vec!["v", a, h]),
+                41 => (format!("end` + {a}(`{h}`)"), vec!["end", a, h]),
+                42 => (format!("end` + {a}(`"), vec!["end"]),
+                43 => (format!("v = {a}(\"\"\"{h}"), vec!["v", a, h]),
+                _ => (format!("end\"\"\" + {a}(\"\"\"{h}"), vec!["end", h]),
+            };
+            let unsure_ids = match shape {
+                1 => vec!["v", a, "a", h, b],
+                30 => vec![h, a, b, "http"],
+                31 => vec![h, a, "v", b],
+                42 => vec!["end", a],
+                44 => vec!["end", a, h],
+                _ => ids.clone(),
             };
             Line {
                 text,
                 ids,
-                hides: matches!(shape, 1 | 2 | 4 | 8),
-                unclosed: matches!(shape, 6..=8),
+                unsure_ids,
+                closes: match shape {
+                    1 | 30 | 31 | 42 => Some(Tick),
+                    44 => Some(Triple),
+                    _ => None,
+                },
+                opens: match shape {
+                    7 | 40 | 41 => Some(Tick),
+                    43 => Some(Triple),
+                    _ => None,
+                },
+                hides: matches!(shape, 1 | 2 | 4 | 8 | 10 | 11 | 14 | 30 | 31),
+                unclosed: matches!(shape, 6..=8 | 40 | 41 | 43),
+                shape: match shape {
+                    11 | 12 => Some(0),
+                    13 | 14 => Some(1),
+                    20..=22 => Some(2),
+                    30..=32 => Some(3),
+                    41 | 42 | 44 => Some(4),
+                    _ => None,
+                },
             }
         })
 }
 
-/// One version of a file: its lines, each with an indent, and line ending.
+/// One version of a file: the language's marker line, its lines, each with an
+/// indent, and line ending.
 #[derive(Debug, Clone)]
 struct Version {
+    lang: Lang,
     lines: Vec<(&'static str, Line)>,
     crlf: bool,
 }
@@ -494,9 +619,12 @@ const INDENTS: [&str; 3] = ["", "\t", "    "];
 impl Version {
     fn text(&self) -> String {
         let end = if self.crlf { "\r\n" } else { "\n" };
-        self.lines
-            .iter()
-            .map(|(indent, l)| format!("{indent}{}{end}", l.text))
+        std::iter::once(format!("{}{end}", self.lang.marker()))
+            .chain(
+                self.lines
+                    .iter()
+                    .map(|(indent, l)| format!("{indent}{}{end}", l.text)),
+            )
             .collect()
     }
 
@@ -511,28 +639,52 @@ impl Version {
     }
 
     fn added_ids(&self, base: &Version) -> BTreeSet<String> {
-        ids(self.added(base))
+        self.ids(self.added(base), base)
+    }
+
+    fn all_ids(&self, base: &Version) -> BTreeSet<String> {
+        self.ids(self.lines.iter().map(|(_, l)| l), base)
+    }
+
+    /// The names `lines` of this version use, next to `base`.
+    fn ids<'a>(
+        &self,
+        lines: impl IntoIterator<Item = &'a Line>,
+        base: &Version,
+    ) -> BTreeSet<String> {
+        lines
+            .into_iter()
+            .flat_map(|l| {
+                if self.unsure(l, base) {
+                    &l.unsure_ids
+                } else {
+                    &l.ids
+                }
+            })
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    /// Whether a string on `line` may be the code between two strings.
+    fn unsure(&self, line: &Line, base: &Version) -> bool {
+        let mut all = base.lines.iter().chain(&self.lines);
+        line.closes.is_some() && all.any(|(_, l)| l.opens == line.closes)
     }
 }
 
-fn ids<'a>(lines: impl IntoIterator<Item = &'a Line>) -> BTreeSet<String> {
-    lines
-        .into_iter()
-        .flat_map(|l| l.ids.iter().map(|s| s.to_string()))
-        .collect()
-}
-
 fn version() -> impl Strategy<Value = Version> {
-    (vec((select(&INDENTS[..]), line()), 0..6), any::<bool>())
-        .prop_map(|(lines, crlf)| Version { lines, crlf })
+    select(vec![Lang::Js, Lang::Go, Lang::Python, Lang::Rust]).prop_flat_map(|lang| {
+        (vec((select(&INDENTS[..]), line(lang)), 0..5), any::<bool>())
+            .prop_map(move |(lines, crlf)| Version { lang, lines, crlf })
+    })
 }
 
 /// Keep, drop, re-indent and move lines of `base`, and insert new ones.
 fn side(base: Version) -> impl Strategy<Value = Version> {
-    let n = base.lines.len();
+    let (n, lang) = (base.lines.len(), base.lang);
     (
         vec((0..6u8, select(&INDENTS[..]), any::<Index>()), n),
-        vec((any::<Index>(), select(&INDENTS[..]), line()), 0..3),
+        vec((any::<Index>(), select(&INDENTS[..]), line(lang)), 0..5),
         prop::bool::weighted(0.2),
     )
         .prop_map(move |(edits, new, flip)| {
@@ -549,6 +701,7 @@ fn side(base: Version) -> impl Strategy<Value = Version> {
                 lines.insert(at.index(lines.len() + 1), (indent, line));
             }
             Version {
+                lang,
                 lines,
                 crlf: base.crlf != flip,
             }
@@ -569,6 +722,12 @@ fn added_identifiers_match_model() {
         ("new name", 75),
         ("hidden name", 50),
         ("unclosed quote", 35),
+        (SHAPES[0], 7),
+        (SHAPES[1], 17),
+        (SHAPES[2], 12),
+        (SHAPES[3], 12),
+        (SHAPES[4], 28),
+        ("string read as code", 20),
     ];
     run(&strategy, floors, |([base, ours, theirs], indent)| {
         let (b, o, t) = (base.text(), ours.text(), theirs.text());
@@ -590,12 +749,18 @@ fn added_identifiers_match_model() {
         }
 
         let added = ours.added(&base);
-        let all = ids(ours.lines.iter().map(|(_, l)| l));
+        let shape = |i| added.iter().any(|l| l.shape == Some(i));
         Ok([
-            all.difference(&want_o).next().is_some(),
+            ours.all_ids(&base).difference(&want_o).next().is_some(),
             !want_o.is_empty(),
             added.iter().any(|l| l.hides),
             added.iter().any(|l| l.unclosed),
+            shape(0),
+            shape(1),
+            shape(2),
+            shape(3),
+            shape(4),
+            added.iter().any(|l| ours.unsure(l, &base)),
         ])
     });
 }
@@ -615,7 +780,8 @@ fn texts_link_end_to_end() {
         let want = model.conflict_used_by(&path, &added);
         prop_assert_eq!(log.conflict_used_by(&path, &used), want);
         // Some conflict elsewhere is used, but only by code nobody added.
-        let all = ids(ours.lines.iter().chain(&theirs.lines).map(|(_, l)| l));
+        let mut all = ours.all_ids(&base);
+        all.extend(theirs.all_ids(&base));
         let old_use = model.conflict_used_by(&path, &all).is_some();
         Ok([want.is_some(), want.is_none() && old_use])
     });
