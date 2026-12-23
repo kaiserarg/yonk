@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::matching::{Change, EntityChange, Sources};
+use crate::matching::{Change, EntityChange, Side, Sources};
 use crate::merge::{MergeReport, MergeStrategy};
 use crate::{Entity, EntityKind, Language};
 
@@ -101,7 +101,8 @@ impl Trace {
     /// Replace the trace with the decisions for `changes`; `conflicted` are
     /// the indices into `changes` of the entities left with a conflict block.
     /// `units` (base, ours, theirs) and `src` are what `changes` index into;
-    /// they only pick each entity's display label ([`entity_label`]).
+    /// they pick each entity's display label ([`entity_label`]) and tell a
+    /// changed entity from a shifted one ([`effective_change`]).
     pub(crate) fn record(
         &mut self,
         lang: Language,
@@ -115,9 +116,31 @@ impl Trace {
             if c.kind == EntityKind::Interstitial {
                 continue;
             }
-            let (o, t) = (c.ours.change.is_changed(), c.theirs.change.is_changed());
-            let decision = match (o, t) {
-                _ if conflicted.contains(&i) => Decision::Conflict,
+            let conflict = conflicted.contains(&i);
+            // A conflicted entity keeps the matcher's changes, so that none
+            // is ever left out.
+            let (ours, theirs) = if conflict {
+                (&c.ours.change, &c.theirs.change)
+            } else {
+                (
+                    effective_change(
+                        changes,
+                        c,
+                        |c| &c.ours,
+                        [units[0], units[1]],
+                        [src.base, src.ours],
+                    ),
+                    effective_change(
+                        changes,
+                        c,
+                        |c| &c.theirs,
+                        [units[0], units[2]],
+                        [src.base, src.theirs],
+                    ),
+                )
+            };
+            let decision = match (ours.is_changed(), theirs.is_changed()) {
+                _ if conflict || deleted_and_edited(ours, theirs) => Decision::Conflict,
                 (true, true) => Decision::Combined,
                 (true, false) => Decision::Ours,
                 (false, true) => Decision::Theirs,
@@ -127,11 +150,78 @@ impl Trace {
                 kind: entity_label(lang, c, units, src).to_owned(),
                 name: c.name.clone(),
                 decision,
-                ours: change_name(&c.ours.change).to_owned(),
-                theirs: change_name(&c.theirs.change).to_owned(),
+                ours: change_name(ours).to_owned(),
+                theirs: change_name(theirs).to_owned(),
             });
         }
     }
+}
+
+/// Whether one side deleted an entity whose code the other changed. The merge
+/// never combines those, but several next to each other share one conflict
+/// block, which is reported against only one of them.
+fn deleted_and_edited(ours: &Change, theirs: &Change) -> bool {
+    let edited = |c: &Change| matches!(c, Change::Modified | Change::Renamed { .. });
+    (*ours == Change::Deleted && edited(theirs)) || (edited(ours) && *theirs == Change::Deleted)
+}
+
+/// Whether two versions of a unit hold the same code: only the blank lines
+/// before it, or the file's final newline after it, may differ. The rule by
+/// which `merge.rs` lets a delete win over the other side's version.
+fn same_code(a: &str, b: &str) -> bool {
+    fn code(unit: &str) -> &str {
+        let blank: usize = unit
+            .split_inclusive('\n')
+            .take_while(|line| line.ends_with('\n') && line.trim().is_empty())
+            .map(str::len)
+            .sum();
+        unit.get(blank..).unwrap_or(unit)
+    }
+    let final_newline_only = |long: &str, short: &str| {
+        !short.ends_with('\n')
+            && long
+                .strip_prefix(short)
+                .is_some_and(|rest| matches!(rest, "\n" | "\r\n"))
+    };
+    let (a, b) = (code(a), code(b));
+    a == b || final_newline_only(a, b) || final_newline_only(b, a)
+}
+
+/// How one side (picked by `side`) really changed entity `c`. A merge unit
+/// includes the blank lines before it, so when a neighbour is added, deleted
+/// or moved, a unit can count as modified though its code is the same. Then
+/// it is moved if its order relative to another entity changed, and unchanged
+/// otherwise. `units` and `src` are base's and that side's.
+fn effective_change<'a>(
+    changes: &[EntityChange],
+    c: &'a EntityChange,
+    side: fn(&EntityChange) -> &Side,
+    [base, new]: [&[Entity]; 2],
+    [base_src, new_src]: [&str; 2],
+) -> &'a Change {
+    let Side { index, change } = side(c);
+    let (Change::Modified, Some(b), Some(n)) = (change, c.base, *index) else {
+        return change;
+    };
+    match (unit_text(base, b, base_src), unit_text(new, n, new_src)) {
+        (Some(old), Some(new)) if same_code(old, new) => (),
+        _ => return change,
+    }
+    let moved = changes
+        .iter()
+        .filter(|other| other.kind != EntityKind::Interstitial)
+        .filter_map(|other| Some((other.base?, side(other).index?)))
+        .any(|(other_b, other_n)| (other_b < b) != (other_n < n));
+    if moved {
+        &Change::Moved
+    } else {
+        &Change::Unchanged
+    }
+}
+
+/// The text of unit `i`, if its span fits `src`.
+fn unit_text<'a>(units: &[Entity], i: usize, src: &'a str) -> Option<&'a str> {
+    src.get(units.get(i)?.span.clone())
 }
 
 /// The label a note gives entity `c`: the language's container label
@@ -143,10 +233,7 @@ fn entity_label(
     [b, o, t]: [&[Entity]; 3],
     src: Sources,
 ) -> &'static str {
-    fn text<'a>(side: &[Entity], i: Option<usize>, s: &'a str) -> Option<&'a str> {
-        i.and_then(|i| side.get(i))
-            .and_then(|e| s.get(e.span.clone()))
-    }
+    let text = |units, i: Option<usize>, src| i.and_then(|i| unit_text(units, i, src));
     text(o, c.ours.index, src.ours)
         .or_else(|| text(t, c.theirs.index, src.theirs))
         .or_else(|| text(b, c.base, src.base))
@@ -581,6 +668,96 @@ mod tests {
             assert_eq!(f.decision, c.file, "{}: {f:?}", c.name);
             assert_eq!(decisions(&f), c.entities, "{}: {f:?}", c.name);
             assert_eq!(f.conflicts > 0, c.file == Conflict, "{}", c.name);
+        }
+    }
+
+    /// Without a file header, adding or deleting the first function changes
+    /// the blank lines before the next one, which are part of its merge unit
+    /// but not a change to it (shrunk from `tests/property_provenance.rs`).
+    #[test]
+    fn blank_lines_before_an_entity_are_no_change_to_it() {
+        use Decision::*;
+        let add = format!("def a():\n    return 4\n\n\n{BASE}");
+        let delete = BASE.replace("def f():\n    return 1\n\n\n", "");
+        let edit_g = BASE.replace("return 2", "return 20");
+        let edit_h = BASE.replace("return 3", "return 30");
+        for (side, other, on_side, on_other) in [
+            // `f` is untouched.
+            (&add, &edit_h, "a", "h"),
+            // `g` is untouched.
+            (&delete, &edit_h, "f", "h"),
+            // Only the other side edited `g`.
+            (&delete, &edit_g, "f", "g"),
+        ] {
+            for (ours, theirs, want) in [
+                (side, other, [(on_side, Ours), (on_other, Theirs)]),
+                (other, side, [(on_side, Theirs), (on_other, Ours)]),
+            ] {
+                let f = traced("m.py", BASE, ours, theirs);
+                assert_eq!(decisions(&f), want, "{ours}\n---\n{theirs}\n{f:?}");
+            }
+        }
+    }
+
+    /// Deletes against edits next to each other share one conflict block, and
+    /// each entity in it is a conflict (shrunk from
+    /// `tests/property_provenance.rs`).
+    #[test]
+    fn neighbours_deleted_against_edits_all_conflict() {
+        let edited = BASE
+            .replace("return 1", "return 10")
+            .replace("return 2", "return 20");
+        let deleted = "def h():\n    return 3\n";
+        for (ours, theirs) in [(deleted, edited.as_str()), (edited.as_str(), deleted)] {
+            let f = traced("m.py", BASE, ours, theirs);
+            assert_eq!(
+                decisions(&f),
+                [("f", Decision::Conflict), ("g", Decision::Conflict)],
+                "{f:?}"
+            );
+        }
+    }
+
+    /// A delete wins cleanly over a version that only lost the file's final
+    /// newline, so that is no conflict.
+    #[test]
+    fn a_delete_wins_over_a_dropped_final_newline() {
+        let deleted = BASE.replace("\n\n\ndef h():\n    return 3", "");
+        let edited = BASE.replace("return 1", "return 10");
+        let edited = edited.trim_end();
+        for (ours, theirs, del, edit) in [
+            (deleted.as_str(), edited, Decision::Ours, Decision::Theirs),
+            (edited, deleted.as_str(), Decision::Theirs, Decision::Ours),
+        ] {
+            let f = traced("m.py", BASE, ours, theirs);
+            assert_eq!(f.conflicts, 0, "{f:?}");
+            assert_eq!(decisions(&f), [("f", edit), ("h", del)], "{f:?}");
+        }
+    }
+
+    /// A reorder changes the blank lines of the first function too, and is
+    /// still recorded as a move.
+    #[test]
+    fn a_reorder_without_a_header_is_still_a_move() {
+        let moved =
+            "def g():\n    return 2\n\n\ndef f():\n    return 1\n\n\ndef h():\n    return 3\n";
+        let edited = BASE.replace("return 3", "return 30");
+        for (ours, theirs) in [(moved, edited.as_str()), (edited.as_str(), moved)] {
+            let f = traced("m.py", BASE, ours, theirs);
+            let (mover, editor) = if ours == moved {
+                (Decision::Ours, Decision::Theirs)
+            } else {
+                (Decision::Theirs, Decision::Ours)
+            };
+            assert_eq!(
+                decisions(&f),
+                [("f", mover), ("g", mover), ("h", editor)],
+                "{f:?}"
+            );
+            for e in f.entities.iter().filter(|e| e.name != "h") {
+                let change = if ours == moved { &e.ours } else { &e.theirs };
+                assert_eq!(change, "moved", "{f:?}");
+            }
         }
     }
 
