@@ -348,6 +348,8 @@ fn a_function_both_sides_edited_fails_only_with_strict() {
     ] {
         let step = format!("{CHECK}\nstrict = {strict}");
         f.write(".yonk/ci.toml", &pipeline(&[&step]));
+        // The run reads main's commit; two cases in a row write the same file.
+        f.git(&["commit", "-q", "--allow-empty", "-am", "strict"]);
         let mut args = vec!["--head", "feature"];
         if flag {
             args.push("--strict");
@@ -537,4 +539,136 @@ fn a_queue_step_before_a_required_step_fails() {
     assert!(shown.contains("move it before the queue"), "{shown}");
     assert!(shown.contains("not-run"), "{shown}");
     assert!(shown.contains("yonk ci: failed at queue"), "{shown}");
+}
+
+const CONFIG: &str = ".yonk/ci.toml";
+const NOTICE: &str = "running the working tree's pipeline";
+
+/// `yonk ci run` ends in an error that has every one of `needles`, and does
+/// not fall back to the working tree's pipeline.
+fn assert_refused(f: &Fixture, needles: &[&str]) {
+    let out = f.yonk(&["ci", "run"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let err = String::from_utf8_lossy(&out.stderr);
+    for needle in needles {
+        assert!(err.contains(needle), "no {needle:?} in: {err}");
+    }
+    assert!(!err.contains(NOTICE), "{err}");
+}
+
+#[test]
+fn a_change_cannot_remove_or_loosen_its_own_gate() {
+    let optional = format!("{FAIL}\nrequired = false");
+    let cases = [(pipeline(&[CHECK]), 1), (pipeline(&[CHECK, &optional]), 2)];
+    for (config, planned) in cases {
+        for committed in [true, false] {
+            let f = Fixture::new(&pipeline(&[CHECK, FAIL]));
+            f.feature(&[("calc.py", GOOD)]);
+            f.write(CONFIG, &config);
+            if committed {
+                f.commit("loosen");
+            }
+            let (code, report) = f.run(&[]);
+            let case = format!("committed {committed}, {config}: {report}");
+            assert_eq!(code, 1, "{case}");
+            assert_eq!(statuses(&report), ["passed", "failed"], "{case}");
+            assert_eq!(report["steps"][1]["required"], true, "{case}");
+
+            // `plan` still shows the working tree's pipeline.
+            let plan = f.yonk(&["ci", "plan", "--json"]);
+            let doc: Value = serde_json::from_slice(&plan.stdout).unwrap();
+            let steps = doc["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), planned, "{doc}");
+            if let Some(step) = steps.get(1) {
+                assert_eq!(step["required"], false, "{doc}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_added_step_runs_only_once_it_is_on_main() {
+    let f = Fixture::new(&pipeline(&[CHECK]));
+    f.feature(&[(CONFIG, &pipeline(&[CHECK, FAIL]))]);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(statuses(&report), ["passed"], "{report}");
+
+    f.git(&["branch", "-f", "main", "feature"]);
+    f.write("calc.py", GOOD);
+    f.commit("next change");
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(statuses(&report), ["passed", "failed"], "{report}");
+}
+
+#[test]
+fn a_changed_main_or_remote_is_refused() {
+    let config = pipeline(&[CHECK]);
+    let cases = [
+        (
+            config.replace("main = \"main\"", "main = \"other\""),
+            ["main = \"other\"", "main = \"main\""],
+        ),
+        (
+            // Git can fetch from `.`, the repository itself.
+            format!("remote = \".\"\n{config}"),
+            ["remote = \".\"", "remote = (unset)"],
+        ),
+    ];
+    for (changed, values) in cases {
+        let f = Fixture::new(&config);
+        f.git(&["branch", "other", "main"]);
+        f.feature(&[(CONFIG, &changed)]);
+        assert_refused(&f, &values);
+        assert_refused(&f, &["can't choose the branch it is gated by"]);
+    }
+}
+
+#[test]
+fn without_a_config_on_main_the_working_trees_runs() {
+    let f = Fixture::new(&pipeline(&[CHECK]));
+    f.git(&["rm", "-q", CONFIG]);
+    f.commit("no pipeline");
+    f.feature(&[(CONFIG, &pipeline(&[CHECK, FAIL]))]);
+    let out = f.yonk(&["ci", "run"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.contains("lint"), "{shown}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("no .yonk/ci.toml on main"), "{err}");
+    assert!(err.contains(NOTICE), "{err}");
+
+    // With one on main there is nothing to say.
+    let f = Fixture::new(&pipeline(&[CHECK]));
+    f.feature(&[("calc.py", GOOD)]);
+    let out = f.yonk(&["ci", "run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(!text(&out).contains(NOTICE), "{}", text(&out));
+}
+
+#[test]
+fn an_unusable_config_on_main_is_an_error() {
+    let good = pipeline(&[CHECK]);
+
+    let f = Fixture::new("main = \"main\"\n[[step]]\nkind = \"deploy\"\n");
+    f.feature(&[(CONFIG, &good)]);
+    assert_refused(
+        &f,
+        &["invalid .yonk/ci.toml on main", "unknown kind deploy"],
+    );
+
+    let f = Fixture::new(&good);
+    fs::write(f.repo().join(CONFIG), b"main = \"\xff\xfe\"\n").unwrap();
+    f.commit("not UTF-8");
+    f.feature(&[(CONFIG, &good)]);
+    assert_refused(&f, &["not a UTF-8 file"]);
+
+    // Main's `.yonk` tree object is missing: unreadable is not absent.
+    let f = Fixture::new(&pipeline(&[CHECK, FAIL]));
+    f.feature(&[(CONFIG, &good)]);
+    let tree = f.git(&["rev-parse", "main:.yonk"]);
+    let (dir, file) = tree.trim().split_at(2);
+    fs::remove_file(f.repo().join(".git/objects").join(dir).join(file)).unwrap();
+    assert_refused(&f, &["looking for .yonk/ci.toml on main"]);
 }
