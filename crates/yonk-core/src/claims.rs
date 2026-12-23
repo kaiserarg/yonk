@@ -59,8 +59,11 @@ pub struct Target {
 }
 
 impl Target {
-    /// Parse `<path>` or `<path>::<symbol>`. The path is normalized: `./`
-    /// prefixes are dropped and backslashes become slashes.
+    /// Parse `<path>` or `<path>::<symbol>`. The path is normalized, so that
+    /// every spelling of a file overlaps the others: backslashes become
+    /// slashes, and `.` and empty segments before the last one are dropped
+    /// (`./a.rs`, `src//a.rs`, `src/./a.rs`). A leading `/` and a trailing
+    /// one are kept, and `..` is not resolved.
     pub fn parse(s: &str) -> Result<Self, ClaimError> {
         let (path, symbol) = match s.split_once("::") {
             Some((p, sym)) => (p, Some(sym)),
@@ -97,11 +100,20 @@ impl std::fmt::Display for Target {
 }
 
 fn normalize_path(p: &str) -> String {
-    let mut p = p.replace('\\', "/");
-    while let Some(rest) = p.strip_prefix("./") {
-        p = rest.to_string();
+    let p = p.replace('\\', "/");
+    let (dirs, last) = p.rsplit_once('/').unwrap_or(("", &p));
+    let mut out = String::with_capacity(p.len());
+    if p.starts_with('/') {
+        out.push('/');
     }
-    p
+    for dir in dirs.split('/').filter(|d| !matches!(*d, "" | ".")) {
+        out.push_str(dir);
+        out.push('/');
+    }
+    // Verbatim, even when empty: without its trailing slash, `a:/` before
+    // `::f` would print as `a:::f`, which parses as another target.
+    out.push_str(last);
+    out
 }
 
 /// What an agent plans to do with the code it claims. Clashing plans are
@@ -318,7 +330,8 @@ impl Board {
     /// Claim `targets` for `agent` on `branch`, planning `intent`. Live
     /// claims by other agents that overlap a target with a clashing intent
     /// are reported; unless `force` is set they block the write. Re-claiming
-    /// a target the agent already holds refreshes it (and sets its intent).
+    /// a target the agent already holds refreshes it (and sets its intent);
+    /// a target given twice is claimed once.
     /// Expired claims are pruned on every write.
     #[allow(clippy::too_many_arguments)]
     pub fn claim_with_intent(
@@ -348,7 +361,10 @@ impl Board {
                 );
             }
             claims.retain(|c| !(c.agent == agent && targets.contains(&c.target())));
-            claims.extend(targets.iter().map(|t| Claim {
+            // A target given twice (`a.rs ./a.rs`) is one claim.
+            let distinct = targets.iter().enumerate();
+            let distinct = distinct.filter(|(i, t)| !targets[..*i].contains(t));
+            claims.extend(distinct.map(|(_, t)| Claim {
                 agent: agent.to_string(),
                 branch: branch.to_string(),
                 path: t.path.clone(),
@@ -526,6 +542,35 @@ mod tests {
     }
 
     #[test]
+    fn every_spelling_of_a_path_is_one_target() {
+        for (s, want) in [
+            ("src//a.rs", "src/a.rs"),
+            ("src/./a.rs", "src/a.rs"),
+            (".//src/a.rs", "src/a.rs"),
+            ("././src/a.rs", "src/a.rs"),
+            (".\\src\\\\.\\a.rs", "src/a.rs"),
+            ("//src/.//a.rs", "/src/a.rs"),
+            ("/a.rs", "/a.rs"),
+            ("a:/::f", "a:/::f"),
+            ("src/", "src/"),
+            (".", "."),
+            ("a/../b.rs", "a/../b.rs"),
+        ] {
+            assert_eq!(t(s).to_string(), want, "{s:?}");
+            assert_eq!(t(want), t(s), "{want:?} parses back");
+        }
+        assert!(Target::parse(".//").is_err());
+
+        // Found by tests/property_claims.rs: both agents got `replace`.
+        let (_dir, b) = temp_board("spelling");
+        let r = b.claim("a1", "m", &[t("src//a.rs")], 9, false, 0).unwrap();
+        assert!(r.written);
+        let r = b.claim("a2", "m", &[t("src/a.rs")], 9, false, 0).unwrap();
+        assert!(!r.written);
+        assert_eq!(r.conflicts.len(), 1);
+    }
+
+    #[test]
     fn expiry() {
         let c = Claim {
             agent: "a".into(),
@@ -612,6 +657,18 @@ mod tests {
         // Expired claims don't conflict.
         let r = b.claim("a4", "m", &[t("a.rs")], 100, false, 200).unwrap();
         assert!(r.written && r.conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_target_given_twice_is_one_claim() {
+        // Found by tests/property_claims.rs.
+        let (_dir, b) = temp_board("twice");
+        let targets = [t("a.rs::g"), t("./a.rs::g"), t("a.rs")];
+        b.claim("a1", "m", &targets, 9, false, 0).unwrap();
+        let live = b.who(None, 0).unwrap();
+        let live: Vec<String> = live.iter().map(|c| c.target().to_string()).collect();
+        assert_eq!(live, ["a.rs::g", "a.rs"]);
+        assert_eq!(b.release("a1", &[], 0).unwrap(), 2);
     }
 
     #[test]
