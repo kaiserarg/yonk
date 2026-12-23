@@ -496,8 +496,20 @@ impl AuditLog {
         if let Some(o) = value.as_object_mut() {
             o.insert("hash".into(), Value::String(String::new()));
         }
-        if hash_value(&value) != stored {
+        let mut buf = String::new();
+        canonical(&value, &mut buf);
+        if hex(&sha256(buf.as_bytes())) != stored {
             return Err(self.tampered(line_no, "hash does not match the record's contents"));
+        }
+        // The hash covers the parsed value, and the parser keeps only the last
+        // of a repeated key, so text can be added to a line without changing
+        // it. `append` writes compact JSON, the shortest text for a value:
+        // anything longer (`buf` lacks only the hash itself) was added later.
+        if buf.len() + stored.len() != line.len() {
+            return Err(self.tampered(
+                line_no,
+                "not in the form yonk writes (repeated key, spacing or escapes)",
+            ));
         }
         if let Some(o) = value.as_object_mut() {
             o.insert("hash".into(), Value::String(stored));
@@ -926,6 +938,30 @@ mod tests {
                 ),
                 "{name}: append must not extend a broken chain"
             );
+        }
+    }
+
+    #[test]
+    fn a_repeated_key_is_tampering() {
+        // The parser keeps the last of a repeated key, so each of these lines
+        // still parses to the record that was hashed.
+        for (i, extra) in [r#""agent":"mallory","#, r#""hash":"x","#, " "]
+            .into_iter()
+            .enumerate()
+        {
+            let (_dir, log) = temp_log(&format!("repeated-{i}"));
+            log.append(landing("alice", 0)).unwrap();
+            log.append(landing("alice", 1)).unwrap();
+            let mut l = lines(&log);
+            l[1] = l[1].replacen('{', &format!("{{{extra}"), 1);
+            write_lines(&log, &l);
+            let r = log.verify();
+            assert!(
+                matches!(r, Err(AuditError::Tampered { line: 2, .. })),
+                "{extra:?}: {r:?}"
+            );
+            assert!(log.read_all().is_err(), "{extra:?}");
+            assert!(log.query(&Query::default()).is_err(), "{extra:?}");
         }
     }
 
