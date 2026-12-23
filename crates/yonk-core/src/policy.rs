@@ -30,11 +30,17 @@
 //!   one path segment, `**` across segments (`a/**/b` also matches `a/b`), `?`
 //!   one character. A pattern ending in `/` matches everything under that
 //!   directory (`payments/` is `payments/**`). No `paths` means every path.
+//!   `**/` may match nothing only as a whole segment: `a**/b` matches `ax/b`
+//!   and `a/b`, not `ab`. In patterns and changed paths `\` is read as `/`, and
+//!   any leading `./` and `/` are dropped; `.`, `..` and `//` further in are
+//!   compared as written.
 //! - `entities` are globs on entity names (`*` matches anything, dots
 //!   included, so `Billing.*` matches every method of `Billing`). A rule with
 //!   `entities` only applies to entity targets. When a change lists no
 //!   entities for a path (unknown, e.g. an unsupported language) an entity rule
-//!   on that path still matches: a policy gate fails closed.
+//!   on that path still matches: a policy gate fails closed. Such a rule may
+//!   or may not be the one that decides, so it doesn't end the search: the most
+//!   severe rule up to and including the first one without `entities` wins.
 //! - `actors` and `actions`: empty means any.
 //!
 //! The rules deserialize with serde, so `yonk ci` can embed [`PolicyConfig`]
@@ -126,7 +132,7 @@ pub struct PolicyConfig {
 /// A changed path and the entities changed in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
-    /// Repo-relative path. `\` and a leading `./` are normalized away.
+    /// Repo-relative path. `\` is read as `/`; leading `./` and `/` are dropped.
     pub path: String,
     /// Names of changed entities (as `Entity::name`). Empty means unknown.
     #[serde(default)]
@@ -301,7 +307,8 @@ impl Policy {
         self.rules.is_empty()
     }
 
-    /// Evaluate `req`: first matching rule per target, most severe overall.
+    /// Evaluate `req`: first matching rule per target (for an unknown entity,
+    /// the most severe rule that may apply), most severe overall.
     pub fn evaluate(&self, req: &Request<'_>) -> Decision {
         let active: Vec<&Rule> = self
             .rules
@@ -319,9 +326,22 @@ impl Policy {
                 targets.extend(change.entities.iter().map(|e| Some(Some(e.as_str()))));
             }
             for target in targets {
-                let Some(rule) = active.iter().find(|r| r.matches(&path, target)) else {
+                let mut matching = active.iter().filter(|r| r.matches(&path, target));
+                let Some(mut rule) = matching.next() else {
                     continue;
                 };
+                if target == Some(None) {
+                    // An entity rule may not match the real entity, so it can't
+                    // hide a stricter rule after it. A path-wide rule does.
+                    let mut last = rule;
+                    while !last.entities.is_empty() {
+                        let Some(next) = matching.next() else { break };
+                        if next.effect > rule.effect {
+                            rule = next;
+                        }
+                        last = next;
+                    }
+                }
                 if rule.effect == Effect::Allow {
                     continue;
                 }
@@ -347,12 +367,14 @@ impl Policy {
     }
 }
 
+/// Read `\` as `/` and drop every leading `./` and `/`, in any order.
 fn normalize_path(path: &str) -> String {
-    let mut p = path.replace('\\', "/");
+    let path = path.replace('\\', "/");
+    let mut p = path.trim_start_matches('/');
     while let Some(rest) = p.strip_prefix("./") {
-        p = rest.to_owned();
+        p = rest.trim_start_matches('/');
     }
-    p.trim_start_matches('/').to_owned()
+    p.to_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,7 +386,7 @@ enum Tok {
     Star,
     /// `**`: any run of characters.
     DoubleStar,
-    /// `**/`: empty, or any run ending in the separator.
+    /// `**/` at the start of a segment: empty, or any run ending in the separator.
     DoubleStarSlash,
 }
 
@@ -405,7 +427,9 @@ impl Glob {
                     if chars.get(i + 2) == Some(&'*') {
                         return Err(format!("invalid pattern {pattern:?}: `***`"));
                     }
-                    if sep.is_some() && chars.get(i + 2) == Some(&'/') {
+                    // Elsewhere (`a**/b`) the `/` is a literal.
+                    let segment_start = i == 0 || chars[i - 1] == '/';
+                    if sep.is_some() && segment_start && chars.get(i + 2) == Some(&'/') {
                         toks.push(Tok::DoubleStarSlash);
                         i += 3;
                     } else {
@@ -516,6 +540,12 @@ mod tests {
             ("docs/*.md", "docs/a.md", true),
             ("x/**", "x/", true),
             ("ünï/*", "ünï/cødé.rs", true),
+            ("pay/", "/./pay/x", true),
+            ("pay/", ".//./pay/x", true),
+            ("/./pay/", "pay/x", true),
+            ("a**/b", "ab", false),
+            ("a**/b", "ax/b", true),
+            ("a**/b", "a/b", true),
         ];
         for &(pat, path, want) in cases {
             let g = Glob::path(pat).unwrap();
@@ -734,6 +764,34 @@ mod tests {
         });
         assert_eq!(d.verdict, Review);
         assert_eq!(d.violations[0].rule, "rule-1");
+    }
+
+    #[test]
+    fn unknown_entity_takes_the_most_severe_reachable_rule() {
+        let allow = r#"{"effect":"allow","paths":["pay/"],"entities":["docs*"]}"#;
+        let review = r#"{"effect":"review","paths":["pay/"],"entities":["get*"]}"#;
+        let deny = r#"{"effect":"deny","paths":["pay/"],"entities":["verify*"]}"#;
+        let allow_path = r#"{"effect":"allow","paths":["pay/"]}"#;
+        let cases: &[(&[&str], Effect, &[&str])] = &[
+            (&[allow, deny], Deny, &["rule-2"]),
+            (&[review, deny], Deny, &["rule-2"]),
+            (&[allow, review, deny], Deny, &["rule-3"]),
+            (&[deny, allow, deny], Deny, &["rule-1"]),
+            (&[allow, allow_path, deny], Allow, &[]),
+            (&[allow_path, deny], Allow, &[]),
+            (&[review, allow_path, deny], Review, &["rule-1"]),
+        ];
+        for &(rules, verdict, fired) in cases {
+            let json = format!(r#"{{"rules":[{}]}}"#, rules.join(","));
+            let d = Policy::from_json(&json).unwrap().evaluate(&Request {
+                actor: Agent,
+                action: Action::Merge,
+                changes: &[Change::path("pay/a.ts")],
+            });
+            assert_eq!(d.verdict, verdict, "{json}");
+            let names: Vec<&str> = d.violations.iter().map(|v| v.rule.as_str()).collect();
+            assert_eq!(names, fired, "{json}");
+        }
     }
 
     #[test]
