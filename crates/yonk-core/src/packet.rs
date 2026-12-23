@@ -19,8 +19,10 @@
 //! when it is clean. Each conflict block of the merged text is matched to
 //! the entity whose ours or theirs text contains that side of the block (or
 //! is contained in it, for a block that holds a whole unit), preferring
-//! entities that still hold an unclaimed copy of the block (so identical
-//! blocks in two functions get one name each), then entities both sides
+//! entities that hold both sides of it, then
+//! entities that still hold a copy of the block after the ones already tied
+//! to them (so equal or overlapping blocks in two functions get one name
+//! each), then entities both sides
 //! changed, then the first one at or after the previous block's entity. A
 //! block that matches no entity (a top-level statement, or a file in a
 //! language with no entity parser) becomes an entry with no entity that
@@ -183,7 +185,14 @@ pub struct PacketInput<'a> {
 /// blocks gives a packet with no entries.
 pub fn build(input: &PacketInput, intent: Intent) -> Packet {
     let size = marker_len(input.marker_size);
-    let blocks = conflict_blocks(input.merged, size);
+    let mut blocks = conflict_blocks(input.merged, size);
+    for b in &mut blocks {
+        drop_added_eol(&mut b.ours, input.ours);
+        drop_added_eol(&mut b.theirs, input.theirs);
+        if let Some(base) = &mut b.base {
+            drop_added_eol(base, input.base);
+        }
+    }
     let lang = Language::from_path(Path::new(input.path));
     let parsed = lang.and_then(|lang| Parsed::new(lang, input));
     let mut conflicts = Vec::new();
@@ -497,6 +506,23 @@ fn conflict_blocks(merged: &str, size: usize) -> Vec<Block> {
     out
 }
 
+/// Remove the line ending the merge added to a block's side whose `version`
+/// ends without one (so that the next marker starts its own line): the
+/// packet holds each side's exact code.
+fn drop_added_eol(text: &mut String, version: &str) {
+    if text.is_empty() || version.ends_with('\n') || version.contains(text.as_str()) {
+        return;
+    }
+    let exact = ["\n", "\r\n"]
+        .into_iter()
+        .filter_map(|eol| text.strip_suffix(eol))
+        .find(|t| version.contains(t))
+        .map(str::len);
+    if let Some(len) = exact {
+        text.truncate(len);
+    }
+}
+
 /// The merged text with every block replaced by one side.
 fn resolve_side(merged: &str, size: usize, theirs: bool) -> String {
     let mut out = String::with_capacity(merged.len());
@@ -614,8 +640,9 @@ impl<'a> Parsed<'a> {
     fn attribute(&self, blocks: &[Block], out: &mut Vec<EntityConflict>) {
         // Per change: the entry index in `out`, once it has one.
         let mut entry: Vec<Option<usize>> = vec![None; self.changes.len()];
-        // Per change: the blocks already tied to it.
-        let mut taken: Vec<Vec<&Block>> = vec![Vec::new(); self.changes.len()];
+        // Per change: where the blocks already tied to it end, in its
+        // trimmed ours and theirs text.
+        let mut taken = vec![[0; 2]; self.changes.len()];
         let mut last = 0;
         for b in blocks {
             let Some(ci) = self.entity_for(b, last, &taken) else {
@@ -623,7 +650,13 @@ impl<'a> Parsed<'a> {
                 continue;
             };
             last = ci;
-            taken[ci].push(b);
+            let [_, ours, theirs] = self.texts(&self.changes[ci]);
+            for (end, (text, side)) in taken[ci]
+                .iter_mut()
+                .zip([(ours, &b.ours), (theirs, &b.theirs)])
+            {
+                *end = place(text, side, *end).unwrap_or(*end);
+            }
             match entry[ci] {
                 Some(e) => {
                     out[e].lines.push(b.line);
@@ -664,36 +697,37 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    /// The change block `b` belongs to: one that still has room for it
-    /// first, then one both sides changed, then at or after `last`, then
+    /// The change block `b` belongs to: one that holds both its sides
+    /// before one that holds a single side, then one that still has room for
+    /// it, then one both sides changed, then at or after `last`, then
     /// earliest.
     ///
-    /// An entity has room for a block while, on either side, it holds more
-    /// copies of that side than the blocks already tied to it do. So
-    /// identical blocks in two entities go one to each, instead of both to
-    /// the first.
-    fn entity_for(&self, b: &Block, last: usize, taken: &[Vec<&Block>]) -> Option<usize> {
+    /// An entity has room for a block while each side of the block that it
+    /// holds also occurs after the blocks already tied to it (`taken`: where
+    /// they end). An entity's blocks come in the order of its text, so equal
+    /// or overlapping blocks in two entities go one to each, instead of both
+    /// to the first.
+    fn entity_for(&self, b: &Block, last: usize, taken: &[[usize; 2]]) -> Option<usize> {
         self.changes
             .iter()
             .enumerate()
             .filter(|(_, c)| c.ours.change.is_changed() || c.theirs.change.is_changed())
             .filter_map(|(i, c)| {
                 let [_, o, t] = self.texts(c);
-                let (co, ct) = (copies(o, &b.ours), copies(t, &b.theirs));
-                if co == 0 && ct == 0 {
+                let (in_ours, in_theirs) = (overlaps(o, &b.ours), overlaps(t, &b.theirs));
+                if !in_ours && !in_theirs {
                     return None;
                 }
-                let used = |side: fn(&Block) -> &str| -> usize {
-                    taken[i].iter().map(|x| held(side(x), side(b))).sum()
-                };
-                let full = co <= used(|x| &x.ours) && ct <= used(|x| &x.theirs);
-                Some((i, c, full))
-            })
-            .min_by_key(|&(i, c, full)| {
+                let [ours_end, theirs_end] = taken[i];
+                let full = (in_ours && place(o, &b.ours, ours_end).is_none())
+                    || (in_theirs && place(t, &b.theirs, theirs_end).is_none());
+                // A side it does not hold is evidence against it.
+                let missing = usize::from(!in_ours) + usize::from(!in_theirs);
                 let both = c.ours.change.is_changed() && c.theirs.change.is_changed();
-                (full, !both, i < last, i)
+                Some((missing, full, !both, i < last, i))
             })
-            .map(|(i, _, _)| i)
+            .min()
+            .map(|(.., i)| i)
     }
 
     /// Fill each entity entry's callers: the other named entities whose ours
@@ -759,25 +793,19 @@ fn overlaps(entity: Option<&str>, side: &str) -> bool {
     substantive(inner)
 }
 
-/// How many blocks with this `side` the entity's text can hold: the copies
-/// of the side in it, or 1 when the side holds the whole entity; 0 when they
-/// don't overlap.
-fn copies(entity: Option<&str>, side: &str) -> usize {
+/// Where a block's `side` ends in the entity's trimmed text, at its first
+/// copy at or after byte `from`. A side that holds the whole entity takes
+/// all of it, so only from its start. `None` when it has no such place, or
+/// they don't overlap.
+fn place(entity: Option<&str>, side: &str, from: usize) -> Option<usize> {
     if !overlaps(entity, side) {
-        return 0;
+        return None;
     }
-    let (e, s) = (entity.unwrap_or_default().trim(), side.trim());
-    e.matches(s).count().max(1)
-}
-
-/// How many copies of `side` an earlier block's same side holds, ignoring
-/// surrounding blank space; 0 for an empty side.
-fn held(earlier: &str, side: &str) -> usize {
-    let s = side.trim();
-    if s.is_empty() {
-        return 0;
+    let (e, s) = (entity?.trim(), side.trim());
+    if e.contains(s) {
+        return Some(from + e.get(from..)?.find(s)? + s.len());
     }
-    earlier.matches(s).count()
+    (from == 0).then_some(e.len())
 }
 
 /// The identifier an entity name binds: `Class.method` -> `method`,
@@ -971,21 +999,88 @@ mod tests {
         }
     }
 
+    /// Bead yonk-u9e3g: theirs' side of `g`'s block is also in `f`, but
+    /// ours' side is only in `g`.
     #[test]
-    fn copies_counts_room_for_a_block() {
-        for (entity, side, want) in [
-            (Some("a\nxyz\nb\nxyz\n"), "xyz\n", 2),
-            (Some("a\nxyz\n"), "xyz\n", 1),
-            (Some("xyz"), "  xyz\ny\n", 1),
-            (Some("a\n}\n"), "}\n", 0),
-            (Some("f()\n}\n"), "  })\n", 0),
-            (Some("x"), "x = 1\n", 0),
-            (Some("a = 10\n"), "a = 10\n", 1),
-            (Some("a\n"), "x\n", 0),
-            (None, "x\n", 0),
-            (Some("a\n"), "\n", 0),
+    fn a_block_goes_to_the_entity_that_holds_both_its_sides() {
+        let b = "def f(x):\n    a = 1\n    b = 1\n    return x\n\n\ndef g(x):\n    a = 1\n    b = 1\n    return x\n";
+        let o = b
+            .replace("b = 1", "b = 10")
+            .replace("def g(x):\n    a = 1", "def g(x):\n    a = 10");
+        let t = b.replace("b = 1", "b = 11");
+        for style in [ConflictStyle::Merge, ConflictStyle::Diff3] {
+            let (merged, p) = packet_for("both.py", b, &o, &t, style, 0);
+            let names: Vec<_> = p.conflicts.iter().map(|c| c.entity.as_deref()).collect();
+            assert_eq!(names, [Some("f"), Some("g")], "{style:?}\n{merged}");
+        }
+    }
+
+    /// Bead yonk-u9e3g: only one version ends in a newline, so the last
+    /// function's block also holds its last lines and is no copy of the
+    /// block already tied to `f`.
+    #[test]
+    fn overlapping_blocks_in_two_entities_get_their_own_names() {
+        let body = |vals: [u8; 3]| {
+            let [a, b, c] = vals;
+            format!("    a = {a}\n    b = {b}\n    c = {c}\n    return h()\n")
+        };
+        let file =
+            |f: [u8; 3], g: [u8; 3]| format!("def f():\n{}\n\ndef g():\n{}", body(f), body(g));
+        // [base, ours, theirs] of `f`, then of `g`.
+        let same = [[1, 1, 1], [1, 1, 2], [1, 1, 3]];
+        let cases = [
+            // `g`'s block: `c`, `return`, or the same as `f`'s.
+            ("longer", same, same),
+            // `f`'s block: `b`, `c`. `g`'s: `c`, `return`.
+            ("partial", [[1, 1, 1], [1, 2, 2], [1, 3, 3]], same),
+        ];
+        for (what, f, g) in cases {
+            for style in [ConflictStyle::Merge, ConflictStyle::Diff3] {
+                for newlines in 0..8 {
+                    let [b, o, t] = [0, 1, 2].map(|v| {
+                        let mut s = file(f[v], g[v]);
+                        if newlines & (1 << v) == 0 {
+                            s.pop();
+                        }
+                        s
+                    });
+                    let (merged, p) = packet_for("n.py", &b, &o, &t, style, 0);
+                    let got: Vec<_> = p
+                        .conflicts
+                        .iter()
+                        .map(|c| (c.entity.as_deref(), c.lines.len()))
+                        .collect();
+                    let want = [(Some("f"), 1), (Some("g"), 1)];
+                    assert_eq!(got, want, "{what} {style:?} {newlines}\n{merged}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn place_finds_the_next_copy_of_a_side() {
+        for (entity, side, from, want) in [
+            (Some("a\nxyz\nb\nxyz\n"), "xyz\n", 0, Some(5)),
+            (Some("a\nxyz\nb\nxyz\n"), "xyz\n", 5, Some(11)),
+            (Some("a\nxyz\nb\nxyz\n"), "xyz\n", 11, None),
+            // Overlaps what is taken.
+            (Some("a\nxyz\nend\n"), "xyz\nend\n", 5, None),
+            // The side holds the whole entity.
+            (Some("xyz"), "  xyz\ny\n", 0, Some(3)),
+            (Some("xyz"), "  xyz\ny\n", 3, None),
+            (Some("a\n}\n"), "}\n", 0, None),
+            (Some("f()\n}\n"), "  })\n", 0, None),
+            (Some("x"), "x = 1\n", 0, None),
+            (Some("a = 10\n"), "a = 10\n", 0, Some(6)),
+            (Some("a\n"), "x\n", 0, None),
+            (None, "x\n", 0, None),
+            (Some("a\n"), "\n", 0, None),
         ] {
-            assert_eq!(copies(entity, side), want, "{entity:?} {side:?}");
+            assert_eq!(
+                place(entity, side, from),
+                want,
+                "{entity:?} {side:?} {from}"
+            );
         }
     }
 
@@ -1236,6 +1331,50 @@ mod tests {
         let c = &p.conflicts[0];
         assert_eq!((c.entity.as_deref(), c.kind.as_str()), (None, "lines"));
         assert_eq!(c.ours.as_deref(), Some("    a = 10\n"));
+    }
+
+    /// Bead yonk-u9e3g: the merge ends a side that has no final newline
+    /// with one, so the marker starts its own line. The packet's texts are
+    /// the versions' own, without it.
+    #[test]
+    fn a_side_without_a_final_newline_keeps_its_exact_text() {
+        let py = |v: &str| format!("def f(x):\n    a = 1\n    return {v}");
+        // (path, [base, ours, theirs], [base, ours, theirs] of the entry)
+        let cases: [(&str, [String; 3], [String; 3]); 5] = [
+            (
+                "none.txt",
+                ["a\nb", "a\né", "a\ny"].map(str::to_owned),
+                ["b", "é", "y"].map(str::to_owned),
+            ),
+            (
+                "crlf.txt",
+                ["a\r\nb", "a\r\né", "a\r\ny"].map(str::to_owned),
+                ["b", "é", "y"].map(str::to_owned),
+            ),
+            (
+                "theirs-ends-in-newline.txt",
+                ["a\nb", "a\nx", "a\ny\n"].map(str::to_owned),
+                ["b", "x", "y\n"].map(str::to_owned),
+            ),
+            (
+                "all-end-in-newlines.txt",
+                ["a\nb\n", "a\nx\n", "a\ny\n"].map(str::to_owned),
+                ["b\n", "x\n", "y\n"].map(str::to_owned),
+            ),
+            // Only ours fails to parse: its text is its side of the block.
+            (
+                "ours-unparsed.py",
+                [py("x"), py("(x"), py("x + 2")],
+                [py("x"), "    return (x".to_owned(), py("x + 2")],
+            ),
+        ];
+        for (path, [b, o, t], want) in cases {
+            let (merged, p) = packet_for(path, &b, &o, &t, ConflictStyle::Diff3, 0);
+            assert_eq!(p.conflicts.len(), 1, "{path}: {merged}\n{p:#?}");
+            let c = p.conflicts[0].clone();
+            assert_eq!(c.entity.is_some(), path.ends_with(".py"), "{path}");
+            assert_eq!([c.base, c.ours, c.theirs], want.map(Some), "{path}");
+        }
     }
 
     #[test]
