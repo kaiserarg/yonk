@@ -51,6 +51,9 @@ enum Use {
     GlobalList,
     GlobalLambda,
     ComputedMethod,
+    // Go: the import is only the package of a type.
+    TypeVar,
+    TypeLiteral,
 }
 use Use::*;
 
@@ -83,9 +86,7 @@ fn files(control: bool) -> impl Strategy<Value = File> {
                 // ignore scope), so those controls are left out. Go has no
                 // import that binds a removed function or constant again.
                 let choices: &[Use] = match (control, target, path) {
-                    // A type-only use (var x codec.T) is still missed by
-                    // checks::identifiers before the unbound scan runs.
-                    (false, Import, "x.go") => &[Member],
+                    (false, Import, "x.go") => &[Member, TypeVar, TypeLiteral],
                     // The last shapes of each are drawn for definitions only.
                     (false, Import, "x.ts") => &[Call, Member, List, Argument, ExpressionName],
                     (false, Import, "x.py") => {
@@ -240,6 +241,8 @@ impl File {
             }
             // The parameter doesn't reach the method's computed name.
             ComputedMethod => format!("class C {{\n        [{real}]({n}) {{}}\n    }}"),
+            TypeVar => format!("var x {n}.T"),
+            TypeLiteral => format!("g({n}.T{{}})"),
             Call => format!("{n}(1)"),
             Member => format!("{n}.Enc(1)"),
             Argument | Rebind => format!("g({n})"),
@@ -500,6 +503,8 @@ fn generator_reaches_the_rule() {
                             | GlobalList
                             | GlobalLambda
                             | ComputedMethod
+                            | TypeVar
+                            | TypeLiteral
                     ) {
                         // Drawn for another language: counted below.
                         f.usage = Call
@@ -568,6 +573,37 @@ fn generator_reaches_reads_beside_a_local() {
         GlobalLambda,
         ComputedMethod,
     ] {
+        assert!(seen.contains(&usage), "{usage:?}");
+    }
+}
+
+#[test]
+fn generator_reaches_type_only_uses() {
+    let mut runner = TestRunner::new(config());
+    for usage in [TypeVar, TypeLiteral] {
+        for rename in [false, true] {
+            for noise in [0, 4, 8] {
+                for site in 2..=5 {
+                    let mut f = files(false).new_tree(&mut runner).unwrap().current();
+                    (f.path, f.target, f.usage) = ("x.go", Import, usage);
+                    (f.rename, f.noise, f.site) = (rename, noise, site);
+                    // An import added beside the removed one conflicts in git.
+                    f.extra = false;
+                    let [b, o, t] = f.versions();
+                    assert!(
+                        merge_lines(&b, &o, &t, &Default::default()).is_clean(),
+                        "{f:?}"
+                    );
+                    f.check(false);
+                }
+            }
+        }
+    }
+    // And the random choice picks each of them.
+    let seen: Vec<Use> = (0..512)
+        .map(|_| files(false).new_tree(&mut runner).unwrap().current().usage)
+        .collect();
+    for usage in [TypeVar, TypeLiteral] {
         assert!(seen.contains(&usage), "{usage:?}");
     }
 }

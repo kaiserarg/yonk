@@ -625,6 +625,10 @@ struct Scan<'a> {
     counts: HashMap<&'a str, usize>,
     /// Counts of bare uses only ([`bare_use`]): no member or key names.
     bare: HashMap<&'a str, usize>,
+    /// Go: packages of qualified types (`codec.T`), by name, which `counts`
+    /// and `bare` leave out. Such a name is always an import, never a
+    /// definition, so only [`broken_imports`] reads this (bead yonk-mofj4).
+    packages: HashMap<&'a str, usize>,
     /// Names its imports bind (file-scoped).
     imported: HashSet<&'a str>,
     /// Members it declares that are not entities: Go struct fields and
@@ -647,6 +651,14 @@ impl<'a> FileAnalysis<'a> {
     /// if the scan failed.
     fn bare_refs(&self, v: usize, name: &str) -> Option<usize> {
         self.scan(v).map(|s| s.bare.get(name).copied().unwrap_or(0))
+    }
+
+    /// How often version `v` names `name` as the package of a qualified Go
+    /// type (`name.T`), which [`refs`](Self::refs) and
+    /// [`bare_refs`](Self::bare_refs) leave out. `None` if the scan failed.
+    fn package_refs(&self, v: usize, name: &str) -> Option<usize> {
+        self.scan(v)
+            .map(|s| s.packages.get(name).copied().unwrap_or(0))
     }
 
     /// The Go struct fields and interface methods version `v` declares;
@@ -800,6 +812,7 @@ fn identifiers<'a>(lang: Language, tree: &Tree, src: &'a str) -> Option<Scan<'a>
     let pack = lang.pack()?;
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut bare: HashMap<&str, usize> = HashMap::new();
+    let mut packages: HashMap<&str, usize> = HashMap::new();
     let mut imported = Vec::new();
     let mut members = HashSet::new();
     walk(tree, |node| {
@@ -809,6 +822,16 @@ fn identifiers<'a>(lang: Language, tree: &Tree, src: &'a str) -> Option<Scan<'a>
                 if bare_use(node) {
                     *bare.entry(name).or_insert(0) += 1;
                 }
+            }
+        }
+        // Not every `package_identifier`: the `package p` clause and an
+        // import's alias are no uses.
+        if lang == Language::Go && node.kind() == "qualified_type" {
+            if let Some(name) = node
+                .child_by_field_name("package")
+                .and_then(|p| src.get(p.byte_range()))
+            {
+                *packages.entry(name).or_insert(0) += 1;
             }
         }
         imports::bindings(lang, node, src, &mut imported);
@@ -829,6 +852,7 @@ fn identifiers<'a>(lang: Language, tree: &Tree, src: &'a str) -> Option<Scan<'a>
     Some(Scan {
         counts,
         bare,
+        packages,
         imported: imported.into_iter().collect(),
         members,
     })
@@ -1138,6 +1162,9 @@ fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
 /// ambient there, not lost, and is not reported. Only a side whose import
 /// statements differ from base's is scanned.
 ///
+/// In Go, the package of a qualified type (`var x codec.T`) is a use too,
+/// counted apart from the other identifiers (see [`Scan`]).
+///
 /// With `rebound` (bead yonk-js91, nest 5d1b19b sse-stream.spec.ts), it is
 /// reported when the other side added bare uses of the name: those were
 /// written against the import (chai's `expect(x).to.equal(y)`), and the
@@ -1173,9 +1200,13 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
             .collect();
         names.sort_unstable();
         for name in names {
-            let (Some(uses), Some(own), Some(own_bare)) =
-                (f.refs(MERGED, name), f.refs(x, name), f.bare_refs(x, name))
-            else {
+            let (Some(uses), Some(own), Some(own_bare), Some(pkg), Some(own_pkg)) = (
+                f.refs(MERGED, name),
+                f.refs(x, name),
+                f.bare_refs(x, name),
+                f.package_refs(MERGED, name),
+                f.package_refs(x, name),
+            ) else {
                 continue;
             };
             // The removing side still uses the name without importing or
@@ -1185,11 +1216,15 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
             // matches the merge's own filter (`merge::unbound::lost`). Only
             // bare uses count (bead yonk-mvsb): a property `obj.expect` or a
             // key `expect: 1` doesn't use the name.
-            if own_bare > 0 && !(rebound && added_bare(f, y, name)) {
+            if own_bare + own_pkg > 0 && !(rebound && added_bare(f, y, name)) {
                 continue;
             }
-            if uses > own {
-                let extra = uses - own;
+            // Added package uses count even when the merge lost as many
+            // unrelated ones (a field `j.codec` the other side dropped).
+            let extra = (uses + pkg)
+                .saturating_sub(own + own_pkg)
+                .max(pkg.saturating_sub(own_pkg));
+            if extra > 0 {
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
@@ -1208,13 +1243,16 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
     }
 }
 
-/// Whether version `v` uses `name` bare more often than base does. A failed
-/// scan counts as yes: unknown is never trusted clean.
+/// Whether version `v` uses `name` bare, or as the package of a Go type,
+/// more often than base does. A failed scan counts as yes: unknown is never
+/// trusted clean.
 fn added_bare(f: &FileAnalysis, v: usize, name: &str) -> bool {
-    match (f.bare_refs(BASE, name), f.bare_refs(v, name)) {
+    let more = |base: Option<usize>, side: Option<usize>| match (base, side) {
         (Some(base), Some(side)) => side > base,
         _ => true,
-    }
+    };
+    more(f.bare_refs(BASE, name), f.bare_refs(v, name))
+        || more(f.package_refs(BASE, name), f.package_refs(v, name))
 }
 
 /// Whether `text` contains `name` as a whole word (not inside a longer
@@ -1646,5 +1684,196 @@ mod parallel_tests {
                 v.len()
             );
         }
+    }
+}
+
+/// A removed Go import still used as the package of a type (bead yonk-mofj4).
+#[cfg(test)]
+mod go_type_use_tests {
+    use super::*;
+    use crate::line::merge_lines;
+    use crate::{merge_files, MergeOptions, MergeOutcome};
+
+    /// Each way to add a use of `codec` that is only a type.
+    const ADDITIONS: [&str; 6] = [
+        "var x codec.T\n",
+        "func h(c codec.T) {}\n",
+        "func h() codec.T { panic(0) }\n",
+        "type S struct {\n\tc codec.T\n}\n",
+        "type S struct {\n\tcodec.T\n}\n",
+        "var x = codec.T{}\n",
+    ];
+    const W: &str = "func w() { codec.R() }\n";
+    const CODEC: &str = "\"x/codec\"";
+    const SHADOW: &str = "func shadow(codec func(int)) { codec(1) }\n";
+
+    /// Imports of `fmt` and each of `specs`, in a block or one by one.
+    fn imports(grouped: bool, specs: &[&str]) -> String {
+        let all = std::iter::once("\"fmt\"").chain(specs.iter().copied());
+        if grouped {
+            let lines: String = all.map(|s| format!("\t{s}\n")).collect();
+            format!("import (\n{lines})\n")
+        } else {
+            all.map(|s| format!("import {s}\n")).collect()
+        }
+    }
+
+    /// Functions neither side touches.
+    fn untouched() -> String {
+        (0..3)
+            .map(|i| format!("\nfunc f{i}() {{\n\tfmt.Println({i})\n\tfmt.Print({i})\n}}\n"))
+            .collect()
+    }
+
+    /// A file with `w` last, so `add` comes right after it (adjacent), or
+    /// first, with [`untouched`] functions between them (distant).
+    fn file(distant: bool, imports: &str, w: &str, add: &str) -> String {
+        if distant {
+            format!("package p\n\n{imports}\n{w}{}\n{add}", untouched())
+        } else {
+            format!("package p\n\n{imports}\nfunc f() {{ fmt.Println() }}\n\n{w}{add}")
+        }
+    }
+
+    fn merge(b: &str, o: &str, t: &str) -> MergeOutcome {
+        merge_files(Path::new("x.go"), b, o, t, &MergeOptions::default()).unwrap()
+    }
+
+    /// Merge in both side orders; `f` checks each outcome.
+    fn both(b: &str, removed: &str, added: &str, f: impl Fn(MergeOutcome)) {
+        f(merge(b, removed, added));
+        f(merge(b, added, removed));
+    }
+
+    fn git_is_clean(b: &str, o: &str, t: &str) -> bool {
+        merge_lines(b, o, t, &Default::default()).is_clean()
+    }
+
+    #[test]
+    fn a_type_use_of_a_removed_import_conflicts() {
+        for add in ADDITIONS {
+            for distant in [false, true] {
+                for grouped in [false, true] {
+                    let with = imports(grouped, &[CODEC]);
+                    let base = file(distant, &with, W, "");
+                    let removed = file(distant, &imports(grouped, &[]), "", "");
+                    let added = file(distant, &with, W, add);
+                    if distant {
+                        assert!(git_is_clean(&base, &removed, &added), "{add}");
+                        assert!(git_is_clean(&base, &added, &removed), "{add}");
+                    }
+                    both(&base, &removed, &added, |r| {
+                        assert!(
+                            r.conflicts() > 0,
+                            "distant {distant}, grouped {grouped}:\n{}",
+                            r.text()
+                        );
+                    });
+                }
+            }
+        }
+    }
+
+    /// The package clause is no use of the name, and a parameter of that
+    /// name on the removing side doesn't hide the break.
+    #[test]
+    fn the_package_clause_and_a_shadow_do_not_hide_it() {
+        for add in ADDITIONS {
+            for grouped in [false, true] {
+                let with = imports(grouped, &[CODEC]);
+                let make = |imports: &str, w: &str, add: &str| {
+                    file(true, imports, &format!("{w}{SHADOW}"), add).replacen(
+                        "package p",
+                        "package codec",
+                        1,
+                    )
+                };
+                let base = make(&with, W, "");
+                let removed = make(&imports(grouped, &[]), "", "");
+                let added = make(&with, W, add);
+                both(&base, &removed, &added, |r| {
+                    assert!(r.conflicts() > 0, "grouped {grouped}:\n{}", r.text());
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_or_replaced_import_stays_clean() {
+        for add in ADDITIONS {
+            for grouped in [false, true] {
+                let with = imports(grouped, &[CODEC]);
+                let base = file(true, &with, W, "");
+                let added = file(true, &with, W, add);
+                for (spec, w) in [(CODEC, ""), ("codec \"y/codec2\"", W)] {
+                    let removed = file(true, &imports(grouped, &[spec]), w, "");
+                    both(&base, &removed, &added, |r| {
+                        assert_eq!(r.conflicts(), 0, "{}", r.text());
+                        assert!(r.text().contains(spec), "{}", r.text());
+                        assert!(r.text().contains(add), "{}", r.text());
+                    });
+                }
+            }
+        }
+    }
+
+    /// `x/go-codec` still binds `codec`, which only the removing side's own
+    /// type use shows.
+    #[test]
+    fn a_name_the_removing_side_still_uses_as_a_type_stays_clean() {
+        for add in ADDITIONS {
+            for grouped in [false, true] {
+                let with = imports(grouped, &[CODEC]);
+                let own = "var y codec.T\n";
+                let base = file(true, &with, own, "");
+                let moved = file(true, &imports(grouped, &["\"x/go-codec\""]), own, "");
+                let added = file(true, &with, own, add);
+                both(&base, &moved, &added, |r| {
+                    assert_eq!(r.conflicts(), 0, "{}", r.text());
+                });
+            }
+        }
+    }
+
+    fn broken(b: &str, o: &str, t: &str, merged: &str) -> Vec<(String, Option<MergeSide>)> {
+        check(Language::Go, b, o, t, merged)
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::BrokenReference)
+            .map(|f| (f.symbol, f.side))
+            .collect()
+    }
+
+    #[test]
+    fn check_reports_the_type_use() {
+        for add in ADDITIONS {
+            let with = imports(true, &[CODEC]);
+            let without = imports(true, &[]);
+            let base = file(false, &with, W, "");
+            let removed = file(false, &without, "", "");
+            let added = file(false, &with, W, add);
+            let merged = file(false, &without, "", add);
+            let by = |side| vec![("codec".to_string(), Some(side))];
+            assert_eq!(
+                broken(&base, &removed, &added, &merged),
+                by(MergeSide::Ours)
+            );
+            assert_eq!(
+                broken(&base, &added, &removed, &merged),
+                by(MergeSide::Theirs)
+            );
+        }
+    }
+
+    /// The package of a type is never a deleted method of the same name.
+    #[test]
+    fn check_does_not_blame_a_deleted_method() {
+        let with = imports(true, &[CODEC]);
+        let method = "type S int\n\nfunc (s S) codec() {}\n";
+        let base = file(false, &with, &format!("{W}{method}"), "");
+        let ours = file(false, &with, &format!("{W}type S int\n"), "");
+        let theirs = file(false, &with, &format!("{W}{method}"), ADDITIONS[0]);
+        let merged = file(false, &with, &format!("{W}type S int\n"), ADDITIONS[0]);
+        assert_eq!(broken(&base, &ours, &theirs, &merged), []);
+        assert_eq!(broken(&base, &theirs, &ours, &merged), []);
     }
 }
