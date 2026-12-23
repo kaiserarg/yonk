@@ -1340,8 +1340,8 @@ end_of_record
     }
 
     // ---- Go: a registry filled from a package variable --------------------
-    // (The static map follows `init()`, but not an ordinary `var X = f()`
-    // that no test names.)
+    // (The static map follows the registration, but not the program the
+    // test runs in a child process.)
 
     const GO_REPO: &[(&str, &str)] = &[
         ("go.mod", "module example.com/m\n\ngo 1.22\n"),
@@ -1356,11 +1356,16 @@ end_of_record
         ),
         (
             "app/app_test.go",
-            "package app\n\nimport (\n\t\"testing\"\n\n\t_ \"example.com/m/plugins\"\n\t\"example.com/m/registry\"\n)\n\nfunc TestHello(t *testing.T) {\n\tif registry.Get(\"hello\")() != \"hi\" {\n\t\tt.Fatal(\"hello\")\n\t}\n}\n",
+            "package app\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\nfunc TestHello(t *testing.T) {\n\tout, err := exec.Command(\"go\", \"run\", \"../cmd/hello\").Output()\n\tif err != nil || string(out) != \"hi\" {\n\t\tt.Fatal(\"hello\")\n\t}\n}\n",
+        ),
+        (
+            "cmd/hello/main.go",
+            "package main\n\nimport (\n\t\"fmt\"\n\n\t_ \"example.com/m/plugins\"\n\t\"example.com/m/registry\"\n)\n\nfunc main() {\n\tfmt.Print(registry.Get(\"hello\")())\n}\n",
         ),
     ];
 
-    /// `go test -coverpkg=./... -coverprofile` for package `app`.
+    /// Coverage of the program package `app`'s test runs, as
+    /// `go tool covdata textfmt` prints it.
     const GO_PROFILE: &str = "\
 mode: set
 example.com/m/plugins/plugins.go:5.20,7.2 1 1

@@ -1232,16 +1232,22 @@ fn code_that_runs_unnamed_is_reached() {
             "func TestA(t *testing.T) { _ = X }\n",
             &[A, B],
         ),
-        // Not widened: only the test that names it.
         (
             "plain var",
             "var X = F()\n",
             "func TestA(t *testing.T) { _ = X }\n",
-            &[A],
+            &[A, B],
         ),
         (
             "plain group",
             "var (\n\ta = 0\n\tX = F()\n)\n",
+            "func TestA(t *testing.T) { _ = X }\n",
+            &[A, B],
+        ),
+        // Not widened: only the test that names it.
+        (
+            "var without a call",
+            "var X = F\n",
             "func TestA(t *testing.T) { _ = X }\n",
             &[A],
         ),
