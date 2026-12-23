@@ -13,12 +13,13 @@
 //! * Only files changed since the base count: committed, staged, unstaged
 //!   and untracked, read from disk.
 //! * Of those, a function is added when it is not unchanged (same name and
-//!   exact fingerprint in the base version of its file) and not moved: a
-//!   function whose exact fingerprint belonged to a base function that no
-//!   longer exists under that name in that file, in any changed file (a
-//!   rename in place, or a move to another file), is not new code; nor is
-//!   one with that base function's name and a similar fingerprint (moved
-//!   and lightly edited, [`MOVE_SIMILARITY`]).
+//!   exact fingerprint in the base version of its file) and not moved. A
+//!   base function is gone when that name with that body left its file, and
+//!   it excuses one function with its exact fingerprint in any changed file
+//!   (a rename in place, or a move to another file); a second copy is new
+//!   code. A function with a gone function's name and a similar fingerprint
+//!   (moved and lightly edited, [`MOVE_SIMILARITY`]) is not new either,
+//!   unless the old name is still in its file or an exact copy is the move.
 //!
 //! Base blobs and clean tracked files go through the fingerprint cache.
 
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::cache::{Cache, CachedFn, Prints};
-use super::scan::{changed_fns, git, prints_of, read_blobs, split_z, ScanError, MAX_FILE_BYTES};
+use super::scan::{git, prints_of, read_blobs, split_z, ScanError, MAX_FILE_BYTES};
 use crate::Language;
 
 /// Base refs tried in order.
@@ -198,55 +199,96 @@ fn from_disk(top: &Path, path: &str) -> Option<Prints> {
 /// name shares far less (about 0.05 in the tests) and stays new code.
 pub const MOVE_SIMILARITY: f64 = 0.5;
 
+/// What makes two functions exact copies: [`super::Fingerprint::exact`] and
+/// the token count.
+type Key = (u64, u32);
+
+fn key(f: &CachedFn) -> Key {
+    (f.print.exact, f.print.tokens)
+}
+
 /// `(path, name, start_line)` of the functions of `files` that are new or
-/// changed: [`changed_fns`] per file, minus moves. A base function "gone"
-/// from its file (no function of that name there now) may have moved or
-/// been renamed, possibly across files; a changed function is its move when
-/// it has the gone function's exact fingerprint, or its name and a
-/// similarity of at least [`MOVE_SIMILARITY`] (moved and lightly edited).
+/// changed. A function the base version of its file has under the same name
+/// with the same exact fingerprint is unchanged. A base function left over
+/// is "gone": that name with that body left the file. It moved or was
+/// renamed, possibly across files, when a changed function has its exact
+/// fingerprint; it excuses one such function, so any further copy is new.
+/// When no function of its name is left in its file and no exact copy used
+/// it up, it also excuses functions of its name with a similarity of at
+/// least [`MOVE_SIMILARITY`] (moved and lightly edited).
+///
+/// The answer does not depend on the order of `files`.
 pub fn added_fns(files: &[ChangedFile]) -> HashSet<(String, String, u32)> {
-    let empty: Vec<CachedFn> = Vec::new();
-    let mut gone: HashSet<(u64, u32)> = HashSet::new();
+    let mut candidates: HashMap<Key, Vec<(&str, &CachedFn)>> = HashMap::new();
+    let mut gone: HashMap<Key, Vec<(&str, &str)>> = HashMap::new();
     let mut gone_by_name: HashMap<&str, Vec<&super::Fingerprint>> = HashMap::new();
     for f in files {
-        let here_names: HashSet<&str> = f
-            .here
-            .as_deref()
-            .unwrap_or(&empty)
-            .iter()
-            .map(|g| g.name.as_str())
-            .collect();
-        for g in f.base.as_deref().unwrap_or(&empty) {
-            if !here_names.contains(g.name.as_str()) {
-                gone.insert((g.print.exact, g.print.tokens));
-                gone_by_name
-                    .entry(g.name.as_str())
-                    .or_default()
-                    .push(&g.print);
+        let path = f.path.as_str();
+        let base = f.base.as_deref().map_or(&[][..], Vec::as_slice);
+        let here = f.here.as_deref().map_or(&[][..], Vec::as_slice);
+        let mut left: HashMap<(&str, Key), usize> = HashMap::new();
+        for g in base {
+            *left.entry((g.name.as_str(), key(g))).or_default() += 1;
+        }
+        let mut here_names: HashSet<&str> = HashSet::new();
+        for g in here {
+            here_names.insert(g.name.as_str());
+            match left.get_mut(&(g.name.as_str(), key(g))) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => candidates.entry(key(g)).or_default().push((path, g)),
+            }
+        }
+        for g in base {
+            let name = g.name.as_str();
+            match left.get_mut(&(name, key(g))) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => continue,
+            }
+            gone.entry(key(g)).or_default().push((path, name));
+            if !here_names.contains(name) {
+                gone_by_name.entry(name).or_default().push(&g.print);
             }
         }
     }
-    let moved = |g: &CachedFn| {
-        gone.contains(&(g.print.exact, g.print.tokens))
-            || gone_by_name.get(g.name.as_str()).is_some_and(|olds| {
-                olds.iter()
-                    .any(|old| super::similarity(old, &g.print) >= MOVE_SIMILARITY)
+
+    // Exact moves and renames: each gone function excuses one, the likeliest
+    // first (still in its file, then still under its name).
+    let mut spent: HashSet<Key> = HashSet::new();
+    let mut rest: Vec<(&str, &CachedFn)> = Vec::new();
+    for (k, mut group) in candidates {
+        if let Some(from) = gone.get(&k) {
+            group.sort_by_key(|&(path, g)| {
+                let name = g.name.as_str();
+                (
+                    !from.iter().any(|&(p, _)| p == path),
+                    !from.iter().any(|&(_, n)| n == name),
+                    path,
+                    g.lines.0,
+                    name,
+                )
+            });
+            if group.len() >= from.len() {
+                spent.insert(k);
+            }
+            rest.extend(group.into_iter().skip(from.len()));
+        } else {
+            rest.extend(group);
+        }
+    }
+
+    // Moves with light edits, then what is left is new.
+    let edited_move = |g: &CachedFn| {
+        gone_by_name.get(g.name.as_str()).is_some_and(|olds| {
+            olds.iter().any(|old| {
+                !spent.contains(&(old.exact, old.tokens))
+                    && super::similarity(old, &g.print) >= MOVE_SIMILARITY
             })
+        })
     };
-    let mut out = HashSet::new();
-    for f in files {
-        let Some(here) = f.here.as_deref() else {
-            continue;
-        };
-        let base = f.base.as_deref().unwrap_or(&empty);
-        for i in changed_fns(base, here) {
-            let g = &here[i];
-            if !moved(g) {
-                out.insert((f.path.clone(), g.name.clone(), g.lines.0));
-            }
-        }
-    }
-    out
+    rest.into_iter()
+        .filter(|(_, g)| !edited_move(g))
+        .map(|(path, g)| (path.to_string(), g.name.clone(), g.lines.0))
+        .collect()
 }
 
 #[cfg(test)]
@@ -283,6 +325,13 @@ mod tests {
         let edited = SUM.replace("t += x;", "t += x * 2;");
         // One statement added to the larger `chunk`.
         let tweaked = CHUNK.replace("  return out;", "  out.reverse();\n  return out;");
+        let chain = format!(
+            "{}\n{}",
+            CHUNK.replace("chunk", "sum"),
+            SUM.replace("sum", "total")
+        );
+        let above = format!("{REWRITTEN}\n{SUM}");
+        let twice = format!("{SUM}\n{SUM}");
         // (files changed since the base, functions added)
         let cases: Vec<(Vec<ChangedFile>, Vec<&str>)> = vec![
             // Nothing changed.
@@ -359,6 +408,41 @@ mod tests {
                 vec![
                     file("a.ts", Some(&both), Some(&both)),
                     file("b.ts", None, Some(&tweaked)),
+                ],
+                vec!["b.ts::chunk"],
+            ),
+            // A chain of renames in place: `sum` still exists by name, but
+            // its body is now called `total` (yonk-ht72o).
+            (vec![file("a.ts", Some(&both), Some(&chain))], vec![]),
+            // New code above an old function of the same name, which the
+            // parser now calls `sum#2` (yonk-ht72o).
+            (
+                vec![file("a.ts", Some(SUM), Some(&above))],
+                vec!["a.ts::sum"],
+            ),
+            // Moved and copied: one of the two is new (yonk-ht72o).
+            (
+                vec![
+                    file("a.ts", Some(SUM), None),
+                    file("b.ts", None, Some(SUM)),
+                    file("c.ts", None, Some(SUM)),
+                ],
+                vec!["c.ts::sum"],
+            ),
+            // The same within one file.
+            (
+                vec![
+                    file("a.ts", Some(SUM), None),
+                    file("b.ts", None, Some(&twice)),
+                ],
+                vec!["b.ts::sum#2"],
+            ),
+            // Moved, and an edited copy of it elsewhere: the copy is new.
+            (
+                vec![
+                    file("a.ts", Some(CHUNK), None),
+                    file("b.ts", None, Some(&tweaked)),
+                    file("c.ts", None, Some(CHUNK)),
                 ],
                 vec!["b.ts::chunk"],
             ),
