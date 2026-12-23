@@ -161,7 +161,8 @@ pub(super) fn lost<'a>(
                     };
                 }
             }
-            // In Rust, `a::n`, a local or a generic is no use of the lost import.
+            // In Rust and Java, a qualified `n`, a local or a generic is no use
+            // of the lost import.
             let lost_import = || {
                 let [used, own] = [3 - v, v].map(|v| (&parsed[v].tree, texts[v]));
                 crate::checks::lost_uses(lang, used, own, n).is_some_and(|n| n > 0)

@@ -21,6 +21,11 @@
 //!   name, so a finding there also needs a use nothing nearer binds
 //!   ([`used_free`]), and only such a use on the removing side shows that the
 //!   name is bound without the import ([`lost_uses`]).
+//! - Java: `import a.b.C;` binds `C` and `import static a.B.m;` binds `m`; a
+//!   wildcard binds nothing by name. Neither does an import from `java.lang`
+//!   or the file's own package, whose types resolve without it. The two rules
+//!   for Rust uses hold here too, and a file that keeps a wildcard import has
+//!   no finding: it may bind any name.
 
 use crate::Language;
 use tree_sitter::{Node, Tree};
@@ -30,6 +35,13 @@ pub(super) fn bindings<'a>(lang: Language, node: Node, src: &'a str, out: &mut V
     if lang.name() == "rust" {
         if node.kind() == "use_declaration" {
             rust_use(node, src, false, out);
+        }
+        return;
+    }
+    if lang.name() == "java" {
+        if node.kind() == "import_declaration" && !java_implicit(node, src) {
+            let name = java_import(node).and_then(|n| src.get(n.byte_range()));
+            out.extend(name.filter(|t| is_ident(t)));
         }
         return;
     }
@@ -326,42 +338,61 @@ fn rust_use<'a>(decl: Node, src: &'a str, crates: bool, out: &mut Vec<&'a str>) 
     }
 }
 
-/// What a Rust name is looked up as: a local never hides a type or module
-/// of its name, nor a generic parameter a value.
+/// What a Rust or Java name is looked up as: a local never hides a type or
+/// module of its name, nor a generic parameter a value.
 #[derive(Clone, Copy, PartialEq)]
 enum Space {
     /// A type, or the first segment of a path (`codec::run()`).
     Type,
     Value,
+    /// Rust only.
     Macro,
+    /// Java only: a method called without a receiver (`run()`).
+    Method,
 }
+
+/// How many [`Space`]s there are.
+const SPACES: usize = 4;
 
 /// Whether the code in `tree` uses `name` where nothing nearer than the
 /// file's imports binds it: a local, a parameter, a generic, an item of the
-/// same block or file, or a glob import. Always true outside Rust, which is not
-/// analyzed here. When unsure this is true: a break that goes unreported is
-/// worse than a needless conflict.
+/// same block or file, or a glob import. Always true outside Rust and Java,
+/// which are not analyzed here. When unsure this is true: a break that goes
+/// unreported is worse than a needless conflict.
 pub(super) fn used_free(lang: Language, tree: &Tree, src: &str, name: &str) -> bool {
-    lang.name() != "rust" || rust_free(tree, src, name, true) != [0; 3]
+    match lang.name() {
+        "rust" => rust_free(tree, src, name, true) != [0; SPACES],
+        "java" => {
+            !java_imports_may_bind(tree, src, name)
+                && java_free(tree, src, name, false) != [0; SPACES]
+        }
+        _ => true,
+    }
 }
 
-/// How many uses of the Rust `name` in `used` lost their import: those that
+/// How many uses of the Rust or Java `name` in `used` lost their import: those that
 /// nothing in the file binds, of a [`Space`] in which `removing`, the side
 /// without the import, has no such use itself. (If it has one, the name comes
 /// from elsewhere, as `Result` does from the prelude.) A qualified path, a
 /// local, a generic or a method of that name on that side shows nothing.
-/// `None` outside Rust.
+/// `None` outside Rust and Java.
 pub(crate) fn lost_uses(
     lang: Language,
     used: (&Tree, &str),
     removing: (&Tree, &str),
     name: &str,
 ) -> Option<usize> {
-    if lang.name() != "rust" {
-        return None;
-    }
-    let own = rust_free(removing.0, removing.1, name, false);
-    let uses = rust_free(used.0, used.1, name, true);
+    let (own, uses) = match lang.name() {
+        "rust" => (
+            rust_free(removing.0, removing.1, name, false),
+            rust_free(used.0, used.1, name, true),
+        ),
+        "java" => (
+            java_free(removing.0, removing.1, name, true),
+            java_free(used.0, used.1, name, false),
+        ),
+        _ => return None,
+    };
     Some(
         uses.iter()
             .zip(own)
@@ -375,14 +406,14 @@ pub(crate) fn lost_uses(
 /// imports binds, by [`Space`]. Without `macro_values`, a value in a macro's
 /// arguments doesn't count: the macro may bind it itself
 /// (`select! { now = f() => now }`).
-fn rust_free(tree: &Tree, src: &str, name: &str, macro_values: bool) -> [usize; 3] {
+fn rust_free(tree: &Tree, src: &str, name: &str, macro_values: bool) -> [usize; SPACES] {
     // An integer type or `char` needs no import (`u32::MAX` after dropping
     // `use std::u32`). `str` and the floats do: `f64::consts` is a module.
     const PRIMITIVES: &[&str] = &[
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
         "char",
     ];
-    let mut free = [0; 3];
+    let mut free = [0; SPACES];
     if PRIMITIVES.contains(&name) {
         return free;
     }
@@ -735,6 +766,461 @@ fn has_glob(decl: Node, src: &str, in_mod: bool) -> bool {
     false
 }
 
+/// The last segment of the path a Java `import_declaration` names; `None`
+/// for a wildcard.
+fn java_import(decl: Node) -> Option<Node> {
+    if java_wildcard(decl) {
+        return None;
+    }
+    let mut c = decl.walk();
+    let path = decl
+        .named_children(&mut c)
+        .find(|n| matches!(n.kind(), "scoped_identifier" | "identifier"))?;
+    path.child_by_field_name("name").or(Some(path))
+}
+
+/// Whether the Java `import_declaration` `decl` is a wildcard, static or not.
+fn java_wildcard(decl: Node) -> bool {
+    let mut c = decl.walk();
+    let found = decl.children(&mut c).any(|n| n.kind() == "asterisk");
+    found
+}
+
+/// Whether the Java `import_declaration` `decl` names a type that resolves
+/// without it: one of `java.lang` or of the file's own package. A static
+/// import never does.
+fn java_implicit(decl: Node, src: &str) -> bool {
+    let mut c = decl.walk();
+    if decl.children(&mut c).any(|n| n.kind() == "static") {
+        return false;
+    }
+    let text = |n: Node| src.get(n.byte_range());
+    let scope = java_import(decl)
+        .and_then(|n| n.parent())
+        .and_then(|p| p.child_by_field_name("scope"))
+        .and_then(text);
+    let Some(scope) = scope else {
+        return false;
+    };
+    if scope == "java.lang" {
+        return true;
+    }
+    let mut root = decl;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    let mut c = root.walk();
+    // The package comes before every import.
+    let package = root
+        .named_children(&mut c)
+        .take_while(|n| n.kind() != "import_declaration")
+        .find(|n| n.kind() == "package_declaration");
+    let Some(package) = package else {
+        return false;
+    };
+    let mut c = package.walk();
+    let same = package
+        .named_children(&mut c)
+        .any(|n| matches!(n.kind(), "scoped_identifier" | "identifier") && text(n) == Some(scope));
+    same
+}
+
+/// Whether an import of the Java file `tree` binds `name`, or may: a wildcard.
+fn java_imports_may_bind(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let found = root.named_children(&mut c).any(|n| {
+        n.kind() == "import_declaration"
+            && (java_wildcard(n)
+                || java_import(n).is_some_and(|n| src.get(n.byte_range()) == Some(name)))
+    });
+    found
+}
+
+/// Count the uses of `name` in the Java file `tree` that nothing in the file
+/// but an import binds, by [`Space`]. With `removing`, `tree` is the side
+/// without the import, and only uses that prove that the name is bound without
+/// it count: none if a wildcard import may bind it (the merged text has none by
+/// then), no `case NAME`, which may be an enum's constant, and no value if the
+/// file has a local of that name.
+fn java_free(tree: &Tree, src: &str, name: &str, removing: bool) -> [usize; SPACES] {
+    let mut free = [0; SPACES];
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let wildcard = |n: Node| n.kind() == "import_declaration" && java_wildcard(n);
+    if removing && root.named_children(&mut c).any(wildcard) {
+        return free;
+    }
+    let mut uses = Vec::new();
+    let mut local = false;
+    super::walk(tree, |n| {
+        if matches!(n.kind(), "identifier" | "type_identifier")
+            && src.get(n.byte_range()) == Some(name)
+        {
+            match java_space(n, src) {
+                Some(space) => uses.push((n, space)),
+                None => local |= java_local(n),
+            }
+        }
+    });
+    for (n, space) in uses {
+        let unproven = || {
+            let label = n.parent().is_some_and(|p| p.kind() == "switch_label");
+            label || (local && space == Space::Value)
+        };
+        if !(removing && unproven()) && !java_hidden(n, space, src, name) {
+            free[space as usize] += 1;
+        }
+    }
+    free
+}
+
+/// How the Java identifier `n` uses its name; `None` if it is no use of a
+/// name in scope: a declaration, a member of something else, a label, a key.
+fn java_space(n: Node, src: &str) -> Option<Space> {
+    let parent = n.parent()?;
+    let is = |field| parent.child_by_field_name(field) == Some(n);
+    let first = || parent.named_child(0) == Some(n);
+    if n.kind() == "type_identifier" {
+        return match parent.kind() {
+            "type_parameter" => None,
+            "scoped_type_identifier" => first().then_some(Space::Type),
+            _ => Some(Space::Type),
+        };
+    }
+    if java_receiver(n) {
+        // `Codec.run()` or `codec.run()`: by convention.
+        return Some(if starts_upper(n, src) {
+            Space::Type
+        } else {
+            Space::Value
+        });
+    }
+    match parent.kind() {
+        "scoped_identifier" => (is("scope") && java_annotates(parent)).then_some(Space::Type),
+        "annotation" | "marker_annotation" | "record_pattern" => Some(Space::Type),
+        "method_invocation" => parent
+            .child_by_field_name("object")
+            .is_none()
+            .then_some(Space::Method),
+        "field_access"
+        | "method_reference"
+        | "inferred_parameters"
+        | "receiver_parameter"
+        | "type_pattern"
+        | "record_pattern_component"
+        | "labeled_statement"
+        | "break_statement"
+        | "continue_statement"
+        | "import_declaration"
+        | "package_declaration" => None,
+        "lambda_expression" if is("parameters") => None,
+        "element_value_pair" if is("key") => None,
+        kind if kind.contains("module_d") => None,
+        // Every declaration with a name of its own.
+        _ => (!is("name")).then_some(Space::Value),
+    }
+}
+
+/// Whether the Java identifier `n` is what a member is taken from: `n.x`,
+/// `n.x()`, `n::x`. That can be a variable or a type.
+fn java_receiver(n: Node) -> bool {
+    n.parent().is_some_and(|p| match p.kind() {
+        "method_invocation" | "field_access" => p.child_by_field_name("object") == Some(n),
+        "method_reference" => p.named_child(0) == Some(n),
+        _ => false,
+    })
+}
+
+/// Whether the qualified name `n` is (the start of) an annotation's name.
+fn java_annotates(mut n: Node) -> bool {
+    while let Some(parent) = n.parent() {
+        match parent.kind() {
+            "scoped_identifier" => n = parent,
+            kind => return matches!(kind, "annotation" | "marker_annotation"),
+        }
+    }
+    false
+}
+
+/// Whether the Java identifier `n`, no use of its name, declares a variable
+/// that isn't a field: a local, a parameter, a pattern variable.
+fn java_local(n: Node) -> bool {
+    let Some(parent) = n.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "variable_declarator" => !parent
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), "field_declaration" | "constant_declaration")),
+        "formal_parameter"
+        | "catch_formal_parameter"
+        | "inferred_parameters"
+        | "lambda_expression"
+        | "resource"
+        | "enhanced_for_statement"
+        | "instanceof_expression"
+        | "type_pattern"
+        | "record_pattern_component" => true,
+        _ => false,
+    }
+}
+
+/// Whether something in the file binds `name`, not an import, for the Java
+/// use at `node`. What a class inherits can't be seen.
+fn java_hidden(node: Node, space: Space, src: &str, name: &str) -> bool {
+    let at = node.start_byte();
+    let receiver = java_receiver(node);
+    let types = receiver || space == Space::Type;
+    let values = receiver || space == Space::Value;
+    let methods = space == Space::Method;
+    // No type parameter is an annotation.
+    let generics = types && (receiver || node.kind() == "type_identifier");
+    let named = |n: Node| java_named(n, src, name);
+    let any = |n: Node, test: &dyn Fn(Node) -> bool| {
+        let mut c = n.walk();
+        let found = n.named_children(&mut c).any(test);
+        found
+    };
+    let mut child = node;
+    while let Some(scope) = child.parent() {
+        let field = |f| scope.child_by_field_name(f);
+        let from = |f| field(f) == Some(child);
+        let params = || field("parameters").is_some_and(|p| java_params(p, src, name));
+        let when = |f, truth| field(f).is_some_and(|e| java_matched(e, truth, src, name));
+        let hidden = match scope.kind() {
+            "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "annotation_type_declaration" => types && named(scope),
+            // A component is a field and an accessor method.
+            "record_declaration" => {
+                (types && named(scope)) || ((values || methods) && from("body") && params())
+            }
+            "class_body" | "interface_body" | "annotation_type_body" | "enum_body" | "program" => {
+                java_declares(scope, None, (types, values, methods), src, name)
+            }
+            "block" | "constructor_body" | "switch_block" => {
+                java_declares(scope, Some(at), (types, values, false), src, name)
+            }
+            _ if !values => false,
+            "method_declaration" | "constructor_declaration" | "lambda_expression" => {
+                from("body") && params()
+            }
+            "catch_clause" => {
+                from("body") && any(scope, &|n| n.kind() == "catch_formal_parameter" && named(n))
+            }
+            "try_with_resources_statement" => {
+                from("body") && field("resources").is_some_and(|r| any(r, &named))
+            }
+            "resource_specification" => any(scope, &|n| n.start_byte() < at && named(n)),
+            "enhanced_for_statement" => from("body") && named(scope),
+            "for_statement" => {
+                let init = field("init").filter(|n| n.kind() == "local_variable_declaration");
+                init.is_some_and(|n| any(n, &|d| d.start_byte() < at && named(d)))
+                    || (!from("init") && !from("condition") && when("condition", true))
+            }
+            "while_statement" => from("body") && when("condition", true),
+            "if_statement" | "ternary_expression" => {
+                (from("consequence") && when("condition", true))
+                    || (from("alternative") && when("condition", false))
+            }
+            "binary_expression" => {
+                let operator = field("operator").map(|o| o.kind());
+                from("right")
+                    && ((operator == Some("&&") && when("left", true))
+                        || (operator == Some("||") && when("left", false)))
+            }
+            "switch_label" => child.kind() == "guard" && java_label(scope, false, src, name),
+            "switch_rule" | "switch_block_statement_group" => {
+                child.kind() != "switch_label"
+                    && any(scope, &|n| {
+                        n.kind() == "switch_label" && java_label(n, true, src, name)
+                    })
+            }
+            _ => false,
+        };
+        let generic = |p: Node| {
+            p.kind() == "type_parameter"
+                && any(p, &|id| {
+                    id.kind() == "type_identifier" && src.get(id.byte_range()) == Some(name)
+                })
+        };
+        if hidden || (generics && field("type_parameters").is_some_and(|l| any(l, &generic))) {
+            return true;
+        }
+        child = scope;
+    }
+    false
+}
+
+/// Whether the Java declaration `n` is of `name`.
+fn java_named(n: Node, src: &str, name: &str) -> bool {
+    n.child_by_field_name("name")
+        .is_some_and(|id| src.get(id.byte_range()) == Some(name))
+}
+
+/// Whether the parameters `list` of a Java method, lambda or record have one
+/// called `name`.
+fn java_params(list: Node, src: &str, name: &str) -> bool {
+    let is_name = |n: Node| n.kind() == "identifier" && src.get(n.byte_range()) == Some(name);
+    let mut c = list.walk();
+    let found = is_name(list)
+        || list.named_children(&mut c).any(|p| {
+            let mut c = p.walk();
+            let variadic = p.kind() == "spread_parameter"
+                && p.named_children(&mut c).any(|d| java_named(d, src, name));
+            variadic || is_name(p) || java_named(p, src, name)
+        });
+    found
+}
+
+/// Whether the Java `body` (of a type, a block, a `switch` or the file)
+/// declares `name` directly, as one of the wanted `(types, values, methods)`.
+/// With `at`, a block's, only what is in scope at that byte counts.
+fn java_declares(
+    body: Node,
+    at: Option<usize>,
+    (types, values, methods): (bool, bool, bool),
+    src: &str,
+    name: &str,
+) -> bool {
+    let before = |n: Node| !at.is_some_and(|at| n.start_byte() >= at);
+    let mut stack = vec![body];
+    while let Some(outer) = stack.pop() {
+        let mut c = outer.walk();
+        for n in outer.named_children(&mut c) {
+            let found = match n.kind() {
+                "enum_body_declarations" | "switch_block_statement_group" => {
+                    stack.push(n);
+                    false
+                }
+                "class_declaration"
+                | "interface_declaration"
+                | "enum_declaration"
+                | "record_declaration"
+                | "annotation_type_declaration" => types && before(n) && java_named(n, src, name),
+                "method_declaration" | "annotation_type_element_declaration" => {
+                    methods && java_named(n, src, name)
+                }
+                "enum_constant" => values && java_named(n, src, name),
+                "field_declaration" | "constant_declaration" | "local_variable_declaration" => {
+                    let mut c = n.walk();
+                    let found = values
+                        && n.children_by_field_name("declarator", &mut c)
+                            .any(|d| before(d) && java_named(d, src, name));
+                    found
+                }
+                "if_statement" => {
+                    values && at.is_some_and(|at| n.end_byte() <= at) && java_guards(n, src, name)
+                }
+                _ => false,
+            };
+            if found {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the Java `if` statement `n` leaves the block unless a pattern that
+/// binds `name` matched: `if (!(x instanceof T name)) return;`.
+fn java_guards(n: Node, src: &str, name: &str) -> bool {
+    let leaves = |s: Node| {
+        matches!(
+            s.kind(),
+            "return_statement"
+                | "throw_statement"
+                | "break_statement"
+                | "continue_statement"
+                | "yield_statement"
+        )
+    };
+    let field = |f| n.child_by_field_name(f);
+    let exits = field("consequence").is_some_and(|s| {
+        let mut c = s.walk();
+        let last = s
+            .named_children(&mut c)
+            .filter(|n| !n.kind().ends_with("comment"))
+            .last();
+        leaves(s) || (s.kind() == "block" && last.is_some_and(leaves))
+    });
+    exits
+        && field("alternative").is_none()
+        && field("condition").is_some_and(|e| java_matched(e, false, src, name))
+}
+
+/// Whether the Java condition `e` binds the pattern variable `name` when it
+/// evaluates to `truth`.
+fn java_matched(e: Node, truth: bool, src: &str, name: &str) -> bool {
+    let mut stack = vec![(e, truth)];
+    while let Some((e, truth)) = stack.pop() {
+        let field = |f| e.child_by_field_name(f);
+        match e.kind() {
+            "parenthesized_expression" => {
+                let mut c = e.walk();
+                stack.extend(e.named_children(&mut c).map(|n| (n, truth)));
+            }
+            "unary_expression" if field("operator").is_some_and(|o| o.kind() == "!") => {
+                stack.extend(field("operand").map(|n| (n, !truth)));
+            }
+            "binary_expression" => {
+                let both = if truth { "&&" } else { "||" };
+                if field("operator").is_some_and(|o| o.kind() == both) {
+                    let sides = [field("left"), field("right")];
+                    stack.extend(sides.into_iter().flatten().map(|n| (n, truth)));
+                }
+            }
+            "instanceof_expression" if truth => {
+                let pattern = field("pattern").is_some_and(|p| java_pattern(p, src, name));
+                if pattern || java_named(e, src, name) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the Java `pattern` binds the variable `name`.
+fn java_pattern(pattern: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![pattern];
+    while let Some(n) = stack.pop() {
+        let mut c = n.walk();
+        match n.kind() {
+            "type_pattern" | "record_pattern_component" => {
+                let is_name =
+                    |n: Node| n.kind() == "identifier" && src.get(n.byte_range()) == Some(name);
+                if n.named_children(&mut c).any(is_name) {
+                    return true;
+                }
+            }
+            "pattern" | "record_pattern" | "record_pattern_body" => {
+                stack.extend(n.named_children(&mut c));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the Java `switch_label` `label` binds `name` by a pattern, or, with
+/// `guard`, by one in its `when`.
+fn java_label(label: Node, guard: bool, src: &str, name: &str) -> bool {
+    let mut c = label.walk();
+    let found = label.named_children(&mut c).any(|n| match n.kind() {
+        "guard" => {
+            guard
+                && n.named_child(0)
+                    .is_some_and(|e| java_matched(e, true, src, name))
+        }
+        _ => java_pattern(n, src, name),
+    });
+    found
+}
+
 fn is_ident(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
@@ -749,6 +1235,10 @@ mod tests {
 
     fn rust() -> Language {
         Language::from_name("rust").expect("the rust pack is registered")
+    }
+
+    fn java() -> Language {
+        Language::from_name("java").expect("the java pack is registered")
     }
 
     /// Every import binding in `src`, sorted.
@@ -822,6 +1312,11 @@ mod tests {
                 &["C", "Codec", "E", "H", "J", "L", "P", "R", "S", "U", "W", "b", "o", "s"],
             ),
             (Language::Go, "package p\n\nimport \"a/go-x/v1\"\n", &["v1"]),
+            (
+                java(),
+                "package a.b;\nimport c.Codec;\nimport static c.B.run;\nimport c.*;\nimport static c.B.*;\nimport c.Outer.Inner;\nimport a.b.Same;\nimport a.b.Outer.Mine;\nimport static a.b.Same.go;\nimport java.lang.String;\nimport java.lang.reflect.Method;\nimport static java.lang.Math.max;\nimport Lone;\nclass K {}\n",
+                &["Codec", "Inner", "Lone", "Method", "Mine", "go", "max", "run"],
+            ),
         ];
         for (lang, src, want) in cases {
             assert_eq!(all(*lang, src), *want, "{lang}");
@@ -1107,6 +1602,284 @@ mod tests {
         for (name, removing, used, want) in cases {
             let [r, u] = [removing, used].map(|s| parse_with_tree(rust(), s).unwrap().tree);
             let got = lost_uses(rust(), (&u, used), (&r, removing), name);
+            assert_eq!(got, Some(*want), "{name}: {removing} / {used}");
+        }
+    }
+
+    /// Whether `name` resolves to an import somewhere in the Java `src`; a
+    /// `src` without a type is put in a class.
+    #[test]
+    fn java_uses_that_only_an_import_binds() {
+        let cases: &[(&str, &str, bool)] = &[
+            // Free.
+            ("Codec", "void f(Codec c) {}", true),
+            ("Codec", "List<Codec> f() { return null; }", true),
+            ("Codec", "Codec[] f;", true),
+            ("Codec", "Codec.Inner f;", true),
+            ("Codec", "@Codec void f() {}", true),
+            ("Codec", "@Codec(x = 1) void f() {}", true),
+            ("Codec", "@Codec.Inner void f() {}", true),
+            ("Codec", "@A(Codec.class) void f() {}", true),
+            ("Codec", "void f() { Codec.run(); }", true),
+            ("Codec", "void f() { g(Codec.X); }", true),
+            ("Codec", "void f() { g(Codec::new); }", true),
+            ("Codec", "void f() { g(Codec::run); }", true),
+            ("Codec", "void f() { g((Codec) x); }", true),
+            ("Codec", "void f() { g(x instanceof Codec); }", true),
+            (
+                "Codec",
+                "void f() { if (x instanceof Codec(int a)) { g(a); } }",
+                true,
+            ),
+            ("Codec", "void f() throws Codec {}", true),
+            (
+                "Codec",
+                "void f() { try { g(); } catch (Codec e) {} }",
+                true,
+            ),
+            ("Codec", "<T extends Codec> void f() {}", true),
+            ("Codec", "<Codec> void f() {}\nvoid g(Codec c) {}", true),
+            ("Codec", "<Codec> void f() {}\n@Codec void g() {}", true),
+            ("Codec", "class A extends Codec {}", true),
+            ("Codec", "class A extends Codec { class Codec {} }", true),
+            ("Codec", "void f() { Codec c; class Codec {} }", true),
+            ("Codec", "void Codec() {}\nCodec f;", true),
+            ("run", "void f() { run(); }", true),
+            ("run", "void f() { int run = 1; run(); }", true),
+            ("run", "int run;\nvoid f() { run(); }", true),
+            (
+                "run",
+                "class A { void run() {} }\nvoid f() { run(); }",
+                true,
+            ),
+            ("max", "int f() { return max; }", true),
+            ("max", "int f() { return max.x; }", true),
+            ("max", "void f() { g(max); int max = 1; }", true),
+            ("max", "void f() { { int max = 1; } g(max); }", true),
+            ("max", "void f() { for (int max : max) {} }", true),
+            ("max", "void f() { g(max -> 1, max); }", true),
+            ("max", "@A(x = max) void f() {}", true),
+            ("max", "void max() {}\nint f = max;", true),
+            (
+                "max",
+                "void f() { if (x instanceof T max) {} else { g(max); } }",
+                true,
+            ),
+            (
+                "max",
+                "void f() { if (x instanceof T max) { return; } g(max); }",
+                true,
+            ),
+            (
+                "max",
+                "void f() { try (R max = x) {} catch (E e) { g(max); } }",
+                true,
+            ),
+            ("MAX", "void f() { switch (x) { case MAX: break; } }", true),
+            // Bound nearer, or no use.
+            ("Codec", "class Codec {}\nvoid f(Codec c) {}", false),
+            (
+                "Codec",
+                "record Codec() {}\nvoid f() { Codec.run(); }",
+                false,
+            ),
+            ("Codec", "class A { enum Codec {} Codec f; }", false),
+            ("Codec", "void f() { class Codec {} Codec c; }", false),
+            ("Codec", "<Codec> void f(Codec c) {}", false),
+            ("Codec", "class A<Codec> { Codec f; }", false),
+            ("Codec", "a.Codec f;", false),
+            ("Codec", "void f() { a.Codec.run(); }", false),
+            ("Codec", "@a.Codec void f() {}", false),
+            ("Codec", "// Codec\nString f = \"Codec\";", false),
+            ("Codec", "import x.*;\nclass K { Codec f; }", false),
+            ("Codec", "import static x.Y.*;\nclass K { Codec f; }", false),
+            ("Codec", "import x.Codec;\nclass K { Codec f; }", false),
+            (
+                "Codec",
+                "package a;\nimport a.Codec;\nclass K { Codec f; }",
+                false,
+            ),
+            ("Codec", "class K { Codec f; }\nclass Codec {}", false),
+            ("run", "void run() {}\nvoid f() { run(); }", false),
+            ("run", "void f() { x.run(); this.run(); g(x::run); }", false),
+            (
+                "run",
+                "void f() { new T() { void run() {} void g() { run(); } }; }",
+                false,
+            ),
+            (
+                "run",
+                "enum E { A { void g() { run(); } }; static void run() {} }",
+                false,
+            ),
+            (
+                "run",
+                "record R(int run) { int f() { return run() + run; } }",
+                false,
+            ),
+            ("max", "int a, max;\nint f() { return max; }", false),
+            ("max", "enum E { max; E f() { return max; } }", false),
+            ("max", "interface I { int max = 1; int B = max; }", false),
+            ("max", "int f(int max) { return max; }", false),
+            ("max", "int f(int... max) { return max.length; }", false),
+            ("max", "K(int max) { g(max); }", false),
+            ("max", "void f() { int a = 1, max = 2; g(max); }", false),
+            ("max", "void f() { int max = 1; g(() -> max); }", false),
+            (
+                "max",
+                "void f() { g(max -> max, (a, max) -> max, (int max) -> { g(max); }); }",
+                false,
+            ),
+            ("max", "void f() { for (int max : x) { g(max); } }", false),
+            (
+                "max",
+                "void f() { for (int max = 0; max < 1; max++) { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { try { g(); } catch (E max) { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { try (R max = x; R b = g(max)) { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { if (x instanceof T max && max.y) { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { if (!(x instanceof T max)) { return; } g(max); }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { if (!(x instanceof T max) || max.y) {} else { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "int f() { return x instanceof P(int max, var b) ? max : 1; }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { while (x instanceof T max) { g(max); } }",
+                false,
+            ),
+            (
+                "max",
+                "int f() { return switch (x) { case T max when max.y -> max; default -> 1; }; }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { switch (x) { case 1: int max; case 2: max = 1; } }",
+                false,
+            ),
+            (
+                "max",
+                "void f() { max: while (true) { if (a) break max; continue max; } }",
+                false,
+            ),
+            ("max", "@A(max = 1) void f() { g(x.max); }", false),
+        ];
+        for (name, code, want) in cases {
+            let file = ["import", "package", "class K "].iter();
+            let src = if file.clone().any(|p| code.starts_with(p)) {
+                (*code).to_string()
+            } else {
+                format!("class K {{\n{code}\n}}\n")
+            };
+            let parsed = parse_with_tree(java(), &src).unwrap();
+            assert!(!parsed.tree.root_node().has_error(), "{code}");
+            let got = used_free(java(), &parsed.tree, &src, name);
+            assert_eq!(got, *want, "{name}: {code}");
+        }
+    }
+
+    /// Which uses a removed Java import leaves unbound, given the removing
+    /// side.
+    #[test]
+    fn java_uses_the_removing_side_does_not_explain() {
+        let cases: &[(&str, &str, &str, usize)] = &[
+            // It gets the name from elsewhere: its package, a superclass.
+            (
+                "Codec",
+                "class K { Codec a; }",
+                "class K { Codec a, b; Codec c; }",
+                0,
+            ),
+            (
+                "run",
+                "class K { void f() { run(); } }",
+                "class K { void f() { run(); run(); } }",
+                0,
+            ),
+            (
+                "max",
+                "class K { int f = max; }",
+                "class K { int f = max; int g = max; }",
+                0,
+            ),
+            // Its own uses are of something else, or prove nothing.
+            (
+                "Codec",
+                "class K { a.Codec a; }",
+                "class K { Codec a; Codec b; }",
+                2,
+            ),
+            (
+                "Codec",
+                "class K { <Codec> void f(Codec c) {} }",
+                "class K { Codec a; }",
+                1,
+            ),
+            (
+                "Codec",
+                "class K { void f() { x.Codec(); } }",
+                "class K { Codec a; }",
+                1,
+            ),
+            (
+                "Codec",
+                "import x.*;\nclass K { Codec a; }",
+                "class K { Codec a; }",
+                1,
+            ),
+            (
+                "run",
+                "class K { int f = run; }",
+                "class K { void f() { run(); } }",
+                1,
+            ),
+            (
+                "max",
+                "class K { void f() { if (x instanceof T max) {} g(max); } }",
+                "class K { int f = max; }",
+                1,
+            ),
+            (
+                "MAX",
+                "class K { void f() { switch (x) { case MAX: break; } } }",
+                "class K { int f = MAX; }",
+                1,
+            ),
+            // The other side's own wildcard, which the merge may have dropped.
+            (
+                "Codec",
+                "class K {}",
+                "import x.*;\nclass K { Codec a; }",
+                1,
+            ),
+        ];
+        for (name, removing, used, want) in cases {
+            let [r, u] = [removing, used].map(|s| parse_with_tree(java(), s).unwrap().tree);
+            let got = lost_uses(java(), (&u, used), (&r, removing), name);
             assert_eq!(got, Some(*want), "{name}: {removing} / {used}");
         }
     }
