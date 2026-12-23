@@ -9,7 +9,11 @@
 //!
 //! A file-level `pub use a::foo;` (or `pub use a::*;`) re-exports the
 //! function from that file's module: `plan` adds it to the target's modules
-//! (`Target::via`), so `crate::foo` and `my_crate::foo` are followed too.
+//! (`Target::via`), so `crate::foo` and `my_crate::foo` are followed too. A
+//! private `use a::foo;` is visible to the module's descendants, so a file
+//! that has one and declares child files (`mod x;`) is added as well. An
+//! import in an inline module that other files could reach can't be recorded
+//! that way and is refused.
 //!
 //! Module paths come from file paths: `<root>/src/lib.rs` and
 //! `<root>/src/main.rs` are `crate`, `<root>/src/a/b.rs` and
@@ -51,6 +55,14 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
     let lang = crate::Language::from_name("rust").ok_or(ScanError::Parse)?;
     let parsed = crate::parse::parse_with_tree(lang, src).map_err(|_| ScanError::Parse)?;
     let crate_name = def.crate_name(target.project);
+    // Another crate of the package has its own module tree: its root is a
+    // segment no Rust path can spell, so `m` there is never the library's.
+    let krate: Vec<String> = if same_unit {
+        Vec::new()
+    } else {
+        vec![here.unit.clone()]
+    };
+    let in_krate = |module: &[String]| [krate.as_slice(), module].concat();
     let ext = if same_root && def.lib {
         crate_name.as_deref()
     } else {
@@ -60,7 +72,6 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
         src,
         target,
         is_def,
-        same_unit,
         ext,
         ext_unknown: same_root && def.lib && !same_unit && crate_name.is_none(),
         def_mods: std::iter::once(def.module.clone())
@@ -69,14 +80,22 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
                     .via
                     .iter()
                     .filter_map(|v| locate(v))
-                    .filter(|v| v.root == def.root && v.unit == def.unit)
-                    .map(|v| v.module),
+                    .filter(|v| v.root == def.root)
+                    .filter_map(|v| {
+                        if v.unit == def.unit {
+                            Some(v.module)
+                        } else {
+                            (v.unit == here.unit).then(|| in_krate(&v.module))
+                        }
+                    }),
             )
             .collect(),
+        private_mods: Vec::new(),
         scopes: vec![Scope {
-            module: here.module.clone(),
+            module: in_krate(&here.module),
             ..Scope::default()
         }],
+        krate,
         scope_of: HashMap::new(),
         uses: Vec::new(),
         aliases: HashSet::new(),
@@ -85,6 +104,7 @@ pub(super) fn scan(path: &str, src: &str, target: &Target) -> Result<Option<Scan
     };
     let root = parsed.tree.root_node();
     s.collect_scopes(root);
+    s.collect_importing_modules();
     s.collect_occurrences(root);
     s.finish()
 }
@@ -190,6 +210,8 @@ struct Scope {
     module: Vec<String>,
     /// Modules declared here (`mod x;`, `mod x { .. }`).
     mods: HashSet<String>,
+    /// One of them is in its own file (`mod x;`).
+    child_file: bool,
     /// The target's module is glob-imported here.
     glob: bool,
     /// A crate whose name is unknown is glob-imported here (the library of
@@ -212,6 +234,10 @@ struct UseLeaf {
     glob: bool,
     /// Declared `pub` (any visibility): a re-export.
     public: bool,
+    /// Outside any function body, so the module itself has the name.
+    item: bool,
+    /// Written with `as`.
+    renamed: bool,
     at: usize,
 }
 
@@ -240,7 +266,7 @@ enum Ctx<'t> {
     Shorthand,
     /// A token of a macro's input.
     Macro,
-    /// `foo: ..` inside a macro: maybe a field name.
+    /// `foo: ..` or `foo = ..` inside a macro: maybe a field name.
     MacroField,
     /// A different namespace or a declaration that can't clash (a method,
     /// a label, a macro name, a module name).
@@ -266,12 +292,17 @@ struct Scanner<'a, 't> {
     src: &'a str,
     target: &'a Target<'a>,
     is_def: bool,
-    same_unit: bool,
+    /// The module path of this file's crate root: empty in the target's
+    /// crate.
+    krate: Vec<String>,
     ext: Option<&'a str>,
     ext_unknown: bool,
     /// The target's module, then the modules of the same crate that
     /// re-export it under its name (`pub use a::foo;`).
     def_mods: Vec<Vec<String>>,
+    /// Modules of this file that import the target privately under its name:
+    /// only they and their descendants reach it through them.
+    private_mods: Vec<Vec<String>>,
     scopes: Vec<Scope>,
     /// Inline module body node id -> scope.
     scope_of: HashMap<usize, usize>,
@@ -291,8 +322,8 @@ impl<'a, 't> Scanner<'a, 't> {
 
     /// Pass 1: inline modules, `mod` declarations and `use` trees.
     fn collect_scopes(&mut self, root: Node<'t>) {
-        let mut stack = vec![(root, 0usize)];
-        while let Some((node, scope)) = stack.pop() {
+        let mut stack = vec![(root, 0usize, true)];
+        while let Some((node, scope, item)) = stack.pop() {
             match node.kind() {
                 "use_declaration" => {
                     if let Some(arg) = node.child_by_field_name("argument") {
@@ -304,6 +335,7 @@ impl<'a, 't> Scanner<'a, 't> {
                             .any(|k| k.kind() == "visibility_modifier");
                         for leaf in &mut self.uses[first..] {
                             leaf.public = public;
+                            leaf.item = item;
                         }
                     }
                     continue;
@@ -315,6 +347,9 @@ impl<'a, 't> Scanner<'a, 't> {
                     if let Some(name) = &name {
                         self.scopes[scope].mods.insert(name.clone());
                     }
+                    if node.child_by_field_name("body").is_none() {
+                        self.scopes[scope].child_file = true;
+                    }
                     if let (Some(body), Some(name)) = (node.child_by_field_name("body"), name) {
                         let mut module = self.scopes[scope].module.clone();
                         module.push(name);
@@ -324,7 +359,7 @@ impl<'a, 't> Scanner<'a, 't> {
                         });
                         let idx = self.scopes.len() - 1;
                         self.scope_of.insert(body.id(), idx);
-                        stack.push((body, idx));
+                        stack.push((body, idx, item));
                     }
                     continue;
                 }
@@ -333,9 +368,10 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 _ => {}
             }
+            let item = item && node.kind() != "block";
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                stack.push((child, scope));
+                stack.push((child, scope, item));
             }
         }
         for leaf in &self.uses {
@@ -347,6 +383,61 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
             }
         }
+    }
+
+    /// Whether `module`, named from `scope`, has the target under its name.
+    fn has_target(&self, scope: usize, module: &[String]) -> bool {
+        self.def_mods.iter().any(|m| m == module)
+            || (self.private_mods.iter().any(|m| m == module)
+                && self.scopes[scope].module.starts_with(module))
+    }
+
+    /// Whether `leaf` brings the target into its module under its own name.
+    fn imports_target(&self, leaf: &UseLeaf) -> bool {
+        let module = if leaf.glob {
+            leaf.path.as_slice()
+        } else {
+            match leaf.path.split_last() {
+                Some((last, prefix))
+                    if last == self.target.name
+                        && leaf.last.is_some()
+                        && leaf.local.as_deref() == Some(self.target.name) =>
+                {
+                    prefix
+                }
+                _ => return false,
+            }
+        };
+        matches!(self.resolve(leaf.scope, module), Res::Ours(m) if self.has_target(leaf.scope, &m))
+    }
+
+    /// The modules of this file that import the target, so `self::foo`,
+    /// `super::foo` and `use super::*` find it there. Each may be reached
+    /// through another, so repeat until no more turn up.
+    fn collect_importing_modules(&mut self) {
+        loop {
+            let found = self.uses.iter().find_map(|leaf| {
+                let module = &self.scopes[leaf.scope].module;
+                let known = self.def_mods.contains(module)
+                    || (!leaf.public && self.private_mods.contains(module));
+                (leaf.item && !known && self.imports_target(leaf))
+                    .then(|| (leaf.public, module.clone()))
+            });
+            match found {
+                Some((true, module)) => self.def_mods.push(module),
+                Some((false, module)) => self.private_mods.push(module),
+                None => break,
+            }
+        }
+    }
+
+    /// Whether files below `scope`'s module exist (`mod x;` in it or in an
+    /// inline module inside it).
+    fn has_child_files(&self, scope: usize) -> bool {
+        let module = &self.scopes[scope].module;
+        self.scopes
+            .iter()
+            .any(|s| s.child_file && s.module.starts_with(module))
     }
 
     /// Path segments of a path node, with the last segment's span. `None`
@@ -409,6 +500,8 @@ impl<'a, 't> Scanner<'a, 't> {
                     last: None,
                     glob: true,
                     public: false,
+                    item: false,
+                    renamed: false,
                     at,
                 });
             }
@@ -447,6 +540,7 @@ impl<'a, 't> Scanner<'a, 't> {
             path.pop();
             last = None;
         }
+        let renamed = alias.is_some();
         let local = match alias {
             Some(a) if a == "_" => None,
             Some(a) => Some(a),
@@ -459,12 +553,50 @@ impl<'a, 't> Scanner<'a, 't> {
             last,
             glob: false,
             public: false,
+            item: false,
+            renamed,
             at,
         });
     }
 
     /// Resolve the module path `segs` as written in `scope`.
-    fn resolve(&self, scope: usize, segs: &[String], depth: u8) -> Res {
+    fn resolve(&self, scope: usize, segs: &[String]) -> Res {
+        self.resolve_at(scope, segs, true, 0)
+    }
+
+    /// `segs` through the glob imports of `scope` (`use super::*;` brings in
+    /// `m` of `m::foo`), and the globs of the modules of this file those
+    /// name. Each scope is visited once, and the globs' own paths are
+    /// resolved without globs, so this stays linear.
+    fn resolve_through_globs(&self, scope: usize, segs: &[String], depth: u8) -> Option<Res> {
+        let mut scopes = vec![scope];
+        let mut next = 0;
+        while let Some(&from) = scopes.get(next) {
+            next += 1;
+            for leaf in self.uses.iter().filter(|u| u.glob && u.scope == from) {
+                let Res::Ours(module) = self.resolve_at(from, &leaf.path, false, depth + 1) else {
+                    continue;
+                };
+                if let Some(i) = self.scopes.iter().position(|s| s.module == module) {
+                    if !scopes.contains(&i) {
+                        scopes.push(i);
+                        if let Res::Ours(m) = self.resolve_at(i, segs, false, depth + 1) {
+                            return Some(Res::Ours(m));
+                        }
+                    }
+                } else {
+                    // Another file: only its path says what it declares.
+                    let full = [module.as_slice(), segs].concat();
+                    if self.has_target(scope, &full) {
+                        return Some(Res::Ours(full));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn resolve_at(&self, scope: usize, segs: &[String], globs: bool, depth: u8) -> Res {
         if depth > 16 {
             return Res::Other;
         }
@@ -474,12 +606,11 @@ impl<'a, 't> Scanner<'a, 't> {
         let here = &self.scopes[scope];
         let mut rest = rest;
         let mut base = match first.as_str() {
-            "crate" if self.same_unit => Vec::new(),
-            "crate" => return Res::Other,
+            "crate" => self.krate.clone(),
             "self" => here.module.clone(),
             "super" => {
                 let mut m = here.module.clone();
-                if m.pop().is_none() {
+                if m == self.krate || m.pop().is_none() {
                     return Res::Other;
                 }
                 m
@@ -508,7 +639,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     .iter()
                     .find(|u| u.scope == scope && !u.glob && u.local.as_deref() == Some(s))
                 {
-                    match self.resolve(leaf.scope, &leaf.path, depth + 1) {
+                    match self.resolve_at(leaf.scope, &leaf.path, globs, depth + 1) {
                         Res::Ours(p) => p,
                         Res::Unknown(mut p) => {
                             p.extend(rest.iter().cloned());
@@ -516,6 +647,11 @@ impl<'a, 't> Scanner<'a, 't> {
                         }
                         Res::Other => return Res::Other,
                     }
+                } else if let Some(res) = globs
+                    .then(|| self.resolve_through_globs(scope, segs, depth))
+                    .flatten()
+                {
+                    return res;
                 } else if Some(s) == self.ext {
                     Vec::new()
                 } else if self.ext_unknown {
@@ -528,7 +664,7 @@ impl<'a, 't> Scanner<'a, 't> {
         for seg in rest {
             match seg.as_str() {
                 "super" => {
-                    if base.pop().is_none() {
+                    if base == self.krate || base.pop().is_none() {
                         return Res::Other;
                     }
                 }
@@ -557,6 +693,20 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 "identifier" => {
                     self.identifier(node, scope);
+                    continue;
+                }
+                // `S { foo }` as a pattern binds `foo`.
+                "shorthand_field_identifier" => {
+                    let t = self.text(node);
+                    if self.interesting(t) {
+                        self.occs.push(Occ {
+                            range: node.byte_range(),
+                            text: t.to_string(),
+                            scope,
+                            ctx: Ctx::Binding,
+                            qualified: false,
+                        });
+                    }
                     continue;
                 }
                 "type_identifier" => {
@@ -599,8 +749,8 @@ impl<'a, 't> Scanner<'a, 't> {
         let Some((segs, _)) = self.segs(path) else {
             return;
         };
-        let (ours, unknown) = match self.resolve(scope, &segs, 0) {
-            Res::Ours(m) => (self.def_mods.contains(&m), false),
+        let (ours, unknown) = match self.resolve(scope, &segs) {
+            Res::Ours(m) => (self.has_target(scope, &m), false),
             Res::Unknown(m) => (self.def_mods.contains(&m), true),
             Res::Other => (false, false),
         };
@@ -723,6 +873,13 @@ impl<'a, 't> Scanner<'a, 't> {
         if next_text == "!" {
             return Some(Ctx::Ignore);
         }
+        if next_text == "::" {
+            // `foo::bar` names a module or type; `foo::<u8>()` the function.
+            let after = next.and_then(|n| n.next_sibling());
+            if after.map(|n| self.text(n)) != Some("<") {
+                return Some(Ctx::Ignore);
+            }
+        }
         match prev_text {
             "." => return None,
             "::" => {
@@ -738,6 +895,10 @@ impl<'a, 't> Scanner<'a, 't> {
                             segs.push(self.text(seg).to_string());
                             cur = seg.prev_sibling();
                         }
+                        Some(seg) if self.text(seg) == "$crate" => {
+                            segs.push("crate".to_string());
+                            break;
+                        }
                         _ => {
                             segs.push(String::new());
                             break;
@@ -748,8 +909,8 @@ impl<'a, 't> Scanner<'a, 't> {
                 if self.text(node) != self.target.name {
                     return None;
                 }
-                let (ours, unknown) = match self.resolve(scope, &segs, 0) {
-                    Res::Ours(m) => (self.def_mods.contains(&m), false),
+                let (ours, unknown) = match self.resolve(scope, &segs) {
+                    Res::Ours(m) => (self.has_target(scope, &m), false),
                     Res::Unknown(m) => (self.def_mods.contains(&m), true),
                     Res::Other => (false, false),
                 };
@@ -771,9 +932,13 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             "let" | "fn" | "mut" | "ref" | "static" | "const" | "struct" | "enum" | "mod"
             | "as" | "@" | "#" | "$" => return Some(Ctx::Binding),
+            // A closure's parameters, or an operand of `|`: can't tell.
+            "|" if !next_text.starts_with('(') && next_text != "::" => return Some(Ctx::Binding),
+            _ if next_text == "|" => return Some(Ctx::Binding),
             _ => {}
         }
-        if next_text == ":" {
+        // `foo: 1` (a field) or `foo = 1` (a format argument).
+        if matches!(next_text, ":" | "=") {
             return Some(Ctx::MacroField);
         }
         Some(Ctx::Macro)
@@ -783,7 +948,7 @@ impl<'a, 't> Scanner<'a, 't> {
         let name = self.target.name;
         let mut names: Vec<Range<usize>> = Vec::new();
         let mut in_scope = self.is_def;
-        // A `pub use` at file level re-exports the target from this module.
+        // A file-level import that other files can reach the target through.
         let mut reexports = false;
         // `use` leaves.
         let mut shadows: Vec<(usize, String, usize)> = Vec::new(); // (scope, local, at)
@@ -792,12 +957,26 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut bare_renamed = false;
         for i in 0..self.uses.len() {
             let leaf = &self.uses[i];
+            // Other files reach what a `pub use` imports, and child files
+            // what a private one does.
+            if (leaf.public || (leaf.item && self.has_child_files(leaf.scope)))
+                && self.imports_target(leaf)
+            {
+                if leaf.scope != 0 {
+                    return Err(ScanError::Unsupported(
+                        leaf.at,
+                        "imports the function into an inline module other files can use; rewrite by hand",
+                    ));
+                }
+                reexports = !self.is_def;
+            }
             if leaf.glob {
-                match self.resolve(leaf.scope, &leaf.path, 0) {
-                    Res::Ours(m) if self.def_mods.contains(&m) => {
+                match self.resolve(leaf.scope, &leaf.path) {
+                    Res::Ours(m) if self.has_target(leaf.scope, &m) => {
                         self.scopes[leaf.scope].glob = true;
                         in_scope = true;
-                        reexports |= leaf.public && leaf.scope == 0 && !self.is_def;
+                        // The module will have the new name too.
+                        bare_renamed = true;
                     }
                     Res::Unknown(m) if self.def_mods.contains(&m) => {
                         self.scopes[leaf.scope].glob_unknown = true;
@@ -810,28 +989,40 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             };
             // The module itself imported (`use crate::a::b;`).
-            if let Res::Ours(m) = self.resolve(leaf.scope, &leaf.path, 0) {
-                if self.def_mods.contains(&m) {
+            if let Res::Ours(m) = self.resolve(leaf.scope, &leaf.path) {
+                if self.has_target(leaf.scope, &m) {
                     in_scope = true;
                 }
             }
             let res = if prefix.is_empty() {
                 Res::Other
             } else {
-                self.resolve(leaf.scope, prefix, 0)
+                self.resolve(leaf.scope, prefix)
             };
             let targets = last == name && leaf.last.is_some();
             match res {
-                Res::Ours(m) if targets && self.def_mods.contains(&m) => {
+                Res::Ours(m) if targets && self.has_target(leaf.scope, &m) => {
                     in_scope = true;
-                    if leaf.public && leaf.scope == 0 && !self.is_def {
+                    if leaf.public
+                        && leaf.scope == 0
+                        && !self.is_def
+                        && self.target.signature
+                        && leaf.local.as_deref() != Some(name)
+                    {
+                        return Err(ScanError::Unsupported(
+                            leaf.at,
+                            "re-exports the function under another name; callers using that name can't be found",
+                        ));
+                    }
+                    if leaf.renamed && !self.target.signature {
                         if leaf.local.as_deref() == Some(name) {
-                            reexports = true;
-                        } else if self.target.signature {
                             return Err(ScanError::Unsupported(
                                 leaf.at,
-                                "re-exports the function under another name; callers using that name can't be found",
+                                "imports the function `as` its own name; drop the alias first",
                             ));
+                        }
+                        if leaf.local.as_deref() == self.target.new_name {
+                            return Err(ScanError::Collision(leaf.at));
                         }
                     }
                     if let Some(r) = &leaf.last {
@@ -923,7 +1114,9 @@ impl<'a, 't> Scanner<'a, 't> {
                             at,
                             "may refer to the function through a crate name yonk can't resolve; rewrite by hand",
                         );
-                    } else if any_bound(&self.scopes, local, self.is_def) {
+                    } else if (!is_alias || self.target.signature)
+                        && any_bound(&self.scopes, local, self.is_def)
+                    {
                         // Bound to the target elsewhere in the file but not
                         // here: it means something else in this module.
                         shadowed.get_or_insert(at);
@@ -1016,7 +1209,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 Ctx::MacroField => note(
                     unsupported,
                     at,
-                    "may be a field name inside a macro; rename it by hand",
+                    "may be a field or argument name inside a macro; rename it by hand",
                 ),
                 _ if is_alias => {}
                 _ => names.push(o.range.clone()),
