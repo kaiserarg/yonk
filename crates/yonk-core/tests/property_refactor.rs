@@ -333,12 +333,7 @@ fn replay(r: &Repo, l: Language, i: usize, e: Edits) {
         let p = prepare(path, b, a, z, left, right)
             .unwrap_or_else(|| panic!("{l:?} {path} {b:?} {a:?} {z:?}"));
         match merged(path, &p.base, &p.ours, &p.theirs) {
-            // Entity merge can insert LF between CRLF functions at a missing final newline.
-            MergeOutcome::Clean(s) => assert_eq!(
-                s.lines().collect::<Vec<_>>(),
-                want.lines().collect::<Vec<_>>(),
-                "{l:?} {path} {b:?} {a:?} {z:?}"
-            ),
+            MergeOutcome::Clean(s) => assert_eq!(s, want, "{l:?} {path} {b:?} {a:?} {z:?}"),
             MergeOutcome::Conflict { .. } => assert!(e.edit, "{l:?} {path} {b:?} {a:?} {z:?}"),
         }
     }
