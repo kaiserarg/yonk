@@ -11,6 +11,8 @@
 //! - `comparison_covers_aura_and_origin`: Aura has a column and a section,
 //!   Origin has a section sourced only from Cursor's own pages, and neither
 //!   has benchmark numbers.
+//! - `comparison_languages_cell_matches_the_packs`: the Yonk cell of the
+//!   languages row names every registered language pack.
 //! - `comparison_semantic_checks_cell_matches_the_code`: the Yonk cell of the
 //!   semantic-checks row matches what the driver and `yonk setup` do.
 //!
@@ -431,6 +433,30 @@ fn comparison_covers_aura_and_origin() {
         !bench_header.contains("Aura") && !bench_header.contains("Origin"),
         "no benchmark column without a run on the same merges: {bench_header}"
     );
+}
+
+/// The Yonk cell of the languages row names every language Yonk merges entity
+/// by entity, so a new pack cannot leave the page underselling it.
+#[test]
+fn comparison_languages_cell_matches_the_packs() {
+    let text = std::fs::read_to_string(repo_root().join("docs/COMPARISON.md")).expect("read");
+    let table = section(&text, "Feature table");
+    let yonk = feature_columns(table)
+        .iter()
+        .position(|c| *c == "Yonk")
+        .expect("Yonk column");
+    let rows = table_rows(table);
+    let (_, cells) = rows
+        .iter()
+        .find(|(_, cells)| cells[0] == "Languages")
+        .expect("languages row");
+    let cell = strip_links(&cells[yonk]).to_lowercase();
+    let named: HashSet<&str> = cell.split(|c: char| !c.is_alphanumeric()).collect();
+    let missing: Vec<&str> = yonk_core::Language::all()
+        .map(|l| l.name())
+        .filter(|name| !named.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "languages not named: {missing:?}");
 }
 
 /// No invented benchmark numbers: until docs/BENCHMARK.md exists, the
