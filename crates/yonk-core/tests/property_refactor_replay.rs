@@ -856,23 +856,28 @@ fn check(l: Language, case: &Case, r: &mut Reached) -> Result<(), TestCaseError>
         prop_assert!(got.is_none(), "nothing to replay: {:#?}\n{}", got, about());
         return Ok(());
     }
+    // Base callers are plain, so every order accepts them.
     let changes = [s.a_changes.as_slice(), &s.b_changes].concat();
-    let model = |a, b| {
-        let w = World::new(l, case, a, b).all(&changes);
-        w.expect("each side accepts them").text()
+    let want_base = World::new(l, case, false, false)
+        .all(&changes)
+        .expect("base callers are plain");
+    // Each side's callers as its own refactor left them, then the other's. A
+    // side may have removed an argument whose call the other can't rewrite, so
+    // one order for all callers would refuse a merge that is fine.
+    let want_merged = World {
+        a: want_a.a.clone(),
+        ..want_b.clone()
     };
     let Some(p) = got else {
         return Err(TestCaseError::fail(format!("not replayed: {}", about())));
     };
-    prop_assert_eq!(&p.base, &model(false, false), "base of {}", about());
+    prop_assert_eq!(&p.base, &want_base.text(), "base of {}", about());
     prop_assert_eq!(&p.ours, &want_a.text(), "a of {}", about());
     prop_assert_eq!(&p.theirs, &want_b.text(), "b of {}", about());
-    prop_assert_eq!(&p.ours, &model(true, false), "a of {}", about());
-    prop_assert_eq!(&p.theirs, &model(false, true), "b of {}", about());
 
     match merged(s.path, texts, Some(&p)) {
         MergeOutcome::Clean(text) => {
-            prop_assert_eq!(text, model(true, true), "merge of {}", about())
+            prop_assert_eq!(text, want_merged.text(), "merge of {}", about())
         }
         MergeOutcome::Conflict { merged, .. } => {
             prop_assert!(!case.a_calls.is_empty(), "{}\n{}", merged, about())
@@ -924,6 +929,54 @@ fn new_callers_match_or_the_replay_is_refused() {
                 && r.crossed >= n / 15,
             "{l:?} of {n}: {r:?}"
         );
+    }
+}
+
+/// B adds `foo(w, helper(foo(w, w, ...xs)))`, then removes `helper`'s
+/// parameter: the call A's change can't rewrite is gone, so this replays.
+#[test]
+fn a_call_the_other_side_removed_does_not_refuse() {
+    let call = |func, args: Vec<RawArg>, spread| RawCall {
+        func,
+        args,
+        omit: 0,
+        keywords: 0,
+        spread,
+    };
+    let w = || RawArg::Atom(0);
+    let inner = call(FOO, vec![w(), w()], true);
+    let helper = call(HELPER, vec![RawArg::Call(inner)], false);
+    let ops = |kind| RawOps {
+        changes: vec![RawChange {
+            kind,
+            a: 0,
+            b: 0,
+            atom: 1,
+            mention: None,
+        }],
+        rename: Rename::No,
+    };
+    let case = Case {
+        style: Plain,
+        new_file: false,
+        params: [2, 1],
+        base: vec![call(FOO, vec![w(), w()], false)],
+        a_calls: Vec::new(),
+        b_calls: vec![call(FOO, vec![w(), RawArg::Call(helper)], false)],
+        inline: false,
+        idle: false,
+        shadow: None,
+        a_ops: ops(0),
+        b_ops: Some(ops(1)),
+    };
+    for l in LANGS {
+        // A's change alone, before B's refactor, can't rewrite the inner call.
+        let (a_changes, _) = resolve(l, FOO, case.params[FOO], &case.a_ops);
+        let early = World::new(l, &case, false, true).all(&a_changes);
+        assert!(early.is_err(), "{l:?}");
+        let mut r = Reached::default();
+        check(l, &case, &mut r).unwrap_or_else(|e| panic!("{l:?}: {e}"));
+        assert_eq!(r.replayed, 1, "{l:?}");
     }
 }
 
