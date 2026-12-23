@@ -41,6 +41,10 @@
 //! the child modules of a `#[path]` file, macros that expand to items, and
 //! Java fully qualified names that start with an uppercase segment
 //! (`Acme.tools.Hammer`, read as a class's member, not as a package).
+//!
+//! One blind spot misses tests: when a top-level Java class is deleted and
+//! its file stays, the classes of its own package that still name it without
+//! an import are not reached.
 
 use super::ecma::{join, normalize, parent};
 use super::scan::{top_symbol, FileScan, Import, ImportScan, MODULE};
@@ -1029,9 +1033,9 @@ fn java_import(node: Node, src: &str, out: &mut ImportScan) {
 }
 
 /// Fully qualified class names used in code without an import: each
-/// outermost dotted name (`a.b.C.m`, a type `a.b.C<T>`) that starts with a
-/// lowercase segment and has a capitalized one after it. Which prefix is the
-/// class is only known against the repo (`com.Acme.tools.Hammer` has an
+/// longest dotted name (`a.b.C.m`, a type `a.b.C<T>`, the `a.b.C` of
+/// `a.b.C.m().x`) that starts with a lowercase segment and has a capitalized
+/// one after it. Which prefix is the class is only known against the repo (`com.Acme.tools.Hammer` has an
 /// uppercase package segment, `a.b.C.Inner` a nested class), so the whole
 /// name is the spec, resolved to its longest prefix that is a class file,
 /// and each capitalized segment is bound to it like `import a.b.C;` binds
@@ -1044,9 +1048,10 @@ fn java_qualified_names(root: Node, src: &str, out: &mut ImportScan) {
         match node.kind() {
             "import_declaration" | "package_declaration" => continue,
             "field_access" | "scoped_type_identifier" | "scoped_identifier" => {
-                let path = squash(text(node, src));
-                if let Some(locals) = qualified_locals(&path) {
-                    seen.extend(locals.into_iter().map(|l| (path.clone(), l.to_string())));
+                if let Some(path) = dotted_name(node, src, &mut stack) {
+                    if let Some(locals) = qualified_locals(&path) {
+                        seen.extend(locals.into_iter().map(|l| (path.clone(), l.to_string())));
+                    }
                 }
                 continue;
             }
@@ -1062,6 +1067,34 @@ fn java_qualified_names(root: Node, src: &str, out: &mut ImportScan) {
             spec,
         });
     }
+}
+
+/// The dotted name `node` spells (`a.b.C`), without comments and
+/// annotations. `None` if it starts at anything but a name (`a.b.C.m().x`,
+/// `a.b.C<T>.In`): that start is pushed on `stack`, to be searched for names
+/// of its own, and so are the annotations.
+fn dotted_name<'t>(node: Node<'t>, src: &str, stack: &mut Vec<Node<'t>>) -> Option<String> {
+    let mut segs = Vec::new();
+    let mut head = node;
+    while matches!(
+        head.kind(),
+        "field_access" | "scoped_type_identifier" | "scoped_identifier"
+    ) {
+        let mut parts = named_children(head);
+        parts.retain(|n| !n.is_extra());
+        let last = parts.pop()?;
+        let (&first, between) = parts.split_first()?;
+        segs.push(text(last, src));
+        stack.extend(between);
+        head = first;
+    }
+    if !matches!(head.kind(), "identifier" | "type_identifier") {
+        stack.push(head);
+        return None;
+    }
+    segs.push(text(head, src));
+    segs.reverse();
+    Some(segs.join("."))
 }
 
 /// The capitalized segments (after the first) of a dotted name `a.b.C...`
