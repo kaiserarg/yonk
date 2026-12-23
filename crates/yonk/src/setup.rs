@@ -18,6 +18,9 @@ use clap::Args;
 /// Start and end markers of the block yonk owns in an attributes file.
 pub(crate) const BLOCK_START: &str = "# >>> yonk";
 pub(crate) const BLOCK_END: &str = "# <<< yonk";
+/// Written before the block when yonk had to end the file's last line first, so
+/// that [`remove_block`] can take that newline away again.
+const NO_NEWLINE_NOTE: &str = "# (yonk: this file had no final newline)\n";
 pub(crate) const DRIVER_NAME: &str = "Yonk semantic merge";
 pub(crate) const DRIVER_CMD: &str = "yonk merge --marker-size %L %O %A %B %P";
 /// Git config marker naming the command that installed the driver
@@ -282,13 +285,15 @@ pub(crate) fn block(before: &str) -> String {
 }
 
 /// Splits `text` around yonk's block: (before, after). `None` when there is
-/// no complete block.
+/// no complete block. The block starts at the last start marker before its end,
+/// so an unmatched start marker above never makes the lines between it and the
+/// real block count as yonk's.
 pub(crate) fn split_block(text: &str) -> Option<(&str, &str)> {
     let mut offset = 0;
     let mut start = None;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_end();
-        if start.is_none() && trimmed == BLOCK_START {
+        if trimmed == BLOCK_START {
             start = Some(offset);
         } else if trimmed == BLOCK_END {
             if let Some(s) = start {
@@ -312,17 +317,29 @@ pub(crate) fn install_block(text: &str) -> String {
     out.push_str(text);
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
+        out.push_str(NO_NEWLINE_NOTE);
     }
-    out.push_str(&block(text));
+    let block = block(&out);
+    out.push_str(&block);
     out
 }
 
 /// Returns `text` without yonk's block; everything else is kept byte for byte.
+/// A final newline that installing added goes too, unless lines were added
+/// after the block since: they would be glued to the line before it.
 pub(crate) fn remove_block(text: &str) -> String {
-    match split_block(text) {
-        Some((before, after)) => format!("{before}{after}"),
-        None => text.to_owned(),
-    }
+    let Some((before, after)) = split_block(text) else {
+        return text.to_owned();
+    };
+    let before = match before.strip_suffix(NO_NEWLINE_NOTE) {
+        Some(rest) if rest.is_empty() => rest,
+        Some(rest) if rest.ends_with('\n') => match after {
+            "" => &rest[..rest.len() - 1],
+            _ => rest,
+        },
+        _ => before,
+    };
+    format!("{before}{after}")
 }
 
 // --- merge check hooks (bead yonk-slg.16) ----------------------------------
@@ -461,6 +478,7 @@ fn insert_after_shebang(text: &str, block: &str) -> String {
             None => {
                 out.push_str(text);
                 out.push('\n');
+                out.push_str(NO_NEWLINE_NOTE);
                 out.push_str(block);
             }
         }
@@ -601,10 +619,10 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A unique temp directory, removed on drop (no tempfile dependency).
-    struct TempDir(PathBuf);
+    pub(super) struct TempDir(pub(super) PathBuf);
 
     impl TempDir {
-        fn new(tag: &str) -> TempDir {
+        pub(super) fn new(tag: &str) -> TempDir {
             static N: AtomicU32 = AtomicU32::new(0);
             let path = std::env::temp_dir().join(format!(
                 "yonk-setup-{tag}-{}-{}",
@@ -1365,7 +1383,7 @@ mod tests {
             (
                 "no trailing newline",
                 "*.png merge=text".into(),
-                format!("*.png merge=text\n{b}"),
+                format!("*.png merge=text\n{NO_NEWLINE_NOTE}{b}"),
             ),
             (
                 "stale block replaced in place",
@@ -1520,7 +1538,11 @@ mod tests {
                 "#!/usr/bin/env bash\nset -e\n",
                 format!("#!/usr/bin/env bash\n{block}set -e\n"),
             ),
-            ("no newline", "#!/bin/sh", format!("#!/bin/sh\n{block}")),
+            (
+                "no newline",
+                "#!/bin/sh",
+                format!("#!/bin/sh\n{NO_NEWLINE_NOTE}{block}"),
+            ),
             ("no shebang", "echo hi\n", format!("{block}echo hi\n")),
         ];
         for (label, existing, want) in cases {
@@ -1623,5 +1645,420 @@ mod tests {
         );
         assert!(out.contains("per repository"), "{out}");
         assert!(!hooks_dir(&ctx).join("pre-merge-commit").exists());
+    }
+}
+
+/// Installing and removing the blocks gives people's files back byte for byte.
+#[cfg(test)]
+mod property_tests {
+    use super::tests::TempDir;
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::Index,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// What an existing complete block holds.
+    #[derive(Clone, Debug)]
+    enum Body {
+        Attributes,
+        Hook,
+        Stale,
+        Edited(Vec<String>),
+    }
+
+    /// A file someone owns. The lines around the block are theirs.
+    #[derive(Clone, Debug, Default)]
+    struct Model {
+        before: Vec<String>,
+        block: Option<Body>,
+        after: Vec<String>,
+        /// Whether one unmatched marker, and which (`true`: start), is among
+        /// the user's lines. At most one: a lone start, user lines, then a
+        /// lone end look exactly like a block the user edited.
+        orphan: Option<bool>,
+        crlf: bool,
+        final_newline: bool,
+    }
+
+    struct Rendered {
+        text: String,
+        /// `text` without its complete block, rendered from the model.
+        outside: String,
+    }
+
+    impl Model {
+        fn render(&self) -> Rendered {
+            let eol = if self.crlf { "\r\n" } else { "\n" };
+            let join = |lines: &[String]| lines.iter().map(|l| format!("{l}{eol}")).collect();
+            let (mut before, mut after): (String, String) = (join(&self.before), join(&self.after));
+            let mut own = match &self.block {
+                None => String::new(),
+                Some(Body::Attributes) => block(&before),
+                Some(Body::Hook) => hook(),
+                Some(Body::Stale) => format!("{BLOCK_START}\n*.ts merge=yonk\n{BLOCK_END}\n"),
+                Some(Body::Edited(lines)) => {
+                    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+                    format!("{BLOCK_START}\n{body}{BLOCK_END}\n")
+                }
+            }
+            .replace("\r\n", "\n")
+            .replace('\n', eol);
+            if !self.final_newline {
+                let last = [&mut after, &mut own, &mut before]
+                    .into_iter()
+                    .find(|s| !s.is_empty());
+                if let Some(s) = last {
+                    s.truncate(s.len() - eol.len());
+                }
+            }
+            Rendered {
+                text: format!("{before}{own}{after}"),
+                outside: format!("{before}{after}"),
+            }
+        }
+
+        fn user_lines(&self) -> impl Iterator<Item = &str> {
+            let lines = self.before.iter().chain(&self.after).map(String::as_str);
+            lines.filter(|l| !l.is_empty())
+        }
+    }
+
+    /// One user line; `n` makes it unique. `NO_NEWLINE_NOTE` is Yonk's own
+    /// and never appears here.
+    fn line(kind: u8, n: usize) -> String {
+        match kind {
+            0 => format!("# note {n}"),
+            1 => format!("*.x{n} merge=union"),
+            2 => format!("*.x{n} -merge"),
+            3 => format!("*.x{n} merge=text"),
+            4 => format!("echo {n}"),
+            5 => String::new(),
+            6 => format!("\té{n} \t"),
+            // Text that looks like part of a block.
+            7 => "# >>> yonk setup".into(),
+            8 => "  # >>> yonk".into(),
+            9 => "#<<< yonk".into(),
+            10 => "*.ts merge=yonk".into(),
+            _ => "if command -v yonk >/dev/null 2>&1; then".into(),
+        }
+    }
+
+    fn model() -> impl Strategy<Value = Model> {
+        let kinds = || prop::collection::vec(0u8..12, 0..5);
+        let shebang = prop::option::of(prop::sample::select(vec![
+            "#!/bin/sh",
+            "#!/usr/bin/env bash",
+            "#! /bin/sh -e",
+            "#!/usr/bin/env python3",
+        ]));
+        let body = prop::option::of(prop_oneof![
+            Just((0u8, vec![])),
+            Just((1, vec![])),
+            Just((2, vec![])),
+            kinds().prop_map(|k| (3, k)),
+        ]);
+        let orphan =
+            prop::option::of((any::<bool>(), any::<bool>(), any::<bool>(), any::<Index>()));
+        let full = (
+            shebang,
+            kinds(),
+            body,
+            kinds(),
+            orphan,
+            any::<bool>(),
+            any::<bool>(),
+        )
+            .prop_map(
+                |(shebang, before, body, after, orphan, crlf, final_newline)| {
+                    let mut n = 0;
+                    let mut lines = |kinds: Vec<u8>| -> Vec<String> {
+                        let next = |k| {
+                            n += 1;
+                            line(k, n)
+                        };
+                        kinds.into_iter().map(next).collect()
+                    };
+                    let mut m = Model {
+                        before: lines(before),
+                        block: body.map(|(kind, edited)| match kind {
+                            0 => Body::Attributes,
+                            1 => Body::Hook,
+                            2 => Body::Stale,
+                            _ => Body::Edited(lines(edited)),
+                        }),
+                        after: lines(after),
+                        orphan: orphan.as_ref().map(|o| o.0),
+                        crlf,
+                        final_newline,
+                    };
+                    if let Some((start, spaces, first, at)) = orphan {
+                        let marker = if start { BLOCK_START } else { BLOCK_END };
+                        let side = if first { &mut m.before } else { &mut m.after };
+                        let at = at.index(side.len() + 1);
+                        side.insert(at, format!("{marker}{}", if spaces { "  " } else { "" }));
+                    }
+                    if let Some(s) = shebang {
+                        m.before.insert(0, s.into());
+                    }
+                    m
+                },
+            );
+        prop_oneof![1 => Just(Model::default()), 9 => full]
+    }
+
+    /// Marker soup, and model or installed text cut at any character.
+    fn garbage() -> impl Strategy<Value = String> {
+        let fragment = prop_oneof![
+            prop::sample::select(vec![
+                BLOCK_START,
+                BLOCK_END,
+                "# >>> yonk\n",
+                "# <<< yonk\n",
+                "\r",
+                "\n",
+                "\r\n",
+                "#!",
+                "#!/bin/sh",
+                "\"",
+                "\\",
+                " ",
+                "\0",
+                "*.x1",
+                " merge=union",
+                " -merge\n",
+                "[attr]",
+            ])
+            .prop_map(str::to_owned),
+            any::<char>().prop_map(String::from),
+        ];
+        let cut = (model(), 0usize..3, any::<Index>()).prop_map(|(m, how, at)| {
+            let mut text = m.render().text;
+            if how > 0 {
+                text = KINDS[how - 1].1(&text);
+            }
+            let mut end = at.index(text.len() + 1);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            text
+        });
+        prop_oneof![
+            prop::collection::vec(fragment, 0..16).prop_map(|v| v.concat()),
+            cut
+        ]
+    }
+
+    fn hook() -> String {
+        hook_block(MERGE_HOOKS[1].1)
+    }
+
+    /// The text edit `install_hook` makes to a shell hook.
+    fn install_hook_text(text: &str) -> String {
+        if split_block(text).is_some() {
+            install_block_with(text, &hook())
+        } else {
+            insert_after_shebang(text, &hook())
+        }
+    }
+
+    type Install = fn(&str) -> String;
+    const KINDS: [(&str, Install); 2] =
+        [("attributes", install_block), ("hook", install_hook_text)];
+
+    /// Every user line is in `text`, in order and unchanged.
+    fn keeps_lines<'a>(text: &str, mut lines: impl Iterator<Item = &'a str>) -> bool {
+        let mut have = text.lines();
+        lines.all(|l| have.any(|h| h == l))
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn round_trip(m in model()) {
+            let r = m.render();
+            prop_assert_eq!(remove_block(&r.text), r.outside.as_str());
+            for (kind, install) in KINDS {
+                prop_assert_eq!(remove_block(&install(&r.text)), r.outside.as_str(), "{}", kind);
+            }
+        }
+
+        #[test]
+        fn install_twice_is_once(m in model(), g in garbage()) {
+            for text in [m.render().text, g] {
+                for (kind, install) in KINDS {
+                    let once = install(&text);
+                    prop_assert!(split_block(&once).is_some(), "{kind}: {once:?}");
+                    prop_assert_eq!(install(&once), once, "{}", kind);
+                }
+            }
+        }
+
+        #[test]
+        fn user_lines_survive(m in model(), ops in prop::collection::vec(any::<bool>(), 1..7)) {
+            let r = m.render();
+            for (kind, install) in KINDS {
+                let mut text = r.text.clone();
+                for &op in &ops {
+                    text = if op { install(&text) } else { remove_block(&text) };
+                    prop_assert!(keeps_lines(&text, m.user_lines()), "{kind}: {text:?}");
+                    // `merge=` lines are repeated in the block; these are not.
+                    for l in m.user_lines().filter(|l| l.starts_with("# note") || l.starts_with("echo")) {
+                        prop_assert_eq!(text.lines().filter(|h| h == &l).count(), 1, "{}: {:?}", kind, text);
+                    }
+                }
+                prop_assert_eq!(remove_block(&text), r.outside.as_str(), "{}", kind);
+            }
+        }
+
+        #[test]
+        fn damaged_block_keeps_user_lines(
+            m in model().prop_filter("one unmatched marker is enough", |m| m.orphan.is_none()),
+            lose_start in any::<bool>(),
+            newline in any::<bool>(),
+        ) {
+            let marker = if lose_start { BLOCK_START } else { BLOCK_END };
+            for (kind, install) in KINDS {
+                let mut text: String = install(&m.render().text)
+                    .split_inclusive('\n')
+                    .filter(|l| l.trim_end() != marker)
+                    .collect();
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(if newline { "echo last\n" } else { "echo last" });
+                prop_assert_eq!(remove_block(&text), text.as_str(), "{}", kind);
+                let back = remove_block(&install(&text));
+                prop_assert!(keeps_lines(&back, m.user_lines().chain(["echo last"])), "{kind}: {back:?}");
+                prop_assert_eq!(back, text, "{}", kind);
+            }
+        }
+
+        #[test]
+        fn never_panics(g in garbage()) {
+            is_shell_script(&g);
+            insert_after_shebang(&g, &hook());
+            install_block_with(&g, &hook());
+            let removed = remove_block(&g);
+            let whole = split_block(&g).is_some();
+            prop_assert!(whole || removed == g);
+            for (kind, install) in KINDS {
+                let back = remove_block(&install(&g));
+                // The note is Yonk's: a cut can leave one for removal to take.
+                if !whole && !g.contains(NO_NEWLINE_NOTE) {
+                    prop_assert_eq!(&back, &g, "{}", kind);
+                }
+            }
+        }
+
+        #[test]
+        fn hook_files_round_trip(
+            m in model().prop_map(|m| Model { block: None, ..m }),
+            hook in prop::sample::select(MERGE_HOOKS),
+            binary in prop::bool::weighted(0.1),
+        ) {
+            let (name, cmd) = hook;
+            let dir = TempDir::new("prop-hook");
+            let path = dir.0.join(name);
+            let mut bytes = m.render().text.into_bytes();
+            if binary {
+                bytes.push(0xff);
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            prop_assert_eq!(install_hook(&path, name, cmd, false).unwrap(), HookAction::Updated);
+            let python = bytes.starts_with(b"#!/usr/bin/env python3");
+            prop_assert_eq!(chained_path(&path, name).exists(), python || binary);
+            prop_assert_eq!(install_hook(&path, name, cmd, false).unwrap(), HookAction::Unchanged);
+            prop_assert_eq!(remove_hook(&path, name, false).unwrap(), HookAction::Removed);
+            prop_assert!(!chained_path(&path, name).exists());
+            // A hook that does nothing is deleted.
+            if matches!(bytes.trim_ascii(), b"" | b"#!/bin/sh") {
+                prop_assert!(!path.exists());
+            } else {
+                prop_assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+    }
+
+    /// The properties above must not hold only because nothing is there to edit.
+    #[test]
+    fn generator_reaches_the_code() {
+        let counts: [Cell<u32>; 9] = Default::default();
+        TestRunner::new(config())
+            .run(&model(), |m| {
+                let text = m.render().text;
+                let installed = install_block(&text);
+                let kept = |l: &str| {
+                    l.ends_with("merge=union") && installed.lines().filter(|h| *h == l).count() == 2
+                };
+                let seen = [
+                    split_block(&text).is_some(),
+                    matches!(&m.block, Some(Body::Edited(b)) if !b.is_empty()),
+                    m.orphan == Some(true),
+                    m.orphan == Some(false),
+                    !text.is_empty() && !text.ends_with('\n'),
+                    text.contains("\r\n"),
+                    text.starts_with("#!"),
+                    m.user_lines().any(kept),
+                    text.is_empty(),
+                ];
+                for (c, yes) in counts.iter().zip(seen) {
+                    c.set(c.get() + u32::from(yes));
+                }
+                Ok(())
+            })
+            .unwrap();
+        let names = [
+            "complete block",
+            "edited block",
+            "orphan start",
+            "orphan end",
+            "no final newline",
+            "CRLF",
+            "shebang",
+            "merge= line repeated in the block",
+            "empty",
+        ];
+        for (name, n) in names.iter().zip(&counts) {
+            assert!(n.get() >= 10, "{name}: {}", n.get());
+        }
+    }
+
+    /// Shrunk cases of bugs the properties found.
+    #[test]
+    fn regression_table() {
+        for text in [
+            "# >>> yonk\nuser\n",
+            "*.png merge=text",
+            "*.png merge=union\r",
+            "#!/bin/sh",
+            "a\r",
+        ] {
+            for (kind, install) in KINDS {
+                let once = install(text);
+                assert_eq!(install(&once), once, "{kind}: {text:?}");
+                assert_eq!(remove_block(&once), text, "{kind}: {text:?}");
+            }
+        }
+        // A line added after the block must not be glued to the one before.
+        let grown = format!("{}z\n", install_block("a"));
+        assert_eq!(remove_block(&grown), "a\nz\n");
     }
 }
