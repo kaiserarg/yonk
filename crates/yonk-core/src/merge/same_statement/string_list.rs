@@ -19,12 +19,15 @@
 //!   then require a preceding separator, and sorting requires both neighbours
 //!   to have known boundaries (including a separator before the left one);
 //! - no item is new on both sides except one both inserted the very same way
-//!   at the same place (taken once), and no inserted word is a base word (the
-//!   alignment is then unique);
+//!   at the same place (taken once), no side inserted one item twice, and no
+//!   inserted word is a base word (the alignment is then unique), also not one
+//!   with prose attached (`c` when the list ends in `c.` or starts with `(c`);
 //! - where both sides inserted different items at the same place, the order
 //!   is only known when the list is sorted there: the base items around the
 //!   place and each side's items are in ascending order, and the result is
-//!   their sorted union. Otherwise it stays a conflict.
+//!   their sorted union. The item before the place must have a known start: a
+//!   separator, `:`, `.` or the start of the string before it, and no prose
+//!   attached. Otherwise it stays a conflict.
 //!
 //! Anything else returns `None`, and the conflict stays.
 
@@ -128,6 +131,16 @@ fn safe_name(name: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
+/// A base word without the prose that may be attached to a list's first or
+/// last item: `c` for `c.`, `c)`, `(c, ` and `mode=c, `.
+fn bare(w: &str) -> &str {
+    w.trim()
+        .trim_end_matches([',', '.', ';', ':', '!', '?', ')', ']', '>'])
+        .rsplit(['(', '[', '<', '=', ':'])
+        .next()
+        .unwrap_or("")
+}
+
 /// Only separators on both sides distinguish a phrase from surrounding prose.
 fn multi_word(bw: &[&str]) -> bool {
     let mut start = None;
@@ -193,6 +206,12 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
     if !ro.iter().chain(&rt).all(|(g, _)| listed(*g)) {
         return None;
     }
+    // One-word items already in base, also the last one (no separator after it).
+    let listed_names: HashSet<&str> = (0..bw.len())
+        .filter(|&i| item(bw[i]).is_some() || (i > 0 && item(bw[i - 1]).is_some()))
+        .map(|i| bare(bw[i]))
+        .collect();
+    let in_base = |group: &[&str]| matches!(group, [w] if listed_names.contains(bare(w)));
     // Word slices compare by full item text because splitting is deterministic.
     let mut new_ours = HashSet::new();
     for (_, run) in &ro {
@@ -200,13 +219,20 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
             if !multi && group.len() != 1 {
                 return None;
             }
-            new_ours.insert(group);
+            // The same item twice: which copy the other side means is unknown.
+            if in_base(group) || !new_ours.insert(group) {
+                return None;
+            }
         }
     }
+    let mut new_theirs = HashSet::new();
     for (g, ws) in &rt {
         let same = ro.iter().any(|(go, wo)| go == g && wo == ws);
         for group in groups(ws)? {
             if (!multi && group.len() != 1) || (!same && new_ours.contains(group)) {
+                return None;
+            }
+            if in_base(group) || !new_theirs.insert(group) {
                 return None;
             }
         }
@@ -237,6 +263,17 @@ fn merge_items(b: &str, o: &str, t: &str) -> Option<String> {
                 let prev = bw.get(g.checked_sub(1)?)?;
                 item(prev)?;
                 item(w)?;
+                // `prev` must be a whole item, not the end of a longer one or
+                // of the prose before the list.
+                let starts = match g.checked_sub(2).and_then(|i| bw.get(i)) {
+                    Some(before) => {
+                        item(before).is_some() || prose_end(before) || before.trim().is_empty()
+                    }
+                    None => true,
+                };
+                if !starts || bare(prev) != name(prev) {
+                    return None;
+                }
                 sorted_union(prev, w, x, y)?
                     .iter()
                     .for_each(|w| out.push_str(w));
@@ -529,6 +566,71 @@ mod tests {
             None,
             "triple-quoted string"
         );
+    }
+
+    /// Shrunk from `tests/property_string_list.rs`, in both directions.
+    #[test]
+    fn refuses_repeated_items_and_unknown_starts() {
+        for (name, b, o, t) in [
+            (
+                "one side inserted an item twice",
+                "a, c, e, g",
+                "a, x, c, x, e, g",
+                "a, x, c, e, g",
+            ),
+            (
+                "twice in one run",
+                "a, c, e, g",
+                "a, x, x, c, e, g",
+                "a, c, y, e, g",
+            ),
+            (
+                "a copy of the last item",
+                "a, b, c",
+                "a, c, b, c",
+                "a, b, x, c",
+            ),
+            (
+                "a copy of the last item before `.`",
+                "a, b, c. See the docs.",
+                "a, c, b, c. See the docs.",
+                "a, b, x, c. See the docs.",
+            ),
+            (
+                "a copy of the last item before `)`",
+                "levels (a, b, c)",
+                "levels (a, c, b, c)",
+                "levels (a, b, x, c)",
+            ),
+            (
+                "a copy of the first item after `(`",
+                "levels (c, d, e)",
+                "levels (c, c, d, e)",
+                "levels (c, d, x, e)",
+            ),
+            (
+                "a copy of the first item after `=`",
+                "mode=c, d, e",
+                "mode=c, c, d, e",
+                "mode=c, d, x, e",
+            ),
+            (
+                "order after a two-word first item",
+                "Options: r9 b8, f9, w9",
+                "Options: r9 b8, c1, f9, w9",
+                "Options: r9 b8, d1, f9, w9",
+            ),
+            (
+                "order after a first item glued to `(`",
+                "levels (z, b, d)",
+                "levels (z, a1, b, d)",
+                "levels (z, a2, b, d)",
+            ),
+        ] {
+            let [b, o, t] = [b, o, t].map(|s| format!("\tf(\"{s}\", 1)\n"));
+            assert_eq!(go(&b, &o, &t), None, "{name}");
+            assert_eq!(go(&b, &t, &o), None, "{name}, swapped");
+        }
     }
 
     #[test]
