@@ -515,15 +515,28 @@ fn resolve(
             format!("no conflict block of `{name}` is left in the file"),
         )]);
     }
-    let (start, end) = region(&lines, &blocks, &targets, ctx.lang, entry)
+    let region = region(&lines, &blocks, &targets, ctx.lang, entry)
         .map_err(|m| vec![reason("not-found", m)])?;
+    let rest = &lines[region.last + 1..];
     let mut new = String::with_capacity(text.len() + fix.len());
-    lines[..start].iter().for_each(|l| new.push_str(l));
+    lines[..region.first].iter().for_each(|l| new.push_str(l));
+    // Blank lines the blocks hold around the entity separate it from its
+    // neighbours: they stay, unless the fix deletes it or brings its own.
+    let blank = |l: Option<&str>| l.map_or(true, |l| l.trim().is_empty());
+    if !blank(fix.lines().next()) {
+        region.above.iter().for_each(|&i| new.push_str(lines[i]));
+    }
     new.push_str(fix);
-    if !fix.is_empty() && !fix.ends_with('\n') && end + 1 < lines.len() {
+    let below: &[usize] = if blank(fix.lines().last()) {
+        &[]
+    } else {
+        &region.below
+    };
+    if !fix.is_empty() && !fix.ends_with('\n') && !(below.is_empty() && rest.is_empty()) {
         new.push('\n');
     }
-    lines[end + 1..].iter().for_each(|l| new.push_str(l));
+    below.iter().for_each(|&i| new.push_str(lines[i]));
+    rest.iter().for_each(|l| new.push_str(l));
     let warnings = match ctx.lang {
         Some(lang) => check(lang, ctx, text, &new, entry, fix)?,
         None => Vec::new(),
@@ -1254,8 +1267,14 @@ fn blocks(lines: &[&str], size: usize) -> Vec<Block> {
     out
 }
 
+/// `line` without its line ending.
+fn bare(line: &str) -> &str {
+    line.trim_end_matches(['\n', '\r'])
+}
+
 /// The blocks of `entry`: those whose opening marker names it, else (no
-/// note in the file) those whose sides lie inside the entry's texts.
+/// note in the file) those whose sides are all whole lines of the entry's
+/// texts, blank lines around them aside (a side without text says nothing).
 fn target_blocks(lines: &[&str], blocks: &[Block], entry: &EntityConflict) -> Vec<usize> {
     let Some(name) = entry.entity.as_deref() else {
         return Vec::new();
@@ -1268,15 +1287,26 @@ fn target_blocks(lines: &[&str], blocks: &[Block], entry: &EntityConflict) -> Ve
         return named;
     }
     let inside = |range: std::ops::Range<usize>, text: Option<&str>| {
-        let s: String = lines[range].concat();
-        !s.trim().is_empty() && text.is_some_and(|t| t.contains(&s))
+        let side = &lines[range];
+        let filled = |l: &&str| !l.trim().is_empty();
+        let from = side.iter().position(filled)?;
+        let to = side.iter().rposition(filled)?;
+        let side: Vec<&str> = side[from..=to].iter().map(|l| bare(l)).collect();
+        Some(text.is_some_and(|t| {
+            let text: Vec<&str> = t.split('\n').map(bare).collect();
+            text.windows(side.len()).any(|w| w == side)
+        }))
     };
     (0..blocks.len())
         .filter(|&i| {
             let b = &blocks[i];
+            let sides = [
+                inside(b.ours(), entry.ours.as_deref()),
+                inside(b.theirs(), entry.theirs.as_deref()),
+            ];
             !lines[b.open].contains("(yonk: ")
-                && (inside(b.ours(), entry.ours.as_deref())
-                    || inside(b.theirs(), entry.theirs.as_deref()))
+                && sides.contains(&Some(true))
+                && !sides.contains(&Some(false))
         })
         .collect()
 }
@@ -1344,7 +1374,17 @@ fn place<'a>(view: &str, map: &[usize], entities: &'a [Entity]) -> Vec<Placed<'a
         .collect()
 }
 
-/// The inclusive file lines the fix replaces: the entity's lines in the
+/// The file lines a fix replaces.
+struct Region {
+    /// Inclusive range.
+    first: usize,
+    last: usize,
+    /// Blank lines in that range right above and below the entity.
+    above: Vec<usize>,
+    below: Vec<usize>,
+}
+
+/// The file lines the fix replaces: the entity's lines in the
 /// ours view (theirs, if ours lacks it), widened to whole blocks. An error
 /// when the entity can't be found, or its lines would take another
 /// conflict or another entity with them.
@@ -1354,7 +1394,7 @@ fn region(
     targets: &[usize],
     lang: Option<Language>,
     entry: &EntityConflict,
-) -> Result<(usize, usize), String> {
+) -> Result<Region, String> {
     let name = entry.entity.as_deref().unwrap_or("");
     let lang = lang.ok_or_else(|| format!("{name}: no entity parser for this file"))?;
     let hits = |p: &Placed| {
@@ -1373,6 +1413,27 @@ fn region(
         .iter()
         .map(|(map, text, entities)| place(text, map, entities))
         .collect();
+    // Blocks without a note were tied to the entry by their text alone, which
+    // another entity may share. One found by its kind must then be the entry's
+    // under another name (a rename): the entry's texts define that name, and
+    // the entry's own name is nowhere else in the file.
+    let noted = targets
+        .iter()
+        .any(|&t| lines[blocks[t].open].contains("(yonk: "));
+    let elsewhere = !noted
+        && placed
+            .iter()
+            .flatten()
+            .any(|p| p.entity.name == name && !hits(p));
+    let is_entry = |e: &Entity| {
+        noted
+            || (!elsewhere
+                && (matches!(e.kind, EntityKind::Import | EntityKind::Statement)
+                    || [&entry.ours, &entry.theirs]
+                        .into_iter()
+                        .flatten()
+                        .any(|t| renamed_to(lang, name, t, &e.name))))
+    };
     // The entity: by name, else the smallest one of its kind on the blocks.
     let mut found = None;
     for (v, list) in placed.iter_mut().enumerate() {
@@ -1382,7 +1443,9 @@ fn region(
             .or_else(|| {
                 list.iter()
                     .enumerate()
-                    .filter(|(_, p)| hits(p) && kind_matches(p.entity.kind, &entry.kind))
+                    .filter(|(_, p)| {
+                        hits(p) && kind_matches(p.entity.kind, &entry.kind) && is_entry(p.entity)
+                    })
                     .min_by_key(|(_, p)| p.entity.span.len())
                     .map(|(i, _)| i)
             });
@@ -1445,7 +1508,52 @@ fn region(
             }
         }
     }
-    Ok((first, last))
+    let map = &views[v].0;
+    let blank = |i: &usize| (first..=last).contains(i) && lines[*i].trim().is_empty();
+    let from = map.partition_point(|&i| i < chosen.first);
+    let to = map.partition_point(|&i| i <= chosen.last);
+    let mut above: Vec<usize> = map[..from]
+        .iter()
+        .rev()
+        .copied()
+        .take_while(blank)
+        .collect();
+    above.reverse();
+    let below = map[to..].iter().copied().take_while(blank).collect();
+    Ok(Region {
+        first,
+        last,
+        above,
+        below,
+    })
+}
+
+/// Whether `text`, a version of the entity `name`, defines it as `other`: a
+/// different name in the same parent. A mere mention of `other` is not enough.
+fn renamed_to(lang: Language, name: &str, text: &str, other: &str) -> bool {
+    let split = |n: &str| match family(n).rsplit_once('.') {
+        Some((parent, own)) => (Some(parent.to_owned()), own.to_owned()),
+        None => (None, family(n).to_owned()),
+    };
+    let ((parent, own), (other_parent, other_own)) = (split(name), split(other));
+    if parent != other_parent || own == other_own {
+        return false;
+    }
+    let defines = |src: &str| {
+        parse_entities(lang, src).is_ok_and(|entities| {
+            entities
+                .iter()
+                .any(|e| e.kind != EntityKind::Interstitial && split(&e.name).1 == other_own)
+        })
+    };
+    // A member may only parse inside a class.
+    defines(text)
+        || (parent.is_some()
+            && if lang == Language::Python {
+                defines(&format!("class Parent:\n{text}"))
+            } else {
+                defines(&format!("class Parent {{\n{text}\n}}\n"))
+            })
 }
 
 fn kind_matches(kind: EntityKind, name: &str) -> bool {
@@ -2309,6 +2417,182 @@ mod tests {
         assert!(err[0]["message"].as_str().unwrap().contains("extra"));
     }
 
+    /// Found by `property`: blocks without a `(yonk: ...)` note are matched
+    /// by their text, and an entry resolved by hand could take the block of
+    /// another function that holds the same lines.
+    #[test]
+    fn a_stale_entry_does_not_take_another_functions_block() {
+        let merged = "def f0():\n    x = 1\n\n\ndef f1():\n<<<<<<< ours\n    x = 1\n=======\n    x = 2\n>>>>>>> theirs\n";
+        let ctx = Ctx {
+            lang: Some(Language::Python),
+            size: 7,
+            stages: None,
+        };
+        let edited = entry("f0", "def f0():\n    x = 1\n", "def f0():\n    x = 2\n");
+        let mut deleted = edited.clone();
+        deleted.theirs = None;
+        for stale in [edited, deleted] {
+            for take in [Take::Ours, Take::Theirs] {
+                let fix = take_side(&stale, take).unwrap();
+                let err = resolve(&ctx, merged, &stale, &fix).unwrap_err();
+                assert_eq!(kinds(&err), ["not-found"], "{take:?} {stale:?}");
+            }
+        }
+        // A function renamed on one side is still found by its text.
+        let renamed = entry("old", "def f1():\n    x = 1\n", "def f1():\n    x = 2\n");
+        let done = resolve(&ctx, merged, &renamed, "def f1():\n    x = 2\n").unwrap();
+        assert_eq!(
+            done.text,
+            "def f0():\n    x = 1\n\n\ndef f1():\n    x = 2\n"
+        );
+    }
+
+    /// A stale entry whose theirs is deleted: `--take theirs` would delete
+    /// the other function together with its conflict.
+    #[test]
+    fn a_stale_deleted_entry_does_not_delete_another_function() {
+        let ctx = Ctx {
+            lang: Some(Language::Python),
+            size: 7,
+            stages: None,
+        };
+        let f1 = "def f1():\n<<<<<<< ours\n    x = 1\n=======\n>>>>>>> theirs\n    return 2\n";
+        // `x = 1` is only part of a line of the first; the second has that
+        // line, and both name `f1` without defining it.
+        for (x, fits) in [("x = 10", false), ("x = 1", true)] {
+            let f0 = format!("def f0():\n    {x}\n    return f1()\n");
+            let mut stale = entry("f0", &f0, "");
+            stale.theirs = None;
+            // `f0` was resolved by hand: kept, or deleted.
+            for merged in [format!("{f0}\n\n{f1}"), f1.to_owned()] {
+                let lines: Vec<&str> = merged.split_inclusive('\n').collect();
+                let found = target_blocks(&lines, &blocks(&lines, 7), &stale);
+                assert_eq!(!found.is_empty(), fits, "{x} in\n{merged}");
+                for take in [Take::Ours, Take::Theirs] {
+                    let fix = take_side(&stale, take).unwrap();
+                    let err = resolve(&ctx, &merged, &stale, &fix).unwrap_err();
+                    assert_eq!(kinds(&err), ["not-found"], "{take:?} {x} in\n{merged}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_side_matches_whole_lines_only() {
+        let e = entry(
+            "f",
+            "def f():\n    x = 10\n    y = 2",
+            "def f():\r\n    z = 3\r\n",
+        );
+        for (ours, theirs, fits) in [
+            ("    x = 10\n", "    z = 3\n", true),
+            ("\n  \n    x = 10\n    y = 2\n\n", "", true),
+            ("", "    z = 3\r\n", true),
+            ("    x = 1\n", "", false),
+            ("x = 10\n", "", false),
+            ("    x = 10\n\n    y = 2\n", "", false),
+            ("    x = 10\n", "    z = 4\n", false),
+            ("\n", "", false),
+        ] {
+            let text = format!("<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n");
+            let lines: Vec<&str> = text.split_inclusive('\n').collect();
+            let found = target_blocks(&lines, &blocks(&lines, 7), &e);
+            assert_eq!(!found.is_empty(), fits, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_rename_is_a_definition_in_the_same_parent() {
+        let [py, ts, go] = [Language::Python, Language::TypeScript, Language::Go];
+        for (lang, name, text, other, want) in [
+            (py, "f0", "def f1():\n    return 1\n", "f1", true),
+            (py, "f0", "def f0():\n    return f1()\n", "f1", false),
+            (py, "f0", "def f0():\n    return 1\n", "f0#2", false),
+            (
+                py,
+                "A.m",
+                "    def n(self):\n        return 1\n",
+                "A.n",
+                true,
+            ),
+            (
+                py,
+                "A.m",
+                "    def m(self):\n        return 1\n",
+                "B.m",
+                false,
+            ),
+            (
+                py,
+                "A.m",
+                "    def n(self):\n        return 1\n",
+                "B.n",
+                false,
+            ),
+            (ts, "f0", "function f1() {\n  return 1;\n}\n", "f1", true),
+            (
+                ts,
+                "f0",
+                "function f0() {\n  return f1();\n}\n",
+                "f1",
+                false,
+            ),
+            (ts, "A.m", "  n() {\n    return 1;\n  }\n", "A.n", true),
+            (ts, "A.m", "  m() {\n    return n();\n  }\n", "A.n", false),
+            (go, "f0", "func f1() int {\n\treturn 1\n}\n", "f1", true),
+            (go, "f0", "func f0() int {\n\treturn f1()\n}\n", "f1", false),
+        ] {
+            assert_eq!(
+                renamed_to(lang, name, text, other),
+                want,
+                "{name} {other}\n{text}"
+            );
+        }
+    }
+
+    /// Found by `property`: when one side deletes a function, the merge puts
+    /// the blank lines above it in the block too. They were dropped with the
+    /// markers, and without a note the block was not found at all.
+    #[test]
+    fn blank_lines_inside_a_block_stay_with_the_function() {
+        let ctx = Ctx {
+            lang: Some(Language::Python),
+            size: 7,
+            stages: None,
+        };
+        let mut e = entry("f0", "", "def f0():\n    x = 2\n");
+        e.ours = None;
+        for note in ["", " (yonk: f0, p.json)"] {
+            let merged = format!(
+                "A = 0\n<<<<<<< ours{note}\n=======\n\n\ndef f0():\n    x = 2\n>>>>>>> theirs\n\n\nB = 0\n"
+            );
+            for (fix, want) in [
+                (
+                    "def f0():\n    x = 2\n",
+                    "A = 0\n\n\ndef f0():\n    x = 2\n\n\nB = 0\n",
+                ),
+                // A fix without its last newline, one with its own blank
+                // lines, and none.
+                (
+                    "def f0():\n    x = 3",
+                    "A = 0\n\n\ndef f0():\n    x = 3\n\n\nB = 0\n",
+                ),
+                (
+                    "\ndef f0():\n    x = 3\n",
+                    "A = 0\n\ndef f0():\n    x = 3\n\n\nB = 0\n",
+                ),
+                ("", "A = 0\n\n\nB = 0\n"),
+            ] {
+                let done = resolve(&ctx, &merged, &e, fix).unwrap();
+                assert_eq!(done.text, want, "{note:?} {fix:?}");
+            }
+        }
+        // Below the function, too.
+        let merged = "<<<<<<< ours (yonk: f0, p.json)\n=======\ndef f0():\n    x = 2\n\n\n>>>>>>> theirs\nB = 0\n";
+        let done = resolve(&ctx, merged, &e, "def f0():\n    x = 3").unwrap();
+        assert_eq!(done.text, "def f0():\n    x = 3\n\n\nB = 0\n");
+    }
+
     #[test]
     fn take_union_only_for_imports() {
         let mut e = entry(
@@ -2527,5 +2811,877 @@ mod tests {
         assert!(file.is_dir());
         assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Generated conflicted merges, resolved entity by entity. What the file must
+/// hold is worked out from the model's own function texts and the unchanged
+/// separators between the functions, never from this module's idea of blocks
+/// and regions.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::ops::Range;
+    use yonk_core::line::{self, ConflictStyle};
+    use yonk_core::merge::{merge_files, MergeOptions};
+
+    /// At least 256 cases; a larger `PROPTEST_CASES` raises it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// How a function conflicts.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Shape {
+        /// Both sides change the same line.
+        Line,
+        /// Both sides change two lines far apart: two blocks in one entity.
+        Two,
+        /// Both sides change the parameter.
+        Signature,
+        /// Deleted on one side, edited on the other.
+        OursDeleted,
+        TheirsDeleted,
+        /// One side drops the line that the other changes.
+        OursDropped,
+        TheirsDropped,
+        /// Added on both sides with different bodies.
+        Added,
+    }
+    use Shape::*;
+    const SHAPES: [Shape; 8] = [
+        Line,
+        Two,
+        Signature,
+        OursDeleted,
+        TheirsDeleted,
+        OursDropped,
+        TheirsDropped,
+        Added,
+    ];
+
+    /// Marker-like text in the value of the function's `x`.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Noise {
+        Quiet,
+        /// The file's own marker inside a one-line string.
+        Inline(char),
+        /// A line of a multi-line string that is a marker of the other size.
+        OtherSize(char),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Func {
+        shape: Shape,
+        noise: Noise,
+        /// The base, ours and theirs values, all different. From a small
+        /// range, so functions often hold the same conflicting lines, or
+        /// one whose text starts another's (`x = 1`, `x = 10`).
+        values: [u8; 3],
+        /// Whether the function names all the others (in a string: a call
+        /// would rightly be refused once its target is deleted).
+        mentions: bool,
+    }
+
+    /// The unchanged item before a function.
+    #[derive(Debug, Clone, Copy)]
+    enum Sep {
+        Const,
+        Func,
+        /// A function with a string that holds a `=======` line of the
+        /// file's own size (the only marker that is no conflict by itself).
+        Mid,
+    }
+
+    #[derive(Debug, Clone)]
+    struct Case {
+        lang: Language,
+        style: ConflictStyle,
+        size: usize,
+        /// Whether the markers name their entity, as the merge driver's do.
+        tagged: bool,
+        /// Whether the merge inputs are at hand (an unfinished `git merge`).
+        staged: bool,
+        /// Blank lines between items.
+        gap: usize,
+        /// Whether an unchanged item follows the last function.
+        tail: bool,
+        funcs: Vec<Func>,
+        seps: Vec<Sep>,
+    }
+
+    /// How the functions of a file relate.
+    #[derive(Debug, Clone, Copy)]
+    enum Mix {
+        Free,
+        /// They conflict in the very same lines.
+        Twins,
+        /// The first is deleted on one side, names the second, and holds the
+        /// line that side drops in the second (`x = 1`), or a longer one
+        /// (`x = 10`). Its entry, once stale, must not take the second's.
+        Lookalike {
+            longer: bool,
+        },
+    }
+
+    fn lookalike(funcs: &mut Vec<Func>, longer: bool) {
+        if funcs.len() < 2 {
+            funcs.push(funcs[0].clone());
+        }
+        let ours_gone = matches!(funcs[0].shape, OursDeleted | OursDropped | Line);
+        let (shapes, kept) = if ours_gone {
+            ([OursDeleted, OursDropped], 2)
+        } else {
+            ([TheirsDeleted, TheirsDropped], 1)
+        };
+        for ((f, shape), value) in funcs
+            .iter_mut()
+            .zip(shapes)
+            .zip([if longer { 10 } else { 1 }, 1])
+        {
+            f.shape = shape;
+            f.noise = Noise::Quiet;
+            f.mentions = true;
+            f.values = [2, 100, 100];
+            f.values[kept] = value;
+        }
+    }
+
+    fn case() -> impl Strategy<Value = Case> {
+        let mark = || select(vec!['<', '|', '=', '>']);
+        let func = (
+            select(&SHAPES[..]),
+            prop_oneof![
+                2 => Just(Noise::Quiet),
+                1 => mark().prop_map(Noise::Inline),
+                1 => mark().prop_map(Noise::OtherSize),
+            ],
+            Just([1u8, 10, 100, 2]).prop_shuffle(),
+            any::<bool>(),
+        )
+            .prop_map(|(shape, noise, [b, o, t, _], mentions)| Func {
+                shape,
+                noise,
+                values: [b, o, t],
+                mentions,
+            });
+        let styles = vec![
+            ConflictStyle::Merge,
+            ConflictStyle::Diff3,
+            ConflictStyle::Zdiff3,
+        ];
+        (
+            (
+                select(vec![Language::TypeScript, Language::Python, Language::Go]),
+                select(styles),
+                select(vec![7usize, 11]),
+            ),
+            (any::<bool>(), any::<bool>(), 1usize..3, any::<bool>()),
+            prop::collection::vec(func, 1..=4),
+            prop_oneof![
+                3 => Just(Mix::Free),
+                3 => Just(Mix::Twins),
+                2 => any::<bool>().prop_map(|longer| Mix::Lookalike { longer }),
+            ],
+            prop::collection::vec(select(vec![Sep::Const, Sep::Func, Sep::Mid]), 5),
+        )
+            .prop_map(
+                |((lang, style, size), (tagged, staged, gap, tail), mut funcs, mix, seps)| {
+                    match mix {
+                        Mix::Free => {}
+                        Mix::Twins => {
+                            let first = funcs[0].clone();
+                            funcs.fill(first);
+                        }
+                        Mix::Lookalike { longer } => lookalike(&mut funcs, longer),
+                    }
+                    Case {
+                        lang,
+                        style,
+                        size,
+                        tagged,
+                        staged,
+                        gap,
+                        tail,
+                        funcs,
+                        seps,
+                    }
+                },
+            )
+    }
+
+    impl Case {
+        fn path(&self) -> &'static str {
+            match self.lang {
+                Language::Python => "a.py",
+                Language::Go => "a.go",
+                _ => "a.ts",
+            }
+        }
+
+        /// A string literal over three lines.
+        fn long_string(&self, line: &str) -> String {
+            let q = if self.lang == Language::Python {
+                "\"\"\""
+            } else {
+                "`"
+            };
+            format!("{q}\n{line}\n{q}")
+        }
+
+        fn function(&self, name: &str, param: &str, body: &[(String, String)]) -> String {
+            let (head, end) = match self.lang {
+                Language::Python => (format!("def {name}({param}):\n"), ""),
+                Language::Go => (format!("func {name}({param} int) {{\n"), "}\n"),
+                _ => (format!("function {name}({param}: number) {{\n"), "}\n"),
+            };
+            let mut s = head;
+            for (var, value) in body {
+                s += &match self.lang {
+                    Language::Python => format!("    {var} = {value}\n"),
+                    Language::Go => format!("\t{var} := {value}\n"),
+                    _ => format!("  const {var} = {value};\n"),
+                };
+            }
+            s + end
+        }
+
+        fn separator(&self, i: usize) -> String {
+            let value = match (self.seps[i], self.lang) {
+                (Sep::Const, Language::Python) => return format!("SEP{i} = 0\n"),
+                (Sep::Const, Language::Go) => return format!("const SEP{i} = 0\n"),
+                (Sep::Const, _) => return format!("const SEP{i} = 0;\n"),
+                (Sep::Func, _) => "0".to_owned(),
+                (Sep::Mid, _) => self.long_string(&"=".repeat(self.size)),
+            };
+            self.function(&format!("keep{i}"), "a", &[("kept".into(), value)])
+        }
+
+        /// Function `i` in base, ours and theirs (`None`: not there).
+        fn texts(&self, i: usize) -> [Option<String>; 3] {
+            let f = &self.funcs[i];
+            let marks = |c: char, n: usize| c.to_string().repeat(n);
+            [0, 1, 2].map(|side| {
+                let gone = match f.shape {
+                    Added => side == 0,
+                    OursDeleted => side == 1,
+                    TheirsDeleted => side == 2,
+                    _ => false,
+                };
+                if gone {
+                    return None;
+                }
+                let v = f.values[side];
+                // The packet looks for a block's sides anywhere in a function's
+                // text and takes the first that fits, so unchanged text that
+                // holds them (`x = 10`, or `x = 1` in it) gets a later
+                // function's block: before another function, the unchanged
+                // `x` has a value no other one has.
+                let x = match f.shape {
+                    Signature if i + 1 < self.funcs.len() => 0,
+                    Signature => f.values[0],
+                    _ => v,
+                };
+                let value = match f.noise {
+                    Noise::Quiet => x.to_string(),
+                    Noise::Inline(c) => format!("\"{} {x}\"", marks(c, self.size)),
+                    Noise::OtherSize(c) => {
+                        self.long_string(&format!("{} {x}", marks(c, 18 - self.size)))
+                    }
+                };
+                let dropped = match f.shape {
+                    OursDropped => side == 1,
+                    TheirsDropped => side == 2,
+                    _ => false,
+                };
+                let mut body = Vec::new();
+                if !dropped {
+                    body.push(("x".to_owned(), value));
+                }
+                if matches!(f.shape, OursDropped | TheirsDropped) {
+                    body.push(("rest".into(), "0".into()));
+                }
+                if f.shape == Two {
+                    body.extend((0..5).map(|k| (format!("k{k}"), format!("a + {k}"))));
+                    body.push(("y".into(), v.to_string()));
+                }
+                // A function deleted and one with the same body added are a
+                // rename to the merge (and one entity in the packet): beside
+                // a deleted one, an added one has lines of its own.
+                let deletes = |f: &Func| matches!(f.shape, OursDeleted | TheirsDeleted);
+                if f.shape == Added && self.funcs.iter().any(deletes) {
+                    body.extend((0..4).map(|k| {
+                        let var = format!("own{i}{k}");
+                        (var, format!("{}", 1000 * (i + 1) + 37 * k))
+                    }));
+                }
+                if f.mentions {
+                    let others = (0..self.funcs.len()).filter(|&j| j != i);
+                    let names: Vec<_> = others.map(|j| format!("f{j}")).collect();
+                    body.push(("see".into(), format!("\"{}\"", names.join(" "))));
+                }
+                let param = if f.shape == Signature {
+                    format!("a{v}")
+                } else {
+                    "a".into()
+                };
+                Some(self.function(&format!("f{i}"), &param, &body))
+            })
+        }
+
+        /// The file in base, ours and theirs.
+        fn versions(&self) -> [String; 3] {
+            let mut files = [(); 3].map(|()| Vec::new());
+            for i in 0..self.funcs.len() {
+                for (items, text) in files.iter_mut().zip(self.texts(i)) {
+                    items.push(self.separator(i));
+                    items.extend(text);
+                }
+            }
+            let gap = "\n".repeat(self.gap);
+            files.map(|mut items| {
+                if self.lang == Language::Go {
+                    items.insert(0, "package p\n".into());
+                }
+                if self.tail {
+                    items.push(self.separator(self.funcs.len()));
+                }
+                items.join(&gap)
+            })
+        }
+    }
+
+    /// A merged case.
+    struct Merged {
+        case: Case,
+        stages: [String; 3],
+        packet: Packet,
+        text: String,
+        /// Each function's part of `text`.
+        chunks: Vec<Range<usize>>,
+        /// Each function's part of ours and of theirs.
+        sides: [Vec<String>; 2],
+    }
+
+    fn merged(case: &Case) -> Merged {
+        let stages = case.versions();
+        let [base, ours, theirs] = &stages;
+        let opts = MergeOptions {
+            line: line::MergeOptions {
+                style: case.style,
+                marker_size: case.size,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let out = merge_files(Path::new(case.path()), base, ours, theirs, &opts).unwrap();
+        let mut text = out.text().to_owned();
+        let packet = packet::build(
+            &packet::PacketInput {
+                path: case.path(),
+                base,
+                ours,
+                theirs,
+                merged: &text,
+                marker_size: case.size,
+            },
+            packet::Intent::default(),
+        );
+        if case.tagged {
+            text = packet::annotate_entity_markers(&text, &packet, "p.json");
+        }
+        let names: Vec<_> = packet
+            .conflicts
+            .iter()
+            .map(|c| c.entity.clone().unwrap_or_default())
+            .collect();
+        let want: Vec<_> = (0..case.funcs.len()).map(|i| format!("f{i}")).collect();
+        assert_eq!(names, want, "the packet of\n{text}");
+        let chunks = split(case, &text);
+        let sides = [ours, theirs].map(|side| {
+            let parts = split(case, side).into_iter();
+            parts.map(|r| side[r].to_owned()).collect()
+        });
+        Merged {
+            case: case.clone(),
+            stages,
+            packet,
+            text,
+            chunks,
+            sides,
+        }
+    }
+
+    /// Where each function's part of `text` is: between two separators.
+    fn split(case: &Case, text: &str) -> Vec<Range<usize>> {
+        let mut at = 0;
+        let mut seps: Vec<Range<usize>> = (0..case.funcs.len() + usize::from(case.tail))
+            .map(|i| {
+                let sep = case.separator(i);
+                let start = at + text[at..].find(&sep).expect("separator kept");
+                at = start + sep.len();
+                start..at
+            })
+            .collect();
+        if !case.tail {
+            seps.push(text.len()..text.len());
+        }
+        seps.windows(2).map(|w| w[0].end..w[1].start).collect()
+    }
+
+    /// What became of a function.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum State {
+        Open,
+        Ours,
+        Theirs,
+    }
+
+    impl State {
+        fn take(self) -> Take {
+            match self {
+                State::Theirs => Take::Theirs,
+                _ => Take::Ours,
+            }
+        }
+    }
+
+    impl Merged {
+        fn ctx(&self) -> Ctx<'_> {
+            Ctx {
+                lang: Some(self.case.lang),
+                size: self.case.size,
+                stages: self.case.staged.then_some(&self.stages),
+            }
+        }
+
+        /// The file with each function in its state (a resolved one's part
+        /// is that side's own text between the same separators), and where
+        /// each function's part of it starts.
+        fn expected(&self, states: &[State]) -> (String, Vec<usize>) {
+            let mut out = String::new();
+            let mut starts = Vec::new();
+            let mut at = 0;
+            for (i, chunk) in self.chunks.iter().enumerate() {
+                out += &self.text[at..chunk.start];
+                starts.push(out.len());
+                at = chunk.end;
+                out += match states[i] {
+                    State::Open => &self.text[chunk.clone()],
+                    State::Ours => &self.sides[0][i],
+                    State::Theirs => &self.sides[1][i],
+                };
+            }
+            (out + &self.text[at..], starts)
+        }
+
+        /// 1-based lines of the opening markers in function `i`'s part of
+        /// `text`, which starts at `start`.
+        fn opening_lines(&self, i: usize, text: &str, start: usize) -> Vec<usize> {
+            let marker = "<".repeat(self.case.size) + " ";
+            let before = text[..start].matches('\n').count();
+            let chunk = &text[start..start + self.chunks[i].len()];
+            let lines = chunk.lines().enumerate();
+            lines
+                .filter(|(_, l)| l.starts_with(&marker))
+                .map(|(n, _)| before + n + 1)
+                .collect()
+        }
+
+        /// Whether function `i`'s blocks can't be told from another's: the
+        /// markers name no entity, and every side of a block of one of them
+        /// is also text of the other.
+        fn ambiguous(&self, i: usize) -> bool {
+            !self.case.tagged
+                && (0..self.chunks.len())
+                    .any(|j| j != i && (self.block_fits(i, j) || self.block_fits(j, i)))
+        }
+
+        fn block_fits(&self, of: usize, other: usize) -> bool {
+            self.block_in(of, other, "\n")
+        }
+
+        /// Whether every side of a block of `of` is in the texts of `other`,
+        /// with `edge` around it (a line break: as whole lines).
+        fn block_in(&self, of: usize, other: usize, edge: &str) -> bool {
+            let [_, ours, theirs] = self.case.texts(other);
+            sides(&self.text[self.chunks[of].clone()], self.case.size)
+                .iter()
+                .any(|[o, _, t]| {
+                    let fits = |side: &str, text: &Option<String>| {
+                        side.trim().is_empty()
+                            || text.as_ref().is_some_and(|x| {
+                                let side = side.trim_matches('\n');
+                                format!("\n{x}").contains(&format!("{edge}{side}{edge}"))
+                            })
+                    };
+                    fits(o, &ours) && fits(t, &theirs)
+                })
+        }
+    }
+
+    /// Ours, base and theirs of each conflict block.
+    fn sides(text: &str, size: usize) -> Vec<[String; 3]> {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        blocks(&lines, size)
+            .iter()
+            .map(|b| [b.ours(), b.base_lines(), b.theirs()].map(|r| lines[r].concat()))
+            .collect()
+    }
+
+    /// Take a side for each of `order`, as `run` does. `Ok(false)`: refused
+    /// on the way, which only ambiguous blocks may be.
+    fn take_all(m: &Merged, order: &[(usize, State)]) -> Result<bool, TestCaseError> {
+        let mut packet = m.packet.clone();
+        let mut text = m.text.clone();
+        let mut states = vec![State::Open; m.chunks.len()];
+        for &(i, state) in order {
+            let name = format!("f{i}");
+            let at = packet
+                .conflicts
+                .iter()
+                .position(|c| c.entity.as_deref() == Some(&name));
+            let entry = packet.conflicts.remove(at.unwrap());
+            let fix = take_side(&entry, state.take()).unwrap();
+            let done = match resolve(&m.ctx(), &text, &entry, &fix) {
+                Ok(done) => done,
+                Err(e) => {
+                    prop_assert!(m.ambiguous(i), "{name} {state:?} refused: {e:?}\n{text}");
+                    return Ok(false);
+                }
+            };
+            states[i] = state;
+            let (want, starts) = m.expected(&states);
+            prop_assert_eq!(&done.text, &want, "{} {:?} in\n{}", name, state, text);
+            text = done.text;
+            // The other conflicts, with the same sides, and where they are.
+            let open = || (0..states.len()).filter(|&j| states[j] == State::Open);
+            let left: Vec<_> = open()
+                .flat_map(|j| sides(&m.text[m.chunks[j].clone()], m.case.size))
+                .collect();
+            prop_assert_eq!(sides(&text, m.case.size), left);
+            relocate(&mut packet, &text);
+            prop_assert_eq!(packet.conflicts.len(), open().count());
+            for (j, entry) in open().zip(&packet.conflicts) {
+                if !m.ambiguous(j) {
+                    prop_assert_eq!(&entry.lines, &m.opening_lines(j, &text, starts[j]));
+                }
+            }
+        }
+        if !states.contains(&State::Open) {
+            prop_assert!(packet::is_resolved(&text, m.case.size), "{text}");
+        }
+        Ok(true)
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn taking_a_side_changes_only_that_entity(case in case()) {
+            let m = merged(&case);
+            for i in 0..m.chunks.len() {
+                for state in [State::Ours, State::Theirs] {
+                    take_all(&m, &[(i, state)])?;
+                }
+            }
+        }
+
+        #[test]
+        fn any_order_gives_the_same_file(
+            case in case(),
+            theirs in any::<[bool; 4]>(),
+            order in Just([0usize, 1, 2, 3]).prop_shuffle(),
+        ) {
+            let m = merged(&case);
+            // Every step is compared with the model, so both end the same.
+            for order in [[0, 1, 2, 3], order] {
+                let picks: Vec<_> = order
+                    .into_iter()
+                    .filter(|&i| i < m.chunks.len())
+                    .map(|i| (i, if theirs[i] { State::Theirs } else { State::Ours }))
+                    .collect();
+                take_all(&m, &picks)?;
+            }
+        }
+    }
+
+    fn entry_of(m: &Merged, i: usize) -> &EntityConflict {
+        &m.packet.conflicts[i]
+    }
+
+    fn args(entity: Option<&str>, fixes: &[&str]) -> ResolveArgs {
+        ResolveArgs {
+            target: entity.map_or("a".to_owned(), |e| format!("a::{e}")),
+            fixes: fixes.iter().map(|f| (*f).to_owned()).collect(),
+            with: None,
+            take: fixes.is_empty().then_some(Take::Ours),
+            resolver: None,
+            dry_run: false,
+        }
+    }
+
+    /// `text` cut somewhere.
+    fn cut<'a>(text: &'a str, at: &Index) -> &'a str {
+        let mut at = at.index(text.len() + 1);
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        &text[..at]
+    }
+
+    /// One edit of a file's lines.
+    #[derive(Debug, Clone)]
+    enum Edit {
+        Drop(Index),
+        Repeat(Index, Index),
+        Insert(Index, String),
+        /// A marker of the file's own size.
+        Marker(Index, char),
+        /// The same in a line of a string.
+        Quoted(Index, char),
+        Cut(Index),
+    }
+
+    fn edit() -> impl Strategy<Value = Edit> {
+        let at = any::<Index>;
+        let mark = || select(vec!['<', '|', '=', '>']);
+        prop_oneof![
+            at().prop_map(Edit::Drop),
+            (at(), at()).prop_map(|(a, b)| Edit::Repeat(a, b)),
+            (at(), any::<String>()).prop_map(|(a, s)| Edit::Insert(a, s)),
+            (at(), mark()).prop_map(|(a, c)| Edit::Marker(a, c)),
+            (at(), mark()).prop_map(|(a, c)| Edit::Quoted(a, c)),
+            at().prop_map(Edit::Cut),
+        ]
+    }
+
+    fn garble(case: &Case, text: &str, edits: &[Edit]) -> String {
+        let mut text = text.to_owned();
+        for edit in edits {
+            let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+            let n = lines.len();
+            let marker = |c: &char| c.to_string().repeat(case.size);
+            match edit {
+                Edit::Drop(a) if n > 0 => drop(lines.remove(a.index(n))),
+                Edit::Repeat(a, b) if n > 0 => {
+                    let line = lines[a.index(n)].clone();
+                    lines.insert(b.index(n), line);
+                }
+                Edit::Insert(a, s) => lines.insert(a.index(n + 1), s.clone()),
+                Edit::Marker(a, c) => lines.insert(a.index(n + 1), marker(c) + "\n"),
+                Edit::Quoted(a, c) => {
+                    lines.insert(a.index(n + 1), case.long_string(&marker(c)) + "\n");
+                }
+                Edit::Cut(a) => lines = vec![cut(&text, a).to_owned()],
+                Edit::Drop(_) | Edit::Repeat(..) => {}
+            }
+            text = lines.concat();
+        }
+        text
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// `plan` and `resolve` are what decides: they write nothing, and
+        /// `run` saves the file only after an `Ok`, so an `Err` here means
+        /// that nothing changed.
+        #[test]
+        fn a_bad_target_or_fix_is_refused(case in case()) {
+            let m = merged(&case);
+            let n = m.chunks.len();
+            for bad in [args(Some("nope"), &[]), args(Some("c99"), &[]), args(None, &["c1=ours", "c99=ours"])] {
+                let entity = bad.target.split_once("::").map(|(_, e)| e);
+                prop_assert!(plan("a", entity, &bad, &m.packet).is_err());
+            }
+            for i in 0..n {
+                let name = format!("f{i}");
+                let entry = entry_of(&m, i);
+                let refused = |entry: &EntityConflict, text: &str, fix: &str| {
+                    let got = resolve(&m.ctx(), text, entry, fix);
+                    prop_assert!(got.is_err(), "{fix:?} for {:?} in\n{text}", entry.entity);
+                    Ok(())
+                };
+                // Fixes that don't parse, and one that is still a conflict.
+                let broken = match case.lang {
+                    Language::Python => format!("def {name}(:\n    x = 1\n"),
+                    Language::Go => format!("func {name}( {{\n\tx := 1\n}}\n"),
+                    _ => format!("function {name}( {{\n  const x = 1;\n}}\n"),
+                };
+                refused(entry, &m.text, &broken)?;
+                refused(entry, &m.text, &m.text[m.chunks[i].clone()])?;
+                // An entity the file does not have.
+                let other = |t: &Option<String>| t.as_ref().map(|t| t.replace(&name, "nope"));
+                let mut nope = entry.clone();
+                nope.entity = Some("nope".into());
+                (nope.ours, nope.theirs) = (other(&entry.ours), other(&entry.theirs));
+                for take in [Take::Ours, Take::Theirs] {
+                    refused(&nope, &m.text, &take_side(&nope, take).unwrap())?;
+                }
+                // One that is resolved already.
+                for (state, side) in [(State::Ours, 0), (State::Theirs, 1)] {
+                    let mut states = vec![State::Open; n];
+                    states[i] = state;
+                    let (text, _) = m.expected(&states);
+                    prop_assert!(text.contains(&m.sides[side][i]));
+                    for take in [Take::Ours, Take::Theirs] {
+                        refused(entry, &text, &take_side(entry, take).unwrap())?;
+                    }
+                }
+            }
+        }
+
+        /// In a file that lost its end, a fix still changes nothing outside
+        /// the part of the entity it is for.
+        #[test]
+        fn a_truncated_file_loses_nothing_else(case in case(), at in any::<Index>()) {
+            let m = merged(&case);
+            let text = cut(&m.text, &at);
+            for (i, chunk) in m.chunks.iter().enumerate() {
+                for take in [Take::Ours, Take::Theirs] {
+                    let entry = entry_of(&m, i);
+                    let fix = take_side(entry, take).unwrap();
+                    let Ok(done) = resolve(&m.ctx(), text, entry, &fix) else {
+                        continue;
+                    };
+                    prop_assert!(chunk.start < text.len(), "f{i} is not in\n{text}");
+                    let after = text.get(chunk.end..).unwrap_or("");
+                    let kept = done.text.starts_with(&text[..chunk.start]) && done.text.ends_with(after);
+                    prop_assert!(kept, "f{i} {take:?} in\n{text}\ngave\n{}", done.text);
+                }
+            }
+        }
+
+        #[test]
+        fn garbage_never_panics(
+            case in case(),
+            edits in prop::collection::vec(edit(), 1..6),
+            size in select(vec![0, 7, 11, usize::MAX]),
+            junk in any::<String>(),
+        ) {
+            let m = merged(&case);
+            let text = garble(&case, &m.text, &edits);
+            let ctx = Ctx { size, ..m.ctx() };
+            let mut packet = m.packet.clone();
+            packet.marker_size = size;
+            for entry in &m.packet.conflicts {
+                let side = take_side(entry, Take::Theirs).unwrap();
+                for fix in [&side, &junk] {
+                    let _ = resolve(&ctx, &text, entry, fix);
+                }
+            }
+            relocate(&mut packet, &text);
+            let mut raw = serde_json::to_value(&packet).unwrap();
+            raw["hunks"] = json!([]);
+            update_raw(&mut raw, &packet, &text);
+            for side in [Side::Base, Side::Ours, Side::Theirs] {
+                side_text(&text, marker_len(size), side);
+            }
+        }
+    }
+
+    /// The cases above do resolve conflicts of every kind.
+    #[test]
+    fn the_generator_reaches_resolve() {
+        let seen = RefCell::new(BTreeMap::<String, usize>::new());
+        let count = |what: String| *seen.borrow_mut().entry(what).or_default() += 1;
+        TestRunner::new(config())
+            .run(&(case(), any::<Index>()), |(case, at)| {
+                let m = merged(&case);
+                let order: Vec<_> = (0..m.chunks.len()).map(|i| (i, State::Theirs)).collect();
+                if take_all(&m, &order)? {
+                    count(format!("{:?}", case.lang));
+                    count(format!("{:?}", case.style));
+                    count(format!("size {}", case.size));
+                    count(format!("tagged {}", case.tagged));
+                    count(format!("staged {}", case.staged));
+                    count(format!("many {}", m.chunks.len() > 1));
+                    for f in &case.funcs {
+                        count(format!("{:?}", f.shape));
+                        if f.mentions && case.funcs.len() > 1 {
+                            count("mentions".into());
+                        }
+                        let noise = format!("{:?}", f.noise);
+                        count(noise.split('(').next().unwrap_or_default().to_owned());
+                    }
+                } else {
+                    count("refused".into());
+                }
+                if (0..m.chunks.len()).any(|i| m.ambiguous(i)) {
+                    count("twins".into());
+                }
+                let n = m.chunks.len();
+                let pairs = || (0..n).flat_map(|i| (0..n).map(move |j| (i, j)));
+                let untagged = || pairs().filter(|&(i, j)| i != j && !case.tagged);
+                if untagged().any(|(i, j)| m.block_in(i, j, "") && !m.block_fits(i, j)) {
+                    count("prefix".into());
+                }
+                // Another function's block fits one that is deleted on a side
+                // and names that function.
+                if untagged().any(|(i, j)| {
+                    let f = &case.funcs[j];
+                    let deletes = matches!(f.shape, OursDeleted | TheirsDeleted);
+                    deletes && f.mentions && m.block_fits(i, j)
+                }) {
+                    count("deleted mention".into());
+                }
+                let text = cut(&m.text, &at);
+                if text.len() < m.text.len() && !sides(text, case.size).is_empty() {
+                    count("cut after a block".into());
+                }
+                Ok(())
+            })
+            .unwrap();
+        let seen = seen.into_inner();
+        let mut want: Vec<String> = SHAPES.iter().map(|s| format!("{s:?}")).collect();
+        want.extend(
+            [
+                "typescript",
+                "python",
+                "go",
+                "Merge",
+                "Diff3",
+                "Zdiff3",
+                "size 7",
+                "size 11",
+                "tagged true",
+                "tagged false",
+                "staged true",
+                "staged false",
+                "many true",
+                "many false",
+                "Quiet",
+                "Inline",
+                "OtherSize",
+                "refused",
+                "twins",
+                "mentions",
+                "prefix",
+                "deleted mention",
+                "cut after a block",
+            ]
+            .map(str::to_owned),
+        );
+        for what in want {
+            let n = seen.get(&what).copied().unwrap_or(0);
+            assert!(n >= 10, "{what}: only {n} cases in {seen:?}");
+        }
     }
 }
