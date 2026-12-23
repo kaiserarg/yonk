@@ -8,7 +8,10 @@
 //! trees, `mod x;` declarations and paths written inline
 //! (`crate::geom::area(..)`), resolved through the module tree: `crate`,
 //! `self`, `super`, child modules (`a.rs`, `a/mod.rs`) and the other crates
-//! of the workspace by their `Cargo.toml` name. An inherent `impl Point<T>`
+//! of the workspace by their `Cargo.toml` name. A path may also start at a
+//! name the file binds with `use crate::a;` or gets from a glob (`a::f()`
+//! after `use super::*;`), and one that goes through a type
+//! (`crate::a::S::new()`) depends on the type. An inherent `impl Point<T>`
 //! counts as part of `Point`; a trait impl (`impl Display for Point`) as
 //! top-level code of its file, so changing one selects every user of the file.
 //!
@@ -154,7 +157,10 @@ impl LangSupport for Rust {
                     if let Some(path) = relative_path(&path, depth) {
                         inline_paths.insert(path);
                     }
-                    continue;
+                    // `<a::S as T>::f`, `a::S<b::T>::f`: paths in the path.
+                    if !text(node, src).contains('<') {
+                        continue;
+                    }
                 }
                 "token_tree" => {
                     // Macro arguments are bare tokens: `assert_eq!(a::f(), 1)`.
@@ -170,19 +176,13 @@ impl LangSupport for Rust {
             let mut cursor = node.walk();
             stack.extend(node.children(&mut cursor).map(|c| (c, depth)));
         }
+        let bound = bound_paths(&out.imports);
         for path in inline_paths {
-            if let Some((spec, name)) = path.rsplit_once("::") {
-                // Paths of types and their members (`Point::new`) are plain
-                // references; only module paths are worth resolving.
-                if spec.split("::").all(is_module_segment) {
-                    out.imports.push(Import::Named {
-                        local: name.to_string(),
-                        spec: spec.to_string(),
-                        name: name.to_string(),
-                    });
-                }
+            if let Some((path, name)) = item_path(&path) {
+                bind(&path, &name, out);
             }
         }
+        expand_first_segments(&bound, out);
     }
 
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
@@ -257,6 +257,151 @@ fn use_tree(node: Node, prefix: &str, depth: usize, src: &str, out: &mut ImportS
     }
 }
 
+/// The path of the item an inline `path` names or goes through, and that
+/// item's name: `a::f` for `a::f`, and `a::S` for `a::S::new` and
+/// `a::S<T>::new`. `None` when no module comes first: `Point::new` is a
+/// plain reference to `Point`.
+fn item_path(path: &str) -> Option<(String, String)> {
+    let segs: Vec<&str> = path.split("::").collect();
+    let modules = segs.iter().take_while(|s| is_module_segment(s)).count();
+    let last = modules.min(segs.len() - 1);
+    if last == 0 {
+        return None;
+    }
+    let name = segs[last].split('<').next().unwrap_or_default();
+    if name.is_empty() {
+        return None;
+    }
+    Some((
+        format!("{}::{name}", segs[..last].join("::")),
+        name.to_string(),
+    ))
+}
+
+/// How an import uses the path it names.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PathUse {
+    /// Bound to this local name.
+    Bind(String),
+    Star,
+    Opaque,
+}
+
+/// The whole path `imp` names, and how it uses it.
+fn import_path(imp: &Import) -> Option<(PathUse, String)> {
+    match imp {
+        Import::Named { local, spec, name } => {
+            Some((PathUse::Bind(local.clone()), format!("{spec}::{name}")))
+        }
+        Import::Namespace { local, spec } => Some((PathUse::Bind(local.clone()), spec.clone())),
+        Import::Star { spec } => Some((PathUse::Star, spec.clone())),
+        Import::Opaque { spec } => Some((PathUse::Opaque, spec.clone())),
+        _ => None,
+    }
+}
+
+/// Local name -> the paths `imports` bind it to.
+fn bound_paths(imports: &[Import]) -> HashMap<String, Vec<String>> {
+    let mut bound: HashMap<String, Vec<String>> = HashMap::new();
+    for (how, path) in imports.iter().filter_map(import_path) {
+        if let PathUse::Bind(local) = how {
+            bound.entry(local).or_default().push(path);
+        }
+    }
+    bound
+}
+
+/// Times one path's first segment is replaced (`use a::b; use b::c; c::f()`
+/// takes two); it ends cycles such as `use a::a;`.
+const MAX_REWRITES: usize = 4;
+
+/// Most glob imports of one file looked through for a first segment.
+const MAX_GLOBS: usize = 16;
+
+/// Most imports added to one file by [`expand_first_segments`].
+const MAX_EXPANDED: usize = 4096;
+
+/// A path may start at a name the file itself binds: `use crate::a;` then
+/// `a::b::f()` or `use a::f as g;`, and `use super::*;` then `a::f()`. For
+/// each such path, also import the path with its first segment replaced by
+/// what binds it. Imports are only ever added. A segment that a glob may
+/// bring in is marked `?`: the path counts only if it is a module file there
+/// (see [`rust_walk`]), since most (`mem` in `mem::swap`) are not.
+fn expand_first_segments(bound: &HashMap<String, Vec<String>>, out: &mut ImportScan) {
+    let mut paths: Vec<(PathUse, String)> = out.imports.iter().filter_map(import_path).collect();
+    let written = paths.len();
+    let mut seen: BTreeSet<(PathUse, String)> = paths.iter().cloned().collect();
+    let mut start = 0;
+    for _ in 0..MAX_REWRITES {
+        let end = paths.len();
+        for i in start..end {
+            let (how, path) = paths[i].clone();
+            let Some((first, rest)) = first_segment(&path) else {
+                continue;
+            };
+            for to in bound.get(first).into_iter().flatten() {
+                let new = (how.clone(), join_path(to, rest));
+                if seen.len() < MAX_EXPANDED && seen.insert(new.clone()) {
+                    paths.push(new);
+                }
+            }
+        }
+        start = end;
+    }
+    // `use super::*;` in `mod tests` is `self`: nothing to look through.
+    let mut globs: Vec<String> = paths
+        .iter()
+        .filter(|(how, path)| *how == PathUse::Star && path != "self")
+        .map(|(_, path)| path.clone())
+        .take(MAX_GLOBS)
+        .collect();
+    // A glob may itself start at a name another one brings in.
+    let mut at = 0;
+    while at < globs.len() {
+        for i in 0..globs.len() {
+            if i != at && globs.len() < MAX_GLOBS {
+                let new = first_segment(&globs[at])
+                    .map(|(first, rest)| through_glob(&globs[i], first, rest));
+                globs.extend(new.filter(|new| !globs.contains(new)));
+            }
+        }
+        at += 1;
+    }
+    for (how, path) in paths.clone() {
+        let Some((first, rest)) = first_segment(&path) else {
+            continue;
+        };
+        for glob in &globs {
+            let new = (how.clone(), through_glob(glob, first, rest));
+            if seen.len() < MAX_EXPANDED && seen.insert(new.clone()) {
+                paths.push(new);
+            }
+        }
+    }
+    for (how, spec) in paths.drain(written..) {
+        match how {
+            PathUse::Star => out.imports.push(Import::Star { spec }),
+            PathUse::Opaque => out.imports.push(Import::Opaque { spec }),
+            PathUse::Bind(local) => bind(&spec, &local, out),
+        }
+    }
+}
+
+/// The first segment of `path` that names something, and what follows it;
+/// `None` when the path starts at `crate` or `super`.
+fn first_segment(path: &str) -> Option<(&str, &str)> {
+    let mut path = path;
+    while let Some(rest) = path.strip_prefix("self::") {
+        path = rest;
+    }
+    let (first, rest) = path.split_once("::").unwrap_or((path, ""));
+    (!matches!(first, "crate" | "self" | "super")).then_some((first, rest))
+}
+
+fn through_glob(glob: &str, first: &str, rest: &str) -> String {
+    join_path(&format!("{glob}::?{first}"), rest)
+}
+
 /// The `a::b::c` paths spelled by the direct tokens of a macro's token tree.
 fn token_paths(node: Node, src: &str) -> Vec<String> {
     let mut paths = Vec::new();
@@ -292,12 +437,13 @@ fn token_paths(node: Node, src: &str) -> Vec<String> {
 /// Bind `local` to the item or module at `path`.
 fn bind(path: &str, local: &str, out: &mut ImportScan) {
     match path.rsplit_once("::") {
-        Some((spec, name)) => out.imports.push(Import::Named {
+        // A name a glob may bring in counts only as a module file.
+        Some((spec, name)) if !name.starts_with('?') => out.imports.push(Import::Named {
             local: local.to_string(),
             spec: spec.to_string(),
             name: name.to_string(),
         }),
-        None => out.imports.push(Import::Namespace {
+        _ => out.imports.push(Import::Namespace {
             local: local.to_string(),
             spec: path.to_string(),
         }),
@@ -518,9 +664,12 @@ fn rust_path(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, bool) {
 }
 
 /// [`rust_path`]'s walk: the files reached, and the segment it stopped at
-/// (one that names no module file of theirs) if it stopped early.
+/// (one that names no module file of theirs) if it stopped early. A segment
+/// marked `?` (see [`expand_first_segments`]) is a guess: a walk that stops
+/// at or before it reached nothing.
 fn rust_walk(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, Option<String>) {
     let mut segs = spec.split("::").filter(|s| !s.is_empty());
+    let mut guesses = spec.matches('?').count();
     let Some(first) = segs.next() else {
         return (Vec::new(), None);
     };
@@ -537,6 +686,10 @@ fn rust_walk(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, Option<String
         if cur.is_empty() {
             return (cur, None);
         }
+        let (seg, guess) = match seg.strip_prefix('?') {
+            Some(seg) => (seg, true),
+            None => (seg, false),
+        };
         let next: Vec<String> = if seg == "super" {
             cur.iter().flat_map(|f| super_module(f, repo)).collect()
         } else if seg == "self" {
@@ -546,6 +699,10 @@ fn rust_walk(spec: &str, from: &str, repo: &Repo) -> (Vec<String>, Option<String
                 .filter_map(|f| child_module(f, seg, repo))
                 .collect()
         };
+        if next.is_empty() && guesses > 0 {
+            return (next, None);
+        }
+        guesses -= usize::from(guess);
         if next.is_empty() {
             let item = (seg != "super" && is_identifier(seg)).then(|| seg.to_string());
             return (cur, item);
