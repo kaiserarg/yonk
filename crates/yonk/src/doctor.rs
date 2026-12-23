@@ -159,7 +159,10 @@ impl Git<'_> {
             .ok()?;
         Some((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+            // ASCII blanks only: a last value ending in U+00A0 must keep it.
+            String::from_utf8_lossy(&out.stdout)
+                .trim_matches([' ', '\t', '\r', '\n'])
+                .to_owned(),
         ))
     }
 }
@@ -193,15 +196,18 @@ fn check_driver(git: &Git, top: Option<&Path>) -> (Check, Option<PathBuf>) {
         }
     };
     let Some(program) = driver_program(&driver) else {
-        return (
-            Check::bad(
-                NAME,
+        let (status, detail) = match first_command(&driver) {
+            // It may well work: a warning, not a failure.
+            FirstCommand::Unknown => (
+                Status::Warn,
+                format!("cannot tell which program merge.yonk.driver runs: {driver:?}"),
+            ),
+            _ => (
                 Status::Fail,
                 format!("merge.yonk.driver is empty or unparsable: {driver:?}"),
-                SETUP_FIX,
             ),
-            None,
-        );
+        };
+        return (Check::bad(NAME, status, detail, SETUP_FIX), None);
     };
     // git runs the driver from the top of the work tree.
     let base = top.map(Path::to_path_buf).unwrap_or_else(|| git.cwd.into());
@@ -258,17 +264,270 @@ fn check_driver(git: &Git, top: Option<&Path>) -> (Check, Option<PathBuf>) {
     (Check::ok(NAME, detail), Some(bin))
 }
 
-/// The program a driver command line runs: its first word, unquoted.
+/// The program a driver command line runs, or `None` when that cannot be told
+/// (see [`first_command`]).
 pub(crate) fn driver_program(driver: &str) -> Option<String> {
-    let s = driver.trim_start();
-    let first = s.chars().next()?;
-    if first == '"' || first == '\'' {
-        let rest = &s[1..];
-        let end = rest.find(first)?;
-        let p = &rest[..end];
-        return (!p.is_empty()).then(|| p.to_owned());
+    match first_command(driver) {
+        FirstCommand::Program(p) => Some(p),
+        FirstCommand::Unknown | FirstCommand::Broken => None,
     }
-    s.split_whitespace().next().map(str::to_owned)
+}
+
+/// What `sh` runs first for a driver command line.
+#[derive(Debug, PartialEq, Eq)]
+enum FirstCommand {
+    /// This program, quotes removed.
+    Program(String),
+    /// Something, but only the shell can tell what: an expansion, a builtin
+    /// such as `exec`, a compound command...
+    Unknown,
+    /// Nothing: there is no program, or a quote is never closed.
+    Broken,
+}
+
+/// Shell words that start a compound command instead of naming a program.
+const SH_RESERVED: &[&str] = &[
+    "!", "}", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for", "function",
+    "if", "select", "then", "time", "until", "while",
+];
+
+/// Builtins after which another command does the work, or none does.
+const SH_BUILTINS: &[&str] = &[
+    ".", ":", "alias", "bg", "break", "builtin", "cd", "command", "continue", "declare", "enable",
+    "eval", "exec", "exit", "export", "fg", "getopts", "hash", "jobs", "let", "local", "popd",
+    "pushd", "read", "readonly", "return", "set", "shift", "shopt", "source", "times", "trap",
+    "type", "typeset", "ulimit", "umask", "unalias", "unset", "wait",
+];
+
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// Reads `driver` as git and then `sh` do, up to the first program. Anything
+/// this reader does not model is `Unknown`, never a guess.
+fn first_command(driver: &str) -> FirstCommand {
+    let line = fill_placeholders(driver);
+    let mut it = line.chars().peekable();
+    let (mut assigned, mut path_set) = (false, false);
+    loop {
+        skip_blanks(&mut it, !assigned);
+        let Some(&c) = it.peek() else {
+            return FirstCommand::Broken;
+        };
+        if ends_word(c) || c == '#' || c == '~' {
+            return FirstCommand::Unknown;
+        }
+        let word = match read_word(&mut it) {
+            Ok(word) => word,
+            Err(why) => return why,
+        };
+        if word.assigns {
+            assigned = true;
+            path_set |= word.text.starts_with("PATH=");
+            continue;
+        }
+        let program = word.text;
+        if program.is_empty() {
+            return FirstCommand::Broken;
+        }
+        let bare = |words: &[&str]| !word.quoted && words.contains(&program.as_str());
+        // `2>log yonk`: the digits belong to the redirection.
+        let redirects = !word.quoted
+            && program.chars().all(|c| c.is_ascii_digit())
+            && matches!(it.peek(), Some('<' | '>'));
+        let mut next = it.clone();
+        skip_blanks(&mut next, false);
+        if redirects
+            || bare(SH_RESERVED)
+            || SH_BUILTINS.contains(&program.as_str())
+            // `yonk () ...` defines a function.
+            || next.peek() == Some(&'(')
+            // Looked up on a PATH that doctor does not have.
+            || (path_set && !program.contains('/'))
+        {
+            return FirstCommand::Unknown;
+        }
+        return if quotes_close(it) {
+            FirstCommand::Program(program)
+        } else {
+            FirstCommand::Broken
+        };
+    }
+}
+
+/// `driver` as git hands it to `sh`: `%%` is `%`, and `%O` and the like, whose
+/// value is not known here, become NUL (which no git config value can hold).
+fn fill_placeholders(driver: &str) -> String {
+    let mut out = String::with_capacity(driver.len());
+    let mut it = driver.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match it.peek() {
+            Some('%') => {
+                it.next();
+                out.push('%');
+            }
+            Some('O' | 'A' | 'B' | 'L' | 'P' | 'S' | 'X' | 'Y') => {
+                it.next();
+                out.push('\0');
+            }
+            _ => out.push('%'),
+        }
+    }
+    out
+}
+
+/// Whether an unquoted `c` ends a word.
+fn ends_word(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t' | '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')'
+    )
+}
+
+/// Skips spaces, tabs and backslash-newlines, and with `newlines` newlines.
+fn skip_blanks(it: &mut Chars, newlines: bool) {
+    loop {
+        match it.peek() {
+            Some(' ' | '\t') => {}
+            Some('\n') if newlines => {}
+            Some('\\') => {
+                let mut ahead = it.clone();
+                ahead.next();
+                if ahead.peek() != Some(&'\n') {
+                    return;
+                }
+                it.next();
+            }
+            _ => return,
+        }
+        it.next();
+    }
+}
+
+/// One shell word, quotes removed.
+struct Word {
+    text: String,
+    /// Some of it was quoted, so it is no reserved word.
+    quoted: bool,
+    /// It is a `NAME=value` assignment. Expansions stay in `text` unexpanded.
+    assigns: bool,
+}
+
+/// Reads the word `it` is at; `Err` is what the whole command line then is.
+fn read_word(it: &mut Chars) -> std::result::Result<Word, FirstCommand> {
+    use FirstCommand::{Broken, Unknown};
+    let mut w = Word {
+        text: String::new(),
+        quoted: false,
+        assigns: false,
+    };
+    while let Some(c) = it.next_if(|c| !ends_word(*c)) {
+        match c {
+            '\'' => {
+                w.quoted = true;
+                loop {
+                    match it.next().ok_or(Broken)? {
+                        '\'' => break,
+                        // git quotes a path it fills in, which ends this quote.
+                        '\0' => return Err(Unknown),
+                        c => w.text.push(c),
+                    }
+                }
+            }
+            '"' => {
+                w.quoted = true;
+                loop {
+                    match it.next().ok_or(Broken)? {
+                        '"' => break,
+                        '\\' => match it.next().ok_or(Broken)? {
+                            '\n' => {}
+                            '\0' => return Err(Unknown),
+                            c => {
+                                if !matches!(c, '$' | '`' | '"' | '\\') {
+                                    w.text.push('\\');
+                                }
+                                w.text.push(c);
+                            }
+                        },
+                        c @ ('$' | '`') if !w.assigns || is_opaque(c, it) => return Err(Unknown),
+                        '\0' if !w.assigns => return Err(Unknown),
+                        c => w.text.push(c),
+                    }
+                }
+            }
+            '\\' => match it.next().ok_or(Unknown)? {
+                '\n' => {}
+                '\0' => return Err(Unknown),
+                c => {
+                    w.quoted = true;
+                    w.text.push(c);
+                }
+            },
+            '$' | '`' if !w.assigns || is_opaque(c, it) => return Err(Unknown),
+            '\0' | '*' | '?' | '[' | '{' if !w.assigns => return Err(Unknown),
+            '=' if !w.quoted && !w.assigns => {
+                if w.text.strip_suffix('+').is_some_and(is_sh_name) {
+                    return Err(Unknown);
+                }
+                w.assigns = is_sh_name(&w.text);
+                w.text.push('=');
+            }
+            c => w.text.push(c),
+        }
+    }
+    Ok(w)
+}
+
+/// Whether the `$` or backtick `c`, just read, starts something with quoting
+/// rules of its own (`$(...)`, `${...}`, `$'...'`), unlike a plain `$NAME`.
+fn is_opaque(c: char, it: &mut Chars) -> bool {
+    c == '`' || (c == '$' && matches!(it.peek(), Some('(' | '{' | '[' | '\'' | '\\')))
+}
+
+fn is_sh_name(s: &str) -> bool {
+    !s.starts_with(|c: char| c.is_ascii_digit())
+        && !s.is_empty()
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether every quote after the program is closed; `sh` runs nothing when one
+/// is not. Gives the line the benefit of the doubt from the first construct
+/// with quoting rules of its own (a comment, a here-document, an expansion).
+fn quotes_close(mut it: Chars) -> bool {
+    let mut word_start = false;
+    while let Some(c) = it.next() {
+        match c {
+            '\'' => {
+                if !it.any(|c| c == '\'') {
+                    return false;
+                }
+            }
+            '"' => loop {
+                match it.next() {
+                    None => return false,
+                    Some('"') => break,
+                    Some('\\') => {
+                        it.next();
+                    }
+                    Some(c) if is_opaque(c, &mut it) => return true,
+                    Some(_) => {}
+                }
+            },
+            '\\' => {
+                if it.next() == Some('\n') {
+                    continue;
+                }
+            }
+            '#' if word_start => return true,
+            '<' if it.peek() == Some(&'<') => return true,
+            c if is_opaque(c, &mut it) => return true,
+            _ => {}
+        }
+        word_start = ends_word(c);
+    }
+    true
 }
 
 /// Finds `program` the way a shell would: as a path when it has a separator
@@ -351,7 +610,9 @@ fn parse_check_attr(out: &str) -> Vec<(String, String)> {
     out.lines()
         .filter_map(|l| {
             let (path, value) = l.rsplit_once(": merge: ")?;
-            Some((path.to_owned(), value.trim().to_owned()))
+            // Only what git splits attributes at: a value may hold U+00A0.
+            let value = value.trim_matches([' ', '\t', '\r']);
+            Some((path.to_owned(), value.to_owned()))
         })
         .collect()
 }
@@ -496,7 +757,8 @@ pub(crate) fn stale_block(file: &str, inherited: &str, text: &str) -> Option<Str
     ctx.push_str(before);
     let expected = crate::setup::block(&ctx);
     let installed = &text[before.len()..text.len() - after.len()];
-    if installed == expected {
+    // Line by line: a CRLF checkout or a trimmed final newline changes nothing.
+    if installed.lines().eq(expected.lines()) {
         return None;
     }
     let lines = |block: &str| -> Vec<String> {
@@ -1030,11 +1292,11 @@ mod tests {
 
     /// A temp dir with shell scripts in it, removed on drop.
     #[cfg(unix)]
-    struct Scripts(PathBuf);
+    pub(super) struct Scripts(pub(super) PathBuf);
 
     #[cfg(unix)]
     impl Scripts {
-        fn new(tag: &str) -> Scripts {
+        pub(super) fn new(tag: &str) -> Scripts {
             let dir =
                 std::env::temp_dir().join(format!("yonk-doctor-unit-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -1503,5 +1765,688 @@ mod tests {
                 ],
             })
         );
+    }
+}
+
+/// Properties of the three parsers doctor rests on: the driver command line,
+/// the attributes block and `git check-attr` output.
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use crate::setup::{block, install_block, split_block, BLOCK_END, BLOCK_START};
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+
+    /// At least 256 cases; `PROPTEST_CASES` asks for more.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    // --- driver command lines ---
+
+    #[derive(Clone, Copy, Debug)]
+    enum Quote {
+        Single,
+        Double,
+        Backslash,
+        /// Unquoted when that is safe, else single quotes.
+        Bare,
+    }
+
+    fn quote(text: &str, how: Quote) -> String {
+        match how {
+            Quote::Double => {
+                let mut s = String::from("\"");
+                for c in text.chars() {
+                    if matches!(c, '$' | '`' | '"' | '\\') {
+                        s.push('\\');
+                    }
+                    s.push(c);
+                }
+                s + "\""
+            }
+            Quote::Backslash => text.chars().flat_map(|c| ['\\', c]).collect(),
+            Quote::Bare
+                if text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "/%".contains(c)) =>
+            {
+                text.to_owned()
+            }
+            Quote::Single | Quote::Bare => format!("'{}'", text.replace('\'', "'\\''")),
+        }
+    }
+
+    fn quotes() -> impl Strategy<Value = Quote> + Clone {
+        select(vec![
+            Quote::Single,
+            Quote::Double,
+            Quote::Backslash,
+            Quote::Bare,
+        ])
+    }
+
+    /// A driver command line and the program it runs, known from how the line
+    /// was put together (`None`: not to be told, or none).
+    fn command() -> impl Strategy<Value = (String, Option<String>)> {
+        let chunk = select(vec![
+            "/opt", "a b", "it's", "$HOME", "\"", "\\", "é", "100%", "*", "yonk",
+        ]);
+        let program = (prop::collection::vec((chunk, quotes()), 1..=5), quotes()).prop_map(
+            |(mut chunks, last)| {
+                // A path, so never a builtin or a reserved word.
+                chunks.push(("/yonk", last));
+                let name: String = chunks.iter().map(|(text, _)| *text).collect();
+                let line: String = chunks.iter().map(|(text, how)| quote(text, *how)).collect();
+                (line.replace('%', "%%"), name)
+            },
+        );
+        let value = prop_oneof![
+            (select(vec!["", "1", "a b", "it's", "100%"]), quotes())
+                .prop_map(|(v, how)| quote(v, how).replace('%', "%%")),
+            select(vec!["$X", "\"$X y\"", "x=y", "~/*"]).prop_map(str::to_owned),
+        ];
+        let assignments = prop::collection::vec((select(vec!["A", "B_1", "_c"]), value), 0..=2)
+            .prop_map(|v| -> String { v.iter().map(|(n, v)| format!("{n}={v} ")).collect() });
+        let start = (select(vec!["", "  ", "\t", "\n ", "\\\n"]), assignments)
+            .prop_map(|(blank, assignments)| format!("{blank}{assignments}"));
+        let args = select(vec![
+            "",
+            " merge %O %A \"%P\"",
+            "\tmerge --marker-size %L %O %A %B %P",
+            " 'a b' \"c\\\"d\" it\\'s",
+            " merge 2>/dev/null",
+            ">log; echo done",
+            " merge # it's",
+            "\\\n merge",
+        ]);
+        let told = (start.clone(), program.clone(), args)
+            .prop_map(|(start, (line, name), args)| (format!("{start}{line}{args}"), Some(name)));
+        let untold = (
+            start,
+            prop_oneof![
+                select(vec![
+                    "$HOME/yonk merge",
+                    "\"$HOME/yonk\" merge",
+                    "~/yonk merge",
+                    "\"\" merge",
+                    "",
+                    "exec yonk merge",
+                    "%P merge",
+                ])
+                .prop_map(str::to_owned),
+                (program, select(vec![" \"merge", " 'merge", "'", "\""]))
+                    .prop_map(|((line, _), open)| format!("{line}{open}")),
+            ],
+        )
+            .prop_map(|(start, rest)| (format!("{start}{rest}"), None));
+        prop_oneof![3 => told, 1 => untold]
+    }
+
+    // --- attributes files ---
+
+    /// The repository's own lines around the block, and how the file is saved.
+    #[derive(Clone, Debug)]
+    struct Attrs {
+        before: String,
+        after: String,
+        crlf: bool,
+        final_newline: bool,
+    }
+
+    impl Attrs {
+        fn save(&self, text: &str) -> String {
+            save(text, self.crlf, self.final_newline)
+        }
+    }
+
+    fn save(text: &str, crlf: bool, final_newline: bool) -> String {
+        let mut text = text.to_owned();
+        if !final_newline && text.ends_with('\n') {
+            text.pop();
+        }
+        if crlf {
+            text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        }
+        text
+    }
+
+    /// One line; `n` makes its pattern unique.
+    fn attr_line(kind: u8, n: usize) -> String {
+        match kind {
+            0 => format!("*.x{n} merge=union\n"),
+            1 => format!("*.x{n} -merge\n"),
+            2 => format!("*.x{n} merge=text\n"),
+            3 => format!("*.x{n} binary\n"),
+            4 => format!("# note {n}\n"),
+            5 => "\n".to_owned(),
+            _ => format!("é*.x{n} merge=union\n"),
+        }
+    }
+
+    fn attrs() -> impl Strategy<Value = Attrs> {
+        let kinds = || prop::collection::vec(0u8..7, 0..6);
+        (kinds(), kinds(), any::<bool>(), any::<bool>()).prop_map(
+            |(before, after, crlf, final_newline)| {
+                let split = before.len();
+                let mut lines = before.into_iter().chain(after).enumerate();
+                let mut take = |n: usize| -> String {
+                    lines
+                        .by_ref()
+                        .take(n)
+                        .map(|(n, k)| attr_line(k, n))
+                        .collect()
+                };
+                Attrs {
+                    before: take(split),
+                    after: take(usize::MAX),
+                    crlf,
+                    final_newline,
+                }
+            },
+        )
+    }
+
+    /// One change to the lines between the markers.
+    #[derive(Clone, Debug)]
+    enum Edit {
+        Delete(Index),
+        Alter(Index, bool),
+        Duplicate(Index),
+        Insert(Index),
+        Swap(Index, Index),
+        /// A block of a yonk with fewer packs: every n-th routing line only.
+        Older(usize),
+    }
+
+    const EDITS: [&str; 6] = ["delete", "alter", "duplicate", "insert", "swap", "older"];
+
+    impl Edit {
+        fn kind(&self) -> usize {
+            match self {
+                Edit::Delete(_) => 0,
+                Edit::Alter(..) => 1,
+                Edit::Duplicate(_) => 2,
+                Edit::Insert(_) => 3,
+                Edit::Swap(..) => 4,
+                Edit::Older(_) => 5,
+            }
+        }
+
+        /// Edits `body` and returns the line it deleted, if just one.
+        fn apply(&self, body: &mut Vec<String>) -> Option<String> {
+            let len = body.len();
+            match self {
+                Edit::Delete(at) => return Some(body.remove(at.index(len))),
+                Edit::Alter(at, front) => {
+                    body[at.index(len)].insert_str(0, if *front { " " } else { "x" });
+                }
+                Edit::Duplicate(at) => {
+                    let at = at.index(len);
+                    body.insert(at, body[at].clone());
+                }
+                Edit::Insert(at) => body.insert(at.index(len + 1), "*.zz merge=yonk".to_owned()),
+                Edit::Swap(a, b) => {
+                    let a = a.index(len);
+                    let b = (a + 1 + b.index(len - 1)) % len;
+                    assert_ne!(body[a], body[b], "setup writes no line twice");
+                    body.swap(a, b);
+                }
+                Edit::Older(nth) => {
+                    let mut n = 0;
+                    body.retain(|l| {
+                        n += 1;
+                        !l.ends_with("merge=yonk") || n % nth == 0
+                    });
+                    assert!(len - body.len() > 1, "several lines dropped");
+                }
+            }
+            None
+        }
+    }
+
+    fn edit() -> impl Strategy<Value = Edit> {
+        let at = any::<Index>;
+        prop_oneof![
+            at().prop_map(Edit::Delete),
+            (at(), any::<bool>()).prop_map(|(i, front)| Edit::Alter(i, front)),
+            at().prop_map(Edit::Duplicate),
+            at().prop_map(Edit::Insert),
+            (at(), at()).prop_map(|(a, b)| Edit::Swap(a, b)),
+            (2usize..5).prop_map(Edit::Older),
+        ]
+    }
+
+    // --- check-attr output ---
+
+    /// `Ok((path, value))` is a row, `Err` a line of noise.
+    type Row = std::result::Result<(String, String), &'static str>;
+
+    fn rows() -> impl Strategy<Value = Vec<Row>> {
+        let char_but = |not: fn(char) -> bool| {
+            any::<char>().prop_filter_map("not in this field", move |c| {
+                (!not(c)).then(|| c.to_string())
+            })
+        };
+        let path = prop::collection::vec(
+            prop_oneof![
+                3 => select(vec![
+                    "a.ts", "sub dir/b.py", ": merge: ", ": merge:", "é", " ", "\"\\303\\251.ts\"",
+                ])
+                .prop_map(str::to_owned),
+                1 => char_but(char::is_control),
+            ],
+            1..4,
+        )
+        .prop_map(|v| v.concat());
+        let value = prop_oneof![
+            select(vec![
+                "yonk",
+                "unspecified",
+                "unset",
+                "\u{a0}yonk\u{a0}",
+                "\u{a0}"
+            ])
+            .prop_map(str::to_owned),
+            prop::collection::vec(char_but(|c| matches!(c, ' ' | '\t' | '\r' | '\n')), 1..5)
+                .prop_map(|v| v.concat()),
+        ];
+        let noise = select(vec![
+            "noise",
+            "",
+            "a: merge:",
+            "warning: é",
+            "a: diff: yonk",
+        ]);
+        prop::collection::vec(
+            prop_oneof![4 => (path, value).prop_map(Ok), 1 => noise.prop_map(Err)],
+            0..8,
+        )
+    }
+
+    fn check_attr_output(rows: &[Row], eol: &str) -> String {
+        rows.iter()
+            .map(|r| match r {
+                Ok((path, value)) => format!("{path}: merge: {value}{eol}"),
+                Err(noise) => format!("{noise}{eol}"),
+            })
+            .collect()
+    }
+
+    // --- garbage ---
+
+    /// Token soup, soup in and around a block, and valid inputs cut at any
+    /// character.
+    fn garbage() -> impl Strategy<Value = String> {
+        let token = prop_oneof![
+            3 => select(vec![
+                BLOCK_START, BLOCK_END, "# >>> yonk\n", "# <<< yonk\n", "'", "\"", "\\", "%", "%P",
+                "$", "`", "=", "\0", "\n", "\r", "\r\n", " ", ": merge: ", "*.x1", " -merge\n",
+                " merge=union", "[attr]", "yonk", "#",
+            ])
+            .prop_map(str::to_owned),
+            1 => any::<char>().prop_map(String::from),
+        ];
+        let valid = prop_oneof![
+            command().prop_map(|(line, _)| line),
+            attrs().prop_map(|a| a.save(&(install_block(&a.before) + &a.after))),
+            rows().prop_map(|r| check_attr_output(&r, "\n")),
+        ];
+        let cut = (valid, any::<Index>()).prop_map(|(mut text, at)| {
+            let mut end = at.index(text.len() + 1);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            text
+        });
+        let soup = prop::collection::vec(token, 0..16).prop_map(|v| v.concat());
+        let blocks = prop::collection::vec(soup.clone(), 3)
+            .prop_map(|v| format!("{}\n{BLOCK_START}\n{}\n{BLOCK_END}\n{}", v[0], v[1], v[2]));
+        prop_oneof![2 => soup, 1 => blocks, 2 => cut]
+    }
+
+    const FILE: &str = "dir/.gitattributes";
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn finds_the_program((line, program) in command()) {
+            prop_assert_eq!(driver_program(&line), program);
+        }
+
+        #[test]
+        fn fresh_block_is_silent(a in attrs(), g in garbage(), tail in garbage()) {
+            for (own, tail) in [(&a.before, &a.after), (&a.before, &tail), (&g, &a.after), (&g, &tail)] {
+                let whole = install_block(own);
+                for text in [whole.clone() + tail, whole] {
+                    for (crlf, newline) in [(false, true), (false, false), (true, true), (true, false)] {
+                        let text = save(&text, crlf, newline);
+                        prop_assert_eq!(stale_block(FILE, "", &text), None, "{:?}", text);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn fresh_block_under_inherited_lines_is_silent(
+            root in attrs(),
+            g in garbage(),
+            a in attrs(),
+        ) {
+            for inherited in [root.save(&root.before), root.save(&install_block(&root.before)), g] {
+                let mut above = inherited.clone();
+                if !above.is_empty() && !above.ends_with('\n') {
+                    above.push('\n');
+                }
+                let own = block(&format!("{above}{}", a.before));
+                let text = a.save(&format!("{}{own}{}", a.before, a.after));
+                prop_assert_eq!(stale_block(FILE, &inherited, &text), None, "{:?} {:?}", inherited, text);
+            }
+        }
+
+        #[test]
+        fn changed_block_speaks(a in attrs(), edit in edit()) {
+            let fresh = install_block(&a.before);
+            let mut body: Vec<String> = fresh[a.before.len()..].lines().map(str::to_owned).collect();
+            prop_assert_eq!(body.pop(), Some(BLOCK_END.to_owned()));
+            prop_assert_eq!(body.remove(0), BLOCK_START);
+            let deleted = edit.apply(&mut body);
+            let text = a.save(&format!(
+                "{}{BLOCK_START}\n{}\n{BLOCK_END}\n{}", a.before, body.join("\n"), a.after
+            ));
+            let detail = stale_block(FILE, "", &text);
+            prop_assert!(detail.is_some(), "{text:?}");
+            let detail = detail.unwrap_or_default();
+            prop_assert!(detail.contains(FILE), "{detail}");
+            if let Some(line) = deleted.filter(|l| !l.starts_with('#')) {
+                prop_assert!(detail.contains(&line), "{detail} lacks {line}");
+            }
+        }
+
+        #[test]
+        fn changed_lines_above_speak(a in attrs()) {
+            const RULE: &str = "*.unique merge=union";
+            let above = format!("{RULE}\n{}", a.before);
+            for (now, then, says) in [
+                (&above, &a.before, "does not repeat"),
+                (&a.before, &above, "still has"),
+            ] {
+                let text = a.save(&format!("{now}{}{}", block(then), a.after));
+                let detail = stale_block(FILE, "", &text).unwrap_or_default();
+                for needle in [FILE, says, RULE] {
+                    prop_assert!(detail.contains(needle), "{detail:?} lacks {needle}");
+                }
+            }
+        }
+
+        /// A block that lost a marker is no block: `git check-attr` tells
+        /// doctor which files its lines still route.
+        #[test]
+        fn block_without_a_marker_is_silent(a in attrs(), start in any::<bool>(), g in garbage()) {
+            let marker = if start { BLOCK_START } else { BLOCK_END };
+            let cut = (install_block(&a.before) + &a.after).replacen(&format!("{marker}\n"), "", 1);
+            let cut = a.save(&cut);
+            prop_assert!(split_block(&cut).is_none());
+            prop_assert_eq!(stale_block(FILE, "", &cut), None);
+            prop_assert!(split_block(&g).is_some() || stale_block(FILE, "", &g).is_none());
+        }
+
+        #[test]
+        fn check_attr_gives_every_row_back(rows in rows()) {
+            let want: Vec<_> = rows.iter().filter_map(|r| r.clone().ok()).collect();
+            for eol in ["\n", "\r\n"] {
+                prop_assert_eq!(&parse_check_attr(&check_attr_output(&rows, eol)), &want);
+            }
+        }
+
+        #[test]
+        fn never_panics(g in garbage(), inherited in garbage()) {
+            driver_program(&g);
+            stale_block(FILE, "", &g);
+            stale_block(FILE, &inherited, &g);
+            stale_block(FILE, &g, &install_block(&inherited));
+            parse_check_attr(&g);
+        }
+    }
+
+    /// The properties above must not hold only because the generators miss
+    /// the interesting shapes.
+    #[test]
+    fn generator_reaches_the_code() {
+        const NAMES: [&str; 14] = [
+            "quoted program",
+            "backslash",
+            "mixed quoting",
+            "assignment",
+            "%%",
+            "no program to tell",
+            "fresh block with kept lines",
+            "changed block found",
+            "CRLF",
+            "no final newline",
+            "inherited kept line repeated",
+            "path containing `: merge: `",
+            "value with U+00A0",
+            "garbage with a complete block",
+        ];
+        let counts: [Cell<u32>; NAMES.len()] = Default::default();
+        let edits: [Cell<u32>; EDITS.len()] = Default::default();
+        let bump = |c: &Cell<u32>, yes: bool| c.set(c.get() + u32::from(yes));
+        TestRunner::new(config())
+            .run(
+                &(command(), attrs(), attrs(), edit(), rows(), garbage()),
+                |((line, program), a, root, edit, rows, g)| {
+                    let told = program.is_some();
+                    let fresh = install_block(&a.before);
+                    let kept = |above: &str, own: &str| {
+                        above
+                            .lines()
+                            .any(|l| l.ends_with("merge=union") && own.lines().any(|o| o == l))
+                    };
+                    let row = |f: fn(&(String, String)) -> bool| rows.iter().flatten().any(f);
+                    let seen = [
+                        told && line.contains(['\'', '"']),
+                        told && line.contains('\\'),
+                        told && line.contains('\'') && line.contains('"'),
+                        told && ["A=", "B_1=", "_c="].iter().any(|n| {
+                            line.trim_start_matches(['\\', '\n', ' ', '\t'])
+                                .starts_with(n)
+                        }),
+                        told && line.contains("%%"),
+                        !told,
+                        kept(&a.before, &fresh[a.before.len()..]),
+                        split_block(&fresh).is_some(),
+                        a.crlf,
+                        !a.final_newline,
+                        kept(
+                            &root.before,
+                            &block(&format!("{}{}", root.before, a.before)),
+                        ),
+                        row(|(path, _)| path.contains(": merge: ")),
+                        row(|(_, value)| value.contains('\u{a0}')),
+                        split_block(&g).is_some(),
+                    ];
+                    for (c, yes) in counts.iter().zip(seen) {
+                        bump(c, yes);
+                    }
+                    bump(&edits[edit.kind()], true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        for (name, n) in NAMES.iter().zip(&counts).chain(EDITS.iter().zip(&edits)) {
+            assert!(n.get() >= 10, "{name}: {}", n.get());
+        }
+    }
+
+    /// Shapes the parsers once got wrong, and the edges of what they model.
+    #[test]
+    fn regression_table() {
+        use FirstCommand::{Broken, Unknown};
+        let runs = |p: &str| FirstCommand::Program(p.to_owned());
+        let cases = [
+            // Quoting.
+            ("/opt/a\\ b/yonk merge", runs("/opt/a b/yonk")),
+            ("'/a b'/yonk merge", runs("/a b/yonk")),
+            ("/a\" \"b/'yonk' merge", runs("/a b/yonk")),
+            ("'it'\\''s/yonk'", runs("it's/yonk")),
+            (r#""a\"b\\c\d\$e/yonk""#, runs(r#"a"b\c\d$e/yonk"#)),
+            ("\"a\\\nb\" x", runs("ab")),
+            ("yo\\\nnk merge", runs("yonk")),
+            ("'a\\\nb' x", runs("a\\\nb")),
+            ("\n\n yonk merge", runs("yonk")),
+            ("yonk\u{a0}x\r merge", runs("yonk\u{a0}x\r")),
+            ("yonk\\", Unknown),
+            // Placeholders.
+            ("/100%%/yonk %O", runs("/100%/yonk")),
+            ("/100%/yonk %O", runs("/100%/yonk")),
+            ("%%O/yonk", runs("%O/yonk")),
+            ("%P/yonk", Unknown),
+            ("'%A' merge", Unknown),
+            // Assignments.
+            ("A=1 yonk merge", runs("yonk")),
+            ("A='x y' B=\"$X z\" C=$X yonk", runs("yonk")),
+            ("PATH=/x /opt/yonk", runs("/opt/yonk")),
+            ("PATH=/x yonk", Unknown),
+            ("A=$(x) yonk", Unknown),
+            ("A=${X:-a b} yonk", Unknown),
+            ("A=`x y` yonk", Unknown),
+            ("A+=1 yonk", Unknown),
+            ("A=1\nyonk", Unknown),
+            ("A=1; yonk", Unknown),
+            ("A='%P' yonk", Unknown),
+            ("'A'=1 yonk", runs("A=1")),
+            ("A\\=1 yonk", runs("A=1")),
+            ("1A=1 yonk", runs("1A=1")),
+            ("A=1", Broken),
+            // Expansions and globs.
+            ("$HOME/yonk merge", Unknown),
+            ("\"$HOME/yonk\" merge", Unknown),
+            ("'$HOME/yonk' merge", runs("$HOME/yonk")),
+            ("`which yonk` merge", Unknown),
+            ("~/yonk merge", Unknown),
+            ("'~/yonk' merge", runs("~/yonk")),
+            ("/opt/*/yonk merge", Unknown),
+            ("/opt/{a,b}/yonk merge", Unknown),
+            // Shell syntax.
+            ("# yonk", Unknown),
+            ("(yonk merge)", Unknown),
+            ("{ yonk merge; }", Unknown),
+            (">log yonk merge", Unknown),
+            ("2>log yonk merge", Unknown),
+            ("yonk() { :; }", Unknown),
+            ("yonk () { :; }", Unknown),
+            ("if true; then yonk; fi", Unknown),
+            ("! yonk merge", Unknown),
+            ("'if' x", runs("if")),
+            ("exec yonk merge", Unknown),
+            ("'exec' yonk merge", Unknown),
+            ("cd /x && yonk merge", Unknown),
+            ("env A=1 yonk merge", runs("env")),
+            ("yonk;x", runs("yonk")),
+            ("yonk>log", runs("yonk")),
+            ("yonk|x", runs("yonk")),
+            ("yonk\nx", runs("yonk")),
+            // Quotes after the program.
+            ("yonk \"merge", Broken),
+            ("yonk 'merge", Broken),
+            ("yonk \"a\\\"", Broken),
+            ("yonk it\\'s", runs("yonk")),
+            ("yonk a#'b", Broken),
+            ("yonk # it's", runs("yonk")),
+            ("yonk \"$(echo \"a\")\"", runs("yonk")),
+            ("yonk <<E\nit's\nE", runs("yonk")),
+        ];
+        for (line, want) in cases {
+            assert_eq!(first_command(line), want, "for {line:?}");
+        }
+
+        for text in [install_block(""), install_block("*.x1 merge=union\n")] {
+            for (crlf, newline) in [(true, true), (true, false), (false, false)] {
+                let text = save(&text, crlf, newline);
+                assert_eq!(stale_block(FILE, "", &text), None, "for {text:?}");
+            }
+        }
+
+        assert_eq!(
+            parse_check_attr("a: merge: \u{a0}yonk\u{a0}\r\n"),
+            [("a".to_owned(), "\u{a0}yonk\u{a0}".to_owned())]
+        );
+    }
+
+    /// The model of `sh` against the real one, on fixed lines only: nothing
+    /// generated is ever run.
+    #[cfg(unix)]
+    #[test]
+    fn matches_real_sh() {
+        let dir = super::tests::Scripts::new("a b'c");
+        // A link, not a script: running a file just written can fail (ETXTBSY).
+        let sh = dir.0.join("sh");
+        std::os::unix::fs::symlink("/bin/sh", &sh).unwrap();
+        let path = sh.to_str().unwrap();
+        let (head, tail) = path.split_at(path.find(' ').unwrap());
+        let single = quote(path, Quote::Single);
+        for program in [
+            single.clone(),
+            quote(path, Quote::Double),
+            quote(path, Quote::Backslash),
+            quote(head, Quote::Double) + &quote(tail, Quote::Single),
+            quote(head, Quote::Single) + "\\\n" + &quote(tail, Quote::Backslash),
+            format!("\n A='x y' B=\"$HOME z\" {single}"),
+        ] {
+            let line = format!("{program} -c 'echo ran'");
+            let out = Command::new("sh").args(["-c", &line]).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n", "{line}");
+            let driver = line.replace('%', "%%");
+            assert_eq!(driver_program(&driver).as_deref(), Some(path), "{line}");
+        }
+    }
+
+    /// A line doctor cannot read may work, so it warns; one `sh` cannot read
+    /// never does, so it fails.
+    #[cfg(unix)]
+    #[test]
+    fn check_driver_warns_when_it_cannot_tell() {
+        let dir = super::tests::Scripts::new("cannot-tell");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        git(&["init", "-q"]);
+        for (driver, status, says) in [
+            (
+                "~/bin/yonk merge",
+                Status::Warn,
+                "cannot tell which program",
+            ),
+            ("\"open", Status::Fail, "empty or unparsable"),
+        ] {
+            git(&["config", "merge.yonk.driver", driver]);
+            let (check, bin) = check_driver(&Git { cwd: &dir.0 }, None);
+            assert_eq!((check.status, bin), (status, None), "{driver}");
+            assert!(check.detail.contains(says), "{}", check.detail);
+            assert_eq!(check.fix.as_deref(), Some(SETUP_FIX), "{driver}");
+        }
     }
 }
