@@ -805,7 +805,13 @@ fn entity_merge(
             parsed: parses,
         };
         let members = merged.deep.then_some(merged.members.as_slice());
-        let valid = validate::validate(&inputs, &merged.text, &merged.nested, members);
+        let valid = validate::validate(
+            &inputs,
+            &merged.text,
+            &merged.nested,
+            &merged.top_level,
+            members,
+        );
         // With groups kept, any doubt (a rejected result, or a statement
         // merged on its own that calls a definition the other side deleted,
         // which folded into a neighbour conflicted with that delete) means
@@ -1809,6 +1815,7 @@ fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeO
         passed: false,
         nested: Vec::new(),
         members: Vec::new(),
+        top_level: Vec::new(),
         deep: false,
     };
     conflict(&mut out, opts, base, ours, theirs);
@@ -2963,6 +2970,9 @@ struct Merged {
     /// the result must hold exactly these members, so one that landed in
     /// the wrong scope (a method inside a method's body) is caught.
     members: Vec<[Option<String>; 2]>,
+    /// Per emitted top-level function, class or type, its names on ours and
+    /// theirs (see [`validate::validate`]).
+    top_level: Vec<[Option<String>; 2]>,
     /// Whether `members` was kept (some version has members of members).
     deep: bool,
 }
@@ -3232,6 +3242,7 @@ fn merge_units(
         passed: false,
         nested: Vec::new(),
         members: Vec::new(),
+        top_level: Vec::new(),
         deep: false,
     };
     // Classes deleted by one side: the other side's new members conflict.
@@ -3279,6 +3290,17 @@ fn merge_units(
         parents_left[g] += 1;
     }
     let mut parent_open: Option<usize> = None;
+    // Whether the last top-level class emitted still waits for its closer,
+    // which leads a later unit (see `split_end::open_containers`). A side
+    // that deleted the unit after the class has the closer in another one.
+    let [ours_open, theirs_open] = [(ours, src.ours), (theirs, src.theirs)].map(|(v, s)| {
+        if nested {
+            split_end::open_containers(v, s)
+        } else {
+            HashSet::new()
+        }
+    });
+    let mut awaiting = false;
     // How many units a side moved this unit past (or past it): its
     // relative order to each of them differs from base's.
     let flips = |c: &EntityChange, ours_side: bool| -> usize {
@@ -3324,6 +3346,7 @@ fn merge_units(
                 out.conflicted += 1;
                 out.conflicted_at.push(parents[g].head);
             }
+            awaiting = false;
             parents_left[g] -= 1;
             parent_open = (parents_left[g] > 0).then_some(g);
             after_parent = parent_open.is_none();
@@ -3613,6 +3636,36 @@ fn merge_units(
             };
             if names.iter().any(Option::is_some) {
                 out.nested.push(names);
+            } else if nested
+                && out.conflicts == before
+                && matches!(
+                    c.kind,
+                    EntityKind::Function | EntityKind::Class | EntityKind::Type
+                )
+            {
+                let name = |e: Option<&Entity>| e.map(|e| family(&e.name).to_owned());
+                let [was, o, t] = [base_unit, ours_add, theirs_add].map(name);
+                // Renamed apart by both sides: the merged name may be neither.
+                let apart = was.is_some() && o != was && t != was && o != t;
+                if !(apart && o.is_some() && t.is_some()) {
+                    out.top_level.push([o, t]);
+                }
+            }
+            if out.conflicts > before {
+                awaiting = false;
+            } else if c.kind != EntityKind::Method {
+                let top_level = c.kind != EntityKind::Interstitial;
+                if awaiting && top_level && !split_end::leads_with_closer(&out.text[len_before..]) {
+                    out.misplaced = true;
+                }
+                let open = |at: Option<usize>, set: &HashSet<usize>| at.map(|i| set.contains(&i));
+                let mut sides = [
+                    open(c.ours.index, &ours_open),
+                    open(c.theirs.index, &theirs_open),
+                ]
+                .into_iter()
+                .flatten();
+                awaiting = top_level && sides.all(|open| open);
             }
         }
         let emitted = o.is_some() || t.is_some();

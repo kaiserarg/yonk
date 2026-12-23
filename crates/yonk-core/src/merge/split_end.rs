@@ -1,4 +1,4 @@
-use super::{family, Entity, EntityChange, EntityKind, HashMap, HashSet};
+use super::{block_of, family, Entity, EntityChange, EntityKind, HashMap, HashSet};
 
 /// When the first entity after a class changes, its closer needs a stable
 /// key across versions. Otherwise two independent additions can each carry it.
@@ -149,6 +149,40 @@ pub(super) fn member_closer_moved(versions: [(&[Entity], &str); 3]) -> bool {
     !headers.is_disjoint(&joined)
 }
 
+/// The top-level classes (Rust: `impl`, `mod` and `trait` blocks too) whose
+/// closer leads a later unit of this version, by index in `units`. Until
+/// that unit is emitted the class is still open, so a top-level unit without
+/// the closer would land inside it (bead yonk-tksjh).
+pub(super) fn open_containers(units: &[Entity], src: &str) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    for (i, class) in units.iter().enumerate() {
+        if class.kind != EntityKind::Class || block_of(class).is_some() {
+            continue;
+        }
+        let after = units.get(i + 1..).unwrap_or_default();
+        let members = after
+            .iter()
+            .take_while(|e| e.kind == EntityKind::Method)
+            .count();
+        let text = |e: &Entity| src.get(e.span.clone()).unwrap_or_default();
+        // Without members, only a header split off its closer is open.
+        let open = members > 0 || text(class).trim_end().ends_with('{');
+        if open
+            && after
+                .get(members)
+                .is_some_and(|e| leads_with_closer(text(e)))
+        {
+            out.insert(i);
+        }
+    }
+    out
+}
+
+/// Whether the first non-blank line of `text` starts with a closing bracket.
+pub(super) fn leads_with_closer(text: &str) -> bool {
+    text.trim_start().starts_with(['}', ')', ']'])
+}
+
 fn container(e: &Entity) -> bool {
     !matches!(e.kind, EntityKind::Method | EntityKind::Interstitial)
 }
@@ -264,6 +298,59 @@ mod tests {
                     "{what}: {name} {entities:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn open_containers_by_layout() {
+        let cases: [(&str, &str, &str, &[&str]); 11] = [
+            ("empty", "k.rs", "impl K {\n}\nfn f() {\n}\n", &["K"]),
+            ("blank line", "k.rs", "impl K {\n}\n\nfn f() {\n}\n", &["K"]),
+            ("crlf", "k.rs", "impl K {\r\n}\r\nfn f() {\r\n}\r\n", &["K"]),
+            (
+                "members",
+                "k.rs",
+                "impl K {\n  fn a() {\n  }\n}\nfn f() {\n}\n",
+                &["K"],
+            ),
+            (
+                "two",
+                "k.rs",
+                "impl K {\n}\nmod L {\n}\nfn f() {\n}\n",
+                &["K", "L"],
+            ),
+            ("one line", "k.rs", "impl K {}\nfn f() {\n}\n", &[]),
+            (
+                "joined",
+                "k.rs",
+                "mod K {\n  fn a() {\n  }}\nfn f() {\n}\n",
+                &[],
+            ),
+            ("end of file", "k.rs", "fn f() {\n}\nimpl K {\n}\n", &["K"]),
+            ("no final newline", "k.rs", "impl K {\n}", &["K"]),
+            (
+                "typescript",
+                "k.ts",
+                "class K {\n}\nfunction f() {\n}\n",
+                &["K"],
+            ),
+            (
+                "python",
+                "k.py",
+                "class K:\n    def a(self):\n        pass\n\n\ndef f():\n    pass\n",
+                &[],
+            ),
+        ];
+        for (what, path, src, want) in cases {
+            let lang = Language::from_path(std::path::Path::new(path)).unwrap();
+            let entities = parse_entities(lang, src).unwrap();
+            let units = super::super::units(entities, src, true, None, &HashSet::new());
+            let mut got: Vec<_> = open_containers(&units, src)
+                .into_iter()
+                .map(|i| units[i].name.as_str())
+                .collect();
+            got.sort_unstable();
+            assert_eq!(got, want, "{what}: {units:?}");
         }
     }
 
