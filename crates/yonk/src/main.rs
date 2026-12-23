@@ -18,6 +18,7 @@ mod changelog_order;
 mod check;
 mod check_cmd;
 mod ci_cmd;
+mod ci_init;
 mod claim_board;
 mod claims_cmd;
 mod completions;

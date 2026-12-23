@@ -448,9 +448,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "ci init",
-        writes: ".yonk/ci.toml",
+        writes: ".yonk/ci.toml; with --workflow, .github/workflows/yonk-ci.yml, and \
+                 .yonk/ci.toml only if it is missing",
         dry_run: DryRun::Refused,
-        dry_run_note: "refused: writing the file is the whole effect",
+        dry_run_note: "refused: writing the file is the whole effect; with --workflow, \
+                       prints the workflow and writes nothing",
         exit_codes: &[OK, ERR],
         example: &["ci", "init"],
     },
@@ -1080,6 +1082,12 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                 "drop --install-hooks to read a merge's provenance without writing hooks",
             ))
         }
+        Cmd::Ci(mut a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Init { workflow: true, .. }) => {
+            if let crate::ci_cmd::CiCmd::Init { dry_run, .. } = &mut a.cmd {
+                *dry_run = true;
+            }
+            Cmd::Ci(a)
+        }
         Cmd::Ci(a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Init { .. }) => {
             return Err(refuse(
                 "ci init",
@@ -1458,6 +1466,23 @@ mod tests {
         }
         let cli = parse(&["--dry-run", "daemon", "--status"]);
         assert!(apply_dry_run(cli.command, true).is_ok());
+    }
+
+    #[test]
+    fn dry_run_previews_only_the_workflow_of_ci_init() {
+        use crate::ci_cmd::CiCmd;
+        let routed = apply_dry_run(
+            parse(&["--dry-run", "ci", "init", "--workflow"]).command,
+            true,
+        );
+        let Ok(Cmd::Ci(a)) = routed else {
+            panic!("`ci init --workflow --dry-run` was refused");
+        };
+        assert!(matches!(a.cmd, CiCmd::Init { dry_run: true, .. }));
+
+        let plain = apply_dry_run(parse(&["--dry-run", "ci", "init"]).command, true);
+        let err = plain.err().expect("refused");
+        assert_eq!(classify(&err), ErrorCode::DryRunUnsupported);
     }
 
     #[test]
