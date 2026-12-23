@@ -15,6 +15,9 @@ on:
     paths:
       - "site/**"
       - "bench/results.json"
+      # The playground runs the merge engine in the page.
+      - "crates/yonk-core/src/**"
+      - "crates/yonk-wasm/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -44,6 +47,8 @@ jobs:
       # The site tests re-run `yonk merge` on the hero's files, so they need
       # the binary (they skip that check without one).
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Build yonk
         run: cargo build --locked -p yonk
@@ -51,8 +56,17 @@ jobs:
         env:
           YONK_BIN: ${{ github.workspace }}/target/debug/yonk
         run: python3 site/test_site.py
+      # The playground (site/playground/): the merge engine as WebAssembly.
+      # Its test merges every fixture in headless Chrome and with the CLI
+      # built above, and fails on any byte of difference.
+      - name: Install wasm-bindgen at the version in Cargo.lock
+        run: |
+          version="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - name: Build the playground
+        run: bash site/playground/build.sh
       - name: Build the site
-        run: sh site/build.sh --out "$RUNNER_TEMP/site"
+        run: sh site/build.sh --out "$RUNNER_TEMP/site" --require-playground
       # vnu and Lighthouse on the built site (bead yonk-aqoc). Both tools are
       # pinned, with every transitive dependency, by site/ci/package-lock.json;
       # `--ignore-scripts` skips vnu-jar's postinstall, which would download a
@@ -86,6 +100,8 @@ jobs:
           name: lighthouse
           path: site/ci/.lighthouseci
           if-no-files-found: ignore
+      - name: Test the playground against the CLI
+        run: node site/playground/test/compare.mjs --yonk target/debug/yonk --chrome google-chrome
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

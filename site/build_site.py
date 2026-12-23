@@ -11,6 +11,10 @@ site/build.sh. Inputs, all checked in:
                      otherwise site/data/benchmark.json (same schema,
                      transcribed from docs/BENCHMARK.md)
 - docs/assets/demo.gif, llms.txt, llms-full.txt
+- site/playground/   the browser playground, copied to playground/ and linked
+                     from the page once site/playground/build.sh has written
+                     its WebAssembly bundle (pkg/). Without the bundle the page
+                     has no playground link; --require-playground fails instead.
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ COPIED = (
     (ROOT / "llms.txt", "llms.txt"),
     (ROOT / "llms-full.txt", "llms-full.txt"),
 )
+PLAYGROUND = SITE / "playground"
+PLAYGROUND_FILES = ("index.html", "playground.css", "playground.js", "examples.js", "share.js",
+                    "pkg/yonk_wasm.js", "pkg/yonk_wasm_bg.wasm")
 SUMMARY_KEYS = (
     "merges",
     "git_conflicts",
@@ -390,6 +397,9 @@ def gif_size(path: Path) -> tuple[int, int]:
     return struct.unpack("<HH", head[6:10])
 
 
+PLAYGROUND_BUTTON = '<a class="button ghost" href="playground/">Try it in your browser</a>'
+
+
 def render(template: str, fields: dict[str, str]) -> str:
     for key, value in fields.items():
         template = template.replace("{{" + key + "}}", value)
@@ -399,13 +409,22 @@ def render(template: str, fields: dict[str, str]) -> str:
     return template
 
 
-def build(out: Path, bench: Path | None = None) -> Path:
+def build(out: Path, bench: Path | None = None, playground: Path = PLAYGROUND,
+          require_playground: bool = False) -> Path:
     for src, _ in COPIED:
         if not src.is_file():
             raise BuildError(f"missing input {src}")
+    with_playground = (playground / "pkg").is_dir()
+    if require_playground and not with_playground:
+        raise BuildError(f"no {playground / 'pkg'}: run site/playground/build.sh first")
+    if with_playground:
+        for name in PLAYGROUND_FILES:
+            if not (playground / name).is_file():
+                raise BuildError(f"missing input {playground / name}")
     path, data = load_bench(bench)
     width, height = gif_size(ROOT / "docs" / "assets" / "demo.gif")
-    fields = {"REPO": REPO_URL, "DEMO_WIDTH": str(width), "DEMO_HEIGHT": str(height)}
+    fields = {"REPO": REPO_URL, "DEMO_WIDTH": str(width), "DEMO_HEIGHT": str(height),
+              "PLAYGROUND_BUTTON": PLAYGROUND_BUTTON if with_playground else ""}
     fields.update(hero())
     fields.update(bench_fields(path, data))
     page = render((SITE / "src" / "index.html").read_text(encoding="utf-8"), fields)
@@ -419,6 +438,11 @@ def build(out: Path, bench: Path | None = None) -> Path:
     (out / "index.html").write_text(page, encoding="utf-8")
     for src, name in COPIED:
         shutil.copyfile(src, out / name)
+    if with_playground:
+        for name in PLAYGROUND_FILES:
+            dest = out / "playground" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(playground / name, dest)
     (out / ".nojekyll").write_text("", encoding="utf-8")
     return out
 
@@ -427,9 +451,11 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=SITE / "dist", help="output directory (replaced)")
     ap.add_argument("--bench", type=Path, help="benchmark JSON to use instead of the default")
+    ap.add_argument("--require-playground", action="store_true",
+                    help="fail unless the playground's WebAssembly bundle is built")
     args = ap.parse_args(argv)
     try:
-        out = build(args.out.resolve(), args.bench)
+        out = build(args.out.resolve(), args.bench, require_playground=args.require_playground)
     except BuildError as e:
         print(f"site/build.sh: error: {e}", file=sys.stderr)
         return 1

@@ -14,6 +14,7 @@ name: Release
 # no version in the name, so releases/latest/download/<asset> always works)
 # plus one SHA256SUMS file covering every archive. Windows gets
 # yonk-<target>.zip (x64 and ARM64). Each archive also gets a <asset>.sha256 sidecar.
+# yonk.cdx.json is the SBOM; it and the archives get signed build provenance.
 
 on:
   push:
@@ -300,7 +301,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Sign the build provenance as this workflow run, and store it.
+      id-token: write
+      attestations: write
     steps:
+      # v4.2.2, pinned by commit. Before the download: a checkout empties the workspace.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
       # v4.3.0, pinned by commit.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -326,6 +335,20 @@ jobs:
           # setup-yonk on windows-11-arm runners.
           grep -q "  yonk-aarch64-pc-windows-msvc.zip\$" SHA256SUMS || { echo "::error::missing the Windows ARM64 zip"; exit 1; }
           cat SHA256SUMS
+
+      # Every crate built into the binary, from Cargo.lock. Not in SHA256SUMS,
+      # which lists the archives only; the attestation below covers it.
+      - name: Write the SBOM
+        run: python3 .github/scripts/sbom.py --out dist/yonk.cdx.json
+
+      # Provenance for each asset, checked with
+      # `gh attestation verify <asset> --repo kaiserarg/yonk`. v4.2.2, pinned by commit.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/yonk-*.tar.gz
+            dist/yonk-*.zip
+            dist/yonk.cdx.json
 
       - name: Create the release and attach the assets
         env:

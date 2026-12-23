@@ -408,6 +408,43 @@ class SiteTest(unittest.TestCase):
         for word in ("fetch", "XMLHttpRequest", "http", "sendBeacon", "WebSocket", "import("):
             self.assertNotIn(word, js)
 
+    # Playground ----------------------------------------------------------
+
+    def fake_playground(self, name):
+        """The real page with a stand-in WebAssembly bundle."""
+        src = self.tmp / name
+        shutil.copytree(build_site.PLAYGROUND, src, ignore=shutil.ignore_patterns("pkg", "test"))
+        (src / "pkg").mkdir()
+        for f in ("yonk_wasm.js", "yonk_wasm_bg.wasm"):
+            (src / "pkg" / f).write_text("stand-in")
+        return src
+
+    def test_playground_is_published_and_linked(self):
+        src = self.fake_playground("pg")
+        out = build_site.build(self.tmp / "with-pg", playground=src, require_playground=True)
+        html = (out / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="playground/"', html)
+        for name in build_site.PLAYGROUND_FILES:
+            self.assertEqual((out / "playground" / name).read_bytes(), (src / name).read_bytes(), name)
+        # Everything the page and its modules load is in the published directory.
+        page = (out / "playground/index.html").read_text(encoding="utf-8")
+        refs = re.findall(r'(?:src|<link[^>]*href)="([^"]+)"', page)
+        for js in ("playground.js", "examples.js", "share.js"):
+            text = (out / "playground" / js).read_text(encoding="utf-8")
+            refs += re.findall(r'(?:from|import)\s*\(?\s*"(\./[^"]+)"', text)
+        self.assertGreaterEqual(len(refs), 4, refs)
+        for ref in refs:
+            self.assertTrue((out / "playground" / ref).is_file(), ref)
+
+    def test_no_playground_link_without_the_bundle(self):
+        src = self.fake_playground("pg-unbuilt")
+        shutil.rmtree(src / "pkg")
+        out = build_site.build(self.tmp / "no-pg", playground=src)
+        self.assertNotIn("playground/", (out / "index.html").read_text(encoding="utf-8"))
+        self.assertFalse((out / "playground").exists())
+        with self.assertRaises(build_site.BuildError):
+            build_site.build(self.tmp / "must-pg", playground=src, require_playground=True)
+
     # Benchmark -----------------------------------------------------------
 
     def test_benchmark_table_matches_the_data(self):

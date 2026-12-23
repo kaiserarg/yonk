@@ -44,6 +44,7 @@
           <div class="cta">
             <a class="button" href="#quickstart">Install in 30 seconds</a>
             <code class="inst"><span aria-hidden="true">$</span>npm install -g yonk-cli</code>
+            {{PLAYGROUND_BUTTON}}
             <a class="button ghost" href="{{REPO}}">Source on GitHub</a>
             <a class="button ghost" href="https://codespaces.new/kaiserarg/yonk?quickstart=1">Open in GitHub Codespaces</a>
           </div>
@@ -128,7 +129,7 @@
       {{BENCH_BY_KIND}}
       <div class="full">
       <p>Each repository's past two-parent merges were replayed twice: once with Git's line merge and once with Yonk as the merge driver. Conflicts count files in every language, including files Yonk cannot parse (such as <code>.md</code> or <code>.json</code>). {{BENCH_RUN}}</p>
-      <p><strong>Not a clean sweep.</strong> In the five-repo run of 1,500 merges in docs/BENCHMARK.md (bead yonk-9h9), 2 of the conflicts Yonk removed were checked by hand and found to be false clean merges: a rename next to new callers of the old name (express), and a field removed in another file (prometheus). Both are written up, with what <code>yonk check</code> catches today, in <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>. weave and Mergiraf have not been measured on the same merges yet; see <a href="{{REPO}}/blob/main/docs/COMPARISON.md">how Yonk compares</a>.</p>
+      <p><strong>Not a clean sweep.</strong> In the five-repo run of 1,500 merges in docs/BENCHMARK.md (bead yonk-9h9), 2 of the conflicts Yonk removed were checked by hand and found to be false clean merges: a rename next to new callers of the old name (express), and a field removed in another file (prometheus). Both are written up, with what <code>yonk check</code> catches today, in <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>. That page also replays 20 repositories through weave and Mergiraf, including the kinds of file where they do better; see <a href="{{REPO}}/blob/main/docs/COMPARISON.md">how Yonk compares</a>.</p>
       <p>Run it on your own history: <code>yonk bench</code> replays your repository's past merges and prints how many conflicts Yonk would have removed.</p>
       </div>
       </div>
