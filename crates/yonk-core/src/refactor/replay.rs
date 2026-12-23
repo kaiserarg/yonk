@@ -18,13 +18,15 @@
 //!
 //! Applying an operation to the side that recorded it is a no-op (the old
 //! name or old argument list is gone), so only the other side's code and the
-//! common base change. Each text is read with the manifests of its own
+//! common base change. When both sides recorded operations, the base must come
+//! out the same whichever side's go first, so the answer doesn't depend on
+//! which side is called ours. Each text is read with the manifests of its own
 //! version of the repository ([`SideManifests`]), so a caller that imports
 //! through a tsconfig path alias, a crate name from `Cargo.toml` or a Go
 //! module path is rewritten as `yonk refactor` would have. Fallback is sacred: any refusal or error returns
 //! `None` and the caller merges the original texts.
 
-use super::{apply_to_file_in, Manifests, Op};
+use super::{apply_to_file_in, Manifests, Op, SigChange};
 
 /// The three texts to merge instead of the originals, and what was replayed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +71,8 @@ pub fn prepare(
 /// Prepare the merge of the file at repo-relative `path` given the
 /// operations each side recorded since the merge base, oldest first.
 /// `None` when nothing applies to this file, or when replay is unsafe (both
-/// sides refactored the same function, or an operation refuses a version):
+/// sides refactored the same function, one side's new parameter calls a
+/// function the other refactored, or an operation refuses a version):
 /// then merge the original texts. Each text's imports resolve through the
 /// manifests of its own version (`manifests`).
 pub fn prepare_in(
@@ -95,8 +98,16 @@ pub fn prepare_in(
         // does the right thing, and the base needn't move.
         return None;
     }
-    let (base1, _) = apply_all(theirs_ops, path, base, &m.base)?;
-    let (base2, _) = apply_all(ours_ops, path, &base1, &m.base)?;
+    let rebased = |first: &[Op], second: &[Op]| {
+        let (once, _) = apply_all(first, path, base, &m.base)?;
+        Some(apply_all(second, path, &once, &m.base)?.0)
+    };
+    let base2 = rebased(theirs_ops, ours_ops)?;
+    // One order can refuse where the other doesn't: removing an argument
+    // may take a call along that the other side's operation can't rewrite.
+    if !ours_ops.is_empty() && !theirs_ops.is_empty() && rebased(ours_ops, theirs_ops)? != base2 {
+        return None;
+    }
     let mut replayed = from_theirs;
     replayed.extend(from_ours);
     Some(Prepared {
@@ -129,23 +140,45 @@ fn apply_all(
     Some((cur, changed))
 }
 
-/// Both sides refactored the same function, or one side's new name is a
-/// name the other side refactored: the order of the two can't be decided
-/// here, so nothing is replayed.
+/// Both sides refactored the same function, one side's new name is a name
+/// the other side refactored, or a parameter or argument one side adds
+/// mentions such a name: the order of the two can't be decided here, so
+/// nothing is replayed.
 fn overlap(a: &[Op], b: &[Op]) -> bool {
     let names = |ops: &[Op]| -> Vec<String> {
         ops.iter()
             .flat_map(|o| [o.symbol().to_string(), o.result_name().to_string()])
             .collect()
     };
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
     let (na, nb) = (names(a), names(b));
-    !a.is_empty() && !b.is_empty() && na.iter().any(|n| nb.contains(n))
+    na.iter().any(|n| nb.contains(n)) || mentions(a, &nb) || mentions(b, &na)
+}
+
+/// A parameter or argument that `ops` add contains one of `names` as a whole
+/// word: replayed onto the other side's callers, `foo(g(1), 2)` would call `g`
+/// as it was before that side refactored it. A word in a string counts too,
+/// which only costs a replay.
+fn mentions(ops: &[Op], names: &[String]) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let any = |text: &str| {
+        text.split(|c| !word(c))
+            .any(|w| names.iter().any(|n| n == w))
+    };
+    ops.iter().any(|op| match op {
+        Op::Signature { changes, .. } => changes.iter().any(|c| match c {
+            SigChange::Add { param, arg, .. } => any(param) || any(arg),
+            SigChange::Remove { .. } | SigChange::Move { .. } => false,
+        }),
+        Op::Rename { .. } => false,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::refactor::SigChange;
     use crate::{merge_files, MergeOptions, MergeOutcome};
     use std::path::Path;
 
@@ -380,6 +413,95 @@ mod tests {
                 c.user
             );
         }
+    }
+
+    fn signature(symbol: &str, changes: Vec<SigChange>) -> Op {
+        Op::Signature {
+            file: "lib.ts".into(),
+            symbol: symbol.into(),
+            changes,
+            via: Vec::new(),
+        }
+    }
+
+    fn add(param: &str, arg: &str) -> SigChange {
+        SigChange::Add {
+            index: 0,
+            param: param.into(),
+            arg: arg.into(),
+        }
+    }
+
+    /// `prepare` for `app.ts` with either side as ours, which must agree;
+    /// the texts as base, a, b.
+    fn either_way(base: &str, a: &str, b: &str, a_op: &Op, b_op: &Op) -> Option<[String; 3]> {
+        let (a_op, b_op) = (std::slice::from_ref(a_op), std::slice::from_ref(b_op));
+        let p = prepare("app.ts", base, a, b, a_op, b_op).map(|p| [p.base, p.ours, p.theirs]);
+        let q = prepare("app.ts", base, b, a, b_op, a_op).map(|p| [p.base, p.theirs, p.ours]);
+        assert_eq!(p, q, "swapping the sides changes the answer");
+        p
+    }
+
+    /// Bead yonk-6yrn1: one side adds a parameter to `foo` whose argument (or
+    /// default) calls `g`, the other refactors `g` and adds a caller of
+    /// `foo`. Replaying gave that caller the old `g(1)`, merged clean.
+    #[test]
+    fn added_argument_naming_the_other_sides_function_is_refused() {
+        let base = "import { foo, g } from './lib';\nfoo(1);\n";
+        let b = "import { foo, g } from './lib';\nfoo(1);\nfoo(2);\n";
+        let renamed = "import { foo, h } from './lib';\nfoo(1);\nfoo(2);\n";
+        for (change, arg) in [
+            (add("p: number", "g(1)"), "g(1)"),
+            (add("p = g(1)", "0"), "0"),
+        ] {
+            let a = format!("import {{ foo, g }} from './lib';\nfoo({arg}, 1);\n");
+            let foo_op = signature("foo", vec![change]);
+            let g = signature("g", vec![add("q: number", "9")]);
+            assert_eq!(either_way(base, &a, b, &foo_op, &g), None);
+            let g = rename("lib.ts", "g", "h");
+            assert_eq!(either_way(base, &a, renamed, &foo_op, &g), None);
+        }
+        // Only whole words count: `gg` is not `g`.
+        let a = "import { foo, g } from './lib';\nfoo(gg, 1);\n";
+        let foo_op = signature("foo", vec![add("p: number", "gg")]);
+        let g = signature("g", vec![add("q: number", "9")]);
+        let [_, _, theirs] = either_way(base, a, b, &foo_op, &g).expect("replayed");
+        assert!(theirs.ends_with("foo(gg, 1);\nfoo(gg, 2);\n"), "{theirs}");
+    }
+
+    /// Bead yonk-6yrn1: removing `foo`'s argument takes along a call to `bar`
+    /// that can't be rewritten, so only one order of the two accepts the base.
+    #[test]
+    fn base_refused_in_one_order_is_refused_in_both() {
+        let base = "import { foo, bar } from './lib';\nfoo(1, bar(...xs));\n";
+        let a = "import { foo, bar } from './lib';\nfoo(1);\n";
+        let b = "import { foo, bar } from './lib';\nfoo(1, bar(9, 2));\nfoo(3, 4);\n";
+        let remove = SigChange::Remove {
+            index: 1,
+            name: None,
+        };
+        let foo_op = signature("foo", vec![remove]);
+        let bar_op = signature("bar", vec![add("q: number", "9")]);
+        assert_eq!(either_way(base, a, b, &foo_op, &bar_op), None);
+    }
+
+    /// Independent operations of the two sides are both replayed.
+    #[test]
+    fn both_sides_refactor_different_functions() {
+        let base = "import { foo, bar } from './lib';\nfoo(1);\nbar(1);\n";
+        let a = "import { foo, bar } from './lib';\nfoo(0, 1);\nbar(1);\nbar(2);\n";
+        let b = "import { foo, bar } from './lib';\nfoo(1);\nfoo(2);\nbar(9, 1);\n";
+        let foo_op = signature("foo", vec![add("p: number", "0")]);
+        let bar_op = signature("bar", vec![add("q: number", "9")]);
+        let want = [
+            "import { foo, bar } from './lib';\nfoo(0, 1);\nbar(9, 1);\n",
+            "import { foo, bar } from './lib';\nfoo(0, 1);\nbar(9, 1);\nbar(9, 2);\n",
+            "import { foo, bar } from './lib';\nfoo(0, 1);\nfoo(0, 2);\nbar(9, 1);\n",
+        ];
+        assert_eq!(
+            either_way(base, a, b, &foo_op, &bar_op),
+            Some(want.map(String::from))
+        );
     }
 
     fn manifests(files: &[(&str, &str)]) -> Manifests {
