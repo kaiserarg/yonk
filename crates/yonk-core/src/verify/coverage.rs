@@ -3,7 +3,7 @@
 //!
 //! The static map ([`TestMap`]) can't see dependencies made at run time:
 //! `importlib.import_module(name)`, `import(\`./plugins/${name}\`)`, a Go
-//! registry filled from `init()`. Coverage of a full run can: if test `T`
+//! registry filled from a package variable. Coverage of a full run can: if test `T`
 //! executed the body of function `f`, a change to `f` may change `T`.
 //!
 //! 1. Parse a report into [`CoverageRecord`]s (which lines a test executed in
@@ -1339,18 +1339,20 @@ end_of_record
         assert!(parse_lcov("").unwrap().is_empty());
     }
 
-    // ---- Go: a registry filled from `init()` ------------------------------
+    // ---- Go: a registry filled from a package variable --------------------
+    // (The static map follows `init()`, but not an ordinary `var X = f()`
+    // that no test names.)
 
     const GO_REPO: &[(&str, &str)] = &[
         ("go.mod", "module example.com/m\n\ngo 1.22\n"),
         (
             "registry/registry.go",
-            "package registry\n\nvar fns = map[string]func() string{}\n\nfunc Register(name string, f func() string) { fns[name] = f }\n\nfunc Get(name string) func() string { return fns[name] }\n",
+            "package registry\n\nvar fns = map[string]func() string{}\n\nfunc Register(name string, f func() string) bool { fns[name] = f; return true }\n\nfunc Get(name string) func() string { return fns[name] }\n",
         ),
         (
             "plugins/plugins.go",
-            // Lines: 5 Hello, 6 body, 9 Bye, 10 body, 13 init.
-            "package plugins\n\nimport \"example.com/m/registry\"\n\nfunc Hello() string {\n\treturn \"hi\"\n}\n\nfunc Bye() string {\n\treturn \"bye\"\n}\n\nfunc init() { registry.Register(\"hello\", Hello) }\n",
+            // Lines: 5 Hello, 6 body, 9 Bye, 10 body, 13 the registration.
+            "package plugins\n\nimport \"example.com/m/registry\"\n\nfunc Hello() string {\n\treturn \"hi\"\n}\n\nfunc Bye() string {\n\treturn \"bye\"\n}\n\nvar Registered = registry.Register(\"hello\", Hello)\n",
         ),
         (
             "app/app_test.go",
