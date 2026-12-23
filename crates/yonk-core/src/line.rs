@@ -5,7 +5,9 @@
 //!
 //! The algorithm is a port of git's xdiff merge (`xdl_merge`, Myers diff,
 //! no `XDF_NEED_MINIMAL`), so the output is byte-identical to
-//! `git merge-file`, except when a decorator stack fails post-merge validation.
+//! `git merge-file`, except when a decorator stack fails post-merge validation,
+//! or when `zdiff3` moves an unterminated last line out of a conflict: git glues
+//! the opening marker to that line, and here it starts its own.
 //!
 //! 1. Lines (including their terminator) are interned to integer ids, and
 //!    base->ours and base->theirs are diffed like xdiff's `xdl_do_diff`: the
@@ -1813,6 +1815,10 @@ fn render(
             Mode::Conflict => {
                 conflicts += 1;
                 let eol = if needs_crlf(b, o, t, c) { "\r\n" } else { "\n" };
+                // zdiff3 can move an unterminated last line out of the conflict.
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push_str(eol);
+                }
                 marker(&mut out, '<', size, &labels.ours, eol);
                 copy_lines(&mut out, &o[c.o.0..c.o.1], eol);
                 if opts.style != ConflictStyle::Merge {
@@ -2582,6 +2588,25 @@ mod tests {
         // byte-identical to git's.
         assert_eq!(mismatches, 0, "outputs differ from git");
         assert_eq!(status_mismatches, 0, "clean vs conflict differs from git");
+    }
+
+    /// `zdiff3` can move every line of both sides out of a conflict at the
+    /// end of the file. Without a final newline, git (2.43) then glues the
+    /// opening marker to the last line (`}<<<<<<< ours`); it must start its
+    /// own line, or nobody can find the conflict.
+    #[test]
+    fn zdiff3_marker_starts_its_own_line_after_an_unterminated_one() {
+        let base = "c\n\nb\n\nb\nc\n}\n}\nc";
+        let ours = "c\n\n\nb\n}\nc\n}";
+        let theirs = "c\n\nb\n\nb\n}\nc\n}";
+        let want =
+            "c\n\n\nb\n}\nc\n}\n<<<<<<< ours\n||||||| base\nc\n}\n}\nc\n=======\n>>>>>>> theirs\n";
+        for eol in ["\n", "\r\n"] {
+            let [b, o, t, want] = [base, ours, theirs, want].map(|s| s.replace('\n', eol));
+            let m = merge_lines_with_style(&b, &o, &t, &Labels::default(), ConflictStyle::Zdiff3);
+            assert_eq!(m.text, want);
+            assert_eq!(m.conflicts, 1);
+        }
     }
 }
 
