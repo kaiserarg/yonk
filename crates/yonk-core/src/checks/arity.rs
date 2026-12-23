@@ -37,6 +37,23 @@
 //! parameter or another local hides (`function g(f) { f(1) }`), see
 //! [`shadows`]; a binding whose reach is not certain hides nothing.
 //!
+//! A constructor is matched to the calls that run it: the `constructor` of a
+//! TypeScript or JavaScript class to `new K(..)`, the `__init__` of a Python
+//! class to `K(..)`. Only a class at the top level of its file counts, and
+//! its arity is unknown when it has no constructor of its own (an inherited
+//! one is not looked up) or several (overloads), when it is `abstract` or
+//! `declare`d, and in Python when it has a decorator (`dataclass` included),
+//! a metaclass, a `__new__`, a decorated or conditional `__init__`, or a
+//! base that may bring one of those: any but `object`, `Exception`,
+//! `abc.ABC` and such a plain class of the same file (see [`py_class`]). A
+//! JavaScript function of the same name makes the class ambiguous, and so
+//! does another binding of the name in the class's own file
+//! (`K = wrap(K)`). As class names repeat across files, a call counts only
+//! in the file of the class or in one that imports the name from there,
+//! unaliased: `import { K } from "./x"` or a default `import K`, by relative
+//! path, and `from x import K` (see [`drop_foreign`]). A class reached
+//! through a re-export, a path alias or `require` is not checked.
+//!
 //! A finding needs all of these, so the name heuristic stays quiet on
 //! unrelated code: the signature is known in base, ours, theirs and the
 //! merged result; exactly one side changed it, and the merged result kept
@@ -59,7 +76,8 @@
 //! Base, ours and theirs are walked once each, on the trees the checks
 //! already hold, collecting definitions and calls. The merged tree is only
 //! walked when some signature changed on exactly one side, and a tree is
-//! walked again for locals only when it calls a function whose signature did.
+//! walked again for locals and imports only when it calls a function or class
+//! whose signature did, or defines such a class.
 
 use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
@@ -88,11 +106,13 @@ fn family(lang: Language) -> Option<Family> {
     }
 }
 
-/// How a definition is called: `f(..)` or `x.f(..)`.
+/// How a definition is called: `f(..)`, `x.f(..)` or `new K(..)`. A Python
+/// class is called like a function, so it shares [`Callee::Function`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Callee {
     Function,
     Method,
+    New,
 }
 
 /// The positional argument counts a definition accepts.
@@ -144,6 +164,8 @@ struct Collected<'a> {
     /// Calls with a plain argument count: the callee, that count, and the
     /// start byte of the callee's name.
     calls: Vec<(Key<'a>, usize, usize)>,
+    /// The top-level classes whose constructor has a known signature.
+    classes: HashSet<&'a str>,
 }
 
 /// Record `sig` for `key`; a second, different signature makes it unknown.
@@ -223,6 +245,12 @@ pub(super) fn arity_mismatches(
         if [base, ours, theirs].contains(&Sig::Unknown) {
             continue;
         }
+        // `new K(..)` may run a function `K` as well as the class.
+        let (fam, (callee, _, name)) = fk;
+        let function = (fam, (Callee::Function, "", name));
+        if callee == Callee::New && sigs.iter().any(|s| s.contains_key(&function)) {
+            continue;
+        }
         let side = match (ours != base, theirs != base) {
             (true, false) => (MergeSide::Ours, base, ours),
             (false, true) => (MergeSide::Theirs, base, theirs),
@@ -256,11 +284,37 @@ pub(super) fn arity_mismatches(
     }
     changed.retain(|fk, (_, _, new)| merged_sigs.get(fk) == Some(new));
 
-    // A call to a local of the same name is not a call to the function.
+    // The files whose class a changed constructor may be, per version.
+    let mut homes: [Homes; 4] = Default::default();
+    let mut ambiguous: HashSet<(Family, &str)> = HashSet::new();
+    for ((f, fam, row), m) in scanned.iter().zip(&merged) {
+        let [base, ours, theirs] = row;
+        for (v, c) in [(BASE, base), (OURS, ours), (THEIRS, theirs), (MERGED, m)] {
+            for &(cfam, key) in changed.keys() {
+                let name = key.2;
+                if cfam != *fam || !constructs(*fam, key) || !c.classes.contains(name) {
+                    continue;
+                }
+                let home = f.trees[v]
+                    .as_ref()
+                    .and_then(|t| class_home(*fam, t.root_node(), name, f.src[v], f.path));
+                match home {
+                    Some(home) => homes[v].entry((*fam, name)).or_default().push(home),
+                    None => {
+                        ambiguous.insert((*fam, name));
+                    }
+                }
+            }
+        }
+    }
+    changed.retain(|&(fam, key), _| !constructs(fam, key) || !ambiguous.contains(&(fam, key.2)));
+
+    // A call to a local of the same name is not a call to the function, and
+    // neither is one to a class the file does not import.
     for ((f, fam, row), m) in scanned.iter_mut().zip(&mut merged) {
         let names: HashSet<Key> = changed
             .keys()
-            .filter(|(cfam, key)| cfam == fam && key.0 == Callee::Function)
+            .filter(|(cfam, key)| cfam == fam && key.0 != Callee::Method)
             .map(|&(_, key)| key)
             .collect();
         if names.is_empty() {
@@ -270,6 +324,7 @@ pub(super) fn arity_mismatches(
         for (v, c) in [(BASE, base), (OURS, ours), (THEIRS, theirs), (MERGED, m)] {
             if let Some(tree) = f.trees[v].as_ref() {
                 drop_shadowed(*fam, tree, f.src[v], &names, c);
+                drop_foreign(*fam, tree, f.src[v], f.path, &names, &homes[v], c);
             }
         }
     }
@@ -384,6 +439,98 @@ fn collect<'a>(
 
 fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     src.get(n.byte_range())
+}
+
+// -------------------------------------------------------------- Classes
+
+/// A file with the class a name stands for, and how it can be imported.
+#[derive(Debug)]
+struct Home<'a> {
+    path: Option<&'a str>,
+    /// `import { K } from ..` or `from .. import K` reaches it.
+    named: bool,
+    /// `import K from ..` reaches it.
+    default: bool,
+}
+
+/// The homes of each class name whose constructor changed, in one version.
+type Homes<'a> = HashMap<(Family, &'a str), Vec<Home<'a>>>;
+
+/// Whether a call with `key` runs the constructor of a class of that name,
+/// if there is one.
+fn constructs(fam: Family, key: Key) -> bool {
+    matches!(
+        (fam, key.0),
+        (Family::Js, Callee::New) | (Family::Python, Callee::Function)
+    )
+}
+
+/// The file at `path` as a home of its top-level class `name`; `None` if it
+/// binds the name to something else too.
+fn class_home<'a>(
+    fam: Family,
+    root: Node,
+    name: &str,
+    src: &str,
+    path: Option<&'a str>,
+) -> Option<Home<'a>> {
+    match fam {
+        Family::Js => js_class_home(root, name, src, path),
+        Family::Python => py_class_imports(root, name, src)?
+            .is_empty()
+            .then_some(Home {
+                path,
+                named: true,
+                default: false,
+            }),
+        Family::Go => None,
+    }
+}
+
+/// Remove from `c` the calls to those of `names` that are a class somewhere
+/// in the merge (`homes`) which this file, at `path`, neither defines nor
+/// imports from there. A name with no home is a plain function: its calls
+/// stay. Reads `tree` only if it calls such a name.
+fn drop_foreign<'a>(
+    fam: Family,
+    tree: &Tree,
+    src: &str,
+    path: Option<&str>,
+    names: &HashSet<Key<'a>>,
+    homes: &Homes<'a>,
+    c: &mut Collected<'a>,
+) {
+    let root = tree.root_node();
+    for &key in names {
+        if !constructs(fam, key) || !c.calls.iter().any(|&(k, ..)| k == key) {
+            continue;
+        }
+        let name = key.2;
+        let Some(homes) = homes.get(&(fam, name)) else {
+            continue;
+        };
+        let own = c.classes.contains(name);
+        let reaches = match fam {
+            Family::Js => own || path.is_some_and(|p| js_imports_class(root, name, src, p, homes)),
+            Family::Python => py_class_imports(root, name, src).is_some_and(|modules| {
+                if own || modules.is_empty() {
+                    return own && modules.is_empty();
+                }
+                modules.iter().all(|&m| {
+                    path.and_then(|p| py_module_paths(m, p, src))
+                        .is_some_and(|paths| {
+                            homes
+                                .iter()
+                                .any(|h| h.path.is_some_and(|p| paths.iter().any(|x| x == p)))
+                        })
+                })
+            }),
+            Family::Go => true,
+        };
+        if !reaches {
+            c.calls.retain(|&(k, ..)| k != key);
+        }
+    }
 }
 
 // --------------------------------------------------------------- Locals
@@ -608,10 +755,28 @@ const JS_VAR_SCOPES: &[&str] = &[
 /// comprehension's first iterable is read outside it.
 fn py_shadow(node: Node) -> [Option<Range<usize>>; 2] {
     let one = |r| [r, None];
-    let mut child = node;
-    let Some(mut parent) = node.parent() else {
+    let Some((child, parent)) = py_out_of_pattern(node) else {
         return one(None);
     };
+    match parent.kind() {
+        "parameters" | "lambda_parameters" => {
+            let body = parent.parent().and_then(|f| f.child_by_field_name("body"));
+            one(body.map(|b| b.byte_range()))
+        }
+        "for_in_clause" if is_field(parent, "left", child) => {
+            parent.parent().map_or([None, None], py_comprehension)
+        }
+        _ => one(py_statement_binds(parent, child)
+            .then(|| py_body_around(parent))
+            .flatten()),
+    }
+}
+
+/// The outermost Python pattern or parameter around the name `node`, on the
+/// side that binds, and that pattern's parent.
+fn py_out_of_pattern(node: Node) -> Option<(Node, Node)> {
+    let mut child = node;
+    let mut parent = node.parent()?;
     while match parent.kind() {
         "pattern_list"
         | "tuple_pattern"
@@ -624,19 +789,15 @@ fn py_shadow(node: Node) -> [Option<Range<usize>>; 2] {
         _ => false,
     } {
         child = parent;
-        let Some(up) = parent.parent() else {
-            return one(None);
-        };
-        parent = up;
+        parent = parent.parent()?;
     }
-    let binds = match parent.kind() {
-        "parameters" | "lambda_parameters" => {
-            let body = parent.parent().and_then(|f| f.child_by_field_name("body"));
-            return one(body.map(|b| b.byte_range()));
-        }
-        "for_in_clause" if is_field(parent, "left", child) => {
-            return parent.parent().map_or([None, None], py_comprehension);
-        }
+    Some((child, parent))
+}
+
+/// Whether the Python statement or expression `parent` binds its child
+/// `child` in the scope around it.
+fn py_statement_binds(parent: Node, child: Node) -> bool {
+    match parent.kind() {
         "assignment" | "for_statement" => is_field(parent, "left", child),
         "as_pattern" => is_field(parent, "alias", child),
         "named_expression" | "class_definition" => is_field(parent, "name", child),
@@ -648,8 +809,7 @@ fn py_shadow(node: Node) -> [Option<Range<usize>>; 2] {
             _ => false,
         }),
         _ => false,
-    };
-    one(binds.then(|| py_body_around(parent)).flatten())
+    }
 }
 
 /// A Python comprehension without its first iterable.
@@ -842,18 +1002,29 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
                 _ => return,
             };
             let Some(name) = text(key.1, src) else { return };
-            let mut c = args.walk();
-            let mut n = 0;
-            for a in args.named_children(&mut c) {
-                match a.kind() {
-                    "comment" => {}
-                    "spread_element" => return,
-                    _ => n += 1,
-                }
+            if let Some(n) = js_arg_count(args) {
+                out.calls.push(((key.0, "", name), n, key.1.start_byte()));
             }
-            out.calls.push(((key.0, "", name), n, key.1.start_byte()));
+        }
+        "new_expression" => {
+            let Some(class) = node
+                .child_by_field_name("constructor")
+                .filter(|c| c.kind() == "identifier")
+            else {
+                return;
+            };
+            let count = match node.child_by_field_name("arguments") {
+                Some(args) if args.kind() == "arguments" => js_arg_count(args),
+                Some(_) => None,
+                None => Some(0), // `new K;`
+            };
+            if let (Some(name), Some(n)) = (text(class, src), count) {
+                out.calls
+                    .push(((Callee::New, "", name), n, class.start_byte()));
+            }
         }
         _ if !defs => {}
+        "class_declaration" | "abstract_class_declaration" | "class" => js_class(node, src, out),
         "function_declaration" | "generator_function_declaration" | "function_signature" => {
             js_define(
                 node,
@@ -864,7 +1035,8 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
             );
         }
         "method_definition" | "method_signature" | "abstract_method_signature" => {
-            // Getters and setters are not called; constructors run via `new`.
+            // Getters and setters are not called; a constructor
+            // runs via `new` and is read with its class ([`js_class`]).
             let mut c = node.walk();
             let accessor = node
                 .children(&mut c)
@@ -897,15 +1069,19 @@ fn js_define<'a>(
     src: &'a str,
     out: &mut Collected<'a>,
 ) {
-    let Some(name) = name.and_then(|n| text(n, src)) else {
-        return;
-    };
+    if let Some(name) = name.and_then(|n| text(n, src)) {
+        define(&mut out.defs, (callee, "", name), js_sig(func, src));
+    }
+}
+
+/// The signature of a JavaScript or TypeScript function node.
+fn js_sig(func: Node, src: &str) -> Sig {
     // A body that reads `arguments` takes any number of them.
     let reads_arguments = func
         .child_by_field_name("body")
         .and_then(|b| text(b, src))
         .is_some_and(|b| mentions(b, "arguments"));
-    let sig = if reads_arguments {
+    if reads_arguments {
         Sig::Unknown
     } else if let Some(params) = func.child_by_field_name("parameters") {
         js_params(params, src)
@@ -916,8 +1092,203 @@ fn js_define<'a>(
         } // `x => ..`
     } else {
         Sig::Unknown
+    }
+}
+
+/// The number of arguments in an `arguments` node; `None` with a spread.
+fn js_arg_count(args: Node) -> Option<usize> {
+    let mut c = args.walk();
+    let mut n = 0;
+    for a in args.named_children(&mut c) {
+        match a.kind() {
+            "comment" => {}
+            "spread_element" => return None,
+            _ => n += 1,
+        }
+    }
+    Some(n)
+}
+
+/// Define what `new K(..)` takes for the class at `node`. Known only for a
+/// concrete class at the top level with exactly one `constructor`.
+fn js_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+        return; // An anonymous class, or the `class` keyword itself.
     };
-    define(&mut out.defs, (callee, "", name), sig);
+    let top_level = node.kind() == "class_declaration"
+        && node
+            .parent()
+            .and_then(|p| match p.kind() {
+                "export_statement" => p.parent(),
+                _ => Some(p),
+            })
+            .is_some_and(|p| p.kind() == "program");
+    let sig = match js_constructor(node, src) {
+        Some(constructor) if top_level => js_sig(constructor, src),
+        _ => Sig::Unknown,
+    };
+    if sig != Sig::Unknown {
+        out.classes.insert(name);
+    }
+    define(&mut out.defs, (Callee::New, "", name), sig);
+}
+
+/// The one `constructor` of the class at `node`; `None` if it has none (it
+/// may inherit one) or several (overloads).
+fn js_constructor<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let body = node.child_by_field_name("body")?;
+    let mut c = body.walk();
+    let mut found = body.named_children(&mut c).filter(|m| {
+        let mut c = m.walk();
+        matches!(m.kind(), "method_definition" | "method_signature")
+            && m.child_by_field_name("name").and_then(|n| text(n, src)) == Some("constructor")
+            && !m.children(&mut c).any(|ch| ch.kind() == "static")
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// How the program at `root` exports its top-level class `name`; `None` if
+/// a top-level statement assigns another value to it.
+fn js_class_home<'a>(root: Node, name: &str, src: &str, path: Option<&'a str>) -> Option<Home<'a>> {
+    let is_name = |n: Option<Node>| n.and_then(|n| text(n, src)) == Some(name);
+    let mut home = Home {
+        path,
+        named: false,
+        default: false,
+    };
+    let mut c = root.walk();
+    for stmt in root.named_children(&mut c) {
+        if stmt.kind() == "expression_statement" {
+            let assigned = stmt
+                .named_child(0)
+                .filter(|e| e.kind() == "assignment_expression")
+                .and_then(|e| e.child_by_field_name("left"));
+            if is_name(assigned) {
+                return None;
+            }
+        }
+        // `export { K } from "./y"` exports the `K` of another file.
+        if stmt.kind() != "export_statement" || stmt.child_by_field_name("source").is_some() {
+            continue;
+        }
+        let mut c = stmt.walk();
+        let default = stmt.children(&mut c).any(|n| n.kind() == "default");
+        let mut c = stmt.walk();
+        for item in stmt.named_children(&mut c) {
+            match item.kind() {
+                "class_declaration" if is_name(item.child_by_field_name("name")) => {
+                    home.default |= default;
+                    home.named |= !default;
+                }
+                "identifier" if default && is_name(Some(item)) => home.default = true,
+                "export_clause" => {
+                    let mut c = item.walk();
+                    for spec in item.named_children(&mut c) {
+                        if !is_name(spec.child_by_field_name("name")) {
+                            continue;
+                        }
+                        match spec.child_by_field_name("alias") {
+                            None => home.named = true,
+                            Some(a) if text(a, src) == Some("default") => home.default = true,
+                            Some(_) => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(home)
+}
+
+/// Whether a top-level import of the program at `root` (the file at `path`)
+/// binds `name`, unaliased, to the class of one of `homes`.
+fn js_imports_class(root: Node, name: &str, src: &str, path: &str, homes: &[Home]) -> bool {
+    let mut c = root.walk();
+    let found = root.named_children(&mut c).any(|stmt| {
+        if stmt.kind() != "import_statement" {
+            return false;
+        }
+        let Some((named, default)) = js_import_binds(stmt, name, src) else {
+            return false;
+        };
+        let source = stmt
+            .child_by_field_name("source")
+            .and_then(|s| text(s, src))
+            .map(|s| s.trim_matches(['"', '\'']));
+        homes.iter().any(|h| {
+            ((named && h.named) || (default && h.default))
+                && source
+                    .zip(h.path)
+                    .is_some_and(|(s, home)| js_resolves_to(path, s, home))
+        })
+    });
+    found
+}
+
+/// Whether the `import_statement` at `stmt` binds `name` as a named and as a
+/// default import; `None` if neither.
+fn js_import_binds(stmt: Node, name: &str, src: &str) -> Option<(bool, bool)> {
+    let mut c = stmt.walk();
+    let clause = stmt
+        .named_children(&mut c)
+        .find(|n| n.kind() == "import_clause")?;
+    let (mut named, mut default) = (false, false);
+    let mut c = clause.walk();
+    for item in clause.named_children(&mut c) {
+        match item.kind() {
+            "identifier" => default |= text(item, src) == Some(name),
+            "named_imports" => {
+                let mut c = item.walk();
+                named |= item.named_children(&mut c).any(|spec| {
+                    spec.child_by_field_name("alias").is_none()
+                        && spec.child_by_field_name("name").and_then(|n| text(n, src)) == Some(name)
+                });
+            }
+            _ => {}
+        }
+    }
+    (named || default).then_some((named, default))
+}
+
+/// Whether the relative import `source` in the file at `importer` names the
+/// file at `home`: itself, with or without its extension, or the `index` of
+/// a directory. A package or a path alias names nothing known.
+fn js_resolves_to(importer: &str, source: &str, home: &str) -> bool {
+    if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
+        return false;
+    }
+    let mut parts: Vec<&str> = importer.split('/').collect();
+    parts.pop();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return false; // Above the repository root.
+                }
+            }
+            _ => parts.push(part),
+        }
+    }
+    let directory = matches!(source.rsplit('/').next(), Some("" | "." | ".."));
+    let home = js_stem(home);
+    let target = parts.join("/");
+    let index = if target.is_empty() {
+        "index".to_string()
+    } else {
+        format!("{target}/index")
+    };
+    home == index || (!directory && home == js_stem(&target))
+}
+
+/// `path` without a JavaScript or TypeScript extension.
+fn js_stem(path: &str) -> &str {
+    match path.rsplit_once('.') {
+        Some((stem, "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")) => stem,
+        _ => path,
+    }
 }
 
 fn js_params(params: Node, src: &str) -> Sig {
@@ -1002,7 +1373,203 @@ fn py_node<'a>(node: Node, src: &'a str, defs: bool, py: PyScope, out: &mut Coll
             out.calls.push(((key.0, "", name), n, key.1.start_byte()));
         }
         "function_definition" if defs => py_define(node, src, py, out),
+        "class_definition" if defs => py_class(node, src, out),
         _ => {}
+    }
+}
+
+/// Define what `K(..)` takes for the class at `node`: the parameters of its
+/// `__init__` without `self`. Known only for a plain class (see
+/// [`py_plain_class`]) with an `__init__` of its own, whose bases are all
+/// `object`, `Exception`, `abc.ABC` or plain classes of the same module. Any
+/// other base may bring a metaclass or a `__new__` (with `Enum`, `K(1)` is a
+/// lookup).
+fn py_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
+        return;
+    };
+    let sig = py_constructor(node, src)
+        .and_then(|init| init.child_by_field_name("parameters"))
+        .map_or(Sig::Unknown, |params| py_params(params, true));
+    if sig != Sig::Unknown {
+        out.classes.insert(name);
+    }
+    define(&mut out.defs, (Callee::Function, "", name), sig);
+}
+
+/// The `__init__` that alone decides what calling the class at `node` takes.
+fn py_constructor<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
+    // Not decorated, nested, local or conditional.
+    let module = node.parent().filter(|p| p.kind() == "module")?;
+    let init = py_plain_class(node, src)??;
+    // Each class once, so a cycle of names ends.
+    let mut seen = vec![node.id()];
+    let mut todo = vec![node];
+    while let Some(class) = todo.pop() {
+        let Some(bases) = class.child_by_field_name("superclasses") else {
+            continue;
+        };
+        for base in only_named_children(bases)? {
+            let name = text(base, src)?;
+            match base.kind() {
+                "attribute"
+                    if name == "abc.ABC"
+                        && py_import_binding(module, "abc", src).as_deref() == Some("abc") => {}
+                "identifier" => match py_top_level(module, name, src) {
+                    PyTopLevel::Class(b) => {
+                        if !seen.contains(&b.id()) {
+                            py_plain_class(b, src)?;
+                            seen.push(b.id());
+                            todo.push(b);
+                        }
+                    }
+                    PyTopLevel::Unbound if matches!(name, "object" | "Exception") => {}
+                    _ if py_import_binding(module, name, src).as_deref() == Some("abc.ABC") => {}
+                    _ => return None,
+                },
+                // `metaclass=M`, `*bases`, `Generic[T]`, `ns.Base`.
+                _ => return None,
+            }
+        }
+    }
+    Some(init)
+}
+
+/// The class body's own `__init__`, if any. `None` when the body may bind
+/// `__new__`, or `__init__` other than by one undecorated `def`.
+fn py_plain_class<'t>(class: Node<'t>, src: &str) -> Option<Option<Node<'t>>> {
+    let mut init = None;
+    let mut c = class.walk();
+    let body = class.child_by_field_name("body")?;
+    for stmt in body.named_children(&mut c) {
+        let def = match stmt.kind() {
+            "comment" => continue,
+            "decorated_definition" => stmt.child_by_field_name("definition"),
+            _ => Some(stmt),
+        };
+        let method = def
+            .filter(|d| d.kind() == "function_definition")
+            .and_then(|d| d.child_by_field_name("name"))
+            .and_then(|n| text(n, src));
+        match method {
+            Some("__init__") if init.is_none() && stmt.kind() == "function_definition" => {
+                init = Some(stmt);
+            }
+            Some("__init__" | "__new__") => return None,
+            Some(_) => {} // Its body may well call `cls.__new__(cls)`.
+            None => {
+                let docstring = stmt.kind() == "expression_statement"
+                    && stmt.named_child_count() == 1
+                    && stmt.named_child(0).is_some_and(|e| e.kind() == "string");
+                let t = text(stmt, src)?;
+                if !docstring && (mentions(t, "__init__") || mentions(t, "__new__")) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(init)
+}
+
+/// What the top level of a Python module makes of a name.
+enum PyTopLevel<'t> {
+    /// No statement seen to bind it: a builtin.
+    Unbound,
+    /// One undecorated class, and nothing else.
+    Class(Node<'t>),
+    /// Anything else, or not certain.
+    Other,
+}
+
+fn py_top_level<'t>(module: Node<'t>, name: &str, src: &str) -> PyTopLevel<'t> {
+    let has = |n: Option<Node>| {
+        n.and_then(|n| text(n, src))
+            .is_some_and(|t| mentions(t, name))
+    };
+    let mut class = None;
+    let mut unsure = false;
+    let mut c = module.walk();
+    for stmt in module.named_children(&mut c) {
+        let binds = match stmt.kind() {
+            "comment" => false,
+            "class_definition" if has(stmt.child_by_field_name("name")) => {
+                let again = class.is_some();
+                class = Some(stmt);
+                again
+            }
+            "class_definition" => false,
+            "function_definition" => has(stmt.child_by_field_name("name")),
+            "decorated_definition" => has(stmt
+                .child_by_field_name("definition")
+                .and_then(|d| d.child_by_field_name("name"))),
+            "import_statement" | "import_from_statement" => has(Some(stmt)),
+            "expression_statement" => {
+                // `a = b = ..` nests on the right.
+                let mut at = stmt.named_child(0);
+                let mut binds = false;
+                while let Some(a) = at.filter(|a| a.kind() == "assignment") {
+                    binds |= has(a.child_by_field_name("left"));
+                    at = a.child_by_field_name("right");
+                }
+                binds
+            }
+            // `if`, `try`, ...: a class they mention may be rebound there;
+            // a builtin (`except Exception:`) is only read.
+            _ => {
+                unsure |= has(Some(stmt));
+                false
+            }
+        };
+        if binds {
+            return PyTopLevel::Other;
+        }
+    }
+    match class {
+        None => PyTopLevel::Unbound,
+        Some(_) if unsure => PyTopLevel::Other,
+        Some(class) => PyTopLevel::Class(class),
+    }
+}
+
+/// The `module_name` of every `from M import name`, at any depth, in the
+/// module at `root`. `None` when `name` may stand for something else than a
+/// class defined here or imported so: another import binds it, a statement
+/// at module or class level or a `global` rebinds it, or the module has a
+/// `from .. import *`. Bindings local to a function are left to [`shadows`].
+fn py_class_imports<'t>(root: Node<'t>, name: &str, src: &str) -> Option<Vec<Node<'t>>> {
+    let mut modules = Vec::new();
+    let mut c = root.walk();
+    loop {
+        let n = c.node();
+        if n.kind() == "wildcard_import" {
+            return None;
+        }
+        if n.kind() == "identifier" && text(n, src) == Some(name) {
+            let (child, parent) = py_out_of_pattern(n)?;
+            let from = parent.parent().filter(|s| {
+                parent.kind() == "dotted_name"
+                    && s.kind() == "import_from_statement"
+                    && is_field(*s, "name", parent)
+            });
+            if let Some(from) = from {
+                modules.push(from.child_by_field_name("module_name")?);
+            } else if parent.kind() == "global_statement" {
+                return None;
+            } else if parent.kind() != "class_definition" && py_statement_binds(parent, child) {
+                let import = matches!(parent.kind(), "aliased_import" | "dotted_name");
+                if import || py_body_around(parent).is_none() {
+                    return None;
+                }
+            }
+        }
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                return Some(modules);
+            }
+        }
     }
 }
 
@@ -1010,7 +1577,8 @@ fn py_define<'a>(node: Node, src: &'a str, py: PyScope, out: &mut Collected<'a>)
     let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) else {
         return;
     };
-    // Dunder methods are called by the runtime (`Foo(..)` runs `__init__`).
+    // Dunder methods are called by the runtime; `__init__`, which `K(..)`
+    // runs, is read with its class ([`py_class`]).
     if name.starts_with("__") && name.ends_with("__") {
         return;
     }
