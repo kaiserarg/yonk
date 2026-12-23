@@ -12,7 +12,8 @@
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
 //! and pushed to the remote (what the GitHub Action in `action/queue` does);
-//! without it the local refs are used. See [`engine`] for the invariant.
+//! without it the local refs are used. The queue itself is
+//! [`yonk_core::queue`]; see [`engine`] for the invariant.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,17 +21,11 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
+use yonk_core::queue::engine::{self, apply, Entry, Event, Step};
+use yonk_core::queue::git::{self, Check, Git, GitBackend};
+use yonk_core::queue::{state, Error};
 
-pub mod engine;
 pub mod env;
-pub mod git;
-pub mod state;
-
-#[cfg(test)]
-mod sim;
-
-use engine::{apply, Entry, Event, Step};
-use git::{Git, GitBackend};
 
 #[derive(Args, Debug)]
 pub struct QueueArgs {
@@ -107,7 +102,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             main: args.main.clone(),
             test_cmd: test_cmd.unwrap_or_else(|| git::default_test_cmd(&yonk)),
             yonk,
-            strict_check,
+            strict_check: strict_check.then(semantic_check),
         })
     };
     match args.cmd {
@@ -203,6 +198,20 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
     }
 }
 
+/// The `--strict-check` hook: reject a PR that `yonk check` has findings for.
+fn semantic_check() -> Check {
+    Box::new(|repo, tip, head| {
+        let report = crate::check_cmd::check_refs(repo, tip, head).map_err(Error::other)?;
+        Ok(report.findings.first().map(|first| {
+            format!(
+                "yonk check: {} finding(s), first: {}",
+                report.findings.len(),
+                first.finding.message
+            )
+        }))
+    })
+}
+
 /// Load, change and save the queue, retrying a few times if another
 /// process saved in between.
 fn update(
@@ -218,7 +227,7 @@ fn update(
         change(&mut state);
         match state::save(git, remote, stored.commit.as_deref(), &state, why) {
             Ok(_) => return Ok(()),
-            Err(e) => last = Some(e),
+            Err(e) => last = Some(e.into()),
         }
     }
     Err(last.unwrap_or_else(|| anyhow::anyhow!("saving the queue failed")))

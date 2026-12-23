@@ -2,15 +2,17 @@
 // Remove when queue run exposes the environment commands (yonk-a80.5 follow-up).
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::{
-    engine::{Backend, Build, Entry, Verdict},
-    git::Git,
-};
 use anyhow::{ensure, Context, Result};
 use std::{
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
     time::{SystemTime, UNIX_EPOCH},
+};
+use yonk_core::queue::{
+    self,
+    engine::{Backend, Build, Entry, Verdict},
+    git::Git,
+    Error,
 };
 
 pub trait Environment {
@@ -39,27 +41,27 @@ fn warn_cleanup(result: Result<()>) {
 }
 
 impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
-    fn tip(&mut self) -> Result<String> {
+    fn tip(&mut self) -> queue::Result<String> {
         self.inner.tip()
     }
-    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<Build> {
         self.inner.build(tip, batch)
     }
-    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+    fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
         self.inner.land(tip, candidate)
     }
-    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> queue::Result<Verdict> {
         if let fail @ Verdict::Fail(_) = self.inner.test(tip, candidate, batch)? {
             return Ok(fail);
         }
         let prs: Vec<_> = batch.iter().map(|e| e.pr).collect();
-        let handle = match self.env.up(tip, candidate, &prs)? {
+        let handle = match self.env.up(tip, candidate, &prs).map_err(Error::other)? {
             Ok(h) => h,
             Err(m) => return Ok(Verdict::Fail(format!("environment did not come up: {m}"))),
         };
         let result = self.env.smoke(&handle);
         warn_cleanup(self.env.down(handle));
-        result.map(|v| match v {
+        result.map_err(Error::other).map(|v| match v {
             Verdict::Pass => Verdict::Pass,
             Verdict::Fail(m) => Verdict::Fail(format!("smoke check failed: {m}")),
         })
@@ -159,8 +161,8 @@ impl Environment for CommandEnv<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::engine::{step, State, Step, Touch};
     use super::*;
+    use yonk_core::queue::engine::{step, State, Step, Touch};
 
     #[derive(Default)]
     struct Fake {
@@ -168,24 +170,24 @@ mod tests {
         fail: bool,
     }
     impl Backend for Fake {
-        fn tip(&mut self) -> Result<String> {
+        fn tip(&mut self) -> queue::Result<String> {
             Ok(self.main.clone())
         }
-        fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+        fn build(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<Build> {
             let mut candidate = tip.to_owned();
             for e in batch {
                 candidate.push_str(&e.head);
             }
             Ok(Build::Merged(candidate))
         }
-        fn test(&mut self, _: &str, _: &str, _: &[&Entry]) -> Result<Verdict> {
+        fn test(&mut self, _: &str, _: &str, _: &[&Entry]) -> queue::Result<Verdict> {
             Ok(if self.fail {
                 Verdict::Fail("tests".into())
             } else {
                 Verdict::Pass
             })
         }
-        fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+        fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
             assert_eq!(tip, self.main);
             assert!(!candidate.contains('2'));
             self.main = candidate.into();

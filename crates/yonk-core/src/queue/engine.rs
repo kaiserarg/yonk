@@ -25,7 +25,7 @@
 //! half is rebuilt on the then-current main and tested again, so a half that
 //! passes lands as tested, and a single PR that fails on its own is ejected.
 
-use anyhow::Result;
+use super::Result;
 
 /// The most events [`State::log`] keeps.
 pub const LOG_LIMIT: usize = 100;

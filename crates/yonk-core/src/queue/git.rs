@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Context, Result};
-use yonk_core::verify::diff_entities;
-
 use super::engine::{Backend, Build, Entry, Touch, Verdict};
+use super::error::{bail, Context, Result};
+use crate::verify::diff_entities;
 
 /// Identity for the commits the queue writes (state and merge commits), so
 /// it works on CI runners with no git identity configured.
@@ -199,6 +198,11 @@ fn temp_path(what: &str) -> PathBuf {
     std::env::temp_dir().join(format!("yonk-queue-{what}-{}-{nanos}", std::process::id()))
 }
 
+/// An extra check on each PR before it is built: called with the repository,
+/// the tip of main and the PR's head. `Some(reason)` ejects the PR with that
+/// reason; an error aborts the step and leaves the queue as it was.
+pub type Check = Box<dyn Fn(&Path, &str, &str) -> Result<Option<String>> + Send + Sync>;
+
 /// The real backend.
 pub struct GitBackend<'a> {
     pub git: &'a Git,
@@ -209,10 +213,11 @@ pub struct GitBackend<'a> {
     pub main: String,
     /// Shell command that tests a candidate (run in its worktree).
     pub test_cmd: String,
-    /// The yonk binary, used as the merge driver.
+    /// The program used as the merge driver: the yonk binary, or any program
+    /// that supports `<program> merge %O %A %B %P` as `yonk merge` does.
     pub yonk: PathBuf,
-    /// Reject PRs that `yonk check` has findings for.
-    pub strict_check: bool,
+    /// Reject PRs this check has a reason against; `None` checks nothing.
+    pub strict_check: Option<Check>,
 }
 
 impl GitBackend<'_> {
@@ -317,15 +322,9 @@ impl Backend for GitBackend<'_> {
             if self.git.run(&["merge-base", tip, &e.head]).is_err() {
                 return reject("no common history with main".into());
             }
-            if self.strict_check {
-                let report = crate::check_cmd::check_refs(&self.git.repo, tip, &e.head)?;
-                if !report.findings.is_empty() {
-                    let first = &report.findings[0].finding;
-                    return reject(format!(
-                        "yonk check: {} finding(s), first: {}",
-                        report.findings.len(),
-                        first.message
-                    ));
+            if let Some(check) = &self.strict_check {
+                if let Some(reason) = check(&self.git.repo, tip, &e.head)? {
+                    return reject(reason);
                 }
             }
         }

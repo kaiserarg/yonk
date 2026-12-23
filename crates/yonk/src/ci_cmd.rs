@@ -35,13 +35,13 @@ use yonk_core::ci::{self, Config, Outcome, Registry, RunReport, Status, Step, St
 use yonk_core::ci::{config::CONFIG_PATH, StepKind};
 use yonk_core::claims::{self, Board, Intent, Target};
 use yonk_core::policy::{Action, ActorKind, Policy, Request};
+use yonk_core::queue::engine::{self, Backend as _, Entry, Step as QueueStep};
+use yonk_core::queue::git::{self as qgit, Git, GitBackend};
+use yonk_core::queue::state;
 
 use crate::env_cmd::{Ctx as EnvCtx, DockerCli, DownArgs, UpArgs};
 use crate::gitread::{commit, git};
 use crate::policy_cmd::{Actor, POLICY_PATH};
-use crate::queue::engine::{self, Backend as _, Entry, Step as QueueStep};
-use crate::queue::git::{self as qgit, Git, GitBackend};
-use crate::queue::state;
 
 /// Exit code when a required step did not pass.
 const EXIT_FAILED: u8 = 1;
@@ -306,7 +306,7 @@ fn main_tip(root: &Path, config: &Config) -> Result<String> {
     let git = Git {
         repo: root.to_path_buf(),
     };
-    queue_backend(&git, config)?.tip()
+    Ok(queue_backend(&git, config)?.tip()?)
 }
 
 /// The merge queue's Git backend for the configured main.
@@ -320,7 +320,7 @@ fn queue_backend<'a>(git: &'a Git, config: &Config) -> Result<GitBackend<'a>> {
         test_cmd: format!("{} >&2", qgit::default_test_cmd(&yonk)),
         yonk,
         // Strict mode would eject other PRs in the queue too.
-        strict_check: false,
+        strict_check: None,
     })
 }
 
@@ -928,7 +928,7 @@ fn update(
         change(&mut st);
         match state::save(git, remote, stored.commit.as_deref(), &st, why) {
             Ok(_) => return Ok(()),
-            Err(e) => last = Some(e),
+            Err(e) => last = Some(e.into()),
         }
     }
     Err(last.unwrap_or_else(|| anyhow::anyhow!("saving the queue failed")))
