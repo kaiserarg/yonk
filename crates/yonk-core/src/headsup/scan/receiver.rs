@@ -22,6 +22,8 @@
 //!   `{}`, a literal) types it unknown; writes from other files are unseen;
 //! - `new T()`, `T()` (Python, a CapWords name), `T{}`/`&T{}` (Go), a
 //!   literal, and `ns.T` with `ns` an imported module (TS/JS, Python).
+//!   In TS/JS and Python a class is also a value: when `T` or `ns` is bound
+//!   to one (`f(T) { new T() }`, `new this.T()`), it is unknown.
 //!
 //! The caller keeps a use unless every type is known and none of them is
 //! the member's owner or related to it ([`keep`]). Unknown stays a match.
@@ -183,6 +185,7 @@ pub(super) fn receiver_types<'t>(
         type_params: HashSet::new(),
         aliases: HashSet::new(),
         classes: HashSet::new(),
+        rebound: HashSet::new(),
     };
     let mut sites: HashMap<&str, Vec<Site>> = HashMap::new();
     let mut stack = vec![root];
@@ -202,7 +205,9 @@ pub(super) fn receiver_types<'t>(
             }
             match (fam, obj.kind()) {
                 (Fam::Ts, "this") => return vec![ts_this(obj, src)],
-                (Fam::Py, "identifier") if t == "self" || t == "cls" => {
+                (Fam::Py, "identifier")
+                    if (t == "self" || t == "cls") && !reader.rebound.contains(t) =>
+                {
                     if let Some(c) = py_self(obj, src) {
                         return vec![c];
                     }
@@ -259,10 +264,16 @@ struct Reader<'t> {
     src: &'t str,
     /// Generic type parameters: a use typed by one is unknown.
     type_params: HashSet<&'t str>,
-    /// Type aliases and type variables (`type C = ...`, `T = TypeVar(...)`).
+    /// Names that may stand for any class: type aliases and type variables
+    /// (`type C = ...`, `T = TypeVar(...)`), and in TS/JS and Python the
+    /// names bound to a value (`f(Cls) { new Cls() }`), as opposed to a class
+    /// definition or an import.
     aliases: HashSet<&'t str>,
     /// Classes defined in the file (Python: `C()` builds one).
     classes: HashSet<&'t str>,
+    /// Python names bound other than by a `def`'s parameters: a `self` among
+    /// them (`self = other`, `lambda self: ..`) may not be the class.
+    rebound: HashSet<&'t str>,
 }
 
 impl<'t> Reader<'t> {
@@ -277,6 +288,17 @@ impl<'t> Reader<'t> {
         } else {
             Ty::Named(name.to_string())
         }
+    }
+
+    /// Whether `a.b.c` (the member access `n`) starts at a name that no
+    /// value in the file is bound to: a module, so `c` is what it says.
+    /// `this.Cls` and `opts.Cls` may hold any class.
+    fn is_module_path(&self, n: Node) -> bool {
+        let mut n = n;
+        while let Some(o) = n.child_by_field_name("object") {
+            n = o;
+        }
+        n.kind() == "identifier" && !self.aliases.contains(self.text(n))
     }
 
     /// The types of a name's binding sites.
@@ -509,6 +531,13 @@ impl<'t> Reader<'t> {
                     match n.child_by_field_name(field) {
                         Some(name) => {
                             stack.push(name);
+                            // `Readonly<Cart>` has Cart's members.
+                            if self.fam == Fam::Ts && !builtin_type(Fam::Ts, self.text(name)) {
+                                if let Some(args) = n.child_by_field_name("type_arguments") {
+                                    let mut c = args.walk();
+                                    stack.extend(args.named_children(&mut c));
+                                }
+                            }
                             continue;
                         }
                         None => Ty::Unknown,
@@ -521,7 +550,10 @@ impl<'t> Reader<'t> {
                     }
                 }
                 (Fam::Py, "attribute") => match n.child_by_field_name("attribute") {
-                    Some(a) => Ty::Named(self.text(a).to_string()),
+                    Some(a) => match self.text(a) {
+                        "Any" | "object" | "Self" => Ty::Unknown, // `typing.Any`
+                        name => Ty::Named(name.to_string()),
+                    },
                     None => Ty::Unknown,
                 },
                 // `list[Cart]`: the container; `Optional[Cart]` and the
@@ -593,7 +625,7 @@ impl<'t> Reader<'t> {
             }
             (Fam::Ts, "new_expression") => match n.child_by_field_name("constructor") {
                 Some(c) if c.kind() == "identifier" => self.named(self.text(c)),
-                Some(c) if c.kind() == "member_expression" => c
+                Some(c) if c.kind() == "member_expression" && self.is_module_path(c) => c
                     .child_by_field_name("property")
                     .map_or(Ty::Unknown, |p| Ty::Named(self.text(p).to_string())),
                 _ => Ty::Unknown,
@@ -619,13 +651,13 @@ impl<'t> Reader<'t> {
                 };
                 let name = match f.kind() {
                     "identifier" => self.text(f),
-                    "attribute" => f
+                    "attribute" if self.is_module_path(f) => f
                         .child_by_field_name("attribute")
                         .map_or("", |a| self.text(a)),
                     _ => "",
                 };
-                if self.classes.contains(name) || (cap_words(name) && !self.aliases.contains(name))
-                {
+                let held = f.kind() == "identifier" && self.aliases.contains(name);
+                if !held && (self.classes.contains(name) || cap_words(name)) {
                     Ty::Named(name.to_string())
                 } else {
                     Ty::Unknown
@@ -795,6 +827,50 @@ fn idents_under(n: Node) -> Vec<Node> {
     out
 }
 
+/// Whether `name`, bound by the TS/JS declarator `decl`, is a module or keeps
+/// the name it was exported under: `const lib = require("m")`, `const { Cart }
+/// = require("m")`, `const Cart = require("m").Cart`. A capitalised name for a
+/// whole module (`const Basket = require("./cart")`) may be its one class.
+fn keeps_name(decl: Node, name: Node, src: &str) -> bool {
+    let text = |n: Node| src.get(n.byte_range()).unwrap_or_default();
+    let is_name = decl.child_by_field_name("name").map(|n| n.id()) == Some(name.id());
+    let Some(mut v) = decl.child_by_field_name("value") else {
+        return false;
+    };
+    // A class expression without a heritage is its own type, and one with it
+    // is in [`type_decls`].
+    if v.kind() == "class" {
+        return is_name;
+    }
+    let mut prop = None;
+    loop {
+        match v.kind() {
+            "await_expression" | "parenthesized_expression" => match v.named_child(0) {
+                Some(inner) => v = inner,
+                None => return false,
+            },
+            "member_expression" if prop.is_none() => {
+                prop = v.child_by_field_name("property");
+                match v.child_by_field_name("object") {
+                    Some(o) => v = o,
+                    None => return false,
+                }
+            }
+            "call_expression" => break,
+            _ => return false,
+        }
+    }
+    let required = v
+        .child_by_field_name("function")
+        .is_some_and(|f| matches!(text(f), "require" | "import"));
+    required
+        && match prop {
+            Some(p) => is_name && text(p) == text(name),
+            None if is_name => !text(name).starts_with(|c: char| c.is_ascii_uppercase()),
+            None => name.kind() == "shorthand_property_identifier_pattern",
+        }
+}
+
 /// Record the binding sites node `n` holds for the names in `need`, and
 /// the type parameters, aliases and classes it declares.
 fn binding_sites<'t>(
@@ -806,8 +882,42 @@ fn binding_sites<'t>(
     reader: &mut Reader<'t>,
 ) {
     let text = |n: Node| -> &'t str { src.get(n.byte_range()).unwrap_or_default() };
+    // Whether this node binds its names to a value, which in TS/JS and
+    // Python may be any class: not a class definition or an import, nor the
+    // names inside a pattern (the node around it counts).
+    let holds = match fam {
+        Fam::Ts => !matches!(
+            n.kind(),
+            "class_declaration"
+                | "abstract_class_declaration"
+                | "class"
+                | "enum_declaration"
+                | "internal_module"
+                | "module"
+                | "import_statement"
+                | "shorthand_property_identifier_pattern"
+                | "identifier"
+        ),
+        Fam::Py => !matches!(
+            n.kind(),
+            "class_definition"
+                | "import_from_statement"
+                | "global_statement"
+                | "nonlocal_statement"
+                | "identifier"
+        ),
+        Fam::Go => false,
+    };
+    let aliases = &mut reader.aliases;
+    let rebound = &mut reader.rebound;
     let mut add = |name: Node<'t>, site: Site<'t>| {
         let t = text(name);
+        if holds && !(n.kind() == "variable_declarator" && keeps_name(n, name, src)) {
+            aliases.insert(t);
+        }
+        if fam == Fam::Py && n.kind() != "parameters" {
+            rebound.insert(t);
+        }
         if need.contains(t) {
             sites.entry(t).or_default().push(site);
         }
@@ -915,6 +1025,12 @@ fn binding_sites<'t>(
                 }
             }
         }
+        (Fam::Ts, "import_alias") => {
+            // `import Basket = ns.Cart`
+            if let Some(name) = n.named_child(0) {
+                add(name, unknown);
+            }
+        }
         (Fam::Ts, "type_parameter") => {
             if let Some(name) = field("name") {
                 reader.type_params.insert(text(name));
@@ -947,8 +1063,6 @@ fn binding_sites<'t>(
         (Fam::Py, "assignment") => {
             let Some(l) = field("left") else { return };
             if l.kind() == "identifier" {
-                // `T = TypeVar("T")`, `Alias = Cart`: a name used as a type.
-                reader.aliases.insert(text(l));
                 let site = match (field("type"), field("right")) {
                     (Some(t), _) => Site::Type(t),
                     (None, Some(r)) => Site::Value(r),
@@ -957,6 +1071,11 @@ fn binding_sites<'t>(
                 add(l, site);
             } else if matches!(l.kind(), "pattern_list" | "tuple_pattern" | "list_pattern") {
                 all_unknown(l, &mut add);
+            }
+        }
+        (Fam::Py, "type_alias_statement") => {
+            for id in field("left").map(idents_under).unwrap_or_default() {
+                add(id, unknown);
             }
         }
         (Fam::Py, "augmented_assignment") => {
@@ -1144,8 +1263,23 @@ fn binding_sites<'t>(
         }
         (Fam::Go, "type_alias") => {
             if let Some(name) = field("name") {
-                reader.aliases.insert(text(name));
                 add(name, unknown);
+                reader.aliases.insert(text(name));
+            }
+        }
+        (Fam::Go, "method_declaration") => {
+            // `func (b *Box[U]) ..` names the type parameters of `Box`.
+            let mut stack: Vec<Node> = field("receiver").into_iter().collect();
+            while let Some(n) = stack.pop() {
+                let args = n.kind() == "type_arguments";
+                let mut c = n.walk();
+                for x in n.named_children(&mut c) {
+                    if args {
+                        reader.type_params.insert(text(x));
+                    } else {
+                        stack.push(x);
+                    }
+                }
             }
         }
         (Fam::Go, "type_parameter_declaration") => {
@@ -1161,9 +1295,54 @@ fn binding_sites<'t>(
 // ---------------------------------------------------------------------------
 // Type hierarchy.
 
+/// The class names a value or type on the right of `Name = ..` may stand
+/// for: `Cart`, `mixin(Cart)`, `class extends Cart {}`, `Union[Cart, None]`.
+/// Not what a function, an object or a list there merely mentions (that
+/// would relate every component of an app to every other).
+fn alias_of(right: Node, src: &str, out: &mut Vec<String>) {
+    let mut stack = vec![right];
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "identifier" | "type_identifier" | "property_identifier" => {
+                let t = src.get(n.byte_range()).unwrap_or_default();
+                if t.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    out.push(t.to_string());
+                }
+            }
+            "arrow_function"
+            | "function_expression"
+            | "function"
+            | "generator_function"
+            | "class_body"
+            | "object"
+            | "array"
+            | "new_expression"
+            | "jsx_element"
+            | "jsx_self_closing_element"
+            | "template_string"
+            | "lambda"
+            | "dictionary"
+            | "list"
+            | "set"
+            | "tuple"
+            | "string"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+            | "generator_expression" => {}
+            _ => {
+                let mut c = n.walk();
+                stack.extend(n.named_children(&mut c));
+            }
+        }
+    }
+}
+
 /// The types one file declares, each with the names it extends, embeds or
 /// implements (every name in its heritage, so a mixin call or a generic
-/// argument counts too: more relations only keep more uses).
+/// argument counts too: more relations only keep more uses). Another name for
+/// a class (`import { Cart as Basket }`, `const Basket = Cart`) counts as a
+/// subtype of it.
 pub(super) fn type_decls(fam: Fam, root: Node, src: &str) -> Vec<(String, Vec<String>)> {
     let text = |n: Node| src.get(n.byte_range()).unwrap_or_default().to_string();
     let names_under = |n: Node, out: &mut Vec<String>| {
@@ -1184,10 +1363,46 @@ pub(super) fn type_decls(fam: Fam, root: Node, src: &str) -> Vec<(String, Vec<St
     while let Some(n) = stack.pop() {
         let mut c = n.walk();
         stack.extend(n.named_children(&mut c));
+        let mut bases = Vec::new();
+        // Other names for a class. The nodes of a renaming import also have
+        // a `name`: the original one.
+        let renamed = match (fam, n.kind()) {
+            (Fam::Ts, "import_specifier" | "export_specifier") | (Fam::Py, "aliased_import") => {
+                n.child_by_field_name("alias").map(|a| (a, "name"))
+            }
+            (Fam::Ts, "variable_declarator") => n
+                .child_by_field_name("name")
+                .filter(|x| x.kind() == "identifier")
+                .map(|x| (x, "value")),
+            (Fam::Py, "assignment") => n
+                .child_by_field_name("left")
+                .filter(|x| x.kind() == "identifier")
+                .map(|x| (x, "right")),
+            // `type Basket[T] = ..`: the first name on the left.
+            (Fam::Py, "type_alias_statement") => {
+                let mut x = n.child_by_field_name("left");
+                while let Some(y) = x.filter(|y| y.kind() != "identifier") {
+                    x = y.named_child(0);
+                }
+                x.map(|x| (x, "right"))
+            }
+            _ => None,
+        };
+        if let Some((alias, of)) = renamed {
+            let alias = text(alias);
+            if alias.starts_with(|c: char| c.is_ascii_uppercase()) {
+                if let Some(v) = n.child_by_field_name(of) {
+                    alias_of(v, src, &mut bases);
+                }
+                if !bases.is_empty() {
+                    out.push((alias, bases));
+                }
+            }
+            continue;
+        }
         let Some(name) = n.child_by_field_name("name") else {
             continue;
         };
-        let mut bases = Vec::new();
         match (fam, n.kind()) {
             (
                 Fam::Ts,
