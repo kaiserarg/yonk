@@ -51,6 +51,7 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
 use yonk_core::checks::crossfile_conflicts::{Link, RunLog};
+use yonk_core::line::{DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use yonk_core::packet as core_packet;
 use yonk_core::provenance::{self, Decision, Trace};
 
@@ -64,9 +65,6 @@ const LEGACY_VERSION: u32 = 1;
 // yonk-core's own packets are told apart by `version == 1` plus a
 // `conflicts` key ([`Packet::read`]); a core version bump must revisit that.
 const _: () = assert!(core_packet::VERSION == LEGACY_VERSION);
-/// git's default conflict marker length.
-const DEFAULT_MARKER_SIZE: usize = 7;
-
 #[derive(Args, Debug)]
 pub struct ConflictsArgs {
     /// Show these files' packets in full, or those of files under these directories (default: list every open packet).
@@ -443,11 +441,7 @@ fn build(
     intent: Intent,
     core: core_packet::Packet,
 ) -> Packet {
-    let marker_size = if marker_size == 0 {
-        DEFAULT_MARKER_SIZE
-    } else {
-        marker_size
-    };
+    let marker_size = marker_len(marker_size);
     let entities = trace
         .entities
         .iter()
@@ -549,6 +543,15 @@ pub(crate) fn has_packet(git_dir: &Path, top: &Path, rel: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Conflict markers.
 
+/// Marker length as the merge writes it: 0 is the default, and a larger
+/// size than [`MAX_MARKER_SIZE`] is capped.
+fn marker_len(size: usize) -> usize {
+    match size {
+        0 => DEFAULT_MARKER_SIZE,
+        n => n.min(MAX_MARKER_SIZE),
+    }
+}
+
 /// Which marker a line is: `<`, `|`, `=` or `>` repeated exactly `size`
 /// times, followed by the end of the line or (except `=`) a space.
 fn marker(line: &str, size: usize) -> Option<u8> {
@@ -568,8 +571,10 @@ fn marker(line: &str, size: usize) -> Option<u8> {
     }
 }
 
-/// The conflict blocks of a merged text.
+/// The conflict blocks of a merged text written with marker size `size`
+/// (capped as the merge caps it).
 fn hunks(merged: &str, size: usize) -> Vec<Hunk> {
+    let size = marker_len(size);
     #[derive(PartialEq)]
     enum In {
         Out,
@@ -904,7 +909,7 @@ fn show(out: &mut String, p: &Packet, packet_file: &str, linked: &[&Link]) {
             finding(out, f);
         }
     }
-    if p.trimmed.callers + p.trimmed.findings > 0 {
+    if p.trimmed.callers > 0 || p.trimmed.findings > 0 {
         let _ = writeln!(
             out,
             "trimmed to fit: {} caller(s), {} finding(s) left out",
@@ -1237,6 +1242,58 @@ mod tests {
         assert!(!core_packet::is_resolved(merge, 7));
     }
 
+    /// The merge caps its markers at `MAX_MARKER_SIZE`; the packet used to
+    /// look for the size asked for and hold no block.
+    #[test]
+    fn a_marker_size_over_the_cap_keeps_the_blocks() {
+        let opts = yonk_core::line::MergeOptions {
+            marker_size: 5000,
+            ..Default::default()
+        };
+        let merged = yonk_core::line::merge_lines_with_options(
+            "a\n",
+            "b\n",
+            "c\n",
+            &Default::default(),
+            &opts,
+        );
+        let want = vec![Hunk {
+            line: 1,
+            ours: "b\n".into(),
+            base: None,
+            theirs: "c\n".into(),
+        }];
+        let p = build(
+            "x.py",
+            &merged.text,
+            &Trace::default(),
+            5000,
+            Intent::default(),
+            core_of(""),
+        );
+        assert_eq!(p.marker_size, 1024);
+        assert_eq!(p.hunks, want);
+        // An older packet may still record the size asked for.
+        assert_eq!(hunks(&merged.text, 5000), want);
+    }
+
+    /// The two counters come from a file, so their sum may overflow.
+    #[test]
+    fn show_takes_any_trimmed_counts() {
+        let mut p = rich(0, 0);
+        p.trimmed = core_packet::Trimmed {
+            callers: usize::MAX,
+            findings: 1,
+        };
+        let mut out = String::new();
+        show(&mut out, &p, "pkt", &[]);
+        let want = format!(
+            "trimmed to fit: {} caller(s), 1 finding(s) left out\n",
+            usize::MAX
+        );
+        assert!(out.contains(&want), "{out}");
+    }
+
     #[test]
     fn build_keeps_only_conflicted_entities() {
         let ent = |name: &str, decision| EntityProvenance {
@@ -1526,5 +1583,791 @@ mod tests {
         assert_eq!(p.hunks, full.hunks);
         let back: Value = serde_json::from_str(&p.to_text()).expect("valid JSON");
         assert_eq!(Packet::read(&back), Some(p));
+    }
+}
+
+/// Property tests: a packet holds every conflict block of the merged file,
+/// at the right line and with the right text, through JSON, trimming and
+/// damage.
+#[cfg(test)]
+mod packet_property {
+    use super::*;
+    use crate::test_support::TempDir;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestCaseError, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use yonk_core::provenance::EntityProvenance;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    fn check<S: Strategy>(strategy: S, test: impl Fn(S::Value) -> Result<(), TestCaseError>) {
+        if let Err(e) = TestRunner::new(config()).run(&strategy, test) {
+            panic!("{e}");
+        }
+    }
+
+    /// How many cases reached each shape, so no property passes vacuously.
+    #[derive(Default)]
+    struct Seen(RefCell<BTreeMap<String, usize>>);
+
+    impl Seen {
+        fn hit(&self, what: impl Into<String>, reached: bool) {
+            *self.0.borrow_mut().entry(what.into()).or_default() += usize::from(reached);
+        }
+
+        fn at_least(&self, min: usize, what: &[&str]) {
+            let seen = self.0.borrow();
+            for w in what {
+                let n = seen.get(*w).copied().unwrap_or(0);
+                assert!(n >= min, "{w}: {n} of at least {min}; all: {seen:?}");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The generator: a merged file and the blocks it was written from.
+
+    const STYLES: [&str; 3] = ["merge", "diff3", "zdiff3"];
+    /// Where a line stands, as an index into [`EXACT`].
+    const PLACES: [&str; 4] = ["outside", "ours", "base", "theirs"];
+    /// The markers that are plain text at each place when they have the
+    /// exact size. The other positions are ambiguous in git's format too (a
+    /// `=======` in OURS ends OURS for any reader), so they are not made.
+    const EXACT: [&str; 4] = ["|=>", "<>", "<|>", "<|="];
+    const PLAIN: [&str; 8] = [
+        "",
+        "    return total(xs) + 1",
+        "}",
+        "// naïve 日本語 🦀",
+        "\ttab\t",
+        "a < b || c >= d",
+        "# =======",
+        "  ",
+    ];
+
+    #[derive(Debug, Clone)]
+    enum Line {
+        Plain(&'static str),
+        /// Looks like a marker but is none: the character and the shape.
+        Near(char, usize),
+        /// A marker of the exact size, where it is plain text.
+        Exact(Index, bool),
+    }
+
+    impl Line {
+        fn render(&self, place: usize, size: usize) -> String {
+            let run = |c: char, n: usize| c.to_string().repeat(n);
+            match *self {
+                Line::Plain(s) => s.to_owned(),
+                Line::Near(c, shape) => match shape {
+                    0 => run(c, size - 1),
+                    1 => run(c, size + 1),
+                    2 => run(c, size + 3),
+                    3 => run(c, size) + "x",
+                    4 => format!(" {}", run(c, size)),
+                    5 => run('=', size) + " x",
+                    6 => run(c, size - 1) + " ours",
+                    _ => run(c, size + 1) + " ours",
+                },
+                Line::Exact(pick, label) => {
+                    let allowed = EXACT[place].as_bytes();
+                    let c = char::from(allowed[pick.index(allowed.len())]);
+                    let label = if label && c != '=' { " label" } else { "" };
+                    run(c, size) + label
+                }
+            }
+        }
+    }
+
+    fn lines() -> impl Strategy<Value = Vec<Line>> {
+        let line = prop_oneof![
+            4 => select(&PLAIN[..]).prop_map(Line::Plain),
+            2 => (select(vec!['<', '|', '=', '>']), 0usize..8).prop_map(|(c, s)| Line::Near(c, s)),
+            1 => any::<(Index, bool)>().prop_map(|(i, l)| Line::Exact(i, l)),
+        ];
+        prop::collection::vec(line, 0..4)
+    }
+
+    #[derive(Debug, Clone)]
+    struct Model {
+        text: String,
+        size: usize,
+        hunks: Vec<Hunk>,
+        /// The line of each block's closing marker.
+        closes: Vec<usize>,
+        style: usize,
+        crlf: bool,
+        /// An exact-size marker stands as text at each of [`PLACES`].
+        exact: [bool; 4],
+        near: bool,
+    }
+
+    impl Model {
+        /// Append `body` as one line; returns the line as written.
+        fn push(&mut self, body: &str) -> String {
+            let line = format!("{body}{}", if self.crlf { "\r\n" } else { "\n" });
+            self.text += &line;
+            line
+        }
+
+        fn push_all(&mut self, lines: &[Line], place: usize) -> String {
+            let mut out = String::new();
+            for l in lines {
+                self.exact[place] |= matches!(l, Line::Exact(..));
+                self.near |= matches!(l, Line::Near(..));
+                out += &self.push(&l.render(place, self.size));
+            }
+            out
+        }
+
+        /// How many lines are written (each ends in `\n` until the end).
+        fn count(&self) -> usize {
+            self.text.matches('\n').count()
+        }
+
+        fn note(&self, seen: &Seen) {
+            seen.hit(STYLES[self.style], !self.hunks.is_empty());
+            seen.hit(format!("size {}", self.size), !self.hunks.is_empty());
+            seen.hit("crlf", self.crlf && !self.hunks.is_empty());
+            seen.hit(
+                "no final newline",
+                !self.hunks.is_empty() && !self.text.ends_with('\n'),
+            );
+            seen.hit("2+ blocks", self.hunks.len() > 1);
+            let empty = |h: &Hunk| h.ours.is_empty() || h.theirs.is_empty();
+            seen.hit("empty side", self.hunks.iter().any(empty));
+            seen.hit("near-marker", self.near);
+            for (place, exact) in PLACES.iter().zip(self.exact) {
+                seen.hit(*place, exact);
+            }
+        }
+    }
+
+    /// Text after an opening, base or closing marker.
+    fn labels() -> impl Strategy<Value = [&'static str; 3]> {
+        select(vec![
+            ["", "", ""],
+            [" ours", " base", " theirs"],
+            [
+                " ours (yonk: total, .git/yonk/conflicts/a.py.json)",
+                " 1a2b3c4 (base)",
+                " topic/x = y",
+            ],
+        ])
+    }
+
+    /// A merged file with `min_blocks..5` conflict blocks. The expected
+    /// blocks are collected while the text is written, never read back.
+    fn model(min_blocks: usize) -> impl Strategy<Value = Model> {
+        let block = (lines(), lines(), lines(), lines(), labels());
+        (
+            (7usize..=20, 0..STYLES.len()),
+            (prop::bool::weighted(0.3), prop::bool::weighted(0.3)),
+            prop::collection::vec(block, min_blocks..5),
+            lines(),
+        )
+            .prop_map(|((size, style), (crlf, no_eol), blocks, tail)| {
+                let mut m = Model {
+                    text: String::new(),
+                    size,
+                    hunks: Vec::new(),
+                    closes: Vec::new(),
+                    style,
+                    crlf,
+                    exact: [false; 4],
+                    near: false,
+                };
+                let run = |c: &str| c.repeat(size);
+                for (before, ours, base, theirs, [l_ours, l_base, l_theirs]) in &blocks {
+                    m.push_all(before, 0);
+                    // zdiff3 moves what both sides share out of the block.
+                    if STYLES[style] == "zdiff3" {
+                        m.push("shared head");
+                    }
+                    m.push(&(run("<") + l_ours));
+                    let line = m.count();
+                    let ours = m.push_all(ours, 1);
+                    let base = (STYLES[style] != "merge").then(|| {
+                        m.push(&(run("|") + l_base));
+                        m.push_all(base, 2)
+                    });
+                    m.push(&run("="));
+                    let theirs = m.push_all(theirs, 3);
+                    m.push(&(run(">") + l_theirs));
+                    m.closes.push(m.count());
+                    m.hunks.push(Hunk {
+                        line,
+                        ours,
+                        base,
+                        theirs,
+                    });
+                    if STYLES[style] == "zdiff3" {
+                        m.push("shared tail");
+                    }
+                }
+                m.push_all(&tail, 0);
+                if no_eol {
+                    let eol = if crlf { "\r\n" } else { "\n" };
+                    let len = m.text.strip_suffix(eol).map_or(0, str::len);
+                    m.text.truncate(len);
+                }
+                m
+            })
+    }
+
+    /// Marker-like and random lines in any order, at any marker size.
+    fn garbage() -> impl Strategy<Value = (String, usize)> {
+        let size = prop_oneof![
+            1 => select(vec![0, 1, usize::MAX]),
+            3 => 7usize..=20,
+        ];
+        size.prop_flat_map(|size| {
+            let len = marker_len(size);
+            let marker = (
+                select(vec!["<", "|", "=", ">"]),
+                select(vec!["", " x", "x", "\r", " x\r", "\r\r"]),
+            )
+                .prop_map(move |(c, end)| c.repeat(len) + end);
+            let line = prop_oneof![4 => marker, 1 => any::<String>()];
+            (
+                prop::collection::vec(line, 0..24).prop_map(|l| l.join("\n")),
+                Just(size),
+            )
+        })
+    }
+
+    /// `at` moved back to a character boundary of `s`.
+    fn floor(s: &str, mut at: usize) -> usize {
+        while !s.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    }
+
+    #[test]
+    fn hunks_match_the_model() {
+        let seen = Seen::default();
+        check(
+            (model(0), any::<Index>(), garbage()),
+            |(m, cut, (junk, junk_size))| {
+                prop_assert_eq!(&hunks(&m.text, m.size), &m.hunks);
+                m.note(&seen);
+
+                // yonk-core reads the same blocks.
+                let input = core_packet::PacketInput {
+                    path: "a.txt",
+                    base: "\n",
+                    ours: "\n",
+                    theirs: "\n",
+                    merged: &m.text,
+                    marker_size: m.size,
+                };
+                let core = core_packet::build(&input, core_packet::Intent::default());
+                prop_assert_eq!(core.conflicts.len(), m.hunks.len());
+                for (c, h) in core.conflicts.iter().zip(&m.hunks) {
+                    prop_assert_eq!(&c.lines, &[h.line]);
+                    prop_assert_eq!(c.ours.as_ref(), Some(&h.ours));
+                    prop_assert_eq!(&c.base, &h.base);
+                    prop_assert_eq!(c.theirs.as_ref(), Some(&h.theirs));
+                }
+
+                // Cut after any whole line: the blocks closed by then.
+                let closed = |k: usize| m.closes.iter().filter(|&&c| c <= k).count();
+                let mut end = 0;
+                for (k, line) in m.text.split_inclusive('\n').enumerate() {
+                    prop_assert_eq!(&hunks(&m.text[..end], m.size)[..], &m.hunks[..closed(k)]);
+                    end += line.len();
+                }
+
+                // Cut anywhere: at least those. The cut line itself may have
+                // become a marker (a longer run cut to the exact size), so
+                // one more block is possible.
+                let part = &m.text[..floor(&m.text, cut.index(m.text.len() + 1))];
+                let sure = &m.hunks[..closed(part.matches('\n').count())];
+                let got = hunks(part, m.size);
+                prop_assert!(got.starts_with(sure), "{part:?}: {got:?}");
+                seen.hit("cut inside a block", got.len() < m.hunks.len());
+
+                let got = hunks(&junk, junk_size);
+                seen.hit("block in garbage", !got.is_empty());
+                let all: Vec<&str> = junk.split_inclusive('\n').collect();
+                let mut last = 0;
+                for h in &got {
+                    prop_assert!(h.line > last && h.line < all.len(), "{h:?}");
+                    prop_assert!(all[h.line..].concat().starts_with(&h.ours), "{h:?}");
+                    last = h.line;
+                }
+                Ok(())
+            },
+        );
+        seen.at_least(10, &STYLES);
+        seen.at_least(10, &PLACES);
+        seen.at_least(
+            10,
+            &[
+                "crlf",
+                "no final newline",
+                "2+ blocks",
+                "empty side",
+                "near-marker",
+                "cut inside a block",
+                "block in garbage",
+            ],
+        );
+        for size in 7..=20 {
+            seen.at_least(1, &[&format!("size {size}")]);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Packets built from a model.
+
+    fn string() -> impl Strategy<Value = String> {
+        let odd = [
+            "",
+            "total",
+            "say \"hi\"",
+            "C:\\dir\\",
+            "nul\0byte",
+            "a\r\nb\r\n",
+            "naïve 日本語 🦀",
+            "<<<<<<< ours\n",
+        ];
+        prop_oneof![
+            3 => select(odd.map(str::to_owned).to_vec()),
+            1 => any::<String>(),
+        ]
+    }
+
+    fn maybe() -> impl Strategy<Value = Option<String>> {
+        prop::option::of(string())
+    }
+
+    fn findings() -> impl Strategy<Value = Vec<core_packet::PacketFinding>> {
+        let finding =
+            (string(), string(), maybe(), string()).prop_map(|(kind, symbol, side, message)| {
+                core_packet::PacketFinding {
+                    kind,
+                    symbol,
+                    side,
+                    message,
+                }
+            });
+        prop::collection::vec(finding, 0..3)
+    }
+
+    fn conflict() -> impl Strategy<Value = core_packet::EntityConflict> {
+        let caller = (string(), string(), string())
+            .prop_map(|(name, kind, text)| core_packet::Caller { name, kind, text });
+        (
+            (maybe(), string()),
+            prop::collection::vec(1usize..99, 0..3),
+            (maybe(), maybe(), maybe()),
+            prop::collection::vec(caller, 0..4),
+            findings(),
+        )
+            .prop_map(
+                |((entity, kind), lines, (base, ours, theirs), callers, findings)| {
+                    core_packet::EntityConflict {
+                        entity,
+                        kind,
+                        lines,
+                        base,
+                        ours,
+                        theirs,
+                        callers,
+                        findings,
+                    }
+                },
+            )
+    }
+
+    fn trace() -> impl Strategy<Value = Trace> {
+        let decision = select(vec![Decision::Ours, Decision::Theirs, Decision::Conflict]);
+        let entity = (string(), string(), decision, string(), string()).prop_map(
+            |(kind, name, decision, ours, theirs)| EntityProvenance {
+                kind,
+                name,
+                decision,
+                ours,
+                theirs,
+            },
+        );
+        prop::collection::vec(entity, 0..4).prop_map(|entities| Trace { entities })
+    }
+
+    /// The packet of `a.txt` [`build`] makes from a model, with it.
+    fn packet(min_blocks: usize) -> impl Strategy<Value = (Model, Packet)> {
+        (
+            model(min_blocks),
+            trace(),
+            (maybe(), maybe()),
+            (
+                maybe(),
+                prop::collection::vec(conflict(), 0..4),
+                findings(),
+                (0usize..12, 0usize..12),
+            ),
+        )
+            .prop_map(
+                |(m, trace, (ours, theirs), (language, conflicts, findings, trimmed))| {
+                    let core = core_packet::Packet {
+                        version: core_packet::VERSION,
+                        path: "a.txt".into(),
+                        language,
+                        marker_size: m.size,
+                        intent: core_packet::Intent::default(),
+                        conflicts,
+                        findings,
+                        trimmed: core_packet::Trimmed {
+                            callers: trimmed.0,
+                            findings: trimmed.1,
+                        },
+                    };
+                    let intent = Intent { ours, theirs };
+                    let p = build("a.txt", &m.text, &trace, m.size, intent, core);
+                    (m, p)
+                },
+            )
+    }
+
+    fn parse(text: &str) -> Option<Packet> {
+        Packet::read(&serde_json::from_str(text).ok()?)
+    }
+
+    #[test]
+    fn packets_round_trip() {
+        let seen = Seen::default();
+        check(packet(0), |(m, p)| {
+            prop_assert_eq!(&p.hunks, &m.hunks);
+            prop_assert_eq!(parse(&p.to_text()), Some(p.clone()));
+
+            // yonk-core's own format: the same but for the blocks, which
+            // `open_packets` reads from the file, and its own entities.
+            let entities: Vec<PacketEntity> = p
+                .conflicts
+                .iter()
+                .filter_map(|c| {
+                    Some(PacketEntity {
+                        kind: c.kind.clone(),
+                        name: c.entity.clone()?,
+                        ours: change(c.base.as_deref(), c.ours.as_deref()).into(),
+                        theirs: change(c.base.as_deref(), c.theirs.as_deref()).into(),
+                    })
+                })
+                .collect();
+            seen.hit("core entities", !entities.is_empty());
+            let want = Packet {
+                entities,
+                hunks: Vec::new(),
+                ..p.clone()
+            };
+            prop_assert_eq!(parse(&core_packet::to_json(&p.core())), Some(want));
+
+            // Version 1 had none of yonk-core's parts.
+            let mut v1 = p.to_json();
+            if let Some(obj) = v1.as_object_mut() {
+                for k in ["language", "conflicts", "findings", "trimmed"] {
+                    obj.remove(k);
+                }
+                obj.insert("version".into(), json!(1));
+            }
+            let want = Packet {
+                language: None,
+                conflicts: Vec::new(),
+                findings: Vec::new(),
+                trimmed: core_packet::Trimmed::default(),
+                ..p.clone()
+            };
+            prop_assert_eq!(Packet::read(&v1), Some(want));
+
+            seen.hit("blocks", !p.hunks.is_empty());
+            seen.hit("entities", !p.entities.is_empty());
+            seen.hit("findings", !p.findings.is_empty());
+            Ok(())
+        });
+        seen.at_least(10, &["blocks", "entities", "core entities", "findings"]);
+    }
+
+    /// Write `text` to `path`, making its directories.
+    fn put(path: &Path, text: impl AsRef<[u8]>) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn both_formats_open_alike() {
+        let dir = TempDir::new("packet-formats");
+        let (top, git_dir) = (dir.path(), dir.join(".git"));
+        let file = core_packet::packet_file(&git_dir, "a.txt").unwrap();
+        let seen = Seen::default();
+        check(packet(1), |(m, p)| {
+            put(&top.join("a.txt"), &m.text);
+            for text in [p.to_text(), core_packet::to_json(&p.core())] {
+                put(&file, text);
+                let (open, removed) = open_packets(&git_dir, top, &[], true)
+                    .map_err(|e| TestCaseError::fail(e.to_string()))?;
+                prop_assert_eq!((open.len(), removed), (1, 0));
+                prop_assert_eq!(&open[0].0, &file);
+                prop_assert_eq!(&open[0].1.hunks, &m.hunks);
+                prop_assert_eq!(&open[0].1.core(), &p.core());
+                prop_assert!(has_packet(&git_dir, top, "a.txt"));
+            }
+            m.note(&seen);
+            Ok(())
+        });
+        seen.at_least(10, &STYLES);
+        seen.at_least(10, &["crlf", "no final newline", "2+ blocks"]);
+    }
+
+    /// What `show` prints for `p`.
+    fn shown(p: &Packet) -> String {
+        let mut out = String::new();
+        show(&mut out, p, "pkt", &[]);
+        out
+    }
+
+    fn callers(p: &Packet) -> usize {
+        p.conflicts.iter().map(|c| c.callers.len()).sum()
+    }
+
+    fn all_findings(p: &Packet) -> usize {
+        p.findings.len() + p.conflicts.iter().map(|c| c.findings.len()).sum::<usize>()
+    }
+
+    #[test]
+    fn trim_reports_what_it_drops() {
+        // Anywhere up to the full size, or just around it (`full - 25 + n`).
+        let budget = prop_oneof![
+            3 => any::<Index>().prop_map(Ok),
+            1 => (0usize..75).prop_map(Err),
+        ];
+        let seen = Seen::default();
+        check((packet(0), budget), |((_, full), budget)| {
+            let size = full.to_text().len();
+            let max = match budget {
+                Ok(i) => i.index(size + 1),
+                Err(n) => (size + n).saturating_sub(25),
+            };
+            let mut p = full.clone();
+            p.trim(max);
+
+            // Put back what may be dropped: nothing else changed, and what
+            // is left are the first ones.
+            prop_assert_eq!(p.conflicts.len(), full.conflicts.len());
+            let mut restored = p.clone();
+            restored.trimmed = full.trimmed;
+            prop_assert!(full.findings.starts_with(&p.findings));
+            restored.findings.clone_from(&full.findings);
+            for (r, f) in restored.conflicts.iter_mut().zip(&full.conflicts) {
+                prop_assert!(f.callers.starts_with(&r.callers));
+                prop_assert!(f.findings.starts_with(&r.findings));
+                r.callers.clone_from(&f.callers);
+                r.findings.clone_from(&f.findings);
+            }
+            prop_assert_eq!(&restored, &full);
+
+            let no_callers = callers(&full) - callers(&p);
+            let no_findings = all_findings(&full) - all_findings(&p);
+            prop_assert_eq!(p.trimmed.callers, full.trimmed.callers + no_callers);
+            prop_assert_eq!(p.trimmed.findings, full.trimmed.findings + no_findings);
+            prop_assert!(no_findings == 0 || callers(&p) == 0);
+            prop_assert!(p.to_text().len() <= max || callers(&p) + all_findings(&p) == 0);
+            if size <= max {
+                prop_assert_eq!(&p, &full);
+            }
+
+            // The reader is told, and sees every block.
+            let out = shown(&p);
+            let blocks: Vec<&str> = out.lines().filter(|l| l.starts_with("block ")).collect();
+            let want: Vec<String> = (p.hunks.iter().enumerate())
+                .map(|(i, h)| format!("block {} at line {}", i + 1, h.line))
+                .collect();
+            prop_assert_eq!(blocks, want);
+            let note = format!(
+                "trimmed to fit: {} caller(s), {} finding(s) left out",
+                p.trimmed.callers, p.trimmed.findings
+            );
+            let trimmed = p.trimmed != core_packet::Trimmed::default();
+            prop_assert_eq!(out.lines().any(|l| l == note), trimmed, "{}", out);
+
+            seen.hit("dropped callers", no_callers > 0);
+            seen.hit("dropped findings", no_findings > 0);
+            seen.hit("kept some callers", no_callers > 0 && callers(&p) > 0);
+            seen.hit("dropped nothing", no_callers + no_findings == 0);
+            Ok(())
+        });
+        seen.at_least(
+            10,
+            &[
+                "dropped callers",
+                "dropped findings",
+                "kept some callers",
+                "dropped nothing",
+            ],
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Damage.
+
+    #[derive(Debug, Clone)]
+    enum Damage {
+        Truncate(Index),
+        Delete(Index, usize),
+        Replace(Index, char),
+        /// Remove a node of the JSON tree, or put another value there.
+        Node(Index, Option<Value>),
+        /// A byte that is not UTF-8.
+        Byte(Index),
+    }
+
+    fn damage() -> impl Strategy<Value = Damage> {
+        let at = any::<Index>;
+        let values = [
+            json!(null),
+            json!(-1),
+            json!(u64::MAX),
+            json!(""),
+            json!([]),
+            json!({}),
+        ];
+        prop_oneof![
+            1 => at().prop_map(Damage::Truncate),
+            1 => (at(), 1usize..40).prop_map(|(i, n)| Damage::Delete(i, n)),
+            2 => (at(), any::<char>()).prop_map(|(i, c)| Damage::Replace(i, c)),
+            4 => (at(), prop::option::weighted(0.8, select(values.to_vec())))
+                .prop_map(|(i, v)| Damage::Node(i, v)),
+            1 => at().prop_map(Damage::Byte),
+        ]
+    }
+
+    /// The JSON pointers of every node below `v`.
+    fn nodes(v: &Value, at: &str, out: &mut Vec<String>) {
+        let children: Vec<(String, &Value)> = match v {
+            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v)).collect(),
+            Value::Array(a) => (a.iter().enumerate())
+                .map(|(i, v)| (i.to_string(), v))
+                .collect(),
+            _ => return,
+        };
+        for (key, child) in children {
+            let path = format!("{at}/{key}");
+            nodes(child, &path, out);
+            out.push(path);
+        }
+    }
+
+    impl Damage {
+        fn apply(&self, p: &Packet) -> Vec<u8> {
+            let mut text = p.to_text();
+            let at = |i: &Index| floor(&text, i.index(text.len()));
+            match self {
+                Damage::Truncate(i) => text.truncate(at(i)),
+                Damage::Delete(i, n) => {
+                    let start = at(i);
+                    let end = floor(&text, (start + n).min(text.len()));
+                    text.replace_range(start..end, "");
+                }
+                Damage::Replace(i, c) => {
+                    let start = at(i);
+                    let old = text[start..].chars().next().map_or(0, char::len_utf8);
+                    text.replace_range(start..start + old, &c.to_string());
+                }
+                Damage::Node(i, new) => {
+                    let mut v = p.to_json();
+                    let mut paths = Vec::new();
+                    nodes(&v, "", &mut paths);
+                    let path = i.get(&paths);
+                    let (parent, key) = path.rsplit_once('/').unwrap();
+                    match (new, v.pointer_mut(parent).unwrap()) {
+                        (Some(new), _) => *v.pointer_mut(path).unwrap() = new.clone(),
+                        (None, Value::Object(o)) => {
+                            o.remove(key);
+                        }
+                        (None, Value::Array(a)) => {
+                            a.remove(key.parse().unwrap());
+                        }
+                        (None, other) => panic!("{path}: no children in {other}"),
+                    }
+                    text = v.to_string();
+                }
+                Damage::Byte(i) => {
+                    let start = at(i);
+                    let mut bytes = text.into_bytes();
+                    bytes.insert(start, 0xff);
+                    return bytes;
+                }
+            }
+            text.into_bytes()
+        }
+    }
+
+    #[test]
+    fn damaged_json_never_panics() {
+        let dir = TempDir::new("packet-damage");
+        let (top, git_dir) = (dir.path(), dir.join(".git"));
+        let file = |path: &str| core_packet::packet_file(&git_dir, path).unwrap();
+        // A damaged packet of `a.txt` beside the good one of `good.txt`.
+        let still_lists = |bad: &[u8], good: &Packet| -> Result<(), TestCaseError> {
+            put(&file("a.txt"), bad);
+            put(&file("good.txt"), good.to_text());
+            let (open, _) = open_packets(&git_dir, top, &[], true)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let found = open.iter().find(|(f, _)| *f == file("good.txt"));
+            prop_assert_eq!(found.map(|(_, p)| p), Some(good));
+            has_packet(&git_dir, top, "a.txt");
+            Ok(())
+        };
+        let seen = Seen::default();
+        check((packet(1), damage()), |((m, p), damage)| {
+            let good = Packet {
+                path: "good.txt".into(),
+                ..p.clone()
+            };
+            put(&top.join("a.txt"), &m.text);
+            put(&top.join("good.txt"), &m.text);
+            let bad = damage.apply(&p);
+            still_lists(&bad, &good)?;
+
+            let value = serde_json::from_slice::<Value>(&bad).ok();
+            let read = value.as_ref().and_then(Packet::read);
+            seen.hit("unparseable", value.is_none());
+            seen.hit("refused", value.is_some() && read.is_none());
+            seen.hit("readable", read.is_some());
+            if let Some(mut q) = read {
+                prop_assert_eq!(parse(&q.to_text()), Some(q.clone()));
+                shown(&q);
+                hunks(&m.text, q.marker_size);
+                q.trim(0);
+                shown(&q);
+            }
+            Ok(())
+        });
+        seen.at_least(10, &["unparseable", "refused", "readable"]);
+
+        // Nested too deep for any reader.
+        let good = Packet {
+            path: "good.txt".into(),
+            ..parse(&std::fs::read_to_string(file("good.txt")).unwrap()).unwrap()
+        };
+        let deep = "[".repeat(10_000);
+        assert_eq!(parse(&deep), None);
+        still_lists(deep.as_bytes(), &good).unwrap();
     }
 }
