@@ -76,21 +76,47 @@ pub enum Action {
     Destroy(String),
 }
 
-fn active(git: &GitSnapshot) -> BTreeMap<&str, &Worktree> {
-    git.worktrees
-        .iter()
-        .filter_map(|w| {
-            let branch = w.branch.as_deref()?;
-            (git.branch_tips.get(branch) == Some(&w.tip)).then_some((branch, w))
+/// The worktree each up-to-date branch is checked out in. `git worktree add
+/// --force` can check a branch out twice: the environment's own worktree wins.
+fn active<'a>(git: &'a GitSnapshot, state: &EnvState) -> BTreeMap<&'a str, &'a Worktree> {
+    let mut live: BTreeMap<&str, &Worktree> = BTreeMap::new();
+    for w in &git.worktrees {
+        let Some(branch) = w.branch.as_deref() else {
+            continue;
+        };
+        if git.branch_tips.get(branch) != Some(&w.tip) {
+            continue;
+        }
+        let owned = live.get(branch).is_some_and(|kept| {
+            let env = state.envs.get(&format!("{}#{branch}", git.clone_id));
+            env.is_some_and(|r| r.worktree == kept.path)
+        });
+        if !owned {
+            live.insert(branch, w);
+        }
+    }
+    live
+}
+
+/// Whether a commit landed between reading the branch tips and the worktrees:
+/// the environment's own worktree is at another tip than its branch.
+fn raced(git: &GitSnapshot, r: &EnvRecord) -> bool {
+    git.branch_tips.get(&r.branch).is_some_and(|tip| {
+        git.worktrees.iter().any(|w| {
+            w.path == r.worktree && w.branch.as_deref() == Some(&r.branch) && w.tip != *tip
         })
-        .collect()
+    })
 }
 
 pub fn plan_actions(state: &EnvState, git: &GitSnapshot) -> Vec<Action> {
-    let live = active(git);
+    let live = active(git, state);
     let mut actions = Vec::new();
     let mut replace = BTreeSet::new();
     for (key, r) in &state.envs {
+        // Nothing is known about the branch yet. The next run decides.
+        if !state.pending_cleanup.contains(key) && raced(git, r) {
+            continue;
+        }
         let worktree = live.get(r.branch.as_str());
         let merged =
             worktree.is_some_and(|w| git.merged_into_target.contains(&r.branch) && w.tip != r.base);
@@ -142,7 +168,10 @@ pub fn reconcile(
     rt: &mut impl Runtime,
 ) -> Result<Report, LifecycleError> {
     let mut report = Report::default();
-    let live = active(git);
+    // A key without an environment would condemn the next one created for it.
+    let envs = &state.envs;
+    state.pending_cleanup.retain(|key| envs.contains_key(key));
+    let live = active(git, state);
     state.retired.retain(|key, tip| {
         live.iter()
             .any(|(b, w)| w.tip == *tip && format!("{}#{b}", git.clone_id) == *key)
@@ -262,27 +291,35 @@ pub fn hook_block(event: HookEvent) -> String {
 pub fn install_hook(existing: Option<&str>, event: HookEvent) -> String {
     let source = existing.unwrap_or("#!/bin/sh\n");
     let block = hook_block(event);
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
     let mut output = String::new();
-    let mut lines = source.split_inclusive('\n');
-    while let Some(line) = lines.next() {
-        if line.trim_end() == START {
-            let mut rest = lines.clone();
-            if rest.any(|s| s.trim_end() == END) {
-                output.push_str(&block);
-                output.extend(rest);
-                return output;
-            }
-            // Preserve user lines after an unterminated marker.
-            output.push_str(&block);
-            output.extend(lines);
-            return output;
+    let mut installed = false;
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        i += 1;
+        if line.trim_end() != START {
+            output.push_str(line);
+            continue;
         }
-        output.push_str(line);
+        if !installed {
+            output.push_str(&block);
+            installed = true;
+        }
+        // Drop a whole block, but only the marker of an unterminated one:
+        // the lines after it are the user's.
+        let next = lines[i..]
+            .iter()
+            .position(|s| matches!(s.trim_end(), START | END));
+        if let Some(n) = next.filter(|n| lines[i + n].trim_end() == END) {
+            i += n + 1;
+        }
     }
-    if !output.ends_with('\n') {
-        output.push('\n')
+    if !installed {
+        if !output.ends_with('\n') {
+            output.push('\n')
+        }
+        output.push_str(&block);
     }
-    output.push_str(&block);
     output
 }
 
@@ -453,5 +490,62 @@ mod tests {
         assert_eq!(repaired.matches(START).count(), 1);
         assert!(repaired.ends_with("echo custom\n"));
         assert_eq!(installed.matches(START).count(), 1);
+    }
+
+    #[test]
+    fn duplicate_checkout_keeps_the_live_environment() {
+        let mut state = EnvState::default();
+        let mut ports = PortRegistry::default();
+        let mut rt = FakeRuntime::default();
+        let mut git = snapshot("a");
+        reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        // git worktree add --force /second topic
+        git.worktrees.push(Worktree {
+            path: "/second".into(),
+            branch: Some("topic".into()),
+            tip: "a".into(),
+        });
+        assert_eq!(plan_actions(&state, &git), []);
+        // The environment follows the branch once its own worktree is gone.
+        git.worktrees.remove(0);
+        assert_eq!(plan_actions(&state, &git).len(), 2);
+    }
+
+    #[test]
+    fn commit_during_the_snapshot_keeps_the_live_environment() {
+        let mut state = EnvState::default();
+        let mut ports = PortRegistry::default();
+        let mut rt = FakeRuntime::default();
+        let mut git = snapshot("a");
+        reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        // The branch tips were read before the commit, the worktrees after.
+        git.worktrees[0].tip = "b".into();
+        assert_eq!(plan_actions(&state, &git), []);
+        assert_eq!(plan_actions(&EnvState::default(), &git), []);
+        state.pending_cleanup.insert("/repo/.git#topic".into());
+        assert_eq!(plan_actions(&state, &git).len(), 1);
+    }
+
+    #[test]
+    fn stale_pending_key_does_not_destroy_a_new_environment() {
+        let mut state = EnvState::default();
+        state.pending_cleanup.insert("/repo/.git#topic".into());
+        let mut ports = PortRegistry::default();
+        let mut rt = FakeRuntime::default();
+        let git = snapshot("a");
+        let report = reconcile(&mut state, &mut ports, &git, &mut rt).unwrap();
+        assert_eq!(report.created, ["/repo/.git#topic"]);
+        assert_eq!(plan_actions(&state, &git), []);
+        assert!(state.pending_cleanup.is_empty());
+    }
+
+    #[test]
+    fn hook_text_between_an_unterminated_and_a_whole_block_survives() {
+        let event = HookEvent::PostMerge;
+        let block = hook_block(event);
+        let broken = format!("{START}\necho user\n{block}");
+        let repaired = install_hook(Some(&broken), event);
+        assert_eq!(repaired, format!("{block}echo user\n"));
+        assert_eq!(install_hook(Some(&repaired), event), repaired);
     }
 }
