@@ -545,6 +545,18 @@ fn entity_merge(
         });
         loose_lines_conserved(&b, &o, &t, &out)
     };
+    // Whether `text` holds every definition, by kind and scoped name, as
+    // often as a 3-way merge would.
+    let placed = |text: &str, renamed: &HashMap<&str, &str>| {
+        let Ok(result) = crate::parse::parse_entities(lang, text) else {
+            return false;
+        };
+        definitions_placed(
+            [&pb.entities, &po.entities, &pt.entities].map(|v| v.as_slice()),
+            &result,
+            renamed,
+        )
+    };
     // Git can attach an addition or an edit to the preceding container, or
     // leave a conflict that replaces its header without replacing its body.
     let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
@@ -558,6 +570,7 @@ fn entity_merge(
                         &cores,
                         &opts.line,
                         &loose_kept,
+                        &placed,
                         text,
                     )
             }
@@ -743,6 +756,7 @@ fn entity_merge(
                     &cores,
                     &opts.line,
                     &loose_kept,
+                    &placed,
                     &lm.text,
                 ))
         {
@@ -1008,6 +1022,7 @@ fn entity_merge(
                         &cores,
                         &opts.line,
                         &loose_kept,
+                        &placed,
                         &text,
                     )
                 {
@@ -1142,6 +1157,14 @@ fn mixed_version(
 /// result is trusted there. So the definitions' cores are compared, not their
 /// units ([`own_code_kept`]); looking for base's text in the new unit is not
 /// enough, as a Python body has no closer and still holds it after an append.
+///
+/// The unit of an empty class or `impl` ends before its closer, so no core
+/// fits in it, and code folded before the container counts as an edit of it.
+/// A result caught that way is trusted after all if nothing is wrong with the
+/// container's header read as its core (`clip` in [`caught_reading`]) and the
+/// result holds every definition in its scope (`placed`): git may match the
+/// bare closers of two containers, and graft a member onto the wrong one.
+#[allow(clippy::too_many_arguments)]
 fn entity_caught(
     changes: &[EntityChange],
     units: [&[Entity]; 3],
@@ -1149,6 +1172,83 @@ fn entity_caught(
     cores: &[Vec<std::ops::Range<usize>>; 3],
     opts: &line::MergeOptions,
     loose_kept: &dyn Fn(&str) -> bool,
+    placed: &dyn Fn(&str, &HashMap<&str, &str>) -> bool,
+    merged: &str,
+) -> bool {
+    let caught = |clip| caught_reading(changes, units, src, cores, opts, loose_kept, clip, merged);
+    if !caught(false) {
+        return false;
+    }
+    let trusted = !caught(true) && placed(merged, &renamed_containers(changes, units));
+    #[cfg(test)]
+    if trusted {
+        TRUSTED_EMPTY.set(true);
+    }
+    !trusted
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether [`entity_caught`] trusted a result for its `clip` reading.
+    static TRUSTED_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The containers a side renamed: their new name to their name in base. The
+/// matcher also pairs a deleted container with an unrelated new one, so a
+/// rename has to keep every member, of which there must be some (an empty
+/// container has nothing to tell it by), and to replace the old name with one
+/// base doesn't have.
+fn renamed_containers<'a>(
+    changes: &[EntityChange],
+    units: [&'a [Entity]; 3],
+) -> HashMap<&'a str, &'a str> {
+    fn members<'e>(units: &'e [Entity], of: &str) -> HashSet<&'e str> {
+        units
+            .iter()
+            .filter(|e| e.kind != EntityKind::Interstitial)
+            .filter_map(|e| family(&e.name).rsplit_once('.'))
+            .filter(|(scope, _)| *scope == of)
+            .map(|(_, member)| member)
+            .collect()
+    }
+    let class = |units: &'a [Entity], i: Option<usize>| {
+        let e = units.get(i?)?;
+        (e.kind == EntityKind::Class).then(|| family(&e.name))
+    };
+    let has = |units: &[Entity], name: &str| units.iter().any(|e| family(&e.name) == name);
+    let mut renamed = HashMap::new();
+    for c in changes {
+        let Some(was) = class(units[0], c.base) else {
+            continue;
+        };
+        for (side, i) in [(units[1], c.ours.index), (units[2], c.theirs.index)] {
+            let Some(now) = class(side, i).filter(|now| *now != was) else {
+                continue;
+            };
+            let kept = members(units[0], was);
+            if !kept.is_empty()
+                && kept.is_subset(&members(side, now))
+                && !has(side, was)
+                && !has(units[0], now)
+            {
+                renamed.insert(now, was);
+            }
+        }
+    }
+    renamed
+}
+
+/// [`entity_caught`] for one reading of an empty container's unit: with
+/// `clip`, its core is cut at the unit's end; without, it has no core.
+#[allow(clippy::too_many_arguments)]
+fn caught_reading(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    cores: &[Vec<std::ops::Range<usize>>; 3],
+    opts: &line::MergeOptions,
+    loose_kept: &dyn Fn(&str) -> bool,
+    clip: bool,
     merged: &str,
 ) -> bool {
     /// A side's units, text, cores and index in a change.
@@ -1162,12 +1262,18 @@ fn entity_caught(
         let e = side.0.get(i)?;
         Some((e, side.1.get(e.span.clone())?))
     }
-    /// The definition's own code in `unit`: from its header to its end.
-    fn core_of<'a>(side: Side<'a>, unit: &Entity) -> Option<&'a str> {
+    /// The definition's own code in `unit`: from its header to its end, or
+    /// with `clip` to the unit's when that comes first.
+    fn code_in<'a>(side: Side<'a>, unit: &Entity, clip: bool) -> Option<&'a str> {
         let first = side.2.partition_point(|r| r.start < unit.span.start);
-        let r = side.2[first..].iter().find(|r| r.end <= unit.span.end)?;
-        Some(from_header(side.1.get(r.clone())?, short_name(&unit.name)))
+        let r = side.2[first..]
+            .iter()
+            .take_while(|r| r.start < unit.span.end)
+            .find(|r| clip || r.end <= unit.span.end)?;
+        let code = side.1.get(r.start..r.end.min(unit.span.end))?;
+        Some(from_header(code, short_name(&unit.name)))
     }
+    let core_of = |side, unit: &Entity| code_in(side, unit, clip);
     let base: Side = (units[0], src.base, &cores[0], |c| c.base);
     let ours: Side = (units[1], src.ours, &cores[1], |c| c.ours.index);
     let theirs: Side = (units[2], src.theirs, &cores[2], |c| c.theirs.index);
@@ -1230,7 +1336,9 @@ fn entity_caught(
             if unit.kind == EntityKind::Interstitial {
                 continue;
             }
-            let cores = [core_of(base, unit), core_of(ours, oe), core_of(theirs, te)];
+            // An empty container's header says too little here.
+            let cores =
+                [(base, unit), (ours, oe), (theirs, te)].map(|(side, e)| code_in(side, e, false));
             let [b, o, t] = [(cores[0], was), (cores[1], ot), (cores[2], tt)]
                 .map(|(core, whole)| core.unwrap_or(whole).trim());
             let want = if o == b && t == b {
@@ -1386,6 +1494,52 @@ fn entity_caught(
                 renamed_copy
                     || !moved::moved_edit(core, "", kept_core, src.base, other.1, keeper.1, merged)
             })
+    })
+}
+
+/// Whether `merged` holds each function, class, method and type of the three
+/// versions (`[base, ours, theirs]`), by kind and scoped name, as often as a
+/// 3-way merge of the counts would. Of repeated names (two `impl K`) the sides
+/// may have dropped the same copies or different ones. `renamed` maps a
+/// container's new name to its name in base: a member the other side added
+/// follows the rename.
+fn definitions_placed(
+    versions: [&[Entity]; 3],
+    merged: &[Entity],
+    renamed: &HashMap<&str, &str>,
+) -> bool {
+    // The scope and the name in it, by the scope's name in base.
+    let key = |name: &str| {
+        let name = family(name);
+        let name = renamed.get(name).copied().unwrap_or(name);
+        let (scope, member) = name.rsplit_once('.').unwrap_or(("", name));
+        let scope = renamed.get(scope).copied().unwrap_or(scope);
+        (scope.to_owned(), member.to_owned())
+    };
+    let mut counts: HashMap<(EntityKind, (String, String)), [usize; 4]> = HashMap::new();
+    for (i, v) in versions.into_iter().chain([merged]).enumerate() {
+        for e in v {
+            if matches!(
+                e.kind,
+                EntityKind::Function | EntityKind::Class | EntityKind::Method | EntityKind::Type
+            ) {
+                counts.entry((e.kind, key(&e.name))).or_default()[i] += 1;
+            }
+        }
+    }
+    counts.into_values().all(|[b, o, t, out]| {
+        let both = (o + t).saturating_sub(b);
+        if o == b {
+            out == t
+        } else if t == b {
+            out == o
+        } else if o == t && o < b {
+            (both..=o).contains(&out)
+        } else if o == t {
+            out == o
+        } else {
+            out == both
+        }
     })
 }
 
@@ -9505,6 +9659,588 @@ function defineGetter(obj, name, getter) {
                     runner.run(&cases(), |(lang, kinds, o, t)| check(lang, &kinds, &o, &t))
                 {
                     panic!("PROPTEST_RNG_SEED={seed}: {e}");
+                }
+            }
+        }
+
+        /// Empty containers (bead yonk-0qhx7): functions, classes or `impl`
+        /// blocks without members, and containers with members, in TS, Java
+        /// and Rust. The deleted, empty and bare-closer lines around them
+        /// are where git's line merge and the units disagree.
+        mod containers {
+            use super::*;
+            use std::collections::BTreeMap;
+
+            #[derive(Debug, Clone, Copy, PartialEq)]
+            enum Lang {
+                Ts,
+                Java,
+                Rust,
+            }
+
+            impl Lang {
+                fn path(self) -> &'static str {
+                    match self {
+                        Lang::Ts => "m.ts",
+                        Lang::Java => "M.java",
+                        Lang::Rust => "m.rs",
+                    }
+                }
+            }
+
+            /// A function or method: its name and body lines.
+            type Func = (String, Vec<String>);
+
+            /// A top-level definition: a function (in Java a class with one
+            /// method), or a container with its members.
+            #[derive(Debug, Clone, PartialEq)]
+            struct Item {
+                name: String,
+                func: Option<Vec<String>>,
+                members: Vec<Func>,
+            }
+
+            impl Item {
+                fn func(name: String) -> Self {
+                    let body = lines_of(&name);
+                    Item {
+                        name,
+                        func: Some(body),
+                        members: vec![],
+                    }
+                }
+
+                fn container(name: String, members: usize) -> Self {
+                    // Repeated `impl`s have distinct members.
+                    let member = |j| {
+                        let m = format!("{}_m{j}", name.to_lowercase());
+                        (m.clone(), lines_of(&m))
+                    };
+                    Item {
+                        members: (0..members).map(member).collect(),
+                        func: None,
+                        name,
+                    }
+                }
+            }
+
+            fn lines_of(name: &str) -> Vec<String> {
+                (0..3).map(|j| format!("{name}_x{j}")).collect()
+            }
+
+            fn render(lang: Lang, items: &[Item], blank: bool) -> String {
+                let func = |pad: &str, head: String, body: &[String]| {
+                    let body: String = body.iter().map(|l| format!("{pad}  {l}();\n")).collect();
+                    format!("{pad}{head}() {{\n{body}{pad}}}\n")
+                };
+                let parts: Vec<String> = items
+                    .iter()
+                    .map(|i| {
+                        let n = &i.name;
+                        match (&i.func, lang) {
+                            (Some(b), Lang::Ts) => return func("", format!("function {n}"), b),
+                            (Some(b), Lang::Rust) => return func("", format!("fn {n}"), b),
+                            (Some(b), Lang::Java) => {
+                                let m = func("  ", format!("void f{n}"), b);
+                                return format!("class {n} {{\n{m}}}\n");
+                            }
+                            (None, _) => {}
+                        }
+                        let (keyword, member) = match lang {
+                            Lang::Ts => ("class", ""),
+                            Lang::Java => ("class", "void "),
+                            Lang::Rust => ("impl", "fn "),
+                        };
+                        let members: String = i
+                            .members
+                            .iter()
+                            .map(|(m, b)| func("  ", format!("{member}{m}"), b))
+                            .collect();
+                        format!("{keyword} {n} {{\n{members}}}\n")
+                    })
+                    .collect();
+                parts.join(if blank { "\n" } else { "" })
+            }
+
+            /// Every definition in `text`: its scoped name and its lines
+            /// without blank and closer lines, with how often it occurs.
+            fn summary(lang: Lang, text: &str) -> Option<BTreeMap<(String, String), usize>> {
+                let language = Language::from_path(Path::new(lang.path())).unwrap();
+                let mut out = BTreeMap::new();
+                for e in crate::parse::parse_entities(language, text).ok()? {
+                    if e.kind == EntityKind::Interstitial {
+                        continue;
+                    }
+                    let code: Vec<&str> = text[e.span.clone()]
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && *l != "}")
+                        .collect();
+                    let key = (family(&e.name).to_owned(), code.join("\n"));
+                    *out.entry(key).or_default() += 1;
+                }
+                Some(out)
+            }
+
+            /// One side: what became of each base item (`None`: deleted),
+            /// the file, and the items it added.
+            struct Edited {
+                kept: Vec<Option<Item>>,
+                file: Vec<Item>,
+                added: Vec<Item>,
+            }
+
+            /// Per item, 0-2 keep, 3 edit a line (an empty container gets a
+            /// member), 4-5 delete, 6 rename, 7 add a definition after it,
+            /// 8 add one before it, 9 append a member, 10 replace it with one.
+            fn edit(items: &[Item], ops: &[(u8, u8)], side: &str) -> Edited {
+                let mut out = Edited {
+                    kept: vec![],
+                    file: vec![],
+                    added: vec![],
+                };
+                for (i, item) in items.iter().enumerate() {
+                    let (op, arg) = ops.get(i).copied().unwrap_or((0, 0));
+                    let mut item = item.clone();
+                    let new = match arg % 3 {
+                        0 => Item::func(format!("n{side}{i}")),
+                        1 => Item::container(format!("N{side}{i}"), 0),
+                        _ => Item::container(format!("N{side}{i}"), 1),
+                    };
+                    let arg = arg as usize;
+                    let members = item.members.len();
+                    match op {
+                        3 if item.func.is_some() || members > 0 => {
+                            let body = match &mut item.func {
+                                Some(body) => body,
+                                None => &mut item.members[arg % members].1,
+                            };
+                            let line = &mut body[arg / 2 % 3];
+                            *line = format!("{line}_{side}");
+                        }
+                        3 | 9 if item.func.is_none() => {
+                            let m = format!("a{side}{i}");
+                            item.members.push((m.clone(), lines_of(&m)));
+                        }
+                        4 | 5 => {
+                            out.kept.push(None);
+                            continue;
+                        }
+                        10 => {
+                            out.kept.push(None);
+                            out.file.push(new.clone());
+                            out.added.push(new);
+                            continue;
+                        }
+                        6 => item.name = format!("{}_{side}", item.name),
+                        8 => {
+                            out.file.push(new.clone());
+                            out.added.push(new.clone());
+                        }
+                        _ => {}
+                    }
+                    out.kept.push(Some(item.clone()));
+                    out.file.push(item);
+                    if op == 7 {
+                        out.file.push(new.clone());
+                        out.added.push(new);
+                    }
+                }
+                out
+            }
+
+            fn pick<T: PartialEq + Clone>(b: &T, o: &T, t: &T) -> Option<T> {
+                if o == b {
+                    Some(t.clone())
+                } else if t == b || o == t {
+                    Some(o.clone())
+                } else {
+                    None
+                }
+            }
+
+            fn pick_lines(b: &[String], o: &[String], t: &[String]) -> Option<Vec<String>> {
+                (0..b.len()).map(|i| pick(&b[i], &o[i], &t[i])).collect()
+            }
+
+            /// Both sides' edits to one item, or `None` if they clash.
+            fn merge_item(b: &Item, o: &Item, t: &Item) -> Option<Item> {
+                let n = b.members.len();
+                let mut members = Vec::new();
+                for (i, (name, body)) in b.members.iter().enumerate() {
+                    let body = pick_lines(body, &o.members[i].1, &t.members[i].1)?;
+                    members.push((name.clone(), body));
+                }
+                members.extend(o.members[n..].iter().chain(&t.members[n..]).cloned());
+                Some(Item {
+                    name: pick(&b.name, &o.name, &t.name)?,
+                    func: match (&b.func, &o.func, &t.func) {
+                        (Some(b), Some(o), Some(t)) => Some(pick_lines(b, o, t)?),
+                        _ => None,
+                    },
+                    members,
+                })
+            }
+
+            /// The definitions both sides' edits give, in no useful order,
+            /// or `None` if the edits clash (one side deleted what the other
+            /// changed, or both changed one line or name).
+            fn merged(base: &[Item], o: &Edited, t: &Edited) -> Option<Vec<Item>> {
+                let mut out = Vec::new();
+                for (b, sides) in base.iter().zip(o.kept.iter().zip(&t.kept)) {
+                    match sides {
+                        (Some(o), Some(t)) => out.push(merge_item(b, o, t)?),
+                        (None, Some(k)) | (Some(k), None) if k != b => return None,
+                        _ => {}
+                    }
+                }
+                out.extend(o.added.iter().chain(&t.added).cloned());
+                Some(out)
+            }
+
+            /// Whether the texts don't tell the edits: an empty container has
+            /// only its name. So renaming one reads as deleting it and adding
+            /// another, deleting `K0` and adding or renaming another container
+            /// reads as renaming `K0`, and deleting one of two `impl K0` as
+            /// deleting the other. That matters when the other side changed or
+            /// deleted that container.
+            fn ambiguous(base: &[Item], o: &Edited, t: &Edited) -> bool {
+                let empty = |i: &Item| i.func.is_none() && i.members.is_empty();
+                let changed = |s: &Edited, i: usize| s.kept[i].as_ref() != Some(&base[i]);
+                let named = |s: &Edited, i: usize| {
+                    s.kept[i].as_ref().is_some_and(|k| k.name == base[i].name)
+                };
+                [(o, t), (t, o)].into_iter().any(|(a, b)| {
+                    let new_container = b
+                        .file
+                        .iter()
+                        .any(|f| f.func.is_none() && base.iter().all(|i| i.name != f.name));
+                    base.iter().enumerate().any(|(i, item)| {
+                        let copies = || (0..base.len()).filter(|&j| base[j].name == item.name);
+                        let twin_changed = copies().count() > 1 && copies().any(|j| changed(b, j));
+                        empty(item)
+                            && changed(a, i)
+                            && (twin_changed || (!named(b, i) && new_container))
+                    })
+                })
+            }
+
+            /// Known gap with another cause, on main before yonk-0qhx7: a false
+            /// clean merge. Only for results that don't rest on the trust in
+            /// empty containers (`TRUSTED_EMPTY`), which are those main had
+            /// before; it never excuses one that does. One side changed a container with members that
+            /// the other deleted while adding or renaming another container,
+            /// or keeping another `impl` of that name: the change can land
+            /// in the other container.
+            fn grafted(lang: Lang, base: &[Item], o: &Edited, t: &Edited) -> bool {
+                let container = |i: &Item| i.func.is_none() || lang == Lang::Java;
+                [(o, t), (t, o)].into_iter().any(|(a, b)| {
+                    let new = b
+                        .file
+                        .iter()
+                        .any(|f| container(f) && base.iter().all(|i| i.name != f.name));
+                    base.iter().enumerate().any(|(i, item)| {
+                        let copies = base.iter().filter(|c| c.name == item.name).count();
+                        container(item)
+                            && (new || copies > 1)
+                            && b.kept[i].is_none()
+                            && a.kept[i].as_ref().is_some_and(|k| k != item)
+                    })
+                })
+            }
+
+            /// Known gap, also older and excused the same way: a false clean
+            /// merge without any empty container. One side appended a member
+            /// to a container and deleted the item after it, and the other
+            /// added a container between the two: the member can land there.
+            fn appended_beside_added(lang: Lang, base: &[Item], o: &Edited, t: &Edited) -> bool {
+                let container = |i: &Item| i.func.is_none() || lang == Lang::Java;
+                [(o, t), (t, o)].into_iter().any(|(a, b)| {
+                    (1..base.len()).any(|i| {
+                        let appended = a.kept[i - 1]
+                            .as_ref()
+                            .is_some_and(|k| k.members.len() > base[i - 1].members.len());
+                        let after = b.kept[i - 1].as_ref().and_then(|k| {
+                            let at = b.file.iter().position(|f| f == k)?;
+                            b.file.get(at + 1)
+                        });
+                        appended
+                            && a.kept[i].is_none()
+                            && after.is_some_and(|f| container(f) && b.added.contains(f))
+                    })
+                })
+            }
+
+            /// Known gap, also older: a false clean entity merge. One side
+            /// renamed a container that has members, and they can land in a
+            /// container added beside it.
+            fn renamed_with_members(lang: Lang, base: &[Item], side: &Edited) -> bool {
+                base.iter().zip(&side.kept).any(|(b, k)| {
+                    (!b.members.is_empty() || (b.func.is_some() && lang == Lang::Java))
+                        && k.as_ref().is_some_and(|k| k.name != b.name)
+                })
+            }
+
+            /// Known gap, also older: a false conflict. One side renamed a container
+            /// the other appended a member to.
+            fn renamed_and_appended(base: &[Item], o: &Edited, t: &Edited) -> bool {
+                [(o, t), (t, o)].into_iter().any(|(a, b)| {
+                    base.iter().enumerate().any(|(i, item)| {
+                        let renamed = a.kept[i].as_ref().is_some_and(|k| k.name != item.name);
+                        let members = b.kept[i].as_ref().map_or(0, |k| k.members.len());
+                        renamed && members > item.members.len()
+                    })
+                })
+            }
+
+            /// (language, blank lines between items, base items as (kind,
+            /// repeat the `impl` name before it), each side's ops).
+            type Case = (Lang, bool, Vec<(u8, bool)>, Vec<(u8, u8)>, Vec<(u8, u8)>);
+
+            fn cases() -> impl Strategy<Value = Case> {
+                let ops = || proptest::collection::vec((0u8..11, any::<u8>()), 5);
+                (
+                    prop_oneof![Just(Lang::Ts), Just(Lang::Java), Just(Lang::Rust)],
+                    any::<bool>(),
+                    proptest::collection::vec((0u8..4, proptest::bool::weighted(0.25)), 2..6),
+                    ops(),
+                    ops(),
+                )
+            }
+
+            fn items(lang: Lang, kinds: &[(u8, bool)]) -> Vec<Item> {
+                let mut out: Vec<Item> = Vec::new();
+                for (i, &(kind, repeat)) in kinds.iter().enumerate() {
+                    // 0: function, 1-2: empty container, 3: two members.
+                    if kind == 0 {
+                        out.push(Item::func(format!("u{i}")));
+                        continue;
+                    }
+                    let mut item = Item::container(format!("K{i}"), if kind == 3 { 2 } else { 0 });
+                    let last = out.iter().rev().find(|p| p.func.is_none());
+                    if let Some(p) = last.filter(|_| repeat && lang == Lang::Rust) {
+                        item.name.clone_from(&p.name);
+                    }
+                    out.push(item);
+                }
+                out
+            }
+
+            /// What one input came to: whether git was clean and right, and
+            /// whether Yonk was clean.
+            fn check(
+                (lang, blank, kinds, o_ops, t_ops): &Case,
+            ) -> Result<(bool, bool), TestCaseError> {
+                let lang = *lang;
+                let units = items(lang, kinds);
+                let (o, t) = (edit(&units, o_ops, "o"), edit(&units, t_ops, "t"));
+                if ambiguous(&units, &o, &t) {
+                    return Ok((false, false));
+                }
+                let base = render(lang, &units, *blank);
+                let ours = render(lang, &o.file, *blank);
+                let theirs = render(lang, &t.file, *blank);
+                let want = merged(&units, &o, &t)
+                    .map(|m| summary(lang, &render(lang, &m, *blank)).unwrap());
+                let both_edit = units
+                    .iter()
+                    .zip(o.kept.iter().zip(&t.kept))
+                    .any(|(b, (o, t))| [o, t].iter().all(|s| s.as_ref().is_some_and(|s| s != b)));
+                let myers = line_only(&base, &ours, &theirs);
+                if let Some(real) = git_merge_file_clean(&base, &ours, &theirs) {
+                    prop_assert_eq!(real, myers.is_clean());
+                }
+                let hist = line_merge(&base, &ours, &theirs, &histogram(&Default::default()));
+                TRUSTED_EMPTY.set(false);
+                let r = run(lang.path(), &base, &ours, &theirs);
+                let trusted = TRUSTED_EMPTY.get();
+                let files = format!(
+                    "{:?}\n--- base\n{base}--- ours\n{ours}--- theirs\n{theirs}--- merged\n{}",
+                    r.strategy,
+                    r.outcome.text()
+                );
+                let clean = r.outcome.conflicts() == 0;
+                let known = r.strategy == MergeStrategy::Entity
+                    && [&o, &t]
+                        .iter()
+                        .any(|s| renamed_with_members(lang, &units, s));
+                let known = known
+                    || grafted(lang, &units, &o, &t)
+                    || appended_beside_added(lang, &units, &o, &t);
+                if clean && (trusted || !known) {
+                    prop_assert!(want.is_some(), "clean although the edits clash: {files}");
+                    let mut got = summary(lang, r.outcome.text());
+                    // Known gap, also older: git's own clean text can bring
+                    // an empty container back that one side deleted, when
+                    // the other rewrote the code around it. Nothing is lost.
+                    if let (true, Some(got), Some(want)) =
+                        (!trusted && r.outcome.text() == myers.text, &mut got, &want)
+                    {
+                        for (i, item) in units.iter().enumerate() {
+                            let only = Item::container(item.name.clone(), 0);
+                            let gone = [&o, &t].iter().any(|s| s.kept[i].is_none());
+                            if *item == only && gone {
+                                let key = summary(lang, &render(lang, &[only], false)).unwrap();
+                                got.retain(|k, _| want.contains_key(k) || !key.contains_key(k));
+                            }
+                        }
+                    }
+                    prop_assert_eq!(&got, &want, "wrong clean merge: {}", files);
+                }
+                let language = Language::from_path(Path::new(lang.path())).unwrap();
+                let unparsed = matches!(
+                    r.strategy,
+                    MergeStrategy::Line(FallbackReason::InvalidResult(Rejection::ParseError))
+                );
+                let mut git_right = false;
+                for (name, git, skip) in [
+                    ("git merge-file", &myers, false),
+                    // Known gap, also older: a merged file that doesn't parse
+                    // falls back to `git merge-file`'s diff alone.
+                    ("git merge", &hist, both_edit || unparsed),
+                ] {
+                    if skip
+                        || renamed_and_appended(&units, &o, &t)
+                        || !git.is_clean()
+                        || want.is_none()
+                        || summary(lang, &git.text) != want
+                        || breaks(language, &base, &ours, &theirs, &git.text)
+                    {
+                        continue;
+                    }
+                    git_right = true;
+                    prop_assert!(clean, "added a conflict over {name}: {files}");
+                }
+                Ok((git_right, clean))
+            }
+
+            /// The guard on git's text counts definitions per scope.
+            #[test]
+            fn definitions_are_counted_by_scope() {
+                let rust = Language::from_path(Path::new("m.rs")).unwrap();
+                let block = |k: &str, m: &str| match m {
+                    "" => format!("impl {k} {{\n}}\n"),
+                    m => format!("impl {k} {{\n  fn {m}() {{\n  }}\n}}\n"),
+                };
+                let (k0, k1) = (block("K0", ""), block("K1", ""));
+                let (k0_n, k1_n) = (block("K0", "n"), block("K1", "n"));
+                let base = format!("{k0}{k1}");
+                let member = format!("{k0_n}{k1}");
+                let twins = format!("{k0}{k0}");
+                let rename = [("K9", "K0")];
+                // Base, ours, theirs, git's text, renames, right or not.
+                type Row<'a> = ([&'a str; 4], &'a [(&'a str, &'a str)], bool);
+                let table: [Row; 9] = [
+                    ([&base, &member, &k0, &k0_n], &[], true),
+                    // In the wrong block, lost, doubled, or back again.
+                    ([&base, &member, &k0, &k1_n], &[], false),
+                    ([&base, &member, &k0, &k0], &[], false),
+                    ([&base, &member, &k0, &format!("{k0_n}{k0_n}")], &[], false),
+                    ([&base, &member, &k0, &member], &[], false),
+                    // A member added to a renamed block follows it.
+                    (
+                        [&k0, &k0_n, &block("K9", ""), &block("K9", "n")],
+                        &rename,
+                        true,
+                    ),
+                    (
+                        [&k0, &k0_n, &block("K9", ""), &block("K9", "n")],
+                        &[],
+                        false,
+                    ),
+                    // Each side dropped a copy: the same one, or not.
+                    ([&twins, &k0, &k0, &k0], &[], true),
+                    ([&twins, &k0, &k0, &k1], &[], false),
+                ];
+                for (i, (texts, renames, right)) in table.into_iter().enumerate() {
+                    let [b, o, t, out] =
+                        texts.map(|s| crate::parse::parse_entities(rust, s).unwrap());
+                    let renamed = renames.iter().copied().collect();
+                    let got = definitions_placed([&b, &o, &t], &out, &renamed);
+                    assert_eq!(got, right, "row {i}");
+                }
+            }
+
+            #[test]
+            fn bead_cases_merge_like_git() {
+                const KEEP: (u8, u8) = (0, 0);
+                const DELETE: (u8, u8) = (4, 0);
+                // Adds a function before the item.
+                const ADD: (u8, u8) = (8, 0);
+                const APPEND: (u8, u8) = (9, 0);
+                let (empty, full) = ((1, false), (3, false));
+                let cases: [Case; 3] = [
+                    (
+                        Lang::Ts,
+                        false,
+                        vec![empty, empty],
+                        vec![DELETE, ADD],
+                        vec![KEEP, DELETE],
+                    ),
+                    (
+                        Lang::Rust,
+                        true,
+                        vec![full, (1, true), (3, true)],
+                        vec![KEEP, ADD, KEEP],
+                        vec![KEEP, DELETE, KEEP],
+                    ),
+                    (
+                        Lang::Java,
+                        false,
+                        vec![full, empty],
+                        vec![APPEND, ADD],
+                        vec![ADD, DELETE],
+                    ),
+                ];
+                for (lang, blank, kinds, a, b) in cases {
+                    for (o, t) in [(&a, &b), (&b, &a)] {
+                        let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
+                        // Git is clean and right, and so is Yonk.
+                        assert_eq!(check(&case).unwrap(), (true, true), "{case:?}");
+                    }
+                }
+            }
+
+            /// A container and the empty one after it replaced by another, beside
+            /// a member the other side appended to the first: git grafts the
+            /// member onto the new container, and no known gap excuses it.
+            #[test]
+            fn graft_beside_a_deleted_empty_container_conflicts() {
+                let kinds = vec![(3, false), (1, false)];
+                // Append a member, add a container; replace with one, delete.
+                let (a, b) = (vec![(9, 0), (8, 2)], vec![(10, 2), (4, 0)]);
+                for lang in [Lang::Ts, Lang::Java, Lang::Rust] {
+                    for blank in [false, true] {
+                        for (o, t) in [(&a, &b), (&b, &a)] {
+                            let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
+                            assert_eq!(check(&case).unwrap(), (false, false), "{case:?}");
+                        }
+                    }
+                }
+            }
+
+            #[test]
+            fn empty_containers_merge_like_git() {
+                use proptest::test_runner::TestRunner;
+                for seed in seeds() {
+                    let config = ProptestConfig {
+                        rng_seed: seed,
+                        failure_persistence: None,
+                        ..ProptestConfig::default()
+                    };
+                    let cases_run = config.cases as usize;
+                    let checked = AtomicUsize::new(0);
+                    let result = TestRunner::new(config).run(&cases(), |case| {
+                        let (git_right, _) = check(&case)?;
+                        checked.fetch_add(usize::from(git_right), Ordering::Relaxed);
+                        Ok(())
+                    });
+                    if let Err(e) = result {
+                        panic!("PROPTEST_RNG_SEED={seed}: {e}");
+                    }
+                    // About a quarter of the inputs are clean for git.
+                    let checked = checked.into_inner();
+                    assert!(cases_run < 100 || checked > cases_run / 10, "{checked}");
                 }
             }
         }
