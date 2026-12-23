@@ -187,10 +187,17 @@ pub(super) fn rewrite_params(
             SigChange::RemoveRest {
                 index, first_arg, ..
             } => {
-                let want = match items.get(*index) {
-                    None => return Err("no parameter at that position"),
-                    Some(i) if first_arg.is_some() => i.2 == Kind::Rest,
-                    Some(i) => i.2 == Kind::KwRest,
+                let Some(item) = items.get(*index) else {
+                    return Err("no parameter at that position");
+                };
+                // The calls drop their arguments from `first_arg` on, so it
+                // must be where this list's rest parameter starts: a side
+                // that turned `(a, /, *args)` into `(a, b, *args)` would
+                // lose `b`'s argument too.
+                let slashes = items[..*index].iter().filter(|i| i.2 == Kind::Slash);
+                let want = match first_arg {
+                    Some(n) => item.2 == Kind::Rest && *n == *index - slashes.count(),
+                    None => item.2 == Kind::KwRest,
                 };
                 if !want {
                     return Err(NOT_REST);
@@ -1041,5 +1048,28 @@ mod tests {
             assert!(rewrite_params("(a)", &l, &[far(from)]).is_err());
         }
         assert!(args(Language::Go, "(a, b)", &[far(Some(usize::MAX))]).is_err());
+    }
+
+    /// The recorded position must be where this definition's rest parameter
+    /// starts collecting: the other branch may have changed what comes before.
+    #[test]
+    fn a_rest_position_must_match_the_definition() {
+        let cases: [(&str, &[&str], usize, bool); 5] = [
+            ("(a, ...rest)", &["a", "...rest"], 0, false),
+            ("(a, ...rest)", &["a", "...rest"], 1, true),
+            // Recorded on `(a, /, *args)`.
+            ("(a, b, *args)", &["a", "b", "*args"], 1, false),
+            ("(a, b, *args)", &["a", "b", "*args"], 2, true),
+            ("(a, /, *args)", &["a", "/", "*args"], 1, true),
+        ];
+        for (src, items, first_arg, ok) in cases {
+            let change = SigChange::RemoveRest {
+                index: items.len() - 1,
+                name: None,
+                first_arg: Some(first_arg),
+            };
+            let got = rewrite_params(src, &list_of(src, items), &[change]);
+            assert_eq!(got.is_ok(), ok, "{src} {first_arg}: {got:?}");
+        }
     }
 }
