@@ -4,10 +4,11 @@
 //! update-ref <ref> <new> <old>` locally, a non-forced push remotely), so two
 //! writers can never silently overwrite each other.
 
-use anyhow::{bail, Context, Result};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use super::engine::{Entry, Event, State, Touch};
+use super::error::{bail, Context, Result};
 use super::git::Git;
 
 /// The ref that holds the queue.
@@ -57,7 +58,7 @@ pub fn save(
     state: &State,
     why: &str,
 ) -> Result<String> {
-    let text = serde_json::to_string_pretty(&to_json(state))? + "\n";
+    let text = to_text(state)?;
     let blob = git.run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
     let tree = git.run_stdin(
         &["mktree"],
@@ -88,6 +89,71 @@ pub fn save(
     Ok(commit)
 }
 
+/// The exact text of the state file. Other clones read this file, so its bytes
+/// must not depend on the build: a [`Value`] orders its keys by whether some
+/// crate enables serde_json's `preserve_order`, while these structs always
+/// write their fields in declaration order.
+pub fn to_text(state: &State) -> Result<String> {
+    #[derive(Serialize)]
+    struct File<'a> {
+        version: u64,
+        entries: Vec<FileEntry<'a>>,
+        splits: &'a [Vec<u64>],
+        log: Vec<FileEvent<'a>>,
+    }
+    #[derive(Serialize)]
+    struct FileEntry<'a> {
+        pr: u64,
+        head: &'a str,
+        touches: Vec<FileTouch<'a>>,
+    }
+    #[derive(Serialize)]
+    struct FileTouch<'a> {
+        path: &'a str,
+        entity: Option<&'a str>,
+    }
+    #[derive(Serialize)]
+    #[serde(tag = "event", rename_all = "lowercase")]
+    enum FileEvent<'a> {
+        Landed {
+            prs: &'a [u64],
+            commit: &'a str,
+            base: &'a str,
+        },
+        Ejected {
+            pr: u64,
+            reason: &'a str,
+        },
+    }
+
+    let entries = state.entries.iter().map(|e| FileEntry {
+        pr: e.pr,
+        head: &e.head,
+        touches: e
+            .touches
+            .iter()
+            .map(|t| FileTouch {
+                path: &t.path,
+                entity: t.entity.as_deref(),
+            })
+            .collect(),
+    });
+    let log = state.log.iter().map(|ev| match ev {
+        Event::Landed { prs, commit, base } => FileEvent::Landed { prs, commit, base },
+        Event::Ejected { pr, reason } => FileEvent::Ejected { pr: *pr, reason },
+    });
+    let file = File {
+        version: VERSION,
+        entries: entries.collect(),
+        splits: &state.splits,
+        log: log.collect(),
+    };
+    let text = serde_json::to_string_pretty(&file).context("writing the queue state")?;
+    Ok(text + "\n")
+}
+
+/// The state as a JSON value, to build other documents from. The state file
+/// itself is written by [`to_text`].
 pub fn to_json(state: &State) -> Value {
     let entries: Vec<Value> = state
         .entries
@@ -121,6 +187,7 @@ pub fn to_json(state: &State) -> Value {
     })
 }
 
+/// Parse the text of a state file.
 pub fn from_json(text: &str) -> Result<State> {
     let v: Value = serde_json::from_str(text).context("queue state is not JSON")?;
     let obj = v.as_object().context("queue state is not an object")?;

@@ -7,11 +7,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use anyhow::{bail, Result};
-
 use super::engine::{
     apply, batch, step, Backend, Build, Entry, Event, State, Step, Touch, Verdict,
 };
+use super::error::{bail, Result};
 
 /// Deterministic xorshift, so failures replay from the seed.
 struct Rng(u64);
