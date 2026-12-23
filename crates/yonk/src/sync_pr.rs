@@ -30,6 +30,7 @@
 //! Exit codes: 0 merged and pushed (or up to date, or clean with `--no-push`);
 //! 1 conflict or semantic break, nothing pushed; 2 refused or a step failed.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -595,27 +596,39 @@ pub(crate) fn merge_over(
     })
 }
 
-/// Reads `git merge-tree --write-tree --name-only` output: exit 0 is clean,
-/// exit 1 lists the conflicted paths after the tree, up to a blank line.
+/// Reads `git merge-tree --write-tree --name-only` output, strictly, since a
+/// clean answer gets pushed. Exit 0 is clean and prints the whole tree id on
+/// one line, nothing else. Exit 1 prints the tree, one conflicted path per
+/// line (git C-quotes control characters), a blank line that is always there,
+/// then messages; each path is listed once. `None` for anything else, such as
+/// cut output or another format.
 fn parse_merge_tree(code: Option<i32>, stdout: &str) -> Option<TipMerge> {
-    let mut lines = stdout.lines();
-    let tree = lines.next()?.trim();
-    if tree.is_empty() || !tree.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let (tree, rest) = stdout.split_once('\n')?;
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    if !matches!(tree.len(), 40 | 64) || !tree.bytes().all(hex) {
         return None;
     }
     match code {
-        Some(0) => Some(TipMerge::Clean(tree.to_string())),
+        Some(0) => rest.is_empty().then(|| TipMerge::Clean(tree.to_string())),
         Some(1) => {
+            let mut seen = HashSet::new();
             let mut paths: Vec<String> = Vec::new();
-            for line in lines.take_while(|l| !l.is_empty()) {
-                if paths.last().map(String::as_str) != Some(line) {
-                    paths.push(line.to_string());
+            for line in rest.split_inclusive('\n') {
+                let path = line.strip_suffix('\n')?;
+                if path.is_empty() {
+                    return Some(TipMerge::Conflict {
+                        tree: tree.to_string(),
+                        paths,
+                    });
+                }
+                if path.bytes().any(|b| b.is_ascii_control()) {
+                    return None;
+                }
+                if seen.insert(path) {
+                    paths.push(path.to_string());
                 }
             }
-            Some(TipMerge::Conflict {
-                tree: tree.to_string(),
-                paths,
-            })
+            None // cut before the blank line
         }
         _ => None,
     }
@@ -839,9 +852,18 @@ fn default_base(top: &Path, remote: &str) -> String {
     .unwrap_or_else(|| "main".to_string())
 }
 
-/// A name git won't read as an option.
+/// A branch or remote name that git reads as neither an option nor a revision
+/// expression: the rules of `git check-ref-format --branch`.
 fn is_name(s: &str) -> bool {
-    !s.is_empty() && !s.starts_with('-')
+    let bad = |b: u8| b <= b' ' || b == 0x7f || b"~^:?*[\\".contains(&b);
+    s != "HEAD"
+        && !s.starts_with('-')
+        && !s.ends_with('.')
+        && !s.contains("..")
+        && !s.contains("@{")
+        && !s.bytes().any(bad)
+        && s.split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
 /// Single-quotes `s` for the POSIX shell git runs the driver with.
@@ -892,9 +914,16 @@ mod tests {
 
     #[test]
     fn rejects_option_like_names() {
-        assert!(is_name("agent/yonk-1"));
-        assert!(!is_name(""));
-        assert!(!is_name("--force"));
+        for good in ["agent/yonk-1", "@", "a/-x", "a./b", "é", "refs/heads/x"] {
+            assert!(is_name(good), "{good:?}");
+        }
+        for bad in [
+            "", "HEAD", "-", "--force", "a.", "a..b", "@{-1}", "a b", "a\tb", "a\nb", "a\0b",
+            "a\x7fb", "a~1", "a^", "a:b", "a?", "a*", "a[b", "a\\b", "/a", "a/", "a//b", ".a",
+            "a/.b", "a.lock", "a.lock/b",
+        ] {
+            assert!(!is_name(bad), "{bad:?}");
+        }
     }
 
     #[test]
@@ -927,16 +956,30 @@ mod tests {
         let clean = format!("{tree}\n");
         let conflict =
             format!("{tree}\na.py\na.py\nb/c.go\n\nAuto-merging a.py\nCONFLICT (content): x\n");
+        let apart = format!("{tree}\na\nb\na\n\n");
+        let no_paths = format!("{tree}\n\nmsg\n");
+        let clean_and_more = format!("{tree}\na.py\n");
+        let no_blank_line = format!("{tree}\na.py\nb/c.go\n");
+        let stages = format!("{tree}\n100644 {tree} 1\ta.py\n\n");
+        let conflicted = |paths: &[&str]| {
+            Some(TipMerge::Conflict {
+                tree: tree.into(),
+                paths: paths.iter().map(|p| p.to_string()).collect(),
+            })
+        };
         let cases: &[(Option<i32>, &str, Option<TipMerge>)] = &[
             (Some(0), &clean, Some(TipMerge::Clean(tree.into()))),
-            (
-                Some(1),
-                &conflict,
-                Some(TipMerge::Conflict {
-                    tree: tree.into(),
-                    paths: vec!["a.py".into(), "b/c.go".into()],
-                }),
-            ),
+            (Some(1), &conflict, conflicted(&["a.py", "b/c.go"])),
+            (Some(1), &apart, conflicted(&["a", "b"])),
+            // git can conflict without a conflicted file.
+            (Some(1), &no_paths, conflicted(&[])),
+            // Cut output, or not the format asked for.
+            (Some(0), "4b825dc\n", None),
+            (Some(0), tree, None),
+            (Some(0), &clean_and_more, None),
+            (Some(1), &clean, None),
+            (Some(1), &no_blank_line, None),
+            (Some(1), &stages, None),
             // An old git without --merge-base, a crash, or no output.
             (Some(129), "usage: git merge-tree\n", None),
             (Some(128), &clean, None),
@@ -953,5 +996,423 @@ mod tests {
     fn quotes_for_the_shell() {
         assert_eq!(shell_quote("/a b/yonk"), "'/a b/yonk'");
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+}
+
+/// Property tests: `git merge-tree` output is rendered from a model, then read
+/// whole, cut and damaged; names are checked against the real git.
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// How often each interesting case came up, so no test passes vacuously.
+    #[derive(Default)]
+    struct Counts(RefCell<BTreeMap<String, usize>>);
+
+    impl Counts {
+        fn hit_if(&self, cond: bool, name: &str) {
+            if cond {
+                *self.0.borrow_mut().entry(name.to_string()).or_default() += 1;
+            }
+        }
+
+        fn at_least(&self, floor: usize, names: &[&str]) {
+            let counts = self.0.borrow();
+            for name in names {
+                let n = counts.get(*name).copied().unwrap_or(0);
+                assert!(n >= floor, "{name}: {n} < {floor} in {counts:?}");
+            }
+        }
+    }
+
+    // --- merge-tree output ---
+
+    /// What git printed: the tree, and for a conflict its path lines and
+    /// messages.
+    #[derive(Debug, Clone)]
+    struct Output {
+        tree: String,
+        conflict: Option<(Vec<String>, Vec<String>)>,
+    }
+
+    impl Output {
+        /// The text up to and including the blank line (or the clean tree).
+        fn head(&self) -> String {
+            let mut s = format!("{}\n", self.tree);
+            if let Some((rows, _)) = &self.conflict {
+                rows.iter().for_each(|r| s.push_str(&format!("{r}\n")));
+                s.push('\n');
+            }
+            s
+        }
+
+        fn render(&self) -> String {
+            let mut s = self.head();
+            for m in self.conflict.iter().flat_map(|c| &c.1) {
+                s.push_str(&format!("{m}\n"));
+            }
+            s
+        }
+
+        /// The right answer for a conflict: each path once, first come first.
+        fn conflict(&self) -> Option<TipMerge> {
+            let (rows, _) = self.conflict.as_ref()?;
+            let mut paths: Vec<String> = Vec::new();
+            for r in rows {
+                if !paths.contains(r) {
+                    paths.push(r.clone());
+                }
+            }
+            Some(TipMerge::Conflict {
+                tree: self.tree.clone(),
+                paths,
+            })
+        }
+    }
+
+    fn tree() -> impl Strategy<Value = String> {
+        prop_oneof![3 => "[0-9a-f]{40}", 1 => "[0-9a-f]{64}"]
+    }
+
+    /// Paths as git prints them: C-quoted when they hold a control character,
+    /// a quote or a backslash.
+    fn path() -> impl Strategy<Value = String> {
+        let odd = select(vec![
+            "a.py",
+            "b/c d.go",
+            " lead",
+            "trail ",
+            "-rf",
+            "é.ts",
+            r#""\303\251.ts""#,
+            r#""q\tz""#,
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "CONFLICT (content): x",
+        ]);
+        let quoted = select(vec![r#""\303\251.ts""#, r#""q\tz""#]);
+        prop_oneof![3 => odd.prop_map(String::from), 1 => quoted.prop_map(String::from), 1 => "[a-z]{1,5}(/[a-z.]{1,5}){0,2}"]
+    }
+
+    fn output() -> impl Strategy<Value = Output> {
+        let rows = || {
+            prop::collection::vec((path(), 1usize..=3), 0..=5).prop_map(|ps| {
+                ps.into_iter()
+                    .flat_map(|(p, n)| vec![p; n])
+                    .collect::<Vec<_>>()
+            })
+        };
+        let rows = prop_oneof![1 => Just(vec![]), 3 => rows(), 6 => rows().prop_shuffle()];
+        let message = select(vec![
+            "Auto-merging a.py",
+            "CONFLICT (content): Merge conflict in a.py",
+            "CONFLICT (modify/delete): b/c d.go deleted in x",
+            "warning: Cannot merge binary files: é.ts",
+        ]);
+        let messages = prop::collection::vec(message.prop_map(String::from), 0..=4);
+        let conflict = prop_oneof![
+            1 => Just(None),
+            2 => (rows, messages).prop_map(Some),
+        ];
+        (tree(), conflict).prop_map(|(tree, conflict)| Output { tree, conflict })
+    }
+
+    fn code() -> impl Strategy<Value = Option<i32>> {
+        prop_oneof![
+            4 => Just(Some(0)),
+            4 => Just(Some(1)),
+            1 => select(vec![Some(2), Some(128), Some(129)]),
+            1 => any::<i32>().prop_map(Some),
+            1 => Just(None),
+        ]
+    }
+
+    #[test]
+    fn whole_output_is_read_right() {
+        let counts = Counts::default();
+        TestRunner::new(config())
+            .run(&(output(), code()), |(out, code)| {
+                let want = match (code, &out.conflict) {
+                    (Some(0), None) => Some(TipMerge::Clean(out.tree.clone())),
+                    (Some(1), Some(_)) => out.conflict(),
+                    // A conflict never comes with exit 0, nor clean with 1.
+                    _ => None,
+                };
+                counts.hit_if(code.is_none(), "no exit code");
+                counts.hit_if(!matches!(code, None | Some(0 | 1)), "other exit code");
+                match &want {
+                    Some(TipMerge::Clean(_)) => counts.hit_if(true, "clean"),
+                    Some(TipMerge::Conflict { paths, .. }) => {
+                        let rows = &out.conflict.as_ref().unwrap().0;
+                        counts.hit_if(true, "conflict");
+                        counts.hit_if(paths.is_empty(), "no paths");
+                        counts.hit_if(paths.len() < rows.len(), "repeated path");
+                        let mut runs = rows.clone();
+                        runs.dedup();
+                        counts.hit_if(paths.len() < runs.len(), "path repeated apart");
+                        counts.hit_if(paths.iter().any(|p| p.starts_with('"')), "quoted path");
+                    }
+                    None => counts.hit_if(matches!(code, Some(0 | 1)), "code mismatch"),
+                }
+                prop_assert_eq!(parse_merge_tree(code, &out.render()), want);
+                Ok(())
+            })
+            .unwrap();
+        counts.at_least(10, &["clean", "conflict", "repeated path", "quoted path"]);
+        counts.at_least(10, &["code mismatch"]);
+        counts.at_least(5, &["path repeated apart"]);
+        counts.at_least(5, &["no paths", "no exit code", "other exit code"]);
+    }
+
+    #[test]
+    fn cut_output_is_never_clean() {
+        let counts = Counts::default();
+        TestRunner::new(config())
+            .run(&output(), |out| {
+                let (text, head) = (out.render(), out.head().len());
+                let whole_tree = format!("{}\n", out.tree);
+                for (at, _) in text.char_indices() {
+                    let cut = &text[..at];
+                    // A conflict cut right after the tree reads like a clean
+                    // merge; only the exit code tells them apart.
+                    let clean = cut == whole_tree;
+                    let want = clean.then(|| TipMerge::Clean(out.tree.clone()));
+                    prop_assert_eq!(parse_merge_tree(Some(0), cut), want, "{:?}", cut);
+                    // Every path or an error, never part of the list.
+                    let want = (at >= head).then(|| out.conflict()).flatten();
+                    counts.hit_if(want.is_some(), "after the blank line");
+                    counts.hit_if(at > whole_tree.len() && at < head, "in the paths");
+                    counts.hit_if(at < whole_tree.len(), "in the tree");
+                    prop_assert_eq!(parse_merge_tree(Some(1), cut), want, "{:?}", cut);
+                }
+                Ok(())
+            })
+            .unwrap();
+        counts.at_least(
+            1000,
+            &["after the blank line", "in the paths", "in the tree"],
+        );
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Garbage {
+        TreeLength,
+        TreeLetter,
+        LeadingSpace,
+        Crlf,
+        WarningFirst,
+        NulSeparated,
+        StageLines,
+        RawControl,
+        JunkAfterClean,
+    }
+
+    impl Garbage {
+        const ALL: [Garbage; 9] = [
+            Garbage::TreeLength,
+            Garbage::TreeLetter,
+            Garbage::LeadingSpace,
+            Garbage::Crlf,
+            Garbage::WarningFirst,
+            Garbage::NulSeparated,
+            Garbage::StageLines,
+            Garbage::RawControl,
+            Garbage::JunkAfterClean,
+        ];
+
+        /// `out` damaged this way; `i` and `j` choose where and with what.
+        fn apply(self, mut out: Output, i: Index, j: Index) -> String {
+            match self {
+                Garbage::TreeLength => {
+                    let lengths: Vec<usize> = (0..80).filter(|n| ![40, 64].contains(n)).collect();
+                    out.tree = out.tree.chars().cycle().take(*i.get(&lengths)).collect();
+                }
+                Garbage::TreeLetter => {
+                    let at = i.index(out.tree.len());
+                    let letter = *j.get(&["g", "A", "F", " ", "-", "\0", "é"]);
+                    out.tree.replace_range(at..=at, letter);
+                }
+                Garbage::LeadingSpace => out.tree.insert(0, ' '),
+                Garbage::Crlf => return out.render().replace('\n', "\r\n"),
+                Garbage::WarningFirst => return format!("warning: x\n{}", out.render()),
+                Garbage::NulSeparated => return out.render().replace('\n', "\0"),
+                Garbage::StageLines => {
+                    let stage = 1 + i.index(3);
+                    let line = |p: &String| format!("100644 {} {stage}\t{p}", out.tree);
+                    let (rows, messages) = out.conflict.unwrap_or_default();
+                    let mut rows: Vec<String> = rows.iter().map(line).collect();
+                    rows.push(line(&"z.py".to_string()));
+                    out.conflict = Some((rows, messages));
+                }
+                Garbage::RawControl => {
+                    let (rows, _) = out.conflict.get_or_insert_with(Default::default);
+                    let control = j.get(&["\0", "\t", "\r", "\x1b", "\x7f"]);
+                    rows.insert(i.index(rows.len() + 1), format!("a{control}b"));
+                }
+                Garbage::JunkAfterClean => {
+                    out.conflict = None;
+                    return out.render() + i.get(&["\n", " ", "x", "a.py\n", "\0", "\r\n"]);
+                }
+            }
+            out.render()
+        }
+    }
+
+    #[test]
+    fn garbage_is_an_error() {
+        let counts = Counts::default();
+        let input = (
+            output(),
+            select(Garbage::ALL.to_vec()),
+            any::<Index>(),
+            any::<Index>(),
+        );
+        TestRunner::new(config())
+            .run(&input, |(out, kind, i, j)| {
+                counts.hit_if(true, &format!("{kind:?}"));
+                let text = kind.apply(out, i, j);
+                for code in [Some(0), Some(1)] {
+                    // After exit 1 such junk can be the path list.
+                    if code == Some(1) && matches!(kind, Garbage::JunkAfterClean) {
+                        continue;
+                    }
+                    prop_assert_eq!(parse_merge_tree(code, &text), None, "{:?}", text);
+                }
+                Ok(())
+            })
+            .unwrap();
+        for kind in Garbage::ALL {
+            counts.at_least(10, &[&format!("{kind:?}")]);
+        }
+    }
+
+    /// Text joined from fragments, often starting like real output.
+    fn fragments() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            1 => tree(),
+            1 => "[0-9a-f]{1,70}",
+            4 => Just("\n".to_string()),
+            3 => select(vec!["\0", "\t", "\r", " ", "a.py", "fatal: x", "é"])
+                .prop_map(String::from),
+        ];
+        let start = prop_oneof![
+            1 => Just(String::new()),
+            2 => tree().prop_map(|t| t + "\n"),
+        ];
+        let joined = (start, prop::collection::vec(piece, 0..6));
+        prop_oneof![
+            1 => tree().prop_map(|t| t + "\n"),
+            5 => joined.prop_map(|(s, ps)| s + &ps.concat()),
+        ]
+    }
+
+    #[test]
+    fn random_text_is_accepted_only_in_the_exact_format() {
+        let counts = Counts::default();
+        let whole = |t: &str| t.len() == 40 || t.len() == 64;
+        TestRunner::new(config())
+            .run(&(fragments(), code()), |(text, code)| {
+                match parse_merge_tree(code, &text) {
+                    Some(TipMerge::Clean(t)) => {
+                        counts.hit_if(true, "clean");
+                        prop_assert_eq!(code, Some(0));
+                        prop_assert!(whole(&t), "{:?}", t);
+                        prop_assert_eq!(text, t + "\n");
+                    }
+                    Some(TipMerge::Conflict { tree: t, paths }) => {
+                        counts.hit_if(true, "conflict");
+                        prop_assert_eq!(code, Some(1));
+                        prop_assert!(whole(&t), "{:?}", t);
+                        let end = text.find("\n\n").expect("a blank line");
+                        let listed: Vec<&str> = text[..end].split('\n').skip(1).collect();
+                        prop_assert!(paths.iter().all(|p| listed.contains(&p.as_str())));
+                        prop_assert!(listed.iter().all(|l| paths.iter().any(|p| p == l)));
+                        let unique: HashSet<&String> = paths.iter().collect();
+                        prop_assert_eq!(unique.len(), paths.len());
+                    }
+                    None => counts.hit_if(true, "refused"),
+                }
+                Ok(())
+            })
+            .unwrap();
+        counts.at_least(5, &["clean", "conflict", "refused"]);
+    }
+
+    // --- Names ---
+
+    const PIECES: &[&str] = &[
+        "-", "--force", "..", ".", "/", " ", "\t", "\n", "\0", "\x7f", "~", "^", ":", "?", "*",
+        "[", "\\", "@", "@{-1}", "HEAD", ".lock", "é",
+    ];
+
+    fn name() -> impl Strategy<Value = String> {
+        let good = || "[a-z]{1,6}(/[a-z0-9]{1,6}){0,2}";
+        let damaged = (good(), select(PIECES), any::<Index>()).prop_map(|(mut s, piece, at)| {
+            s.insert_str(at.index(s.len() + 1), piece); // ASCII: any index will do
+            s
+        });
+        let joined = prop::collection::vec(select(PIECES), 0..=5).prop_map(|ps| ps.concat());
+        let option = good().prop_map(|s| format!("-{s}"));
+        prop_oneof![2 => good(), 8 => damaged, 4 => joined, 1 => option]
+    }
+
+    /// The branch name git reads `name` as, `None` when it refuses it.
+    fn git_branch(name: &str) -> Option<String> {
+        if name.contains('\0') {
+            return None; // can't even be passed to git
+        }
+        let out = Command::new("git")
+            .current_dir(std::env::temp_dir())
+            .args(["check-ref-format", "--branch", name])
+            .stdin(Stdio::null())
+            .output()
+            .expect("git runs");
+        let text = String::from_utf8(out.stdout).expect("UTF-8");
+        out.status
+            .success()
+            .then(|| text.strip_suffix('\n').expect("a line").to_string())
+    }
+
+    #[test]
+    fn names_agree_with_git() {
+        let counts = Counts::default();
+        TestRunner::new(config())
+            .run(&name(), |name| {
+                let git = git_branch(&name);
+                counts.hit_if(name.starts_with('-'), "leading dash");
+                counts.hit_if(name.contains(".."), "dots");
+                counts.hit_if(name.contains(' '), "space");
+                counts.hit_if(name.contains(|c: char| c.is_ascii_control()), "control");
+                if git.is_none() || name.starts_with('-') {
+                    counts.hit_if(true, "refused");
+                    prop_assert!(!is_name(&name), "git refuses {:?}", name);
+                } else if git.as_deref() == Some(name.as_str()) {
+                    counts.hit_if(true, "accepted");
+                    prop_assert!(is_name(&name), "git accepts {:?}", name);
+                }
+                Ok(())
+            })
+            .unwrap();
+        counts.at_least(20, &["accepted", "refused"]);
+        counts.at_least(5, &["leading dash", "dots", "space", "control"]);
     }
 }
