@@ -63,8 +63,9 @@
 //! that replace `git merge` (the merge driver, the Node binding) diff with
 //! histogram, so for them every fallback already is `git merge`'s result.
 //!
-//! When no unit was added, deleted, moved or renamed on either side and the
-//! whole-file line merge is clean, that line merge is returned as is, so the
+//! When no unit was added, deleted, moved or renamed on either side, the
+//! whole-file line merge is clean and no definition both sides changed was
+//! caught by `entity_caught`, that line merge is returned as is, so the
 //! output is byte-identical to `git merge-file`; this path is reported as
 //! [`MergeStrategy::GitIdentical`] so `bench` can count it apart from real
 //! entity merges.
@@ -140,7 +141,8 @@ pub enum MergeStrategy {
     /// Merged entity by entity.
     Entity,
     /// Parsed into entities, found no structural change (no entity added,
-    /// deleted, moved or renamed), and git's line merge was clean, so its
+    /// deleted, moved or renamed), git's line merge was clean, and no
+    /// definition both sides changed was caught by `entity_caught`, so git's
     /// output was returned byte for byte.
     GitIdentical,
     /// Whole-file line-level merge, for the given reason.
@@ -708,10 +710,26 @@ fn entity_merge(
                 text,
             )
         };
+        // Both sides changed one definition's code: git may have applied one
+        // side's edit to a near-copy of code the other side moved out of it
+        // (bead yonk-okhc1). Only then is git's text checked further.
+        let both_changed = changes
+            .iter()
+            .any(|c| c.ours.change == Change::Modified && c.theirs.change == Change::Modified);
         if lm.is_clean()
             && mixed.is_empty()
             && !(validate::removes_names(&changes) && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
+            && !(both_changed
+                && entity_caught(
+                    &changes,
+                    [&b, &o, &t],
+                    src,
+                    &cores,
+                    &opts.line,
+                    &loose_kept,
+                    &lm.text,
+                ))
         {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.record(lang, &changes, [&b, &o, &t], src, &[]);
@@ -8835,6 +8853,86 @@ function defineGetter(obj, name, getter) {
         for (o, t) in [(&moved, &edited), (&edited, &moved)] {
             let r = run("m.py", &base, o, t);
             assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+        }
+    }
+
+    /// `d0`, `g` (when there is one) and `f`, one `step("x")` per line.
+    fn stub_file(path: &str, d0: &[&str], g: Option<&[&str]>, f: &[&str]) -> String {
+        let (head, open, indent, semi, end) = match path {
+            "m.ts" => ("function ", "() {", "  ", ";", "}\n"),
+            "m.py" => ("def ", "():", "    ", "", ""),
+            _ => ("func ", "() {", "\t", "", "}\n"),
+        };
+        let mut s = String::from(if path == "m.go" { "package p\n\n" } else { "" });
+        for (name, body) in [("d0", Some(d0)), ("g", g), ("f", Some(f))] {
+            let Some(body) = body else { continue };
+            s.push_str(&format!("{head}{name}{open}\n"));
+            for l in body {
+                s.push_str(&format!("{indent}step(\"{l}\"){semi}\n"));
+            }
+            s.push_str(&format!("{end}\n"));
+        }
+        s
+    }
+
+    /// Base, the mover's and the editor's version, and both applied: `f`'s
+    /// body moves into `d0` at `at`, leaving a stub; line `i` of `f` changes.
+    fn move_into_stub(path: &str, g: Option<&[&str]>, at: usize, i: usize) -> [String; 4] {
+        let f = ["f0", "f1", "f2", "f3", "f4", "f5"];
+        let mut new = f;
+        new[i] = "new";
+        let a = ["a0", "a1"];
+        let d0 = |body: &[&'static str]| [&a[..at], body, &a[at..]].concat();
+        [
+            stub_file(path, &a, g, &f),
+            stub_file(path, &d0(&f), g, &["stub"]),
+            stub_file(path, &a, g, &new),
+            stub_file(path, &d0(&new), g, &["stub"]),
+        ]
+    }
+
+    #[test]
+    fn edit_to_a_body_moved_into_another_function_never_lands_in_a_near_copy() {
+        // Found by the property test of yonk-eije: the move leaves a stub,
+        // so no definition is added, deleted or renamed, and git's line
+        // merge can put the edit in `g`, a near-copy of `f`.
+        let g = ["f0", "f1", "f2", "g0", "f4", "f5"];
+        for (path, must_go_wrong) in [("m.ts", true), ("m.py", true), ("m.go", false)] {
+            let mut wrong = 0;
+            for (at, i) in (0..=2).flat_map(|at| (0..=5).map(move |i| (at, i))) {
+                let [base, moved, edited, want] = move_into_stub(path, Some(&g), at, i);
+                for (o, t) in [(&moved, &edited), (&edited, &moved)] {
+                    let r = run(path, &base, o, t);
+                    if let MergeOutcome::Clean(got) = &r.outcome {
+                        assert_eq!(got, &want, "{path} at {at}, line {i}: {r:?}");
+                    }
+                    let git = line_only(&base, o, t);
+                    if git.is_clean() && git.text != want {
+                        wrong += 1;
+                        assert!(r.outcome.conflicts() > 0, "{path} at {at}, line {i}: {r:?}");
+                        assert_eq!(r.strategy, MergeStrategy::Entity);
+                        assert!(r.refused_clean, "{path} at {at}, line {i}: {r:?}");
+                    }
+                }
+            }
+            assert!(wrong > 0 || !must_go_wrong, "{path}: git is never wrong");
+        }
+    }
+
+    #[test]
+    fn edit_follows_a_body_moved_into_another_function() {
+        // No near-copy: git puts the edit in the moved body, and
+        // `moved::moved_edit` accepts that.
+        for path in ["m.ts", "m.py", "m.go"] {
+            for (at, i) in (0..=2).flat_map(|at| (1..=4).map(move |i| (at, i))) {
+                let [base, moved, edited, want] = move_into_stub(path, None, at, i);
+                for (o, t) in [(&moved, &edited), (&edited, &moved)] {
+                    let r = run(path, &base, o, t);
+                    let shown = format!("{path} at {at}, line {i}: {r:?}");
+                    assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{shown}");
+                    assert_eq!(r.strategy, MergeStrategy::GitIdentical, "{shown}");
+                }
+            }
         }
     }
 
