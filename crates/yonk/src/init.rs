@@ -1210,7 +1210,9 @@ fn snippet_span(text: &str) -> Option<(usize, usize)> {
 }
 
 /// `text` with the snippet present and current: replaced in place, or
-/// appended after a blank line.
+/// appended after a blank line. When `text` lacks a final newline the snippet
+/// starts on the very next line instead: the missing blank line is how
+/// [`remove_snippet`] knows to take that newline out again.
 fn install_snippet(text: &str, snippet: &str) -> String {
     if let Some((s, e)) = snippet_span(text) {
         return format!("{}{snippet}{}", &text[..s], &text[e..]);
@@ -1218,22 +1220,23 @@ fn install_snippet(text: &str, snippet: &str) -> String {
     let mut out = String::with_capacity(text.len() + snippet.len() + 2);
     out.push_str(text);
     if !out.is_empty() {
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
         out.push('\n');
     }
     out.push_str(snippet);
     out
 }
 
-/// `text` without the snippet (and the blank line `install_snippet` put before it).
+/// `text` without the snippet and the one newline `install_snippet` put before
+/// it: the blank line, or the end of a last line that had none. The latter is
+/// kept when text follows the block (it would join the line above) and when it
+/// is part of a CRLF (the file was converted; a stray `\r` would stay behind).
 fn remove_snippet(text: &str) -> String {
     let Some((s, e)) = snippet_span(text) else {
         return text.to_owned();
     };
     let before = &text[..s];
-    let before = if before.ends_with("\n\n") {
+    let ended_last_line = e == text.len() && before.ends_with('\n') && !before.ends_with("\r\n");
+    let before = if before.ends_with("\n\n") || ended_last_line {
         &before[..before.len() - 1]
     } else {
         before
@@ -2736,7 +2739,7 @@ mod tests {
         let s = "<!-- yonk: begin -->\nX\n<!-- yonk: end -->\n";
         let cases: &[(&str, &str, String)] = &[
             ("empty", "", s.to_owned()),
-            ("no newline", "a", format!("a\n\n{s}")),
+            ("no newline", "a", format!("a\n{s}")),
             ("trailing newline", "a\n", format!("a\n\n{s}")),
             (
                 "unterminated block is not ours",
@@ -2750,6 +2753,9 @@ mod tests {
         }
         assert_eq!(remove_snippet(&format!("a\n\n{s}")), "a\n");
         assert_eq!(remove_snippet(&format!("a\n\n{s}b\n")), "a\nb\n");
+        assert_eq!(remove_snippet(&format!("a\n{s}")), "a");
+        assert_eq!(remove_snippet(&format!("a\n{s}b\n")), "a\nb\n");
+        assert_eq!(remove_snippet(&format!("a\r\n{s}")), "a\r\n");
         assert_eq!(remove_snippet("no block\n"), "no block\n");
     }
 
@@ -3952,5 +3958,688 @@ mod tests {
         assert!(cli.init.orient_hook && !cli.init.agent);
         let cli = Cli::try_parse_from(["yonk", "--orient-hook", "--harness", "codex"]).unwrap();
         assert_eq!(cli.init.harnesses, [Harness::Codex]);
+    }
+
+    /// Undo restores what install found, on generated files.
+    ///
+    /// Left out of the generators, because nothing in the file records them:
+    /// containers the user had empty (`{"hooks":{}}`: undo drops them), files
+    /// with nothing but `version` or `$schema` (undo deletes them), a user's
+    /// own entry that carries a Yonk mark under an event Yonk uses (undo
+    /// removes it) and Markdown that ends in a lone `\r`.
+    mod property {
+        use super::*;
+        use proptest::{
+            prelude::*,
+            sample::{select, subsequence, Index},
+            test_runner::{Config, RngSeed, TestRunner},
+        };
+        use std::cell::Cell;
+
+        /// At least 256 cases (a few seconds in a debug build); a larger
+        /// `PROPTEST_CASES` raises it.
+        fn config() -> Config {
+            let env = Config::default();
+            Config {
+                cases: env.cases.max(256),
+                rng_seed: match env.rng_seed {
+                    RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                    fixed => fixed,
+                },
+                failure_persistence: None,
+                ..env
+            }
+        }
+
+        type Object = Map<String, Value>;
+        type Edit = fn(&mut Object) -> std::result::Result<bool, String>;
+
+        /// One JSON file `init` edits in place.
+        struct Kind {
+            file: &'static str,
+            /// The calls of the production closure, with `--orient-hook`.
+            add: Edit,
+            remove: Edit,
+            /// The containers `add` needs, and whether each is an array.
+            containers: &'static [(&'static [&'static str], bool)],
+        }
+
+        const GROUPED: &[(&[&str], bool)] = &[
+            (&["hooks"], false),
+            (&["hooks", "PreToolUse"], true),
+            (&["hooks", "PostToolUse"], true),
+            (&["hooks", "SessionStart"], true),
+            (&["hooks", "UserPromptSubmit"], true),
+        ];
+        const FLAT: &[(&[&str], bool)] = &[
+            (&["hooks"], false),
+            (&["hooks", "preToolUse"], true),
+            (&["hooks", "afterFileEdit"], true),
+        ];
+        const SERVERS: &[(&[&str], bool)] = &[(&["mcpServers"], false)];
+        const OPENCODE: &[(&[&str], bool)] = &[(&["instructions"], true), (&["mcp"], false)];
+
+        static KINDS: [Kind; 6] = [
+            Kind {
+                file: CLAUDE_SETTINGS,
+                add: |m| {
+                    let radar = add_claude_hook(m)?;
+                    let autoclaim = add_autoclaim_hook(m)?;
+                    let conflicts =
+                        add_hook(m, "PostToolUse", CONFLICT_HOOK_MARK, conflict_hook_group())?;
+                    let dupes = add_dupes_hook(m)?;
+                    let orient = add_hook(m, "SessionStart", ORIENT_MARK, orient_hook_group())?;
+                    let headsup = add_headsup(m, None, claude_headsup())?;
+                    Ok(radar || autoclaim || conflicts || dupes || orient || headsup)
+                },
+                remove: remove_claude_hooks,
+                containers: GROUPED,
+            },
+            Kind {
+                file: CODEX_HOOKS,
+                add: |m| {
+                    let hooks = add_codex_hooks(m)?;
+                    let headsup = add_headsup(m, None, codex_headsup())?;
+                    let orient =
+                        add_hook(m, "SessionStart", ORIENT_MARK, codex_orient_hook_group())?;
+                    Ok(hooks || headsup || orient)
+                },
+                remove: remove_codex_hooks,
+                containers: GROUPED,
+            },
+            Kind {
+                file: CURSOR_HOOKS,
+                add: add_cursor_hook,
+                remove: remove_cursor_hook,
+                containers: FLAT,
+            },
+            Kind {
+                file: ".mcp.json",
+                add: |m| add_entry(m, "mcpServers", "yonk", yonk_mcp_server()),
+                remove: |m| Ok(remove_entry(m, "mcpServers", "yonk")),
+                containers: SERVERS,
+            },
+            Kind {
+                file: ".cursor/mcp.json",
+                add: |m| add_entry(m, "mcpServers", "yonk", yonk_mcp_server()),
+                remove: |m| Ok(remove_entry(m, "mcpServers", "yonk")),
+                containers: SERVERS,
+            },
+            Kind {
+                file: "opencode.json",
+                add: |m| {
+                    let a = add_instruction(m)?;
+                    let b = add_entry(m, "mcp", "yonk", json!({ "type": "local" }))?;
+                    Ok(a || b)
+                },
+                remove: |m| {
+                    let a = remove_instruction(m);
+                    let b = remove_entry(m, "mcp", "yonk");
+                    Ok(a || b)
+                },
+                containers: OPENCODE,
+            },
+        ];
+
+        /// One value of `strategy` for every kind.
+        fn every<T: fmt::Debug>(
+            strategy: fn(&'static Kind) -> BoxedStrategy<T>,
+        ) -> Vec<BoxedStrategy<T>> {
+            KINDS.iter().map(strategy).collect()
+        }
+
+        /// The text of `m`; unlike `==` on maps, it shows the key order.
+        fn text(m: &Object) -> String {
+            serde_json::to_string(m).unwrap()
+        }
+
+        // --- Markdown -------------------------------------------------------
+
+        const LINES: [&str; 13] = [
+            "# Title",
+            "## Yonk",
+            "Some prose, naïve and long.",
+            "",
+            "",
+            "```bash",
+            "```",
+            "    indented",
+            "Mentions <!-- yonk: begin --> inline",
+            "<!-- yonk: begin",
+            "  <!-- yonk: begin (old) -->",
+            "<!-- yonk: end -->",
+            "<!-- other: end -->",
+        ];
+        const OLD_BLOCK: &str = "<!-- yonk: begin (v0) -->\n## Yonk\nold\n<!-- yonk: end -->";
+
+        fn cut_at(s: &str, at: &Index) -> String {
+            let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).chain([s.len()]).collect();
+            s[..*at.get(&ends)].to_owned()
+        }
+
+        fn markdown() -> impl Strategy<Value = String> {
+            let line = prop_oneof![
+                12 => select(&LINES[..]).prop_map(str::to_owned),
+                1 => Just(OLD_BLOCK.to_owned()),
+                1 => prop::collection::vec(any::<char>(), 0..6).prop_map(String::from_iter),
+            ];
+            let whole = (prop::collection::vec(line, 0..10), any::<[bool; 2]>()).prop_map(
+                |(lines, [crlf, ended])| {
+                    let mut s = lines.join("\n");
+                    if ended && !lines.is_empty() {
+                        s.push('\n');
+                    }
+                    if crlf {
+                        s = s.replace('\n', "\r\n");
+                    }
+                    s
+                },
+            );
+            let garbage = prop::collection::vec(any::<char>(), 0..40).prop_map(String::from_iter);
+            prop_oneof![
+                6 => whole.clone(),
+                2 => (whole, any::<Index>()).prop_map(|(s, at)| cut_at(&s, &at)),
+                1 => garbage,
+            ]
+            .prop_map(|mut s: String| {
+                // Known limit: the newline install adds after a lone `\r`
+                // makes a CRLF, which undo keeps.
+                while s.ends_with('\r') {
+                    s.pop();
+                }
+                s
+            })
+        }
+
+        fn has_stray_marker(t: &str) -> bool {
+            snippet_span(t).is_none()
+                && t.lines()
+                    .map(str::trim_start)
+                    .any(|l| l.starts_with(SNIPPET_BEGIN) || l.starts_with(SNIPPET_END))
+        }
+
+        // --- JSON -----------------------------------------------------------
+
+        /// Commands close to Yonk's own that are the user's.
+        const NEAR: [&str; 5] = [
+            "yonk check",
+            "yonk claim",
+            "./yonk-radar.sh",
+            "npm test",
+            "echo \"é\"\n",
+        ];
+        /// Yonk's own commands.
+        const OURS: [&str; 6] = [
+            "python3 .claude/hooks/yonk-radar.py",
+            "python3 .claude/hooks/yonk-headsup.py",
+            CONFLICT_HOOK_MARK,
+            "yonk claim --auto --from-hook",
+            DUPES_MARK,
+            ORIENT_COMMAND,
+        ];
+
+        fn hook(commands: &'static [&'static str]) -> BoxedStrategy<Value> {
+            (select(commands), prop::option::of(1u8..60))
+                .prop_map(|(command, timeout)| {
+                    let mut hook = json!({ "type": "command", "command": command });
+                    if let Some(t) = timeout {
+                        hook["timeout"] = json!(t);
+                    }
+                    hook
+                })
+                .boxed()
+        }
+
+        /// An entry of an event list: a matcher group, or for Cursor (`flat`)
+        /// the hook itself; now and then something Yonk does not know.
+        fn entry(flat: bool, commands: &'static [&'static str]) -> BoxedStrategy<Value> {
+            let known = if flat {
+                hook(commands)
+            } else {
+                prop::collection::vec(hook(commands), 0..3)
+                    .prop_map(|hooks| json!({ "matcher": "Bash", "hooks": hooks }))
+                    .boxed()
+            };
+            let odd = select(vec![
+                json!(7),
+                json!(null),
+                json!({ "matcher": "x" }),
+                json!([]),
+            ]);
+            prop_oneof![6 => known, 1 => odd].boxed()
+        }
+
+        /// A `hooks` section, `None` when no event was picked. Yonk's own
+        /// commands appear only under the stop event, which Yonk never edits.
+        fn hooks_section(flat: bool) -> BoxedStrategy<Option<Value>> {
+            let (events, stop): (&[&str], &str) = if flat {
+                (&["preToolUse", "afterFileEdit", "beforeReadFile"], "stop")
+            } else {
+                (
+                    &[
+                        "PreToolUse",
+                        "PostToolUse",
+                        "SessionStart",
+                        "UserPromptSubmit",
+                        "Notification",
+                    ],
+                    "Stop",
+                )
+            };
+            let list = move |event: &'static str, commands| {
+                prop::option::of(prop::collection::vec(entry(flat, commands), 1..4))
+                    .prop_map(move |l| (event, l))
+                    .boxed()
+            };
+            let mut lists: Vec<_> = events.iter().map(|e| list(e, &NEAR)).collect();
+            lists.push(list(stop, &OURS));
+            lists
+                .prop_shuffle()
+                .prop_map(|lists| {
+                    let map: Object = lists
+                        .into_iter()
+                        .filter_map(|(e, l)| Some((e.to_owned(), Value::Array(l?))))
+                        .collect();
+                    (!map.is_empty()).then_some(Value::Object(map))
+                })
+                .boxed()
+        }
+
+        fn servers_section() -> BoxedStrategy<Option<Value>> {
+            subsequence(vec!["zeta", "alpha", "yonk-dev", "Yonk"], 0..=4)
+                .prop_shuffle()
+                .prop_map(|names| {
+                    let map: Object = names
+                        .iter()
+                        .map(|n| ((*n).to_owned(), json!({ "command": n, "args": [] })))
+                        .collect();
+                    (!map.is_empty()).then_some(Value::Object(map))
+                })
+                .boxed()
+        }
+
+        fn instructions_section() -> BoxedStrategy<Option<Value>> {
+            let files = vec!["docs/x.md", ".opencode/yonk.md.bak", "yonk.md"];
+            subsequence(files, 0..=3)
+                .prop_map(|l| (!l.is_empty()).then(|| json!(l)))
+                .boxed()
+        }
+
+        /// Settings `init` can edit: keys it does not know (always at least
+        /// one) around the sections it does, each absent or not empty.
+        fn settings(kind: &'static Kind) -> BoxedStrategy<Object> {
+            let (sections, header) = match kind.containers[0].0[0] {
+                "hooks" if kind.file == CURSOR_HOOKS => (
+                    vec![("hooks", hooks_section(true))],
+                    Some(("version", json!(1))),
+                ),
+                "hooks" => (vec![("hooks", hooks_section(false))], None),
+                "mcpServers" => (vec![("mcpServers", servers_section())], None),
+                _ => (
+                    vec![
+                        ("instructions", instructions_section()),
+                        ("mcp", servers_section()),
+                    ],
+                    Some(("$schema", json!(OPENCODE_SCHEMA))),
+                ),
+            };
+            let sections: Vec<_> = sections
+                .into_iter()
+                .map(|(key, s)| s.prop_map(move |v| v.map(|v| (key, v))).boxed())
+                .collect();
+            let unknown = vec![
+                ("model", json!("opus")),
+                ("env", json!({ "Z": "1", "A": "2" })),
+                ("permissions", json!({ "allow": ["Bash(ls)"], "deny": [] })),
+                ("note", json!("é \"q\"\n\u{1}")),
+                ("nothing", json!(null)),
+                ("n", json!(-7)),
+            ];
+            (
+                any::<bool>(),
+                subsequence(unknown, 1..=4).prop_shuffle(),
+                any::<Index>(),
+                sections.prop_shuffle(),
+            )
+                .prop_map(move |(with_header, mut keys, split, sections)| {
+                    let after = keys.split_off(split.index(keys.len() + 1));
+                    header
+                        .clone()
+                        .filter(|_| with_header)
+                        .into_iter()
+                        .chain(keys)
+                        .chain(sections.into_iter().flatten())
+                        .chain(after)
+                        .map(|(k, v)| (k.to_owned(), v))
+                        .collect()
+                })
+                .boxed()
+        }
+
+        /// [`settings`] with one container Yonk needs of the wrong type.
+        fn broken(kind: &'static Kind) -> BoxedStrategy<Object> {
+            (settings(kind), select(kind.containers), 0usize..4)
+                .prop_map(|(mut m, (path, array), wrong)| {
+                    let other = if array { json!({}) } else { json!([]) };
+                    let wrong = [json!(null), json!(3), json!("text"), other][wrong].clone();
+                    let (last, parents) = path.split_last().unwrap();
+                    let mut at = &mut m;
+                    for key in parents {
+                        at = at
+                            .entry(*key)
+                            .or_insert_with(|| json!({}))
+                            .as_object_mut()
+                            .unwrap();
+                    }
+                    at.insert((*last).to_owned(), wrong);
+                    m
+                })
+                .boxed()
+        }
+
+        /// Any object, with keys and commands Yonk looks for in any place.
+        fn any_json() -> impl Strategy<Value = Object> {
+            let key = select(vec![
+                "hooks",
+                "PreToolUse",
+                "PostToolUse",
+                "SessionStart",
+                "preToolUse",
+                "afterFileEdit",
+                "command",
+                "mcpServers",
+                "mcp",
+                "yonk",
+                "instructions",
+                "version",
+            ]);
+            let object = move |value: BoxedStrategy<Value>| {
+                prop::collection::vec((key.clone(), value), 0..4)
+                    .prop_map(|l| l.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+            };
+            let leaf = prop_oneof![
+                Just(json!(null)),
+                any::<bool>().prop_map(Value::from),
+                any::<i8>().prop_map(Value::from),
+                select(&OURS[..]).prop_map(Value::from),
+                Just(json!(OPENCODE_INSTRUCTIONS)),
+                // What add leaves behind, so remove has something to find.
+                select(vec![claude_hook_group(), cursor_hook_entry()]),
+            ];
+            // Half of the time the shape Yonk reads: a section of lists or values.
+            let list = prop::collection::vec(leaf.clone(), 0..4).prop_map(Value::Array);
+            let name = select(vec!["PreToolUse", "SessionStart", "preToolUse", "yonk"]);
+            let entry = (name, prop_oneof![3 => list, 1 => leaf.clone()]);
+            let section = prop::collection::vec(entry, 0..4)
+                .prop_map(|l| l.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            let nested = leaf.prop_recursive(4, 24, 4, {
+                let object = object.clone();
+                move |inner| {
+                    prop_oneof![
+                        prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+                        object(inner.boxed()).prop_map(Value::Object),
+                    ]
+                }
+            });
+            let top = select(vec![
+                "hooks",
+                "mcpServers",
+                "mcp",
+                "instructions",
+                "version",
+            ]);
+            let value = prop_oneof![nested, section.prop_map(Value::Object)];
+            prop::collection::vec((top, value), 0..5)
+                .prop_map(|l| l.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+        }
+
+        /// The bytes of a settings file: good, broken, cut short or noise.
+        fn content(kind: &'static Kind) -> BoxedStrategy<Vec<u8>> {
+            let pretty = |m: &Object| serde_json::to_string_pretty(m).unwrap() + "\n";
+            prop_oneof![
+                4 => settings(kind).prop_map(move |m| pretty(&m).into_bytes()),
+                2 => broken(kind).prop_map(move |m| pretty(&m).into_bytes()),
+                1 => (settings(kind), any::<Index>())
+                    .prop_map(move |(m, at)| cut_at(&pretty(&m), &at).into_bytes()),
+                // Loses only the final newline: still good JSON.
+                1 => settings(kind).prop_map(move |m| pretty(&m).trim_end().into()),
+                1 => prop::collection::vec(any::<u8>(), 0..40),
+            ]
+            .boxed()
+        }
+
+        /// The object in `bytes`, if `init` can edit it.
+        fn editable(kind: &Kind, bytes: &[u8]) -> Option<Object> {
+            let m: Object = serde_json::from_slice(bytes).ok()?;
+            (kind.add)(&mut m.clone()).is_ok().then_some(m)
+        }
+
+        /// Installs or undoes every harness that edits a file in place.
+        fn run_harnesses(root: &Path, undo: bool) {
+            let mut run = Run {
+                root,
+                dry_run: false,
+                undo,
+                orient: true,
+                harness: None,
+                changes: Vec::new(),
+                skipped: Vec::new(),
+                notes: Vec::new(),
+            };
+            for step in [claude_code, codex, cursor, opencode] {
+                step(&mut run).unwrap();
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn snippet_round_trip(t in markdown()) {
+                let once = install_snippet(&t, assets::CODEX_SNIPPET);
+                prop_assert_eq!(&install_snippet(&once, assets::CODEX_SNIPPET), &once);
+                // A block that was there is replaced, so undo takes it out.
+                let want = if snippet_span(&t).is_none() { t.clone() } else { remove_snippet(&t) };
+                prop_assert_eq!(remove_snippet(&once), want);
+            }
+
+            #[test]
+            fn settings_round_trip(all in every(settings)) {
+                for (kind, original) in KINDS.iter().zip(all) {
+                    let mut m = original.clone();
+                    prop_assert_eq!((kind.add)(&mut m), Ok(true), "{}", kind.file);
+                    let added = text(&m);
+                    prop_assert_eq!((kind.add)(&mut m), Ok(false), "{}", kind.file);
+                    prop_assert_eq!(text(&m), added, "{}", kind.file);
+                    prop_assert_eq!((kind.remove)(&mut m), Ok(true), "{}", kind.file);
+                    prop_assert_eq!(text(&m), text(&original), "{}", kind.file);
+                    prop_assert_eq!((kind.remove)(&mut m), Ok(false), "{}", kind.file);
+                    prop_assert_eq!(text(&m), text(&original), "{}", kind.file);
+                }
+            }
+
+            /// What the user adds below Yonk's entries stays, in its place.
+            #[test]
+            fn later_entries_keep_their_order(all in every(settings)) {
+                for (kind, original) in KINDS.iter().zip(all) {
+                    let sections: Vec<&str> = kind
+                        .containers
+                        .iter()
+                        .filter(|(path, array)| !array && original.contains_key(path[0]))
+                        .map(|(path, _)| path[0])
+                        .collect();
+                    let append = |m: &mut Object| {
+                        for key in ["later", "last"] {
+                            for section in &sections {
+                                m[*section][key] = json!([1]);
+                            }
+                            m.insert(key.to_owned(), json!(1));
+                        }
+                    };
+                    let mut m = original.clone();
+                    prop_assert_eq!((kind.add)(&mut m), Ok(true), "{}", kind.file);
+                    append(&mut m);
+                    prop_assert_eq!((kind.remove)(&mut m), Ok(true), "{}", kind.file);
+                    let mut want = original;
+                    append(&mut want);
+                    prop_assert_eq!(text(&m), text(&want), "{}", kind.file);
+                }
+            }
+
+            #[test]
+            fn wrong_types_are_refused(all in every(broken)) {
+                for (kind, original) in KINDS.iter().zip(all) {
+                    let added = (kind.add)(&mut original.clone());
+                    prop_assert!(added.is_err(), "{}: {added:?}", kind.file);
+                    let mut m = original.clone();
+                    prop_assert_eq!((kind.remove)(&mut m), Ok(false), "{}", kind.file);
+                    prop_assert_eq!(text(&m), text(&original), "{}", kind.file);
+                }
+            }
+
+            #[test]
+            fn any_json_never_panics(original in any_json()) {
+                for kind in &KINDS {
+                    for edit in [kind.add, kind.remove] {
+                        let mut m = original.clone();
+                        if edit(&mut m) == Ok(false) {
+                            prop_assert_eq!(text(&m), text(&original), "{}", kind.file);
+                        }
+                    }
+                    let mut m = original.clone();
+                    if (kind.add)(&mut m).is_ok() {
+                        prop_assert_eq!((kind.add)(&mut m), Ok(false), "{}", kind.file);
+                    }
+                }
+            }
+        }
+
+        /// The same through the real steps, on disk.
+        #[test]
+        fn files_round_trip() {
+            let (_tmp, ctx) = sandbox();
+            let root = ctx.cwd.as_path();
+            let agents_md = markdown().prop_filter("has a block", |t| snippet_span(t).is_none());
+            TestRunner::new(config())
+                .run(&(every(content), agents_md), |(files, agents_md)| {
+                    for dir in [".claude", ".codex", ".cursor", ".opencode"] {
+                        let _ = std::fs::remove_dir_all(root.join(dir));
+                    }
+                    for (kind, bytes) in KINDS.iter().zip(&files) {
+                        write_file(&root.join(kind.file), bytes, false).unwrap();
+                    }
+                    write(&ctx, "AGENTS.md", &agents_md);
+
+                    run_harnesses(root, false);
+                    for (kind, bytes) in KINDS.iter().zip(&files) {
+                        let now = std::fs::read(root.join(kind.file)).unwrap();
+                        let changes = editable(kind, bytes).is_some();
+                        prop_assert_eq!(now != *bytes, changes, "{} after install", kind.file);
+                    }
+                    let installed = read(&ctx, "AGENTS.md").unwrap();
+                    prop_assert!(installed.starts_with(&agents_md));
+                    prop_assert!(installed.ends_with(assets::CODEX_SNIPPET));
+
+                    run_harnesses(root, true);
+                    for (kind, bytes) in KINDS.iter().zip(&files) {
+                        let now = std::fs::read(root.join(kind.file)).unwrap();
+                        match editable(kind, bytes) {
+                            // Edited files are written with a final newline.
+                            Some(m) if !bytes.ends_with(b"\n") => {
+                                let back: Object = serde_json::from_slice(&now).unwrap();
+                                prop_assert_eq!(text(&back), text(&m), "{}", kind.file);
+                            }
+                            _ => prop_assert_eq!(&now, bytes, "{} after undo", kind.file),
+                        }
+                    }
+                    // Undo deletes a file that held only whitespace.
+                    let want = (!agents_md.trim().is_empty()).then_some(agents_md);
+                    prop_assert_eq!(read(&ctx, "AGENTS.md"), want);
+                    Ok(())
+                })
+                .unwrap();
+        }
+
+        /// The properties above must not hold only because nothing is edited.
+        #[test]
+        fn generator_reaches_the_code() {
+            let add = |c: &Cell<u32>, yes: bool| c.set(c.get() + u32::from(yes));
+            let markdown_seen: [Cell<u32>; 5] = Default::default();
+            let any_seen: [Cell<u32>; 3] = Default::default();
+            let per_kind: [[Cell<u32>; 4]; KINDS.len()] = Default::default();
+            let all = (
+                markdown(),
+                every(settings),
+                every(broken),
+                every(content),
+                any_json(),
+            );
+            TestRunner::new(config())
+                .run(&all, |(t, good, bad, files, any)| {
+                    let block = snippet_span(&t).is_some();
+                    let shapes = [
+                        block,
+                        !block,
+                        has_stray_marker(&t),
+                        t.contains("\r\n"),
+                        !t.is_empty() && !t.ends_with('\n'),
+                    ];
+                    for (n, yes) in markdown_seen.iter().zip(shapes) {
+                        add(n, yes);
+                    }
+                    for (i, kind) in KINDS.iter().enumerate() {
+                        let [entries, refused, edited, left] = &per_kind[i];
+                        // User entries in a container Yonk adds to; `hooks` itself
+                        // may hold only events Yonk does not use.
+                        let filled = |(path, _): &(&[&str], bool)| {
+                            let first = good[i].get(path[0]);
+                            path[1..].iter().fold(first, |v, k| v?.get(k)).is_some()
+                        };
+                        let (_, own) = kind
+                            .containers
+                            .split_at(usize::from(kind.containers[0].0 == ["hooks"]));
+                        add(entries, own.iter().any(filled));
+                        add(refused, (kind.add)(&mut bad[i].clone()).is_err());
+                        let editable = editable(kind, &files[i]).is_some();
+                        add(edited, editable);
+                        add(left, !editable);
+                    }
+                    let tried = |edit: fn(&Kind) -> Edit| {
+                        KINDS
+                            .iter()
+                            .map(|k| edit(k)(&mut any.clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    let (added, removed) = (tried(|k| k.add), tried(|k| k.remove));
+                    add(&any_seen[0], added.contains(&Ok(true)));
+                    add(&any_seen[1], added.iter().any(|r| r.is_err()));
+                    add(&any_seen[2], removed.contains(&Ok(true)));
+                    Ok(())
+                })
+                .unwrap();
+            let markdown_names = [
+                "block",
+                "no block",
+                "stray marker",
+                "CRLF",
+                "no final newline",
+            ];
+            let any_names = ["any: added", "any: refused", "any: removed"];
+            let names = markdown_names.iter().chain(&any_names);
+            for (name, n) in names.zip(markdown_seen.iter().chain(&any_seen)) {
+                assert!(n.get() >= 20, "{name}: {}", n.get());
+            }
+            let columns = [
+                "user entries",
+                "refused",
+                "files edited",
+                "files left alone",
+            ];
+            for (kind, seen) in KINDS.iter().zip(&per_kind) {
+                for (what, n) in columns.iter().zip(seen) {
+                    assert!(n.get() >= 60, "{} {what}: {}", kind.file, n.get());
+                }
+            }
+        }
     }
 }
