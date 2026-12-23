@@ -284,21 +284,16 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
     let mut out: Vec<Item> = Vec::new();
     // Index into `out` of the class whose members may still follow.
     let mut open: Option<usize> = None;
-    // Braces the open Rust container's header left open.
-    let mut open_braces = 0;
-    // Braces the last member's header left open (a method split into arms).
-    let mut member_braces = 0;
+    // Braces that member's header left open, if it is split itself (a Rust
+    // method into its match's arms, a Java nested type).
+    let mut pending = 0;
     for (i, e) in entities.iter().enumerate() {
         match e.kind {
             EntityKind::Interstitial => continue,
             EntityKind::Method => {
                 if let Some(c) = open {
                     let class = &mut out[c];
-                    if let Some(short) = e
-                        .name
-                        .strip_prefix(class.name.as_str())
-                        .and_then(|rest| rest.strip_prefix('.'))
-                    {
+                    if let Some(short) = child_of(&class.name, &e.name) {
                         let mut member = item(lang, e, short, src, index);
                         if let Some(label) = src
                             .get(e.span.clone())
@@ -331,31 +326,46 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
                             extend(class, e.span.end, src, index);
                             continue;
                         }
-                        // An arm of a method's match (`run.Cmd::A`): the
-                        // method's range runs to its own closing brace.
-                        if let Some(method) = class.members.iter_mut().rev().find(|m| {
-                            short
-                                .strip_prefix(m.short.as_str())
-                                .is_some_and(|rest| rest.starts_with('.'))
-                        }) {
-                            let end = balanced_close(member_braces, entities.get(i + 1), src)
-                                .unwrap_or(e.span.end)
-                                .max(e.span.end);
-                            extend(method, end, src, index);
-                        } else {
-                            member_braces = src.get(e.span.clone()).map_or(0, depth);
+                        // The members this one is nested in, nearest first:
+                        // `run` for an arm `run.Cmd::A`, `B.C` and `B` for
+                        // `B.C.m`. Of a repeated name, only the latest.
+                        let mut chain = Vec::new();
+                        if nests_deep(lang) && short.contains('.') {
+                            let mut inner = short;
+                            for (k, m) in class.members.iter().enumerate().rev() {
+                                if child_of(&m.short, inner).is_some() {
+                                    chain.push(k);
+                                    inner = &m.short;
+                                }
+                            }
+                        }
+                        if chain.is_empty() {
+                            let split = nests_deep(lang) && opens(e, entities.get(i + 1));
+                            // Java's empty nested type ends before its closer.
+                            let empty = lang.name() == "java"
+                                && src
+                                    .get(e.span.clone())
+                                    .is_some_and(|t| t.trim_end().ends_with('{'));
+                            pending = if split || empty {
+                                header_braces(lang, EntityKind::Method)
+                            } else {
+                                0
+                            };
+                            chain.push(class.members.len());
                         }
                         class.members.push(member);
-                        let end = match class.kind {
-                            EntityKind::Class => closing_brace(entities.get(i + 1), src),
-                            // A Rust enum or struct (variants, fields) or a
-                            // function (its match's arms): up to the brace
-                            // that closes the header's last open one.
-                            _ => balanced_close(open_braces, entities.get(i + 1), src),
+                        let ends = closers(entities.get(i + 1), src, lang);
+                        let end_of = |braces: usize| {
+                            let end = braces.checked_sub(1).and_then(|k| ends.get(k));
+                            end.map_or(e.span.end, |&end| end.max(e.span.end))
+                        };
+                        for k in chain {
+                            if let Some(m) = class.members.get_mut(k) {
+                                extend(m, end_of(pending), src, index);
+                            }
                         }
-                        .unwrap_or(e.span.end)
-                        .max(e.span.end);
-                        extend(class, end, src, index);
+                        let end = end_of(pending + header_braces(lang, class.kind));
+                        extend(class, end.max(end_of(pending)), src, index);
                         continue;
                     }
                 }
@@ -363,11 +373,7 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
                 out.push(item(lang, e, &e.name, src, index));
             }
             EntityKind::Class => {
-                let mut class = item(lang, e, &e.name, src, index);
-                if let Some(end) = closing_brace(entities.get(i + 1), src) {
-                    extend(&mut class, end, src, index);
-                }
-                out.push(class);
+                out.push(item(lang, e, &e.name, src, index));
                 open = Some(out.len() - 1);
             }
             // A Go struct or interface split into members (`T.x`), up to
@@ -385,16 +391,63 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
                 extend(class, e.span.end, src, index);
             }
             kind => {
-                // A Rust enum, struct or function split into members (its
-                // variants, fields, or a match's arms) leaves braces open.
-                open_braces = src.get(e.span.clone()).map_or(0, depth);
-                let container = matches!(kind, EntityKind::Type | EntityKind::Function);
+                // A Go or Rust type, or a Rust function, split into members
+                // (fields, variants, a match's arms) has one right after it.
                 out.push(item(lang, e, &e.name, src, index));
-                open = (container && open_braces > 0).then(|| out.len() - 1);
+                let container = matches!(kind, EntityKind::Type | EntityKind::Function);
+                let next = entities.get(i + 1);
+                // A Go method `T.M` right after `type T int` isn't one.
+                let split = if lang.name() == "go" {
+                    next.is_some_and(|n| {
+                        n.kind == EntityKind::Type && go_member(out.last(), &n.name).is_some()
+                    })
+                } else {
+                    opens(e, next)
+                };
+                open = (container && split).then(|| out.len() - 1);
             }
         }
     }
     out
+}
+
+/// `name` without the `#n` the parser numbers a repeated key with. A private
+/// TS/JS member (`#x`) keeps its name.
+fn unnumbered(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((base, n))
+            if !base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            base
+        }
+        _ => name,
+    }
+}
+
+/// The part of `name` after `parent.`, if it is a member of `parent`. The
+/// members of a repeated container `Foo#2` are keyed `Foo.x`.
+fn child_of<'a>(parent: &str, name: &'a str) -> Option<&'a str> {
+    name.strip_prefix(unnumbered(parent))?.strip_prefix('.')
+}
+
+/// Whether `header` is split: its first member comes right after it.
+fn opens(header: &Entity, next: Option<&Entity>) -> bool {
+    next.is_some_and(|n| n.kind == EntityKind::Method && child_of(&header.name, &n.name).is_some())
+}
+
+/// Whether the parser splits a member of a class again (`Outer.Inner.m`).
+fn nests_deep(lang: Language) -> bool {
+    matches!(lang.name(), "java" | "python" | "rust")
+}
+
+/// Braces the header of a split container of `kind` leaves open. A Rust
+/// function split into arms opens its body and the match.
+fn header_braces(lang: Language, kind: EntityKind) -> usize {
+    match (lang.name(), kind) {
+        ("python", _) => 0,
+        ("rust", EntityKind::Function | EntityKind::Method) => 2,
+        _ => 1,
+    }
 }
 
 /// Whether `name` is a member (`Some(Some(member))`) or the closing brace
@@ -402,35 +455,174 @@ fn items(lang: Language, entities: &[Entity], src: &str, index: &LineIndex) -> V
 /// `T.member`... `T }`.
 fn go_member<'a>(open: Option<&Item>, name: &'a str) -> Option<Option<&'a str>> {
     let open = open.filter(|o| o.kind == EntityKind::Type)?;
-    match name.strip_prefix(open.name.as_str())? {
-        " }" => Some(None),
+    match name.strip_prefix(unnumbered(&open.name))? {
+        rest if unnumbered(rest) == " }" => Some(None),
         rest => rest.strip_prefix('.').map(Some),
     }
 }
 
-/// Opening minus closing braces in `t`.
-fn depth(t: &str) -> i64 {
-    t.bytes().fold(0, |d, b| match b {
-        b'{' => d + 1,
-        b'}' => d - 1,
-        _ => d,
-    })
-}
-
-/// The end of the line in `next` (an interstitial) where the `open` braces
-/// a container's header left open close again. `None` if they don't.
-fn balanced_close(mut open: i64, next: Option<&Entity>, src: &str) -> Option<usize> {
-    let next = next.filter(|n| n.kind == EntityKind::Interstitial)?;
-    let text = src.get(next.span.clone())?;
-    let mut pos = next.span.start;
-    for l in text.split_inclusive('\n') {
-        open += depth(l);
-        pos += l.len();
-        if open <= 0 {
-            return Some(pos);
+/// Line ends of the braces that `next` (the interstitial after a member)
+/// closes but didn't open, innermost first. Braces in comments, strings and
+/// character literals don't count.
+fn closers(next: Option<&Entity>, src: &str, lang: Language) -> Vec<usize> {
+    let mut ends = Vec::new();
+    if lang.name() == "python" {
+        return ends;
+    }
+    let Some(next) = next.filter(|n| n.kind == EntityKind::Interstitial) else {
+        return ends;
+    };
+    let text = src.get(next.span.clone()).unwrap_or("");
+    let b = text.as_bytes();
+    let (rust, java) = (lang.name() == "rust", lang.name() == "java");
+    // Depth relative to the start, and the lowest seen.
+    let (mut depth, mut low) = (0i64, 0i64);
+    // The depth inside each open `${` of a JS template string.
+    let mut templates: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while let Some(&c) = b.get(i) {
+        // Set where a template string's text starts or resumes.
+        let mut template = None;
+        i = match c {
+            b'/' if b.get(i + 1) == Some(&b'/') => line_end(b, i),
+            b'/' if b.get(i + 1) == Some(&b'*') => comment_end(b, i, rust),
+            b'"' if java && text[i..].starts_with("\"\"\"") => text_block_end(b, i),
+            b'\'' if rust => char_end(text, i),
+            b'"' | b'\'' => quote_end(b, i, rust),
+            b'r' if rust => raw_string_end(text, i).unwrap_or(i + 1),
+            b'`' if !rust && !java => {
+                template = Some(i + 1);
+                i + 1
+            }
+            b'{' => {
+                depth += 1;
+                i + 1
+            }
+            b'}' if templates.last() == Some(&depth) => {
+                templates.pop();
+                template = Some(i + 1);
+                i + 1
+            }
+            b'}' => {
+                depth -= 1;
+                if depth < low {
+                    low = depth;
+                    ends.push(next.span.start + line_end(b, i));
+                }
+                i + 1
+            }
+            _ => i + 1,
+        };
+        if let Some(from) = template {
+            let (end, code) = template_end(b, from);
+            if code {
+                templates.push(depth);
+            }
+            i = end;
         }
     }
-    None
+    ends
+}
+
+/// Just past the line holding byte `i`, its newline included.
+fn line_end(b: &[u8], i: usize) -> usize {
+    let rest = b.get(i..).unwrap_or_default();
+    i + rest
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(rest.len(), |n| n + 1)
+}
+
+/// Just past the block comment opened at `i`; Rust's `nest`.
+fn comment_end(b: &[u8], mut i: usize, nest: bool) -> usize {
+    let mut depth = 0;
+    while i < b.len() {
+        match b.get(i..i + 2) {
+            Some(b"/*") if nest || depth == 0 => {
+                depth += 1;
+                i += 2;
+            }
+            Some(b"*/") => {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Just past the string or character opened by the quote at `i`. Unless
+/// `multiline`, one left open stops at its line's end.
+fn quote_end(b: &[u8], i: usize, multiline: bool) -> usize {
+    let quote = b.get(i);
+    let mut i = i + 1;
+    while let Some(c) = b.get(i) {
+        match c {
+            b'\\' if b.get(i + 1..i + 3) == Some(b"\r\n") => i += 3,
+            b'\\' => i += 2,
+            b'\n' if !multiline => return i,
+            _ if Some(c) == quote => return i + 1,
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// Just past the Java text block (`"""`) opened at `i`.
+fn text_block_end(b: &[u8], i: usize) -> usize {
+    let mut i = i + 3;
+    while i < b.len() {
+        match b.get(i..i + 3) {
+            Some(b"\"\"\"") => return i + 3,
+            _ if b.get(i) == Some(&b'\\') => i += 2,
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// Just past the Rust character literal at the quote `i`, or past the quote
+/// alone if it starts a lifetime.
+fn char_end(text: &str, i: usize) -> usize {
+    let rest = &text[i + 1..];
+    match rest.chars().next() {
+        Some('\\') => quote_end(text.as_bytes(), i, false),
+        Some(c) if rest[c.len_utf8()..].starts_with('\'') => i + c.len_utf8() + 2,
+        _ => i + 1,
+    }
+}
+
+/// Just past the Rust raw string whose `r` is at `i`, if there is one.
+fn raw_string_end(text: &str, i: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let before = i.checked_sub(1).and_then(|p| b.get(p));
+    if before.is_some_and(|c| (c.is_ascii_alphanumeric() && !b"bc".contains(c)) || *c == b'_') {
+        return None;
+    }
+    let rest = &text[i + 1..];
+    let hashes = rest.len() - rest.trim_start_matches('#').len();
+    let body = rest[hashes..].strip_prefix('"')?;
+    let close = format!("\"{}", "#".repeat(hashes));
+    let end = body.find(&close).map_or(body.len(), |n| n + close.len());
+    Some(i + 1 + hashes + 1 + end)
+}
+
+/// Where a JS template string's text, read from `i`, stops, and whether that
+/// is at the code of a `${` (else past the closing backquote).
+fn template_end(b: &[u8], mut i: usize) -> (usize, bool) {
+    while let Some(c) = b.get(i) {
+        match c {
+            b'\\' => i += 2,
+            b'`' => return (i + 1, false),
+            b'$' if b.get(i + 1) == Some(&b'{') => return (i + 2, true),
+            _ => i += 1,
+        }
+    }
+    (b.len(), false)
 }
 
 /// Whether `t` is a non-empty line of only closers and separators.
@@ -469,23 +661,6 @@ fn suite_closers(next: Option<&Entity>, src: &str, levels: usize) -> Vec<usize> 
         }
     }
     out
-}
-
-/// The end of the first non-blank line of `next` when it is an interstitial
-/// starting with `}`: the class's closing brace.
-fn closing_brace(next: Option<&Entity>, src: &str) -> Option<usize> {
-    let next = next.filter(|n| n.kind == EntityKind::Interstitial)?;
-    let text = src.get(next.span.clone())?;
-    let mut pos = next.span.start;
-    for l in text.split_inclusive('\n') {
-        let t = l.trim();
-        if t.is_empty() {
-            pos += l.len();
-            continue;
-        }
-        return t.starts_with('}').then_some(pos + l.len());
-    }
-    None
 }
 
 fn extend(item: &mut Item, end: usize, src: &str, index: &LineIndex) {
@@ -753,6 +928,125 @@ mod tests {
         );
     }
 
+    /// A repeated container is keyed `Foo#2`, its members still `Foo.g`:
+    /// they belong to the second one, not to the top level.
+    #[test]
+    fn members_of_a_repeated_container_nest_under_it() {
+        for (path, src, want) in [
+            (
+                "a.rs",
+                "impl Foo {\n    fn f() {}\n}\n\nimpl Foo {\n    fn g() {}\n}\n",
+                "class Foo 1-3\n  method f 2-2\nclass Foo#2 5-7\n  method g 6-6\n",
+            ),
+            (
+                "a.ts",
+                "interface A {\n  x: number;\n}\ninterface A {\n  y: number;\n}\n",
+                "interface A 1-3\n  field x 2-2\ninterface A#2 4-6\n  field y 5-5\n",
+            ),
+            (
+                "a.py",
+                "class A:\n    x = 1\n\nclass A:\n    class B:\n        y = 1\n    class B:\n        z = 1\n",
+                "class A 1-2\n  method x 2-2\nclass A#2 4-8\n  method B 5-6\n  method B.y 6-6\n  method B#2 7-8\n  method B.z 8-8\n",
+            ),
+            (
+                "a.go",
+                "package p\n\ntype T struct {\n\tx int\n}\n\ntype T struct {\n\ty int\n}\n\nfunc (t T) M() {}\n",
+                "type T 3-5\n  type x 4-4\ntype T#2 7-9\n  type y 8-8\nmethod T.M 11-11\n",
+            ),
+        ] {
+            assert_eq!(render(path, src), want, "{path}");
+        }
+    }
+
+    /// Braces in comments and strings are text, not structure.
+    #[test]
+    fn braces_in_comments_do_not_change_nesting() {
+        for (path, src, want) in [
+            (
+                "a.rs",
+                "/// }\nenum E {\n    A,\n    // }\n}\n",
+                "type E 1-5\n  method A 3-3\n",
+            ),
+            (
+                "a.rs",
+                "fn run(c: C) {\n    match c {\n        C::A => {}\n        // } '\n    }\n    f('}', \"}\", r#\"}\"}\"#, b'\\'');\n    g::<'static>(/* } /* } */ } */);\n}\n",
+                "fn run 1-8\n  method C::A 3-3\n",
+            ),
+            (
+                "a.go",
+                "package p\n\n// }\ntype T struct {\n\tx int\n}\n\n// {\ntype U int\n\nfunc (u U) M() {}\n",
+                "type T 3-6\n  type x 5-5\ntype U 8-9\nmethod U.M 11-11\n",
+            ),
+            (
+                "a.ts",
+                "class A {\n  f = 1;\n  static { g(`}${h(\"}\")}}`); }\n  /* } */\n}\n",
+                "class A 1-5\n  method f 2-2\n",
+            ),
+            (
+                "A.java",
+                "class A {\n  int f;\n  static { g(\"\"\"\n    }\"\n    \"\"\", '}'); }\n}\n",
+                "class A 1-6\n  method f 2-2\n",
+            ),
+        ] {
+            assert_eq!(render(path, src), want, "{path}");
+        }
+    }
+
+    /// A last member that is split itself leaves two closers or more: each
+    /// container runs to its own.
+    #[test]
+    fn a_split_last_member_and_its_owner_end_at_their_own_closers() {
+        for (path, src, want) in [
+            (
+                "a.rs",
+                "impl A {\n    fn run(c: C) {\n        match c {\n            C::A => {}\n        }\n    }\n}\n",
+                "class A 1-7\n  method run 2-6\n  method run.C::A 4-4\n",
+            ),
+            (
+                "A.java",
+                "class A {\n  class B {\n    int x;\n  }\n}\n",
+                "class A 1-5\n  method B 2-4\n  method B.x 3-3\n",
+            ),
+            (
+                "A.java",
+                "class A {\n  class B {\n  }\n  class C {\n  }\n}\n",
+                "class A 1-6\n  method B 2-3\n  method C 4-5\n",
+            ),
+            (
+                "a.py",
+                "class A:\n    class B:\n        class C:\n            def m(self):\n                return 1\n",
+                "class A 1-5\n  method B 2-5\n  method B.C 3-5\n  method B.C.m 4-5\n",
+            ),
+        ] {
+            assert_eq!(render(path, src), want, "{path}");
+        }
+    }
+
+    /// The closer is the container's own: not the enclosing block's, and
+    /// not missed behind a comment.
+    #[test]
+    fn a_class_ends_at_its_own_closer() {
+        for (path, src, want) in [
+            (
+                "a.ts",
+                "if (x) {\n  class A {}\n}\n",
+                "class if (x)/A 2-2\n",
+            ),
+            (
+                "a.ts",
+                "if (x) {\n  class A {\n    m() {}\n  }\n}\n",
+                "class if (x)/A 2-4\n  method m 3-3\n",
+            ),
+            (
+                "a.ts",
+                "class A {\n  m() {}\n  // later\n}\n",
+                "class A 1-4\n  method m 2-2\n",
+            ),
+        ] {
+            assert_eq!(render(path, src), want, "{path}");
+        }
+    }
+
     #[test]
     fn line_index_counts_lines() {
         assert_eq!(LineIndex::new("").count, 0);
@@ -771,5 +1065,1182 @@ mod tests {
             render("a.py", "def f(:\n  pass\n"),
             "a.py: syntax error at line 1, 2 lines (no outline)\n"
         );
+    }
+}
+
+/// Property tests: a random file is rendered in every language together with
+/// the outline it must get.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::Index,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::collections::BTreeMap;
+
+    /// At least 256 cases, each in all six file types; a larger
+    /// `PROPTEST_CASES` raises it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    const EXTS: [&str; 6] = ["ts", "js", "py", "go", "java", "rs"];
+
+    /// One definition, before a language gives it a form.
+    #[derive(Debug, Clone)]
+    struct Def {
+        /// Picks the form (class, function, field...).
+        shape: u8,
+        /// Comment or decorator above it.
+        lead: u8,
+        /// What its body or value holds.
+        text: u8,
+        /// Signature over several lines.
+        wide: bool,
+        /// Blank line after it.
+        gap: bool,
+        /// Reuse the name of the container before it.
+        again: bool,
+        /// What stands between its last member and its closer.
+        tail: u8,
+        parts: Vec<Def>,
+    }
+
+    fn def(depth: usize) -> BoxedStrategy<Def> {
+        let parts = if depth == 0 {
+            Just(Vec::new()).boxed()
+        } else {
+            prop::collection::vec(def(depth - 1), 0..4).boxed()
+        };
+        let flags = (any::<bool>(), any::<bool>(), prop::bool::weighted(0.3));
+        (0u8..60, 0u8..6, 0u8..60, flags, 0u8..6, parts)
+            .prop_map(|(shape, lead, text, (wide, gap, again), tail, parts)| Def {
+                shape,
+                lead,
+                text,
+                wide,
+                gap,
+                again,
+                tail,
+                parts,
+            })
+            .boxed()
+    }
+
+    fn defs() -> impl Strategy<Value = Vec<Def>> {
+        prop::collection::vec(def(3), 1..6)
+    }
+
+    /// An outline line that must be there. `top`: not a member.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Want {
+        label: String,
+        name: String,
+        start: usize,
+        end: usize,
+        top: bool,
+    }
+
+    /// Text that would mislead a scan for brackets or quotes.
+    const NOISE: [&str; 5] = ["plain", "} close", "{ open {", "\" quote }", "it's ({["];
+
+    struct Page {
+        ext: &'static str,
+        text: String,
+        /// Lines written so far.
+        line: usize,
+        want: Vec<Want>,
+        /// Names of the containers so far, per owner.
+        containers: BTreeMap<String, Vec<String>>,
+        serial: usize,
+        /// Inside a definition that is listed whole.
+        whole: usize,
+        /// Names a Go method may take as its receiver, by declaration.
+        types: Vec<String>,
+        /// How often each shape was written.
+        seen: BTreeMap<&'static str, u32>,
+    }
+
+    fn page(ext: &'static str, defs: &[Def]) -> Page {
+        let mut p = Page {
+            ext,
+            text: String::new(),
+            line: 0,
+            want: Vec::new(),
+            containers: BTreeMap::new(),
+            serial: 0,
+            whole: 0,
+            types: Vec::new(),
+            seen: BTreeMap::new(),
+        };
+        match ext {
+            "go" => {
+                p.put(0, "package p");
+                p.put(0, "");
+                // Named up front, so a method can come before its type.
+                p.types = defs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| matches!(d.shape % 7, 1..=3))
+                    .map(|(k, _)| format!("T{k}"))
+                    .collect();
+            }
+            "java" => {
+                let at = p.begin("const", "package", true);
+                p.put(0, "package p;");
+                p.finish(at);
+            }
+            _ => {}
+        }
+        for (k, d) in defs.iter().enumerate() {
+            match ext {
+                "ts" | "js" => p.ecma(d),
+                "py" => p.python(d, 0, "", false),
+                "go" => p.go(d, k),
+                "java" => p.java(d),
+                _ => p.rust(d),
+            }
+            p.gap(d);
+        }
+        p
+    }
+
+    impl Page {
+        fn put(&mut self, indent: usize, s: &str) {
+            if !s.is_empty() {
+                self.text.push_str(&"    ".repeat(indent));
+                self.text.push_str(s);
+            }
+            self.text.push('\n');
+            self.line += 1;
+        }
+
+        fn mark(&mut self, shape: &'static str) {
+            *self.seen.entry(shape).or_default() += 1;
+        }
+
+        fn gap(&mut self, d: &Def) {
+            if d.gap {
+                self.put(0, "");
+            }
+        }
+
+        fn fresh(&mut self) -> String {
+            self.serial += 1;
+            format!("n{}", self.serial)
+        }
+
+        /// A container's name: a new one, or the last one of `owner` again.
+        fn container(&mut self, d: &Def, owner: &str) -> String {
+            let last = self.containers.get(owner).and_then(|c| c.last()).cloned();
+            let name = match last.filter(|_| d.again) {
+                Some(last) => {
+                    self.mark("repeated container");
+                    last
+                }
+                None => self.fresh(),
+            };
+            let names = self.containers.entry(owner.to_string()).or_default();
+            names.push(name.clone());
+            name
+        }
+
+        /// The definition starts on the next line.
+        fn begin(&mut self, label: &str, name: &str, top: bool) -> Option<usize> {
+            if self.whole > 0 {
+                return None;
+            }
+            self.want.push(Want {
+                label: label.to_string(),
+                name: name.to_string(),
+                start: self.line + 1,
+                end: 0,
+                top,
+            });
+            Some(self.want.len() - 1)
+        }
+
+        /// The definition ended on the last line written.
+        fn finish(&mut self, at: Option<usize>) {
+            if let Some(w) = at.and_then(|at| self.want.get_mut(at)) {
+                w.end = self.line;
+            }
+        }
+
+        fn comment(&mut self, indent: usize, k: u8, block: bool) {
+            let noise = NOISE[usize::from(k) % NOISE.len()];
+            if noise.contains(['{', '}']) {
+                self.mark("bracket in comment");
+            }
+            let s = match self.ext {
+                "py" => format!("# {noise}"),
+                _ if block => format!("/* {noise} */"),
+                "rs" if k % 2 == 0 => format!("/// {noise}"),
+                _ => format!("// {noise}"),
+            };
+            self.put(indent, &s);
+        }
+
+        /// What stands above a definition, then its start: an attached
+        /// comment or decorator is its first line, a comment followed by a
+        /// blank line isn't. `bare`: no comment fits here.
+        fn lead(
+            &mut self,
+            d: &Def,
+            indent: usize,
+            (label, name, top): (&str, &str, bool),
+            decorate: bool,
+            bare: bool,
+        ) -> Option<usize> {
+            if d.lead == 3 && !bare {
+                self.comment(indent, d.text, false);
+                self.put(0, "");
+                self.mark("detached comment");
+            }
+            let at = self.begin(label, name, top);
+            if matches!(d.lead, 2 | 5) && !bare {
+                self.comment(indent, d.text, d.tail % 2 == 1);
+                self.mark("attached comment");
+            }
+            if matches!(d.lead, 4 | 5) && decorate {
+                self.put(
+                    indent,
+                    match self.ext {
+                        "java" => "@Dec(\"}\")",
+                        "rs" => "#[doc = \"{\"]",
+                        _ => "@dec(\"}{{\")",
+                    },
+                );
+                self.mark("decorator");
+            }
+            at
+        }
+
+        /// Statements of a body.
+        fn body(&mut self, indent: usize, k: u8) {
+            let k = usize::from(k) % 5;
+            if k == 1 || k >= 3 {
+                self.mark("brace in string");
+            }
+            let lines: &[&str] = match (self.ext, k) {
+                ("py", 0) => &["pass"],
+                ("py", 1) => &["s = \"}{{\"", "return s"],
+                ("py", 2) => &["# } \"", "return 1"],
+                ("py", 3) => &["if a:", "    b('{')"],
+                ("py", _) => &["return \"\"\"{", "}}\"\"\""],
+                (_, 0) => &[],
+                (_, 2) => &["// } \"", "f();"],
+                ("go", 1) => &["s := \"}{{\"", "_ = s"],
+                ("go", 3) => &["if a {", "    b(`{`)", "}"],
+                ("go", _) => &["_ = '{'"],
+                ("java", 1) => &["String s = \"}{{\";"],
+                ("java", 3) => &["if (a) {", "    b(\"\"\"", "    }\" {", "    \"\"\");", "}"],
+                ("java", _) => &["char c = '\"', d = '}';"],
+                ("rs", 1) => &["let s = \"}{{\";"],
+                ("rs", 3) => &["if a {", "    b::<'static>('{', b'}');", "}"],
+                ("rs", _) => &["let r = r#\"}\"{\"#;"],
+                (_, 1) => &["const s = \"}{{\";"],
+                (_, 3) => &["if (a) {", "    b(`}${c(\"{\") + `}`}{`);", "}"],
+                _ => &["const r = '{\"';"],
+            };
+            for l in lines {
+                self.put(indent, l);
+            }
+        }
+
+        /// A signature, `before(...)after`, over one line or several.
+        fn signature(&mut self, d: &Def, indent: usize, before: &str, after: &str) {
+            if !d.wide {
+                self.put(indent, &format!("{before}(){after}"));
+                return;
+            }
+            self.mark("multi-line signature");
+            self.put(indent, &format!("{before}("));
+            let (a, b) = match self.ext {
+                "ts" => ("a: string,", "b: { c: string },"),
+                "go" => ("a int,", "b struct{},"),
+                "java" => ("int a,", "String b"),
+                "rs" => ("a: u8,", "b: &'static str,"),
+                _ => ("a,", "b,"),
+            };
+            self.put(indent + 1, a);
+            self.put(indent + 1, b);
+            self.put(indent, &format!("){after}"));
+        }
+
+        /// A function or method with its body.
+        fn callable(&mut self, d: &Def, indent: usize, before: &str) {
+            if self.ext == "py" {
+                self.signature(d, indent, before, ":");
+                self.body(indent + 1, d.text);
+            } else if d.text % 5 == 0 && !d.wide {
+                self.put(indent, &format!("{before}() {{}}"));
+            } else {
+                self.signature(d, indent, before, " {");
+                self.body(indent + 1, d.text);
+                self.put(indent, "}");
+            }
+        }
+
+        /// What stands between the last member and the closer.
+        fn tail(&mut self, d: &Def, indent: usize, block_ok: bool) {
+            match d.tail {
+                2 | 3 => {
+                    if d.tail == 3 {
+                        self.put(0, "");
+                    }
+                    // Odd: never a Rust doc comment, which needs an item.
+                    self.comment(indent, d.text | 1, false);
+                    self.mark("comment before closer");
+                }
+                4 if block_ok => {
+                    self.put(indent, "static {");
+                    self.body(indent + 1, d.text);
+                    self.put(indent, "}");
+                    self.mark("static block before closer");
+                }
+                5 => self.comment(indent, d.text, true),
+                _ => {}
+            }
+        }
+
+        fn ecma(&mut self, d: &Def) {
+            let ts = self.ext == "ts";
+            match d.shape % if ts { 9 } else { 5 } {
+                0 => {
+                    let n = self.fresh();
+                    let at = self.lead(d, 0, ("fn", &n, true), false, false);
+                    self.callable(d, 0, &format!("function {n}"));
+                    self.finish(at);
+                    self.mark("function");
+                }
+                1 => {
+                    let n = self.fresh();
+                    let at = self.lead(d, 0, ("const", &n, true), false, false);
+                    self.put(0, &format!("const {n} = \"}}{{{{\";"));
+                    self.finish(at);
+                    self.mark("constant");
+                }
+                2 => {
+                    let owner = format!("if (x{})", self.serial);
+                    self.put(0, &format!("{owner} {{"));
+                    self.ecma_class(d, 1, &format!("{owner}/"));
+                    self.put(0, "}");
+                    self.mark("class in a block");
+                }
+                3 | 4 => self.ecma_class(d, 0, ""),
+                k => self.ts_type(d, k),
+            }
+        }
+
+        fn ecma_class(&mut self, d: &Def, indent: usize, scope: &str) {
+            let n = self.container(d, scope);
+            let full = format!("{scope}{n}");
+            let at = self.lead(d, indent, ("class", &full, true), true, false);
+            if d.wide {
+                self.put(indent, &format!("class {n}"));
+                self.put(indent + 1, "extends B {");
+            } else {
+                self.put(indent, &format!("class {n} {{"));
+            }
+            for m in &d.parts {
+                let n = self.fresh();
+                let key = format!("{full}.{n}");
+                let at = self.lead(m, indent + 1, ("method", &key, false), true, false);
+                match m.shape % 4 {
+                    0 => self.put(indent + 1, &format!("{n} = \"}}{{{{\";")),
+                    1 => {
+                        // Not split: one member, whatever it holds.
+                        self.put(indent + 1, &format!("{n} = class {{"));
+                        for f in &m.parts {
+                            self.callable(f, indent + 2, "f");
+                        }
+                        self.put(indent + 1, "};");
+                        self.mark("nested class");
+                    }
+                    _ => self.callable(m, indent + 1, &n),
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, indent + 1, true);
+            self.put(indent, "}");
+            self.finish(at);
+            self.mark(if d.parts.is_empty() {
+                "empty class"
+            } else {
+                "class"
+            });
+        }
+
+        fn ts_type(&mut self, d: &Def, k: u8) {
+            let n = self.container(d, "");
+            let (label, head, close) = match k {
+                5 | 6 => ("interface", format!("interface {n} {{"), "}"),
+                7 => ("enum", format!("enum {n} {{"), "}"),
+                _ => ("type", format!("type {n} = {{"), "};"),
+            };
+            let at = self.lead(d, 0, (label, &n, true), false, false);
+            self.put(0, &head);
+            for m in &d.parts {
+                let f = self.fresh();
+                let key = format!("{n}.{f}");
+                let kind = match m.shape % 2 {
+                    _ if label == "enum" => "member",
+                    0 => "field",
+                    _ => "method",
+                };
+                let at = self.lead(m, 1, (kind, &key, false), false, false);
+                match kind {
+                    "member" => self.put(1, &format!("{f} = \"}}{{{{\",")),
+                    "field" => self.put(1, &format!("{f}: \"}}{{{{\";")),
+                    _ => self.signature(m, 1, &f, ": void;"),
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, 1, false);
+            self.put(0, close);
+            self.finish(at);
+            self.mark(label_shape(label));
+        }
+
+        fn python(&mut self, d: &Def, indent: usize, owner: &str, first: bool) {
+            let top = owner.is_empty();
+            let key = |n: &str| match owner {
+                "" => n.to_string(),
+                _ => format!("{owner}.{n}"),
+            };
+            match d.shape % 5 {
+                0 => {
+                    let n = self.fresh();
+                    let label = if top { "const" } else { "method" };
+                    let at = self.lead(d, indent, (label, &key(&n), top), false, first);
+                    self.put(indent, &format!("{n} = \"}}{{{{\""));
+                    self.finish(at);
+                    self.mark("constant");
+                }
+                1 | 2 => {
+                    let n = self.fresh();
+                    let label = if top { "fn" } else { "method" };
+                    let at = self.lead(d, indent, (label, &key(&n), top), true, first);
+                    self.callable(d, indent, &format!("def {n}"));
+                    self.finish(at);
+                    self.mark("function");
+                }
+                _ => {
+                    let n = self.container(d, owner);
+                    let full = key(&n);
+                    let label = if top { "class" } else { "method" };
+                    let at = self.lead(d, indent, (label, &full, top), true, first);
+                    if d.wide {
+                        self.signature(d, indent, &format!("class {n}"), ":");
+                    } else {
+                        self.put(indent, &format!("class {n}:"));
+                    }
+                    if d.parts.is_empty() {
+                        self.put(indent + 1, "pass");
+                    }
+                    for (i, m) in d.parts.iter().enumerate() {
+                        self.python(m, indent + 1, &full, i == 0);
+                        // A blank line after the last member is outside.
+                        if i + 1 < d.parts.len() {
+                            self.gap(m);
+                        }
+                    }
+                    self.finish(at);
+                    self.mark(match full.matches('.').count() {
+                        0 => "class",
+                        1 => "nested class",
+                        _ => "class nested twice",
+                    });
+                }
+            }
+        }
+
+        fn go(&mut self, d: &Def, k: usize) {
+            let n = self.fresh();
+            match d.shape % 7 {
+                0 => {
+                    let at = self.lead(d, 0, ("fn", &n, true), false, false);
+                    self.callable(d, 0, &format!("func {n}"));
+                    self.finish(at);
+                    self.mark("function");
+                }
+                4 => {
+                    let at = self.lead(d, 0, ("const", &n, true), false, false);
+                    self.put(0, &format!("const {n} = \"}}{{{{\""));
+                    self.finish(at);
+                    self.mark("constant");
+                }
+                5 | 6 => {
+                    let at = usize::from(d.text) % self.types.len().max(1);
+                    let own = self.types.get(at).cloned();
+                    let recv = own.unwrap_or_else(|| "Elsewhere".to_string());
+                    match recv[1..].parse::<usize>() {
+                        Ok(t) if t < k => self.mark("receiver after its type"),
+                        Ok(_) => self.mark("receiver before its type"),
+                        Err(_) => {}
+                    }
+                    let at =
+                        self.lead(d, 0, ("method", &format!("{recv}.{n}"), true), false, false);
+                    let star = if d.again { "*" } else { "" };
+                    self.callable(d, 0, &format!("func (r {star}{recv}) {n}"));
+                    self.finish(at);
+                }
+                s => {
+                    let mut n = format!("T{k}");
+                    if s == 3 {
+                        let at = self.lead(d, 0, ("type", &n, true), false, false);
+                        self.put(0, &format!("type {n} struct{{}}"));
+                        self.finish(at);
+                        self.mark("one-line type");
+                        return;
+                    }
+                    let last = self.containers.get("").and_then(|c| c.last()).cloned();
+                    if let Some(last) = last.filter(|_| d.again) {
+                        self.mark("repeated container");
+                        n = last;
+                    }
+                    let names = self.containers.entry(String::new()).or_default();
+                    names.push(n.clone());
+                    let at = self.lead(d, 0, ("type", &n, true), false, false);
+                    let word = if s == 1 { "struct" } else { "interface" };
+                    self.put(0, &format!("type {n} {word} {{"));
+                    for m in &d.parts {
+                        let f = self.fresh();
+                        let key = format!("{n}.{f}");
+                        let at = self.lead(m, 1, ("type", &key, false), false, false);
+                        match s {
+                            1 if m.wide => {
+                                self.put(1, &format!("{f} struct {{"));
+                                self.put(2, "x int `json:\"}\"`");
+                                self.put(1, "}");
+                            }
+                            1 => self.put(1, &format!("{f} string `json:\"{{\"`")),
+                            _ => self.signature(m, 1, &f, ""),
+                        }
+                        self.finish(at);
+                        self.gap(m);
+                    }
+                    self.tail(d, 1, false);
+                    self.put(0, "}");
+                    self.finish(at);
+                    self.mark(if s == 1 { "struct" } else { "interface" });
+                }
+            }
+        }
+
+        fn java(&mut self, d: &Def) {
+            match d.shape % 5 {
+                0 => {
+                    let n = self.container(d, "");
+                    let at = self.lead(d, 0, ("class", &n, true), true, false);
+                    self.put(0, &format!("enum {n} {{"));
+                    for (i, m) in d.parts.iter().enumerate() {
+                        let f = self.fresh();
+                        let key = format!("{n}.{f}");
+                        let at = self.lead(m, 1, ("method", &key, false), true, false);
+                        let end = if i + 1 < d.parts.len() { ',' } else { ';' };
+                        self.put(1, &format!("{f}(\"}}{{{{\"){end}"));
+                        self.finish(at);
+                        self.gap(m);
+                    }
+                    self.tail(d, 1, false);
+                    self.put(0, "}");
+                    self.finish(at);
+                    self.mark("enum");
+                }
+                1 => {
+                    let n = self.container(d, "");
+                    let at = self.lead(d, 0, ("class", &n, true), true, false);
+                    self.put(0, &format!("interface {n} {{"));
+                    for m in &d.parts {
+                        let f = self.fresh();
+                        let key = format!("{n}.{f}");
+                        let at = self.lead(m, 1, ("method", &key, false), true, false);
+                        self.signature(m, 1, &format!("void {f}"), ";");
+                        self.finish(at);
+                        self.gap(m);
+                    }
+                    self.tail(d, 1, false);
+                    self.put(0, "}");
+                    self.finish(at);
+                    self.mark("interface");
+                }
+                _ => self.java_class(d, 0, ""),
+            }
+        }
+
+        fn java_class(&mut self, d: &Def, indent: usize, owner: &str) {
+            let top = owner.is_empty();
+            let n = self.container(d, owner);
+            let full = if top {
+                n.clone()
+            } else {
+                format!("{owner}.{n}")
+            };
+            let label = if top { "class" } else { "method" };
+            let at = self.lead(d, indent, (label, &full, top), true, false);
+            // A class nested twice is listed whole.
+            let whole = usize::from(indent >= 2);
+            self.whole += whole;
+            if d.wide {
+                self.put(indent, &format!("class {n}"));
+                self.put(indent + 1, "extends B {");
+            } else {
+                self.put(indent, &format!("class {n} {{"));
+            }
+            for m in &d.parts {
+                if m.shape % 3 == 2 {
+                    self.java_class(m, indent + 1, &full);
+                    self.gap(m);
+                    continue;
+                }
+                let f = self.fresh();
+                let key = format!("{full}.{f}");
+                let at = self.lead(m, indent + 1, ("method", &key, false), true, false);
+                if m.shape % 3 == 0 {
+                    self.put(indent + 1, &format!("String {f} = \"}}{{{{\";"));
+                } else {
+                    self.callable(m, indent + 1, &format!("void {f}"));
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, indent + 1, true);
+            self.put(indent, "}");
+            self.whole -= whole;
+            self.finish(at);
+            self.mark(match (indent, d.parts.is_empty()) {
+                (0, _) => "class",
+                (1, true) => "empty nested class",
+                (1, false) => "nested class",
+                _ => "class nested twice",
+            });
+        }
+
+        fn rust(&mut self, d: &Def) {
+            let (label, word) = match d.shape % 9 {
+                0 => {
+                    let n = self.fresh();
+                    let at = self.lead(d, 0, ("fn", &n, true), true, false);
+                    self.callable(d, 0, &format!("fn {n}"));
+                    self.finish(at);
+                    self.mark("function");
+                    return;
+                }
+                1 => {
+                    let n = self.container(d, "");
+                    let at = self.lead(d, 0, ("fn", &n, true), true, false);
+                    self.rust_arms(d, 0, &n);
+                    self.finish(at);
+                    return;
+                }
+                2 => {
+                    let n = self.fresh();
+                    let at = self.lead(d, 0, ("const", &n, true), true, false);
+                    self.put(0, &format!("const {n}: &str = \"}}{{{{\";"));
+                    self.finish(at);
+                    self.mark("constant");
+                    return;
+                }
+                3 => ("type", "struct"),
+                4 => ("type", "enum"),
+                5 => ("class", "trait"),
+                6 => ("class", "mod"),
+                _ => ("class", "impl"),
+            };
+            let n = self.container(d, "");
+            let at = self.lead(d, 0, (label, &n, true), true, false);
+            if d.wide && word != "mod" {
+                self.put(0, &format!("{word} {n}"));
+                self.put(0, "where");
+                self.put(1, "[u8; { 1 }]: Sized,");
+                self.put(0, "{");
+            } else {
+                self.put(0, &format!("{word} {n} {{"));
+            }
+            for m in &d.parts {
+                let f = self.fresh();
+                let (f, key) = match (word, m.shape % 3) {
+                    ("struct", _) => (f.clone(), format!("{n}.field {f}")),
+                    ("mod", 0) => (f.clone(), format!("{n}.mod {f}")),
+                    _ => (f.clone(), format!("{n}.{f}")),
+                };
+                let at = self.lead(m, 1, ("method", &key, false), true, false);
+                match (word, m.shape % 3) {
+                    ("struct", _) => self.put(1, &format!("{f}: [u8; {{ 1 }}],")),
+                    ("enum", _) if m.wide => {
+                        self.put(1, &format!("{f} {{"));
+                        self.put(2, "a: u8,");
+                        self.put(1, "},");
+                    }
+                    ("enum", _) => self.put(1, &format!("{f}(u8),")),
+                    ("mod", 0) => {
+                        self.put(1, &format!("mod {f} {{"));
+                        self.callable(m, 2, "fn f");
+                        self.put(1, "}");
+                    }
+                    ("trait", 0) => self.signature(m, 1, &format!("fn {f}"), ";"),
+                    ("impl", 0) => self.rust_arms(m, 1, &key),
+                    ("impl", 1) => self.put(1, &format!("const {f}: char = '}}';")),
+                    _ => self.callable(m, 1, &format!("fn {f}")),
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, 1, false);
+            self.put(0, "}");
+            self.finish(at);
+            self.mark(match word {
+                "struct" => "struct",
+                "enum" => "enum",
+                "trait" => "trait",
+                "mod" => "mod",
+                _ => "impl",
+            });
+        }
+
+        /// A function `key` that dispatches on a `match`, split into its arms.
+        fn rust_arms(&mut self, d: &Def, indent: usize, key: &str) {
+            let n = key.rsplit('.').next().unwrap_or(key);
+            self.signature(d, indent, &format!("fn {n}"), " {");
+            self.put(indent + 1, "match c {");
+            for m in &d.parts {
+                let v = self.fresh();
+                let arm = format!("{key}.E::{v}");
+                let at = self.lead(m, indent + 2, ("method", &arm, false), true, false);
+                if m.wide {
+                    self.put(indent + 2, &format!("E::{v} {{ .. }} => {{"));
+                    self.body(indent + 3, m.text);
+                    self.put(indent + 2, "}");
+                } else {
+                    self.put(indent + 2, &format!("E::{v} => \"}}{{{{\","));
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, indent + 2, false);
+            self.put(indent + 1, "}");
+            self.body(indent + 1, d.text);
+            self.put(indent, "}");
+            if !d.parts.is_empty() {
+                self.mark(if indent == 0 {
+                    "function with arms"
+                } else {
+                    "method with arms"
+                });
+            }
+        }
+    }
+
+    fn label_shape(label: &str) -> &'static str {
+        match label {
+            "interface" => "interface",
+            "enum" => "enum",
+            _ => "object type",
+        }
+    }
+
+    fn outline_of(ext: &str, src: &str) -> Outline {
+        outline(Language::from_path(Path::new(&format!("a.{ext}"))), src)
+    }
+
+    fn entities(ext: &str, src: &str) -> Result<Vec<Item>, TestCaseError> {
+        match outline_of(ext, src) {
+            Outline::Entities { items, .. } => Ok(items),
+            other => Err(TestCaseError::fail(format!("{ext}: {other:?}\n{src}"))),
+        }
+    }
+
+    /// `name` without the number of a repeated key; no generated name has
+    /// a `#` of its own.
+    fn plain(name: &str) -> &str {
+        name.split('#').next().unwrap_or(name)
+    }
+
+    /// `items` as the lines they print, in order.
+    fn listed(items: &[Item]) -> Vec<Want> {
+        let want = |i: &Item, top| Want {
+            label: i.label.to_string(),
+            name: plain(&i.name).to_string(),
+            start: i.start,
+            end: i.end,
+            top,
+        };
+        let mut out = Vec::new();
+        for i in items {
+            out.push(want(i, true));
+            out.extend(i.members.iter().map(|m| want(m, false)));
+        }
+        out
+    }
+
+    /// Members lie in their container, a dotted member in the one it is
+    /// nested in, and other siblings follow each other. With `strict`, they
+    /// share no line; else at most the one where they meet.
+    fn check_ranges(items: &[Item], strict: bool) -> Result<(), String> {
+        fn siblings(items: &[Item], strict: bool) -> Result<(), String> {
+            // The items the current one may be nested in, outermost first.
+            let mut stack: Vec<&Item> = Vec::new();
+            for i in items {
+                if i.start > i.end {
+                    return Err(format!("backwards: {i:?}"));
+                }
+                while let Some(o) = stack.last() {
+                    let nested = i.short.starts_with(&format!("{}.", plain(&o.short)));
+                    if nested {
+                        if i.start < o.start || i.end > o.end {
+                            return Err(format!("{} leaves {}", i.name, o.name));
+                        }
+                        break;
+                    }
+                    if i.start < o.end + usize::from(strict) {
+                        return Err(format!("{} overlaps {}", i.name, o.name));
+                    }
+                    stack.pop();
+                }
+                stack.push(i);
+            }
+            Ok(())
+        }
+        // Top-level items never nest (a Go method `T.M` stands beside `T`).
+        for w in items.windows(2) {
+            if w[1].start < w[0].end + usize::from(strict) {
+                return Err(format!("{} overlaps {}", w[1].name, w[0].name));
+            }
+        }
+        for i in items {
+            siblings(&i.members, strict)?;
+            for m in &i.members {
+                if m.start < i.start || m.end > i.end || !m.members.is_empty() {
+                    return Err(format!("{} leaves {}", m.name, i.name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The file cut before the brace that closes its last definition, if it
+    /// ends in one.
+    fn without_last_brace(src: &str) -> Option<&str> {
+        let body = src.trim_end().trim_end_matches(';');
+        body.strip_suffix('}')
+    }
+
+    /// Damage to a file; any result may or may not still parse.
+    #[derive(Debug, Clone)]
+    enum Damage {
+        Cut(Index),
+        Drop(Index, usize),
+        Move(Index, usize, Index),
+        Insert(Index, String),
+        Crlf,
+        NoNewline,
+        Replace(String),
+    }
+
+    fn damage() -> impl Strategy<Value = Damage> {
+        let bits = "[{}()\"'`/*#\\\\\n\r\t :;,.$@=a-c0é\u{1f980}\u{2028}]{1,6}";
+        prop_oneof![
+            4 => any::<Index>().prop_map(Damage::Cut),
+            3 => (any::<Index>(), 1usize..4).prop_map(|(a, n)| Damage::Drop(a, n)),
+            3 => (any::<Index>(), 1usize..6, any::<Index>())
+                .prop_map(|(a, n, b)| Damage::Move(a, n, b)),
+            3 => (any::<Index>(), bits).prop_map(|(a, s)| Damage::Insert(a, s)),
+            2 => Just(Damage::Crlf),
+            2 => Just(Damage::NoNewline),
+            1 => "\\PC{0,40}".prop_map(Damage::Replace),
+        ]
+    }
+
+    fn apply(src: &str, damage: &Damage) -> String {
+        let boundary = |at: &Index| {
+            let mut i = at.index(src.len() + 1);
+            while !src.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let mut lines: Vec<&str> = src.split_inclusive('\n').collect();
+        let mut take = |a: &Index, n: usize| -> Vec<&str> {
+            let a = a.index(lines.len() + 1);
+            let b = (a + n).min(lines.len());
+            lines.drain(a..b).collect()
+        };
+        match damage {
+            Damage::Cut(a) => src[..boundary(a)].to_string(),
+            Damage::Drop(a, n) => {
+                take(a, *n);
+                lines.concat()
+            }
+            Damage::Move(a, n, b) => {
+                let moved = take(a, *n);
+                let b = b.index(lines.len() + 1);
+                lines.splice(b..b, moved);
+                lines.concat()
+            }
+            Damage::Insert(a, s) => {
+                let (head, tail) = src.split_at(boundary(a));
+                format!("{head}{s}{tail}")
+            }
+            Damage::Crlf => src.replace('\n', "\r\n"),
+            Damage::NoNewline => src.trim_end().to_string(),
+            Damage::Replace(s) => s.clone(),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// Every definition is listed once, in order, with its kind, name
+        /// and lines, under its own class or type; so is what gets printed.
+        #[test]
+        fn lists_each_definition_once_under_its_owner(defs in defs(), crlf in any::<bool>()) {
+            for ext in EXTS {
+                let p = page(ext, &defs);
+                let src = if crlf { p.text.replace('\n', "\r\n") } else { p.text };
+                let items = entities(ext, &src)?;
+                prop_assert_eq!(listed(&items), p.want.clone(), "{}\n{}", ext, src);
+                // Each member's owner is the container listed before it.
+                for i in &items {
+                    for m in &i.members {
+                        prop_assert_eq!(format!("{}.{}", plain(&i.name), m.short), m.name.clone());
+                    }
+                }
+
+                let path = format!("a.{ext}");
+                let mut printed = String::new();
+                outline_of(ext, &src).render(&path, false, &mut printed);
+                let mut owner = String::new();
+                let want: Vec<String> = p.want.iter().map(|w| {
+                    let (pad, name) = if w.top {
+                        owner = format!("{}.", w.name);
+                        ("", w.name.as_str())
+                    } else {
+                        ("  ", w.name.strip_prefix(owner.as_str()).unwrap_or("?"))
+                    };
+                    format!("{pad}{} {name} {}-{}", w.label, w.start, w.end)
+                }).collect();
+                let printed: Vec<String> = printed.lines().map(|l| {
+                    let (head, range) = l.rsplit_once(' ').unwrap_or((l, ""));
+                    format!("{} {range}", plain(head))
+                }).collect();
+                prop_assert_eq!(printed, want, "{}\n{}", ext, src);
+            }
+        }
+
+        #[test]
+        fn ranges_nest_and_siblings_do_not_overlap(defs in defs()) {
+            for ext in EXTS {
+                let src = page(ext, &defs).text;
+                if let Err(e) = check_ranges(&entities(ext, &src)?, true) {
+                    prop_assert!(false, "{}: {}\n{}", ext, e, src);
+                }
+            }
+        }
+
+        /// A file that doesn't parse, or in no known language, says so and
+        /// lists nothing.
+        #[test]
+        fn broken_or_unsupported_says_so(defs in defs()) {
+            for ext in EXTS {
+                let src = page(ext, &defs).text;
+                let mut broken = vec![if ext == "py" {
+                    format!("{src}def (:\n")
+                } else {
+                    format!("{src}\n}}\n")
+                }];
+                if ext != "py" {
+                    broken.extend(without_last_brace(&src).map(str::to_string));
+                }
+                let mut cases: Vec<(&str, String)> = broken.into_iter().map(|b| (ext, b)).collect();
+                cases.push(("txt", src));
+                for (ext, src) in cases {
+                    let o = outline_of(ext, &src);
+                    let told = match &o {
+                        Outline::Unsupported { .. } => ext == "txt",
+                        Outline::Unparsed { .. } => ext != "txt",
+                        Outline::Entities { .. } => false,
+                    };
+                    prop_assert!(told, "{}: {:?}\n{}", ext, o, src);
+                    let mut text = String::new();
+                    o.render("f", false, &mut text);
+                    prop_assert!(text.ends_with(" lines (no outline)\n"), "{}", text);
+                    prop_assert_eq!(text.lines().count(), 1);
+                    let json = o.to_json("f");
+                    prop_assert!(json["error"].is_string(), "{}", json);
+                    prop_assert_eq!(&json["entities"], &json!([]));
+                }
+            }
+        }
+
+        /// Damaged files never panic, and whatever still parses has ranges
+        /// that fit the file.
+        #[test]
+        fn garbage_never_panics(
+            defs in defs(),
+            damage in prop::collection::vec(damage(), 1..4),
+        ) {
+            for ext in EXTS {
+                let src = damage.iter().fold(page(ext, &defs).text, |s, d| apply(&s, d));
+                let o = outline_of(ext, &src);
+                o.render("f", true, &mut String::new());
+                o.to_json("f");
+                let Outline::Entities { items, lines, .. } = o else { continue };
+                if let Err(e) = check_ranges(&items, false) {
+                    prop_assert!(false, "{}: {}\n{}", ext, e, src);
+                }
+                for i in items.iter().flat_map(|i| std::iter::once(i).chain(&i.members)) {
+                    prop_assert!(i.start >= 1 && i.end <= lines, "{}: {:?}\n{}", ext, i, src);
+                    prop_assert!(src.get(i.bytes.clone()).is_some(), "{}: {:?}\n{}", ext, i, src);
+                }
+            }
+        }
+    }
+
+    /// The properties above can't pass vacuously: the generator writes every
+    /// shape in every language that has it, and the damage leaves both files
+    /// that parse and files that don't.
+    #[test]
+    fn generator_reaches_every_shape() {
+        let mut seen: BTreeMap<(&str, &str), u32> = BTreeMap::new();
+        let counts = std::cell::RefCell::new(&mut seen);
+        TestRunner::new(config())
+            .run(&(defs(), damage()), |(defs, damage)| {
+                let mut seen = counts.borrow_mut();
+                for ext in EXTS {
+                    let p = page(ext, &defs);
+                    for (shape, n) in &p.seen {
+                        *seen.entry((ext, *shape)).or_default() += n;
+                    }
+                    let members = p.want.iter().filter(|w| !w.top).count();
+                    let members = u32::try_from(members).unwrap_or(u32::MAX);
+                    *seen.entry((ext, "member")).or_default() += members;
+                    if without_last_brace(&p.text).is_some() {
+                        *seen.entry((ext, "cut before the last brace")).or_default() += 1;
+                    }
+                    let what = match outline_of(ext, &apply(&p.text, &damage)) {
+                        Outline::Entities { items, .. } if items.is_empty() => continue,
+                        Outline::Entities { .. } => "damaged but parses",
+                        _ => "damaged and broken",
+                    };
+                    *seen.entry((ext, what)).or_default() += 1;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let all = [
+            "function",
+            "member",
+            "constant",
+            "repeated container",
+            "attached comment",
+            "detached comment",
+            "bracket in comment",
+            "brace in string",
+            "multi-line signature",
+            "damaged but parses",
+            "damaged and broken",
+        ];
+        let own: [(&str, &[&str]); 6] = [
+            (
+                "ts",
+                &[
+                    "class",
+                    "empty class",
+                    "nested class",
+                    "class in a block",
+                    "interface",
+                    "enum",
+                    "object type",
+                    "decorator",
+                    "comment before closer",
+                    "static block before closer",
+                    "cut before the last brace",
+                ],
+            ),
+            (
+                "js",
+                &[
+                    "class",
+                    "empty class",
+                    "nested class",
+                    "class in a block",
+                    "decorator",
+                    "comment before closer",
+                    "static block before closer",
+                    "cut before the last brace",
+                ],
+            ),
+            (
+                "py",
+                &["class", "nested class", "class nested twice", "decorator"],
+            ),
+            (
+                "go",
+                &[
+                    "struct",
+                    "interface",
+                    "one-line type",
+                    "receiver before its type",
+                    "receiver after its type",
+                    "comment before closer",
+                    "cut before the last brace",
+                ],
+            ),
+            (
+                "java",
+                &[
+                    "class",
+                    "interface",
+                    "enum",
+                    "nested class",
+                    "empty nested class",
+                    "class nested twice",
+                    "decorator",
+                    "comment before closer",
+                    "static block before closer",
+                    "cut before the last brace",
+                ],
+            ),
+            (
+                "rs",
+                &[
+                    "struct",
+                    "enum",
+                    "trait",
+                    "mod",
+                    "impl",
+                    "function with arms",
+                    "method with arms",
+                    "decorator",
+                    "comment before closer",
+                    "cut before the last brace",
+                ],
+            ),
+        ];
+        for (ext, own) in own {
+            for shape in all.iter().chain(own) {
+                // Java has no top-level functions or constants.
+                if ext == "java" && matches!(*shape, "function" | "constant") {
+                    continue;
+                }
+                let n = seen.get(&(ext, *shape)).copied().unwrap_or(0);
+                assert!(n >= 20, "{ext}: {shape}: {n}\n{seen:?}");
+            }
+        }
     }
 }
