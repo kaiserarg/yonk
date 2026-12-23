@@ -67,10 +67,11 @@ impl RunLog {
     /// Parse a log; `None` when it is not one (then it is replaced).
     /// Lines: `key\t<key>`, `conflict\t<path>\t<name>`,
     /// `clean\t<path>\t<name> <name> ...`,
-    /// `link\t<path>\t<conflict path>\t<entity>\t<clean|kept>`.
+    /// `link\t<path>\t<conflict path>\t<entity>\t<clean|kept>`, with the
+    /// fields escaped as [`RunLog::render`] does.
     pub fn parse(text: &str) -> Option<RunLog> {
         let mut lines = text.lines();
-        let key = lines.next()?.strip_prefix("key\t")?.to_owned();
+        let key = lines.next()?.strip_prefix("key\t").map(unescape)?;
         let mut log = RunLog {
             key,
             ..RunLog::default()
@@ -82,9 +83,9 @@ impl RunLog {
                 continue;
             };
             match tag {
-                "conflict" => log.conflicts.push((path.to_owned(), rest.to_owned())),
+                "conflict" => log.conflicts.push((unescape(path), unescape(rest))),
                 "clean" => log.clean.push((
-                    path.to_owned(),
+                    unescape(path),
                     rest.split_whitespace().map(str::to_owned).collect(),
                 )),
                 "link" => {
@@ -93,9 +94,9 @@ impl RunLog {
                         (f.next(), f.next(), f.next())
                     {
                         log.links.push(Link {
-                            path: path.to_owned(),
-                            conflict: conflict.to_owned(),
-                            entity: entity.to_owned(),
+                            path: unescape(path),
+                            conflict: unescape(conflict),
+                            entity: unescape(entity),
                             kept_conflict: how == "kept",
                         });
                     }
@@ -106,24 +107,25 @@ impl RunLog {
         Some(log)
     }
 
-    /// The log as [`RunLog::parse`] reads it. Tabs and newlines in paths or
-    /// names (which git paths can hold) are replaced by spaces.
+    /// The log as [`RunLog::parse`] reads it. Tabs, newlines and backslashes
+    /// in the key, paths or entity names (git paths can hold them) are written
+    /// as `\t`, `\n`, `\r` and `\\`, so a path reads back as itself and is
+    /// never taken for another file.
     pub fn render(&self) -> String {
-        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = format!("key\t{}\n", clean(&self.key));
+        let mut out = format!("key\t{}\n", escape(&self.key));
         for (path, name) in &self.conflicts {
-            out.push_str(&format!("conflict\t{}\t{}\n", clean(path), clean(name)));
+            out.push_str(&format!("conflict\t{}\t{}\n", escape(path), escape(name)));
         }
         for (path, names) in &self.clean {
-            out.push_str(&format!("clean\t{}\t{}\n", clean(path), names.join(" ")));
+            out.push_str(&format!("clean\t{}\t{}\n", escape(path), names.join(" ")));
         }
         for l in &self.links {
             let how = if l.kept_conflict { "kept" } else { "clean" };
             out.push_str(&format!(
                 "link\t{}\t{}\t{}\t{how}\n",
-                clean(&l.path),
-                clean(&l.conflict),
-                clean(&l.entity)
+                escape(&l.path),
+                escape(&l.conflict),
+                escape(&l.entity)
             ));
         }
         out
@@ -182,6 +184,45 @@ impl RunLog {
     }
 }
 
+/// `s` as one field of the log: no tab or line break (see [`RunLog::render`]).
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The text [`escape`] wrote. An escape it never writes (a torn or foreign
+/// log) is kept as it is.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            other => {
+                out.push('\\');
+                out.extend(other);
+            }
+        }
+    }
+    out
+}
+
 /// Whether the file at `path` is code the cross-file rule links: a file of
 /// a language Yonk parses at the entity level ([`crate::Language`]).
 /// Changelogs, docs, config and lock files are not, so their prose or keys
@@ -228,22 +269,34 @@ fn is_ident_char(c: char) -> bool {
 }
 
 /// Push the identifiers of one line, skipping quoted strings and a `//`
-/// comment. Identifiers start with a letter, `_` or `$`.
+/// comment. Identifiers start with a letter, `_` or `$`. A quote the line
+/// never closes (an apostrophe in JSX text, the end of a multi-line string) is
+/// punctuation: skipping the rest of the line would miss the names after it.
 fn identifiers(line: &str, out: &mut BTreeSet<String>) {
     let mut chars = line.char_indices().peekable();
+    // Quotes found to be unclosed, so a long line is not scanned again for each.
+    let mut unclosed = String::new();
     while let Some((i, c)) = chars.next() {
         match c {
-            '"' | '\'' | '`' => {
+            '"' | '\'' | '`' if !unclosed.contains(c) => {
                 // Skip to the closing quote, honouring backslash escapes.
+                let mut rest = chars.clone();
                 let mut escaped = false;
-                for (_, d) in chars.by_ref() {
+                let mut closed = false;
+                for (_, d) in rest.by_ref() {
                     if escaped {
                         escaped = false;
                     } else if d == '\\' {
                         escaped = true;
                     } else if d == c {
+                        closed = true;
                         break;
                     }
+                }
+                if closed {
+                    chars = rest;
+                } else {
+                    unclosed.push(c);
                 }
             }
             '/' if line[i + 1..].starts_with('/') => return,
@@ -327,6 +380,53 @@ mod tests {
             added_identifiers("", r#"x := "a\"inString" + 'q' + yName"#),
             set(&["x", "yName"])
         );
+    }
+
+    #[test]
+    fn added_identifiers_read_past_an_unclosed_quote() {
+        for (line, want) in [
+            // An apostrophe in JSX text.
+            (
+                "<p>Don't {callMe()}</p>",
+                &["p", "Don", "t", "callMe"] as &[_],
+            ),
+            // The last line of a multi-line string.
+            ("end` + callMe()", &["end", "callMe"]),
+            // Later strings and comments still hide their names.
+            (
+                "Don't {callMe(\"inString\")} // inComment",
+                &["Don", "t", "callMe"],
+            ),
+            // Every quote left is escaped, so none closes the first.
+            (r"a' \' callMe \'", &["a", "callMe"]),
+        ] {
+            assert_eq!(added_identifiers("", line), set(want), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_with_a_tab_is_never_taken_for_another_file() {
+        let log = RunLog {
+            key: "k\t\r\n".into(),
+            conflicts: vec![("a\tb.go".into(), "setA".into())],
+            ..RunLog::default()
+        };
+        let back = RunLog::parse(&log.render()).expect("parses");
+        assert_eq!(back, log);
+        let used = set(&["setA"]);
+        // The file's own conflict does not link it; it links the others.
+        assert_eq!(back.conflict_used_by("a\tb.go", &used), None);
+        for other in ["a b.go", "a\\tb.go"] {
+            assert_eq!(
+                back.conflict_used_by(other, &used),
+                Some(("a\tb.go", "setA")),
+                "{other:?}"
+            );
+        }
+        // An escape no log writes is kept.
+        let foreign = RunLog::parse("key\ta\\qb\\").expect("parses");
+        assert_eq!(foreign.key, "a\\qb\\");
+        assert_eq!(RunLog::parse(&foreign.render()), Some(foreign));
     }
 
     #[test]
@@ -426,11 +526,12 @@ mod tests {
         assert_eq!(to_main, ["a_test.go", "b_test.go"]);
         assert!(!parsed.links_to("main.go")[0].kept_conflict);
         assert!(parsed.links_to("b_test.go").is_empty());
-        // Tabs in paths cannot shift the fields; a short link line is junk.
+        // A tab in a path neither shifts the fields nor changes the path; a
+        // short link line is junk.
         let mut tabbed = RunLog::default();
         tabbed.add_link(link("a\tb.go", "main.go", "f", false));
         let back = RunLog::parse(&tabbed.render()).expect("parses");
-        assert_eq!(back.links[0].path, "a b.go");
+        assert_eq!(back.links[0].path, "a\tb.go");
         assert_eq!(back.links[0].conflict, "main.go");
         let junk = format!("{}link\tx.go\tmain.go\n", log.render());
         assert_eq!(RunLog::parse(&junk), Some(log));
