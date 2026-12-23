@@ -6,12 +6,17 @@
 //! lock timeout shows up as a failed command.
 //!
 //! The workload runs once per test binary (shared through a `OnceLock`), so
-//! the two tests below never compete with each other for the CPU and the
-//! timing check measures exactly one run of eight agents.
+//! the tests below never compete with each other for the CPU. It has three
+//! parts, one after the other: the queue check (blocked writers sleep in the
+//! kernel instead of polling; no timing involved), the concurrent run of all
+//! eight agents, and the same agents one at a time, which is the baseline the
+//! concurrent run is timed against.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
 
+#[cfg(target_os = "linux")]
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -95,7 +100,13 @@ fn yonk(dir: &Path, args: &[&str]) -> Output {
 
 /// What one run of the workload produced.
 struct Outcome {
+    /// Wall time of the eight agents at once.
     elapsed: Duration,
+    /// Wall time of the same eight agents one at a time, summed.
+    serial: Duration,
+    /// What went wrong while writers waited for a held lock.
+    #[cfg(target_os = "linux")]
+    queue_failures: Vec<String>,
     /// Every command error or wrong result, tagged with the agent.
     failures: Vec<String>,
     /// Claims still on the board after every agent released everything.
@@ -323,19 +334,23 @@ fn drive(client: &mut dyn Client, agent: &str, a: usize, batch: usize) -> Result
     Ok(())
 }
 
-fn run_workload() -> Outcome {
-    let repo = Repo::new("stress");
-    let dir = repo.0.to_path_buf();
+/// Run `agents` at once on the board in `dir`. Returns the wall time from the
+/// moment all of them are ready to the last one's exit, and their failures.
+fn run_agents(dir: &Path, agents: &[usize]) -> (Duration, Vec<String>) {
     // Start the MCP servers before the clock: their start-up is not the board.
-    let mut sessions: Vec<Option<Mcp>> = (0..AGENTS)
-        .map(|a| (a >= CLI_AGENTS).then(|| Mcp::start(&dir, &agent_name(a))))
+    let sessions: Vec<(usize, Option<Mcp>)> = agents
+        .iter()
+        .map(|&a| {
+            let mcp = (a >= CLI_AGENTS).then(|| Mcp::start(dir, &agent_name(a)));
+            (a, mcp)
+        })
         .collect();
-    let barrier = Arc::new(Barrier::new(AGENTS + 1));
-    let handles: Vec<_> = (0..AGENTS)
-        .map(|a| {
+    let barrier = Arc::new(Barrier::new(agents.len() + 1));
+    let handles: Vec<_> = sessions
+        .into_iter()
+        .map(|(a, session)| {
             let barrier = Arc::clone(&barrier);
-            let dir = dir.clone();
-            let session = sessions[a].take();
+            let dir = dir.to_path_buf();
             std::thread::spawn(move || {
                 let agent = agent_name(a);
                 barrier.wait();
@@ -366,7 +381,165 @@ fn run_workload() -> Outcome {
             Err(_) => failures.push("agent thread panicked".to_string()),
         }
     }
-    let elapsed = start.elapsed();
+    (start.elapsed(), failures)
+}
+
+/// The processes `/proc/locks` lists as blocked in the kernel on a `flock`:
+/// lines like `7: -> FLOCK  ADVISORY  WRITE 1234 fe:00:5678 0 EOF`. The PID
+/// is the process's, whichever of its threads waits.
+#[cfg(target_os = "linux")]
+fn kernel_waiters() -> std::io::Result<BTreeSet<u32>> {
+    Ok(std::fs::read_to_string("/proc/locks")?
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            match f.as_slice() {
+                [_, "->", "FLOCK", "ADVISORY", "WRITE", pid, ..] => pid.parse().ok(),
+                _ => None,
+            }
+        })
+        .collect())
+}
+
+/// Hold the board's lock, let four CLI and two MCP writers run into it, and
+/// check that every one of them ends up asleep in the kernel's queue. Then
+/// release it and check that every claim lands. A writer that polls never
+/// shows up as a kernel waiter, however fast or slow the machine is.
+#[cfg(target_os = "linux")]
+fn queue_check() -> Vec<String> {
+    use yonk_core::claims::Board;
+    use yonk_core::file_lock::Lock;
+
+    const MCP_WRITERS: usize = 2;
+    let repo = Repo::new("queue");
+    let dir = repo.0.to_path_buf();
+    let mut failures = Vec::new();
+    std::fs::create_dir_all(dir.join(".git").join("yonk")).expect("create .git/yonk");
+    let target = |a: usize| format!("src/queue.ts::f{a}");
+
+    // Start the servers first, so that all writers reach the lock together.
+    let sessions: Vec<(usize, Mcp)> = (CLI_AGENTS..CLI_AGENTS + MCP_WRITERS)
+        .map(|a| (a, Mcp::start(&dir, &agent_name(a))))
+        .collect();
+    let board = Board::for_git_dir(&dir.join(".git"));
+    let lock = Lock::acquire(board.path()).expect("lock the idle board");
+    if !lock.holds_os_lock() {
+        failures.push("the test holds no OS lock on the board".to_string());
+    }
+
+    // PID -> agent, for every writer not yet seen waiting.
+    let mut unseen = BTreeMap::new();
+    let mut children: Vec<(String, Child)> = (0..CLI_AGENTS)
+        .map(|a| {
+            let agent = agent_name(a);
+            let child = isolated(env!("CARGO_BIN_EXE_yonk"), &dir)
+                .args(["claim", "--agent", &agent, &target(a)])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn yonk claim");
+            unseen.insert(child.id(), agent.clone());
+            (agent, child)
+        })
+        .collect();
+    let calls: Vec<_> = sessions
+        .into_iter()
+        .map(|(a, mut mcp)| {
+            let agent = agent_name(a);
+            unseen.insert(mcp.child.id(), agent.clone());
+            let targets = [target(a)];
+            let call = std::thread::spawn(move || {
+                let r = mcp.claim(&targets);
+                r.and(mcp.finish())
+            });
+            (agent, call)
+        })
+        .collect();
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !unseen.is_empty() {
+        match kernel_waiters() {
+            Ok(waiting) => unseen.retain(|pid, _| !waiting.contains(pid)),
+            Err(e) => {
+                failures.push(format!("cannot read /proc/locks: {e}"));
+                break;
+            }
+        }
+        // The lock is held, so a writer that is done gave up (or ignored it).
+        let done = children
+            .iter_mut()
+            .any(|(_, c)| !matches!(c.try_wait(), Ok(None)))
+            || calls.iter().any(|(_, call)| call.is_finished());
+        if done || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !unseen.is_empty() {
+        failures.push(format!(
+            "writers never seen waiting in the kernel (PID: agent): {unseen:?}"
+        ));
+    }
+    // Release before waiting for the writers: they are blocked on this lock.
+    drop(lock);
+
+    for (agent, child) in children {
+        let res = child
+            .wait_with_output()
+            .map_err(|e| format!("wait: {e}"))
+            .and_then(|o| ok_output("yonk claim", &o));
+        if let Err(e) = res {
+            failures.push(format!("{agent}: {e}"));
+        }
+    }
+    for (agent, call) in calls {
+        match call.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => failures.push(format!("{agent}: {e}")),
+            Err(_) => failures.push(format!("{agent}: thread panicked")),
+        }
+    }
+    let expected: Live = (0..CLI_AGENTS + MCP_WRITERS)
+        .map(|a| (agent_name(a), target(a)))
+        .collect();
+    let mut observer = Cli {
+        dir,
+        agent: String::new(),
+    };
+    match observer.who() {
+        Ok(live) if live == expected => {}
+        Ok(live) => failures.push(format!("board holds {live:?}, expected {expected:?}")),
+        Err(e) => failures.push(format!("who after the queue drained: {e}")),
+    }
+    failures
+}
+
+fn run_workload() -> Outcome {
+    #[cfg(target_os = "linux")]
+    let queue_failures = queue_check();
+
+    // Half of the baseline (two CLI and two MCP agents) runs before the
+    // concurrent run and half after it, so load that comes or goes meanwhile
+    // weighs on both.
+    let baseline = Repo::new("baseline");
+    let mut serial = Duration::ZERO;
+    let mut serial_failures = Vec::new();
+    let mut run_serial = |agents: [usize; AGENTS / 2]| {
+        for a in agents {
+            let (took, failed) = run_agents(&baseline.0, &[a]);
+            serial += took;
+            serial_failures.extend(failed.into_iter().map(|e| format!("baseline {e}")));
+        }
+    };
+
+    let repo = Repo::new("stress");
+    let dir = repo.0.to_path_buf();
+    run_serial([0, 1, 4, 5]);
+    let everyone: Vec<usize> = (0..AGENTS).collect();
+    let (elapsed, mut failures) = run_agents(&dir, &everyone);
+    run_serial([2, 3, 6, 7]);
+    failures.extend(serial_failures);
 
     let mut observer = Cli {
         dir: dir.clone(),
@@ -390,6 +563,9 @@ fn run_workload() -> Outcome {
     }
     Outcome {
         elapsed,
+        serial,
+        #[cfg(target_os = "linux")]
+        queue_failures,
         failures,
         leftover,
     }
@@ -416,32 +592,39 @@ fn claims_concurrent_no_lost_writes() {
     );
 }
 
-/// The time budget for one run: two seconds locally. A local run often shares
-/// the machine (other builds, other agents' test suites), so the budget grows
-/// with the 1-minute load average per CPU. CI runs this binary inside
-/// `cargo test --workspace` on a 2-4 core runner with slow disk, where the same
-/// run measured 6.9 to 7.7 s (0.9 s on a dev box), so CI gets 20 s: still
-/// enough to catch a lock convoy or a serialised board, without flaking main.
-fn time_budget() -> Duration {
-    let base = Duration::from_secs(2);
-    if std::env::var_os("CI").is_some() {
-        return Duration::from_secs(20);
-    }
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-    let load = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    base.mul_f64((load / cpus).max(1.0))
+/// Writers that find the board locked queue in the kernel, and none of their
+/// claims is lost. No timing: see [`queue_check`].
+#[cfg(target_os = "linux")]
+#[test]
+fn claims_waiting_writers_queue_in_the_kernel() {
+    let o = outcome();
+    assert!(
+        o.queue_failures.is_empty(),
+        "queue check failed:\n{}",
+        o.queue_failures.join("\n")
+    );
+}
+
+/// The time budget for the concurrent run: two seconds, or three times what
+/// the same agents took one at a time just before and after it, whichever is
+/// more. Other processes slow both runs down alike, so the budget follows the
+/// machine (a slow CI disk, other agents' builds) without knowing about it.
+/// Together the agents normally finish well before their one-at-a-time total;
+/// a lock convoy pushes them past it. This is a coarse check: waiters that
+/// poll quickly pass it, and the queue test above is what catches them.
+fn time_budget(serial: Duration) -> Duration {
+    Duration::from_secs(2).max(serial * 3)
 }
 
 #[test]
 fn claims_concurrent_under_two_seconds() {
     let o = outcome();
-    let budget = time_budget();
+    let budget = time_budget(o.serial);
+    println!("concurrent {:?}, one at a time {:?}", o.elapsed, o.serial);
     assert!(
         o.elapsed < budget,
-        "8 agents x {ENTITIES} entities took {:?} (budget {budget:?})",
-        o.elapsed
+        "8 agents x {ENTITIES} entities took {:?} at once and {:?} one at a time (budget {budget:?})",
+        o.elapsed,
+        o.serial
     );
 }
