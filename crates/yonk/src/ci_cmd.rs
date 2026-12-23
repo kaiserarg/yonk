@@ -69,7 +69,7 @@ const COMPOSE_FILES: [&str; 4] = [
 ];
 
 /// What `yonk ci init` writes.
-const TEMPLATE: &str = r#"# The pipeline `yonk ci run` runs on a change, in order. A required step
+pub(crate) const TEMPLATE: &str = r#"# The pipeline `yonk ci run` runs on a change, in order. A required step
 # (the default) that does not pass stops the run; `required = false` doesn't.
 main = "main"
 # remote = "origin"   # read main from this remote
@@ -114,9 +114,15 @@ pub struct CiArgs {
 pub enum CiCmd {
     /// Write a starting pipeline to .yonk/ci.toml.
     Init {
-        /// Overwrite an existing config.
+        /// Overwrite an existing config; with --workflow, only the workflow.
         #[arg(long)]
         force: bool,
+        /// Write .github/workflows/yonk-ci.yml, which runs `yonk ci run` on pull requests, and the config if it is missing.
+        #[arg(long)]
+        workflow: bool,
+        /// Set by the global `--dry-run`, for `--workflow` only.
+        #[arg(skip)]
+        dry_run: bool,
     },
     /// Print the pipeline of .yonk/ci.toml.
     Plan {
@@ -166,7 +172,12 @@ pub fn run(args: CiArgs) -> Result<ExitCode> {
             .trim(),
     );
     match args.cmd {
-        CiCmd::Init { force } => init(&root, force),
+        CiCmd::Init {
+            force,
+            workflow: true,
+            dry_run,
+        } => crate::ci_init::run(&root, force, dry_run),
+        CiCmd::Init { force, .. } => init(&root, force),
         CiCmd::Plan { json } => plan(&root, json),
         CiCmd::Run(a) => run_pipeline(&root, &a),
     }

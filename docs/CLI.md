@@ -1303,7 +1303,8 @@ Usage: yonk ci init [OPTIONS]
 
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
-      --force                      Overwrite an existing config
+      --force                      Overwrite an existing config; with --workflow, only the workflow
+      --workflow                   Write .github/workflows/yonk-ci.yml, which runs `yonk ci run` on pull requests, and the config if it is missing
       --repo <DIR>                 The repository (default: the current directory)
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest

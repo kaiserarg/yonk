@@ -926,13 +926,14 @@
       "about": "Write a starting pipeline to .yonk/ci.toml",
       "changes_files": true,
       "dry_run": "refused",
-      "dry_run_note": "refused: writing the file is the whole effect",
+      "dry_run_note": "refused: writing the file is the whole effect; with --workflow, prints the workflow and writes nothing",
       "exit_codes": {
         "0": "success",
         "2": "error (a `yonk/error` document with --json)"
       },
       "flags": [
         "--force",
+        "--workflow",
         "--repo <DIR>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
@@ -942,7 +943,7 @@
       "json": false,
       "name": "ci init",
       "usage": "yonk ci init [OPTIONS]",
-      "writes": ".yonk/ci.toml"
+      "writes": ".yonk/ci.toml; with --workflow, .github/workflows/yonk-ci.yml, and .yonk/ci.toml only if it is missing"
     },
     {
       "about": "Print the pipeline of .yonk/ci.toml",
