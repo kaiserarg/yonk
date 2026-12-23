@@ -294,7 +294,9 @@ pub struct PgPlan {
 /// Plan the worktree database of `svc` for environment `env_key`.
 pub fn plan(svc: &PgService, env_key: &str) -> Result<PgPlan, PgError> {
     let database = database_name(env_key);
-    if database == svc.template {
+    // Postgres stores the truncated name, so a longer template can still be
+    // this very database.
+    if database == truncate_ident(&svc.template) {
         return Err(PgError::SameAsTemplate(database));
     }
     let db = quote_ident(&database)?;
@@ -648,6 +650,27 @@ mod tests {
             plan(&svc("app", None, &clash), key),
             Err(PgError::SameAsTemplate(clash))
         );
+    }
+
+    /// Found by `tests/property_postgres.rs`: a template over 63 bytes that
+    /// Postgres cuts back to the worktree's own name.
+    #[test]
+    fn plan_rejects_template_that_truncates_to_the_database() {
+        for (n, suffix) in [(48, "é"), (47, "日"), (46, "😀")] {
+            let key = format!("#{}", "a".repeat(n));
+            let database = database_name(&key);
+            let template = format!("{database}{suffix}");
+            assert_eq!(
+                plan(&svc("app", None, &template), &key),
+                Err(PgError::SameAsTemplate(database)),
+                "{template}"
+            );
+        }
+        // 63 bytes: kept whole, so a different database.
+        let key = format!("#{}", "a".repeat(48));
+        let template = database_name(&key) + "x";
+        assert_eq!(template.len(), MAX_IDENT_BYTES);
+        assert!(plan(&svc("app", None, &template), &key).is_ok());
     }
 
     #[test]
