@@ -233,6 +233,9 @@ pub fn merge_imports(
             return None;
         }
     }
+    if syn == Syntax::Go && result.new_go_clash(&o, &t) {
+        return None;
+    }
     let packages: HashSet<&str> = result
         .stmts
         .iter()
@@ -265,6 +268,7 @@ pub fn merge_imports(
                     .map(String::as_str)
                     .filter(|p| !nr.contains_key(p) && !packages.contains(p)),
             )
+            .chain(result.go_unsure(syn, side))
             .collect();
         if !dropped.is_empty() && still_used(syn, &dropped, side, files[0], file) {
             return None;
@@ -479,7 +483,8 @@ impl Syntax {
 struct Stmt<'a> {
     text: &'a str,
     key: String,
-    /// Names the statement binds in the file's scope.
+    /// Names the statement binds in the file's scope. A Go import whose path
+    /// ends in `/vN` lists both names it may bind; only one of them is real.
     names: Vec<String>,
     /// Packages its unaliased dotted imports bind (Python `import a.b`
     /// binds `a`). Kept apart from `names` because several statements may
@@ -666,6 +671,58 @@ impl<'a> Block<'a> {
             }
         }
         m
+    }
+
+    /// Go: whether two statements may bind one name and neither side has that
+    /// same pair. Counting names is not enough when a name is a guess: each
+    /// side may swap one harmless `/v2` path for a package really named `v2`.
+    fn new_go_clash(&self, ours: &Self, theirs: &Self) -> bool {
+        let sides = [ours, theirs].map(Self::go_bindings);
+        let mut binders: HashMap<&str, Vec<&str>> = HashMap::new();
+        for s in &self.stmts {
+            for n in &s.names {
+                let others = binders.entry(n).or_default();
+                let known = |other: &str| {
+                    sides
+                        .iter()
+                        .any(|side| side.contains(&(&s.key, n)) && side.contains(&(other, n)))
+                };
+                if !others.iter().all(|other| known(other)) {
+                    return true;
+                }
+                others.push(&s.key);
+            }
+        }
+        false
+    }
+
+    /// Go: every (path, name it may bind) of the block.
+    fn go_bindings(&self) -> HashSet<(&str, &str)> {
+        self.stmts
+            .iter()
+            .flat_map(|s| s.names.iter().map(|n| (s.key.as_str(), n.as_str())))
+            .collect()
+    }
+
+    /// Go: names `side` may bind with an import this block lacks, where this
+    /// block has at best another import that may bind them too.
+    fn go_unsure<'s>(&self, syn: Syntax, side: &'s Block) -> Vec<&'s str> {
+        if syn != Syntax::Go {
+            return Vec::new();
+        }
+        let have = self.go_bindings();
+        let sure: HashSet<&str> = self
+            .stmts
+            .iter()
+            .filter(|s| s.names.len() == 1)
+            .map(|s| s.names[0].as_str())
+            .collect();
+        side.stmts
+            .iter()
+            .flat_map(|s| s.names.iter().map(|n| (s.key.as_str(), n.as_str())))
+            .filter(|b| !have.contains(b) && !sure.contains(b.1))
+            .map(|b| b.1)
+            .collect()
     }
 
     /// Whether one statement binds `package` with a dotted import and
@@ -1183,29 +1240,29 @@ fn go_identity(s: &str) -> Option<Identity> {
         Some("_") | Some(".") => Vec::new(),
         Some(a) if is_ident(a) => vec![a.to_owned()],
         Some(_) => return None,
-        None => vec![go_package(body)?.to_owned()],
+        None => go_packages(body),
     };
     Some((path.to_owned(), names, Vec::new()))
 }
 
-/// The package name Go tools assume for an import path: its last segment,
-/// skipping a major version (`math/rand/v2`) and a `.vN` suffix
-/// (`gopkg.in/yaml.v3`). The raw last segment when that is no identifier.
-fn go_package(path: &str) -> Option<&str> {
+/// The names an unaliased Go import of `path` may bind: its last segment
+/// without a `.vN` suffix (`gopkg.in/yaml.v3`). After a final `/vN` the path
+/// alone can't tell: `math/rand/v2` is package `rand`, `k8s.io/api/core/v1`
+/// is package `v1`. Both names count then, so either one makes a doubt.
+fn go_packages(path: &str) -> Vec<String> {
     let is_version =
         |s: &str| s.len() > 1 && s.starts_with('v') && s[1..].bytes().all(|b| b.is_ascii_digit());
+    let name = |segment: &str| match segment.rsplit_once('.') {
+        Some((head, tail)) if is_version(tail) && is_ident(head) => head.to_owned(),
+        _ => segment.to_owned(),
+    };
     let mut parts = path.rsplit('/');
-    let raw = parts.next()?;
-    let last = if is_version(raw) {
-        parts.next().unwrap_or(raw)
-    } else {
-        raw
-    };
-    let name = match last.rsplit_once('.') {
-        Some((head, tail)) if is_version(tail) => head,
-        _ => last,
-    };
-    Some(if is_ident(name) { name } else { raw })
+    let last = parts.next().unwrap_or(path);
+    let mut names = vec![name(last)];
+    if is_version(last) {
+        names.extend(parts.next().map(name).filter(|n| n != last));
+    }
+    names
 }
 
 #[cfg(test)]
@@ -1741,7 +1798,18 @@ mod tests {
             ("go two packages at v2", go,
              "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\t\"x.io/a/v2\"\n)\n",
              "import (\n\t\"fmt\"\n\t\"x.io/b/v2\"\n)\n",
-             Some("import (\n\t\"fmt\"\n\t\"x.io/a/v2\"\n\t\"x.io/b/v2\"\n)\n")),
+             None),
+            ("go two packages named v1", go,
+             "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\t\"k8s.io/api/apps/v1\"\n)\n",
+             "import (\n\t\"fmt\"\n\t\"k8s.io/api/core/v1\"\n)\n", None),
+            ("go each side swaps one v2 path", go,
+             "import (\n\t\"x.io/a/v2\"\n\t\"x.io/b/v2\"\n)\n",
+             "import (\n\t\"k8s.io/api/c/v2\"\n\t\"x.io/b/v2\"\n)\n",
+             "import (\n\t\"x.io/a/v2\"\n\t\"k8s.io/api/d/v2\"\n)\n", None),
+            ("go aliased and unaliased v1 packages", go,
+             "import (\n\t\"fmt\"\n)\n", "import (\n\t\"fmt\"\n\tappsv1 \"k8s.io/api/apps/v1\"\n)\n",
+             "import (\n\t\"fmt\"\n\t\"k8s.io/api/core/v1\"\n)\n",
+             Some("import (\n\t\"fmt\"\n\tappsv1 \"k8s.io/api/apps/v1\"\n\t\"k8s.io/api/core/v1\"\n)\n")),
             ("go removed on both sides while adding", go,
              "import (\n\t\"a\"\n\t\"b\"\n)\n", "import (\n\t\"b\"\n\t\"x\"\n)\n", "import (\n\t\"b\"\n\t\"y\"\n)\n", None),
             ("multi-line python statement", py,
@@ -1818,6 +1886,25 @@ mod tests {
                 "import (\n\t\"fmt\"\n\t\"gopkg.in/yaml.v3\"\n)\n",
                 "import (\n\t\"fmt\"\n)\n",
                 "func f() { yaml.Marshal(1) }\n",
+            ),
+            (
+                Language::Go,
+                "import (\n\t\"fmt\"\n\t\"k8s.io/api/core/v1\"\n)\n",
+                "import (\n\t\"fmt\"\n)\n",
+                "func h() v1.Pod { return v1.Pod{} }\n",
+            ),
+            (
+                Language::Go,
+                "import (\n\t\"fmt\"\n\t\"math/rand/v2\"\n)\n",
+                "import (\n\t\"fmt\"\n)\n",
+                "func h() int { return rand.Int() }\n",
+            ),
+            // The `/v1` import that stays may be package `x`, not `v1`.
+            (
+                Language::Go,
+                "import (\n\t\"k8s.io/api/core/v1\"\n\t\"x.io/x/v1\"\n)\n",
+                "import (\n\t\"x.io/x/v1\"\n)\n",
+                "func h() v1.Pod { return v1.Pod{} }\n",
             ),
         ];
         for (lang, base, ours, code) in cases {

@@ -227,8 +227,11 @@ fn import_lines(lang: Lang, text: &str) -> Vec<&str> {
 }
 
 fn go_name(path: &str) -> &str {
-    // The generator writes `name`, `x.io/name`, `x.io/name/v2` and
-    // `gopkg.in/name.v3`.
+    // The generator writes `name`, `x.io/name`, `x.io/name/v2`,
+    // `gopkg.in/name.v3` and `k8s.io/name/vN`, whose package is `vN`.
+    if path.starts_with("k8s.io/") {
+        return path.rsplit('/').next().unwrap();
+    }
     let path = path.strip_suffix("/v2").unwrap_or(path);
     let path = path.strip_suffix(".v3").unwrap_or(path);
     path.rsplit('/').next().unwrap()
@@ -433,7 +436,7 @@ struct Case {
 }
 
 fn spec() -> impl Strategy<Value = Spec> {
-    (0u8..6, 0u8..26, 1u8..4, any::<bool>())
+    (0u8..7, 0u8..26, 1u8..4, any::<bool>())
 }
 
 fn edit(ops: impl Strategy<Value = u8>) -> impl Strategy<Value = Edit> {
@@ -524,6 +527,8 @@ fn import(
         (Go, 1) => plain(format!("x.io/{last}"), None),
         (Go, 2) => plain(format!("gopkg.in/{last}.v3"), None),
         (Go, 3) => plain(format!("x.io/{last}/v2"), None),
+        // Few versions, so that two such packages often share a name.
+        (Go, 6) => plain(format!("k8s.io/{module}/v{}", 1 + letter % 3), None),
         (Go, 4) if binds.is_none() => plain(format!("x.io/{module}"), Some("_".into())),
         (Go, _) => plain(format!("x.io/{module}"), Some(main)),
     };
@@ -533,6 +538,15 @@ fn import(
         items,
         id: None,
         group: 0,
+    }
+}
+
+/// Give a Go package an alias when `file` already binds its name, as a file
+/// that compiles must.
+fn settle(imports: &[Import], i: &mut Import) {
+    let clash = |x: &Import| x.items[0].1.is_none() && go_name(&x.module) == go_name(&i.module);
+    if i.items[0].1.is_none() && imports.iter().any(clash) {
+        i.items[0].1 = Some(format!("{}v", i.module.replace(['/', '.'], "")));
     }
 }
 
@@ -548,6 +562,9 @@ fn future(name: &str) -> Import {
 
 /// Add `i` in sorted order, or at `at` (the end when `None`).
 fn add(file: &mut File, mut i: Import, sorted: bool, at: Option<usize>) {
+    if file.lang == Go {
+        settle(&file.imports, &mut i);
+    }
     let first = file.imports.iter().take_while(|i| i.is_future()).count();
     i.group = file.imports.last().map_or(0, |l| l.group);
     let mut pos = file.imports.len();
@@ -619,12 +636,14 @@ fn git_clean(b: &str, o: &str, t: &str) -> bool {
 /// The three versions of a case. `narrow` leaves out the unsound shapes that
 /// `merge.rs` accepts from a clean line merge, without the set merge.
 fn files(lang: Lang, case: &Case, narrow: bool) -> [File; 3] {
-    let mut imports: Vec<Import> = case
-        .base
-        .iter()
-        .enumerate()
-        .map(|(i, s)| import(lang, *s, &format!("b{i}"), None))
-        .collect();
+    let mut imports: Vec<Import> = Vec::new();
+    for (i, s) in case.base.iter().enumerate() {
+        let mut i = import(lang, *s, &format!("b{i}"), None);
+        if lang == Go {
+            settle(&imports, &mut i);
+        }
+        imports.push(i);
+    }
     if lang == Go && case.layout == 2 {
         let half = imports.len() / 2;
         imports[half..].iter_mut().for_each(|i| i.group = 1);
@@ -699,6 +718,18 @@ fn files(lang: Lang, case: &Case, narrow: bool) -> [File; 3] {
         f
     });
     let [mut ours, mut theirs] = sides;
+    // The same bug as for `collision` above, met by chance: each side adds a
+    // `k8s.io/.../vN` package of one name at a different place. Where git is
+    // clean, let theirs alias its own; elsewhere the set merge must refuse.
+    let blocks = [&base, &ours, &theirs].map(File::block);
+    if narrow && lang == Go && git_clean(&blocks[0], &blocks[1], &blocks[2]) {
+        for i in &mut theirs.imports {
+            if i.module.starts_with("k8s.io/") && !ours.imports.iter().any(|x| x.module == i.module)
+            {
+                settle(&ours.imports, i);
+            }
+        }
+    }
     // Last, so an added function uses a name its side ends up with.
     let blocks = [&base, &ours, &theirs].map(File::block);
     let [b, o, t] = blocks.each_ref().map(String::as_str);
@@ -712,14 +743,22 @@ fn files(lang: Lang, case: &Case, narrow: bool) -> [File; 3] {
         // if `merge_imports` refuses (or isn't asked, as one side left the
         // block alone). Its own guard then catches a use of an import the
         // other side dropped, but not of one it re-aliased: `import m as r`
-        // still spells `m` (Go is fine). That is a bug outside `imports.rs`,
-        // so leave out just that shape; `set_merges_are_sound` keeps it.
-        if narrow && lang != Go && git_clean(b, o, t) {
+        // still spells `m`. In Go it misses a package named `vN`, which
+        // `checks/imports.rs` takes for a major version (`k8s.io/api/core/v1`
+        // read as `core`). Those are bugs outside `imports.rs`,
+        // so leave out just those shapes; `set_merges_are_sound` keeps it.
+        if narrow && git_clean(b, o, t) {
             let kept = bound(&others);
             let spelled: BTreeSet<&str> = other
                 .split(|c: char| !(c.is_alphanumeric() || c == '_'))
                 .collect();
-            names.retain(|n| kept.contains(n) || !spelled.contains(n));
+            names.retain(|n| {
+                kept.contains(n)
+                    || match lang {
+                        Go => !["v1", "v2", "v3"].contains(n),
+                        _ => !spelled.contains(n),
+                    }
+            });
         }
         let names: Vec<&str> = names.into_iter().collect();
         for (n, &(op, index, sub, _)) in edits.iter().enumerate() {
@@ -903,4 +942,39 @@ fn generator_reaches_the_set_merge() {
     }
     println!("set merges where git conflicts (TS, Python, Go): {counts:?}");
     assert!(counts.iter().all(|n| *n >= 10), "{counts:?}");
+}
+
+/// A path ending in `/vN` may name package `vN` (Kubernetes APIs do), so
+/// these must stay conflicts whichever side is ours.
+#[test]
+fn go_packages_named_like_a_version() {
+    let file = |imports: &[&str], code: &str| {
+        let specs: String = imports.iter().map(|i| format!("\t\"{i}\"\n")).collect();
+        format!("package p\n\nimport (\n{specs})\n\nfunc g() int {{\n\treturn 0\n}}\n{code}")
+    };
+    let user = |name: &str, used: &str| format!("\nfunc {name}() {used} {{\n\tpanic(0)\n}}\n");
+    let cases = [
+        [
+            file(&["fmt"], ""),
+            file(&["fmt", "k8s.io/api/apps/v1"], &user("o", "v1.Deployment")),
+            file(&["fmt", "k8s.io/api/core/v1"], &user("t", "v1.Pod")),
+        ],
+        [
+            file(&["fmt"], ""),
+            file(&["fmt", "k8s.io/api/apps/v2"], ""),
+            file(&["fmt", "k8s.io/api/autoscaling/v2"], ""),
+        ],
+        [
+            file(&["fmt", "k8s.io/api/core/v1"], ""),
+            file(&["fmt", "os"], ""),
+            file(
+                &["fmt", "k8s.io/api/core/v1", "strings"],
+                &user("h", "v1.Pod"),
+            ),
+        ],
+    ];
+    for [b, o, t] in &cases {
+        assert_eq!(merge(Go, b, o, t), None, "{o}\n{t}");
+        assert_eq!(merge(Go, b, t, o), None, "{o}\n{t}");
+    }
 }
