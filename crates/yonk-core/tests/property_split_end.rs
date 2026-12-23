@@ -448,16 +448,6 @@ fn known_boundary_bug(c: &Case) -> bool {
             {
                 return true;
             }
-            // Emptying the last block on a shared closer line can pull
-            // the new follower inside (including through a nested class).
-            if c.style.joined
-                && (kids.is_empty()
-                    || kids
-                        .last()
-                        .is_some_and(|n| n.kids.as_ref().is_some_and(Vec::is_empty)))
-            {
-                return true;
-            }
         }
     }
     false
@@ -745,4 +735,78 @@ fn generator_reaches_split_end() {
     let at_least = |got: &[usize], min: &[usize]| got.iter().zip(min).all(|(g, m)| g >= m);
     assert!(at_least(&layouts, &[16, 12, 5, 4, 11]), "{layouts:?}");
     assert!(at_least(&rescued, &[13, 12, 2]), "{rescued:?}");
+}
+
+/// Merge in both side orders. Neither may be clean with `m200` in a block.
+/// Returns whether each came out clean.
+fn follower_stays_out(layout: Layout, what: &str, [base, ours, theirs]: [&str; 3]) -> [bool; 2] {
+    [(ours, theirs), (theirs, ours)].map(|(o, t)| {
+        let r =
+            yonk_core::merge_files(layout.path(), base, o, t, &MergeOptions::default()).unwrap();
+        let clean = r.conflicts() == 0;
+        if clean {
+            let text = r.text();
+            let (records, _) = facts(text).unwrap_or_else(|| panic!("{what}: unbalanced\n{text}"));
+            let at: Vec<_> = records.iter().filter(|(n, _)| n == "m200").collect();
+            assert!(
+                at.len() == 1 && at[0].1.is_empty(),
+                "{what}: {at:?}\n{text}"
+            );
+        }
+        clean
+    })
+}
+
+const RUST_BASE: &str = "mod K1 {\n  fn m2() {\n    run(m2_b);\n  }}\n";
+const RUST_NEW: &str = "fn m200() {\n  run(m200_t);\n}\n";
+
+#[test]
+fn emptied_block_on_a_shared_closer_line() {
+    let java = "class K1 {\n  static class K2 {\n    void m3() {\n      run(m3_b);\n    }}}\n";
+    let java_new = "class m200 {\n  void f() {\n    run(m200_t);\n  }\n}\n";
+    let cases = [
+        ("rust", Layout::Rust, RUST_BASE, "mod K1 {\n}\n", RUST_NEW),
+        (
+            "java, nested",
+            Layout::Java,
+            java,
+            "class K1 {\n  static class K2 {\n  }}\n",
+            java_new,
+        ),
+        (
+            "closer moved to its own line",
+            Layout::Rust,
+            RUST_BASE,
+            "mod K1 {\n  fn m2() {\n    run(m2_b);\n  }\n}\n",
+            RUST_NEW,
+        ),
+        (
+            "renamed and emptied",
+            Layout::Rust,
+            RUST_BASE,
+            "mod K9 {\n}\n",
+            RUST_NEW,
+        ),
+    ];
+    for (what, layout, base, ours, new) in cases {
+        follower_stays_out(layout, what, [base, ours, &format!("{base}{new}")]);
+    }
+}
+
+#[test]
+fn emptied_block_on_a_shared_closer_line_same_status_in_ts() {
+    let base = "class K1 {\n  m2() {\n    run(m2_b);\n  }}\n";
+    let theirs = format!("{base}function m200() {{\n  run(m200_t);\n}}\n");
+    let [a, b] = follower_stays_out(Layout::Ts, "ts", [base, "class K1 {\n}\n", &theirs]);
+    assert_eq!(a, b);
+}
+
+/// Every version has the shared closer line, so the entity merge still works.
+#[test]
+fn emptied_block_on_a_shared_closer_line_kept_member() {
+    let base = "mod K1 {\n  fn m1() {\n    run(m1_b);\n  }\n  fn m2() {\n    run(m2_b);\n  }}\n";
+    let ours = "mod K1 {\n  fn m1() {\n    run(m1_b);\n  }}\n";
+    let theirs = format!("{base}{RUST_NEW}");
+    let clean = follower_stays_out(Layout::Rust, "kept member", [base, ours, &theirs]);
+    assert_eq!(clean, [true; 2]);
 }
