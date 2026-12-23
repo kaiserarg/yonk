@@ -1196,6 +1196,12 @@ fn code_that_runs_unnamed_is_reached() {
         ("blank var", "var _ = F()\n", "", &[A, B]),
         ("nested call", "var _ = []int{1 + F()}\n", "", &[A, B]),
         ("parenthesized callee", "var _ = (F)()\n", "", &[A, B]),
+        ("generic call, type argument, one argument", "func G[T any](x T) int { return F() }\n\nvar _ = G[int](1)\n", "", &[A, B]),
+        ("generic call, two type arguments", "func H[T, U any](x T) int { return F() }\n\nvar _ = H[int, string](1)\n", "", &[A, B]),
+        ("parenthesized generic callee", "func G[T any](x T) int { return F() }\n\nvar _ = (G[int])(1)\n", "", &[A, B]),
+        ("generic call in a literal", "func G[T any](x T) int { return F() }\n\nvar _ = []int{G[int](1)}\n", "", &[A, B]),
+        ("generic call, no argument", "func K[T any]() int { return F() }\n\nvar _ = K[int]()\n", "", &[A, B]),
+        ("call through a pointer in an array", "const i = 0\n\nfunc g(int) int { return F() }\n\nvar p = g\n\nvar fs = []*func(int) int{&p}\n\nvar _ = (*fs[i])(1)\n", "", &[A, B]),
         (
             "blank var in a group",
             "var (\n\tx = 1\n\t_ = F()\n)\n",
@@ -1243,6 +1249,13 @@ fn code_that_runs_unnamed_is_reached() {
             "interface assertion",
             "type Impl struct{}\n\nfunc (*Impl) M() { F() }\n\ntype I interface{ M() }\n\n\
              var _ I = &Impl{}\n\nvar _ I = (*Impl)(nil)\n\nvar _ I = new(Impl)\n",
+            "",
+            &[],
+        ),
+        (
+            "generic interface assertion",
+            "type Impl[T any] struct{}\n\nfunc (*Impl[T]) M() { F() }\n\ntype I interface{ M() }\n\n\
+             var _ I = &Impl[int]{}\n\nvar _ I = (*Impl[int])(nil)\n",
             "",
             &[],
         ),

@@ -363,7 +363,32 @@ fn calls_code(value: Node, src: &str) -> bool {
                 return true;
             }
         }
+        if node.kind() == "type_conversion_expression" && may_be_generic_call(node) {
+            return true;
+        }
         stack.extend(named_children(node));
+    }
+    false
+}
+
+/// Whether a conversion may really be a call: the grammar can't tell
+/// `f[int](x)` from `T[int](x)`, nor `(*fs[i])(x)` from `(*T[int])(x)`, and
+/// reads both as conversions. The assertion `(*T[int])(nil)` is no call.
+fn may_be_generic_call(conversion: Node) -> bool {
+    let operand = conversion.child_by_field_name("operand");
+    let is_nil = operand.is_some_and(|o| o.kind() == "nil");
+    let mut ty = conversion.child_by_field_name("type");
+    while let Some(node) = ty {
+        match node.kind() {
+            "generic_type" => return true,
+            "pointer_type" if is_nil => return false,
+            "parenthesized_type" | "pointer_type" => {
+                ty = named_children(node)
+                    .into_iter()
+                    .find(|n| n.kind() != "comment");
+            }
+            _ => return false,
+        }
     }
     false
 }
