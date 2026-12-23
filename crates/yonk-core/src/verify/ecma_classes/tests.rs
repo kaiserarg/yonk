@@ -3017,3 +3017,406 @@ fn forward_receiver_requires_unambiguous_collection() {
         );
     }
 }
+
+/// A receiver returned by a same-file helper names the class that every
+/// return of the helper makes (bead yonk-dywjv); any doubt keeps the plain
+/// mention.
+#[test]
+fn helper_receiver_mentions_name_their_class() {
+    let js = Language::JavaScript;
+    let ts = Language::TypeScript;
+    let classes = r#"
+class DateTime {
+  static fromMillis(n) { return new DateTime(n); }
+  static maybe(x) { if (x) return null; return new DateTime(x); }
+  toISO() { return 'T'; }
+}
+class Duration { toISO() { return 'PT'; } }
+"#;
+    let import = "import { DateTime } from './datetime.js';\n";
+    let through_const = "function f() { const dt = dtMaker(); return dt.toISO(); }";
+    let direct = "function f() { return dtMaker().toISO(); }";
+    let arrow = "const dtMaker = () => DateTime.fromMillis(0);";
+    let known: &[&str] = &["DateTime.toISO"];
+    // (what, language, classes or import, helper, `f`, its `this_refs`)
+    type Case<'a> = (&'a str, Language, &'a str, &'a str, &'a str, &'a [&'a str]);
+    let cases: &[Case] = &[
+        ("an arrow helper", js, classes, arrow, through_const, known),
+        ("called directly", js, classes, arrow, direct, known),
+        (
+            "called in a nested function",
+            js,
+            classes,
+            arrow,
+            "function f(xs) { return xs.map(() => (dtMaker()).toISO()); }",
+            known,
+        ),
+        (
+            "a function with two returns of one class",
+            js,
+            classes,
+            "function dtMaker(x) { if (x) { return new DateTime(x); } return /* now */ DateTime.fromMillis(0); }",
+            through_const,
+            known,
+        ),
+        (
+            "a function expression",
+            js,
+            classes,
+            "const dtMaker = function () { return new DateTime(); };",
+            through_const,
+            known,
+        ),
+        (
+            "a nested function's return is not the helper's",
+            js,
+            classes,
+            "function dtMaker(xs) { xs.map((x) => { return x; }); return new DateTime(); }",
+            through_const,
+            known,
+        ),
+        (
+            "an exported const",
+            js,
+            classes,
+            "export const dtMaker = () => DateTime.fromMillis(0);",
+            through_const,
+            known,
+        ),
+        (
+            "a typed TypeScript helper",
+            ts,
+            classes,
+            "const dtMaker = (): DateTime => (new DateTime(0) as DateTime);",
+            "function f(): string { const dt: DateTime = dtMaker(); return dt.toISO(); }",
+            known,
+        ),
+        (
+            "a new instance of an imported class",
+            js,
+            import,
+            "const dtMaker = () => new DateTime(0);",
+            through_const,
+            known,
+        ),
+        (
+            "two return classes",
+            js,
+            classes,
+            "function dtMaker(x) { if (x) return new Duration(); return new DateTime(); }",
+            through_const,
+            &[],
+        ),
+        (
+            "an unknown return",
+            js,
+            classes,
+            "function dtMaker(x) { if (x) return other(x); return new DateTime(); }",
+            through_const,
+            &[],
+        ),
+        (
+            "a bare return",
+            js,
+            classes,
+            "function dtMaker(x) { if (x) return; return new DateTime(); }",
+            through_const,
+            &[],
+        ),
+        (
+            "no return",
+            js,
+            classes,
+            "function dtMaker() { new DateTime(); }",
+            through_const,
+            &[],
+        ),
+        (
+            "a reassigned function",
+            js,
+            classes,
+            "function dtMaker() { return new DateTime(); }\ndtMaker = () => new Duration();",
+            through_const,
+            &[],
+        ),
+        (
+            "a `let` helper",
+            js,
+            classes,
+            "let dtMaker = () => new DateTime();",
+            through_const,
+            &[],
+        ),
+        (
+            "a helper returning its parameter",
+            js,
+            classes,
+            "const dtMaker = (dt) => dt;",
+            "function f(x) { const dt = dtMaker(x); return dt.toISO(); }",
+            &[],
+        ),
+        (
+            "a parameter named as the class",
+            js,
+            classes,
+            "const dtMaker = (DateTime) => new DateTime();",
+            through_const,
+            &[],
+        ),
+        (
+            "a helper passed as a value",
+            js,
+            classes,
+            "const dtMaker = () => new DateTime();\nregister(dtMaker);",
+            through_const,
+            &[],
+        ),
+        (
+            "a helper in an export list",
+            js,
+            classes,
+            "const dtMaker = () => new DateTime();\nexport { dtMaker };",
+            through_const,
+            &[],
+        ),
+        (
+            "a parameter shadows the helper",
+            js,
+            classes,
+            arrow,
+            "function f(dtMaker) { return dtMaker().toISO(); }",
+            &[],
+        ),
+        (
+            "an escaped parameter shadows the helper",
+            js,
+            classes,
+            arrow,
+            "function f(dt\\u004daker) { return dtMaker().toISO(); }",
+            &[],
+        ),
+        (
+            "an async helper returns a promise",
+            js,
+            classes,
+            "const dtMaker = async () => new DateTime();",
+            direct,
+            &[],
+        ),
+        (
+            "a generator returns an iterator",
+            js,
+            classes,
+            "function* dtMaker() { return new DateTime(); }",
+            direct,
+            &[],
+        ),
+        (
+            "a generator expression",
+            js,
+            classes,
+            "const dtMaker = function* () { return new DateTime(); };",
+            direct,
+            &[],
+        ),
+        (
+            "a replaced factory",
+            js,
+            classes,
+            "const dtMaker = () => DateTime.fromMillis(0);\nDateTime.fromMillis = other;",
+            through_const,
+            &[],
+        ),
+        (
+            "a factory with an unknown return",
+            js,
+            classes,
+            "const dtMaker = () => DateTime.maybe(0);",
+            through_const,
+            &[],
+        ),
+        (
+            "a constructor returning another object",
+            js,
+            "class Duration { toISO() {} }\nclass DateTime { constructor() { return new Duration(); } toISO() {} }\n",
+            "const dtMaker = () => new DateTime();",
+            direct,
+            &[],
+        ),
+        (
+            "an imported factory cannot be checked in this file",
+            js,
+            import,
+            arrow,
+            through_const,
+            &[],
+        ),
+    ];
+    for (what, lang, head, helper, f, want) in cases {
+        let src = format!("{head}{helper}\n{f}\n");
+        let scan = scan_file(*lang, &src).expect("parses");
+        let sym = scan
+            .symbols
+            .iter()
+            .find(|s| s.name == "f")
+            .unwrap_or_else(|| panic!("{what}: no f in {:?}", scan.symbols));
+        assert_eq!(sym.this_refs, *want, "{what}");
+        assert!(
+            sym.refs.iter().any(|r| r == "toISO"),
+            "{what}: {:?}",
+            sym.refs
+        );
+    }
+}
+
+/// A repo with `DateTime` and `Duration`, both with a `toISO`, plus `files`;
+/// returns the tests selected for a changed `Duration.toISO` and
+/// `DateTime.toISO`.
+fn iso_selection(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
+    let dir = crate::test_support::TempDir::new("yonk-helper-receiver");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let shared = [
+        ("package.json", r#"{"name":"helpers"}"#),
+        (
+            "src/datetime.js",
+            r#"
+export class DateTime {
+  static fromMillis(n) { return new DateTime(n); }
+  toISO() { return 'T'; }
+}
+const dtMaker = () => DateTime.fromMillis(0);
+export function utcIso() { const dt = dtMaker(); return dt.toISO(); }
+"#,
+        ),
+        (
+            "src/duration.js",
+            r#"
+export class Duration {
+  static fromMillis(n) { return new Duration(n); }
+  toISO() { return 'PT'; }
+  toHuman() { return '0ms'; }
+}
+"#,
+        ),
+    ];
+    for (path, text) in shared.iter().chain(files) {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let map = TestMap::build(root, None).expect("builds");
+    let selected = |path: &str, entity: &str| -> Vec<String> {
+        let sel = map.affected(&[ChangedEntity::entity(path, entity)]);
+        assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
+        sel.tests.into_iter().map(|t| t.path).collect()
+    };
+    (
+        selected("src/duration.js", "Duration.toISO"),
+        selected("src/datetime.js", "DateTime.toISO"),
+    )
+}
+
+/// A test whose receiver comes from a helper returning only a DateTime has
+/// no link to `Duration.toISO`, though it reaches `Duration` (bead
+/// yonk-dywjv). A helper returning an imported factory's result keeps it.
+#[test]
+fn helper_receiver_calls_reach_only_their_class_lineage() {
+    let (duration, datetime) = iso_selection(&[
+        (
+            "tests/helper.test.js",
+            r#"
+import { utcIso } from '../src/datetime.js';
+import { Duration } from '../src/duration.js';
+test('helper', () => {
+  expect(Duration.fromMillis(0).toHuman()).toBe('0ms');
+  expect(utcIso()).toBe('T');
+});
+"#,
+        ),
+        (
+            "tests/ctor.test.js",
+            r#"
+import { DateTime } from '../src/datetime.js';
+import { Duration } from '../src/duration.js';
+const dtMaker = () => new DateTime(0);
+test('ctor', () => {
+  const dt = dtMaker();
+  expect(Duration.fromMillis(0).toHuman()).toBe('0ms');
+  expect(dt.toISO()).toBe('T');
+});
+"#,
+        ),
+        (
+            "tests/imported.test.js",
+            r#"
+import { DateTime } from '../src/datetime.js';
+import { Duration } from '../src/duration.js';
+const dtMaker = () => DateTime.fromMillis(0);
+test('imported', () => {
+  const dt = dtMaker();
+  expect(Duration.fromMillis(0).toHuman()).toBe('0ms');
+  expect(dt.toISO()).toBe('T');
+});
+"#,
+        ),
+        (
+            "tests/iso.test.js",
+            r#"
+import { Duration } from '../src/duration.js';
+test('iso', () => {
+  expect(Duration.fromMillis(0).toHuman()).toBe('0ms');
+  expect(Duration.fromMillis(0).toISO()).toBe('PT');
+});
+"#,
+        ),
+    ]);
+    assert_eq!(duration, ["tests/imported.test.js", "tests/iso.test.js"]);
+    assert_eq!(
+        datetime,
+        [
+            "tests/ctor.test.js",
+            "tests/helper.test.js",
+            "tests/imported.test.js"
+        ]
+    );
+}
+
+/// Helpers that may return something other than a DateTime keep their test
+/// linked to `Duration.toISO`.
+#[test]
+fn uncertain_helper_receivers_keep_the_link() {
+    let cases = [
+        (
+            "two return classes",
+            "function dtMaker(x) { if (x) return new Duration(0); return new DateTime(0); }",
+        ),
+        (
+            "an unknown return",
+            "function dtMaker(x) { if (x) return globalThis.made; return new DateTime(0); }",
+        ),
+        (
+            "a reassigned helper",
+            "function dtMaker() { return new DateTime(0); }\ndtMaker = () => new Duration(0);",
+        ),
+        (
+            "the object as a parameter",
+            "const made = new Duration(0);\nconst dtMaker = (dt) => dt;",
+        ),
+    ];
+    for (what, helper) in cases {
+        let test = format!(
+            r#"
+import {{ DateTime }} from '../src/datetime.js';
+import {{ Duration }} from '../src/duration.js';
+{helper}
+test('kept', () => {{
+  const dt = dtMaker(globalThis.made);
+  expect(Duration.fromMillis(0).toHuman()).toBe('0ms');
+  expect(dt.toISO()).toBe('PT');
+}});
+"#
+        );
+        let (duration, _) = iso_selection(&[("tests/kept.test.js", &test)]);
+        assert_eq!(duration, ["tests/kept.test.js"], "{what}");
+    }
+}

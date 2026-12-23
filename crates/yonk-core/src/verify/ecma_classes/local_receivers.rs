@@ -24,6 +24,21 @@
 //! every use in the program outside import statements must also be a plain
 //! read, catching shadowing in top-level blocks and re-exports.
 //!
+//! The value may also be a call of a same-file helper (bead yonk-dywjv): a
+//! top-level function, or `const` function, that is only ever called and
+//! whose every `return` is one of the values above, all of one class. Its
+//! calls are receivers themselves:
+//!
+//! ```js
+//! const dtMaker = () => DateTime.fromMillis(0);
+//! const dt = dtMaker(); dt.toISO();    // DateTime.toISO
+//! dtMaker().toISO();                   // DateTime.toISO
+//! ```
+//!
+//! A helper returning an *imported* class's static factory keeps the plain
+//! mention, for the reason above; one returning `new C()` of an import
+//! resolves.
+//!
 //! Residual risk, accepted, as for `this.m`: an instance property holding
 //! a function of another class (`this.m = other.m` in the constructor), or
 //! another file monkeypatching `C.prototype`.
@@ -36,18 +51,37 @@ use tree_sitter::Node;
 /// in `classes` (top-level class declarations of the file) or named in
 /// `imported` (local names of value imports), push `(class, start byte of
 /// name)` for every `name` of an `inst.name` in its declaration's block to `out`.
+/// So too for every `helper().name` of a same-file helper (see [`helpers`]).
 pub(super) fn scan<'s>(
     root: Node,
     decls: &[Node],
     classes: &[Node],
     imported: &[&str],
+    keys: &super::LiteralCalls,
     src: &'s str,
     out: &mut Vec<(&'s str, usize)>,
 ) {
-    // Whether an imported name is only read outside its import statements,
-    // computed at most once for each name that has a candidate receiver.
-    let mut imported_reads = BTreeMap::new();
-    let mut constructors = BTreeMap::new();
+    let mut checked = BTreeMap::new();
+    let helpers = helpers(root, classes, imported, keys, src, &mut checked);
+    for (name, (class_name, _)) in &helpers {
+        for id in keys.uses.get(*name).into_iter().flatten() {
+            let Some(call) = id.parent().filter(|p| p.kind() == "call_expression") else {
+                continue;
+            };
+            let object = super::unwrapped(call);
+            let property = object
+                .parent()
+                .filter(|p| {
+                    p.kind() == "member_expression"
+                        && p.child_by_field_name("object") == Some(object)
+                })
+                .and_then(|p| p.child_by_field_name("property"))
+                .filter(|p| p.kind() == "property_identifier");
+            if let Some(property) = property {
+                out.push((class_name, property.start_byte()));
+            }
+        }
+    }
     for decl in decls {
         if decl.child(0).map(|c| c.kind()) != Some("const") {
             continue;
@@ -74,7 +108,14 @@ pub(super) fn scan<'s>(
             if name.kind() != "identifier" {
                 continue;
             }
-            let Some((class_name, is_imported)) = instance_of(value, classes, imported, src) else {
+            let made = instance_of(value, classes, imported, src).or_else(|| {
+                let callee = (value.kind() == "call_expression")
+                    .then(|| value.child_by_field_name("function"))
+                    .flatten()
+                    .filter(|c| c.kind() == "identifier")?;
+                helpers.get(text(callee, src)).copied()
+            });
+            let Some((class_name, is_imported)) = made else {
                 continue;
             };
             // Imported constructors cannot be checked here. Retain the
@@ -86,17 +127,7 @@ pub(super) fn scan<'s>(
             {
                 continue;
             }
-            if is_imported {
-                let plain = *imported_reads
-                    .entry(class_name)
-                    .or_insert_with(|| only_used_outside_imports(root, class_name, src));
-                if !plain {
-                    continue;
-                }
-            } else if !*constructors
-                .entry(class_name)
-                .or_insert_with(|| preserves_instance(class_name, classes, src))
-            {
+            if !makes_instance(root, (class_name, is_imported), classes, src, &mut checked) {
                 continue;
             }
             let mut stack = vec![scope];
@@ -116,6 +147,161 @@ pub(super) fn scan<'s>(
             }
         }
     }
+}
+
+/// The answers of [`makes_instance`], each computed at most once.
+type Checked<'s> = BTreeMap<(&'s str, bool), bool>;
+
+/// Whether `new C()` makes a `C` as far as this file can tell: an imported
+/// name is only read outside its import statements (the graph checks the
+/// class itself), and a local class's constructors return no other object.
+fn makes_instance<'s>(
+    root: Node,
+    class: (&'s str, bool),
+    classes: &[Node],
+    src: &'s str,
+    checked: &mut Checked<'s>,
+) -> bool {
+    let (name, is_imported) = class;
+    *checked.entry(class).or_insert_with(|| {
+        if is_imported {
+            only_used_outside_imports(root, name, src)
+        } else {
+            preserves_instance(name, classes, src)
+        }
+    })
+}
+
+/// The file's helpers that only ever return new instances of one class:
+/// helper name -> (class, whether it is imported). A helper is a top-level
+/// function declaration, or a function held by a top-level `const`.
+fn helpers<'s>(
+    root: Node,
+    classes: &[Node],
+    imported: &[&str],
+    keys: &super::LiteralCalls,
+    src: &'s str,
+    checked: &mut Checked<'s>,
+) -> BTreeMap<&'s str, (&'s str, bool)> {
+    let mut out = BTreeMap::new();
+    // An identifier that can't be decoded may shadow or reassign any helper.
+    if !keys.identifiers_complete {
+        return out;
+    }
+    for stmt in named_children(root) {
+        let decl = match stmt.kind() {
+            "export_statement" => stmt.child_by_field_name("declaration"),
+            _ => Some(stmt),
+        };
+        let Some(decl) = decl else { continue };
+        let functions = match decl.kind() {
+            "function_declaration" => vec![(decl.child_by_field_name("name"), Some(decl))],
+            "lexical_declaration" if decl.child(0).is_some_and(|c| c.kind() == "const") => {
+                named_children(decl)
+                    .into_iter()
+                    .map(|d| {
+                        let value = d.child_by_field_name("value").filter(|v| {
+                            matches!(
+                                v.kind(),
+                                "arrow_function" | "function_expression" | "function"
+                            )
+                        });
+                        (d.child_by_field_name("name"), value)
+                    })
+                    .collect()
+            }
+            _ => continue,
+        };
+        for (name, function) in functions {
+            let (Some(name), Some(function)) = (name, function) else {
+                continue;
+            };
+            if name.kind() != "identifier"
+                || text(name, src).contains('\\')
+                || super::has_child(function, "async")
+                || !only_called(name, keys, src)
+            {
+                continue;
+            }
+            let Some(class) = returned_class(root, function, classes, imported, src) else {
+                continue;
+            };
+            if makes_instance(root, class, classes, src, checked) {
+                out.insert(text(name, src), class);
+            }
+        }
+    }
+    out
+}
+
+/// Whether every use in the file of the function declared as `name`, other
+/// than `name` itself, calls it. This rules out a reassignment, a second
+/// declaration or a shadowing one, and handing the function to other code.
+fn only_called(name: Node, keys: &super::LiteralCalls, src: &str) -> bool {
+    keys.uses
+        .get(text(name, src))
+        .into_iter()
+        .flatten()
+        .all(|id| {
+            *id == name
+                || id.kind() == "identifier"
+                    && id.parent().is_some_and(|p| {
+                        p.kind() == "call_expression"
+                            && p.child_by_field_name("function") == Some(*id)
+                    })
+        })
+}
+
+/// The one class (and whether it is imported) that every return of
+/// `function` makes a new instance of. `None` if any return may be
+/// something else, or there is none.
+fn returned_class<'s>(
+    root: Node,
+    function: Node,
+    classes: &[Node],
+    imported: &[&str],
+    src: &'s str,
+) -> Option<(&'s str, bool)> {
+    let body = function.child_by_field_name("body")?;
+    let mut values = Vec::new();
+    if body.kind() == "statement_block" {
+        let mut stack = named_children(body);
+        while let Some(n) = stack.pop() {
+            if is_function(n) || n.kind().contains("class") {
+                continue;
+            }
+            if n.kind() == "return_statement" {
+                // A bare `return` gives `undefined`.
+                values.push(
+                    named_children(n)
+                        .into_iter()
+                        .find(|c| c.kind() != "comment")?,
+                );
+            }
+            stack.extend(named_children(n));
+        }
+    } else {
+        values.push(body);
+    }
+    let mut found = None;
+    for value in values {
+        let value = super::inner_expression(value);
+        let class = instance_of(value, classes, imported, src)?;
+        if found.is_some_and(|f| f != class) {
+            return None;
+        }
+        found = Some(class);
+        // `C.m()` calls the factory in the class body only while nothing
+        // in the file can replace `C.m`.
+        if value.kind() == "call_expression" {
+            let method = value
+                .child_by_field_name("function")?
+                .child_by_field_name("property")?;
+            super::static_method(root, class.0, text(method, src), src)?;
+        }
+    }
+    // A parameter or local of the helper may shadow the class.
+    found.filter(|(name, _)| only_used(function, name, None, src))
 }
 
 /// Both direct construction and factories can produce an unrelated object
