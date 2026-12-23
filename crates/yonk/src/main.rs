@@ -43,6 +43,7 @@ mod land;
 mod lock_cmd;
 mod log_cmd;
 mod mcp;
+mod mcp_ci;
 mod mcp_dupes;
 mod mcp_edit;
 mod mcp_headsup;

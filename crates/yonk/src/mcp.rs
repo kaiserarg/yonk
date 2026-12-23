@@ -100,7 +100,8 @@ pub struct Tool {
 /// Tools that `tools/call` serves but `tools/list` leaves out, to keep the
 /// listing's footprint small. `yonk_version` duplicates the
 /// `serverInfo.version` every client gets from `initialize`.
-const UNLISTED: &[&str] = &["yonk_version"];
+/// `can_i_land` waits for room in the listing budget.
+const UNLISTED: &[&str] = &["yonk_version", "can_i_land"];
 
 /// The tools this server exposes.
 pub fn registry() -> Vec<Tool> {
@@ -148,6 +149,7 @@ pub fn registry() -> Vec<Tool> {
     .chain(crate::mcp_edit::tools())
     .chain(crate::mcp_dupes::tools())
     .chain(crate::mcp_headsup::tools())
+    .chain(crate::mcp_ci::tools())
     .collect()
 }
 
