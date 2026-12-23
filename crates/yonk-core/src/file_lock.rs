@@ -53,6 +53,9 @@ const HANDOFF_GAP: Duration = Duration::from_millis(60);
 /// the `.flock` file), which bounds its cost to a few percent of throughput.
 const HANDOFF_EVERY: Duration = Duration::from_secs(1);
 
+/// The wait when the caller's timeout is too long to have a deadline.
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
 /// Whether a handoff gap is due: the last one (`None` if unknown) was at
 /// least [`HANDOFF_EVERY`] before `now`, or lies in the future (clock set back).
 fn handoff_due(last: Option<SystemTime>, now: SystemTime) -> bool {
@@ -147,7 +150,9 @@ impl Lock {
 
     /// [`Lock::acquire`] with a custom timeout.
     pub fn acquire_within(data: &Path, timeout: Duration) -> Result<Self, LockError> {
-        let deadline = Instant::now() + timeout;
+        let now = Instant::now();
+        // A huge timeout (`Duration::MAX`) has no deadline; a year will do.
+        let deadline = now.checked_add(timeout).unwrap_or_else(|| now + YEAR);
         let lock_path = lock_path(data);
         let (os, contended) = match os_lock::acquire(&os_lock_path(data), deadline)
             .map_err(|()| LockError::Timeout(lock_path.clone()))?
@@ -293,6 +298,14 @@ fn lock_age(path: &Path) -> Option<Duration> {
         .and_then(|t| t.elapsed().ok())
 }
 
+/// Remove a lock file; true if it is gone (perhaps someone else removed it).
+fn remove(path: &Path) -> bool {
+    match fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    }
+}
+
 impl FileLock {
     /// Take the lock file at `path`, waiting until `deadline`. With
     /// `under_os_lock`, the caller holds the OS lock: a lock file another
@@ -331,15 +344,16 @@ impl FileLock {
                         // Its owner died holding the OS lock (we hold it
                         // now). Re-check the token: an older yonk may have
                         // broken it as stale and taken its own meanwhile.
-                        if read_token(path) == seen {
-                            let _ = fs::remove_file(path);
+                        if read_token(path) == seen && remove(path) {
+                            continue;
                         }
+                    } else if lock_age(path).is_some_and(|age| age > STALE_LOCK)
+                        && Self::break_stale(path, seen)
+                    {
                         continue;
                     }
-                    if lock_age(path).is_some_and(|age| age > STALE_LOCK) {
-                        Self::break_stale(path, seen);
-                        continue;
-                    }
+                    // Held, or left behind but not removable (a directory,
+                    // say): wait, but never past the deadline.
                     if Instant::now() > deadline {
                         return Err(LockError::Timeout(path.to_path_buf()));
                     }
@@ -360,11 +374,12 @@ impl FileLock {
     /// Two waiters can judge the same file stale; the first removes it and
     /// creates a fresh lock. The second must not then remove that fresh lock,
     /// so it re-checks the age and the token (read before the first age
-    /// check) right before removing.
-    fn break_stale(path: &Path, seen: Option<String>) {
-        if lock_age(path).is_some_and(|age| age > STALE_LOCK) && read_token(path) == seen {
-            let _ = fs::remove_file(path);
-        }
+    /// check) right before removing. Returns whether the file is gone, so
+    /// that the lock can be tried again at once.
+    fn break_stale(path: &Path, seen: Option<String>) -> bool {
+        lock_age(path).is_some_and(|age| age > STALE_LOCK)
+            && read_token(path) == seen
+            && remove(path)
     }
 
     /// True when the lock file still holds this acquisition's token.
@@ -593,6 +608,31 @@ mod tests {
         make_stale(&path);
         let lock = Lock::acquire_within(&data, short).unwrap();
         assert_eq!(read_token(&path).as_deref(), Some(lock.token()));
+    }
+
+    #[test]
+    fn a_timeout_too_long_for_a_deadline_does_not_panic() {
+        let dir = temp_dir("forever");
+        let data = dir.join(DATA);
+        let lock = Lock::acquire_within(&data, Duration::MAX).unwrap();
+        assert_eq!(read_token(&lock_path(&data)).as_deref(), Some(lock.token()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_lock_that_cannot_be_removed_times_out() {
+        // It used to be retried forever, without a look at the deadline.
+        let dir = temp_dir("unremovable");
+        let data = dir.join(DATA);
+        let path = lock_path(&data);
+        fs::create_dir(&path).unwrap();
+        File::open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - STALE_LOCK - Duration::from_secs(90))
+            .unwrap();
+        let err = Lock::acquire_within(&data, Duration::ZERO).unwrap_err();
+        assert!(matches!(&err, LockError::Timeout(p) if *p == path), "{err}");
+        assert!(path.is_dir(), "left in place");
     }
 
     #[test]
