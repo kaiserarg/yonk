@@ -160,14 +160,6 @@ fn build(mut s: Shape) -> Case {
         }
     }
 
-    // Known false clean merge outside `moved.rs`: a Python body has no
-    // closer, so after appending to `f` its new text still contains base's,
-    // `entity_caught` in `merge.rs` takes it for unchanged, and git may put
-    // the line in the near-copy.
-    if s.lang == Lang::Py && body.starts_with(&f.body) {
-        s.near = None;
-    }
-
     let mut base = vec![def("d0", ["a0".into(), "a1".into()])];
     if let Some(changed) = &s.near {
         let mut g = def("g", f.body.clone());

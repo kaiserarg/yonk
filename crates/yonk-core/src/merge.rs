@@ -1077,7 +1077,9 @@ fn mixed_version(
 ///
 /// An edit only to the folded statements (a top-level `describe(...)` after
 /// a function the other side replaced) leaves the code intact: git's clean
-/// result is trusted there.
+/// result is trusted there. So the definitions' cores are compared, not their
+/// units ([`own_code_kept`]); looking for base's text in the new unit is not
+/// enough, as a Python body has no closer and still holds it after an append.
 fn entity_caught(
     changes: &[EntityChange],
     units: [&[Entity]; 3],
@@ -1248,9 +1250,16 @@ fn entity_caught(
                 let Some((kept, now)) = kept else {
                     return false;
                 };
-                if !same(kept, unit) || now.contains(core) {
+                let kept_code = core_of(keeper, kept);
+                let unchanged = match (core_of(base, unit), kept_code) {
+                    (Some(was), Some(is)) => own_code_kept(was, is),
+                    // No telling the code from what is folded around it.
+                    _ => now.contains(core),
+                };
+                if !same(kept, unit) || unchanged {
                     return false;
                 }
+                let kept_core = kept_code.unwrap_or(now);
                 // A keyed statement whose body the other side kept in the file
                 // (`req.__defineGetter__('x', function(){...})` rewritten as
                 // `defineGetter(req, 'x', function x(){...})`): its key changed,
@@ -1279,12 +1288,7 @@ fn entity_caught(
                 // ...unless the other side already wrote that same change
                 // itself (it split or rewrote the definition and carried the
                 // edit along): nothing of the change is lost.
-                if absorbed(
-                    core,
-                    core_of(keeper, kept).unwrap_or(now),
-                    other.1,
-                    src.base,
-                ) {
+                if absorbed(core, kept_core, other.1, src.base) {
                     return false;
                 }
                 // ...and the other dropped it (or the matcher paired it with
@@ -1317,7 +1321,6 @@ fn entity_caught(
                 // say) and git's merge took this side's edit along (see
                 // `moved`). A renamed, edited copy is not a move: whether it
                 // is a rename is the matcher's call (its rename threshold).
-                let kept_core = core_of(keeper, kept).unwrap_or(now);
                 renamed_copy
                     || !moved::moved_edit(core, "", kept_core, src.base, other.1, keeper.1, merged)
             })
@@ -1412,6 +1415,20 @@ fn from_header<'a>(code: &'a str, name: &str) -> &'a str {
         at += line.len();
     }
     code
+}
+
+/// Whether a definition's own code (its core, see [`from_header`]) is the same
+/// in `is` as in `was`. Whole lines above it don't count: a new comment that
+/// names the definition makes the core start earlier.
+fn own_code_kept(was: &str, is: &str) -> bool {
+    is.trim_end()
+        .strip_suffix(was.trim_end())
+        .is_some_and(|above| {
+            above
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| l.trim().is_empty())
+        })
 }
 
 /// Whether the semantic checks flag a real break (a dangling reference or a
@@ -8697,6 +8714,105 @@ function defineGetter(obj, name, getter) {
                 assert_eq!(r.breaks, 0, "{name}: {r:?}");
                 assert!(r.refused_clean, "{name}: {r:?}");
             }
+        }
+    }
+
+    #[test]
+    fn python_append_to_a_moved_function_never_lands_in_a_near_copy() {
+        // Found by the property test of yonk-eije: one side moves `f`'s body
+        // into `d0`, the other appends to `f`, and git's line merge can put
+        // the new line in `g`, a near-copy of `f`.
+        let step = |ids: &[&str]| {
+            ids.iter()
+                .map(|l| format!("    step(\"{l}\")\n"))
+                .collect::<String>()
+        };
+        let g = format!("def g():\n{}\n", step(&["g0", "f1", "f2", "f3"]));
+        let f = format!("def f():\n{}", step(&["f0", "f1", "f2", "f3"]));
+        let base = format!("def d0():\n{}\n{g}{f}\n", step(&["a0", "a1"]));
+        let edited = format!(
+            "def d0():\n{}\n{g}{f}{}\n",
+            step(&["a0", "a1"]),
+            step(&["new"])
+        );
+        for at in 0..=2 {
+            let moved_with = |body: &[&str]| {
+                let mut d0 = vec!["a0", "a1"];
+                d0.splice(at..at, body.iter().copied());
+                format!("def d0():\n{}\n{g}", step(&d0))
+            };
+            let moved = moved_with(&["f0", "f1", "f2", "f3"]);
+            let want = moved_with(&["f0", "f1", "f2", "f3", "new"]);
+            for (o, t) in [(&moved, &edited), (&edited, &moved)] {
+                if at > 0 {
+                    // Git is clean here, and wrong.
+                    let git = line_only(&base, o, t);
+                    assert!(git.is_clean(), "at {at}");
+                    let in_g = git.text.split("def g():").nth(1).unwrap_or("");
+                    assert!(in_g.contains("step(\"new\")"), "at {at}: {}", git.text);
+                }
+                let r = run("m.py", &base, o, t);
+                if let MergeOutcome::Clean(got) = &r.outcome {
+                    assert_eq!(got.trim_end(), want.trim_end(), "at {at}: {r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn python_append_follows_the_moved_body() {
+        // No near-copy: git puts the appended line in the moved body, and
+        // `moved::moved_edit` accepts that.
+        let f = "    step(\"f0\")\n    step(\"f1\")\n    step(\"f2\")\n";
+        let d0 = "def d0():\n    step(\"a0\")\n    step(\"a1\")\n";
+        let base = format!("{d0}\ndef f():\n{f}");
+        let edited = format!("{base}    step(\"new\")\n");
+        let moved = format!("{d0}{f}");
+        let want = format!("{moved}    step(\"new\")\n");
+        for (o, t) in [(&moved, &edited), (&edited, &moved)] {
+            let r = run("m.py", &base, o, t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn python_edit_to_a_folded_statement_after_a_deleted_function() {
+        // The `for` folds into `helper`'s unit. One side replaces `helper`,
+        // the other edits only the `for`: `helper`'s own code did not
+        // change, so git's clean result stands.
+        let suites = "\n\nfor suite in SUITES:\n    run(suite)\n    report(1)\n";
+        let base = format!("def keep():\n    return 0\n\n\ndef helper():\n    return 1\n{suites}");
+        let replaced = format!(
+            "def keep():\n    return 0\n\n\ndef assist(n):\n    factor = compute(n)\n    return factor * 2\n{suites}"
+        );
+        let edited = base.replace("report(1)", "report(2)");
+        let want = replaced.replace("report(1)", "report(2)");
+        for (o, t) in [(&replaced, &edited), (&edited, &replaced)] {
+            let r = run("m.py", &base, o, t);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.clone()), "{r:?}");
+            // The entity merge conflicted and `entity_caught` let git's
+            // result through.
+            assert_eq!(
+                r.strategy,
+                MergeStrategy::Line(FallbackReason::EntityConflict)
+            );
+        }
+    }
+
+    #[test]
+    fn own_code_kept_compares_the_definition_alone() {
+        let was = "def f():\n    a()\n    b()\n";
+        for (name, is, kept) in [
+            ("identical", was.to_owned(), true),
+            ("trailing newline", format!("{was}\n"), true),
+            ("no final newline", was.trim_end().to_owned(), true),
+            ("comment above", format!("# f does X\n{was}"), true),
+            ("line appended", format!("{was}    c()\n"), false),
+            ("line changed", was.replace("a()", "z()"), false),
+            ("made async", format!("async {was}"), false),
+            ("line removed", was.replace("    b()\n", ""), false),
+        ] {
+            assert_eq!(own_code_kept(was, &is), kept, "{name}");
         }
     }
 
