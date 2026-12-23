@@ -472,12 +472,18 @@ pub struct Totals {
     pub by_strategy: BTreeMap<String, Bucket>,
 }
 
+/// Add a recorded count, stopping at `u64::MAX`: a corrupt or absurd count
+/// must not panic or wrap the total, and the result stays order-independent.
+fn add_capped(total: &mut u64, n: u64) {
+    *total = total.saturating_add(n);
+}
+
 impl Totals {
     /// Add one agent-mode view.
     pub fn add_view(&mut self, v: &ViewRecord) {
         self.views += 1;
-        self.view_bytes += v.bytes;
-        self.view_git_bytes += v.git_bytes;
+        add_capped(&mut self.view_bytes, v.bytes);
+        add_capped(&mut self.view_git_bytes, v.git_bytes);
     }
 
     /// Tokens the recorded views saved compared with the equivalent git
@@ -501,14 +507,14 @@ impl Totals {
         }
         if let Some(e) = &r.entities {
             self.entity_merges += 1;
-            self.entities += e.total as u64;
-            self.entities_changed_both += e.both as u64;
-            self.entities_conflicted += e.conflicted as u64;
+            add_capped(&mut self.entities, e.total as u64);
+            add_capped(&mut self.entities_changed_both, e.both as u64);
+            add_capped(&mut self.entities_conflicted, e.conflicted as u64);
         }
-        self.breaks_caught += r.breaks as u64;
+        add_capped(&mut self.breaks_caught, r.breaks as u64);
         self.clean_merges_refused += u64::from(r.refused_clean && r.breaks == 0);
-        self.conflicts_avoided += avoided;
-        self.conflicts_left += r.conflicts as u64;
+        add_capped(&mut self.conflicts_avoided, avoided);
+        add_capped(&mut self.conflicts_left, r.conflicts as u64);
         for (map, key) in [
             (&mut self.by_language, &r.language),
             (&mut self.by_strategy, &r.strategy),
@@ -516,7 +522,7 @@ impl Totals {
             let key = if key.is_empty() { "unknown" } else { key };
             let b = map.entry(key.to_owned()).or_default();
             b.merges += 1;
-            b.conflicts_avoided += avoided;
+            add_capped(&mut b.conflicts_avoided, avoided);
         }
     }
 }
@@ -590,7 +596,13 @@ impl std::str::FromStr for Period {
 pub fn aggregate_since(text: &str, since: Option<u64>) -> Totals {
     let mut t = Totals::default();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let inside = |ts: u64| since.map_or(true, |s| ts >= s);
+        // `max(1)`: `ts` 0 means no timestamp, outside even a window from 0.
+        let inside = |ts: u64| since.map_or(true, |s| ts >= s.max(1));
+        // Serde would also read a JSON array as a record, field by field.
+        if !line.trim_start().starts_with('{') {
+            t.skipped_lines += 1;
+            continue;
+        }
         match serde_json::from_str::<Line>(line) {
             Ok(Line::Merge(r)) => {
                 if inside(r.ts) {
@@ -1264,5 +1276,55 @@ M\tapp.py
         let found = find_git_common_dir(&root, Some(&wt_git), Some(&main_git)).unwrap();
         assert_eq!(canon(found), canon(wt_git.clone()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn huge_counts_saturate() {
+        let max = usize::MAX;
+        let counts = EntityCounts {
+            total: max,
+            ours: max,
+            theirs: max,
+            both: max,
+            conflicted: max,
+        };
+        let go = Some(Language::Go);
+        let saved = Record::new(1, go, MergeStrategy::Entity, 0, max)
+            .with_entities(Some(counts))
+            .with_breaks(max);
+        let left = Record::new(1, go, MergeStrategy::Entity, max, 0);
+        let view = ViewRecord::new(1, "diff", u64::MAX, u64::MAX);
+        let mut t = Totals::default();
+        for _ in 0..2 {
+            t.add(&saved);
+            t.add(&left);
+            t.add_view(&view);
+        }
+        let cap = u64::MAX;
+        assert_eq!((t.merges, t.views), (4, 2));
+        assert_eq!((t.conflicts_avoided, t.conflicts_left), (cap, cap));
+        assert_eq!((t.entities, t.entities_changed_both), (cap, cap));
+        assert_eq!((t.entities_conflicted, t.breaks_caught), (cap, cap));
+        assert_eq!((t.view_bytes, t.view_git_bytes), (cap, cap));
+        assert_eq!(t.by_language["go"].conflicts_avoided, cap);
+        assert_eq!(t.by_strategy["entity"].conflicts_avoided, cap);
+        assert_eq!(t.tokens_saved(), 0);
+    }
+
+    #[test]
+    fn json_arrays_are_not_records() {
+        // serde reads a struct from a sequence too; the format is objects.
+        let t = aggregate("[1,\"clean\"]\n [1,\"diff\",3,4]\n {\"outcome\":\"clean\"}\n");
+        assert_eq!((t.merges, t.views, t.skipped_lines), (1, 0, 2));
+    }
+
+    #[test]
+    fn no_timestamp_is_outside_a_window_from_zero() {
+        let text = "{\"outcome\":\"clean\"}\n{\"view\":\"diff\",\"bytes\":1,\"git_bytes\":9}\n\
+                    {\"ts\":1,\"outcome\":\"clean\"}\n";
+        let t = aggregate_since(text, Some(0));
+        assert_eq!((t.merges, t.views, t.skipped_lines), (1, 0, 0));
+        let t = aggregate(text);
+        assert_eq!((t.merges, t.views), (2, 1));
     }
 }
