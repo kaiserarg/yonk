@@ -121,13 +121,12 @@ pub fn parse(message: &str) -> Trailers {
 /// What a commit meant, in one line: its `Yonk-Intent:` trailer when
 /// present, else its subject. `None` for an empty message.
 pub fn intent_of(message: &str) -> Option<String> {
-    parse(message).intent.or_else(|| {
-        message
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(str::to_owned)
-    })
+    let intent = parse(message).intent;
+    // `lines` keeps a bare `\r`, which Markdown reads as a line break.
+    intent
+        .as_deref()
+        .or_else(|| message.lines().find(|l| !l.trim().is_empty()))
+        .map(one_line)
 }
 
 /// The last blank-line-separated paragraph of `text`, and whether it is the
@@ -137,29 +136,19 @@ fn last_paragraph(text: &str) -> Option<(&str, bool)> {
     if text.trim().is_empty() {
         return None;
     }
-    // The start of the last paragraph: just after the last blank line.
+    // The start of the last paragraph: just after the last blank line. Its
+    // indentation stays, so an indented example is not read as trailers.
     let mut start = 0;
     let mut offset = 0;
-    let mut saw_text = false;
-    let mut only = true;
     for line in text.split_inclusive('\n') {
-        let blank = line.trim().is_empty();
-        if blank && saw_text {
-            start = offset + line.len();
-            only = false;
-            saw_text = false;
-        } else if !blank {
-            saw_text = true;
-        }
         offset += line.len();
+        if line.trim().is_empty() {
+            start = offset;
+        }
     }
-    // Blank lines between paragraphs may repeat; skip any left at `start`.
-    let para = text[start..].trim_start_matches(['\n', '\r', ' ', '\t']);
-    if para.is_empty() {
-        return None;
-    }
+    let para = &text[start..];
     // A message whose only text follows leading blank lines is one paragraph.
-    let only = only || text[..start].trim().is_empty();
+    let only = text[..start].trim().is_empty();
     Some((para, only))
 }
 
@@ -313,6 +302,29 @@ mod tests {
         );
         assert_eq!(intent_of("fix\n\nBead: b-1").as_deref(), Some("fix"));
         assert_eq!(intent_of(""), None);
+    }
+
+    #[test]
+    fn an_indented_last_paragraph_is_not_a_trailer_block() {
+        for msg in [
+            "s\n\n  Yonk-Intent: x\n",
+            "s\r\n\r\n  Yonk-Intent: x\r\n",
+            "s\n\n\tYonk-Intent: x\n",
+            "s\n\n\n    Yonk-Intent: x\nBead: b\n",
+        ] {
+            assert_eq!(parse(msg), Trailers::default(), "{msg:?}");
+            let out = append(msg, &full());
+            let want = format!("{}\n\n{}", msg.trim_end(), format(&full()));
+            assert_eq!(out, want);
+            assert_eq!(parse(&out), full(), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn intent_of_folds_a_bare_carriage_return() {
+        for msg in ["a\rb", "s\n\nYonk-Intent: a\rb"] {
+            assert_eq!(intent_of(msg).as_deref(), Some("a b"), "{msg:?}");
+        }
     }
 
     #[test]
