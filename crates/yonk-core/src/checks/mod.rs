@@ -1162,6 +1162,9 @@ fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
 /// ambient there, not lost, and is not reported. Only a side whose import
 /// statements differ from base's is scanned.
 ///
+/// In Rust, the merged file must use it where no local, generic or glob import
+/// binds it ([`imports::used_free`]).
+///
 /// In Go, the package of a qualified type (`var x codec.T`) is a use too,
 /// counted apart from the other identifiers (see [`Scan`]).
 ///
@@ -1196,6 +1199,9 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
                     && !merged.contains(n)
                     && !f.simple[MERGED].contains(*n)
                     && !f.simple[x].contains(*n)
+                    && f.trees[MERGED]
+                        .as_deref()
+                        .is_none_or(|t| imports::used_free(f.lang, t, f.src[MERGED], n))
             })
             .collect();
         names.sort_unstable();
