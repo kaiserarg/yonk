@@ -14,12 +14,14 @@ const TS: &str =
     "export function foo() {\n  return 1;\n}\n\nexport function bar() {\n  return 2;\n}\n";
 const PY: &str = "def hello():\n    return 1\n\n\ndef world():\n    return 2\n";
 
-/// Fixed identity and dates, so commit hashes are the same on every run.
+/// Fixed identity and dates, so commit hashes are the same on every run. The
+/// ceiling (here and in [`yonk`]) keeps a repo above the temp dir out of it.
 fn git_cmd(dir: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Tester")
@@ -35,13 +37,19 @@ fn git(dir: &Path, args: &[&str]) -> Output {
     git_cmd(dir).args(args).output().expect("git is installed")
 }
 
+/// Exit status, stdout and stderr, for failure messages.
+fn describe(out: &Output) -> String {
+    format!(
+        "{}\nstdout: {}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
 fn ok(dir: &Path, args: &[&str]) {
     let out = git(dir, args);
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "git {args:?}: {}", describe(&out));
 }
 
 fn write(dir: &Path, rel: &str, text: &str) {
@@ -62,6 +70,7 @@ fn yonk(dir: &Path, args: &[&str]) -> Output {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("YONK_AGENT")
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
         .env("YONK_AGENT_ID", "agent-1")
         .env("YONK_STATS", "0")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -72,11 +81,7 @@ fn yonk(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn stdout(out: &Output) -> String {
-    assert!(
-        out.status.success(),
-        "yonk failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "yonk failed: {}", describe(out));
     String::from_utf8(out.stdout.clone()).unwrap()
 }
 
@@ -129,6 +134,11 @@ fn fixture(tag: &str) -> TempDir {
 
 fn head(d: &Path, rev: &str) -> String {
     let out = git(d, &["rev-parse", "--short=7", rev]);
+    assert!(
+        out.status.success(),
+        "git rev-parse {rev}: {}",
+        describe(&out)
+    );
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
