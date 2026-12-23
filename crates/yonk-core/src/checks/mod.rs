@@ -106,6 +106,7 @@ pub(crate) mod arity;
 pub mod crossfile_conflicts;
 pub(crate) mod fields;
 mod imports;
+pub(crate) use imports::lost_uses;
 pub mod npm_deps;
 mod npm_lock;
 mod py_pins;
@@ -1761,6 +1762,10 @@ fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
 /// ambient there, not lost, and is not reported. Only a side whose import
 /// statements differ from base's is scanned.
 ///
+/// In Rust, the merged file must use it where no local, generic, item or glob
+/// import binds it ([`imports::used_free`]), and the removing side's uses count
+/// as ambient only under the same rule ([`lost_uses`]).
+///
 /// In Go, the package of a qualified type (`var x codec.T`) is a use too,
 /// counted apart from the other identifiers (see [`Scan`]).
 ///
@@ -1793,8 +1798,13 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
                 !removing.contains(n)
                     && other.contains(n)
                     && !merged.contains(n)
-                    && !f.simple[MERGED].contains(*n)
-                    && !f.simple[x].contains(*n)
+                    // `simple` also has methods, which bind no bare name;
+                    // `used_free` knows which definitions do in Rust.
+                    && (f.lang.name() == "rust"
+                        || !f.simple[MERGED].contains(*n) && !f.simple[x].contains(*n))
+                    && f.trees[MERGED]
+                        .as_deref()
+                        .map_or(true, |t| imports::used_free(f.lang, t, f.src[MERGED], n))
             })
             .collect();
         names.sort_unstable();
@@ -1815,14 +1825,21 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
             // matches the merge's own filter (`merge::unbound::lost`). Only
             // bare uses count (bead yonk-mvsb): a property `obj.expect` or a
             // key `expect: 1` doesn't use the name.
-            if own_bare + own_pkg > 0 && !(rebound && added_bare(f, y, name)) {
+            let tree = |v: usize| f.trees[v].as_deref().map(|t| (t, f.src[v]));
+            let lost = tree(MERGED)
+                .zip(tree(x))
+                .and_then(|(used, own)| lost_uses(f.lang, used, own, name))
+                .filter(|n| *n > 0);
+            if lost.is_none() && own_bare + own_pkg > 0 && !(rebound && added_bare(f, y, name)) {
                 continue;
             }
             // Added package uses count even when the merge lost as many
             // unrelated ones (a field `j.codec` the other side dropped).
-            let extra = (uses + pkg)
-                .saturating_sub(own + own_pkg)
-                .max(pkg.saturating_sub(own_pkg));
+            let extra = lost.unwrap_or_else(|| {
+                (uses + pkg)
+                    .saturating_sub(own + own_pkg)
+                    .max(pkg.saturating_sub(own_pkg))
+            });
             if extra > 0 {
                 out.push(Finding {
                     path: f.path.map(str::to_string),
