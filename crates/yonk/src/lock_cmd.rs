@@ -12,6 +12,10 @@
 //! the package manager reads a parseable file; the regenerate step then
 //! brings in what the other side's manifest added.
 //!
+//! Every line is safe to paste into a POSIX shell, whatever the directory is
+//! called (bead yonk-yiw9t): the command quotes it, and a path with a newline
+//! or another control character is shown quoted too, so it stays on one line.
+//!
 //! It only prints: nothing is run, and nothing touches the network.
 //!
 //! With `--json` (bead yonk-ahty) it prints one `yonk/lock-fix` document
@@ -131,10 +135,23 @@ impl Fix {
             .file_name()
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let dir = path
+        let mut dir = path
             .parent()
-            .map(|d| d.to_string_lossy().replace('\\', "/"))
+            .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if cfg!(windows) {
+            // Elsewhere a backslash is part of the name.
+            dir = dir.replace('\\', "/");
+        }
+        if dir.starts_with(['-', '+', '=']) {
+            // `cd -x` is an option and `cd -` the previous directory, even
+            // after `--`; zsh also expands a leading `+` or `=`.
+            dir.insert_str(0, "./");
+        }
+        if dir.ends_with('\n') {
+            // `shell_quote` keeps a final newline as it is.
+            dir.push('/');
+        }
         let mut out = String::new();
         if !dir.is_empty() && dir != "." {
             out.push_str(&format!("cd {} && ", shell_quote(&dir)));
@@ -147,6 +164,17 @@ impl Fix {
         }
         out.push_str(self.recipe.command);
         out
+    }
+
+    /// The line of the text output, `<path>  <command>`. The path is as it
+    /// is, or quoted if it would not stay on one line.
+    fn text_line(&self) -> String {
+        let command = self.command_line();
+        if has_control(&self.path) {
+            format!("{}  {command}", shell_quote(&self.path))
+        } else {
+            format!("{}  {command}", self.path)
+        }
     }
 }
 
@@ -167,7 +195,8 @@ fn fix(args: FixArgs) -> Result<ExitCode> {
     }
     let mut out = String::new();
     for f in &fixes {
-        out.push_str(&format!("{}  {}\n", f.path, f.command_line()));
+        out.push_str(&f.text_line());
+        out.push('\n');
     }
     print!("{out}");
     Ok(ExitCode::SUCCESS)
@@ -258,14 +287,39 @@ fn has_conflict_markers(path: &Path) -> bool {
     }
 }
 
+fn has_control(s: &str) -> bool {
+    s.contains(|c: char| c.is_ascii_control())
+}
+
 /// Quote `s` for a POSIX shell when it holds anything but safe characters.
+///
+/// A string with control characters becomes `"$(printf %b '...')"` with those
+/// escaped, so that a newline in it can't start a second command line. The
+/// exception is a string that ends in a newline: `$(...)` would drop it, so
+/// it is only single-quoted and spans lines.
 pub(crate) fn shell_quote(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "_./-+@%:,=".contains(c);
     if !s.is_empty() && s.chars().all(safe) {
-        s.to_owned()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+        return s.to_owned();
     }
+    if !has_control(s) || s.ends_with('\n') {
+        return format!("'{}'", s.replace('\'', "'\\''"));
+    }
+    let mut out = String::from("\"$(printf %b '");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("'\\''"),
+            // `!` too: the outer double quotes leave it to an interactive
+            // shell's history expansion.
+            c if c.is_ascii_control() || c == '!' => {
+                out.push_str(&format!("\\0{:03o}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push_str("')\"");
+    out
 }
 
 #[cfg(test)]
@@ -418,5 +472,435 @@ mod tests {
             assert_eq!(has_conflict_markers(&p), want, "{name}");
         }
         assert!(!has_conflict_markers(&dir.join("missing")));
+    }
+}
+
+/// Property tests: whatever the paths and the files' bytes, each line is safe
+/// to paste (bead yonk-yiw9t). No package manager is ever run.
+#[cfg(all(test, unix))]
+mod fix_property {
+    use super::*;
+    use crate::test_support::TempDir;
+    use proptest::{
+        prelude::*,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::process::{Command, Stdio};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// How often the generator reached each kind of input.
+    #[derive(Default)]
+    struct Counts(RefCell<BTreeMap<String, u32>>);
+
+    impl Counts {
+        fn add(&self, key: &str, hit: bool) {
+            *self.0.borrow_mut().entry(key.to_owned()).or_default() += u32::from(hit);
+        }
+
+        /// Print the counts and check each against its minimum per 256 cases.
+        fn check(&self, mins: &[(&str, u32)]) {
+            let counts = self.0.borrow();
+            println!("{counts:?}");
+            assert_eq!(counts.len(), mins.len(), "a minimum for every count");
+            for (key, min) in mins {
+                let min = min * config().cases / 256;
+                assert!(counts[*key] >= min, "{key}: {} < {min}", counts[*key]);
+            }
+        }
+    }
+
+    /// `(base name, command)`; the second `yarn.lock` is yarn berry's.
+    const KINDS: [(&str, &str); 11] = [
+        ("package-lock.json", "npm install --package-lock-only"),
+        ("npm-shrinkwrap.json", "npm install --package-lock-only"),
+        ("pnpm-lock.yaml", "pnpm install --lockfile-only"),
+        ("yarn.lock", "yarn install"),
+        ("yarn.lock", "yarn install --mode=update-lockfile"),
+        ("Cargo.lock", "cargo update --workspace"),
+        ("uv.lock", "uv lock"),
+        ("poetry.lock", "poetry lock"),
+        ("go.sum", "go mod tidy"),
+        ("Gemfile.lock", "bundle lock"),
+        ("composer.lock", "composer update --lock"),
+    ];
+    const YARN: usize = 3;
+    const BERRY: usize = 4;
+
+    /// Pieces of a directory name. Lowercase, so that no two names differ
+    /// only by case and none is a lockfile's.
+    const PIECES: [&str; 32] = [
+        "a", "b", "-", "+", "=", "~", ".", "$", "`", "'", "\"", "\\", ";", "&", "|", "*", "(", ")",
+        "#", "%", "!", "<", ">", "?", " ", "\n", "\r", "\t", "\u{1b}", "é", "日", "$(x)",
+    ];
+
+    /// One directory name.
+    fn component() -> impl Strategy<Value = String> {
+        let name = (
+            prop::bool::weighted(0.2),
+            prop::collection::vec(prop::sample::select(&PIECES[..]), 1..=8),
+            prop::bool::weighted(0.15),
+        )
+            .prop_map(|(dash, pieces, newline)| {
+                let dash = if dash { "-" } else { "" };
+                let newline = if newline { "\n" } else { "" };
+                format!("{dash}{}{newline}", pieces.concat())
+            })
+            .prop_filter("not a directory entry", |s| s != "." && s != "..");
+        prop_oneof![1 => Just("-".to_owned()), 12 => name]
+    }
+
+    fn any_text() -> impl Strategy<Value = String> {
+        prop_oneof![any::<String>(), component()]
+    }
+
+    #[derive(Debug, Clone)]
+    enum Damage {
+        None,
+        Truncate(prop::sample::Index),
+        Garbage(Vec<u8>),
+    }
+
+    /// A lockfile's relative path, its bytes and whether they were damaged.
+    fn lockfile() -> impl Strategy<Value = (String, (Vec<u8>, bool))> {
+        let damage = prop_oneof![
+            4 => Just(Damage::None),
+            1 => any::<prop::sample::Index>().prop_map(Damage::Truncate),
+            1 => prop::collection::vec(any::<u8>(), 0..200).prop_map(Damage::Garbage),
+        ];
+        (
+            prop::collection::vec(component(), 0..=3),
+            0..KINDS.len(),
+            prop::bool::weighted(0.3),
+            prop::bool::weighted(0.2),
+            any::<bool>(),
+            damage,
+        )
+            .prop_map(|(mut path, kind, decoy, long, conflict, damage)| {
+                path.push(KINDS[kind].0.to_owned());
+                let mut text = String::from("# generated\n\n");
+                if kind == BERRY {
+                    text.push_str("__metadata:\n  version: 8\n");
+                }
+                if decoy {
+                    text.push_str("a = \"<<<<<<< no marker, __metadata: no berry\"\n");
+                }
+                if long {
+                    // Past the head and the reader's 8 KB buffer.
+                    text.push_str(&"filler = 1\n".repeat(900));
+                }
+                if conflict {
+                    text.push_str("<<<<<<< ours\nb = 1\n=======\nb = 2\n>>>>>>> theirs\n");
+                }
+                text.push_str("c = 1\n");
+                let mut bytes = text.into_bytes();
+                let damaged = !matches!(damage, Damage::None);
+                match damage {
+                    Damage::None => {}
+                    Damage::Truncate(at) => bytes.truncate(at.index(bytes.len())),
+                    Damage::Garbage(garbage) => bytes = garbage,
+                }
+                (path.join("/"), (bytes, damaged))
+            })
+    }
+
+    #[test]
+    fn any_string_is_quoted_and_never_panics() {
+        let head = prop::collection::vec(any::<u8>(), 0..64);
+        let counts = Counts::default();
+        TestRunner::new(config())
+            .run(&(any_text(), head), |(s, head)| {
+                prop_assert_eq!(recipe(&s, &head), None);
+                prop_assert!(!is_lockfile(&s));
+                let recipe = recipe("Cargo.lock", &head).unwrap();
+                for conflicted in [false, true] {
+                    let fix = Fix {
+                        path: format!("{s}/Cargo.lock"),
+                        recipe,
+                        conflicted,
+                    };
+                    prop_assert!(!fix.command_line().contains('\n'));
+                    prop_assert!(!fix.text_line().contains('\n'));
+                }
+                let quoted = shell_quote(&s);
+                prop_assert_eq!(quoted.contains('\n'), s.ends_with('\n'));
+                counts.add("bare", quoted == s);
+                counts.add("single-quoted", quoted.starts_with('\''));
+                counts.add("printf", quoted.starts_with("\"$("));
+                Ok(())
+            })
+            .unwrap();
+        counts.check(&[("bare", 7), ("single-quoted", 100), ("printf", 20)]);
+    }
+
+    /// Run `script` with an empty environment and nothing on `PATH`; it must
+    /// succeed without a word on stderr. The NUL-terminated fields it prints.
+    fn sh(dir: &Path, script: &str) -> Vec<String> {
+        let out = Command::new("/bin/sh")
+            .args(["-c", script])
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "{script:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        let mut fields: Vec<String> = text.split('\0').map(str::to_owned).collect();
+        assert_eq!(fields.pop().as_deref(), Some(""), "{script:?}");
+        fields
+    }
+
+    #[test]
+    fn sh_gives_the_path_back() {
+        // No process can be given a NUL in a path.
+        let text = any_text().prop_map(|s| s.replace('\0', ""));
+        let dir = TempDir::new("lock-quote");
+        let counts = Counts::default();
+        TestRunner::new(config())
+            .run(&prop::collection::vec(text, 1..6), |texts| {
+                let quoted: Vec<String> = texts.iter().map(|s| shell_quote(s)).collect();
+                let back = sh(&dir, &format!("printf '%s\\0' {}", quoted.join(" ")));
+                prop_assert_eq!(&back, &texts);
+                for s in &texts {
+                    counts.add("control", has_control(s) && !s.ends_with('\n'));
+                    counts.add("final newline", s.ends_with('\n'));
+                }
+                Ok(())
+            })
+            .unwrap();
+        counts.check(&[("control", 66), ("final newline", 32)]);
+    }
+
+    const CHILD: &str = "YONK_LOCK_FIX_PROPERTY";
+
+    /// Run `body` in a child process without `GIT*` variables or outside git
+    /// config, as `find_fixes` hands its environment to git. `name` is the
+    /// calling test's; its output is passed on.
+    fn isolated(name: &str, body: impl FnOnce()) {
+        if std::env::var_os(CHILD).is_some() {
+            return body();
+        }
+        let dir = TempDir::new("lock-property-env");
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT") {
+                cmd.env_remove(&key);
+            }
+        }
+        let out = cmd
+            .args(["--exact", &format!("lock_cmd::fix_property::{name}")])
+            .arg("--nocapture")
+            .stdin(Stdio::null())
+            // No such files: no config, no global ignore file.
+            .env("GIT_CONFIG_GLOBAL", dir.join("config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        print!("{stdout}");
+    }
+
+    /// Shell functions in place of git and every package manager: each prints
+    /// its word count, its directory and its words.
+    fn stand_ins() -> String {
+        let mut out = String::from("rec() { printf '%s\\0' \"$#\" \"$PWD\" \"$@\"; }\n");
+        for tool in [
+            "git", "npm", "pnpm", "yarn", "cargo", "uv", "poetry", "go", "bundle", "composer",
+        ] {
+            out.push_str(&format!("{tool}() {{ rec {tool} \"$@\"; }}\n"));
+        }
+        out
+    }
+
+    /// What a stand-in prints for `words` run in `dir`.
+    fn record(dir: &Path, words: &[&str]) -> Vec<String> {
+        let count = words.len().to_string();
+        [count.as_str(), dir.to_str().unwrap()]
+            .iter()
+            .chain(words)
+            .map(|s| (*s).to_owned())
+            .collect()
+    }
+
+    fn any_line_starts(bytes: &[u8], prefix: &[u8]) -> bool {
+        bytes.split(|&b| b == b'\n').any(|l| l.starts_with(prefix))
+    }
+
+    #[test]
+    fn each_lockfile_gets_one_safe_line() {
+        isolated("each_lockfile_gets_one_safe_line", || {
+            let repo = TempDir::new("lock-property");
+            let init = Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status();
+            assert!(init.unwrap().success(), "git init");
+            // Canonical, to compare with the shell's `$PWD`.
+            let sub = repo.canonicalize().unwrap().join("case");
+            let stand_ins = stand_ins();
+            let counts = Counts::default();
+            let files = prop::collection::vec(lockfile(), 1..=4)
+                .prop_map(|v| v.into_iter().collect::<BTreeMap<_, _>>());
+            TestRunner::new(config())
+                .run(&files, |files| {
+                    if sub.exists() {
+                        // Left by a failing case while shrinking.
+                        std::fs::remove_dir_all(&sub).unwrap();
+                    }
+                    for (path, (bytes, _)) in &files {
+                        let full = sub.join(path);
+                        let dir = full.parent().unwrap();
+                        std::fs::create_dir_all(dir).unwrap();
+                        std::fs::write(&full, bytes).unwrap();
+                        for decoy in ["package.json", "yarn.lock.bak"] {
+                            std::fs::write(dir.join(decoy), "<<<<<<< \n").unwrap();
+                        }
+                    }
+                    let fixes = find_fixes(&sub, &[]);
+                    prop_assert!(fixes.iter().map(|f| &f.path).eq(files.keys()));
+                    for (fix, (path, (bytes, damaged))) in fixes.iter().zip(&files) {
+                        check_fix(&sub, &stand_ins, fix, bytes, &counts);
+                        counts.add("damaged", *damaged);
+                        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+                        for (key, hit) in [
+                            ("leading -", dir.starts_with('-')),
+                            ("newline", dir.contains('\n')),
+                            ("final newline", dir.ends_with('\n')),
+                            ("quote", dir.contains(['\'', '"'])),
+                            ("backslash", dir.contains('\\')),
+                            ("$ or `", dir.contains(['$', '`'])),
+                            ("non-ASCII", !dir.is_ascii()),
+                            ("no directory", dir.is_empty()),
+                        ] {
+                            counts.add(key, hit);
+                        }
+                    }
+                    std::fs::remove_dir_all(&sub).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            counts.check(MINIMUMS);
+        });
+    }
+
+    /// Check one lockfile's line, and that a shell does what it says.
+    fn check_fix(sub: &Path, stand_ins: &str, fix: &Fix, bytes: &[u8], counts: &Counts) {
+        let full = sub.join(&fix.path);
+        let dir = full.parent().unwrap();
+        let name = full.file_name().unwrap().to_str().unwrap();
+        let conflicted = any_line_starts(bytes, b"<<<<<<<");
+        let head = &bytes[..bytes.len().min(4096)];
+        let kind = match KINDS.iter().position(|(n, _)| *n == name).unwrap() {
+            YARN if any_line_starts(head, b"__metadata:") => BERRY,
+            kind => kind,
+        };
+        let command = KINDS[kind].1;
+
+        let (line, run) = (fix.text_line(), fix.command_line());
+        assert!(!line.contains('\n'), "{line:?}");
+        assert!(line.ends_with(command), "{line:?}");
+        assert_eq!(fix.conflicted, conflicted, "{line:?}");
+        let checkout = format!("git checkout --ours -- {name} && ");
+        assert_eq!(line.contains(&checkout), conflicted, "{line:?}");
+
+        let shown = line.strip_suffix(&format!("  {run}")).unwrap();
+        let mut script = stand_ins.to_owned();
+        let mut want = Vec::new();
+        if shown != fix.path {
+            assert!(has_control(&fix.path), "quoted for nothing: {line:?}");
+            script.push_str(&format!("printf '%s\\0' {shown}\n"));
+            want.push(fix.path.clone());
+        }
+        script.push_str(&run);
+        if conflicted {
+            want.extend(record(dir, &["git", "checkout", "--ours", "--", name]));
+        }
+        want.extend(record(dir, &command.split(' ').collect::<Vec<_>>()));
+        assert_eq!(sh(sub, &script), want, "{line:?}");
+
+        for (i, (name, command)) in KINDS.iter().enumerate() {
+            counts.add(&format!("{name}: {command}"), i == kind);
+        }
+        counts.add("conflicted", conflicted);
+        counts.add("clean", !conflicted);
+    }
+
+    /// About half of what the fixed seed gives.
+    const MINIMUMS: &[(&str, u32)] = &[
+        ("$ or `", 118),
+        ("Cargo.lock: cargo update --workspace", 30),
+        ("Gemfile.lock: bundle lock", 26),
+        ("backslash", 53),
+        ("clean", 185),
+        ("composer.lock: composer update --lock", 26),
+        ("conflicted", 125),
+        ("damaged", 95),
+        ("final newline", 37),
+        ("go.sum: go mod tidy", 28),
+        ("leading -", 70),
+        ("newline", 96),
+        ("no directory", 77),
+        ("non-ASCII", 91),
+        ("npm-shrinkwrap.json: npm install --package-lock-only", 28),
+        ("package-lock.json: npm install --package-lock-only", 27),
+        ("pnpm-lock.yaml: pnpm install --lockfile-only", 27),
+        ("poetry.lock: poetry lock", 20),
+        ("quote", 100),
+        ("uv.lock: uv lock", 25),
+        ("yarn.lock: yarn install", 45),
+        ("yarn.lock: yarn install --mode=update-lockfile", 26),
+    ];
+
+    /// The shapes the properties above found broken, shrunk.
+    #[test]
+    fn hostile_directories_regressions() {
+        let fix = |dir: &str| Fix {
+            path: format!("{dir}/go.sum"),
+            recipe: recipe("go.sum", b"").unwrap(),
+            conflicted: false,
+        };
+        for (dir, cd) in [
+            ("-", "./-"),
+            ("-x", "./-x"),
+            ("+1", "./+1"),
+            ("=ls", "./=ls"),
+            ("a\\b", "'a\\b'"),
+            ("a\nb", "\"$(printf %b 'a\\0012b')\""),
+            ("a\n", "\"$(printf %b 'a\\0012/')\""),
+            ("\t'\\!", "\"$(printf %b '\\0011'\\''\\\\\\0041')\""),
+        ] {
+            let want = format!("cd {cd} && go mod tidy");
+            assert_eq!(fix(dir).command_line(), want, "{dir:?}");
+        }
+        assert_eq!(
+            fix("x\nrm -rf y").text_line(),
+            "\"$(printf %b 'x\\0012rm -rf y/go.sum')\"  \
+             cd \"$(printf %b 'x\\0012rm -rf y')\" && go mod tidy"
+        );
     }
 }
