@@ -21,6 +21,14 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# Test inherits dev. Line tables keep file:line in backtraces; full debug info
+# was most of `target/`, with a copy in every integration-test binary.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
