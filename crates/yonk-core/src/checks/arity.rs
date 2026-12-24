@@ -104,6 +104,8 @@
 //! - `new K(..)`, `this(..)` and enum constants to the constructors of the
 //!   type: the declared ones, a record's components, or the implicit one
 //!   without parameters. They are unknown when a Lombok annotation adds some.
+//!   `super(..)` and `o.super(..)` go to those of the direct superclass, if
+//!   it is in the merge.
 //! - A simple type name is the one type of that name in the file, if in
 //!   scope there, else the one a single-type import names, else the one of
 //!   the file's own package. Types of a file without a `package` are matched
@@ -112,9 +114,10 @@
 //!   class inherits from outside the merge is not seen.
 //!
 //! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
-//! known), `super.k(..)`, `super(..)`, `o.new K(..)`, qualified type names
-//! (`a.K`) and method references. A syntax error in any Java file of the
-//! merge turns the Java check off.
+//! known), `super.k(..)`, `o.new K(..)`, qualified type names (`a.K`), method
+//! references, and the implicit `super()` of a constructor or class that
+//! writes none. A syntax error in any Java file of the merge turns the Java
+//! check off.
 //!
 //! # Rust
 //!
@@ -3090,6 +3093,12 @@ impl<'a> JavaType<'a> {
             _ => member.counts = None,
         }
     }
+
+    /// The first supertype named, `None` for a form not read. The grammar
+    /// puts `extends` first; an interface has no constructor to match.
+    fn superclass(&self) -> Option<&'a str> {
+        *self.supers.first()?
+    }
 }
 
 /// What a Java call names.
@@ -3105,6 +3114,8 @@ enum JavaCallee<'a> {
     New(&'a str),
     /// `this(..)`, or an enum constant: a constructor of the type around it.
     Own,
+    /// `super(..)`: a constructor of the superclass of the type around it.
+    Super,
 }
 
 #[derive(Debug)]
@@ -3281,6 +3292,12 @@ impl<'a> JavaVersion<'a> {
             }
             JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
             JavaCallee::Own => ((file, call.within), JAVA_INIT),
+            JavaCallee::Super => {
+                // As the `extends` clause sees it: a type nested in the
+                // subclass is not in scope there.
+                let ty = self.ty((file, call.within))?;
+                (self.resolve(file, ty.superclass()?, ty.at)?, JAVA_INIT)
+            }
         };
         match self.owner(start, member) {
             JavaOwner::Found(id) => Some((id, member)),
@@ -3308,6 +3325,7 @@ impl<'a> JavaVersion<'a> {
                     | JavaCallee::Static(_, name)
                     | JavaCallee::New(name) => Some(name),
                     JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
+                    JavaCallee::Super => f.types.get(call.within).and_then(JavaType::superclass),
                 };
                 symbol.is_some_and(|s| symbols.contains(s))
             })
@@ -3655,8 +3673,12 @@ fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
             java_simple_type(node.child_by_field_name("type")?, src).map(JavaCallee::New)
         }
         "explicit_constructor_invocation" => {
-            let own = node.child_by_field_name("constructor")?.kind() == "this";
-            own.then_some(JavaCallee::Own)
+            match node.child_by_field_name("constructor")?.kind() {
+                "this" => Some(JavaCallee::Own),
+                // `o.super(..)` too: it runs the same constructor.
+                "super" => Some(JavaCallee::Super),
+                _ => None,
+            }
         }
         _ => None,
     }

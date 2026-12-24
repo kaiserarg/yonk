@@ -755,7 +755,7 @@ pub(crate) struct RunCmd {
     pub tests: Vec<String>,
     /// Whether the command runs exactly `tests` and nothing else, so a
     /// failure can only come from one of them (not in full mode, nor for a
-    /// `cargo test` of a whole package).
+    /// `cargo test` of a whole package, nor for pytest paths with a `[`).
     pub exact: bool,
     /// The Go test functions a `go test -run` command is limited to, sorted;
     /// empty for every other command (bead `yonk-wl62`).
@@ -842,7 +842,11 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             let items: Vec<String> = items.into_iter().collect();
             let whole_package =
                 framework == Framework::CargoTest && items.iter().any(String::is_empty);
-            let exact = !full && !whole_package;
+            // A bracketed pytest path is selected by a pattern that can match
+            // other files too (see `pytest_args`).
+            let by_pattern =
+                framework == Framework::Pytest && items.iter().any(|i| i.contains('['));
+            let exact = !full && !whole_package && !by_pattern;
             let (program, mut args): (&str, Vec<String>) = match framework {
                 // `--no-install`: never fetch a runner from the network.
                 Framework::Vitest => ("npx", strs(&["--no-install", "vitest", "run"])),
@@ -881,6 +885,8 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
                         args.push(item.clone());
                     }
                 }
+            } else if framework == Framework::Pytest {
+                args.extend(pytest_args(&items));
             } else {
                 if framework == Framework::Jest {
                     args.push("--runTestsByPath".into());
@@ -1084,6 +1090,78 @@ fn regex_quote(name: &str) -> String {
         }
         out.push(c);
     }
+    out
+}
+
+/// The pytest arguments that run the test files `items`: the paths
+/// themselves, unless one holds a `[` (bead `yonk-ex5u6`).
+///
+/// pytest 9 reads a `[` anywhere in a path argument as a parameter list and
+/// stops before running any test ("path cannot contain [] parametrization").
+/// So such a file is reached through the nearest directory above it without
+/// a `[`, and `python_files` limits collection to the selected files. A
+/// pattern can also match a file of the same name deeper in the tree, which
+/// runs a test too many, never one too few. Checked with pytest 6.2.5, 7.4.4,
+/// 8.0.0, 8.4.2, 9.0.0 and 9.2.0.
+fn pytest_args(items: &[String]) -> Vec<String> {
+    if !items.iter().any(|i| i.contains('[')) {
+        return items.to_vec();
+    }
+    let mut dirs = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    for item in items {
+        let target = match item.split_once('[') {
+            Some((before, _)) => {
+                let dir = before.rsplit_once('/').map_or(".", |(dir, _)| dir);
+                dirs.insert(dir);
+                dir
+            }
+            None => item.as_str(),
+        };
+        targets.insert(target);
+    }
+    // Given both `app` and `app/test_a.py`, pytest 8.4.2 silently skips tests,
+    // so no target may lie below another.
+    let covered = |target: &str| {
+        dirs.iter().any(|dir| {
+            let below = target.strip_prefix(dir).is_some_and(|t| t.starts_with('/'));
+            below || (*dir == "." && target != ".")
+        })
+    };
+    // Every item needs a pattern: its own target may have been dropped.
+    let patterns: Vec<String> = items.iter().map(|i| pytest_pattern(i)).collect();
+    let mut args = vec![
+        "-o".to_string(),
+        format!("python_files={}", patterns.join(" ")),
+        // The defaults skip `build`, `dist` and dot directories, and with them
+        // any selected test inside.
+        "-o".to_string(),
+        "norecursedirs=node_modules .git".to_string(),
+    ];
+    args.extend(
+        targets
+            .iter()
+            .filter(|t| !covered(t))
+            .map(|t| t.to_string()),
+    );
+    args
+}
+
+/// `path` as a `python_files` entry: glob characters escaped, then quoted,
+/// because pytest splits the value with `shlex`.
+fn pytest_pattern(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    out.push('\'');
+    for c in path.chars() {
+        match c {
+            '*' => out.push_str("[*]"),
+            '?' => out.push_str("[?]"),
+            '[' => out.push_str("[[]"),
+            '\'' => out.push_str(r#"'"'"'"#),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
     out
 }
 
@@ -1814,6 +1892,88 @@ mod tests {
     }
 
     #[test]
+    fn pytest_args_table() {
+        // (items, patterns, targets); no patterns: the items are unchanged.
+        type Row = (
+            &'static [&'static str],
+            Option<&'static str>,
+            &'static [&'static str],
+        );
+        let rows: &[Row] = &[
+            (
+                &["a/test_x.py", "test_y.py"],
+                None,
+                &["a/test_x.py", "test_y.py"],
+            ),
+            (&["a]/test_x].py"], None, &["a]/test_x].py"]),
+            (
+                &["app/[id]/test_x.py"],
+                Some("'app/[[]id]/test_x.py'"),
+                &["app"],
+            ),
+            (&["a/b[c]/t.py"], Some("'a/b[[]c]/t.py'"), &["a"]),
+            (&["[id]/t.py"], Some("'[[]id]/t.py'"), &["."]),
+            (&["test_[a].py"], Some("'test_[[]a].py'"), &["."]),
+            // `app` covers `app/test_a.py`, but not `apple/test_b.py`.
+            (
+                &["app/[id]/test_x.py", "app/test_a.py", "apple/test_b.py"],
+                Some("'app/[[]id]/test_x.py' 'app/test_a.py' 'apple/test_b.py'"),
+                &["app", "apple/test_b.py"],
+            ),
+            // Nested directory targets collapse to the outer one.
+            (
+                &["a/[x]/t.py", "a/b/[y]/t.py"],
+                Some("'a/[[]x]/t.py' 'a/b/[[]y]/t.py'"),
+                &["a"],
+            ),
+            (
+                &["[x]/t.py", "a/[y]/t.py", "b/t.py"],
+                Some("'[[]x]/t.py' 'a/[[]y]/t.py' 'b/t.py'"),
+                &["."],
+            ),
+            (
+                &["é b/[i]/it's *?\\.py"],
+                Some(r#"'é b/[[]i]/it'"'"'s [*][?]\.py'"#),
+                &["é b"],
+            ),
+        ];
+        for (items, patterns, targets) in rows {
+            let mut want = Vec::new();
+            if let Some(p) = patterns {
+                want.extend(["-o".to_string(), format!("python_files={p}")]);
+                want.extend(strs(&["-o", "norecursedirs=node_modules .git"]));
+            }
+            want.extend(strs(targets));
+            assert_eq!(pytest_args(&strs(items)), want, "{items:?}");
+        }
+    }
+
+    #[test]
+    fn pytest_command_never_passes_a_bracketed_path() {
+        let root = Path::new("/nonexistent");
+        let got = |mode, paths: &[&str]| {
+            let tests = paths.iter().map(|p| tf(p, Framework::Pytest)).collect();
+            let mut cmds = commands(root, &plan_with(mode, tests));
+            assert_eq!(cmds.len(), 1, "{cmds:?}");
+            cmds.remove(0)
+        };
+        let bracketed = ["app/[id]/test_x.py", "lib/test_a.py"];
+        let cmd = got(Mode::Selected, &bracketed);
+        assert_eq!(cmd.program, "pytest");
+        assert_eq!(cmd.args[4..], ["app", "lib/test_a.py"]);
+        assert_eq!(cmd.tests, bracketed);
+        assert!(!cmd.exact);
+
+        let plain = ["app/test_x.py", "lib/test_a.py"];
+        let cmd = got(Mode::Selected, &plain);
+        assert_eq!(cmd.args, plain);
+        assert!(cmd.exact);
+
+        let cmd = got(Mode::Full, &bracketed);
+        assert_eq!(cmd.args, [""; 0]);
+    }
+
+    #[test]
     fn commands_carry_their_test_ids_and_exactness() {
         let dir = std::env::temp_dir().join(format!("yonk-verify-ids-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2364,6 +2524,14 @@ mod property {
                 .any(|d| d.path == dir && d.markers.contains(&marker))
         }
 
+        /// pytest runs once, from the root, so one such path changes the
+        /// arguments of every pytest file.
+        fn has_bracketed_pytest(&self) -> bool {
+            self.tests
+                .iter()
+                .any(|t| t.framework == Framework::Pytest && join(&t.dir, &t.rest).contains('['))
+        }
+
         fn write(&self, root: &Path) {
             for d in &self.dirs {
                 let dir = root.join(&d.path);
@@ -2647,8 +2815,84 @@ mod property {
         Ok(found[0])
     }
 
-    /// Every selected test outside Go is an argument of its command.
+    /// The paths a quoted `python_files` value matches, or `None` if it holds
+    /// a live glob or isn't quoted as `shlex` expects.
+    fn python_files(value: &str) -> Option<Vec<String>> {
+        // First the words, as `shlex.split` gives them.
+        let mut words = vec![String::new()];
+        let mut quote = None;
+        for c in value.chars() {
+            let word = words.last_mut()?;
+            match (quote, c) {
+                (Some(q), c) if c == q => quote = None,
+                (Some('"'), '\\') => return None,
+                (Some(_), c) => word.push(c),
+                (None, '\'' | '"') => quote = Some(c),
+                (None, ' ') => words.push(String::new()),
+                (None, _) => return None,
+            }
+        }
+        if quote.is_some() {
+            return None;
+        }
+        // Then each word as a glob, where only `[x]` classes are literal.
+        let unglob = |word: &String| {
+            let mut out = String::new();
+            let mut chars = word.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '*' | '?' => return None,
+                    '[' => {
+                        out.push(chars.next()?);
+                        if chars.next()? != ']' {
+                            return None;
+                        }
+                    }
+                    c => out.push(c),
+                }
+            }
+            Some(out)
+        };
+        words.iter().map(unglob).collect()
+    }
+
+    /// pytest rejects a path with a `[`, so a selection with one passes
+    /// directories and a `python_files` pattern per file instead.
+    fn check_pytest_patterns(rel: &str, rest: &[String]) -> Check {
+        prop_assert!(rest.len() > 4, "{:?}", rest);
+        let (options, targets) = rest.split_at(4);
+        prop_assert_eq!(&options[0], "-o");
+        prop_assert_eq!(&options[2], "-o");
+        prop_assert_eq!(&options[3], "norecursedirs=node_modules .git");
+        let files = options[1]
+            .strip_prefix("python_files=")
+            .and_then(python_files);
+        prop_assert!(
+            files.is_some_and(|f| f.iter().any(|p| p == rel)),
+            "{} is not matched by {:?}",
+            rel,
+            options
+        );
+        let holds = |dir: &str, path: &str| dir == "." || path.starts_with(&format!("{dir}/"));
+        prop_assert!(
+            targets.iter().any(|t| t == rel || holds(t, rel)),
+            "{} is not below {:?}",
+            rel,
+            targets
+        );
+        for (i, a) in targets.iter().enumerate() {
+            prop_assert!(!a.contains('['), "{:?}", targets);
+            for (j, b) in targets.iter().enumerate() {
+                prop_assert!(i == j || (a != b && !holds(a, b)), "{:?}", targets);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every selected test outside Go is an argument of its command, or a
+    /// pytest file its patterns select.
     fn check_selected(case: &Case, cmds: &[RunCmd]) -> Check {
+        let bracketed = case.has_bracketed_pytest();
         for t in &case.tests {
             let dir = case.root_of(&t.dir, root_markers(t.framework));
             let (cmd, rest) = command_for(case, cmds, t.framework, dir)?;
@@ -2667,6 +2911,10 @@ mod property {
                     .strip_prefix("-Dtest=")
                     .is_some_and(|list| list.split(',').any(|c| c == class)),
                 (Framework::JUnit, Some(class)) => flagged("--tests", class),
+                (Framework::Pytest, _) if bracketed => {
+                    check_pytest_patterns(rel, rest)?;
+                    !cmd.exact
+                }
                 _ => rest.iter().any(|a| a == rel),
             };
             prop_assert!(runs, "{:?} is not run by {:?}", t, cmd);
@@ -2776,7 +3024,7 @@ mod property {
 
     #[test]
     fn selected_tests_are_all_run() {
-        const SEEN: [&str; 13] = [
+        const SEEN: [&str; 14] = [
             "vitest",
             "jest",
             "pytest",
@@ -2790,6 +3038,7 @@ mod property {
             "a package segment named java",
             "a batch of several commands",
             "a cargo integration test run alone",
+            "a pytest path with a bracket",
         ];
         let seen: [Cell<u32>; SEEN.len()] = Default::default();
         let config = config();
@@ -2821,6 +3070,7 @@ mod property {
                 case.tests.iter().any(|t| t.java_segment),
                 parallel_batches(&cmds).iter().any(|b| b.len() > 1),
                 cmds.iter().any(|c| c.args.iter().any(|a| a == "--test")),
+                case.has_bracketed_pytest(),
             ];
             for (n, hit) in seen.iter().zip(hits) {
                 n.set(n.get() + u32::from(hit));

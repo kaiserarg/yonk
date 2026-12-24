@@ -66,6 +66,12 @@
 //! that replace `git merge` (the merge driver, the Node binding) diff with
 //! histogram, so for them every fallback already is `git merge`'s result.
 //!
+//! A broken local, loop or `catch` variable (`checks::locals_ecma`) forces no
+//! conflict by itself. But top-level code is folded into the definition before
+//! it, so if one side deletes that definition and both edit the code, the
+//! entity merge already conflicts, and the finding keeps that conflict: git's
+//! clean text is known to be broken (bead yonk-u4red).
+//!
 //! When no unit was added, deleted, moved or renamed on either side, the
 //! whole-file line merge is clean and no definition both sides changed was
 //! caught by `entity_caught`, that line merge is returned as is, so the
@@ -4854,6 +4860,7 @@ fn whole_conflict(
 mod header;
 
 mod comments;
+pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
 mod go_map_keys; // bead yonk-ww9aa

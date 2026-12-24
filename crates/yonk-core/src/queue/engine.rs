@@ -29,6 +29,13 @@
 //! is about to be split is never retried.
 //! A PR enqueued again while its batch was running may now sit behind an
 //! entry it overlaps; it then waits for that entry, in a half or not.
+//!
+//! # Short batches
+//!
+//! A backend may end a batch early ([`Backend::build_prefix`]), before a PR
+//! that is fine on main but clashes with the PRs ahead of it. Only the PRs in
+//! the candidate are tested, landed or split; the others stay queued and are
+//! built again on the then-current main.
 
 use std::time::Duration;
 
@@ -216,6 +223,14 @@ pub trait Backend {
     fn tip(&mut self) -> Result<String>;
     /// Merge `batch` (in order) onto `tip`.
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build>;
+    /// Like [`Backend::build`], but the backend may end the batch early. For
+    /// [`Build::Merged`], the number is how many PRs from the front of `batch`
+    /// the candidate holds (at least 1); the rest stay queued. It means
+    /// nothing for the other results. The default builds the whole batch. A
+    /// backend that wraps another should pass this on.
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
+        Ok((self.build(tip, batch)?, batch.len()))
+    }
     /// Test `candidate`, built on `tip` from `batch`.
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict>;
     /// Like [`Backend::test`], but stop the tests and fail the candidate once
@@ -327,15 +342,24 @@ fn decide(
     if prs.is_empty() {
         return Ok(Step::Idle.into());
     }
-    let entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
+    let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
     let tip = backend.tip()?;
-    let failure = match backend.build(&tip, &entries)? {
+    let (build, built) = backend.build_prefix(&tip, &entries)?;
+    let failure = match build {
         Build::Reject { pr, reason } => {
             let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
             return Ok(Step::Ejected { pr, head, reason }.into());
         }
         Build::Conflict(reason) => reason,
         Build::Merged(candidate) => {
+            if built == 0 || built > entries.len() {
+                bail!(
+                    "the queue backend built {built} PRs of a batch of {}",
+                    entries.len()
+                );
+            }
+            // From here on, only the PRs in the candidate count.
+            entries.truncate(built);
             let mut test = || backend.test_within(&tip, &candidate, &entries, options.test_timeout);
             let mut verdict = test()?;
             let mut flaky = None;
@@ -374,6 +398,7 @@ fn decide(
         }
         .into());
     }
+    let prs: Vec<u64> = entries.iter().map(|e| e.pr).collect();
     let (left, right) = prs.split_at(prs.len() / 2);
     Ok(Step::Split {
         left: left.to_vec(),

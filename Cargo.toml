@@ -26,8 +26,11 @@ all = { level = "warn", priority = -1 }
 [profile.dev]
 debug = "line-tables-only"
 
+# Dependencies are built once and cached. Optimized (tree-sitter's C parsers
+# above all), they make the parsing tests up to twice as fast.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 [profile.release]
 lto = "thin"

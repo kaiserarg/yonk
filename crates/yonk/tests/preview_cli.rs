@@ -385,11 +385,12 @@ fn preview_flags_rename_rename_and_rename_add() {
     assert_eq!(f["strategy"], "rename");
     assert_eq!(f["git_would_conflict"], true);
 
-    // rename/add: feature renames onto a path main adds with other content.
+    // rename/add: feature renames onto a path main adds, with another version
+    // of the same function.
     let r = renamed(
         "rename-add",
         |r| mv(r, "src/old.ts", "src/new.ts"),
-        |r| r.write("src/new.ts", "export const unrelated = true;\n"),
+        |r| r.write("src/new.ts", "export function a() {\n  return 9;\n}\n"),
     );
     let (code, doc) = json(&r, &["preview", "feature", "--json"]);
     assert_eq!(code, Some(1), "{doc:#}");
@@ -563,10 +564,11 @@ fn preview_follows_merge_directory_renames_config() {
 
 #[test]
 fn preview_flags_a_path_a_directory_rename_moves_onto() {
-    // main renames the directory and adds its own lib/new/extra.ts.
+    // main renames the directory and adds its own lib/new/extra.ts, with
+    // another value for the same constant.
     let r = dir_renamed("dir-collide", |r| {
         rename_dir(r);
-        r.write("lib/new/extra.ts", "export const mine = 1;\n");
+        r.write("lib/new/extra.ts", "export const extra = 1;\n");
     });
     r.git(&["config", "merge.directoryRenames", "true"]);
     let (code, doc) = json(&r, &["preview", "feature", "--json"]);

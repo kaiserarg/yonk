@@ -37,7 +37,7 @@
 //! sides changed. Uses are only looked for when a side dropped a binding, and
 //! in the merged function first.
 
-use super::{imports, mentions, FileAnalysis, Finding, FindingKind, MergeSide};
+use super::{imports, imports::Space, mentions, FileAnalysis, Finding, FindingKind, MergeSide};
 use super::{BASE, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::collections::{BTreeMap, HashMap};
@@ -280,7 +280,7 @@ impl<'t, 'a> Version<'t, 'a> {
     }
 
     fn count_pattern(&self, pattern: Node, found: &mut BTreeMap<&'a str, usize>) {
-        any_binder(pattern, |n| {
+        imports::any_binder(pattern, |n| {
             if let Some(name) = self.text(n).filter(|t| is_local(t)) {
                 if n.kind() != "macro_invocation" {
                     *found.entry(name).or_default() += 1;
@@ -476,78 +476,19 @@ impl<'t, 'a> Version<'t, 'a> {
         if PRELUDE.contains(&name) {
             return true;
         }
-        let at = node.start_byte();
-        let mut child = node;
-        // An item inside a function does not see the function's locals.
-        let mut inside = true;
-        while let Some(scope) = child.parent() {
-            let field = |f| scope.child_by_field_name(f);
-            let from = |f| field(f) == Some(child);
-            let binds = |p: Option<Node>| p.is_some_and(|p| self.pattern_binds(p, name));
-            let lets = |c: Option<Node>| c.is_some_and(|c| self.condition_binds(c, at, name));
-            let local = match scope.kind() {
-                "function_item" | "closure_expression" => {
-                    from("body") && binds(field("parameters"))
-                }
-                "for_expression" => from("body") && binds(field("pattern")),
-                "if_expression" => from("consequence") && lets(field("condition")),
-                "while_expression" => from("body") && lets(field("condition")),
-                "let_chain" => lets(Some(scope)),
-                "match_pattern" => from("condition") && binds(Some(scope)),
-                "match_arm" => {
-                    let pattern = field("pattern");
-                    let guard = pattern.and_then(|p| p.child_by_field_name("condition"));
-                    from("value") && (binds(pattern) || lets(guard))
-                }
-                "block" => {
-                    inside &= !is_item(child);
-                    self.block_lets(scope, at, name)
-                }
-                _ => false,
-            };
-            let items = matches!(scope.kind(), "block" | "declaration_list" | "source_file")
-                && self.items_bind(scope, name);
-            if (inside && local) || items || self.const_generic(field("type_parameters"), name) {
-                return true;
-            }
-            child = scope;
-        }
-        false
-    }
-
-    fn pattern_binds(&self, pattern: Node, name: &str) -> bool {
-        any_binder(pattern, |n| match n.kind() {
-            "macro_invocation" => self.text(n).is_some_and(|t| mentions(t, name)),
-            _ => self.is(n, name),
-        })
-    }
-
-    /// Whether a `let` of `condition` that ends before byte `at` binds `name`.
-    fn condition_binds(&self, condition: Node, at: usize, name: &str) -> bool {
-        let binds = |n: Node| {
-            n.kind() == "let_condition"
-                && n.end_byte() <= at
-                && n.child_by_field_name("pattern")
-                    .is_some_and(|p| self.pattern_binds(p, name))
+        let local = imports::RustName {
+            src: self.src,
+            name,
+            pattern_macros: true,
         };
-        let mut c = condition.walk();
-        let chained =
-            condition.kind() == "let_chain" && condition.named_children(&mut c).any(binds);
-        chained || binds(condition)
-    }
-
-    /// Whether a `let` of `block` that ends before byte `at` binds `name`.
-    fn block_lets(&self, block: Node, at: usize, name: &str) -> bool {
-        let mut c = block.walk();
-        let found = block
-            .named_children(&mut c)
-            .take_while(|n| n.end_byte() <= at)
-            .any(|n| {
-                n.kind() == "let_declaration"
-                    && n.child_by_field_name("pattern")
-                        .is_some_and(|p| self.pattern_binds(p, name))
-            });
-        found
+        local.bound(node, Space::Value, |scope, _| {
+            // A const generic counts even for an item nested in its function,
+            // which can't use it: when unsure, the name is bound.
+            let generics = scope.child_by_field_name("type_parameters");
+            (matches!(scope.kind(), "block" | "declaration_list" | "source_file")
+                && self.items_bind(scope, name))
+                || imports::generic_binds(generics, Space::Value, self.src, name)
+        })
     }
 
     /// Whether an item, an import or a macro directly in `scope` (a block, the
@@ -576,7 +517,7 @@ impl<'t, 'a> Version<'t, 'a> {
             "use_declaration" => {
                 let mut names = Vec::new();
                 imports::bindings(self.lang, n, self.src, &mut names);
-                names.contains(&name) || self.has_glob(n, in_mod)
+                names.contains(&name) || imports::has_glob(n, self.src, in_mod)
             }
             // What it expands to may be an item.
             "macro_definition" => self.text(n).is_some_and(|t| mentions(t, name)),
@@ -597,64 +538,6 @@ impl<'t, 'a> Version<'t, 'a> {
             && !self.is_value_macro(n)
             && !self.is_log_macro(n)
     }
-
-    /// Whether the import `decl` has a glob, which may bind any name. Directly
-    /// in an inline `mod`, `use super::*` only passes on what the scopes around
-    /// it bind, so it doesn't count there.
-    fn has_glob(&self, decl: Node, in_mod: bool) -> bool {
-        let mut stack = vec![decl];
-        while let Some(n) = stack.pop() {
-            if n.kind() == "use_wildcard" {
-                let of_super = n.named_child(0).is_some_and(|p| self.is(p, "super"));
-                if !(in_mod && of_super && n.parent() == Some(decl)) {
-                    return true;
-                }
-            }
-            let mut c = n.walk();
-            stack.extend(n.named_children(&mut c));
-        }
-        false
-    }
-
-    fn const_generic(&self, list: Option<Node>, name: &str) -> bool {
-        let Some(list) = list else {
-            return false;
-        };
-        let mut c = list.walk();
-        let found = list.named_children(&mut c).any(|p| {
-            p.kind() == "const_parameter"
-                && p.child_by_field_name("name")
-                    .is_some_and(|id| self.is(id, name))
-        });
-        found
-    }
-}
-
-/// Whether `visit` accepts an identifier that `pattern` (or a parameter list)
-/// may bind, or a macro in it, which may bind anything it mentions.
-fn any_binder(pattern: Node, mut visit: impl FnMut(Node) -> bool) -> bool {
-    let mut stack = vec![pattern];
-    while let Some(n) = stack.pop() {
-        let skip = match n.kind() {
-            "identifier" | "shorthand_field_identifier" | "macro_invocation" => {
-                if visit(n) {
-                    return true;
-                }
-                continue;
-            }
-            "tuple_struct_pattern" | "struct_pattern" | "parameter" | "variadic_parameter" => {
-                n.child_by_field_name("type")
-            }
-            "match_pattern" => n.child_by_field_name("condition"),
-            "tuple_pattern" | "slice_pattern" | "ref_pattern" | "mut_pattern"
-            | "captured_pattern" | "reference_pattern" | "or_pattern" | "field_pattern"
-            | "parameters" | "closure_parameters" => None,
-            _ => continue,
-        };
-        let mut c = n.walk();
-        stack.extend(n.named_children(&mut c).filter(|n| Some(*n) != skip));
-    }
-    false
 }
 
 /// Whether a name in a pattern is a new local: one that starts uppercase is a
@@ -674,11 +557,6 @@ fn own_label(n: Node) -> Option<Node> {
     let mut c = n.walk();
     let label = n.named_children(&mut c).find(|l| l.kind() == "label");
     label
-}
-
-/// Whether `n`, a statement of a block, is an item with a scope of its own.
-fn is_item(n: Node) -> bool {
-    n.kind().ends_with("_item") && !n.kind().contains("attribute")
 }
 
 /// The next token on one side of `n`, comments skipped.
@@ -714,4 +592,33 @@ fn binds_tokens(args: Node, fields: bool) -> bool {
         stack.extend(n.children(&mut c));
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_with_tree;
+
+    /// How many uses of `now` nothing binds. When unsure whether something
+    /// binds the name, it is bound here; `imports` takes the first four sources
+    /// as free.
+    #[test]
+    fn uses_that_nothing_may_bind() {
+        let lang = Language::from_name("rust").expect("the rust pack is registered");
+        let cases: &[(&str, usize)] = &[
+            ("fn f() { let p!(now) = g(); four(now) }", 0),
+            ("fn f<const now: usize>() { fn i() { four(now) } }", 0),
+            ("extern \"C\" { static now: u8; } fn f() { four(now) }", 0),
+            ("use a::now; fn f() { four(now) }", 0),
+            ("fn f() { four(now) }", 1),
+            ("fn f() { let now = now; }", 1),
+        ];
+        for (src, want) in cases {
+            let tree = parse_with_tree(lang, src).unwrap().tree;
+            let root = tree.root_node();
+            let version = Version { lang, src, root };
+            let got = version.free_uses(root, "now", true).count();
+            assert_eq!(got, *want, "{src}");
+        }
+    }
 }

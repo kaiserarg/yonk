@@ -241,6 +241,97 @@ fn status_json_labels_ts_interfaces_and_enums() {
     }
 }
 
+/// `(status, from, staged, unstaged)` of `path` in `yonk status --json`.
+fn json_state(v: &serde_json::Value, path: &str) -> (String, Option<String>, bool, bool) {
+    let f = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == path)
+        .unwrap_or_else(|| panic!("no {path} in {v}"));
+    (
+        f["status"].as_str().unwrap().to_string(),
+        f["from"].as_str().map(str::to_string),
+        f["staged"].as_bool().unwrap(),
+        f["unstaged"].as_bool().unwrap(),
+    )
+}
+
+/// Git reports copies with `status.renames=copies`, when the source changed
+/// too.
+#[test]
+fn status_shows_a_staged_copy_as_copied() {
+    let r = Repo::new("copy-staged");
+    r.git(&["config", "status.renames", "copies"]);
+    r.write("src/c.ts", TS);
+    r.write("src/a.ts", &TS.replace("return 1", "return 10"));
+    r.git(&["mv", "src/b.py", "src/d.py"]);
+    r.git(&["add", "-A"]);
+
+    let out = r.yonk(&["status"]);
+    assert!(out.lines().next().unwrap().ends_with(": 3 changed"), "{out}");
+    assert_eq!(line_for(&out, "src/c.ts"), "C src/c.ts <- src/a.ts", "{out}");
+    assert_eq!(line_for(&out, "src/a.ts"), "M src/a.ts  ~foo", "{out}");
+    assert_eq!(line_for(&out, "src/d.py"), "R src/d.py <- src/b.py", "{out}");
+    let v = r.json();
+    let from = |s: &str| Some(s.to_string());
+    assert_eq!(
+        json_state(&v, "src/c.ts"),
+        ("copied".into(), from("src/a.ts"), true, false)
+    );
+    assert_eq!(
+        json_state(&v, "src/d.py"),
+        ("renamed".into(), from("src/b.py"), true, false)
+    );
+
+    // Edited again after staging: still a copy, compared with its source.
+    r.write("src/c.ts", &TS.replace("return 2", "return 20"));
+    let out = r.yonk(&["status"]);
+    assert_eq!(
+        line_for(&out, "src/c.ts"),
+        "C src/c.ts <- src/a.ts  ~bar",
+        "{out}"
+    );
+    assert_eq!(
+        json_state(&r.json(), "src/c.ts"),
+        ("copied".into(), from("src/a.ts"), true, true)
+    );
+}
+
+/// After `git add -N` git reports the copy in the worktree column.
+#[test]
+fn status_shows_a_worktree_copy_as_copied() {
+    let r = Repo::new("copy-worktree");
+    r.git(&["config", "status.renames", "copies"]);
+    r.write("src/c.ts", TS);
+    r.write("src/a.ts", &TS.replace("return 1", "return 10"));
+    r.git(&["add", "-N", "src/c.ts"]);
+
+    let out = r.yonk(&["status"]);
+    assert_eq!(line_for(&out, "src/c.ts"), "C src/c.ts <- src/a.ts", "{out}");
+    assert_eq!(line_for(&out, "src/a.ts"), "M src/a.ts  ~foo", "{out}");
+    assert_eq!(
+        json_state(&r.json(), "src/c.ts"),
+        ("copied".into(), Some("src/a.ts".into()), false, true)
+    );
+}
+
+#[test]
+fn status_tells_a_copy_from_a_rename_of_one_source() {
+    let r = Repo::new("copy-and-rename");
+    r.git(&["config", "status.renames", "copies"]);
+    r.write("src/c.ts", TS);
+    r.git(&["mv", "src/a.ts", "src/d.ts"]);
+    r.git(&["add", "-A"]);
+
+    let out = r.yonk(&["status"]);
+    assert_eq!(line_for(&out, "src/c.ts"), "C src/c.ts <- src/a.ts", "{out}");
+    assert_eq!(line_for(&out, "src/d.ts"), "R src/d.ts <- src/a.ts", "{out}");
+    let v = r.json();
+    assert_eq!(json_state(&v, "src/c.ts").0, "copied");
+    assert_eq!(json_state(&v, "src/d.ts").0, "renamed");
+}
+
 #[test]
 fn status_clean_repo_is_one_line() {
     let r = Repo::new("clean");
