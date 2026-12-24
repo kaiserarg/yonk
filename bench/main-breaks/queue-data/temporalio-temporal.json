@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "temporalio/temporal",
- "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
  "real": [
   {
    "start": "ffae22b2035409b82cf726a83821f57967f9423f",
@@ -30,8 +30,8 @@
       "tree": "5bab5c65070d3af698d3ab3e5a7ede543e3cebbf"
      },
      "output": [
-      "landed #1 as 349d0fdf16",
-      "landed #2 as a7f3545535",
+      "landed #1 as 74e35e6cb6",
+      "landed #2 as b4e147920e",
       "queue empty"
      ],
      "log": [
@@ -40,7 +40,7 @@
        "prs": [
         1
        ],
-       "commit": "349d0fdf160f210f2f967230e3f0b7fc307a7457",
+       "commit": "74e35e6cb6d4324d32df463d9ed24c2aed48b599",
        "base": "ffae22b2035409b82cf726a83821f57967f9423f"
       },
       {
@@ -48,15 +48,15 @@
        "prs": [
         2
        ],
-       "commit": "a7f354553582f53e8b407eb73957a7c8c57a3bf4",
-       "base": "349d0fdf160f210f2f967230e3f0b7fc307a7457"
+       "commit": "b4e147920e4e022728a5cf8e9549cd9b10e1ca04",
+       "base": "74e35e6cb6d4324d32df463d9ed24c2aed48b599"
       }
      ],
      "left": [],
-     "final": "a7f354553582f53e8b407eb73957a7c8c57a3bf4",
+     "final": "b4e147920e4e022728a5cf8e9549cd9b10e1ca04",
      "final_tree": "5bab5c65070d3af698d3ab3e5a7ede543e3cebbf",
      "checks": [],
-     "seconds": 64
+     "seconds": 75
     },
     {
      "order": [
@@ -74,8 +74,8 @@
       "tree": "5bab5c65070d3af698d3ab3e5a7ede543e3cebbf"
      },
      "output": [
-      "landed #2 as 827ce1f423",
-      "landed #1 as 70592e3a03",
+      "landed #2 as 95a84a8f23",
+      "landed #1 as 51f96eeef9",
       "queue empty"
      ],
      "log": [
@@ -84,7 +84,7 @@
        "prs": [
         2
        ],
-       "commit": "827ce1f423d394f73f69b2edcba27f53f71c8b26",
+       "commit": "95a84a8f2301d433349fef6526d30ee7501925d2",
        "base": "ffae22b2035409b82cf726a83821f57967f9423f"
       },
       {
@@ -92,15 +92,15 @@
        "prs": [
         1
        ],
-       "commit": "70592e3a0301c635326d29bf8c0d73753cbe5261",
-       "base": "827ce1f423d394f73f69b2edcba27f53f71c8b26"
+       "commit": "51f96eeef961b26d1307394eb73c49c3d6a77f7d",
+       "base": "95a84a8f2301d433349fef6526d30ee7501925d2"
       }
      ],
      "left": [],
-     "final": "70592e3a0301c635326d29bf8c0d73753cbe5261",
+     "final": "51f96eeef961b26d1307394eb73c49c3d6a77f7d",
      "final_tree": "5f96c779b5797ff38f9be0a55cc10046fedc739d",
      "checks": [],
-     "seconds": 44
+     "seconds": 41
     }
    ],
    "check_now": {
@@ -149,7 +149,7 @@
       "tree": "9752a46d6239102b0053ee95347f1368be7bdead"
      },
      "output": [
-      "landed #1 #2 as e517179f53",
+      "landed #1 #2 as 86360bab39",
       "queue empty"
      ],
      "log": [
@@ -159,15 +159,15 @@
         1,
         2
        ],
-       "commit": "e517179f53af79980108b89c87788bc61f8b58a1",
+       "commit": "86360bab3988825dbec73add9ac851e7c0663485",
        "base": "afa660409db5c3ef04796d065066cb33027f258a"
       }
      ],
      "left": [],
-     "final": "e517179f53af79980108b89c87788bc61f8b58a1",
+     "final": "86360bab3988825dbec73add9ac851e7c0663485",
      "final_tree": "9752a46d6239102b0053ee95347f1368be7bdead",
      "checks": [],
-     "seconds": 105
+     "seconds": 95
     },
     {
      "order": [
@@ -185,7 +185,7 @@
       "tree": "9752a46d6239102b0053ee95347f1368be7bdead"
      },
      "output": [
-      "landed #2 #1 as 07ac162210",
+      "landed #2 #1 as 9dcef5f486",
       "queue empty"
      ],
      "log": [
@@ -195,15 +195,15 @@
         2,
         1
        ],
-       "commit": "07ac162210652e03b4cbf39ee8130634861cf75d",
+       "commit": "9dcef5f486811e0268b63495557194e8f9770b1f",
        "base": "afa660409db5c3ef04796d065066cb33027f258a"
       }
      ],
      "left": [],
-     "final": "07ac162210652e03b4cbf39ee8130634861cf75d",
+     "final": "9dcef5f486811e0268b63495557194e8f9770b1f",
      "final_tree": "9752a46d6239102b0053ee95347f1368be7bdead",
      "checks": [],
-     "seconds": 61
+     "seconds": 50
     }
    ],
    "check_now": {
@@ -243,49 +243,81 @@
       "tree": "ba9dfe8f2333b65e6d25d6fcd03ba2979cb2269e"
      },
      "output": [
-      "ejected #1: yonk check: 1 finding(s), first: both sides edited `newBackfiller`; the combined change was never seen by either side, review it",
-      "ejected #2: yonk check: 4 finding(s), first: both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+      "landed #1 as f4d03f4261",
+      "ejected #2: yonk check: 1 finding(s), first: line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile (clashes with PR #1)",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 1,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `newBackfiller`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "f4d03f426193b3f7e2106a245fdc98ed57d55d04",
+       "base": "78caedeb6caaa86a94609614f364c592a7036888"
       },
       {
        "event": "ejected",
        "pr": 2,
-       "reason": "yonk check: 4 finding(s), first: both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it"
+       "reason": "yonk check: 1 finding(s), first: line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile (clashes with PR #1)"
       }
      ],
      "left": [],
-     "final": "78caedeb6caaa86a94609614f364c592a7036888",
-     "final_tree": "54b4fea7e30d6a67ba69e27dbbe0084abed7c306",
+     "final": "f4d03f426193b3f7e2106a245fdc98ed57d55d04",
+     "final_tree": "1eaefd15eac76da6f4aeba28c8290dcf4d2d5ca0",
      "checks": [
-      {
-       "pr": 1,
-       "then": {
-        "base": "78caedeb6caaa86a94609614f364c592a7036888",
-        "status": "ok",
-        "exit": 0,
-        "files": 183,
-        "findings": [
-         {
-          "path": "chasm/lib/scheduler/backfiller.go",
-          "kind": "both-edited",
-          "symbol": "newBackfiller",
-          "side": null,
-          "message": "both sides edited `newBackfiller`; the combined change was never seen by either side, review it",
-          "line": 30
-         }
-        ],
-        "conflicts": []
-       }
-      },
       {
        "pr": 2,
        "then": {
+        "base": "f4d03f426193b3f7e2106a245fdc98ed57d55d04",
+        "status": "ok",
+        "exit": 2,
+        "files": 427,
+        "findings": [
+         {
+          "path": "chasm/lib/callback/executors_test.go",
+          "kind": "duplicate-definition",
+          "symbol": "err",
+          "side": null,
+          "message": "line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile",
+          "line": 45
+         },
+         {
+          "path": "chasm/lib/callback/executors_test.go",
+          "kind": "both-edited",
+          "symbol": "TestExecuteInvocationTaskChasm_Outcomes",
+          "side": null,
+          "message": "both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+          "line": 356
+         },
+         {
+          "path": "chasm/lib/callback/executors_test.go",
+          "kind": "both-edited",
+          "symbol": "TestExecuteInvocationTaskNexus_Outcomes",
+          "side": null,
+          "message": "both sides edited `TestExecuteInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
+          "line": 73
+         },
+         {
+          "path": "components/callbacks/executors_test.go",
+          "kind": "both-edited",
+          "symbol": "TestProcessInvocationTaskChasm_Outcomes",
+          "side": null,
+          "message": "both sides edited `TestProcessInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+          "line": 298
+         },
+         {
+          "path": "components/callbacks/executors_test.go",
+          "kind": "both-edited",
+          "symbol": "TestProcessInvocationTaskNexus_Outcomes",
+          "side": null,
+          "message": "both sides edited `TestProcessInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
+          "line": 69
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
         "base": "78caedeb6caaa86a94609614f364c592a7036888",
         "status": "ok",
         "exit": 0,
@@ -328,7 +360,7 @@
        }
       }
      ],
-     "seconds": 180
+     "seconds": 434
     },
     {
      "order": [
@@ -346,41 +378,52 @@
       "tree": "ba9dfe8f2333b65e6d25d6fcd03ba2979cb2269e"
      },
      "output": [
-      "ejected #2: yonk check: 4 finding(s), first: both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
-      "ejected #1: yonk check: 1 finding(s), first: both sides edited `newBackfiller`; the combined change was never seen by either side, review it",
+      "landed #2 as b5a7aee059",
+      "ejected #1: yonk check: 1 finding(s), first: line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile (clashes with PR #2)",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 4 finding(s), first: both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "b5a7aee059ff624eb67f938218fb7e49a2a1f6da",
+       "base": "78caedeb6caaa86a94609614f364c592a7036888"
       },
       {
        "event": "ejected",
        "pr": 1,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `newBackfiller`; the combined change was never seen by either side, review it"
+       "reason": "yonk check: 1 finding(s), first: line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile (clashes with PR #2)"
       }
      ],
      "left": [],
-     "final": "78caedeb6caaa86a94609614f364c592a7036888",
-     "final_tree": "54b4fea7e30d6a67ba69e27dbbe0084abed7c306",
+     "final": "b5a7aee059ff624eb67f938218fb7e49a2a1f6da",
+     "final_tree": "e3e455d7a9e0f7e6a5dfe51e81b219d22ac2d9f3",
      "checks": [
       {
-       "pr": 2,
+       "pr": 1,
        "then": {
-        "base": "78caedeb6caaa86a94609614f364c592a7036888",
+        "base": "b5a7aee059ff624eb67f938218fb7e49a2a1f6da",
         "status": "ok",
-        "exit": 0,
-        "files": 426,
+        "exit": 2,
+        "files": 199,
         "findings": [
+         {
+          "path": "chasm/lib/callback/executors_test.go",
+          "kind": "duplicate-definition",
+          "symbol": "err",
+          "side": null,
+          "message": "line 188 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile",
+          "line": 45
+         },
          {
           "path": "chasm/lib/callback/executors_test.go",
           "kind": "both-edited",
           "symbol": "TestExecuteInvocationTaskChasm_Outcomes",
           "side": null,
           "message": "both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
-          "line": 343
+          "line": 356
          },
          {
           "path": "chasm/lib/callback/executors_test.go",
@@ -388,31 +431,20 @@
           "symbol": "TestExecuteInvocationTaskNexus_Outcomes",
           "side": null,
           "message": "both sides edited `TestExecuteInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
-          "line": 72
+          "line": 73
          },
          {
-          "path": "components/callbacks/executors_test.go",
+          "path": "chasm/lib/scheduler/backfiller.go",
           "kind": "both-edited",
-          "symbol": "TestProcessInvocationTaskChasm_Outcomes",
+          "symbol": "newBackfiller",
           "side": null,
-          "message": "both sides edited `TestProcessInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
-          "line": 298
-         },
-         {
-          "path": "components/callbacks/executors_test.go",
-          "kind": "both-edited",
-          "symbol": "TestProcessInvocationTaskNexus_Outcomes",
-          "side": null,
-          "message": "both sides edited `TestProcessInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
-          "line": 69
+          "message": "both sides edited `newBackfiller`; the combined change was never seen by either side, review it",
+          "line": 30
          }
         ],
         "conflicts": []
-       }
-      },
-      {
-       "pr": 1,
-       "then": {
+       },
+       "start": {
         "base": "78caedeb6caaa86a94609614f364c592a7036888",
         "status": "ok",
         "exit": 0,
@@ -431,7 +463,7 @@
        }
       }
      ],
-     "seconds": 197
+     "seconds": 180
     }
    ],
    "check_now": {
@@ -528,7 +560,7 @@
       "tree": "685089dea0ffa3ffb2874544d9b1dc2ce51decc6"
      },
      "output": [
-      "landed #1 as 9eae62d314",
+      "landed #1 as 46135b2d51",
       "ejected #2: yonk check: 1 finding(s), first: theirs changed `RegisterNamespace` to take 6 arguments, but ours added 2 calls with 5 arguments that the merge kept (clashes with PR #1)",
       "queue empty"
      ],
@@ -538,7 +570,7 @@
        "prs": [
         1
        ],
-       "commit": "9eae62d314fd2e0a75301258aeaee128e561cc01",
+       "commit": "46135b2d51ec677863251527335e6047c58125b9",
        "base": "fc530c118478e81ac1a416a2e7a992d7bceca9db"
       },
       {
@@ -548,13 +580,13 @@
       }
      ],
      "left": [],
-     "final": "9eae62d314fd2e0a75301258aeaee128e561cc01",
+     "final": "46135b2d51ec677863251527335e6047c58125b9",
      "final_tree": "ddc93073080553dcf6ae1836f4cb4554390a0de1",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "9eae62d314fd2e0a75301258aeaee128e561cc01",
+        "base": "46135b2d51ec677863251527335e6047c58125b9",
         "status": "ok",
         "exit": 2,
         "files": 35,
@@ -580,7 +612,7 @@
        }
       }
      ],
-     "seconds": 21
+     "seconds": 9
     },
     {
      "order": [
@@ -598,7 +630,7 @@
       "tree": "685089dea0ffa3ffb2874544d9b1dc2ce51decc6"
      },
      "output": [
-      "landed #2 as 2f15867053",
+      "landed #2 as c355c47ad8",
       "ejected #1: yonk check: 1 finding(s), first: ours changed `RegisterNamespace` to take 6 arguments, but theirs added 2 calls with 5 arguments that the merge kept (clashes with PR #2)",
       "queue empty"
      ],
@@ -608,7 +640,7 @@
        "prs": [
         2
        ],
-       "commit": "2f158670537fbab58f61ccc1d25b85be153f1e65",
+       "commit": "c355c47ad80162205e41d4dad47aacb154b425b5",
        "base": "fc530c118478e81ac1a416a2e7a992d7bceca9db"
       },
       {
@@ -618,13 +650,13 @@
       }
      ],
      "left": [],
-     "final": "2f158670537fbab58f61ccc1d25b85be153f1e65",
+     "final": "c355c47ad80162205e41d4dad47aacb154b425b5",
      "final_tree": "ae28b11c3f547bee74410af924c2a9ff42fb359b",
      "checks": [
       {
        "pr": 1,
        "then": {
-        "base": "2f158670537fbab58f61ccc1d25b85be153f1e65",
+        "base": "c355c47ad80162205e41d4dad47aacb154b425b5",
         "status": "ok",
         "exit": 2,
         "files": 20,
@@ -650,7 +682,7 @@
        }
       }
      ],
-     "seconds": 21
+     "seconds": 9
     }
    ],
    "check_now": {
@@ -699,8 +731,8 @@
       "tree": "c28bc33e0eb81a285696ad74c7f0db9dec1cca45"
      },
      "output": [
-      "landed #1 as 52f5bc73bb",
-      "landed #2 as 6d5db31f20",
+      "landed #1 as c00311e2f0",
+      "landed #2 as 381002d3d2",
       "queue empty"
      ],
      "log": [
@@ -709,7 +741,7 @@
        "prs": [
         1
        ],
-       "commit": "52f5bc73bb01367119866a9e13adb2c75009fcba",
+       "commit": "c00311e2f065f930316145e49902451d5647f016",
        "base": "42c26fc2376d867181613eec3fc39dccca4d8fac"
       },
       {
@@ -717,15 +749,15 @@
        "prs": [
         2
        ],
-       "commit": "6d5db31f200462f3ac53343ef30b0f5be298e4e8",
-       "base": "52f5bc73bb01367119866a9e13adb2c75009fcba"
+       "commit": "381002d3d20d01313242b9ad394837c82f59325f",
+       "base": "c00311e2f065f930316145e49902451d5647f016"
       }
      ],
      "left": [],
-     "final": "6d5db31f200462f3ac53343ef30b0f5be298e4e8",
+     "final": "381002d3d20d01313242b9ad394837c82f59325f",
      "final_tree": "c28bc33e0eb81a285696ad74c7f0db9dec1cca45",
      "checks": [],
-     "seconds": 3
+     "seconds": 2
     },
     {
      "order": [
@@ -743,8 +775,8 @@
       "tree": "c28bc33e0eb81a285696ad74c7f0db9dec1cca45"
      },
      "output": [
-      "landed #2 as 5d9c93466f",
-      "landed #1 as 9f05a23ead",
+      "landed #2 as 30556d468c",
+      "landed #1 as 957045d363",
       "queue empty"
      ],
      "log": [
@@ -753,7 +785,7 @@
        "prs": [
         2
        ],
-       "commit": "5d9c93466f3f0c9a451a5021fb7e0c7d75254fcf",
+       "commit": "30556d468c850021e3b5fb1ab32ce8b6502db67c",
        "base": "42c26fc2376d867181613eec3fc39dccca4d8fac"
       },
       {
@@ -761,15 +793,15 @@
        "prs": [
         1
        ],
-       "commit": "9f05a23eada905d9cfb8c2d66a1ae3ab9aeb6ce5",
-       "base": "5d9c93466f3f0c9a451a5021fb7e0c7d75254fcf"
+       "commit": "957045d3634834b9580f0e856a26c1b591a3504f",
+       "base": "30556d468c850021e3b5fb1ab32ce8b6502db67c"
       }
      ],
      "left": [],
-     "final": "9f05a23eada905d9cfb8c2d66a1ae3ab9aeb6ce5",
+     "final": "957045d3634834b9580f0e856a26c1b591a3504f",
      "final_tree": "c28bc33e0eb81a285696ad74c7f0db9dec1cca45",
      "checks": [],
-     "seconds": 2
+     "seconds": 1
     }
    ],
    "check_now": {
@@ -811,7 +843,7 @@
       "tree": "1c56b2f630400cb765f8d1f8ec970803e2b4830a"
      },
      "output": [
-      "landed #1 #2 as de156e535b",
+      "landed #1 #2 as c87c6aee28",
       "queue empty"
      ],
      "log": [
@@ -821,15 +853,15 @@
         1,
         2
        ],
-       "commit": "de156e535b6a1adbac2306a33340e67ab6394818",
+       "commit": "c87c6aee287790428eaf9c8a0321da44998777d8",
        "base": "29a0392865266565b4f5bc1238b9e2178e31e893"
       }
      ],
      "left": [],
-     "final": "de156e535b6a1adbac2306a33340e67ab6394818",
+     "final": "c87c6aee287790428eaf9c8a0321da44998777d8",
      "final_tree": "1c56b2f630400cb765f8d1f8ec970803e2b4830a",
      "checks": [],
-     "seconds": 3
+     "seconds": 2
     }
    ],
    "id": "3277748d4bd690ecca329b82b6fb88b9292320e2"
@@ -861,7 +893,7 @@
       "tree": "6dec165b2a8608287f84ccb73d584f6d090e5050"
      },
      "output": [
-      "landed #1 #2 as b48969d1cc",
+      "landed #1 #2 as bdcc7750bb",
       "queue empty"
      ],
      "log": [
@@ -871,12 +903,12 @@
         1,
         2
        ],
-       "commit": "b48969d1cc3fd68d715251b8569db595d45c466a",
+       "commit": "bdcc7750bb27d34fe4b0f2e115614da56ea1e763",
        "base": "e9ae575bfd00e0a530fa47bb1793edd17a2e45d3"
       }
      ],
      "left": [],
-     "final": "b48969d1cc3fd68d715251b8569db595d45c466a",
+     "final": "bdcc7750bb27d34fe4b0f2e115614da56ea1e763",
      "final_tree": "6dec165b2a8608287f84ccb73d584f6d090e5050",
      "checks": [],
      "seconds": 2
@@ -955,8 +987,8 @@
       ]
      },
      "output": [
-      "landed #1 as ec846c3aed",
-      "ejected #2: yonk check: 4 finding(s), first: both sides edited `WorkflowTags.extractFromWorkflowServiceServerMessage`; the combined change was never seen by either side, review it",
+      "landed #1 as 1b8ef54af2",
+      "ejected #2: PR #2 conflicts with main: chasm/context.go, chasm/context_mock.go, chasm/lib/nexusoperation/cancellation.go, chasm/lib/nexusoperation/config.go, chasm/lib/nexusoperation/frontend.go, chasm/lib/nexusoperation/fx.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/operation.pb.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.go-helpers.pb.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.pb.go, chasm/lib/nexusoperation/library.go, chasm/lib/nexusoperation/operation.go, chasm/lib/nexusoperation/operation_executors.go, chasm/lib/nexusoperation/operation_statemachine.go, chasm/lib/nexusoperation/operation_statemachine_test.go, chasm/lib/nexusoperation/proto/v1/operation.proto, chasm/lib/nexusoperation/proto/v1/tasks.proto, chasm/lib/nexusoperation/workflow/commands.go, chasm/lib/nexusoperation/workflow/commands_test.go, chasm/lib/nexusoperation/workflow/fx.go, chasm/lib/workflow/workflow.go, chasm/node_backend_mock.go, chasm/tree.go, common/api/metadata.go, common/rpc/interceptor/redirection.go, components/nexusoperations/workflow/commands.go, components/nexusoperations/workflow/commands_test.go, go.mod, service/frontend/configs/quotas.go, service/frontend/configs/quotas_test.go, service/frontend/fx.go, service/frontend/workflow_handler.go, service/frontend/workflow_handler_test.go, service/history/api/respondworkflowtaskcompleted/api.go, service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler.go, service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler_test.go, service/history/history_engine.go, service/history/history_engine_factory.go, service/history/interfaces/shard_context.go, service/history/shard/context_factory.go, service/history/shard/context_impl.go, service/history/workflow/command_handler.go",
       "queue empty"
      ],
      "log": [
@@ -965,23 +997,23 @@
        "prs": [
         1
        ],
-       "commit": "ec846c3aede6b1e34b0893d2b61c52e3971fe3eb",
+       "commit": "1b8ef54af27374c9bfb7b1bba3014086c27928b3",
        "base": "dd32c8f678b7b9cb963835b9cd30e05b870fd102"
       },
       {
        "event": "ejected",
        "pr": 2,
-       "reason": "yonk check: 4 finding(s), first: both sides edited `WorkflowTags.extractFromWorkflowServiceServerMessage`; the combined change was never seen by either side, review it"
+       "reason": "PR #2 conflicts with main: chasm/context.go, chasm/context_mock.go, chasm/lib/nexusoperation/cancellation.go, chasm/lib/nexusoperation/config.go, chasm/lib/nexusoperation/frontend.go, chasm/lib/nexusoperation/fx.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/operation.pb.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.go-helpers.pb.go, chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.pb.go, chasm/lib/nexusoperation/library.go, chasm/lib/nexusoperation/operation.go, chasm/lib/nexusoperation/operation_executors.go, chasm/lib/nexusoperation/operation_statemachine.go, chasm/lib/nexusoperation/operation_statemachine_test.go, chasm/lib/nexusoperation/proto/v1/operation.proto, chasm/lib/nexusoperation/proto/v1/tasks.proto, chasm/lib/nexusoperation/workflow/commands.go, chasm/lib/nexusoperation/workflow/commands_test.go, chasm/lib/nexusoperation/workflow/fx.go, chasm/lib/workflow/workflow.go, chasm/node_backend_mock.go, chasm/tree.go, common/api/metadata.go, common/rpc/interceptor/redirection.go, components/nexusoperations/workflow/commands.go, components/nexusoperations/workflow/commands_test.go, go.mod, service/frontend/configs/quotas.go, service/frontend/configs/quotas_test.go, service/frontend/fx.go, service/frontend/workflow_handler.go, service/frontend/workflow_handler_test.go, service/history/api/respondworkflowtaskcompleted/api.go, service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler.go, service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler_test.go, service/history/history_engine.go, service/history/history_engine_factory.go, service/history/interfaces/shard_context.go, service/history/shard/context_factory.go, service/history/shard/context_impl.go, service/history/workflow/command_handler.go"
       }
      ],
      "left": [],
-     "final": "ec846c3aede6b1e34b0893d2b61c52e3971fe3eb",
+     "final": "1b8ef54af27374c9bfb7b1bba3014086c27928b3",
      "final_tree": "8f309ea9723e6a938713ec526a610e4cda068e76",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "ec846c3aede6b1e34b0893d2b61c52e3971fe3eb",
+        "base": "1b8ef54af27374c9bfb7b1bba3014086c27928b3",
         "status": "ok",
         "exit": 0,
         "files": 905,
@@ -1107,7 +1139,6 @@
          "chasm/lib/nexusoperation/frontend.go",
          "chasm/lib/nexusoperation/fx.go",
          "chasm/lib/nexusoperation/gen/nexusoperationpb/v1/operation.pb.go",
-         "chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.go-helpers.pb.go",
          "chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.pb.go",
          "chasm/lib/nexusoperation/library.go",
          "chasm/lib/nexusoperation/operation.go",
@@ -1143,7 +1174,7 @@
        }
       }
      ],
-     "seconds": 497
+     "seconds": 210
     }
    ],
    "id": "633096acc15cbaeb6f4d450a191717ed3837afb0"
@@ -1175,7 +1206,7 @@
       "tree": "99db76b9a04f57147032b2e6eaa6f16a67d7c049"
      },
      "output": [
-      "landed #1 #2 as f2ead2edc8",
+      "landed #1 #2 as 523e37184c",
       "queue empty"
      ],
      "log": [
@@ -1185,15 +1216,15 @@
         1,
         2
        ],
-       "commit": "f2ead2edc80ae47390ad422efefd400c974ad0a4",
+       "commit": "523e37184c1e03328b86177575afdd5019e9967b",
        "base": "dabb5489802bba5df54eb496d4484e85c497a609"
       }
      ],
      "left": [],
-     "final": "f2ead2edc80ae47390ad422efefd400c974ad0a4",
+     "final": "523e37184c1e03328b86177575afdd5019e9967b",
      "final_tree": "99db76b9a04f57147032b2e6eaa6f16a67d7c049",
      "checks": [],
-     "seconds": 98
+     "seconds": 91
     }
    ],
    "id": "fdba2677847aba90002375b540198f31f31dc014"
@@ -1225,7 +1256,7 @@
       "tree": "2cb0ec4d8801e07bcf82fb66ba805cf26a09a5d1"
      },
      "output": [
-      "landed #1 #2 as cfc53a93c5",
+      "landed #1 #2 as 5ee834f253",
       "queue empty"
      ],
      "log": [
@@ -1235,15 +1266,15 @@
         1,
         2
        ],
-       "commit": "cfc53a93c521704336853553631b16e66b6259fb",
+       "commit": "5ee834f2539d1f05e3a0191a98b9844b180f1749",
        "base": "b158f1891fb50bc2a74dd7a86df673ee241d7bdb"
       }
      ],
      "left": [],
-     "final": "cfc53a93c521704336853553631b16e66b6259fb",
+     "final": "5ee834f2539d1f05e3a0191a98b9844b180f1749",
      "final_tree": "2cb0ec4d8801e07bcf82fb66ba805cf26a09a5d1",
      "checks": [],
-     "seconds": 12
+     "seconds": 10
     }
    ],
    "id": "720505d527d06ff65aaa3758dde2bf6c58cc32cd"
@@ -1275,7 +1306,7 @@
       "tree": "e3b81661bf51e90cdb1a15f5d50d720b6e5249ba"
      },
      "output": [
-      "landed #1 #2 as b0f69f03b2",
+      "landed #1 #2 as c545a29e4f",
       "queue empty"
      ],
      "log": [
@@ -1285,15 +1316,15 @@
         1,
         2
        ],
-       "commit": "b0f69f03b25aae11550bbb0f8d0eebd8b06eaa8a",
+       "commit": "c545a29e4f6225c0114da8f254c36aee6d39ff73",
        "base": "7722fe1673ddefb1dc6c02690fe312f52e786194"
       }
      ],
      "left": [],
-     "final": "b0f69f03b25aae11550bbb0f8d0eebd8b06eaa8a",
+     "final": "c545a29e4f6225c0114da8f254c36aee6d39ff73",
      "final_tree": "e3b81661bf51e90cdb1a15f5d50d720b6e5249ba",
      "checks": [],
-     "seconds": 37
+     "seconds": 26
     }
    ],
    "id": "cdf09db14f9ad524ea377065aa75a71b19d4f2d7"
@@ -1325,7 +1356,7 @@
       "tree": "efcdf833c1020e3b913a5d06df7a5311e5d61722"
      },
      "output": [
-      "landed #1 #2 as 96f9f96a26",
+      "landed #1 #2 as 134105d7c3",
       "queue empty"
      ],
      "log": [
@@ -1335,15 +1366,15 @@
         1,
         2
        ],
-       "commit": "96f9f96a263e2834daf42755ac2d208f5b879ab2",
+       "commit": "134105d7c3fd09ff55967d07b2caf795ffc832ae",
        "base": "eb8f340caf59be69dab0e8c887ba2db836e86f3f"
       }
      ],
      "left": [],
-     "final": "96f9f96a263e2834daf42755ac2d208f5b879ab2",
+     "final": "134105d7c3fd09ff55967d07b2caf795ffc832ae",
      "final_tree": "efcdf833c1020e3b913a5d06df7a5311e5d61722",
      "checks": [],
-     "seconds": 4
+     "seconds": 3
     }
    ],
    "id": "a370f4dced0c128d5e155a905bc923543a708e18"
@@ -1375,7 +1406,7 @@
       "tree": "389865ad41f0ed10f5e2d26ab159aa6ec4fdb0f8"
      },
      "output": [
-      "landed #1 #2 as 58e06e84af",
+      "landed #1 #2 as f6ea39c8ac",
       "queue empty"
      ],
      "log": [
@@ -1385,12 +1416,12 @@
         1,
         2
        ],
-       "commit": "58e06e84af7313dc758682718eafec05189faa02",
+       "commit": "f6ea39c8ac91f91109258385aa299f9332b771ac",
        "base": "8985dc38910128f7b569b2c74934f3eef601678b"
       }
      ],
      "left": [],
-     "final": "58e06e84af7313dc758682718eafec05189faa02",
+     "final": "f6ea39c8ac91f91109258385aa299f9332b771ac",
      "final_tree": "389865ad41f0ed10f5e2d26ab159aa6ec4fdb0f8",
      "checks": [],
      "seconds": 2
@@ -1425,7 +1456,7 @@
       "tree": "847f951b15a16e1b0439105f8d9236772aa1bc5c"
      },
      "output": [
-      "landed #1 #2 as 0ddc5247c5",
+      "landed #1 #2 as 26860e3b28",
       "queue empty"
      ],
      "log": [
@@ -1435,15 +1466,15 @@
         1,
         2
        ],
-       "commit": "0ddc5247c50bf285d701aa2124fb626e46535312",
+       "commit": "26860e3b28f73f7b5a748498860fe5b52eea2c30",
        "base": "20ba14babff384be363c011295568cd3bee5c516"
       }
      ],
      "left": [],
-     "final": "0ddc5247c50bf285d701aa2124fb626e46535312",
+     "final": "26860e3b28f73f7b5a748498860fe5b52eea2c30",
      "final_tree": "847f951b15a16e1b0439105f8d9236772aa1bc5c",
      "checks": [],
-     "seconds": 53
+     "seconds": 51
     }
    ],
    "id": "9fcb27b76e4882e8ec5ebc1bfeff38ff17533482"
@@ -1475,7 +1506,7 @@
       "tree": "464780e883b05a4e1805498e23828f0ec4e2c031"
      },
      "output": [
-      "landed #1 #2 as bcbc62faef",
+      "landed #1 #2 as 81e6fb3e71",
       "queue empty"
      ],
      "log": [
@@ -1485,12 +1516,12 @@
         1,
         2
        ],
-       "commit": "bcbc62faefaa4e1214291bb5a01df45d894c6f13",
+       "commit": "81e6fb3e71c09e13bb1f692b27b10d47afefedf1",
        "base": "6a2473916915747667292d320154ea43d3e2cfa8"
       }
      ],
      "left": [],
-     "final": "bcbc62faefaa4e1214291bb5a01df45d894c6f13",
+     "final": "81e6fb3e71c09e13bb1f692b27b10d47afefedf1",
      "final_tree": "464780e883b05a4e1805498e23828f0ec4e2c031",
      "checks": [],
      "seconds": 3
