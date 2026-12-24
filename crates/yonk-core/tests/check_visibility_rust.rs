@@ -325,10 +325,11 @@ fn a_use_the_new_visibility_allows_is_fine() {
 fn an_item_passed_on_is_fine() {
     let lib = "mod a;\nmod b;\npub use a::load;\n";
     let user = "use crate::load;\npub fn b() -> i32 { load() }\n";
-    let inner = "mod i {\n    pub fn load() {}\n}\npub use i::load;\n";
+    // Only `a::i::load` becomes private; `crate::a::load` is `j`'s.
+    let inner = "mod i {\n    pub fn load() -> i32 { 1 }\n    pub fn go() -> i32 { load() }\n}\nmod j {\n    pub fn load() -> i32 { 2 }\n}\npub use j::load;\n";
     no_finding(vec![
         ("lib.rs", vec![private_fn(), same("src/lib.rs", lib), new("src/b.rs", user)]),
-        ("its module", vec![a(inner, "mod i", "pub mod i"), new("src/b.rs", USE_LOAD)]),
+        ("its module", vec![a(inner, "pub fn load", "fn load"), new("src/b.rs", USE_LOAD)]),
         (
             "a public wrapper",
             fn_used("use crate::a::k;\npub fn b() -> i32 { k() }\n"),
@@ -499,4 +500,24 @@ fn a_break_the_merge_did_not_make_is_left_out() {
             vec![narrow, File { merged: String::new(), ..user }],
         ),
     ]);
+}
+
+#[test]
+fn damaged_files_never_panic() {
+    let texts: [fn(&mut File) -> &mut String; 4] =
+        [|f| &mut f.base, |f| &mut f.narrowed, |f| &mut f.using, |f| &mut f.merged];
+    for files in [fn_used(USE_LOAD), field_used(USE_X)] {
+        for i in 0..files.len() {
+            for text in texts {
+                let len = text(&mut files[i].clone()).len();
+                for cut in (0..len).step_by(7) {
+                    let mut damaged = files.clone();
+                    text(&mut damaged[i]).truncate(cut);
+                    for side in SIDES {
+                        findings(&damaged, side);
+                    }
+                }
+            }
+        }
+    }
 }
