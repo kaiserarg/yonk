@@ -19,7 +19,9 @@
    "clean": {
     "tests": 621,
     "seconds": 1.8362,
-    "excluded": []
+    "excluded": [],
+    "stability_runs": 20,
+    "stability_failures": {}
    },
    "sites": 1966,
    "tried": 52,
@@ -1281,15 +1283,21 @@
    "python": "Python 3.13.18",
    "clean": {
     "tests": 981,
-    "seconds": 5.5599,
-    "excluded": []
+    "seconds": 5.1053,
+    "excluded": [
+     "tests/test_console.py::test_brokenpipeerror"
+    ],
+    "stability_runs": 20,
+    "stability_failures": {
+     "tests/test_console.py::test_brokenpipeerror": 3
+    }
    },
    "sites": 2147,
-   "tried": 44,
+   "tried": 46,
    "outcomes": {
     "detected": 40,
     "discarded: timeout": 1,
-    "survived": 3
+    "survived": 5
    },
    "bugs": [
     {
@@ -1311,15 +1319,15 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.65,
+       "seconds": 0.422,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.137,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.941,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
@@ -1359,15 +1367,15 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.534,
+       "seconds": 0.4,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.79,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.331,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
@@ -1392,56 +1400,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.607,
+       "seconds": 0.457,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.598,
-       "skipped_seconds": 1.3206,
+       "seconds": 2.439,
+       "skipped_seconds": 0.9659,
        "missed": []
       }
      }
     },
     {
      "id": "rich-04",
-     "file": "rich/console.py",
-     "line": 508,
-     "kind": "condition",
-     "before": "\"google.colab\" in str(ipython.__class__) or os.getenv(\"DATABRICKS_RUNTIME_VERSION\") or shell == \"ZMQInteractiveShell\"",
-     "after": "not (\"google.colab\" in str(ipython.__class__) or os.getenv(\"DATABRICKS_RUNTIME_VERSION\") or shell == \"ZMQInteractiveShell\")",
-     "failing": 1,
-     "failing_by_file": {
-      "tests/test_console.py": 1
-     },
-     "flaky": [],
-     "not_on_clean_tree": [],
-     "tools": {
-      "yonk": {
-       "mode": "selected",
-       "reason": null,
-       "seconds": 0.17,
-       "skipped_seconds": 0,
-       "missed": []
-      },
-      "astgraph": {
-       "mode": "selected",
-       "reason": null,
-       "seconds": 2.729,
-       "skipped_seconds": 1.3256,
-       "missed": [
-        "tests/test_console.py::test_brokenpipeerror"
-       ]
-      }
-     },
-     "fails_alone": {
-      "tests/test_console.py::test_brokenpipeerror": false
-     }
-    },
-    {
-     "id": "rich-05",
      "file": "rich/style.py",
      "line": 202,
      "kind": "condition",
@@ -1457,21 +1430,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.096,
+       "seconds": 0.084,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.798,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.379,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-06",
+     "id": "rich-05",
      "file": "rich/syntax.py",
      "line": 665,
      "kind": "condition",
@@ -1488,56 +1461,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.106,
+       "seconds": 0.09,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.737,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.799,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-07",
-     "file": "rich/traceback.py",
-     "line": 794,
-     "kind": "compare",
-     "before": "first = frame_index == 0",
-     "after": "first = frame_index != 0",
-     "failing": 1,
-     "failing_by_file": {
-      "tests/test_console.py": 1
-     },
-     "flaky": [],
-     "not_on_clean_tree": [],
-     "tools": {
-      "yonk": {
-       "mode": "selected",
-       "reason": null,
-       "seconds": 0.104,
-       "skipped_seconds": 0,
-       "missed": []
-      },
-      "astgraph": {
-       "mode": "selected",
-       "reason": null,
-       "seconds": 3.382,
-       "skipped_seconds": 1.3256,
-       "missed": [
-        "tests/test_console.py::test_brokenpipeerror"
-       ]
-      }
-     },
-     "fails_alone": {
-      "tests/test_console.py::test_brokenpipeerror": false
-     }
-    },
-    {
-     "id": "rich-08",
+     "id": "rich-06",
      "file": "rich/traceback.py",
      "line": 704,
      "kind": "condition",
@@ -1553,21 +1491,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.1,
+       "seconds": 0.102,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.132,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.782,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-09",
+     "id": "rich-07",
      "file": "rich/segment.py",
      "line": 111,
      "kind": "compare",
@@ -1583,21 +1521,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.078,
+       "seconds": 0.093,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.692,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.349,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-10",
+     "id": "rich-08",
      "file": "rich/style.py",
      "line": 314,
      "kind": "condition",
@@ -1616,21 +1554,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.094,
+       "seconds": 0.082,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.58,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.978,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-11",
+     "id": "rich-09",
      "file": "rich/text.py",
      "line": 703,
      "kind": "condition",
@@ -1655,21 +1593,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.121,
+       "seconds": 0.104,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.092,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.682,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-12",
+     "id": "rich-10",
      "file": "rich/syntax.py",
      "line": 490,
      "kind": "condition",
@@ -1688,21 +1626,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.102,
+       "seconds": 0.093,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.255,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.932,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-13",
+     "id": "rich-11",
      "file": "rich/progress.py",
      "line": 1039,
      "kind": "condition",
@@ -1718,21 +1656,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.144,
-       "skipped_seconds": 5.2088,
+       "seconds": 0.118,
+       "skipped_seconds": 4.7568,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.994,
-       "skipped_seconds": 5.2088,
+       "seconds": 2.527,
+       "skipped_seconds": 4.7568,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-14",
+     "id": "rich-12",
      "file": "rich/syntax.py",
      "line": 761,
      "kind": "arithmetic",
@@ -1751,21 +1689,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.118,
+       "seconds": 0.099,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.886,
-       "skipped_seconds": 1.3256,
+       "seconds": 3.03,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-15",
+     "id": "rich-13",
      "file": "rich/_ratio.py",
      "line": 36,
      "kind": "compare",
@@ -1782,21 +1720,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.068,
+       "seconds": 0.067,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.166,
-       "skipped_seconds": 1.3206,
+       "seconds": 3.24,
+       "skipped_seconds": 0.9659,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-16",
+     "id": "rich-14",
      "file": "rich/_inspect.py",
      "line": 112,
      "kind": "condition",
@@ -1812,21 +1750,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.077,
+       "seconds": 0.075,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.677,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.486,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-17",
+     "id": "rich-15",
      "file": "rich/table.py",
      "line": 649,
      "kind": "condition",
@@ -1843,21 +1781,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.103,
+       "seconds": 0.114,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.236,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.477,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-18",
+     "id": "rich-16",
      "file": "rich/syntax.py",
      "line": 622,
      "kind": "arithmetic",
@@ -1873,21 +1811,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.096,
+       "seconds": 0.103,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.678,
-       "skipped_seconds": 1.3256,
+       "seconds": 3.693,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-19",
+     "id": "rich-17",
      "file": "rich/pretty.py",
      "line": 615,
      "kind": "compare",
@@ -1903,21 +1841,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.094,
+       "seconds": 0.101,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.18,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.878,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-20",
+     "id": "rich-18",
      "file": "rich/_inspect.py",
      "line": 191,
      "kind": "condition",
@@ -1933,29 +1871,28 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.075,
+       "seconds": 0.078,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.13,
-       "skipped_seconds": 1.3256,
+       "seconds": 3.685,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-21",
+     "id": "rich-19",
      "file": "rich/panel.py",
      "line": 287,
      "kind": "arithmetic",
      "before": "+ padding",
      "after": "- padding",
-     "failing": 2,
+     "failing": 1,
      "failing_by_file": {
-      "tests/test_console.py": 1,
       "tests/test_panel.py": 1
      },
      "flaky": [],
@@ -1964,26 +1901,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.074,
+       "seconds": 0.073,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.976,
-       "skipped_seconds": 1.3256,
-       "missed": [
-        "tests/test_console.py::test_brokenpipeerror"
-       ]
+       "seconds": 2.578,
+       "skipped_seconds": 0.972,
+       "missed": []
       }
-     },
-     "fails_alone": {
-      "tests/test_console.py::test_brokenpipeerror": false
      }
     },
     {
-     "id": "rich-22",
+     "id": "rich-20",
      "file": "rich/tree.py",
      "line": 186,
      "kind": "condition",
@@ -2000,20 +1932,20 @@
        "mode": "selected",
        "reason": null,
        "seconds": 0.077,
-       "skipped_seconds": 5.5422,
+       "skipped_seconds": 5.0872,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.98,
-       "skipped_seconds": 5.5422,
+       "seconds": 2.479,
+       "skipped_seconds": 5.0872,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-23",
+     "id": "rich-21",
      "file": "rich/layout.py",
      "line": 128,
      "kind": "arithmetic",
@@ -2029,21 +1961,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.083,
-       "skipped_seconds": 5.5492,
+       "seconds": 0.075,
+       "skipped_seconds": 5.092,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.88,
-       "skipped_seconds": 5.5492,
+       "seconds": 2.474,
+       "skipped_seconds": 5.092,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-24",
+     "id": "rich-22",
      "file": "rich/rule.py",
      "line": 78,
      "kind": "compare",
@@ -2061,21 +1993,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.07,
+       "seconds": 0.061,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.139,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.482,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-25",
+     "id": "rich-23",
      "file": "rich/segment.py",
      "line": 228,
      "kind": "condition",
@@ -2092,21 +2024,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.087,
+       "seconds": 0.084,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.105,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.383,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-26",
+     "id": "rich-24",
      "file": "rich/table.py",
      "line": 468,
      "kind": "condition",
@@ -2135,21 +2067,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.105,
+       "seconds": 0.099,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.1,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.529,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-27",
+     "id": "rich-25",
      "file": "rich/console.py",
      "line": 170,
      "kind": "condition",
@@ -2202,21 +2134,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.146,
+       "seconds": 0.136,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.679,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.931,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-28",
+     "id": "rich-26",
      "file": "rich/console.py",
      "line": 2458,
      "kind": "condition",
@@ -2232,21 +2164,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.177,
+       "seconds": 0.146,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.529,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.376,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-29",
+     "id": "rich-27",
      "file": "rich/console.py",
      "line": 1683,
      "kind": "condition",
@@ -2298,21 +2230,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.166,
+       "seconds": 0.149,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.029,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.427,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-30",
+     "id": "rich-28",
      "file": "rich/console.py",
      "line": 1832,
      "kind": "condition",
@@ -2328,21 +2260,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.193,
+       "seconds": 0.158,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.729,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.491,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-31",
+     "id": "rich-29",
      "file": "rich/progress.py",
      "line": 1529,
      "kind": "compare",
@@ -2358,21 +2290,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.143,
-       "skipped_seconds": 5.2088,
+       "seconds": 0.129,
+       "skipped_seconds": 4.7568,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.825,
-       "skipped_seconds": 5.2088,
+       "seconds": 2.587,
+       "skipped_seconds": 4.7568,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-32",
+     "id": "rich-30",
      "file": "rich/ansi.py",
      "line": 48,
      "kind": "arithmetic",
@@ -2388,21 +2320,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.073,
+       "seconds": 0.063,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 2.828,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.426,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-33",
+     "id": "rich-31",
      "file": "rich/text.py",
      "line": 814,
      "kind": "compare",
@@ -2418,21 +2350,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.142,
+       "seconds": 0.131,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.282,
-       "skipped_seconds": 1.3256,
+       "seconds": 3.132,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-34",
+     "id": "rich-32",
      "file": "rich/console.py",
      "line": 2301,
      "kind": "condition",
@@ -2448,21 +2380,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.228,
+       "seconds": 0.144,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.516,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.599,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-35",
+     "id": "rich-33",
      "file": "rich/prompt.py",
      "line": 68,
      "kind": "condition",
@@ -2478,21 +2410,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.099,
-       "skipped_seconds": 5.5477,
+       "seconds": 0.09,
+       "skipped_seconds": 5.0949,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.488,
-       "skipped_seconds": 5.5477,
+       "seconds": 2.641,
+       "skipped_seconds": 5.0949,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-36",
+     "id": "rich-34",
      "file": "rich/syntax.py",
      "line": 670,
      "kind": "arithmetic",
@@ -2508,21 +2440,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.126,
+       "seconds": 0.111,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.543,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.781,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-37",
+     "id": "rich-35",
      "file": "rich/markup.py",
      "line": 130,
      "kind": "condition",
@@ -2540,21 +2472,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.078,
+       "seconds": 0.077,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.348,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.83,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-38",
+     "id": "rich-36",
      "file": "rich/progress.py",
      "line": 895,
      "kind": "compare",
@@ -2570,29 +2502,28 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.131,
-       "skipped_seconds": 5.2088,
+       "seconds": 0.115,
+       "skipped_seconds": 4.7568,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.346,
-       "skipped_seconds": 5.2088,
+       "seconds": 2.782,
+       "skipped_seconds": 4.7568,
        "missed": []
       }
      }
     },
     {
-     "id": "rich-39",
+     "id": "rich-37",
      "file": "rich/progress.py",
      "line": 1523,
      "kind": "arithmetic",
      "before": "old_sample_time = current_time - self.speed_estimate_period",
      "after": "old_sample_time = current_time + self.speed_estimate_period",
-     "failing": 4,
+     "failing": 3,
      "failing_by_file": {
-      "tests/test_console.py": 1,
       "tests/test_progress.py": 3
      },
      "flaky": [],
@@ -2601,28 +2532,21 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.131,
-       "skipped_seconds": 5.2088,
-       "missed": [
-        "tests/test_console.py::test_brokenpipeerror"
-       ]
+       "seconds": 0.134,
+       "skipped_seconds": 4.7568,
+       "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.556,
-       "skipped_seconds": 5.2088,
-       "missed": [
-        "tests/test_console.py::test_brokenpipeerror"
-       ]
+       "seconds": 2.963,
+       "skipped_seconds": 4.7568,
+       "missed": []
       }
-     },
-     "fails_alone": {
-      "tests/test_console.py::test_brokenpipeerror": false
      }
     },
     {
-     "id": "rich-40",
+     "id": "rich-38",
      "file": "rich/text.py",
      "line": 604,
      "kind": "condition",
@@ -2667,22 +2591,82 @@
       "yonk": {
        "mode": "selected",
        "reason": null,
-       "seconds": 0.123,
+       "seconds": 0.104,
        "skipped_seconds": 0,
        "missed": []
       },
       "astgraph": {
        "mode": "selected",
        "reason": null,
-       "seconds": 3.179,
-       "skipped_seconds": 1.3256,
+       "seconds": 2.789,
+       "skipped_seconds": 0.972,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "rich-39",
+     "file": "rich/_inspect.py",
+     "line": 146,
+     "kind": "arithmetic",
+     "before": "not_shown_count = total_items - len(keys)",
+     "after": "not_shown_count = total_items + len(keys)",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_inspect.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.082,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.842,
+       "skipped_seconds": 0.972,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "rich-40",
+     "file": "rich/_inspect.py",
+     "line": 202,
+     "kind": "compare",
+     "before": "_signature_text.append(\"\\n\" if \"\\n\" in docs else \" \")",
+     "after": "_signature_text.append(\"\\n\" if \"\\n\" not in docs else \" \")",
+     "failing": 7,
+     "failing_by_file": {
+      "tests/test_inspect.py": 7
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.079,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.884,
+       "skipped_seconds": 0.972,
        "missed": []
       }
      }
     }
    ],
    "yonk": "yonk 0.0.1",
-   "yonk_commit": "0a7b0a43e2caf54beb30f7116c665496bcafcad1",
+   "yonk_commit": "b492a5325e5aef01a1fe02d955b100d626801290",
    "astgraph": "0.1.1"
   },
   {
@@ -2767,7 +2751,12 @@
     "excluded": [
      "tests/test_staticfiles.py::test_staticfiles_with_invalid_dir_permissions_returns_401[asyncio]",
      "tests/test_staticfiles.py::test_staticfiles_with_invalid_dir_permissions_returns_401[trio]"
-    ]
+    ],
+    "stability_runs": 20,
+    "stability_failures": {
+     "tests/test_staticfiles.py::test_staticfiles_with_invalid_dir_permissions_returns_401[asyncio]": 20,
+     "tests/test_staticfiles.py::test_staticfiles_with_invalid_dir_permissions_returns_401[trio]": 20
+    }
    },
    "sites": 885,
    "tried": 46,
@@ -4083,7 +4072,9 @@
    "clean": {
     "tests": 2707,
     "seconds": 2.9797,
-    "excluded": []
+    "excluded": [],
+    "stability_runs": 20,
+    "stability_failures": {}
    },
    "sites": 1181,
    "tried": 46,
@@ -5464,6 +5455,1338 @@
    ],
    "yonk": "yonk 0.0.1",
    "yonk_commit": "0a7b0a43e2caf54beb30f7116c665496bcafcad1",
+   "astgraph": "0.1.1"
+  },
+  {
+   "name": "werkzeug",
+   "url": "https://github.com/pallets/werkzeug",
+   "head": "48d43973bb934b4dd918a071f88c59deea84fdf0",
+   "seed": 0,
+   "wanted": 40,
+   "packages": [
+    "cffi==2.1.1",
+    "cryptography==50.0.2",
+    "ephemeral-port-reserve==1.1.4",
+    "iniconfig==2.3.1",
+    "markupsafe==3.0.4",
+    "packaging==26.3",
+    "pip==26.3",
+    "pluggy==1.7.0",
+    "pycparser==3.12",
+    "pygments==2.21.0",
+    "pytest==9.2.0",
+    "pytest-astgraph==0.1.1",
+    "pytest-timeout==2.4.0",
+    "watchdog==7.1.0"
+   ],
+   "python": "Python 3.13.18",
+   "clean": {
+    "tests": 1017,
+    "seconds": 11.0476,
+    "excluded": [],
+    "stability_runs": 20,
+    "stability_failures": {}
+   },
+   "sites": 1909,
+   "tried": 48,
+   "outcomes": {
+    "detected": 40,
+    "survived": 8
+   },
+   "bugs": [
+    {
+     "id": "werkzeug-01",
+     "file": "src/werkzeug/datastructures/range.py",
+     "line": 67,
+     "kind": "condition",
+     "before": "if (etag := ETag.from_header(value)) is None or etag.weak:",
+     "after": "if not ((etag := ETag.from_header(value)) is None or etag.weak):",
+     "failing": 4,
+     "failing_by_file": {
+      "tests/test_apply_range.py": 3,
+      "tests/test_http.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.437,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.578,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-02",
+     "file": "src/werkzeug/datastructures/set.py",
+     "line": 55,
+     "kind": "compare",
+     "before": "if order_value.lower() == value_lower:",
+     "after": "if order_value.lower() != value_lower:",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_datastructures.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.271,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.983,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-03",
+     "file": "src/werkzeug/http.py",
+     "line": 1520,
+     "kind": "compare",
+     "before": "if v is None or v is False:",
+     "after": "if v is None or v is not False:",
+     "failing": 19,
+     "failing_by_file": {
+      "tests/test_http.py": 13,
+      "tests/test_test.py": 1,
+      "tests/test_wrappers.py": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.339,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.375,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-04",
+     "file": "src/werkzeug/http.py",
+     "line": 1059,
+     "kind": "condition",
+     "before": "if isinstance(timestamp, struct_time):",
+     "after": "if not (isinstance(timestamp, struct_time)):",
+     "failing": 28,
+     "failing_by_file": {
+      "tests/test_http.py": 1,
+      "tests/test_send_file.py": 21,
+      "tests/test_test.py": 1,
+      "tests/test_wrappers.py": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.101,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.678,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-05",
+     "file": "src/werkzeug/datastructures/range.py",
+     "line": 46,
+     "kind": "compare",
+     "before": "if self.etag is not None:",
+     "after": "if self.etag is None:",
+     "failing": 2,
+     "failing_by_file": {
+      "tests/test_apply_range.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.094,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.377,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-06",
+     "file": "src/werkzeug/wsgi.py",
+     "line": 650,
+     "kind": "compare",
+     "before": "if name == \"get_content_length\":",
+     "after": "if name != \"get_content_length\":",
+     "failing": 24,
+     "failing_by_file": {
+      "tests/middleware/test_dispatcher.py": 1,
+      "tests/middleware/test_http_proxy.py": 1,
+      "tests/middleware/test_lint.py": 1,
+      "tests/middleware/test_profiler.py": 1,
+      "tests/middleware/test_proxy_fix.py": 1,
+      "tests/middleware/test_shared_data.py": 1,
+      "tests/test_apply_conditions.py": 1,
+      "tests/test_apply_range.py": 1,
+      "tests/test_datastructures.py": 1,
+      "tests/test_debug.py": 1,
+      "tests/test_exceptions.py": 1,
+      "tests/test_formparser.py": 1,
+      "tests/test_http.py": 1,
+      "tests/test_internal.py": 1,
+      "tests/test_local.py": 1,
+      "tests/test_routing.py": 1,
+      "tests/test_security.py": 1,
+      "tests/test_send_file.py": 1,
+      "tests/test_serving.py": 1,
+      "tests/test_test.py": 1,
+      "tests/test_urls.py": 1,
+      "tests/test_utils.py": 1,
+      "tests/test_wrappers.py": 1,
+      "tests/test_wsgi.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "full",
+       "reason": "changed code reaches no test",
+       "seconds": 0.064,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 3.583,
+       "skipped_seconds": 0.9795,
+       "missed": [
+        "tests/test_security.py::test_safe_join_os_sep"
+       ]
+      }
+     },
+     "fails_alone": {
+      "tests/test_security.py::test_safe_join_os_sep": true
+     }
+    },
+    {
+     "id": "werkzeug-07",
+     "file": "src/werkzeug/utils.py",
+     "line": 110,
+     "kind": "condition",
+     "before": "if hasattr(obj, \"__dict__\"):",
+     "after": "if not (hasattr(obj, \"__dict__\")):",
+     "failing": 43,
+     "failing_by_file": {
+      "tests/test_formparser.py": 20,
+      "tests/test_internal.py": 1,
+      "tests/test_serving.py": 2,
+      "tests/test_test.py": 10,
+      "tests/test_utils.py": 2,
+      "tests/test_wrappers.py": 8
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.065,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.226,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-08",
+     "file": "src/werkzeug/routing/converters.py",
+     "line": 268,
+     "kind": "condition",
+     "before": "if (self.min is not None and value_num < self.min) or ( self.max is not None and value_num > self.max ):",
+     "after": "if not ((self.min is not None and value_num < self.min) or ( self.max is not None and value_num > self.max )):",
+     "failing": 7,
+     "failing_by_file": {
+      "tests/test_routing.py": 7
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.064,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.177,
+       "skipped_seconds": 9.0421,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-09",
+     "file": "src/werkzeug/wrappers/response.py",
+     "line": 447,
+     "kind": "compare",
+     "before": "if mutable is not None:",
+     "after": "if mutable is None:",
+     "failing": 88,
+     "failing_by_file": {
+      "tests/middleware/test_http_proxy.py": 1,
+      "tests/test_apply_range.py": 1,
+      "tests/test_debug.py": 1,
+      "tests/test_exceptions.py": 33,
+      "tests/test_formparser.py": 2,
+      "tests/test_internal.py": 1,
+      "tests/test_routing.py": 1,
+      "tests/test_send_file.py": 5,
+      "tests/test_test.py": 26,
+      "tests/test_utils.py": 5,
+      "tests/test_wrappers.py": 12
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.063,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.884,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-10",
+     "file": "src/werkzeug/wrappers/response.py",
+     "line": 261,
+     "kind": "condition",
+     "before": "if self.is_sequence:",
+     "after": "if not (self.is_sequence):",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_internal.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.083,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.275,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-11",
+     "file": "src/werkzeug/datastructures/file_storage.py",
+     "line": 222,
+     "kind": "compare",
+     "before": "if filename is not None:",
+     "after": "if filename is None:",
+     "failing": 9,
+     "failing_by_file": {
+      "tests/test_datastructures.py": 7,
+      "tests/test_test.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.045,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.23,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-12",
+     "file": "src/werkzeug/http.py",
+     "line": 244,
+     "kind": "compare",
+     "before": "if len(value) >= 2 and value.startswith('\"') and value.endswith('\"'):",
+     "after": "if len(value) < 2 and value.startswith('\"') and value.endswith('\"'):",
+     "failing": 55,
+     "failing_by_file": {
+      "tests/sansio/test_multipart.py": 20,
+      "tests/test_formparser.py": 7,
+      "tests/test_http.py": 19,
+      "tests/test_serving.py": 2,
+      "tests/test_test.py": 4,
+      "tests/test_wrappers.py": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.082,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.324,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-13",
+     "file": "src/werkzeug/wrappers/response.py",
+     "line": 921,
+     "kind": "condition",
+     "before": "request.if_unmodified_since is not None and last_modified is not None and last_modified > request.if_unmodified_since",
+     "after": "not (request.if_unmodified_since is not None and last_modified is not None and last_modified > request.if_unmodified_since)",
+     "failing": 43,
+     "failing_by_file": {
+      "tests/test_apply_conditions.py": 17,
+      "tests/test_send_file.py": 26
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.07,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.276,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-14",
+     "file": "src/werkzeug/routing/map.py",
+     "line": 1002,
+     "kind": "condition",
+     "before": "url_scheme = \"wss\" if secure else \"ws\"",
+     "after": "url_scheme = \"wss\" if not (secure) else \"ws\"",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_routing.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.08,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.079,
+       "skipped_seconds": 9.0433,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-15",
+     "file": "src/werkzeug/middleware/proxy_fix.py",
+     "line": 124,
+     "kind": "compare",
+     "before": "if len(values) >= trusted:",
+     "after": "if len(values) < trusted:",
+     "failing": 15,
+     "failing_by_file": {
+      "tests/middleware/test_proxy_fix.py": 15
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.052,
+       "skipped_seconds": 11.0173,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.236,
+       "skipped_seconds": 11.0173,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-16",
+     "file": "src/werkzeug/wrappers/response.py",
+     "line": 1077,
+     "kind": "compare",
+     "before": "if overwrite or \"ETag\" not in self.headers:",
+     "after": "if overwrite or \"ETag\" in self.headers:",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_wrappers.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.069,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.128,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-17",
+     "file": "src/werkzeug/sansio/utils.py",
+     "line": 53,
+     "kind": "compare",
+     "before": "if (m := _host_re.fullmatch(hostname)) is None:",
+     "after": "if (m := _host_re.fullmatch(hostname)) is not None:",
+     "failing": 102,
+     "failing_by_file": {
+      "tests/middleware/test_http_proxy.py": 1,
+      "tests/middleware/test_proxy_fix.py": 17,
+      "tests/sansio/test_utils.py": 27,
+      "tests/test_internal.py": 1,
+      "tests/test_routing.py": 20,
+      "tests/test_test.py": 7,
+      "tests/test_utils.py": 9,
+      "tests/test_wrappers.py": 8,
+      "tests/test_wsgi.py": 12
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.085,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.228,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-18",
+     "file": "src/werkzeug/datastructures/callback.py",
+     "line": 79,
+     "kind": "compare",
+     "before": "modified = key in self",
+     "after": "modified = key not in self",
+     "failing": 2,
+     "failing_by_file": {
+      "tests/test_datastructures.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.079,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.028,
+       "skipped_seconds": 7.618,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-19",
+     "file": "src/werkzeug/routing/map.py",
+     "line": 905,
+     "kind": "compare",
+     "before": "if rv[0] == self.server_name:",
+     "after": "if rv[0] != self.server_name:",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_routing.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.12,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.226,
+       "skipped_seconds": 9.0433,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-20",
+     "file": "src/werkzeug/datastructures/range.py",
+     "line": 480,
+     "kind": "arithmetic",
+     "before": "return f\"{self._units} {self._start}-{self._stop - 1}/{length}\"",
+     "after": "return f\"{self._units} {self._start}-{self._stop + 1}/{length}\"",
+     "failing": 6,
+     "failing_by_file": {
+      "tests/test_apply_range.py": 4,
+      "tests/test_http.py": 1,
+      "tests/test_wrappers.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.11,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.391,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-21",
+     "file": "src/werkzeug/utils.py",
+     "line": 593,
+     "kind": "condition",
+     "before": "if not os.path.isfile(path_str):",
+     "after": "if not (not os.path.isfile(path_str)):",
+     "failing": 5,
+     "failing_by_file": {
+      "tests/test_send_file.py": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.073,
+       "skipped_seconds": 11.0332,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.223,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-22",
+     "file": "src/werkzeug/routing/map.py",
+     "line": 869,
+     "kind": "arithmetic",
+     "before": "url += f\"?{self.encode_query_args(query_args)}\"",
+     "after": "url -= f\"?{self.encode_query_args(query_args)}\"",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_routing.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.074,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.124,
+       "skipped_seconds": 9.0433,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-23",
+     "file": "src/werkzeug/http.py",
+     "line": 1377,
+     "kind": "compare",
+     "before": "if cv is None:",
+     "after": "if cv is not None:",
+     "failing": 11,
+     "failing_by_file": {
+      "tests/sansio/test_request.py": 1,
+      "tests/test_http.py": 8,
+      "tests/test_test.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.102,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.614,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-24",
+     "file": "src/werkzeug/debug/__init__.py",
+     "line": 308,
+     "kind": "condition",
+     "before": "if not hasattr(self, \"_pin\"):",
+     "after": "if not (not hasattr(self, \"_pin\")):",
+     "failing": 3,
+     "failing_by_file": {
+      "tests/test_debug.py": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.171,
+       "skipped_seconds": 3.5756,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.435,
+       "skipped_seconds": 10.6201,
+       "missed": [
+        "tests/test_debug.py::test_basic[True]"
+       ]
+      }
+     },
+     "fails_alone": {
+      "tests/test_debug.py::test_basic[True]": true
+     }
+    },
+    {
+     "id": "werkzeug-25",
+     "file": "src/werkzeug/utils.py",
+     "line": 630,
+     "kind": "condition",
+     "before": "if not silent:",
+     "after": "if not (not silent):",
+     "failing": 2,
+     "failing_by_file": {
+      "tests/test_utils.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.07,
+       "skipped_seconds": 11.0078,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.379,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-26",
+     "file": "src/werkzeug/routing/rules.py",
+     "line": 639,
+     "kind": "arithmetic",
+     "before": "convertor_number += 1",
+     "after": "convertor_number -= 1",
+     "failing": 6,
+     "failing_by_file": {
+      "tests/test_routing.py": 6
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.097,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.282,
+       "skipped_seconds": 9.0421,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-27",
+     "file": "src/werkzeug/debug/repr.py",
+     "line": 230,
+     "kind": "compare",
+     "before": "if item is obj:",
+     "after": "if item is not obj:",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_debug.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.058,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 3.041,
+       "skipped_seconds": 10.6201,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-28",
+     "file": "src/werkzeug/middleware/shared_data.py",
+     "line": 231,
+     "kind": "condition",
+     "before": "if not self.is_allowed(filename):",
+     "after": "if not (not self.is_allowed(filename)):",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/middleware/test_shared_data.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.055,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 3.936,
+       "skipped_seconds": 10.6825,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-29",
+     "file": "src/werkzeug/test.py",
+     "line": 1086,
+     "kind": "compare",
+     "before": "if request is None:",
+     "after": "if request is not None:",
+     "failing": 73,
+     "failing_by_file": {
+      "tests/middleware/test_http_proxy.py": 1,
+      "tests/middleware/test_profiler.py": 1,
+      "tests/middleware/test_proxy_fix.py": 17,
+      "tests/test_debug.py": 1,
+      "tests/test_formparser.py": 2,
+      "tests/test_test.py": 32,
+      "tests/test_utils.py": 18,
+      "tests/test_wrappers.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.095,
+       "skipped_seconds": 10.2293,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.532,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-30",
+     "file": "src/werkzeug/datastructures/accept.py",
+     "line": 266,
+     "kind": "compare",
+     "before": "if \"/\" not in req_value:",
+     "after": "if \"/\" in req_value:",
+     "failing": 10,
+     "failing_by_file": {
+      "tests/test_datastructures.py": 6,
+      "tests/test_http.py": 4
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.077,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.482,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-31",
+     "file": "src/werkzeug/datastructures/range.py",
+     "line": 47,
+     "kind": "compare",
+     "before": "return etag is not None and not etag.weak and etag.value == self.etag",
+     "after": "return etag is not None and not etag.weak and etag.value != self.etag",
+     "failing": 2,
+     "failing_by_file": {
+      "tests/test_apply_range.py": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.072,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.933,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-32",
+     "file": "src/werkzeug/wsgi.py",
+     "line": 261,
+     "kind": "compare",
+     "before": "if callbacks is None:",
+     "after": "if callbacks is not None:",
+     "failing": 6,
+     "failing_by_file": {
+      "tests/middleware/test_shared_data.py": 1,
+      "tests/test_test.py": 3,
+      "tests/test_wrappers.py": 1,
+      "tests/test_wsgi.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.079,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.779,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-33",
+     "file": "src/werkzeug/_header_property.py",
+     "line": 54,
+     "kind": "compare",
+     "before": "if self.load_func is not None:",
+     "after": "if self.load_func is None:",
+     "failing": 1,
+     "failing_by_file": {
+      "tests/test_utils.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.068,
+       "skipped_seconds": 11.0078,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.789,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-34",
+     "file": "src/werkzeug/routing/rules.py",
+     "line": 899,
+     "kind": "constant",
+     "before": "return True",
+     "after": "return False",
+     "failing": 95,
+     "failing_by_file": {
+      "tests/middleware/test_proxy_fix.py": 17,
+      "tests/test_routing.py": 78
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.12,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.531,
+       "skipped_seconds": 9.0421,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-35",
+     "file": "src/werkzeug/routing/rules.py",
+     "line": 926,
+     "kind": "compare",
+     "before": "self.websocket == other.websocket",
+     "after": "self.websocket != other.websocket",
+     "failing": 7,
+     "failing_by_file": {
+      "tests/test_routing.py": 7
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.107,
+       "skipped_seconds": 9.0418,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.778,
+       "skipped_seconds": 9.0421,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-36",
+     "file": "src/werkzeug/middleware/lint.py",
+     "line": 253,
+     "kind": "compare",
+     "before": "if type(environ) is not dict: # noqa: E721",
+     "after": "if type(environ) is dict: # noqa: E721",
+     "failing": 9,
+     "failing_by_file": {
+      "tests/middleware/test_lint.py": 9
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.081,
+       "skipped_seconds": 11.0416,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.427,
+       "skipped_seconds": 11.0416,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-37",
+     "file": "src/werkzeug/datastructures/file_storage.py",
+     "line": 190,
+     "kind": "condition",
+     "before": "if filename is not None and content_type is None:",
+     "after": "if not (filename is not None and content_type is None):",
+     "failing": 3,
+     "failing_by_file": {
+      "tests/test_test.py": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.084,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.585,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-38",
+     "file": "src/werkzeug/datastructures/cache_control.py",
+     "line": 138,
+     "kind": "condition",
+     "before": "if not value:",
+     "after": "if not (not value):",
+     "failing": 5,
+     "failing_by_file": {
+      "tests/test_http.py": 1,
+      "tests/test_send_file.py": 3,
+      "tests/test_wrappers.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.071,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.277,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-39",
+     "file": "src/werkzeug/datastructures/range.py",
+     "line": 246,
+     "kind": "condition",
+     "before": "if begin < last_end or last_end < 0:",
+     "after": "if not (begin < last_end or last_end < 0):",
+     "failing": 10,
+     "failing_by_file": {
+      "tests/test_apply_range.py": 6,
+      "tests/test_datastructures.py": 2,
+      "tests/test_http.py": 1,
+      "tests/test_wrappers.py": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.075,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.441,
+       "skipped_seconds": 7.6188,
+       "missed": []
+      }
+     }
+    },
+    {
+     "id": "werkzeug-40",
+     "file": "src/werkzeug/security.py",
+     "line": 207,
+     "kind": "compare",
+     "before": "in _windows_device_files",
+     "after": "not in _windows_device_files",
+     "failing": 5,
+     "failing_by_file": {
+      "tests/test_security.py": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.067,
+       "skipped_seconds": 0,
+       "missed": []
+      },
+      "astgraph": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 2.628,
+       "skipped_seconds": 6.6393,
+       "missed": []
+      }
+     }
+    }
+   ],
+   "yonk": "yonk 0.0.1",
+   "yonk_commit": "e32d0f0ffe9364007f8bb4610a612dee9d4ad2cf",
    "astgraph": "0.1.1"
   }
  ],
