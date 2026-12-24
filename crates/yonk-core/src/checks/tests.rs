@@ -644,6 +644,21 @@ fn name_helpers() {
     assert_eq!(simple_name("try/except E/C.m"), Some("m"));
     assert_eq!(simple_name("default"), None);
     assert_eq!(simple_name("\"mod\""), None);
+    // A JavaScript private name keeps its `#`: `k` is another member.
+    for (name, want) in [
+        ("C.#k", Some("#k")),
+        ("C.get #k", Some("#k")),
+        ("C.set #k", Some("#k")),
+        ("C.k", Some("k")),
+        ("#", None),
+        ("##k", None),
+        ("#2", None),
+    ] {
+        assert_eq!(simple_name(name), want, "{name}");
+    }
+    // Only the parser's `#<digits>` suffix is stripped, never the private name.
+    assert_eq!(strip_dup_suffix("C.#k"), "C.#k");
+    assert_eq!(strip_dup_suffix("C.#k#2"), "C.#k");
     assert!(mentions("x Foo y", "Foo"));
     assert!(mentions("Foo", "Foo"));
     assert!(!mentions("Foobar aFoo", "Foo"));
