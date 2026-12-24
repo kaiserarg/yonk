@@ -324,6 +324,15 @@ class Results(unittest.TestCase):
             self.assertEqual(mbq.without_pair(run, x), want)
         self.assertTrue(mbq.without_pair(run, {**x, "alone": True}))
 
+    def test_the_check_without_a_queue_is_counted_by_what_it_says(self):
+        def pair(sha, **now):
+            return {"id": sha, "check_now": {"status": "ok", "findings": [], "conflicts": [], **now}}
+        real = [pair("a", findings=[{"kind": "both-edited"}, {"kind": "broken-reference"}]),
+                pair("b", conflicts=["x.py"]), pair("c", conflicts=["other.py"]), pair("d", findings=[{"kind": "both-edited"}]),
+                {"id": "e", "error": "no clean replay"}, pair("f", status="error")]
+        d = {"repos": {"r": {"real": real}}, "verdicts": {e["id"]: {"file": "x.py"} for e in real}}
+        self.assertIn("in 1 pairs, the breaking file in conflict in 1, neither in 2, not run in 2.", mbq.check_alone(d))
+
     def test_both_edited_alone_is_counted_apart(self):
         for kind, want in (("both-edited", True), ("broken-reference", False)):
             e = self.entry(self.LANDED, self.CHECK, kind=kind)

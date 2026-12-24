@@ -424,7 +424,27 @@ def totals_table(d):
     caught = [sum(r in ("check", "conflict") for r in two) for two in zip(*per)]
     return tables.table(["Order", "Pairs", "Kept off main for the real break", "By the check", "By a conflict",
                          "Kept off for something else", "Both landed", "Error"], rows) + [
-        "", f"Kept off for the real break in both orders: {caught.count(2)}. In one order only: {caught.count(1)}."]
+        "", f"Kept off for the real break in both orders: {caught.count(2)}. In one order only: {caught.count(1)}.",
+        "", check_alone(d)]
+
+
+def check_alone(d):
+    """What `yonk check` of the same version says without a queue, on the base
+    the second change really had."""
+    n = collections.Counter()
+    for _, e in rows_real(d):
+        now, file = e.get("check_now"), d["verdicts"][e["id"]]["file"]
+        if not now or now["status"] != "ok":
+            n["not run"] += 1
+        elif any(f["kind"] != "both-edited" for f in now["findings"]):
+            n["finding"] += 1
+        elif file in now["conflicts"]:
+            n["conflict"] += 1
+        else:
+            n["nothing"] += 1
+    return (f"The same yonk without a queue, `yonk check` on the base the second change really had: a finding other than "
+            f"`both-edited` in {n['finding']} pairs, the breaking file in conflict in {n['conflict']}, neither in "
+            f"{n['nothing']}, not run in {n['not run']}.")
 
 
 WORDS = {"check": "**kept off, by the check**", "conflict": "**kept off, by a conflict**",
