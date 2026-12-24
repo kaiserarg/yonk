@@ -1,0 +1,298 @@
+# What `yonk check` did with each break of verdicts.toml, written after the runs.
+# flagged: a finding other than both-edited names the actual break; an unrelated one
+# does not count. conflict: yonk leaves the breaking file in conflict. catchable (kept
+# breaks that were missed): a check could find it without new false alarms; bead is its id.
+
+[[break]]
+candidate = "3bc522ec5fdc0a23e548ea760656920e0e893396"
+flagged = false
+conflict = false
+why = "the name FormContext still exists, now as a named export; that a module no longer has a default export is not checked"
+catchable = true
+catchable_why = "the module is in the merge without \"export default\", and \"import FormContext from\" it never compiles"
+
+[[break]]
+candidate = "4fd2146aefbcb5480b0f2ff8eca51ab4c246f6bc"
+flagged = false
+conflict = false
+why = "a function that took nothing now takes an optional text; only what the click passes to it changed"
+catchable = false
+catchable_why = "legal code by names and parameter counts; needs the types of the button's click handler"
+
+[[break]]
+candidate = "d844f56c67201ca0a017c05e86674da8a2b88405"
+flagged = false
+conflict = false
+why = "the required field belongs to a type that is looked up by the event's name in a call of trackAnalytics"
+catchable = false
+catchable_why = "needs a type checker: the field comes from an intersection of types behind a generic parameter"
+
+[[break]]
+candidate = "e2f1f1b56995614ce597d51f98921b7c98ad531b"
+flagged = false
+conflict = false
+why = "the old attribute is part of a string that the test expects"
+catchable = false
+catchable_why = "the text of a string, whose meaning only the code at run time knows"
+
+[[break]]
+candidate = "5e276392bf87dca499b815990f006e8c9901ec9d"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+flagged = false
+conflict = false
+why = "the type still exists but became an interface; that it can no longer have methods is not checked"
+catchable = true
+catchable_why = "the merged package declares Store as an interface and a method with a *Store receiver: Go always rejects that"
+
+[[break]]
+candidate = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+flagged = true
+conflict = false
+why = "names the call and the new parameter count"
+
+[[break]]
+candidate = "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+flagged = true
+conflict = false
+why = "names the struct literals written for the removed field. A second finding, about expectedError, is wrong"
+
+[[break]]
+candidate = "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc"
+flagged = false
+conflict = false
+why = "the type moved to another package, so its name still exists; without the new package in the merge it is flagged"
+catchable = true
+catchable_why = "rulestore.GroupDelta names a package of the merge that no longer declares GroupDelta: it never compiles"
+
+[[break]]
+candidate = "46d07a97f84118e6cf018f000ab869db03ef00b4"
+flagged = false
+conflict = false
+why = "a check for unused files"
+
+[[break]]
+candidate = "2365a206812a85b221f82422aff6efd8dab8375e"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "f8fc3d2db23f7146ff4a36d65b34fc1b16f66c94"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "123f8efb914f1d0c9408bad00e39c0df2150c359"
+flagged = false
+conflict = false
+why = "generated test baselines"
+
+[[break]]
+candidate = "0391745e23281b6ce27d6621cfb0fd0577a88cfe"
+flagged = false
+conflict = false
+why = "a formatting rule"
+
+[[break]]
+candidate = "70f6501316eef87f7f121ee000b220d394423750"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "6d0a650a4a464fb7768c2a834c1e5668b5defe96"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "f6a072c2d35af991dab9728781c1accf601c5ebb"
+flagged = false
+conflict = false
+why = "a list of allowed lint violations"
+
+[[break]]
+candidate = "75921c10c6e1a8456bb4fe1567732643bb83899e"
+flagged = false
+conflict = false
+why = "errorText was a key of an object that a function returns, which is spread into the theme; the use reads it as p.theme.errorText"
+catchable = false
+catchable_why = "the link from p.theme to that object runs through a function's result, a spread and a type made with Omit; without types, errorText could belong to anything"
+
+[[break]]
+candidate = "a0a90e5881f4a86fef5b90eb9d6e49c93abf8d02"
+flagged = false
+conflict = false
+why = "the fields are strings, and the type that lists the allowed ones changed"
+catchable = false
+catchable_why = "needs a type checker: the strings are matched against template literal types"
+
+[[break]]
+candidate = "5cef2a02f705528010acf437af07c3625b75f769"
+flagged = false
+conflict = false
+why = "the stand-in is an object passed to a mock function; nothing in the file says which interface it must have"
+catchable = false
+catchable_why = "needs a type checker"
+
+[[break]]
+candidate = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+flagged = false
+conflict = false
+why = "both sides changed the parameters of the function (the first change added an optional one), and then yonk does not check its calls; with a change on one side only it is flagged"
+catchable = true
+catchable_why = "the merged parameter list is known, and a call that leaves out a required parameter always fails, whoever changed the list"
+
+[[break]]
+candidate = "0b1a8bb1f6386dd0b60105f63cf67337cb775a56"
+flagged = false
+conflict = false
+why = "only the number that a lookup returns changed at run time"
+catchable = false
+catchable_why = "a change in behaviour, not in names or shapes"
+
+[[break]]
+candidate = "7a90549f7e1e40a6fd61854812bdd90b5dc290f1"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+flagged = false
+conflict = false
+why = "the helper functions moved to another module, so their names still exist; the module path in the import is not looked at"
+catchable = true
+catchable_why = "the path in \"from ray.tests.authentication_test_utils import ...\" names a file that the other side moved away: the import always fails"
+
+[[break]]
+candidate = "b2355ec50e9c46360866870e3b5a3961d19a5c4a"
+flagged = false
+conflict = false
+why = "names in build files are not checked"
+
+[[break]]
+candidate = "afe4e6a7d32d7def4605d54e38baa5ebd96e99a5"
+flagged = false
+conflict = false
+why = "a list of known lint errors"
+
+[[break]]
+candidate = "47382c246d631e89b8526fb94439772d9d43a74b"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "4a82a4dcde55bf80abffb5ca755111cdb5b4c9eb"
+flagged = false
+conflict = false
+why = "only the text that a stand-in component prints changed"
+catchable = false
+catchable_why = "a change in behaviour, not in names or shapes"
+
+[[break]]
+candidate = "462f399c8155d3f9f733b8cd2527d33a51feaec0"
+flagged = false
+conflict = false
+why = "a type error that only counts since strict checks are on"
+
+[[break]]
+candidate = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+flagged = true
+conflict = false
+why = "names the replaced helper at the added call"
+
+[[break]]
+candidate = "f938d2d92e054d37cd8ce5e1d17489d28da428ef"
+flagged = false
+conflict = false
+why = "a type error that only counts since strict checks are on"
+
+[[break]]
+candidate = "f31d33cd10894f7d28b2c3265efadf1ae9b8a1fe"
+flagged = false
+conflict = false
+why = "the method was a function inside a store and moved to another object; the call does not say which object has it"
+catchable = false
+catchable_why = "needs the type of the store"
+
+[[break]]
+candidate = "dbe7c72d96d8bcbc07fff9b03264e7586932d2f3"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "a9088662c05ef1ba0dd742937bdef7302ad0f946"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "79ccb40c90432fa4d782c462bc561ab3db17af0b"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "9b48f8ffa0a82c18918b3138848b48986de0e47b"
+flagged = false
+conflict = false
+why = "C++ is not a language yonk reads; the file is merged line by line"
+catchable = false
+catchable_why = "needs C++ support"
+
+[[break]]
+candidate = "ffa560a9bd0383bb63d0ba039fcd91674821bffc"
+flagged = false
+conflict = false
+why = "the header of a generated lock file"
+
+[[break]]
+candidate = "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7"
+flagged = false
+conflict = false
+why = "the function moved to another module, so its name still exists; without the new module in the merge it is flagged"
+catchable = true
+catchable_why = "\"from vllm.utils.torch_utils import is_quantized_kv_cache\" names a module that no longer defines the function: the import always fails"
+
+[[break]]
+candidate = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+flagged = false
+conflict = false
+why = "the module still exists; that it became private is not checked"
+catchable = true
+catchable_why = "\"pub mod convert\" became \"mod convert\", and a path through it from outside its parent module never compiles"
+
+[[break]]
+candidate = "335dd77b09161c5d63139b4e7ae51bb9928305b1"
+flagged = false
+conflict = false
+why = "a type error that only counts since the folder is checked"
+
+[[break]]
+candidate = "85199f9681af6656c3f61f982e826f61664eb2af"
+flagged = false
+conflict = false
+why = "a rule of the project's own"
+
+[[break]]
+candidate = "e882d2d9e365fb8542565653adffa27edb25fc46"
+flagged = false
+conflict = false
+why = "two list entries with the same number are legal code; only a check at import rejects them"
+catchable = false
+catchable_why = "nothing in the code says that the numbers must differ, other than the assertion that fails"
