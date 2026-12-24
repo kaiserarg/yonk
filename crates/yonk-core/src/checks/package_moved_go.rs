@@ -5,9 +5,8 @@
 //! `m/old`. The edits are in different files, so the merge is clean, and
 //! `go build` stops with "package m/old is not in std" or "no required module
 //! provides package". It is reported as a [`FindingKind::BrokenReference`] to
-//! the import path, blaming the side that moved the package. It replaces what
-//! other checks say of the names the import was used for (`A` was deleted):
-//! the package is the cause.
+//! the import path, blaming the side that moved the package. One finding for
+//! the import replaces what other checks say of each name it was used for.
 //!
 //! # What counts
 //!
@@ -17,10 +16,13 @@
 //! than in base and in the merge than on the moving side, and every `old.Name`
 //! in it is a name the deleted files declared.
 //!
-//! That last condition stands in for a directory listing, which [`RepoFiles`]
-//! doesn't have: an unchanged Go file in the directory is not in the merge, and
-//! then a name only it can declare is unknown here. `doc.go` and `<package>.go`,
-//! the likeliest such files, are asked for by name.
+//! [`RepoFiles`] can't list a directory, so an unchanged Go file may be left in
+//! this one unseen. The last condition makes the finding hold even then: the
+//! names used are gone, as no other file of the package could declare them too.
+//! But the package may not be, so the message says which names were moved or
+//! deleted, never that the package was. `doc.go` and `<package>.go`, the
+//! likeliest files to be left, are asked for by name, and either one keeps this
+//! check quiet.
 //!
 //! Anything uncertain reports nothing:
 //!
@@ -275,9 +277,11 @@ impl<'a> Merge<'_, 'a> {
                 continue;
             };
             let (mover, user) = (self.side.name(), self.side.other().name());
+            // Not "moved the package": an unseen file may be left in it.
+            let names = listed(&used);
             let what = match self.home(&used) {
-                Some(to) => format!("moved package `{import}` to `{to}`"),
-                None => format!("deleted package `{import}`"),
+                Some(to) => format!("moved {names} from `{import}` to `{to}`"),
+                None => format!("deleted {names} from `{import}`"),
             };
             out.push(Pending {
                 finding: Finding {
@@ -389,6 +393,19 @@ impl<'a> Merge<'_, 'a> {
             }
         }
         out
+    }
+}
+
+/// The names for a message: all of up to three, else two and a count.
+fn listed(names: &BTreeSet<&str>) -> String {
+    let shown = if names.len() > 3 { 2 } else { names.len() };
+    let mut all: Vec<String> = names.iter().take(shown).map(|n| format!("`{n}`")).collect();
+    if names.len() > shown {
+        all.push(format!("{} more", names.len() - shown));
+    }
+    match all.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => all.concat(),
     }
 }
 

@@ -137,15 +137,22 @@ fn run(name: &str, files: &[File], repo: Option<&Repo>) -> [(MergeSide, Vec<Find
     })
 }
 
-/// The one finding. `yonk check` exits 2 for every kind but `BothEdited`.
-fn finding(mover: MergeSide, path: &str, import: &str, to: Option<&str>) -> Finding {
+/// The one finding, with `names` as the message lists them. `yonk check` exits
+/// 2 for every kind but `BothEdited`.
+fn finding(
+    mover: MergeSide,
+    names: &str,
+    path: &str,
+    import: &str,
+    to: Option<&str>,
+) -> Finding {
     let (x, y) = match mover {
         MergeSide::Ours => ("ours", "theirs"),
         MergeSide::Theirs => ("theirs", "ours"),
     };
     let what = match to {
-        Some(to) => format!("moved package `{import}` to `{to}`"),
-        None => format!("deleted package `{import}`"),
+        Some(to) => format!("moved {names} from `{import}` to `{to}`"),
+        None => format!("deleted {names} from `{import}`"),
     };
     Finding {
         path: Some(path.to_string()),
@@ -158,11 +165,30 @@ fn finding(mover: MergeSide, path: &str, import: &str, to: Option<&str>) -> Find
 
 /// Exactly the one finding in both side orders, with `go.mod` unchanged in
 /// the repository.
-fn assert_found(name: &str, files: &[File], path: &str, import: &str, to: Option<&str>) {
-    let repo = [("go.mod", GO_MOD)];
-    let repo = Repo::new(&repo);
+fn assert_found(
+    name: &str,
+    files: &[File],
+    names: &str,
+    path: &str,
+    import: &str,
+    to: Option<&str>,
+) {
+    assert_found_in(&[("go.mod", GO_MOD)], name, files, names, path, import, to);
+}
+
+/// [`assert_found`] with these unchanged files in the repository.
+fn assert_found_in(
+    repo: &[(&str, &str)],
+    name: &str,
+    files: &[File],
+    names: &str,
+    path: &str,
+    import: &str,
+    to: Option<&str>,
+) {
+    let repo = Repo::new(repo);
     for (mover, found) in run(name, files, Some(&repo)) {
-        assert_eq!(found, [finding(mover, path, import, to)], "{name}");
+        assert_eq!(found, [finding(mover, names, path, import, to)], "{name}");
     }
     assert!(repo.asked_late(), "{name}: go.work was not looked for");
 }
@@ -187,12 +213,12 @@ fn assert_not_ours(name: &str, files: &[File], repo: &[(&str, &str)]) {
 
 #[test]
 fn reports_the_beads_example() {
-    assert_found("example", &moved(USER), "c/b.go", "m/old", Some("m/nw"));
+    assert_found("example", &moved(USER), "`A`", "c/b.go", "m/old", Some("m/nw"));
     let repo = [("go.mod", GO_MOD)];
     let [_, (_, found)] = run("example", &moved(USER), Some(&Repo::new(&repo)));
     assert_eq!(
         found[0].message,
-        "theirs moved package `m/old` to `m/nw`, but ours added an import of `m/old`"
+        "theirs moved `A` from `m/old` to `m/nw`, but ours added an import of `m/old`"
     );
 }
 
@@ -216,7 +242,7 @@ fn reports_every_form_of_import() {
         ),
     ];
     for (name, files) in cases {
-        assert_found(name, &files, "c/b.go", "m/old", Some("m/nw"));
+        assert_found(name, &files, "`A`", "c/b.go", "m/old", Some("m/nw"));
     }
 }
 
@@ -226,13 +252,13 @@ fn reports_one_finding_for_all_the_names_used() {
     let mut files = moved(&format!("{USER}\nvar V old.T\n"));
     files[0] = deleted("old/a.go", &format!("{OLD}{more}"));
     files[1] = moved_to("nw/a.go", &format!("{NEW}{more}"));
-    assert_found("one file", &files, "c/b.go", "m/old", Some("m/nw"));
+    assert_found("one file", &files, "`A` and `T`", "c/b.go", "m/old", Some("m/nw"));
 
     files[0] = deleted("old/a.go", OLD);
     files[1] = moved_to("nw/a.go", NEW);
     files.push(deleted("old/t.go", &format!("package old\n{more}")));
     files.push(moved_to("nw/t.go", &format!("package nw\n{more}")));
-    assert_found("two files", &files, "c/b.go", "m/old", Some("m/nw"));
+    assert_found("two files", &files, "`A` and `T`", "c/b.go", "m/old", Some("m/nw"));
 }
 
 #[test]
@@ -243,17 +269,17 @@ fn reports_in_a_nested_module() {
     }
     files.push(same("svc/go.mod", "module m/svc\n\ngo 1.22\n"));
     let to = Some("m/svc/nw");
-    assert_found("nested", &files, "svc/c/b.go", "m/svc/old", to);
+    assert_found("nested", &files, "`A`", "svc/c/b.go", "m/svc/old", to);
 }
 
 #[test]
 fn reports_a_package_deleted_or_split() {
     let mut files = moved(USER);
     files.remove(1);
-    assert_found("deleted", &files, "c/b.go", "m/old", None);
+    assert_found("deleted", &files, "`A`", "c/b.go", "m/old", None);
 
     let files = with(moved(USER), [moved_to("nx/a.go", NEW)]);
-    assert_found("two homes", &files, "c/b.go", "m/old", None);
+    assert_found("two homes", &files, "`A`", "c/b.go", "m/old", None);
 }
 
 /// A deleted package whose `New` another package of the merge declares too,
@@ -269,7 +295,45 @@ fn shared_name() -> Vec<File> {
 
 #[test]
 fn reports_a_name_another_package_declares_too() {
-    assert_found("shared", &shared_name(), "c/b.go", "m/old", None);
+    assert_found("shared", &shared_name(), "`New`", "c/b.go", "m/old", None);
+}
+
+#[test]
+fn lists_two_names_and_a_count_when_many_are_used() {
+    let four = "\nfunc C() int { return 1 }\n\nfunc D() int { return 1 }\n\nfunc E() int { return 1 }\n";
+    let mut files = moved(&user("\"m/old\"", "return old.A() + old.C() + old.D()"));
+    files[0] = deleted("old/a.go", &format!("{OLD}{four}"));
+    files[1] = moved_to("nw/a.go", &format!("{NEW}{four}"));
+    let to = Some("m/nw");
+    let names = "`A`, `C` and `D`";
+    assert_found("three", &files, names, "c/b.go", "m/old", to);
+    let body = "return old.A() + old.C() + old.D() + old.E()";
+    files[2] = added("c/b.go", &user("\"m/old\"", body));
+    let names = "`A`, `C` and 2 more";
+    assert_found("four", &files, names, "c/b.go", "m/old", to);
+}
+
+/// An unchanged file the merge doesn't show keeps the package alive, but the
+/// name used is gone: the merge is broken, and the message must not say that
+/// the package was moved or deleted.
+#[test]
+fn never_says_the_package_is_gone_when_an_unseen_file_may_be_left() {
+    let keep = "package old\n\nfunc K() int { return 1 }\n";
+    let repo = [("go.mod", GO_MOD), ("old/keep.go", keep)];
+    let cases = [
+        ("moved", moved(USER), "`A`", Some("m/nw")),
+        ("shared", shared_name(), "`New`", None),
+    ];
+    for (name, files, names, to) in cases {
+        assert_found_in(&repo, name, &files, names, "c/b.go", "m/old", to);
+        for (_, found) in run(name, &files, Some(&Repo::new(&repo))) {
+            let package = |f: &Finding| f.message.contains("package");
+            assert!(!found.iter().any(package), "{name}: {found:?}");
+        }
+    }
+    // A name of the unseen file as well: the import is not ours to judge.
+    let both = user("\"m/old\"", "return old.A() + old.K()");
+    assert_not_ours("both", &moved(&both), &repo);
 }
 
 #[test]
@@ -323,7 +387,7 @@ fn quiet_when_go_mod_may_map_the_import_elsewhere() {
     }
     let unrelated = format!("{GO_MOD}\nrequire x.y/old v1.0.0 // not a replace\n");
     let files = with(shared_name(), [same("go.mod", &unrelated)]);
-    assert_found("unrelated", &files, "c/b.go", "m/old", None);
+    assert_found("unrelated", &files, "`New`", "c/b.go", "m/old", None);
 }
 
 #[test]
