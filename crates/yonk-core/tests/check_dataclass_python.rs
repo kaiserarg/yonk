@@ -414,3 +414,149 @@ fn quiet_when_the_merge_is_not_the_cause() {
         assert_eq!(check_merge(&files), []);
     }
 }
+
+const MODULE_CALLER: &str = "import a\n\nO = a.P(1)\n";
+const MODULE_ADDED: &str = "added the required field `y` to `P`, but {other} added `a.P(1)`";
+
+#[rustfmt::skip]
+#[test]
+fn reports_a_call_through_the_module() {
+    let mut bead = case("the bead's case", HEAD, Y, "import a\n\nu = a.P(1)\n");
+    bead.b.0 = "u = 0\n".into();
+    bead.reports(MODULE_ADDED);
+    for (name, caller) in [
+        ("in a function", "import a\n\n\ndef f():\n    return a.P(1)\n"),
+        ("two modules in one import", "import os, a\n\nO = a.P(1)\n"),
+        ("both kinds of import", "import a\nfrom a import P\n\nO = a.P(1)\n"),
+        ("the module is also read", "import a\n\nprint(a.z, x.P(1))\nO = a.P(1)\n"),
+    ] {
+        case(name, HEAD, Y, caller).reports(MODULE_ADDED);
+    }
+    case("keyword call", HEAD, Y, "import a\n\nO = a.P(x=1)\n")
+        .reports("added the required field `y` to `P`, but {other} added `a.P(x=1)`");
+    case("both kinds of call", HEAD, Y, "import a\nfrom a import P\n\nO = [P(1), a.P(1)]\n")
+        .reports("added the required field `y` to `P`, but {other} added `P(1)` and 1 more such call");
+}
+
+#[test]
+fn reports_a_call_through_a_module_elsewhere() {
+    let (old, new) = case("", HEAD, Y, "").a;
+    for home in ["src/a.py", "a/__init__.py"] {
+        for (class, call, side) in [
+            (
+                [&old, &new, &old],
+                ["", "", MODULE_CALLER],
+                MergeSide::Ours,
+            ),
+            (
+                [&old, &old, &new],
+                ["", MODULE_CALLER, ""],
+                MergeSide::Theirs,
+            ),
+        ] {
+            let files = [(home, class.map(String::clone)), ("b.py", call.map(str::to_string))];
+            let found = check_files(home, &files);
+            assert_eq!(found.len(), 1, "{home}: {found:?}");
+            assert_eq!(found[0].path.as_deref(), Some("b.py"), "{home}");
+            assert_eq!(found[0].kind, FindingKind::MissingField, "{home}");
+            assert_eq!(found[0].side, Some(side), "{home}");
+        }
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_the_module_call_is_unsure() {
+    for (name, caller) in [
+        // `a` is bound again, or to something else.
+        ("rebound", "import a\n\na = f()\nO = a.P(1)\n"),
+        ("imported twice", "import a\nimport a\n\nO = a.P(1)\n"),
+        ("from import too", "import a\nfrom z import a\n\nO = a.P(1)\n"),
+        ("only a from import", "from z import a\n\nO = a.P(1)\n"),
+        ("alias too", "import a\nimport z as a\n\nO = a.P(1)\n"),
+        ("submodule", "import a.b\n\nO = a.P(1)\n"),
+        ("parameter", "import a\n\n\ndef f(a):\n    return a.P(1)\n"),
+        ("for target", "import a\n\nfor a in A:\n    a.P(1)\n"),
+        ("comprehension target", "import a\n\nO = [a.P(1) for a in A]\n"),
+        ("with target", "import a\n\nwith f() as a:\n    a.P(1)\n"),
+        ("walrus", "import a\n\nif (a := f()):\n    a.P(1)\n"),
+        ("global", "import a\n\n\ndef f():\n    global a\n    return a.P(1)\n"),
+        ("deleted", "import a\n\ndel a\nO = a.P(1)\n"),
+        // The import is not certain.
+        ("import in a function", "def f():\n    import a\n    return a.P(1)\n"),
+        ("import in try", "try:\n    import a\nexcept ImportError:\n    a = None\n\nO = a.P(1)\n"),
+        ("import under if", "if A:\n    import a\n\nO = a.P(1)\n"),
+        ("no import", "O = a.P(1)\n"),
+        ("star import", "import a\nfrom z import *\n\nO = a.P(1)\n"),
+        // Not followed.
+        ("aliased module", "import a as m\n\nO = m.P(1)\n"),
+        ("relative import", "from . import a\n\nO = a.P(1)\n"),
+        ("another module", "import other\n\nO = other.P(1)\n"),
+        ("attribute of self", "import a\n\n\ndef f(self):\n    return self.a.P(1)\n"),
+        ("result of a call", "import a\n\nO = a().P(1)\n"),
+        // The class or the module is replaced.
+        ("class replaced", "import a\n\na.P = f\nO = a.P(1)\n"),
+        ("class deleted", "import a\n\ndel a.P\nO = a.P(1)\n"),
+        ("setattr", "import a\n\nsetattr(a, \"P\", f)\nO = a.P(1)\n"),
+        ("patch", "import a\n\n\n@patch(\"a.P\")\ndef test(p):\n    a.P(1)\n"),
+        ("sys.modules", "import sys\nimport a\n\nsys.modules[\"a\"] = f\nO = a.P(1)\n"),
+        // The call itself.
+        ("*args", "import a\n\nO = a.P(*A)\n"),
+        ("**kwargs", "import a\n\nO = a.P(1, **A)\n"),
+        ("in try", "import a\n\ntry:\n    O = a.P(1)\nexcept TypeError:\n    O = None\n"),
+        ("pytest.raises", "import a\n\n\ndef test():\n    with pytest.raises(TypeError):\n        a.P(1)\n"),
+        ("all fields set", "import a\n\nO = a.P(1, y=2)\n"),
+    ] {
+        case(name, HEAD, Y, caller).silent();
+    }
+    for path in ["a/__init__.py", "src/a.py", "tools/a.py", "tools/a/__init__.py"] {
+        for text in ["", "P = str\n"] {
+            let mut two = case("two files may be the module", HEAD, Y, MODULE_CALLER);
+            two.extra = vec![(path, text)];
+            two.silent();
+        }
+    }
+    let mut other = case("a file with another name", HEAD, Y, MODULE_CALLER);
+    other.extra = vec![("tools/aa.py", "P = str\n")];
+    other.reports(MODULE_ADDED);
+}
+
+#[test]
+fn quiet_for_a_module_call_the_class_allows() {
+    let field = "from dataclasses import dataclass, field\n\n\n@dataclass\nclass P:\n";
+    let base = "from dataclasses import dataclass\nfrom other import Base\n\n\n@dataclass\nclass P(Base):\n";
+    for (name, head, change) in [
+        ("default", HEAD, ["x: int", "x: int\ny: int = 0"]),
+        (
+            "field(default=..)",
+            field,
+            ["x: int", "x: int\ny: int = field(default=0)"],
+        ),
+        ("a base class", base, Y),
+    ] {
+        case(name, head, change, MODULE_CALLER).silent();
+    }
+}
+
+#[test]
+fn quiet_when_the_merge_did_not_break_the_module_call() {
+    let (old, new) = case("", HEAD, Y, "").a;
+    let broken = "import a\n\nO = a.P()\n";
+    let broken_edited = format!("{broken}Q = 1\n");
+    let edited = format!("{MODULE_CALLER}Q = 1\n");
+    // The versions of `b.py` when ours adds the field.
+    for (name, [base, ours, theirs]) in [
+        ("both changes on one side", ["", MODULE_CALLER, ""]),
+        ("broken in base", [broken, broken, &broken_edited]),
+        ("broken on the calling side", ["", "", broken]),
+        ("an old call", [MODULE_CALLER, MODULE_CALLER, &edited]),
+    ] {
+        for (a, b) in [
+            ([&old, &new, &old], [base, ours, theirs]),
+            ([&old, &old, &new], [base, theirs, ours]),
+        ] {
+            let files = [("a.py", a.map(String::clone)), ("b.py", b.map(str::to_string))];
+            assert_eq!(check_files(name, &files), [], "{name}");
+        }
+    }
+}
