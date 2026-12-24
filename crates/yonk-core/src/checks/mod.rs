@@ -159,6 +159,7 @@ mod moved_import_ecma;
 mod moved_import_go;
 mod moved_import_python;
 mod mut_rust;
+mod new_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod override_java;
@@ -1450,6 +1451,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
+    new_ecma::run(files, out);
     props_jsx::run(files, out);
 }
 
