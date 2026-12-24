@@ -483,6 +483,34 @@ fn status_prints_a_path_with_control_characters_on_one_line() {
 
 #[cfg(unix)]
 #[test]
+fn status_and_diff_quote_paths_the_same() {
+    let r = Repo::new("quote-same");
+    r.write("src/x\ny.ts", TS);
+    r.write("src/old\nname.ts", &TS.replace("foo", "moved"));
+    r.commit("odd names");
+    let edited = TS.replace("return 1", "return 10");
+    r.write("src/a.ts", &edited);
+    r.write("src/x\ny.ts", &edited);
+    r.git(&["mv", "src/old\nname.ts", "src/new\tname.ts"]);
+    r.write("q\"\\\x1b.txt", "tmp\n");
+    r.git(&["add", "-A"]);
+
+    for args in [&["status"][..], &["diff", "--staged"]] {
+        let out = r.yonk(args);
+        for prefix in [
+            "M src/a.ts",
+            r#"M "src/x\ny.ts""#,
+            r#"R "src/new\tname.ts" <- "src/old\nname.ts""#,
+            r#"A "q\"\\\033.txt""#,
+        ] {
+            let n = out.lines().filter(|l| l.starts_with(prefix)).count();
+            assert_eq!(n, 1, "yonk {args:?}: {prefix}\n{out}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn status_compares_a_newline_path_with_head() {
     let r = Repo::new("newline-modified");
     r.write("src/x\ny.ts", TS);
@@ -596,6 +624,64 @@ mod non_utf8 {
         std::fs::remove_file(r.at(b"caf\xe9.ts")).unwrap();
         let v = r.json();
         assert_eq!(files(&v), [("caf\u{fffd}.ts", "deleted", vec![])], "{v}");
+    }
+
+    /// Two of them print the same, and each still gets its own line.
+    #[test]
+    fn status_lists_every_deleted_file_staged_or_not() {
+        let r = Repo::new("bytes-deleted-all");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.write_bytes(b"caf\xea.ts", PY);
+        r.write_bytes(b"d\xff/in.ts", GO);
+        r.write_bytes(b"gone\xe9.txt", "bye\n");
+        r.commit("bytes");
+        for staged in [&b"caf\xea.ts"[..], b"d\xff/in.ts"] {
+            std::fs::remove_file(r.at(staged)).unwrap();
+        }
+        r.git(&["add", "-A"]);
+        for unstaged in [&b"caf\xe9.ts"[..], b"gone\xe9.txt"] {
+            std::fs::remove_file(r.at(unstaged)).unwrap();
+        }
+
+        let v = r.json();
+        let mut got: Vec<_> = v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["path"].as_str().unwrap(),
+                    f["status"].as_str().unwrap(),
+                    f["staged"].as_bool().unwrap(),
+                    f["unstaged"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("caf\u{fffd}.ts", "deleted", false, true),
+                ("caf\u{fffd}.ts", "deleted", true, false),
+                ("d\u{fffd}/in.ts", "deleted", true, false),
+                ("gone\u{fffd}.txt", "deleted", false, true),
+            ],
+            "{v}"
+        );
+
+        let out = r.yonk(&["status"]);
+        let mut lines = out.lines();
+        assert!(lines.next().unwrap().ends_with(": 4 changed"), "{out}");
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            [
+                "D caf\u{fffd}.ts",
+                "D caf\u{fffd}.ts",
+                "D d\u{fffd}/in.ts",
+                "D gone\u{fffd}.txt",
+            ],
+            "{out}"
+        );
     }
 
     #[test]

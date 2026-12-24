@@ -237,3 +237,18 @@ fn crates_io_packages_a_release_candidate_and_publishes_the_rest() {
     assert_eq!(cargo_calls(BETA, "set", "yonk-core"), [cli]);
     assert_eq!(cargo_calls(STABLE, "set", "yonk-core"), [core, cli]);
 }
+
+/// GitHub cancels a job whose runner image is retired, and these workflows
+/// first run on a tag, when it is too late to notice.
+#[test]
+fn release_builds_use_a_live_macos_image() {
+    for file in ["release.yml", "pypi.yml"] {
+        let wf = read(&format!(".github/workflows/{file}"));
+        let macos: Vec<&str> = wf
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("os: macos-"))
+            .collect();
+        assert!(!macos.is_empty(), "{file}");
+        assert!(macos.iter().all(|v| *v == "15"), "{file}: {macos:?}");
+    }
+}

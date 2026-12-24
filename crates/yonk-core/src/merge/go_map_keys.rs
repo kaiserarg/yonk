@@ -18,13 +18,13 @@
 //!
 //! A literal of a struct type declared in the file is left alone: its keys
 //! are field names. Known limits: a map type and keys all declared in other
-//! files; literals inside a `var (...)` group, another literal, `&T{...}` or
-//! a function; and variables assigned again at run time.
+//! files; literals inside another literal or a function; and variables
+//! assigned again at run time.
 
 use super::{object_keys, slice};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
-use crate::parse::{named_children, parse_with_tree, Parsed};
+use crate::parse::{named_children, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
@@ -147,9 +147,10 @@ impl Literal {
 /// Unlike `object_keys::literal`, reads maps keyed by names and literals
 /// with comments too.
 fn entries(unit: &str) -> Option<Literal> {
-    let parsed = parse_with_tree(Language::Go, unit).ok()?;
+    // The tree's ranges index `src`, which isn't `unit` for a group's spec.
+    let (parsed, src, _) = object_keys::go_parse(unit)?;
     let (body, _) = object_keys::go_value(parsed.tree.root_node())?;
-    let ty = TypeRef::of(body.parent()?.child_by_field_name("type")?, unit);
+    let ty = TypeRef::of(body.parent()?.child_by_field_name("type")?, &src);
     let mut keys = Vec::new();
     for entry in named_children(body) {
         if entry.kind() != "keyed_element" {
@@ -159,7 +160,7 @@ fn entries(unit: &str) -> Option<Literal> {
         let key = key.named_child(0).unwrap_or(key);
         keys.push(Key {
             kind: key.kind(),
-            text: unit.get(key.byte_range())?.to_owned(),
+            text: src.get(key.byte_range())?.to_owned(),
         });
     }
     Some(Literal { ty, keys })

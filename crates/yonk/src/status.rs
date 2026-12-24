@@ -580,7 +580,8 @@ fn header(status: &Status) -> String {
 
 /// A path for text output: C-quoted as git does when it holds a control
 /// character, `"` or `\`, so that no name can break or forge a line.
-fn shown(path: &str) -> Cow<'_, str> {
+/// Shared with `yonk diff`.
+pub(crate) fn shown(path: &str) -> Cow<'_, str> {
     if !path.contains(|c: char| c.is_control() || matches!(c, '"' | '\\')) {
         return Cow::Borrowed(path);
     }

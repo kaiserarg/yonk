@@ -35,7 +35,9 @@ permissions:
 
 concurrency:
   group: jj-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main finishes even when the next merge comes in: it is how a broken
+  # main shows, and it saves the build cache that pull requests start from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

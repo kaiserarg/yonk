@@ -98,11 +98,11 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04
             cross_gcc: aarch64-linux-gnu-gcc
-          # macos-14 is Apple silicon; its Xcode SDK also builds x86_64.
+          # macos-15 is Apple silicon; its Xcode SDK also builds x86_64.
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           # Windows ARM64 (windows-11-arm runners, setup-yonk): cross-built on
@@ -176,7 +176,7 @@ jobs:
   #   - Linux glibc: ubuntu-22.04 for an old glibc floor, like the CLI build.
   #   - Linux musl: built inside rust:1-alpine with crt-static off (a static
   #     musl target cannot produce a cdylib); arm64 runs on an arm64 runner.
-  #   - macOS: macos-14 (Apple silicon) builds both architectures.
+  #   - macOS: macos-15 (Apple silicon) builds both architectures.
   # Where the runner can load the addon (same OS and arch), a smoke test
   # requires it with Node and runs a merge.
   # ---------------------------------------------------------------------------
@@ -209,10 +209,10 @@ jobs:
             smoke: true
           - key: darwin-x64
             target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - key: darwin-arm64
             target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             smoke: true
           - key: win32-x64-msvc
             target: x86_64-pc-windows-msvc
@@ -437,9 +437,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           # Same cross-build as the release archive leg.

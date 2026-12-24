@@ -1,0 +1,349 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "vercel/next.js",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7",
+   "merge": "0b9fffb187e26102a983fb57f152c8311e47b0a1",
+   "pr": 99765,
+   "kind": "squash",
+   "base": "aaf0a16f530f097548a9256133f5bad0e9098794",
+   "head": "7d3c5fe1ce827cdad6ddfbace37156e0f2be79ae",
+   "merge_base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 85,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2",
+   "merge": "c8d36d159e6d981d889e69e6ddc706312f6126d1",
+   "pr": 97574,
+   "kind": "squash",
+   "base": "2e4bfd36223823044ac4e0090e9ad1abff49e172",
+   "head": "c572aa6e643de437fd8ed001e1a7ba4af7e50de6",
+   "merge_base": "a0888b8f5a33888d21deceb88411b4143774dd13",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 2985,
+   "findings": [
+    {
+     "path": "crates/next-api/src/project.rs",
+     "kind": "both-edited",
+     "symbol": "Project.client_chunking_context",
+     "side": null,
+     "message": "both sides edited `Project.client_chunking_context`; the combined change was never seen by either side, review it",
+     "line": 1862
+    },
+    {
+     "path": "crates/next-core/src/next_client/context.rs",
+     "kind": "both-edited",
+     "symbol": "get_client_chunking_context",
+     "side": null,
+     "message": "both sides edited `get_client_chunking_context`; the combined change was never seen by either side, review it",
+     "line": 534
+    },
+    {
+     "path": "packages/next/src/build/templates/app-page-runtime.ts",
+     "kind": "both-edited",
+     "symbol": "createAppPageEntrypoint",
+     "side": null,
+     "message": "both sides edited `createAppPageEntrypoint`; the combined change was never seen by either side, review it",
+     "line": 162
+    },
+    {
+     "path": "packages/next/src/server/app-render/app-render.tsx",
+     "kind": "both-edited",
+     "symbol": "prerenderToStream",
+     "side": null,
+     "message": "both sides edited `prerenderToStream`; the combined change was never seen by either side, review it",
+     "line": 2717
+    },
+    {
+     "path": "turbopack/crates/turbopack-browser/src/chunking_context.rs",
+     "kind": "both-edited",
+     "symbol": "BrowserChunkingContext.builder",
+     "side": null,
+     "message": "both sides edited `BrowserChunkingContext.builder`; the combined change was never seen by either side, review it",
+     "line": 441
+    },
+    {
+     "path": "turbopack/crates/turbopack-browser/src/ecmascript/evaluate/chunk.rs",
+     "kind": "both-edited",
+     "symbol": "EcmascriptBrowserEvaluateChunk.code",
+     "side": null,
+     "message": "both sides edited `EcmascriptBrowserEvaluateChunk.code`; the combined change was never seen by either side, review it",
+     "line": 84
+    },
+    {
+     "path": "turbopack/crates/turbopack-browser/src/ecmascript/evaluate/runtime.rs",
+     "kind": "both-edited",
+     "symbol": "EcmascriptBrowserRuntimeChunk.code",
+     "side": null,
+     "message": "both sides edited `EcmascriptBrowserRuntimeChunk.code`; the combined change was never seen by either side, review it",
+     "line": 18
+    },
+    {
+     "path": "turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs",
+     "kind": "broken-reference",
+     "symbol": "generate_source_map",
+     "side": "ours",
+     "message": "local `generate_source_map` of function `get_browser_runtime_code` was renamed or removed in ours, but the merged function still has 1 use of it, added in theirs",
+     "line": 297
+    },
+    {
+     "path": "turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs",
+     "kind": "both-edited",
+     "symbol": "get_browser_runtime_code",
+     "side": null,
+     "message": "both sides edited `get_browser_runtime_code`; the combined change was never seen by either side, review it",
+     "line": 45
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "2293d650f544881c36907a1f92881439096acff9",
+   "merge": "9e71bba0a0c85b04e306b4cd34c640f7a6b3b321",
+   "pr": 93101,
+   "kind": "squash",
+   "base": "c916c80b2f405e2c85bc1d8b1d903c2f9783221e",
+   "head": "c156b2e87c60ce76f58a2fb6ff43a6ba7159e16b",
+   "merge_base": "058de2792e5538873f7a2fb2e9cef01b3e0d80fc",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 70,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "ec81c0e8f45e059ab27fea47ed9470bc250890f4",
+   "merge": "96b1500601de5ddeaf4cd169e9e2547f9886f90b",
+   "pr": 101787,
+   "kind": "squash",
+   "base": "aba8ca3fb74900e78ba92eaaf4e71da4356debbf",
+   "head": "adfa42394628a4e1af567a4139a6401090eb9836",
+   "merge_base": "ce93327ec72124d92b388dfe4013cdf1a1964522",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 463,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "f92b159e57845db7a269817e04fc51dacf3e7689",
+   "merge": "eecc5f1c86d6cbf0a037aa03c0c7da5883a1fc02",
+   "pr": 73540,
+   "kind": "squash",
+   "base": "3970d33e6d4bb055a8596c2b6f7ddbcaa5ca55dc",
+   "head": "b40963bf9539ec7ebc9759202c07e10428fa476c",
+   "merge_base": "b7c271d708dcca022a68f2e80db892fbe3e5e34a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 674,
+   "findings": [],
+   "conflicts": [
+    "test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
+   ]
+  },
+  {
+   "candidate": "00161ce1a3bc7d609afa30236d643d6fb98994ec",
+   "merge": "84112add6093585add91bfa157960e7db453908c",
+   "pr": 100928,
+   "kind": "squash",
+   "base": "2a1f6afa1834399d737640db8ed50830dec39b38",
+   "head": "e559e28108be06c892d42e77c29099522f46ac4d",
+   "merge_base": "a14cbc44d414ce268a1556591bdc09803c90ef65",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 67,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "596443802d3f8616b46dca2007a8c5393110f6fb",
+   "merge": "680081dc7bd7110835219fbf918899e4cf809594",
+   "pr": 98932,
+   "kind": "squash",
+   "base": "62e0b0a85fbff56dd63fc4fe9b02af1e7b9414f4",
+   "head": "ad4cd34f3fe4985ac5a410115c0d5968a41fce64",
+   "merge_base": "9b9637775b81c25cb9eef20b6cb5b7ef0b883470",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 217,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "f4932f357edf065537f69bc5ecb72d53281b5bff",
+   "status": "ok",
+   "exit": 0,
+   "files": 84,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "828221d0dfdf49c70c8b85b5c01f72730ef62539",
+   "status": "ok",
+   "exit": 0,
+   "files": 128,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5e59617d5478080e392f6c2eee9fb7298e803b54",
+   "status": "ok",
+   "exit": 0,
+   "files": 78,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "40a51ed3591fa9818f69f9acb88edbb46d0c6391",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2d37f0702c7ce8d5b21035dd48597d835e521f83",
+   "status": "ok",
+   "exit": 0,
+   "files": 258,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "808d2ba3e083930561fdd5071ffe0a78fa361da9",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "115eff7201191fcc1d2f10bbc4c69f5359897311",
+   "status": "ok",
+   "exit": 0,
+   "files": 100,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4e67ca6117b10691ca425c0275b91742c0124a74",
+   "status": "ok",
+   "exit": 0,
+   "files": 159,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b77356a67df6f78ee0a21be35aafe6e348ab33cb",
+   "status": "ok",
+   "exit": 0,
+   "files": 48,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "640d7bc5097c2327d30f63a288d2afa2f488d518",
+   "status": "ok",
+   "exit": 0,
+   "files": 271,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f5f4ab6ae94fe730655215c281049ceca31852ff",
+   "status": "ok",
+   "exit": 0,
+   "files": 30,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5c8f6206b1b2454b3453ab78d45cff1ea28b4f26",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fc008727f0034eba395cafb7f4d68a6de3cac096",
+   "status": "ok",
+   "exit": 0,
+   "files": 181,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d9bcc4a6d354898dba75a1377087bd6a0da8491f",
+   "status": "ok",
+   "exit": 0,
+   "files": 101,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b14d9a42137ec666ec37489f8ebeccec4ef7f064",
+   "status": "ok",
+   "exit": 0,
+   "files": 24,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3168c1a0282041aa1341d228af4e3d63ec1ccc0a",
+   "status": "ok",
+   "exit": 0,
+   "files": 666,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bb964e4d5c2269af10dc4a92e026bb2d7aba3e76",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "19a4c9097e316e773761242839e2f3e43fb7a772",
+   "status": "ok",
+   "exit": 0,
+   "files": 96,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0e49bacbcc9722ecb409d0a9b7a6d3882136d5aa",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "64e4ba70319bae55ae2bd3d06025dda6666f3daf",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}
