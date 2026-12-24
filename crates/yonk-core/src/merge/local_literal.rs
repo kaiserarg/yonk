@@ -3,7 +3,8 @@
 //! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
 //! or to one Go map or struct literal (bead yonk-7c8so), or a field that both
 //! added to one Go struct type (bead yonk-6l8tz), which is read as a literal
-//! whose keys are its fields.
+//! whose keys are its fields. The entries of a JavaScript `new Map([...])` are
+//! read the same way (bead yonk-8n4tp).
 //!
 //! ```ts
 //! export function f() {
@@ -40,6 +41,8 @@ use tree_sitter::Node;
 // Declared by path: next to this file, not in a directory of its own.
 #[path = "local_literal_go.rs"]
 mod go;
+#[path = "local_literal_map.rs"]
+mod map;
 #[path = "local_literal_python.rs"]
 mod python;
 
@@ -143,14 +146,14 @@ fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
     by_key.into_keys().collect()
 }
 
-/// TypeScript and JavaScript object literals.
+/// TypeScript and JavaScript object literals, and the entries of a `new Map`.
 mod ecma {
     use super::{Entry, Role, Rules};
     use crate::parse::named_children;
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
-        open: &['{'],
+        open: &['{', '['],
         wraps: &[
             ("", ""),
             // A method or a field.
@@ -165,12 +168,15 @@ mod ecma {
 
     /// Not of an `object_pattern`, which binds and may read a key twice.
     fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
-        (node.kind() == "object").then(|| {
-            named_children(node)
-                .into_iter()
+        if node.kind() != "object" {
+            return super::map::entries(node, src);
+        }
+        let entries = named_children(node).into_iter();
+        Some(
+            entries
                 .filter_map(|e| Some((("", key(e, src)?), role(e))))
-                .collect()
-        })
+                .collect(),
+        )
     }
 
     /// The key an entry sets, by the rules of `object_key` in
@@ -299,5 +305,42 @@ mod tests {
         assert!(!doubled(TS, [one, one, one], one));
         assert!(!doubled(TS, ["f({}); g({});", one, "f({}); g({});"], one));
         assert!(doubled(TS, [one, one, one], two));
+    }
+
+    #[test]
+    fn map_keys() {
+        let cases = [
+            ("['n', 1], [\"n\", 2]", true),
+            ("['', 1], ['', 2]", true),
+            ("['__proto__', 1], ['__proto__', 2]", true),
+            ("[1, 1], [1, 2]", true),
+            ("[/* c */ 'n', 1], /* d */ ['n', 2]", true),
+            ("['n'], ['n', 2]", true),
+            ("[1, 1], ['1', 2]", false),
+            ("['n', 1], ['p', 1]", false),
+            ("[n, 1], [n, 2]", false),
+            ("[`n`, 1], [`n`, 2]", false),
+            ("[-1, 1], [-1, 2]", false),
+            ("[, 'n'], [, 'n']", false),
+            ("[], []", false),
+            ("...['n', 1], ...['n', 2]", false),
+        ];
+        for (entries, want) in cases {
+            let merged = format!("new Map([{entries}]);");
+            assert_eq!(doubled(TS, ["new Map([]);"; 3], &merged), want, "{entries}");
+        }
+        for none in ["new Map();", "new Map;", "new Map(x);"] {
+            assert!(!doubled(TS, ["", "", ""], &format!("{none} [];")), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_map_and_an_object_do_not_explain_each_other() {
+        let none = "f({}); new Map([]);";
+        let object = "f({ n: 1, n: 2 }); new Map([]);";
+        let map = "f({}); new Map([['n', 1], ['n', 2]]);";
+        assert!(doubled(TS, [none, object, none], map));
+        assert!(doubled(TS, [none, map, none], object));
+        assert!(!doubled(TS, [none, map, none], map));
     }
 }
