@@ -50,8 +50,8 @@
 //!
 //! **Which side first.** Ours first is the default: on the public benchmark
 //! it is what the person who merged wrote in most repos (click, express).
-//! Other repos have no habit: typeorm picks either, about half and half (15
-//! merges ours first, 11 theirs first; yonk-a3ln, `docs/BENCHMARK.md`). The
+//! Other repos have no habit: typeorm picks either (5 merges ours first, 8
+//! theirs first; yonk-0oo90, `docs/BENCHMARK.md`). The
 //! three versions can't tell the two apart: in the same repo, with the same
 //! shape of change, people pick either order (yonk-slg.66). So the order is
 //! the caller's choice: [`with_side_order`] runs a merge with

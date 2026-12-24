@@ -3,13 +3,13 @@
 //!
 //! Where both sides added entries at the same place, the three versions
 //! can't say whose go first: click and express put the merging branch's
-//! (ours) first; typeorm picks either, about half and half. So when a
-//! changelog merge would come out differently under the two orders, the
-//! merge driver looks at the last [`LOOKBACK`] merges reachable from `HEAD`
-//! that changed the same file, replays each one's changelog merge in both
-//! orders, and counts which one the person who merged wrote. Theirs first
-//! wins only with strictly more votes; anything else (no history, a tie, no
-//! git) keeps ours first, the default.
+//! (ours) first; typeorm picks either (5 merges ours first, 8 theirs first).
+//! So when a changelog merge would come out differently under the two
+//! orders, the merge driver looks at the last [`LOOKBACK`] merges reachable
+//! from `HEAD` that changed the same file, replays each one's changelog merge
+//! in both orders, and counts which one the person who merged wrote. Theirs
+//! first wins only with strictly more votes; anything else (no history, a
+//! tie, no git) keeps ours first, the default.
 //!
 //! Two new release headings at the same place are not a side-order
 //! question: the core merge puts the higher version first under either
@@ -45,12 +45,13 @@ use crate::gitread;
 
 /// How many past merges of the file the learning reads, newest first.
 ///
-/// Tuned on the public bench (yonk-a3ln, docs/BENCHMARK.md): replaying every
-/// changelog merge of click, express and typeorm with the order learned at
-/// its first parent, 1 to 5 merges let a lone theirs-first vote flip click's
-/// next merges (5 wrong of 26 against 1), and 10, 20, 40 or the whole
-/// history give the same answers on all three. 20 sits inside that plateau
-/// and bounds the `git log` and blob reads on a cache miss.
+/// Tuned on the public bench (yonk-a3ln, re-measured in yonk-0oo90,
+/// docs/BENCHMARK.md): replaying every changelog merge of click, express and
+/// typeorm with the order learned at its first parent, 1 to 5 merges let a
+/// lone theirs-first vote flip click's next merges (5 wrong of 13 against 1).
+/// From 10 up, click and express get the same answers from every window;
+/// typeorm, which has no habit, gets 7 wrong of 13 with 10 or 20 merges and 6
+/// with 40 or more. 20 bounds the `git log` and blob reads on a cache miss.
 pub const LOOKBACK: usize = 20;
 
 /// The git config key that fixes the order (`ours`, `theirs` or `learn`).
@@ -347,16 +348,23 @@ fn parse_merge(line: &str) -> Option<[&str; 3]> {
 /// The order one past merge of `path` used, read from git. Any git
 /// failure (no merge base in a shallow clone, a side without the file)
 /// skips the merge.
-fn vote(repo: &Path, path: &str, [commit, p1, p2]: [&str; 3]) -> Option<SideOrder> {
+fn vote(repo: &Path, path: &str, merge: [&str; 3]) -> Option<SideOrder> {
+    let [base, ours, theirs, merged] = versions(repo, path, merge)?;
+    past_order(&base, &ours, &theirs, &merged)
+}
+
+/// Base, ours, theirs and the result of one past merge of `path`.
+fn versions(repo: &Path, path: &str, [commit, p1, p2]: [&str; 3]) -> Option<[String; 4]> {
     let mb = gitread::git(repo, &["merge-base", p1, p2]).ok()?;
     let base = mb.split_whitespace().next()?;
     let specs = [base, p1, p2, commit].map(|rev| format!("{rev}:{path}"));
     let refs: Vec<&str> = specs.iter().map(String::as_str).collect();
     let blobs = gitread::cat_blobs(repo, &refs).ok()?;
-    let text = |i: usize| blobs.get(refs[i]).and_then(|b| b.as_deref());
+    // Cloned, not taken: the base can be one of the parents (same key).
+    let text = |i: usize| blobs.get(refs[i]).cloned().flatten();
     // Both sides adding the file: an empty base.
-    let b = text(0).unwrap_or("");
-    past_order(b, text(1)?, text(2)?, text(3)?)
+    let b = text(0).unwrap_or_default();
+    Some([b, text(1)?, text(2)?, text(3)?])
 }
 
 /// FNV-1a of the path and the list of past merges: stable across builds.
@@ -647,9 +655,9 @@ mod tests {
         assert!(both_orders(base, ours, &unversioned).is_some());
     }
 
-    /// The range the public-bench measurement (yonk-a3ln) found safe: under
-    /// 10 a single odd past merge decides; past 40 nothing changed but the
-    /// cost of a cache miss. Re-measure before moving it outside.
+    /// The range the public-bench measurement (yonk-a3ln, yonk-0oo90) found
+    /// safe: under 10 a single odd past merge decides; past 40 nothing
+    /// changed but the cost of a cache miss. Re-measure before moving it outside.
     #[test]
     fn lookback_stays_in_the_measured_plateau() {
         assert!((10..=40).contains(&LOOKBACK), "{LOOKBACK}");
@@ -1300,5 +1308,298 @@ mod property {
                 Ok(())
             })
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// Replays every past changelog merge of a real repo with the order learned
+/// at its first parent: the figures behind [`LOOKBACK`] in
+/// `docs/BENCHMARK.md` (yonk-a3ln, yonk-0oo90).
+///
+/// ```bash
+/// YONK_CHANGELOG_REPO=/abs/clone YONK_CHANGELOG_PATH=CHANGELOG.md \
+///   cargo test --release -p yonk --bin yonk replay_past_merges -- --ignored --nocapture
+/// ```
+///
+/// Delete the clone's `.git/yonk` first: the cached votes don't name the
+/// rule that counted them, so an older build's would be reused.
+#[cfg(test)]
+mod replay {
+    use super::fixture::{repo, side, BASE};
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Past merges read, in the order of the docs table.
+    const WINDOWS: [usize; 7] = [1, 3, 5, 10, LOOKBACK, 40, usize::MAX];
+
+    /// Merges `yonk bench --limit 300` replays.
+    const BENCH_LIMIT: usize = 300;
+
+    /// [`past_order`] before yonk-ekiei: the first place where the two orders
+    /// differ decides alone, so a mix votes too.
+    fn past_order_first_place(
+        base: &str,
+        ours: &str,
+        theirs: &str,
+        merged: &str,
+    ) -> Option<SideOrder> {
+        let (a, z) = both_orders(base, ours, theirs)?;
+        if merged == a {
+            return Some(SideOrder::OursFirst);
+        }
+        if merged == z {
+            return Some(SideOrder::TheirsFirst);
+        }
+        let (la, lz) = a.lines().zip(z.lines()).find(|(x, y)| x != y)?;
+        let lines = single_lines(merged);
+        let at = |line: &str| lines.get(line).copied().flatten();
+        Some(if at(la)? < at(lz)? {
+            SideOrder::OursFirst
+        } else {
+            SideOrder::TheirsFirst
+        })
+    }
+
+    /// A merge that votes: the order written, and what every older merge of
+    /// the file votes, newest first (`None`: no vote).
+    #[derive(Debug, Clone)]
+    struct Case {
+        written: SideOrder,
+        older: Vec<Option<SideOrder>>,
+    }
+
+    fn split(votes: impl Iterator<Item = Option<SideOrder>>) -> (usize, usize) {
+        votes.flatten().fold((0, 0), |(o, t), v| match v {
+            SideOrder::OursFirst => (o + 1, t),
+            SideOrder::TheirsFirst => (o, t + 1),
+        })
+    }
+
+    /// The order learned from the newest `window` merges. The window counts
+    /// merges, voting or not, as `git log -n` does in [`learn_at`].
+    fn learned(older: &[Option<SideOrder>], window: usize) -> Learned {
+        let (ours, theirs) = split(older.iter().take(window).copied());
+        Learned::from_votes(ours, theirs)
+    }
+
+    /// How many cases the order learned from `window` merges gets wrong.
+    fn wrong(cases: &[Case], window: usize) -> usize {
+        cases
+            .iter()
+            .filter(|c| learned(&c.older, window).order != c.written)
+            .count()
+    }
+
+    /// [`learn_at`]'s merges of `path` reachable from `rev`, without its limit.
+    fn merges(repo: &Path, rev: &str, path: &str) -> Vec<[String; 3]> {
+        let args = [
+            "--literal-pathspecs",
+            "log",
+            "--merges",
+            "--no-show-signature",
+            "--format=%H %P",
+            rev,
+            "--",
+            path,
+        ];
+        let log = gitread::git(repo, &args).unwrap();
+        // An octopus merge would take a place in `git log -n` but is not
+        // listed here; the comparison with `learn_at` would tell.
+        log.lines()
+            .filter_map(parse_merge)
+            .map(|m| m.map(str::to_owned))
+            .collect()
+    }
+
+    /// One merge of the file: its vote by the first place alone and by
+    /// [`past_order`], and the older merges at its first parent.
+    struct Replayed {
+        commit: String,
+        votes: [Option<SideOrder>; 2],
+        older: Vec<String>,
+    }
+
+    struct Replay {
+        merges: Vec<Replayed>,
+        votes: HashMap<String, [Option<SideOrder>; 2]>,
+    }
+
+    impl Replay {
+        /// Replays `path`'s merges reachable from `HEAD`, checking that a
+        /// window of [`LOOKBACK`] learns what the merge driver learns.
+        fn run(repo: &Path, path: &str) -> Replay {
+            let mut votes = HashMap::new();
+            let mut count = |m: &[String; 3]| {
+                *votes.entry(m[0].clone()).or_insert_with(|| {
+                    match versions(repo, path, [&m[0], &m[1], &m[2]]) {
+                        Some([b, o, t, m]) => [
+                            past_order_first_place(&b, &o, &t, &m),
+                            past_order(&b, &o, &t, &m),
+                        ],
+                        None => [None, None],
+                    }
+                })
+            };
+            let mut replayed = Vec::new();
+            for m in merges(repo, "HEAD", path) {
+                let mine = count(&m);
+                let mut older = Vec::new();
+                if mine != [None, None] {
+                    let past = merges(repo, &m[1], path);
+                    let new: Vec<_> = past.iter().map(|p| count(p)[1]).collect();
+                    let driver = learn_at(repo, &m[1], Path::new(path)).unwrap();
+                    assert_eq!(Some(learned(&new, LOOKBACK)), driver, "at {}^1", m[0]);
+                    older = past.into_iter().map(|[id, ..]| id).collect();
+                }
+                let [commit, ..] = m;
+                replayed.push(Replayed {
+                    commit,
+                    votes: mine,
+                    older,
+                });
+            }
+            Replay {
+                merges: replayed,
+                votes,
+            }
+        }
+
+        /// The merges that vote under `rule` (0: first place, 1: today's),
+        /// of those in `only` if given.
+        fn cases(&self, rule: usize, only: Option<&HashSet<String>>) -> Vec<Case> {
+            self.merges
+                .iter()
+                .filter(|m| only.is_none_or(|o| o.contains(&m.commit)))
+                .filter_map(|m| {
+                    Some(Case {
+                        written: m.votes[rule]?,
+                        older: m.older.iter().map(|id| self.votes[id][rule]).collect(),
+                    })
+                })
+                .collect()
+        }
+
+        fn report(&self, what: &str, only: Option<&HashSet<String>>) {
+            let listed = |m: &&Replayed| only.is_none_or(|o| o.contains(&m.commit));
+            println!(
+                "{what}: {} merges",
+                self.merges.iter().filter(listed).count()
+            );
+            for (rule, name) in ["first place", "every place"].into_iter().enumerate() {
+                let cases = self.cases(rule, only);
+                let (o, t) = split(cases.iter().map(|c| Some(c.written)));
+                println!(
+                    "  {name}: {} votes, {o} ours first, {t} theirs first",
+                    o + t
+                );
+                for w in WINDOWS {
+                    let name = if w == usize::MAX {
+                        "all".to_owned()
+                    } else {
+                        w.to_string()
+                    };
+                    println!("    window {name}: {} wrong", wrong(&cases, w));
+                }
+                println!("    always ours: {t} wrong");
+            }
+            for m in self.merges.iter().filter(listed) {
+                let [old, new] = m.votes;
+                if old != new {
+                    println!("  changed {}: {old:?} -> {new:?}", m.commit);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs YONK_CHANGELOG_REPO and YONK_CHANGELOG_PATH"]
+    fn replay_past_merges() {
+        let (Some(repo), Ok(path)) = (
+            std::env::var_os("YONK_CHANGELOG_REPO").map(PathBuf::from),
+            std::env::var("YONK_CHANGELOG_PATH"),
+        ) else {
+            eprintln!("YONK_CHANGELOG_REPO or YONK_CHANGELOG_PATH unset, nothing to replay");
+            return;
+        };
+        let replay = Replay::run(&repo, &path);
+        replay.report(&format!("{path}, all history"), None);
+        // The merges `yonk bench` takes: two parents, newest first.
+        let all = gitread::git(&repo, &["rev-list", "--merges", "--parents", "HEAD"]).unwrap();
+        let bench: HashSet<String> = all
+            .lines()
+            .filter_map(parse_merge)
+            .take(BENCH_LIMIT)
+            .map(|[id, ..]| id.to_owned())
+            .collect();
+        replay.report(&format!("{path}, bench window"), Some(&bench));
+    }
+
+    /// Two merges ours first, then three theirs first: each one checked
+    /// against the driver's own learning in [`Replay::run`].
+    #[test]
+    fn replays_the_fixture_history() {
+        let dir = repo("changelog-order-replay", 2, 3);
+        let replay = Replay::run(&dir, "CHANGELOG.md");
+        assert_eq!(replay.merges.len(), 5);
+        for rule in [0, 1] {
+            let cases = replay.cases(rule, None);
+            let votes = split(cases.iter().map(|c| Some(c.written)));
+            assert_eq!(votes, (2, 3));
+            // Oldest first, the merges are O O T T T. One back misses only
+            // the first T; three back misses the first two (O O, then O O T);
+            // the whole history also ties at the last one (O O T T).
+            for (window, want) in [(1, 1), (3, 2), (LOOKBACK, 3), (usize::MAX, 3)] {
+                assert_eq!(wrong(&cases, window), want, "rule {rule}, window {window}");
+            }
+        }
+        let newest = HashSet::from([replay.merges[0].commit.clone()]);
+        assert_eq!(replay.cases(1, Some(&newest)).len(), 1);
+    }
+
+    #[test]
+    fn a_window_counts_merges_not_votes() {
+        const O: Option<SideOrder> = Some(SideOrder::OursFirst);
+        const T: Option<SideOrder> = Some(SideOrder::TheirsFirst);
+        // (older merges newest first, window, order learned)
+        for (older, window, want) in [
+            (&[None, T][..], 1, SideOrder::OursFirst),
+            (&[None, T], 2, SideOrder::TheirsFirst),
+            (&[T, None, O], 2, SideOrder::TheirsFirst),
+            (&[T, None, O], 3, SideOrder::OursFirst),
+            (&[None, None, None], usize::MAX, SideOrder::OursFirst),
+            (&[], 5, SideOrder::OursFirst),
+        ] {
+            for written in [SideOrder::OursFirst, SideOrder::TheirsFirst] {
+                let case = Case {
+                    written,
+                    older: older.to_vec(),
+                };
+                let got = wrong(&[case], window);
+                assert_eq!(got, usize::from(written != want), "{older:?} {window}");
+            }
+        }
+    }
+
+    /// Why today's rule casts fewer votes: a mix voted by its first place.
+    #[test]
+    fn only_a_mix_loses_its_vote() {
+        let ours = side("ours 1\n- ours 2");
+        let theirs = side("theirs");
+        for (merged, old, new) in [
+            (
+                side("ours 1\n- theirs\n- ours 2"),
+                Some(SideOrder::OursFirst),
+                None,
+            ),
+            (
+                side("ours 1\n- ours 2\n- theirs").replace("old", "older"),
+                Some(SideOrder::OursFirst),
+                Some(SideOrder::OursFirst),
+            ),
+            (side("ours 1\n- ours 2"), None, None),
+        ] {
+            let got = past_order_first_place(BASE, &ours, &theirs, &merged);
+            assert_eq!(got, old, "{merged}");
+            assert_eq!(past_order(BASE, &ours, &theirs, &merged), new, "{merged}");
+        }
     }
 }

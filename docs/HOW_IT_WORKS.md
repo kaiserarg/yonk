@@ -159,8 +159,9 @@ parse as versions are always conflicts, whatever the setting.
 
 Where both sides added changelog entries at the same place, the three
 versions can't say whose go first, and repos differ (click and express put
-ours first; typeorm picks either, about half and half). When the order would change the result,
-the driver reads the last 20 merges of the same file reachable from `HEAD`,
+ours first; typeorm picks either: 5 merges ours first, 8 theirs first).
+When the order would change the result, the driver reads the last 20 merges
+of the same file reachable from `HEAD`,
 replays each one's changelog merge both ways and counts which order the
 person wrote; theirs first only wins with strictly more votes
 ([`changelog_order.rs`](../crates/yonk/src/changelog_order.rs)). The answer

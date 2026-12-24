@@ -121,6 +121,83 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2026-12-24: the learned changelog order after stricter votes (bead yonk-0oo90)
+
+The [December 14 figures](#2026-12-14-the-learned-changelog-order-on-typeorm-and-lookback-bead-yonk-a3ln)
+for typeorm, click and express count votes that `past_order` no longer casts.
+What are they now, and is `LOOKBACK` = 20 still right?
+
+Setup: `main` at `a999434` plus the replay test below, git history of the
+pinned clones (typeorm `a68efbacdf`, click `656c391b60`, express
+`43fca52d28`). As before, each changelog merge that votes is compared with
+the order learned at its first parent. The test also checks that its window
+of 20 learns exactly what the merge driver's `learn_at` learns there.
+
+**Votes.** Two rules changed since, measured one at a time:
+
+| Votes (ours first / theirs first) | click `CHANGES.rst` | express `History.md` | typeorm `CHANGELOG.md` | typeorm, bench window |
+|---|---:|---:|---:|---:|
+| Changelog merges in history | 72 | 77 | 52 | 27 |
+| December 14 rules | 26 (25 / 1) | 72 (72 / 0) | 26 (15 / 11) | 12 (7 / 5) |
+| New releases go higher version first (yonk-c0tl) | -13 | -54 | -10 | -1 |
+| A mix of both orders is no vote (yonk-ekiei) | 0 | 0 | -3 | -1 |
+| **Now** | **13 (12 / 1)** | **18 (18 / 0)** | **13 (5 / 8)** | **10 (5 / 5)** |
+
+Most of the drop is yonk-c0tl, not the stricter `past_order`. The December
+14 row is a rerun with the version ordering of release headings switched off
+in a throwaway copy, and it gives the December 14 votes again on all three
+repos.
+
+**Wrong orders per window**, with today's votes:
+
+| Past merges read | click (13 votes) wrong | express (18) wrong | typeorm (13) wrong | typeorm, bench window (10) wrong |
+|---:|---:|---:|---:|---:|
+| 1 | 5 | 0 | 8 | 5 |
+| 3 | 5 | 0 | 7 | 5 |
+| 5 | 5 | 0 | 7 | 5 |
+| 10 | 1 | 0 | 7 | 6 |
+| **20** (`LOOKBACK`) | **1** | **0** | **7** | **6** |
+| 40 | 1 | 0 | 6 | 5 |
+| all | 1 | 0 | 6 | 5 |
+| (always ours) | 1 | 0 | 8 | 5 |
+
+- **`LOOKBACK` stays 20, but the plateau is no longer flat.** On click and
+  express every window from 10 up still gives the same answers. On typeorm,
+  40 now gets one more merge right than 20. One merge in a repo with no habit
+  is too little to retune on, and a longer window costs more on every cache
+  miss.
+- **Learning is still a coin flip on typeorm**: one better than always ours
+  over the whole history (7 wrong against 8), one worse in the bench window
+  (6 against 5).
+- **typeorm's `order_only` is 5** (`yonk bench --limit 300`: 17 files
+  compared, 6 match, 2 more ignoring whitespace, 2 human-only edits, 2
+  content): `82fb53b90c`, `04aace81b9`, `cd0ba1a621`, `7e11165685` and
+  `1aed3d2a41`, the same five as on December 21, before yonk-ekiei.
+
+**The 3 votes yonk-ekiei removed**, read by hand. Only one is a real mix:
+
+- `2c0bfe508d` (was ours first): theirs' entry sits between ours' two.
+- `d6edc142fd` and `e2f93ab3d2` (were theirs first): theirs added entries and
+  then whole releases below them; ours added one entry. The person put ours'
+  entry after theirs' entries, above the new releases. That is theirs first
+  within the section, but it reads as a mix because theirs' block continues
+  below.
+
+Those two also show a **false clean merge**. With theirs first, Yonk writes
+ours' entry after theirs' releases, so an unreleased entry lands under
+`0.1.11` or `0.1.8`. The mirrored input, where ours has the entries and the
+release, does it under the default order too. Neither is fixed here.
+
+```bash
+cargo build --release -p yonk
+bench/run.sh --only typeorm/typeorm,pallets/click,expressjs/express --limit 300 \
+  --yonk target/release/yonk --out bench/work/r.json --markdown bench/work/r.md
+# Per repo; the paths are CHANGELOG.md, CHANGES.rst and History.md.
+rm -rf CLONE/.git/yonk   # votes cached by an older build
+YONK_CHANGELOG_REPO=/abs/CLONE YONK_CHANGELOG_PATH=CHANGELOG.md \
+  cargo test --release -p yonk --bin yonk replay_past_merges -- --ignored --nocapture
+```
+
 ## 2026-12-23: agent PRs restacked over the absorbed parent tip (bead yonk-luig)
 
 All 26 files git conflicts on in the agent-PR corpus are in 5 PRs stacked on
