@@ -169,6 +169,7 @@ mod locals_python;
 mod locals_rust;
 mod member_kind_ecma;
 mod member_kind_go;
+mod member_kind_python;
 mod migrations_alembic;
 mod migrations_django;
 mod modifiers_java;
@@ -1531,6 +1532,7 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
+    member_kind_python::run(files, opaque, out);
 }
 
 /// The checks of Rust.
