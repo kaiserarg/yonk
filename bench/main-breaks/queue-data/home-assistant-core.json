@@ -1,0 +1,433 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "home-assistant/core",
+ "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "real": [
+  {
+   "start": "4e018052708b40e1916d7a29ee1670fae2b35723",
+   "heads": [
+    "90e422921ad6aa8979c4d578f8b3c7d9189a08b8",
+    "8c55b2f748b347c031ef375c18217d4cacbefc0d"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
+     },
+     "output": [
+      "landed #1 as 8e33222dac",
+      "ejected #2: PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+       "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py"
+      }
+     ],
+     "left": [],
+     "final": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+     "final_tree": "9241e863590bd4728d856de056849a4427f5df49",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+        "status": "ok",
+        "exit": 0,
+        "files": 294,
+        "findings": [],
+        "conflicts": [
+         "tests/components/solaredge/test_sensor.py"
+        ]
+       },
+       "start": {
+        "base": "4e018052708b40e1916d7a29ee1670fae2b35723",
+        "status": "ok",
+        "exit": 0,
+        "files": 283,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 48
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
+     },
+     "output": [
+      "landed #2 as 22e318651b",
+      "ejected #1: PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "22e318651b9262b4fbc4fc6157861a82c8413917",
+       "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py"
+      }
+     ],
+     "left": [],
+     "final": "22e318651b9262b4fbc4fc6157861a82c8413917",
+     "final_tree": "13e992457a6902788f0d543d4702347593eca1bf",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "22e318651b9262b4fbc4fc6157861a82c8413917",
+        "status": "ok",
+        "exit": 0,
+        "files": 284,
+        "findings": [],
+        "conflicts": [
+         "tests/components/solaredge/test_sensor.py"
+        ]
+       },
+       "start": {
+        "base": "4e018052708b40e1916d7a29ee1670fae2b35723",
+        "status": "ok",
+        "exit": 0,
+        "files": 280,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 39
+    }
+   ],
+   "check_now": {
+    "base": "de70d9ed82de3e548a37630a435ac04f51f868b1",
+    "status": "ok",
+    "exit": 0,
+    "files": 3866,
+    "findings": [],
+    "conflicts": [
+     "tests/components/solaredge/test_sensor.py"
+    ]
+   },
+   "id": "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+  },
+  {
+   "start": "dc9837a95fbf49c55770da3f75de1b7fd627b921",
+   "heads": [
+    "feededf5261f9179dd5cf81dfb9a90dc9880a4e8",
+    "94774ba3d75cfbbd78fca36ad2e77375d4d6d0ed"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
+     },
+     "output": [
+      "landed #1 #2 as a7c865be58",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+       "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
+      }
+     ],
+     "left": [],
+     "final": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+     "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
+     "checks": [],
+     "seconds": 73
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
+     },
+     "output": [
+      "landed #2 #1 as fc1b3285e4",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+       "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
+      }
+     ],
+     "left": [],
+     "final": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+     "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
+     "checks": [],
+     "seconds": 80
+    }
+   ],
+   "check_now": {
+    "base": "82dab75ec5ffddb0677e52184e64bcd1f0df7627",
+    "status": "ok",
+    "exit": 2,
+    "files": 4255,
+    "findings": [
+     {
+      "path": "homeassistant/components/nobo_hub/switch.py",
+      "kind": "broken-reference",
+      "symbol": "via_device",
+      "side": "ours",
+      "message": "`via_device` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 70
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
+  },
+  {
+   "start": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+   "heads": [
+    "e75f0429b9226b22e0502c3528deeda24d519d7b",
+    "2a6ebd71f55d78e9fabccfc116c45bf10142179a"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
+     },
+     "output": [
+      "landed #1 as 6fb9077861",
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+      }
+     ],
+     "left": [],
+     "final": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 900
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "landed #1 as a02fad7cc7",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "a02fad7cc7615fd51006077bc3e83964803dfa11",
+       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
+      }
+     ],
+     "left": [],
+     "final": "a02fad7cc7615fd51006077bc3e83964803dfa11",
+     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 185
+    }
+   ],
+   "check_now": {
+    "base": "b17d62177c836fb7ab921f67451fb3e22b9a1399",
+    "status": "ok",
+    "exit": 0,
+    "files": 4984,
+    "findings": [
+     {
+      "path": "homeassistant/components/lg_thinq/select.py",
+      "kind": "both-edited",
+      "symbol": "DEVICE_TYPE_SELECT_MAP",
+      "side": null,
+      "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "line": 86
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+  }
+ ],
+ "ordinary": []
+}
