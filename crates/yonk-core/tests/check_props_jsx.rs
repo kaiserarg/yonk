@@ -346,6 +346,16 @@ fn silent_components() {
             "; size: number",
         ),
         (
+            "union",
+            "type Props = { label: string@ } | { other: string };\nexport function Button(p: Props) { return <b />; }\n",
+            "; size: number",
+        ),
+        (
+            "Partial",
+            "type Props = { label: string@ };\nexport function Button(p: Partial<Props>) { return <b />; }\n",
+            "; size: number",
+        ),
+        (
             "inline intersection",
             "export function Button(p: Base & { label: string@ }) { return <b />; }\n",
             "; size: number",
