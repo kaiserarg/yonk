@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "yonk"
-version = "0.0.1"
+version = "0.0.1-rc.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "yonk-core"
-version = "0.0.1"
+version = "0.0.1-rc.2"
 dependencies = [
  "criterion",
  "proptest",
@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "yonk-node"
-version = "0.0.1"
+version = "0.0.1-rc.2"
 dependencies = [
  "napi",
  "napi-build",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "yonk-py"
-version = "0.0.1"
+version = "0.0.1-rc.2"
 dependencies = [
  "pyo3",
  "yonk-core",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "yonk-wasm"
-version = "0.0.1"
+version = "0.0.1-rc.2"
 dependencies = [
  "proptest",
  "serde",

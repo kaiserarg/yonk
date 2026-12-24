@@ -9,7 +9,7 @@ type: application
 version: 0.1.0
 # The Yonk release the default image tag points at. Bumped with the workspace
 # version (docs/RELEASING.md, section 2).
-appVersion: "0.0.1"
+appVersion: "0.0.1-rc.2"
 home: https://github.com/kaiserarg/yonk
 sources:
   - https://github.com/kaiserarg/yonk/tree/main/packaging/runner

@@ -1,6 +1,6 @@
 {
   "name": "yonk",
-  "version": "0.0.1",
+  "version": "0.0.1-rc.2",
   "description": "Semantic merge for parallel AI coding agents: a function-by-function git merge driver, a claim board so agents avoid editing the same function, and its MCP server.",
   "author": {
     "name": "Yonk contributors",
