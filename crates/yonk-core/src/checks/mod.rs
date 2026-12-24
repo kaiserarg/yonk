@@ -120,6 +120,7 @@ mod cases_ecma;
 mod cases_go;
 mod cases_rust;
 pub mod crossfile_conflicts;
+mod derives_rust;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
@@ -1397,6 +1398,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
+    derives_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
