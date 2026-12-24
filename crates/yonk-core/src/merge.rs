@@ -4723,7 +4723,7 @@ fn unit_merge_unchecked(
     if let Some(text) = decorators::merge(texts, opts, lang) {
         return (line::LineMerge { text, conflicts: 0 }, None);
     }
-    match reindent::merge(texts, names, opts) {
+    match reindent::merge(texts, names, opts, lang) {
         Some((text, side)) => (line::LineMerge { text, conflicts: 0 }, Some(side)),
         None => match header::merge(texts, names, lang, kind, opts) {
             Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
