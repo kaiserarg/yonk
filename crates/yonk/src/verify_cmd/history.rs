@@ -415,7 +415,7 @@ struct Replayed {
 impl Replayed {
     /// Selected of total, or `None` in a commit without tests.
     fn share(&self) -> Option<f64> {
-        (self.total > 0).then(|| self.selected as f64 / self.total as f64)
+        (self.total > 0).then_some(self.selected as f64 / self.total as f64)
     }
 }
 
@@ -834,7 +834,7 @@ impl Durations {
             unknown,
             timed_tests: known.len(),
             matched,
-            timed_share: (self.total > 0.0).then(|| timed / self.total),
+            timed_share: (self.total > 0.0).then_some(timed / self.total),
         }
     }
 }
