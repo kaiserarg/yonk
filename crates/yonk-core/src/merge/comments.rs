@@ -26,8 +26,8 @@
 //! file ([`tail`]), which is never split off. [`unsafe_to_fold`] finds those
 //! places, and the line merge decides the file.
 
-use super::{CLASS_END, HEADER, TRAILER};
-use crate::line::{diff_hunks, DiffAlgorithm};
+use super::{MergeOutcome, MergeReport, Sources, CLASS_END, HEADER, TRAILER};
+use crate::line::{diff_hunks, DiffAlgorithm, MergeOptions};
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -433,6 +433,216 @@ fn only_comments(text: &str, openers: &[&str]) -> bool {
     text.lines()
         .try_fold(false, |in_block, line| comment_only(line, in_block))
         == Some(false)
+}
+
+/// The paragraphs of one text, by [`key`], as [`misplaced`] compares them.
+struct Layout {
+    /// Every paragraph's key, in order.
+    keys: Vec<String>,
+    /// Where each key occurs, in order, and whether it is a stand-alone
+    /// comment.
+    at: HashMap<String, (Vec<usize>, bool)>,
+}
+
+impl Layout {
+    fn new(text: &str, openers: &[&str]) -> Layout {
+        let mut keys = Vec::new();
+        let mut at: HashMap<String, (Vec<usize>, bool)> = HashMap::new();
+        for (n, para) in host_paragraphs(text).into_iter().enumerate() {
+            let key = key(para);
+            let slot = at.entry(key.clone()).or_insert_with(|| {
+                let comment =
+                    openers.iter().any(|o| para.starts_with(o)) && only_comments(para, openers);
+                (Vec::new(), comment)
+            });
+            slot.0.push(n);
+            keys.push(key);
+        }
+        Layout { keys, at }
+    }
+
+    fn copies(&self, key: &str) -> &[usize] {
+        self.at.get(key).map_or(&[], |(at, _)| at)
+    }
+
+    /// Where `key` is, if it occurs exactly once.
+    fn once(&self, key: &str) -> Option<usize> {
+        match self.copies(key) {
+            [at] => Some(*at),
+            _ => None,
+        }
+    }
+
+    /// How many copies of `key` come before paragraph `at`.
+    fn before(&self, key: &str, at: usize) -> isize {
+        self.copies(key).partition_point(|&p| p < at) as isize
+    }
+}
+
+/// Whether the clean merge `merged` of base, ours and theirs (`versions`)
+/// lost or repeated a stand-alone comment, repeated other code, or put an
+/// addition on the wrong side of a comment, where comments look alike
+/// ([`look_alike`]). A line diff can pair such comments wrongly, and git's
+/// merges (Myers and histogram) are then clean and wrong alike, so the text
+/// itself is checked (bead yonk-nrtxs):
+/// - A paragraph only one side changed the number of has as many copies as
+///   on that side. (Fewer copies of code, or code no version has, are fine:
+///   both sides can edit one paragraph in different lines.)
+/// - An addition keeps its place among the copies of each comment of its
+///   side, give or take the copies the merge added or removed.
+///
+/// A comment that is unique everywhere may still trade places with an
+/// addition when the other side moved code ([`Moves`]). For a repeated one
+/// nothing tells which copy moved, so any doubt counts as misplaced.
+pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> bool {
+    if !look_alike(versions, openers) {
+        return false;
+    }
+    let [base, ours, theirs] = versions.map(|text| Layout::new(text, openers));
+    let out = Layout::new(merged, openers);
+    let miscounted = [&base, &ours, &theirs, &out]
+        .into_iter()
+        .flat_map(|v| &v.at)
+        .any(|(key, &(_, comment))| {
+            let [nb, no, nt, n] = [&base, &ours, &theirs, &out].map(|v| v.copies(key).len());
+            let want = if no == nb {
+                nt
+            } else if nt == nb {
+                no
+            } else {
+                return false;
+            };
+            // Code no version has is one paragraph both sides edited.
+            comment && n != want || n > want && nb + no + nt > 0
+        });
+    miscounted || crossed(&base, &ours, &theirs, &out) || crossed(&base, &theirs, &ours, &out)
+}
+
+/// Whether an addition of `side` changed its place among the copies of one of
+/// that side's comments in `out` ([`misplaced`]).
+fn crossed(base: &Layout, side: &Layout, other: &Layout, out: &Layout) -> bool {
+    let added: Vec<(usize, usize)> = side
+        .at
+        .iter()
+        .filter(|(key, (_, comment))| {
+            !comment && base.copies(key).is_empty() && other.copies(key).is_empty()
+        })
+        .filter_map(|(key, _)| Some((side.once(key)?, out.once(key)?)))
+        .collect();
+    if added.is_empty() {
+        return false;
+    }
+    let mut moves = None;
+    side.at
+        .iter()
+        .filter(|(_, (_, comment))| *comment)
+        .any(|(x, (copies, _))| {
+            let delta = out.copies(x).len() as isize - copies.len() as isize;
+            let unique = [base, side, other, out]
+                .iter()
+                .all(|v| v.copies(x).len() <= 1);
+            let mut moved = None;
+            added.iter().any(|&(at, out_at)| {
+                let (k, k_out) = (side.before(x, at), out.before(x, out_at));
+                if (k.min(k + delta)..=k.max(k + delta)).contains(&k_out) {
+                    return false;
+                }
+                if !unique {
+                    return true;
+                }
+                let moves = moves.get_or_insert_with(|| Moves::new(base, side, other));
+                !*moved.get_or_insert_with(|| moves.across(x))
+                    && !side.once(x).is_some_and(|x| moves.swapped(at, x))
+            })
+        })
+}
+
+/// What `other` moved, for the additions of `side`.
+struct Moves<'a> {
+    base: &'a Layout,
+    other: &'a Layout,
+    /// For each paragraph of `side`, the last one before it that all three
+    /// versions hold once: where it is in `side` and in `other`.
+    anchors: Vec<Option<(usize, usize)>>,
+}
+
+impl<'a> Moves<'a> {
+    fn new(base: &'a Layout, side: &Layout, other: &'a Layout) -> Moves<'a> {
+        let mut last = None;
+        let anchors = side
+            .keys
+            .iter()
+            .map(|key| {
+                let here = last;
+                if let (Some(_), Some(s), Some(o)) =
+                    (base.once(key), side.once(key), other.once(key))
+                {
+                    last = Some((s, o));
+                }
+                here
+            })
+            .collect();
+        Moves {
+            base,
+            other,
+            anchors,
+        }
+    }
+
+    /// Whether the other side moved a paragraph across comment `x`, or `x`
+    /// across a paragraph.
+    fn across(&self, x: &str) -> bool {
+        let (Some(b), Some(o)) = (self.base.once(x), self.other.once(x)) else {
+            return false;
+        };
+        self.base.keys.iter().enumerate().any(|(at, key)| {
+            at != b
+                && self.base.once(key).is_some()
+                && self.other.once(key).is_some_and(|p| (p < o) != (at < b))
+        })
+    }
+
+    /// Whether what paragraphs `d` and `x` of this side follow is the other
+    /// way round on the other side: base `a b g`, ours `a d b X g` and theirs
+    /// `b a g` give `b X a d g`, with `d` rightly below `X`.
+    fn swapped(&self, d: usize, x: usize) -> bool {
+        let anchor = |at: usize| self.anchors.get(at).copied().flatten();
+        matches!(
+            (anchor(d), anchor(x)),
+            (Some((sd, od)), Some((sx, ox))) if sd.cmp(&sx) != od.cmp(&ox)
+        )
+    }
+}
+
+/// `r`, or the whole file as a conflict when `r` is clean but [`misplaced`]
+/// something: git's line merges can both be wrong there, so no clean text is
+/// left to take.
+#[cfg_attr(not(test), expect(dead_code, reason = "merge.rs does not call it yet"))]
+pub(super) fn refuse_misplaced(
+    lang: Language,
+    src: Sources,
+    opts: &MergeOptions,
+    r: MergeReport,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
+    let wrong = match (&r.outcome, openers(lang)) {
+        (MergeOutcome::Clean(text), Some(openers)) => {
+            misplaced([base, ours, theirs], text, openers)
+        }
+        _ => false,
+    };
+    if !wrong {
+        return r;
+    }
+    let whole = super::whole_file_conflict(base, ours, theirs, opts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: whole.text,
+            conflicts: whole.conflicts,
+        },
+        refused_clean: true,
+        ..r
+    }
 }
 
 /// Whether merging by units could bring a section comment's old text back or
@@ -1496,6 +1706,129 @@ mod merge_tests {
             assert_eq!(r.strategy, MergeStrategy::Entity);
             assert_eq!(r.line_conflicts, Some(0));
             assert_eq!((r.breaks, r.refused_clean), (0, true));
+        }
+    }
+
+    /// Base, ours, theirs and git's wrong clean merge: `t` went from between
+    /// two look-alike comments to above both (bead yonk-nrtxs).
+    const MISPLACED: [[&str; 4]; 2] = [
+        ["a X X' b", "a o X Y' d b", "a X t X' b", "a o t X Y' d b"],
+        ["a X X b", "a o X p X q b", "a X t X b", "a o t X p X q b"],
+    ];
+
+    #[test]
+    fn misplaced_finds_what_a_line_merge_puts_beside_the_wrong_comment() {
+        let cases = [
+            // (base, ours, theirs, merged, want)
+            (
+                "a X X' b",
+                "a o X Y' d b",
+                "a X t X' b",
+                "a o X t Y' d b",
+                false,
+            ),
+            (
+                "a X X b",
+                "a o X p X q b",
+                "a X t X b",
+                "a o X t p X q b",
+                false,
+            ),
+            ("X X b", "X a Y b", "X' X X X' b", "X' X a Y X' b", false),
+            // A comment lost, or written twice.
+            ("a X X' b", "a o X X' b", "a X X' b t", "a o X b t", true),
+            (
+                "a X X' b",
+                "a o X X' b",
+                "a X X' b t",
+                "a o X X' X' b t",
+                true,
+            ),
+            // Code written twice.
+            (
+                "a X X' b",
+                "a o X X' b",
+                "a X X' b t",
+                "a o X X' b b t",
+                true,
+            ),
+            // Theirs moved `a` across `Y`, so `o` may be on either side of it.
+            (
+                "a Y b X X",
+                "a o Y b X X",
+                "Y a b X X",
+                "Y a o b X X",
+                false,
+            ),
+            (
+                "a Y b X X",
+                "a o Y b X X",
+                "a Y b X X c",
+                "a Y o b X X c",
+                true,
+            ),
+            // No comments look alike: nothing is checked.
+            ("a X b", "a o X b", "a X b t", "a X o b t", false),
+        ];
+        let wrong = MISPLACED.map(|[b, o, t, m]| (b, o, t, m, true));
+        for path in ["f.ts", "f.py"] {
+            let lang = crate::Language::from_path(Path::new(path)).expect("known");
+            let openers = super::openers(lang).expect("split");
+            for (b, o, t, merged, want) in cases.into_iter().chain(wrong) {
+                let [b, o, t, merged] = [b, o, t, merged].map(|v| look_alike_file(path, v));
+                for (o, t) in [(&o, &t), (&t, &o)] {
+                    let got = super::misplaced([&b, o, t], &merged, openers);
+                    assert_eq!(got, want, "{path}: {b:?} {o:?} {t:?} {merged:?}");
+                    let [b, o, t, merged] = [&b, o, t, &merged].map(|v| v.replace('\n', "\r\n"));
+                    let got = super::misplaced([&b, &o, &t], &merged, openers);
+                    assert_eq!(got, want, "{path} with CRLF: {b:?} {o:?} {t:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn misplaced_allows_two_edits_of_one_function_and_empty_text() {
+        let openers = super::openers(crate::Language::TypeScript).expect("split");
+        let f = |x: &str, y: &str| {
+            format!("// ---- X\n\nfunction f() {{\n  {x}();\n  g();\n  {y}();\n}}\n\n// ---- X\n")
+        };
+        let [b, o, t, m] = [("a", "b"), ("c", "b"), ("a", "d"), ("c", "d")].map(|(x, y)| f(x, y));
+        assert!(!super::misplaced([&b, &o, &t], &m, openers));
+        assert!(!super::misplaced(["", "", ""], "", openers));
+        assert!(super::misplaced([&b, &o, &t], "", openers));
+        assert!(!super::misplaced([&b, "", ""], "", openers));
+    }
+
+    #[test]
+    fn refuse_misplaced_turns_a_wrong_clean_merge_into_a_conflict() {
+        let opts = crate::line::MergeOptions::default();
+        for path in ["f.ts", "f.py"] {
+            let lang = crate::Language::from_path(Path::new(path)).expect("known");
+            for case in MISPLACED {
+                let [b, o, t, wrong] = case.map(|v| look_alike_file(path, v));
+                assert_eq!(git(DiffAlgorithm::Histogram, [&b, &o, &t]), Some(wrong));
+                for (o, t) in [(&o, &t), (&t, &o)] {
+                    let src = super::Sources {
+                        base: &b,
+                        ours: o,
+                        theirs: t,
+                    };
+                    let r = super::refuse_misplaced(lang, src, &opts, report(path, &b, o, t));
+                    assert!(r.outcome.conflicts() > 0, "{path}: {r:?}");
+                    assert!(r.refused_clean, "{path}: {r:?}");
+                }
+            }
+            // A right clean merge is left alone.
+            let [b, o, t] = ["a X X b", "a o X X b", "a X X b t"].map(|v| file(path, v));
+            let src = super::Sources {
+                base: &b,
+                ours: &o,
+                theirs: &t,
+            };
+            let r = report(path, &b, &o, &t);
+            assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{path}: {r:?}");
+            assert_eq!(super::refuse_misplaced(lang, src, &opts, r.clone()), r);
         }
     }
 

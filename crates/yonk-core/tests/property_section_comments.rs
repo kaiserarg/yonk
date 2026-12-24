@@ -755,6 +755,69 @@ fn header_comment_deleted_by_one_side_and_moved_by_the_other_conflicts() {
     }
 }
 
+/// Base `a X X+ b` (`X+` is `X` plus a second line), ours `a o X Y+ d b`
+/// (`X+` changed by `edit`) and theirs `a X t X+ b`.
+fn addition_between_look_alikes(edit: impl Fn(&mut Item)) -> [Vec<Item>; 3] {
+    let [a, b, o, d, t] = ["a", "b", "o", "d", "t"].map(|id| Item::def(id, false));
+    let [x, plus] = [false, true].map(|two| Item::comment(&format!("c{two}"), 0, two));
+    let mut edited = plus.clone();
+    edit(&mut edited);
+    [
+        vec![a.clone(), x.clone(), plus.clone(), b.clone()],
+        vec![a.clone(), o, x.clone(), edited, d, b.clone()],
+        vec![a, x, t, plus, b],
+    ]
+}
+
+/// `t` landed above `X` (bead yonk-nrtxs).
+#[test]
+#[ignore = "yonk-nrtxs: merge.rs must call comments::refuse_misplaced"]
+fn addition_between_look_alikes_conflicts_when_the_second_is_retitled() {
+    let [base, ours, theirs] = addition_between_look_alikes(|x| x.edit('o'));
+    assert_header_conflict(&base, [&ours, &theirs]);
+}
+
+/// With its first line kept, the second comment still shows where `t` goes.
+#[test]
+fn addition_between_look_alikes_stays_when_the_second_keeps_its_title() {
+    let versions = addition_between_look_alikes(|x| {
+        if let Body::Comment(lines) = &mut x.body {
+            lines[1] = "edited helpers".into();
+        }
+    });
+    for path in PATHS {
+        let [b, o, t] = versions.each_ref().map(|v| render(path, false, v));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            let Some(merged) = merge(path, &b, o, t) else {
+                continue;
+            };
+            let out = blocks(&merged);
+            let at = |x: &Item| out.iter().position(|y| *y == x.render(path));
+            let order = [&versions[1][2], &versions[2][2], &versions[1][3]].map(at);
+            assert!(
+                order[0].is_some() && order.is_sorted(),
+                "{path}: {merged:?}"
+            );
+        }
+    }
+}
+
+/// Base `a X X b`, ours `a o X p X q b`, theirs `a X t X b`: `t` landed above
+/// both `X` (bead yonk-nrtxs).
+#[test]
+#[ignore = "yonk-nrtxs: merge.rs must call comments::refuse_misplaced"]
+fn addition_between_equal_comments_conflicts() {
+    let [a, b, o, p, q, t] = ["a", "b", "o", "p", "q", "t"].map(|id| Item::def(id, false));
+    let [x, y] = ["c0", "c1"].map(|id| Item::comment(id, 0, false));
+    assert_header_conflict(
+        &[a.clone(), x.clone(), y.clone(), b.clone()],
+        [
+            &[a.clone(), o, x.clone(), p, y.clone(), q, b.clone()],
+            &[a, x, t, y, b],
+        ],
+    );
+}
+
 /// A base file with the index of a comment that follows a definition, and
 /// may be the last item.
 fn interior_comment() -> impl Strategy<Value = (bool, Vec<Item>, usize)> {
