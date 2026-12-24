@@ -37,7 +37,10 @@
 //! that conflicts here, read from the driver's cross-file record
 //! (`.git/yonk/merge-run`, bead yonk-slg.60) when it belongs to the merge in
 //! progress. A linked file may have merged cleanly, so resolving this
-//! conflict can break it; review both together.
+//! conflict can break it; review both together. Rival tests (bead
+//! yonk-s7emb) are listed the same way: a test from each side, in one test
+//! file, that both use an entity that conflicts here, so they may expect
+//! opposite behaviour of it.
 //!
 //! Writing a packet must never change a merge: the driver calls
 //! [`after_merge`] only after the result is written, every failure is a
@@ -50,7 +53,7 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
-use yonk_core::checks::crossfile_conflicts::{Link, RunLog};
+use yonk_core::checks::crossfile_conflicts::{Link, RivalTests, RunLog};
 use yonk_core::line::{DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use yonk_core::packet as core_packet;
 use yonk_core::provenance::{self, Decision, Trace};
@@ -701,6 +704,12 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
             .map(|l| l.links_to(&p.path))
             .unwrap_or_default()
     };
+    let rivals = |p: &Packet| -> Vec<(&str, &RivalTests)> {
+        run_log
+            .as_ref()
+            .map(|l| l.rivals_to(&p.path))
+            .unwrap_or_default()
+    };
     if let Some(max) = args.max_bytes {
         for (_, p) in &mut open {
             p.trim(max);
@@ -728,6 +737,7 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
                             .collect();
                     obj.insert("ids".into(), Value::Object(ids));
                     obj.insert("linked".into(), links_json(&linked(p)));
+                    obj.insert("rival_tests".into(), rivals_json(&rivals(p)));
                 }
                 v
             })
@@ -744,7 +754,7 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
             if i > 0 {
                 out.push('\n');
             }
-            show(&mut out, p, &display(file), &linked(p));
+            show(&mut out, p, &display(file), &linked(p), &rivals(p));
         }
         print!("{out}");
     } else {
@@ -763,6 +773,9 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
             }
             for l in linked(p) {
                 println!("  {}", link_line(l));
+            }
+            for (path, r) in rivals(p) {
+                println!("  {}", rival_line(path, r));
             }
         }
     }
@@ -828,9 +841,38 @@ fn links_json(links: &[&Link]) -> Value {
     )
 }
 
+/// One rival pair of the test file `path`, as `yonk conflicts` prints it.
+fn rival_line(path: &str, pair: &RivalTests) -> String {
+    format!("rival tests: {}", pair.message(path))
+}
+
+/// The `rival_tests` field of a packet in `yonk conflicts --json`.
+fn rivals_json(rivals: &[(&str, &RivalTests)]) -> Value {
+    Value::Array(
+        rivals
+            .iter()
+            .map(|(path, r)| {
+                json!({
+                    "path": path,
+                    "block": r.block,
+                    "ours": r.ours,
+                    "theirs": r.theirs,
+                    "entity": r.entity,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// One packet in full, for `yonk conflicts <path>`: the file, both sides'
 /// intent, the conflicted entities, then each conflict block's sides.
-fn show(out: &mut String, p: &Packet, packet_file: &str, linked: &[&Link]) {
+fn show(
+    out: &mut String,
+    p: &Packet,
+    packet_file: &str,
+    linked: &[&Link],
+    rivals: &[(&str, &RivalTests)],
+) {
     use std::fmt::Write as _;
     let or_none = |s: &Option<String>| s.clone().unwrap_or_else(|| "(unknown)".into());
     let _ = writeln!(out, "{}  (packet {packet_file})", p.path);
@@ -862,6 +904,9 @@ fn show(out: &mut String, p: &Packet, packet_file: &str, linked: &[&Link]) {
             };
             let _ = writeln!(out, "  {} uses `{}` ({how})", l.path, l.entity);
         }
+    }
+    for (path, r) in rivals {
+        let _ = writeln!(out, "  {}", rival_line(path, r));
     }
     let ids = crate::resolve::short_ids(&p.conflicts);
     if !ids.is_empty() {
@@ -1110,14 +1155,53 @@ mod tests {
             core_of("x\n"),
         );
         let mut out = String::new();
-        show(&mut out, &p, "pkt", &[&clean]);
+        show(&mut out, &p, "pkt", &[&clean], &[]);
         assert!(
             out.contains("linked files (their new code uses an entity that conflicts here)\n  b_test.go uses `Parse` (merged cleanly)\n"),
             "{out}"
         );
         let mut none = String::new();
-        show(&mut none, &p, "pkt", &[]);
+        show(&mut none, &p, "pkt", &[], &[]);
         assert!(!none.contains("linked"), "{none}");
+    }
+
+    #[test]
+    fn rival_tests_are_listed_shown_and_in_json() {
+        let pair = RivalTests {
+            block: "clear".into(),
+            ours: "keeps\t\"é\"".into(),
+            theirs: "drops \\d".into(),
+            conflict: "lib/a.js".into(),
+            entity: "res.clear".into(),
+        };
+        let rivals = [("test/a.js", &pair)];
+        let line = rival_line("test/a.js", &pair);
+        assert_eq!(line, format!("rival tests: {}", pair.message("test/a.js")));
+        assert_eq!(
+            rivals_json(&rivals),
+            json!([{
+                "path": "test/a.js",
+                "block": "clear",
+                "ours": "keeps\t\"é\"",
+                "theirs": "drops \\d",
+                "entity": "res.clear",
+            }])
+        );
+        assert_eq!(rivals_json(&[]), json!([]));
+        let p = build(
+            "lib/a.js",
+            "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n",
+            &Trace::default(),
+            7,
+            Intent::default(),
+            core_of("x\n"),
+        );
+        let mut out = String::new();
+        show(&mut out, &p, "pkt", &[], &rivals);
+        assert!(out.contains(&format!("\n  {line}\n")), "{out}");
+        let mut none = String::new();
+        show(&mut none, &p, "pkt", &[], &[]);
+        assert!(!none.contains("rival"), "{none}");
     }
 
     #[test]
@@ -1286,7 +1370,7 @@ mod tests {
             findings: 1,
         };
         let mut out = String::new();
-        show(&mut out, &p, "pkt", &[]);
+        show(&mut out, &p, "pkt", &[], &[]);
         let want = format!(
             "trimmed to fit: {} caller(s), 1 finding(s) left out\n",
             usize::MAX
@@ -2138,7 +2222,7 @@ mod packet_property {
     /// What `show` prints for `p`.
     fn shown(p: &Packet) -> String {
         let mut out = String::new();
-        show(&mut out, p, "pkt", &[]);
+        show(&mut out, p, "pkt", &[], &[]);
         out
     }
 

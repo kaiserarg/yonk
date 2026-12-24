@@ -10,8 +10,8 @@
 //! - added on one side, or on both sides with the same text: kept once;
 //! - changed on one side only: that side's text;
 //! - deleted on one side and unchanged on the other: dropped;
-//! - a TS/JS `import { ... } from "m"` that both sides edited: its names are
-//!   merged as a set in turn (see `NameMerge`);
+//! - a TS/JS `import { ... } from "m"` or Python `from m import ...` that both
+//!   sides edited: its names are merged as a set in turn (see `NameMerge`);
 //! - any other change (or deletion) on both sides, differently: not safe,
 //!   `None`.
 //!
@@ -27,9 +27,10 @@
 //! imports and Ecma side-effect imports disable sorted placement.
 //!
 //! Anything that is not clearly safe returns `None`, so the caller keeps the
-//! line merge: a statement edited on both sides in more than its TS/JS names,
-//! a name that was dropped, added or bound anew on one side and is used in
-//! the other's new code, a multi-line statement that does not split cleanly,
+//! line merge: a statement edited on both sides in more than its TS/JS or
+//! Python names, such an edit in a Python file with a star import, a name that
+//! was dropped, added or bound anew on one side and is used in the other's new
+//! code, a multi-line statement that does not split cleanly,
 //! blank lines or comments between statements that differ between versions,
 //! code between statements, a Go `import (...)` group that was opened, closed
 //! or split differently, a block comment, a duplicate key, a changed `__future__` import, two statements in the
@@ -114,12 +115,16 @@ pub fn merge_imports(
             ts
         } else if bs == ts {
             os
-        } else if let (Syntax::Ecma, Some(bs), Some(os), Some(ts)) = (syn, bs, os, ts) {
-            let names = NameMerge::new(bs, os, ts)?;
+        } else if let (true, Some(bs), Some(os), Some(ts)) = (has_names(syn, k), bs, os, ts) {
+            // A star import can silently rebind any merged name.
+            if syn == Syntax::Python && files.iter().any(|f| f.lines().any(imports_star)) {
+                return None;
+            }
+            let names = NameMerge::new(syn, bs, os, ts)?;
             let code = code.get_or_insert_with(|| {
                 let base = code_lines(files[0], &b);
                 [(&o, files[1]), (&t, files[2])]
-                    .map(|(side, file)| SideCode::new(lang, side, [files[0], file], &base))
+                    .map(|(side, file)| SideCode::new((lang, syn), side, [files[0], file], &base))
             });
             if !names.fits(code) {
                 return None;
@@ -299,6 +304,27 @@ pub fn merge_imports(
     Some(out)
 }
 
+/// Whether the statements with this key may list names that merge as a set.
+/// A Python key with ` import ` is one of several `from m` statements (see
+/// `refine_from`): which of them an edit belongs to is a guess.
+fn has_names(syn: Syntax, key: &str) -> bool {
+    match syn {
+        Syntax::Ecma => true,
+        Syntax::Python => key.starts_with("from ") && !key.contains(" import "),
+        Syntax::Go => false,
+    }
+}
+
+/// Whether a Python line may hold a star import: a word `import` before a `*`,
+/// or before a `\` that can hide one on the next line. Strings and comments
+/// count too: a doubt falls back.
+fn imports_star(line: &str) -> bool {
+    line.match_indices("import").any(|(i, word)| {
+        !line[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+            && line[i + word.len()..].trim_start().starts_with(['*', '\\'])
+    })
+}
+
 /// Whether any of `names` occurs as an identifier in a line that the side has
 /// more often than base (a line it added, counted as a multiset so a copied
 /// line counts too). `blocks` and `files` are base's and the side's. Each file
@@ -359,6 +385,7 @@ struct SideCode<'a> {
     /// Every name the side's import block binds.
     bound: HashSet<&'a str>,
     lang: Language,
+    syn: Syntax,
     /// The whole base file and this side's.
     files: [&'a str; 2],
     /// See [`SideCode::changed`]; parsed at most once, and only when needed.
@@ -374,7 +401,12 @@ struct Changed<'a> {
 }
 
 impl<'a> SideCode<'a> {
-    fn new(lang: Language, block: &'a Block<'a>, files: [&'a str; 2], base: &[&'a str]) -> Self {
+    fn new(
+        (lang, syn): (Language, Syntax),
+        block: &'a Block<'a>,
+        files: [&'a str; 2],
+        base: &[&'a str],
+    ) -> Self {
         let [_, file] = files;
         let lines = code_lines(file, block);
         // Every line ends in a newline, so the last one compares like the rest.
@@ -388,6 +420,7 @@ impl<'a> SideCode<'a> {
             lines,
             bound: block.names().into_keys().collect(),
             lang,
+            syn,
             files,
             changed: OnceCell::new(),
         }
@@ -431,29 +464,35 @@ impl<'a> SideCode<'a> {
             .as_deref()
     }
 
+    /// Whether any code of this side uses `name`.
+    fn uses(&self, name: &str) -> bool {
+        used(self.syn, &self.lines, name)
+    }
+
     /// Whether code this side wrote may use `name`: a line it added, or any
     /// line of an entity it added, even one that a line diff matches to a
     /// line of the entity it replaced. With `edits`, any line of an entity
     /// it edited counts too.
     fn new_use(&self, name: &str, edits: bool) -> bool {
-        if !used(&self.lines, name) {
+        if !self.uses(name) {
             return false;
         }
-        used(&self.added, name)
+        used(self.syn, &self.added, name)
             || self.changed().map_or(true, |changed| {
                 changed
                     .iter()
-                    .any(|c| (edits || !c.edited) && uses(Syntax::Ecma, c.text, name))
+                    .any(|c| (edits || !c.edited) && uses(self.syn, c.text, name))
             })
     }
 }
 
-/// Whether any of these TS/JS lines uses `name`.
-fn used(lines: &[&str], name: &str) -> bool {
-    lines.iter().any(|l| uses(Syntax::Ecma, l, name))
+/// Whether any of these lines uses `name`.
+fn used(syn: Syntax, lines: &[&str], name: &str) -> bool {
+    lines.iter().any(|l| uses(syn, l, name))
 }
 
-/// One name of an `import { ... }` list.
+/// One name of an `import { ... }` or `from m import ...` list. Only TS/JS
+/// names can be `typed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Binding<'a> {
     imported: &'a str,
@@ -493,21 +532,71 @@ impl<'a> Binding<'a> {
     }
 }
 
-/// An `import { ... } from "m"` statement split at its braces.
+/// An `import { ... } from "m"` statement split at its braces, or a Python
+/// `from m import ...` split at its parentheses or, without them, at the ends
+/// of its names.
 struct NamedList<'a> {
     head: &'a str,
+    /// What is written around the names: braces, parentheses or nothing.
+    brackets: (&'static str, &'static str),
     inner: &'a str,
     tail: &'a str,
     items: Vec<Binding<'a>>,
 }
 
 impl<'a> NamedList<'a> {
-    fn parse(text: &'a str) -> Option<Self> {
+    fn parse(syn: Syntax, text: &'a str) -> Option<Self> {
+        match syn {
+            Syntax::Ecma => Self::parse_ecma(text),
+            Syntax::Python => Self::parse_python(text),
+            Syntax::Go => None,
+        }
+    }
+
+    fn parse_ecma(text: &'a str) -> Option<Self> {
         let (head, rest) = text.split_once('{')?;
         let (inner, tail) = rest.rsplit_once('}')?;
         if head.contains(['"', '\'']) || inner.contains("//") {
             return None;
         }
+        Self::with_items(head, ("{", "}"), inner, tail)
+    }
+
+    fn parse_python(text: &'a str) -> Option<Self> {
+        // Look past `from `: the module may be called `importlib`.
+        let (module, names) = text.strip_prefix("from ")?.split_once(" import")?;
+        if module.trim() == "__future__" || !names.starts_with([' ', '(']) {
+            return None;
+        }
+        let names = names.trim_start_matches(' ');
+        let head = text.strip_suffix(names)?;
+        let (brackets, inner, tail) = if let Some(rest) = names.strip_prefix('(') {
+            // A `)` in a comment between the names leaves its `#` in `inner`.
+            let (inner, tail) = rest.split_once(')')?;
+            (("(", ")"), inner, tail)
+        } else {
+            let code = names.split(['#', '\r', '\n']).next()?.trim_end();
+            if code.is_empty() || code.ends_with(',') {
+                return None;
+            }
+            (("", ""), code, names.strip_prefix(code)?)
+        };
+        let after = tail.trim();
+        if inner.contains(['#', '\\', ';', '*', '('])
+            || !(after.is_empty() || after.starts_with('#'))
+        {
+            return None;
+        }
+        // `type a` is no Python.
+        Self::with_items(head, brackets, inner, tail).filter(|l| l.items.iter().all(|i| !i.typed))
+    }
+
+    fn with_items(
+        head: &'a str,
+        brackets: (&'static str, &'static str),
+        inner: &'a str,
+        tail: &'a str,
+    ) -> Option<Self> {
         let mut parts: Vec<&str> = inner.split(',').collect();
         if parts.last().is_some_and(|p| p.trim().is_empty()) {
             parts.pop();
@@ -518,6 +607,7 @@ impl<'a> NamedList<'a> {
             .collect::<Option<_>>()?;
         distinct_locals(&items).then_some(Self {
             head,
+            brackets,
             inner,
             tail,
             items,
@@ -549,8 +639,9 @@ fn distinct_locals(items: &[Binding]) -> bool {
     items.iter().all(|i| seen.insert(i.local))
 }
 
-/// How a list is written between its braces: what follows `{`, separates two
-/// names, and precedes `}`, and whether the last name has a comma.
+/// How a list is written between its brackets: what follows the opening one,
+/// separates two names, and precedes the closing one, and whether the last
+/// name has a comma.
 struct Layout<'a> {
     open: String,
     separator: String,
@@ -561,7 +652,7 @@ struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     /// All names on one line, or each on its own line with one indent and the
-    /// closing brace at the start of a line. `None` for anything else.
+    /// closing bracket at the start of a line. `None` for anything else.
     fn of(inner: &'a str) -> Option<Self> {
         let comma = inner.trim_end().ends_with(',');
         if !inner.contains(['\n', '\r']) {
@@ -603,9 +694,9 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// The names of one `import { ... } from "m"` statement that both sides
-/// edited, merged as a set: each imported name goes with the side that
-/// changed how it is bound (added, dropped, aliased, made a `type`).
+/// The names of one `import { ... } from "m"` or `from m import ...` statement
+/// that both sides edited, merged as a set: each imported name goes with the
+/// side that changed how it is bound (added, dropped, aliased, made a `type`).
 struct NameMerge<'a> {
     text: String,
     base: Vec<Binding<'a>>,
@@ -617,10 +708,10 @@ impl<'a> NameMerge<'a> {
     /// `None` when the statement differs in more than its names, a name
     /// changed differently on both sides, or the list has comments or an
     /// unusual layout.
-    fn new(base: &'a str, ours: &'a str, theirs: &'a str) -> Option<Self> {
-        let b = NamedList::parse(base)?;
-        let o = NamedList::parse(ours)?;
-        let t = NamedList::parse(theirs)?;
+    fn new(syn: Syntax, base: &'a str, ours: &'a str, theirs: &'a str) -> Option<Self> {
+        let b = NamedList::parse(syn, base)?;
+        let o = NamedList::parse(syn, ours)?;
+        let t = NamedList::parse(syn, theirs)?;
         if [&o, &t]
             .iter()
             .any(|side| side.head != b.head || side.tail != b.tail)
@@ -688,14 +779,16 @@ impl<'a> NameMerge<'a> {
 
         // Read both layouts before choosing, so the sides can be swapped.
         let (ol, tl) = (Layout::of(o.inner)?, Layout::of(t.inner)?);
-        let layout = if tl.multi_line && !ol.multi_line {
-            tl
+        // A layout only fits its own brackets: Python needs parentheses around
+        // several lines.
+        let (layout, (open, close)) = if tl.multi_line && !ol.multi_line {
+            (tl, t.brackets)
         } else {
-            ol
+            (ol, o.brackets)
         };
         let names: Vec<String> = result.iter().map(Binding::render).collect();
         let text = format!(
-            "{}{{{}{}{}{}}}{}",
+            "{}{open}{}{}{}{}{close}{}",
             o.head,
             layout.open,
             names.join(&layout.separator),
@@ -732,7 +825,7 @@ impl<'a> NameMerge<'a> {
             let left_behind = self
                 .base
                 .iter()
-                .any(|i| !code.bound.contains(i.local) && used(&code.lines, i.local));
+                .any(|i| !code.bound.contains(i.local) && code.uses(i.local));
             !rebound && !left_behind
         })
     }
@@ -1790,8 +1883,8 @@ mod tests {
              "package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n)\n",
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)\n",
              Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"sort\"\n)\n")),
-            // Both sides edit the same import differently: TS/JS names merge
-            // as a set, the rest is a conflict.
+            // Both sides edit the same import differently: TS/JS and Python
+            // names merge as a set, a Go alias is a conflict.
             ("ts edit both", "a.ts",
              "import { a } from \"./a\";\nimport b from \"./b\";\n",
              "import { a, x } from \"./a\";\nimport b from \"./b\";\n",
@@ -1801,7 +1894,7 @@ mod tests {
              "import os\nfrom typing import Any\n",
              "import os\nfrom typing import Any, Dict\n",
              "import os\nfrom typing import Any, List\n",
-             Conflict),
+             Clean("import os\nfrom typing import Any, Dict, List\n")),
             ("go edit both", "a.go",
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n",
              "package p\n\nimport (\n\t\"fmt\"\n\tx \"os\"\n)\n",
@@ -1933,8 +2026,8 @@ mod tests {
         let r = merge(
             "a.py",
             "from typing import Any\n\n\ndef f():\n    return 1\n",
-            "from typing import Any, Dict\n\n\ndef f():\n    return 2\n",
-            "from typing import Any, List\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 3\n",
+            "from typing import Any as A\n\n\ndef f():\n    return 2\n",
+            "from typing import Any as B\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 3\n",
         );
         assert!(r.outcome.conflicts() > 0, "{:?}", r.outcome);
         assert_eq!(r.import_sets, 0);

@@ -1310,6 +1310,63 @@ const FIX_EXTRA: &str =
 /// A new caller the rename can't be replayed onto: a parameter shadows `foo`.
 const FIX_SHADOWED: &str = "import { foo } from './lib';\n\nexport function extra() {\n  return foo(2);\n}\n\nfunction g(foo: number) {\n  return foo;\n}\n";
 
+/// `yonk conflicts --json` with a rival pair (bead yonk-s7emb) from a real
+/// `git merge`: only git sets the variables the driver's record needs.
+#[test]
+fn conflicts_json_with_rival_tests_matches_schema() {
+    let repo = Repo::named("rivals");
+    let driver = format!(
+        "'{}' merge --marker-size %L %O %A %B %P",
+        env!("CARGO_BIN_EXE_yonk").replace('\\', "/")
+    );
+    repo.git(&["config", "merge.yonk.driver", &driver]);
+    repo.write(".gitattributes", "*.js merge=yonk\n");
+    let write = |ret: &str, case: &str| {
+        repo.write(
+            "lib/a.js",
+            &format!("function parse(s) {{\n  return {ret}\n}}\n"),
+        );
+        repo.write(
+            "test/a.js",
+            &format!(
+                "describe('parse', () => {{\n  it('runs', () => {{\n    noop()\n  }})\n{case}}})\n"
+            ),
+        );
+    };
+    let case = |title: &str, n: u8| format!("\n  it('{title}', () => {{\n    parse({n})\n  }})\n");
+    write("0", "");
+    repo.commit("base");
+    repo.git(&["checkout", "-q", "-b", "theirs"]);
+    write("2", &case("drops", 2));
+    repo.commit("theirs");
+    repo.git(&["checkout", "-q", "main"]);
+    write("1", &case("keeps", 1));
+    repo.commit("ours");
+    let out = repo
+        .cmd("git")
+        .args(["merge", "--no-edit", "theirs"])
+        .output()
+        .expect("run git");
+    assert_eq!(out.status.code(), Some(1), "the merge must conflict");
+
+    let doc: Value = serde_json::from_slice(&repo.yonk(&["conflicts", "--json"]).stdout).unwrap();
+    let schema = &schemas()["conflicts"];
+    assert_eq!(errors(schema, &doc), Vec::<String>::new(), "{doc}");
+    let packets = doc["packets"].as_array().unwrap();
+    let packet = packets.iter().find(|p| p["path"] == "lib/a.js").unwrap();
+    assert_eq!(
+        packet["rival_tests"],
+        json!([{
+            "path": "test/a.js",
+            "block": "parse",
+            "ours": "keeps",
+            "theirs": "drops",
+            "entity": "parse",
+        }]),
+        "{doc}"
+    );
+}
+
 /// `feature` adds `extra` as src/extra.ts; `main` renames `foo` to `bar`
 /// with `yonk refactor --commit` (recording the trailer); `feature` is then
 /// rebased onto it, which leaves the new caller stale.

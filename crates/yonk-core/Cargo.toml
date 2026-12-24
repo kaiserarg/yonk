@@ -55,6 +55,11 @@ path = "tests/property.rs"
 name = "property_packs"
 path = "tests/property_packs.rs"
 
+# Checks that its process leaves no queue files in the temp dir.
+[[test]]
+name = "property_queue_git"
+path = "tests/property_queue_git.rs"
+
 [[test]]
 name = "scenario_matrix"
 path = "tests/scenario_matrix.rs"
