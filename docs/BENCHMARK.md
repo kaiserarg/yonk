@@ -121,6 +121,63 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2026-12-24: peak memory of `yonk bench` on BerriAI/litellm (bead yonk-zpiqo)
+
+The [2026-12-23 agent-PR run](#2026-12-23-git-yonk-weave-and-mergiraf-on-agent-pr-pairs-bead-yonk-9pd6z)
+left this repo out: `yonk bench` was killed above 7 GB, in Yonk's step and in
+weave's. Both steps now finish on all 18 landed merges and all 80 pairs, and
+the largest process peaks at **1.1 GiB**.
+
+| Entries | Tool | Peak of `yonk bench` (MiB) | Peak of the whole tree (MiB) | Time (s) | Status |
+|---|---|--:|--:|--:|---|
+| 18 landed merges | Yonk | 21 | 371 | 22 | ok |
+| 18 landed merges | weave 0.7.1 | 22 | 315 | 23 | ok |
+| 80 pairs | Yonk | 1,116 | 1,328 | 1,096 | ok |
+| 80 pairs | weave 0.7.1 | 1,136 | 1,295 | 1,026 | ok |
+
+- **Peak of `yonk bench`**: the kernel's high-water mark (`VmHWM`) of that one
+  process. In weave's step it is still Yonk's own process: the replay and the
+  checks on the result, not weave-driver.
+- **Peak of the whole tree**: the largest sum of resident memory over
+  `yonk bench` and everything it started (git, the drivers) in one poll.
+
+Setup: release build of `7bcd381` (`yonk 0.0.1`), weave-driver 0.7.1 (the release
+binary), git 2.43.0, `--jobs 2` as in the killed run, on a Linux machine with
+4 CPUs and 15 GiB of memory and nothing else heavy running. The build has
+the memory bound of #292, which the killed run's (`2cb51cca`) did not.
+
+Merge results, **not checked by hand**: git leaves 0 files conflicted on the
+landed merges and 32 on the pairs, as the corpus records. On the pairs Yonk
+removes 12 of the 32 and adds 3; weave removes 7 and adds 3. On the landed
+merges both remove and add 0. `yonk check` flags none of the removals
+(`false_clean_suspects` is empty in all four files), but a removed conflict is
+not proof of a correct merge. These numbers are not part of the 2026-12-23 totals.
+
+Limits:
+
+- One run per step, so there is no spread. The earlier peak is only known as
+  "more than 7 GB", so there is no exact ratio either.
+- Memory is polled every 0.2 s. Growth of `yonk bench` after the last poll and
+  a child that lives between two polls are missed.
+- The tree sum counts pages shared by several processes once per process.
+- The times include git checkouts and compare the steps, not the merge tools.
+
+The data is in `bench/runs/20261224T034615Z-litellm-memory/`, with local paths
+replaced by `WORK`, `REPO` and `PATH`; `bench/runs/test_peak_memory.py` checks
+the table against it. To run it again, for each REPO of `BerriAI/litellm` and
+`BerriAI/litellm+pairs` (needs network, about 40 minutes in all):
+
+```bash
+R=bench/runs/agent_pairs_replay.py
+python3 -I $R corpus --out WORK/corpus.toml
+python3 -I $R prepare --config WORK/corpus.toml --work WORK --only REPO
+python3 -I bench/runs/peak_memory.py --out WORK/SLUG.peak.json -- \
+  bash bench/run.sh --config WORK/corpus.toml --only REPO --filter blob:none --jobs 2 --why \
+  --tools git,yonk,weave --yonk target/release/yonk --weave PATH/weave-driver \
+  --work WORK --out WORK/SLUG.out.json --markdown WORK/SLUG.out.md
+python3 -I $R strip WORK   # nobody made the pair merges, so drop the comparison with a human
+```
+
 ## 2026-12-23: agent PRs restacked over the absorbed parent tip (bead yonk-luig)
 
 All 26 files git conflicts on in the agent-PR corpus are in 5 PRs stacked on
@@ -223,7 +280,8 @@ They came last in the queue, before any of their results were known.
 grafana has the landed-merge conflicts this run lacks (the 2026-12-14
 agent-PR sections have them). BerriAI/litellm did start: `yonk bench` needs
 more than 7 GB on some of its pairs, and was killed for lack of memory in
-Yonk's step and in weave's. No number here contains a partial repo.
+Yonk's step and in weave's. A [later rerun](#2026-12-24-peak-memory-of-yonk-bench-on-berriailitellm-bead-yonk-zpiqo)
+of it finished and has its peak memory. No number here contains a partial repo.
 
 Setup: release build of `main` at `2cb51cca` (`yonk 0.0.1`), weave-driver 0.7.1
 and mergiraf 0.20.0 (both the latest release on 2026-12-23), git 2.43. A pair

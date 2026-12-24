@@ -1,0 +1,1 @@
+[{"name": "git", "status": "ok", "driver": null, "version": "git version 2.43.0", "note": null}, {"name": "yonk", "status": "ok", "driver": null, "version": "yonk 0.0.1", "note": null}, {"name": "weave", "status": "ok", "driver": "'PATH/weave-driver' %O %A %B %L %P", "version": "weave-driver 0.7.1", "note": null}]

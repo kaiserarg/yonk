@@ -1,0 +1,70 @@
+{
+ "command": [
+  "bash",
+  "bench/run.sh",
+  "--config",
+  "WORK/corpus.toml",
+  "--only",
+  "BerriAI/litellm",
+  "--filter",
+  "blob:none",
+  "--jobs",
+  "2",
+  "--why",
+  "--tools",
+  "git,yonk,weave",
+  "--yonk",
+  "target/release/yonk",
+  "--weave",
+  "PATH/weave-driver",
+  "--work",
+  "WORK",
+  "--out",
+  "WORK/BerriAI-litellm.out.json",
+  "--markdown",
+  "WORK/BerriAI-litellm.out.md"
+ ],
+ "exit_code": 0,
+ "interval": 0.2,
+ "processes": [
+  {
+   "tool": "yonk",
+   "argv": [
+    "REPO/target/release/yonk",
+    "bench",
+    "--json",
+    "--limit",
+    "18",
+    "--merges",
+    "WORK/BerriAI-litellm.merges.txt",
+    "--jobs",
+    "2",
+    "--why"
+   ],
+   "cwd": "WORK/repos/BerriAI-litellm",
+   "peak_rss_kb": 21656,
+   "peak_tree_rss_kb": 379624,
+   "seconds": 21.6
+  },
+  {
+   "tool": "weave",
+   "argv": [
+    "REPO/target/release/yonk",
+    "bench",
+    "--json",
+    "--limit",
+    "18",
+    "--merges",
+    "WORK/BerriAI-litellm.merges.txt",
+    "--jobs",
+    "2",
+    "--driver",
+    "'PATH/weave-driver' %O %A %B %L %P"
+   ],
+   "cwd": "WORK/repos/BerriAI-litellm",
+   "peak_rss_kb": 22580,
+   "peak_tree_rss_kb": 322808,
+   "seconds": 23.0
+  }
+ ]
+}
