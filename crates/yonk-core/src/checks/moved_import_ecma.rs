@@ -4,6 +4,10 @@
 //! place. The name still exists in the merge, so it does not count as deleted,
 //! but the import no longer resolves (bead yonk-1lp83.24.1).
 //!
+//! The same goes for a declaration that stays in the module and only loses its
+//! `export` keyword (bead yonk-dxtzz). Dropping a name from an `export { h }`
+//! list is not reported.
+//!
 //! Only top-level `import` and `export` statements are read, and only relative
 //! paths that name exactly one file of the merge are followed. Path aliases
 //! are not: the resolver for them (`refactor::Project::ts_resolve`) needs a
@@ -50,6 +54,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 struct Exports<'s> {
     /// Each exported name with its local name, where that is known.
     names: HashMap<&'s str, Option<&'s str>>,
+    /// The names exported by their own declaration (`export function h`), not
+    /// by a list or as the default.
+    declared: HashSet<&'s str>,
     /// Whether some exports could not be read, so that others may exist.
     incomplete: bool,
 }
@@ -57,8 +64,8 @@ struct Exports<'s> {
 impl<'s> Exports<'s> {
     fn unknown() -> Self {
         Exports {
-            names: HashMap::new(),
             incomplete: true,
+            ..Exports::default()
         }
     }
 
@@ -146,6 +153,7 @@ impl<'s> Exports<'s> {
             | "enum_declaration" => {
                 let name = export_name(declaration.child_by_field_name("name")?, src)?;
                 self.names.insert(name, Some(name));
+                self.declared.insert(name);
             }
             "lexical_declaration" | "variable_declaration" => {
                 for declarator in children(declaration) {
@@ -154,6 +162,7 @@ impl<'s> Exports<'s> {
                         .filter(|n| n.kind() == "identifier")?;
                     let name = export_name(name, src)?;
                     self.names.insert(name, Some(name));
+                    self.declared.insert(name);
                 }
             }
             "ambient_declaration" => {
@@ -172,6 +181,11 @@ impl<'s> Exports<'s> {
 
     fn has(&self, name: &str) -> bool {
         self.names.contains_key(name)
+    }
+
+    /// Whether the module's own `local` is exported, under any name.
+    fn exports_local(&self, local: &str) -> bool {
+        self.names.values().any(|l| *l == Some(local))
     }
 
     /// Whether it is certain that `name` is not exported.
@@ -390,7 +404,7 @@ impl<'s> World<'_, 's> {
 
     /// The symbol and message for an import of `name` that the other side
     /// added from `home`. `None` unless `side` certainly took the name away
-    /// and the merge has it elsewhere.
+    /// and the merge has it elsewhere, or in `home` but not exported.
     fn explain(
         &self,
         home: &Module<'_, 's>,
@@ -425,9 +439,22 @@ impl<'s> World<'_, 's> {
             );
             return Some((symbol, message));
         }
-        // Still there under another name, or no longer exported: not moved.
+        // Still there, so not moved: its declaration lost the `export`, or it
+        // is exported under another name, or only a member has that name.
+        // `defs` has full names, so a method `K.h` is no `h` there.
         if home.file.simple[MERGED].contains(symbol) {
-            return None;
+            let hidden = |v: usize| {
+                home.file.defs[v].contains_key(symbol) && !home.exports(v).exports_local(symbol)
+            };
+            let dropped =
+                name != DEFAULT && base.declared.contains(name) && hidden(x) && hidden(MERGED);
+            return dropped.then(|| {
+                let message = format!(
+                    "{by} stopped exporting `{symbol}` from `{path}`, but {other} added an \
+                     import of it"
+                );
+                (symbol, message)
+            });
         }
         let gained = |m: &Module| {
             let default = |v: usize| m.exports(v).names.get(DEFAULT) == Some(&Some(symbol));
