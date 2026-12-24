@@ -1,6 +1,6 @@
 //! TypeScript / JavaScript: Vitest and Jest test discovery, ES module and
 //! CommonJS imports, relative specifier resolution (`ecma_resolve.rs` resolves
-//! the names of workspace packages).
+//! the names of workspace packages, and aliases).
 
 use super::ecma_config::{self, ConfigRef, Rules};
 use super::ecma_resolve::Packages;
@@ -125,26 +125,30 @@ pub(super) fn has_test_marker(path: &str) -> bool {
             .any(|p| *p == "test" || *p == "spec")
 }
 
-/// The files `spec`, written in `from`, names: a relative path, or a package
-/// of this repo by its name.
+/// The files `spec`, written in `from`, names: a relative path, a package of
+/// this repo by its name, or an alias.
 fn resolve(
     spec: &str,
     from: &str,
     packages: &Packages,
     exists: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
+    let mut files = packages.resolve_from(spec, from, exists);
     if is_relative(spec) {
-        resolve_relative(spec, from, exists).into_iter().collect()
-    } else {
-        packages.resolve(spec, exists)
+        files.extend(resolve_relative(spec, from, exists).filter(|f| !files.contains(f)));
     }
+    files
 }
 
 pub(super) fn is_relative(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == ".."
 }
 
-fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+pub(super) fn resolve_relative(
+    spec: &str,
+    from: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
     let base = normalize(&join(parent(from), spec))?;
     candidates(&base).into_iter().find(|c| exists(c))
 }

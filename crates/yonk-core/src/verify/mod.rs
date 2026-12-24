@@ -745,6 +745,7 @@ impl TestMap {
             });
             self.naming_removed(&removed, &mut seeds);
         }
+        self.ecma_packages.keep_reached(&mut seeds);
         seeds
     }
 

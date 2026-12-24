@@ -79,8 +79,16 @@ impl Project {
     /// matches none. As in tsc, a matched pattern whose substitutions are
     /// all missing does not fall back to `baseUrl`.
     pub(crate) fn ts_resolve(&self, importer: &str, spec: &str) -> Option<String> {
-        let tc = self.tsconfig_for(importer)?;
         let exists = |cand: &String| self.ecma_modules.contains(module_key(cand));
+        self.ts_targets(importer, spec).into_iter().find(exists)
+    }
+
+    /// The paths [`Project::ts_resolve`] tries, in order, whether they exist
+    /// or not: a caller that knows other files than modules checks them.
+    pub(crate) fn ts_targets(&self, importer: &str, spec: &str) -> Vec<String> {
+        let Some(tc) = self.tsconfig_for(importer) else {
+            return Vec::new();
+        };
         // TypeScript picks the matching pattern with the longest prefix
         // (an exact pattern beats every wildcard).
         let mut best: Option<(usize, &str, &[tsconfig::Substitution])> = None;
@@ -106,10 +114,16 @@ impl Project {
             return subs
                 .iter()
                 .filter_map(|(root, s)| join(root, &s.replacen('*', star, 1)))
-                .find(exists);
+                .collect();
         }
-        let base = tc.base_url.as_deref()?;
-        join(base, spec).filter(exists)
+        let base = tc.base_url.as_deref();
+        base.and_then(|b| join(b, spec)).into_iter().collect()
+    }
+
+    /// Whether the config at `path` was loaded: it parses, and its
+    /// `extends` chain ends.
+    pub(crate) fn has_tsconfig(&self, path: &str) -> bool {
+        self.tsconfigs.iter().any(|tc| tc.path == path)
     }
 
     /// The config tsc would use for the importer: the nearest

@@ -9,6 +9,10 @@
 //! `module.exports` changed after it is set, a glob this dialect can't model)
 //! makes the config [`Rules::Unknown`] and the caller keeps its old, wider text
 //! match.
+//!
+//! [`aliases`] reads the import aliases of the same configs for
+//! `ecma_resolve.rs`, on its own: a config whose globs are literal may
+//! compute its aliases, and the other way round.
 
 use super::ecma_glob::Glob;
 use serde_json::Value as Json;
@@ -476,6 +480,328 @@ fn jest(config: &Val) -> Option<Vec<Project>> {
         include,
         exclude: Vec::new(),
     }])
+}
+
+/// The import aliases one runner config sets (`resolve.alias`, `test.alias`,
+/// `moduleNameMapper`), of all its inline projects.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Aliases {
+    pub(super) entries: Vec<Alias>,
+    /// The config may set aliases that aren't in `entries`: it is computed,
+    /// or uses a pattern we don't model.
+    pub(super) unreadable: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Alias {
+    find: Find,
+    /// What replaces the match, in the order tried. A leading `/` stands for
+    /// the config's directory. `None` when computed.
+    targets: Option<Vec<String>>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Find {
+    /// Vite: this specifier, or one that goes on after it with a `/`.
+    Prefix(String),
+    /// Jest: `^pre(.*)post$`, the anchors and the group optional.
+    Regex {
+        start: bool,
+        pre: String,
+        /// The group and what follows it; the group is `(.+)` if set.
+        group: Option<(bool, String)>,
+        end: bool,
+    },
+}
+
+impl Alias {
+    /// `None` if the alias doesn't match `spec`, `Some(None)` if it does but
+    /// its target is computed, else what `spec` becomes.
+    pub(super) fn apply(&self, spec: &str) -> Option<Option<Vec<String>>> {
+        let rest = match &self.find {
+            Find::Prefix(key) => {
+                let rest = spec.strip_prefix(key.as_str())?;
+                let whole = rest.is_empty() || key.ends_with('/') || rest.starts_with('/');
+                whole.then_some(rest)?
+            }
+            Find::Regex {
+                start,
+                pre,
+                group,
+                end,
+            } => captured(spec, *start, pre, group.as_ref(), *end)?,
+        };
+        let fill = |target: &String| match self.find {
+            Find::Prefix(_) => format!("{target}{rest}"),
+            Find::Regex { .. } => target.replace("$1", rest),
+        };
+        Some(self.targets.as_ref().map(|t| t.iter().map(fill).collect()))
+    }
+}
+
+/// What the group of a [`Find::Regex`] captures in `spec` (`""` without a
+/// group), or `None` if the pattern doesn't match.
+fn captured<'s>(
+    spec: &'s str,
+    start: bool,
+    pre: &str,
+    group: Option<&(bool, String)>,
+    end: bool,
+) -> Option<&'s str> {
+    let Some((plus, post)) = group else {
+        let found = match (start, end) {
+            (true, true) => spec == pre,
+            (true, false) => spec.starts_with(pre),
+            (false, true) => spec.ends_with(pre),
+            (false, false) => spec.contains(pre),
+        };
+        return found.then_some("");
+    };
+    let rest = if start {
+        spec.strip_prefix(pre)?
+    } else {
+        &spec[spec.find(pre)? + pre.len()..]
+    };
+    // Greedy: up to the last `post`.
+    let hit = if end {
+        rest.strip_suffix(post.as_str())?
+    } else {
+        &rest[..rest.rfind(post.as_str())?]
+    };
+    (!plus || !hit.is_empty()).then_some(hit)
+}
+
+/// The pattern of a `moduleNameMapper` key, or `None` for one that isn't
+/// literal text around at most one `(.*)` or `(.+)`.
+fn jest_find(pattern: &str) -> Option<Find> {
+    let (start, mut rest) = match pattern.strip_prefix('^') {
+        Some(rest) => (true, rest),
+        None => (false, pattern),
+    };
+    let mut pre = String::new();
+    let mut group: Option<(bool, String)> = None;
+    let mut end = false;
+    while let Some(c) = rest.chars().next() {
+        let any = rest.strip_prefix("(.*)").map(|r| (false, r));
+        if let Some((plus, r)) = any.or_else(|| rest.strip_prefix("(.+)").map(|r| (true, r))) {
+            if group.replace((plus, String::new())).is_some() {
+                return None;
+            }
+            rest = r;
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        let literal = match c {
+            '\\' => {
+                let escaped = rest.chars().next()?;
+                rest = &rest[escaped.len_utf8()..];
+                // `\d`, `\w`, `\1`: a class or a back reference.
+                if escaped.is_alphanumeric() {
+                    return None;
+                }
+                escaped
+            }
+            '$' if rest.is_empty() => {
+                end = true;
+                break;
+            }
+            '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '^' | '$' => {
+                return None
+            }
+            c => c,
+        };
+        group
+            .as_mut()
+            .map_or(&mut pre, |(_, post)| post)
+            .push(literal);
+    }
+    Some(Find::Regex {
+        start,
+        pre,
+        group,
+        end,
+    })
+}
+
+/// The aliases of the runner config `name` whose contents are `text`.
+pub(super) fn aliases(name: &str, text: &str) -> Aliases {
+    let mut out = Aliases::default();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let val = if name.ends_with(".json") {
+        serde_json::from_str::<Json>(text)
+            .ok()
+            .map(|j| Val::from_json(&j))
+    } else {
+        js_export(text)
+    };
+    let Some(val) = val else {
+        out.unreadable = true;
+        return out;
+    };
+    if name == "package.json" {
+        if let Some(Some(jest)) = val.get("jest") {
+            out.jest(jest, "/");
+        }
+    } else if name.starts_with("jest") {
+        out.jest(&val, "/");
+    } else if name.starts_with("vitest.workspace") {
+        out.projects(&val, "/", Aliases::vite);
+    } else {
+        out.vite(&val, "/");
+    }
+    out
+}
+
+/// `dir` (a target, see [`Alias::targets`]) moved by a `root` / `rootDir`
+/// option; `None` if that isn't a literal relative path.
+fn moved(dir: &str, option: &Val) -> Option<String> {
+    let Val::Str(path) = option else { return None };
+    let path = path
+        .strip_prefix("<rootDir>")
+        .map_or(path.as_str(), |p| p.strip_prefix('/').unwrap_or(p));
+    (!path.starts_with('/')).then(|| format!("{dir}{path}/"))
+}
+
+impl Aliases {
+    /// The value of `key`, if set. A spread that may set it makes the config
+    /// unreadable.
+    fn field<'v>(&mut self, val: &'v Val, key: &str) -> Option<&'v Val> {
+        val.get(key).unwrap_or_else(|| {
+            self.unreadable = true;
+            None
+        })
+    }
+
+    /// The directory `key` moves `dir` to; `""` if that is unknown.
+    fn root(&mut self, val: &Val, key: &str, dir: &str) -> String {
+        match self.field(val, key) {
+            Some(option) => moved(dir, option).unwrap_or_default(),
+            None => dir.to_string(),
+        }
+    }
+
+    fn projects(&mut self, list: &Val, dir: &str, read: fn(&mut Aliases, &Val, &str)) {
+        let Val::Arr(items) = list else {
+            self.unreadable = true;
+            return;
+        };
+        for item in items {
+            match item {
+                // Another config, which is read on its own.
+                Val::Str(_) => {}
+                item => read(self, item, dir),
+            }
+        }
+    }
+
+    /// A Vite or Vitest config whose root is `dir`.
+    fn vite(&mut self, config: &Val, dir: &str) {
+        let dir = self.root(config, "root", dir);
+        for key in ["resolve", "test"] {
+            let Some(options) = self.field(config, key) else {
+                continue;
+            };
+            if let Some(alias) = self.field(options, "alias") {
+                self.vite_alias(alias, &dir);
+            }
+            if key == "test" {
+                for list in ["projects", "workspace"] {
+                    if let Some(list) = self.field(options, list) {
+                        self.projects(list, &dir, Aliases::vite);
+                    }
+                }
+            }
+        }
+    }
+
+    fn vite_alias(&mut self, alias: &Val, dir: &str) {
+        let mut add = |find: &str, target: Option<&Val>| {
+            let target = match target {
+                // `/src` is the root's `src`.
+                Some(Val::Str(t)) => match t.strip_prefix('/') {
+                    Some(rest) => (!dir.is_empty()).then(|| format!("{dir}{rest}")),
+                    None => Some(t.clone()),
+                },
+                _ => None,
+            };
+            if !find.is_empty() {
+                self.entries.push(Alias {
+                    find: Find::Prefix(find.to_string()),
+                    targets: target.map(|t| vec![t]),
+                });
+            }
+        };
+        match alias {
+            Val::Obj { entries, open } => {
+                for (find, target) in entries {
+                    add(find, Some(target));
+                }
+                self.unreadable |= open;
+            }
+            Val::Arr(items) => {
+                let mut unread = false;
+                for item in items {
+                    match item.get("find") {
+                        Some(Some(Val::Str(find))) => {
+                            add(find, item.get("replacement").flatten());
+                        }
+                        _ => unread = true,
+                    }
+                }
+                self.unreadable |= unread;
+            }
+            _ => self.unreadable = true,
+        }
+    }
+
+    /// A Jest config whose `rootDir` is `dir`.
+    fn jest(&mut self, config: &Val, dir: &str) {
+        let dir = self.root(config, "rootDir", dir);
+        if let Some(list) = self.field(config, "projects") {
+            self.projects(list, &dir, Aliases::jest);
+        }
+        let Some(mapper) = self.field(config, "moduleNameMapper") else {
+            return;
+        };
+        let Val::Obj { entries, open } = mapper else {
+            self.unreadable = true;
+            return;
+        };
+        self.unreadable |= open;
+        for (pattern, target) in entries {
+            let Some(find) = jest_find(pattern) else {
+                self.unreadable = true;
+                continue;
+            };
+            let targets = match target {
+                Val::Arr(items) => items.iter().map(|t| jest_target(t, &find, &dir)).collect(),
+                target => jest_target(target, &find, &dir).map(|t| vec![t]),
+            };
+            self.entries.push(Alias { find, targets });
+        }
+    }
+}
+
+/// A `moduleNameMapper` target; `None` if it is computed, or uses a group
+/// `find` doesn't have.
+fn jest_target(target: &Val, find: &Find, dir: &str) -> Option<String> {
+    let Val::Str(target) = target else {
+        return None;
+    };
+    let target = match target.strip_prefix("<rootDir>") {
+        Some(_) if dir.is_empty() => return None,
+        Some(rest) => format!("{dir}{}", rest.strip_prefix('/').unwrap_or(rest)),
+        // An absolute path of some machine.
+        None if target.starts_with('/') => return None,
+        None => target.clone(),
+    };
+    let grouped = matches!(find, Find::Regex { group: Some(_), .. });
+    let other = target.replace("$1", if grouped { "" } else { "$1" });
+    let refers = other
+        .split('$')
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit() || c == '&'));
+    (!refers).then_some(target)
 }
 
 /// The default export of a JS/TS config (`export default …` or
@@ -1656,5 +1982,208 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "wrong rules: {failed:#?}");
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+
+    /// What `spec` becomes under each alias that matches it (`?` when
+    /// computed), and whether the config is unreadable.
+    fn applied(name: &str, text: &str, spec: &str) -> (Vec<String>, bool) {
+        let aliases = aliases(name, text);
+        let hits = aliases.entries.iter().filter_map(|a| a.apply(spec));
+        let hits = hits.flat_map(|t| t.unwrap_or_else(|| vec!["?".to_string()]));
+        (hits.collect(), aliases.unreadable)
+    }
+
+    #[test]
+    fn vite_aliases() {
+        // `(config, spec, results, unreadable)`
+        let cases: &[(&str, &str, &[&str], bool)] = &[
+            (
+                "{ resolve: { alias: { '@': '/src' } } }",
+                "@/a",
+                &["/src/a"],
+                false,
+            ),
+            (
+                "{ resolve: { alias: { '@': '/src' } } }",
+                "@",
+                &["/src"],
+                false,
+            ),
+            (
+                "{ resolve: { alias: { '@': '/src' } } }",
+                "@x/a",
+                &[],
+                false,
+            ),
+            (
+                "{ resolve: { alias: { '@/': './src/' } } }",
+                "@/a",
+                &["./src/a"],
+                false,
+            ),
+            ("{ resolve: { alias: { a: 'b' } } }", "a/c", &["b/c"], false),
+            (
+                "{ test: { alias: { '~': '/t' } } }",
+                "~/a",
+                &["/t/a"],
+                false,
+            ),
+            (
+                "{ resolve: { alias: [{ find: '@', replacement: '/src' }] } }",
+                "@/a",
+                &["/src/a"],
+                false,
+            ),
+            (
+                "{ test: { projects: ['packages/*', { test: { alias: { p: '/p' } } }] } }",
+                "p",
+                &["/p"],
+                false,
+            ),
+            (
+                "{ root: 'web', resolve: { alias: { '@': '/src' } } }",
+                "@/a",
+                &["/web/src/a"],
+                false,
+            ),
+            (
+                "{ root: dir(), resolve: { alias: { '@': '/src' } } }",
+                "@/a",
+                &["?"],
+                false,
+            ),
+            (
+                "{ resolve: { alias: { '@': resolve('src') } } }",
+                "@/a",
+                &["?"],
+                false,
+            ),
+            ("{ resolve: { alias: { '': '/src' } } }", "a", &[], false),
+            // Not readable, at least not all of it.
+            (
+                "{ resolve: { alias: { ...x, '@': '/src' } } }",
+                "@/a",
+                &["/src/a"],
+                true,
+            ),
+            (
+                "{ resolve: { alias: [{ find: /^@/, replacement: '/s' }] } }",
+                "@/a",
+                &[],
+                true,
+            ),
+            ("{ resolve: { alias: [...x] } }", "@/a", &[], true),
+            ("{ resolve: { alias: make() } }", "@/a", &[], true),
+            ("{ ...base }", "@/a", &[], true),
+            ("mergeConfig(a, b)", "@/a", &[], true),
+            ("defineConfig(() => ({}))", "@/a", &[], true),
+            // No alias at all.
+            (
+                "{ plugins: [react()], test: { globals: true } }",
+                "@/a",
+                &[],
+                false,
+            ),
+        ];
+        for (config, spec, want, unreadable) in cases {
+            let text = format!("export default {config};\n");
+            let got = applied("vite.config.ts", &text, spec);
+            assert_eq!(
+                got,
+                (want.iter().map(|w| w.to_string()).collect(), *unreadable),
+                "{config}"
+            );
+        }
+        let workspace = "export default ['a', { resolve: { alias: { '@': '/src' } } }];\n";
+        let got = applied("vitest.workspace.ts", workspace, "@/a");
+        assert_eq!(got, (vec!["/src/a".to_string()], false));
+        assert!(aliases("vite.config.ts", "const a = 1;\n").unreadable);
+    }
+
+    #[test]
+    fn jest_aliases() {
+        // `(pattern, target, spec, results, unreadable)`, as JSON.
+        let cases: &[(&str, &str, &str, &[&str], bool)] = &[
+            (
+                "^@/(.*)$",
+                r#""<rootDir>/src/$1""#,
+                "@/a/b",
+                &["/src/a/b"],
+                false,
+            ),
+            ("^@/(.*)$", r#""<rootDir>/src/$1""#, "x/@/a", &[], false),
+            ("^@/(.+)$", r#""<rootDir>/src/$1""#, "@/", &[], false),
+            (
+                "^@/(.*)$",
+                r#"["<rootDir>/a/$1", "./b/$1"]"#,
+                "@/x",
+                &["/a/x", "./b/x"],
+                false,
+            ),
+            ("^(.*)\\\\.js$", r#""$1""#, "./a.js", &["./a"], false),
+            ("^a(.*)a$", r#""$1""#, "a", &[], false),
+            ("^x$", r#""y""#, "x", &["y"], false),
+            ("^x$", r#""y""#, "xx", &[], false),
+            ("^x", r#""y""#, "xx", &["y"], false),
+            ("x$", r#""y""#, "ax", &["y"], false),
+            ("é", r#""y""#, "aéb", &["y"], false),
+            ("/(.*)/", r#""$1""#, "a/b/c/d", &["b/c"], false),
+            (
+                "\\\\.css$",
+                r#""<rootDir>/style.js""#,
+                "./a.css",
+                &["/style.js"],
+                false,
+            ),
+            ("^x$", r#""$1""#, "x", &["?"], false),
+            ("^(.*)$", r#""$2""#, "x", &["?"], false),
+            ("^(.*)$", r#""/abs/$1""#, "x", &["?"], false),
+            ("^(.*)$", "null", "x", &["?"], false),
+            (
+                "^\\\\$lib/(.*)$",
+                r#""<rootDir>/$lib/$1""#,
+                "$lib/a",
+                &["/$lib/a"],
+                false,
+            ),
+            ("\\\\.(css|less)$", r#""y""#, "./a.css", &[], true),
+            ("^\\\\w+$", r#""y""#, "x", &[], true),
+            ("^(.*)/(.*)$", r#""$1""#, "a/b", &[], true),
+            ("a.b", r#""y""#, "a.b", &[], true),
+            ("\\\\", r#""y""#, "a", &[], true),
+        ];
+        for (pattern, target, spec, want, unreadable) in cases {
+            let config = format!("{{\"moduleNameMapper\": {{\"{pattern}\": {target}}}}}");
+            let want: (Vec<String>, bool) =
+                (want.iter().map(|w| w.to_string()).collect(), *unreadable);
+            assert_eq!(applied("jest.config.json", &config, spec), want, "{config}");
+            let package = format!("{{\"jest\": {config}}}");
+            assert_eq!(applied("package.json", &package, spec), want, "{config}");
+        }
+        for (config, want) in [
+            (
+                r#"{"rootDir": "..", "moduleNameMapper": {"^x$": "<rootDir>/x"}}"#,
+                "/../x",
+            ),
+            (
+                r#"{"projects": ["a", {"rootDir": "<rootDir>/p", "moduleNameMapper": {"^x$": "<rootDir>/x"}}]}"#,
+                "/p/x",
+            ),
+            (
+                r#"{"rootDir": 1, "moduleNameMapper": {"^x$": "<rootDir>/x"}}"#,
+                "?",
+            ),
+        ] {
+            let got = applied("jest.config.json", config, "x");
+            assert_eq!(got, (vec![want.to_string()], false), "{config}");
+        }
+        assert_eq!(aliases("package.json", "{}"), Aliases::default());
+        assert!(aliases("package.json", "{").unreadable);
+        assert!(aliases("jest.config.js", "module.exports = make();\n").unreadable);
     }
 }
