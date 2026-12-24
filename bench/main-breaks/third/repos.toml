@@ -1,0 +1,126 @@
+# The third sample. Frozen before any repository was cloned or scanned (see the
+# commit that adds this file). Every data file stores this file's sha256: a change
+# here makes all saved results stale. Never swap a repo after seeing its result.
+# [rules], [groups] and [stop] are those of ../second/repos.toml, except `seed`.
+
+[rules]
+since = 2024-12-01T00:00:00Z   # committer date on the first-parent chain
+until = 2026-12-01T00:00:00Z
+window_hours = 48              # the second change merged at most this long before the repair
+seed = "yonk-1lp83.54"
+sample_per_repo = 20           # ordinary merges per repo, 200 in all
+causes = ["two_changes", "flaky_test", "single_bad_change", "config", "generated_file",
+          "numeric_threshold", "external_dependency", "not_a_break", "unclear"]
+
+# A candidate is a first-parent commit in [since, until) whose title matches a
+# group below, or whose whole message matches `repair_anywhere`. The title of a
+# "Merge pull request #N from ..." commit is the first line of its body. A commit
+# that matches both groups is a revert. It must also share a changed file with a
+# first-parent commit merged in the window before it (the thing it repairs).
+# A revert that names its target is dropped when the target is older than the
+# window, and kept when it is inside it, shared file or not.
+[groups]
+revert_title = ['^\s*(\[[^\]]*\]\s*)*(re-?)?revert(s|ed|ing)?\b']
+repair_title = [
+  '\b(fix(es|ed|ing)?|repair(s|ed|ing)?|unbreak(s|ing)?)(\([^)]*\))?!?:?\s+(\S+\s+){0,3}(main|master|trunk|build|builds|ci|compile|compilation|compiling|typecheck|typechecks|typechecking|type-check|type\s+check|mypy|tsc|lint|linter)\b',
+  '\b(broken|failing|red)\s+(\S+\s+){0,2}(main|master|trunk|build|ci|compile|compilation|typecheck|type-check|lint)\b',
+  '\b(main|master|trunk|build|ci)\s+(is\s+)?(break|breaks|breakage|broken|failure|failures)\b',
+  '\bfix(es|ed|ing)?(\([^)]*\))?!?:?\s+(\S+\s+){0,2}(compile|compilation|build|type|typing|import)\s+errors?\b',
+]
+repair_anywhere = [
+  '\b(semantic|logical)\s+(merge\s+)?conflicts?\b',
+  '\bmerge\s+(skew|race)\b',
+  '\b(landed|merged)\s+(\S+\s+){0,3}(at|around|about)\s+the\s+same\s+time\b',
+  '\b(broke|broken\s+on|breaking)\s+(main|master|trunk)\b',
+]
+
+# Reading order: sha256("<seed>:<repo>:<sha>"), ascending, per repo and group.
+# A round reads the next `repairs` and `reverts` of every repo. Stop after the
+# round in which the kept breaks reach `target`, or after `max_rounds`.
+[stop]
+repairs = 15
+reverts = 5
+target = 30
+max_rounds = 6
+
+# How the repos were chosen. The pool lists busy public repos, mainly in that language,
+# that land GitHub pull requests as squash or merge commits and appear in no file under
+# bench/. Nothing else was looked at. Each language is sorted by
+# sha256("<seed>:pool:<owner/name>"), ascending; the first `take` are the sample.
+# Fallback, fixed now: a repo is replaced by the next in its order only if it can't be
+# cloned or `sample` finds fewer than 20 merges, decided before any candidate is read.
+# Never for a low yield of breaks. `replaced` lists such repos.
+[choice]
+take = { ts = 4, python = 3, go = 3 }
+replaced = []
+
+[choice.pool]
+ts = ["microsoft/playwright", "PostHog/posthog", "twentyhq/twenty", "payloadcms/payload", "withastro/astro",
+      "cloudflare/workers-sdk", "storybookjs/storybook", "WordPress/gutenberg", "RocketChat/Rocket.Chat",
+      "mui/material-ui", "directus/directus", "novuhq/novu"]
+python = ["huggingface/transformers", "PrefectHQ/prefect", "langchain-ai/langchain", "run-llama/llama_index",
+          "streamlit/streamlit", "sgl-project/sglang", "langgenius/dify", "OpenHands/OpenHands",
+          "pandas-dev/pandas", "apache/superset", "pydantic/pydantic-ai", "DataDog/dd-trace-py"]
+go = ["argoproj/argo-cd", "gravitational/teleport", "coder/coder", "milvus-io/milvus", "DataDog/datadog-agent",
+      "hashicorp/vault", "hashicorp/nomad", "grafana/loki", "go-gitea/gitea", "weaviate/weaviate",
+      "vitessio/vitess"]
+
+[[repo]]
+name = "payloadcms/payload"
+lang = "ts"
+licence = "MIT"
+head = "c3bb921197a77055b2870b1f63206c935adb3893"
+
+[[repo]]
+name = "novuhq/novu"
+lang = "ts"
+licence = "MIT, but enterprise/ apart"
+head = "e23950204388dda93cce071a9160dc2f2b5c86c7"
+
+[[repo]]
+name = "directus/directus"
+lang = "ts"
+licence = "Monospace Sustainable Core License 1.0 (MSCL-1.0-GPL)"
+head = "7ef25318fc81c6d713b03e8ba2cc78ee1989facf"
+
+[[repo]]
+name = "RocketChat/Rocket.Chat"
+lang = "ts"
+licence = "MIT, but ee/ directories apart"
+head = "689be010c1b48ee619b48c0ffc466905ad17959d"
+
+[[repo]]
+name = "pandas-dev/pandas"
+lang = "python"
+licence = "BSD-3-Clause"
+head = "cf335f519551a2c0aaa6b05d0ff032b955b0d57c"
+
+[[repo]]
+name = "pydantic/pydantic-ai"
+lang = "python"
+licence = "MIT"
+head = "d90f31151cae358168a19239d32c2c7e8929c266"
+
+[[repo]]
+name = "langchain-ai/langchain"
+lang = "python"
+licence = "MIT"
+head = "3e218566f2d6b0534ae47c30f834e23b57a4c545"
+
+[[repo]]
+name = "hashicorp/nomad"
+lang = "go"
+licence = "BUSL-1.1"
+head = "d7d6b9c2844222284be750cc647d8c363498c5b4"
+
+[[repo]]
+name = "vitessio/vitess"
+lang = "go"
+licence = "Apache-2.0"
+head = "89b50ac691fff7d7699c11ad152351954289abcb"
+
+[[repo]]
+name = "DataDog/datadog-agent"
+lang = "go"
+licence = "Apache-2.0"
+head = "be324f1cea8fc3aa70d6b262cbcc82f4e625b48e"
