@@ -85,6 +85,10 @@ inputs:
     description: Shell command that tests a candidate merge (run in a worktree of it; `YONK_QUEUE_BASE`, `YONK_QUEUE_CANDIDATE`, `YONK_QUEUE_PRS` are set). Default is `yonk verify --base "$YONK_QUEUE_BASE"`.
     required: false
     default: ""
+  quick-command:
+    description: Shell command for a quick check (e.g. `npm run typecheck`), run on each PR alone before it joins a batch and on the batch before its tests; a PR that fails it costs no full test run. Default is no quick check.
+    required: false
+    default: ""
   max-batch:
     description: Most PRs in one batch.
     required: false
@@ -140,6 +144,7 @@ runs:
         MAIN: ${{ inputs.main }}
         REMOTE: ${{ inputs.remote }}
         TEST_COMMAND: ${{ inputs.test-command }}
+        QUICK_COMMAND: ${{ inputs.quick-command }}
         MAX_BATCH: ${{ inputs.max-batch }}
         STRICT: ${{ inputs.strict-check }}
       run: |
@@ -161,6 +166,7 @@ runs:
           run)
             args=(run --max-batch "$MAX_BATCH")
             if [ -n "$TEST_COMMAND" ]; then args+=(--test-cmd "$TEST_COMMAND"); fi
+            if [ -n "$QUICK_COMMAND" ]; then args+=(--quick-cmd "$QUICK_COMMAND"); fi
             if [ "$STRICT" = true ]; then args+=(--strict-check); fi
             "$YONK" "${common[@]}" "${args[@]}" ;;
           *)
