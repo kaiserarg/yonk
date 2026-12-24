@@ -222,6 +222,7 @@ fn ignores_a_receiver_that_may_be_something_else() {
         ("try", "from a import K\n\n\ndef use(k: K):\n    try:\n        return k.size()\n    except TypeError:\n        return k.size\n"),
         ("raises", "from a import K\n\n\ndef test(k: K):\n    with pytest.raises(TypeError):\n        k.size()\n"),
         ("callable", "from a import K\n\n\ndef use(k: K):\n    return k.size() if callable(k.size) else k.size\n"),
+        ("type", "from a import K\n\n\ndef use(k: K):\n    return k.size() if type(k) is L else 0\n"),
         ("isinstance", "from a import K\n\n\ndef use(k: K):\n    return k.size() if isinstance(k, L) else 0\n"),
     ];
     for (name, user) in cases {
@@ -289,6 +290,81 @@ fn ignores_what_the_merge_did_not_break() {
     ] {
         assert_silent(name, &files);
     }
+}
+
+/// The other side only makes the receiver of an old use readable: the side
+/// that changed the kind has the same broken use.
+#[test]
+fn ignores_an_old_use_whose_receiver_became_readable() {
+    let import = "from a import K\n\n\n";
+    let hinted = format!("{import}def use(k: K):\n    return k.size() + 1\n");
+    let bare = hinted.replace("k: K", "k");
+    let package = file("p.py", "from a import K\n", "from a import K\n", "from a import K\n");
+    let cases = [
+        ("annotated", bare.clone(), hinted.clone()),
+        (
+            "guard removed",
+            format!("{import}def use(k: K):\n    if isinstance(k, K):\n        return k.size() + 1\n"),
+            hinted.clone(),
+        ),
+        (
+            "try removed",
+            format!("{import}def use(k: K):\n    try:\n        return k.size() + 1\n    except TypeError:\n        return 0\n"),
+            hinted.clone(),
+        ),
+        (
+            "rebinding removed",
+            format!("{import}def use(k: K):\n    k = k or K()\n    return k.size() + 1\n"),
+            hinted.clone(),
+        ),
+        ("import path", hinted.replace("from a", "from p"), hinted.clone()),
+        ("star import", hinted.replace("import K", "import *"), hinted.clone()),
+        ("renamed", bare.replace("(k)", "(q)").replace("k.size", "q.size"), hinted.clone()),
+        (
+            "annotated, and an unsure use added",
+            bare.clone(),
+            format!("{hinted}\n\ndef more(k):\n    return k.size()\n"),
+        ),
+        (
+            "annotated and renamed, and an unsure use added",
+            bare.clone(),
+            format!("{}\n\ndef more(k):\n    return k.size()\n", hinted.replace("use", "used")),
+        ),
+    ];
+    for (name, old, new) in &cases {
+        let files = |a: File, old: &str, new: &str| vec![a, package.clone(), file("b.py", old, old, new)];
+        assert_silent(name, &files(file("a.py", METHOD, PROPERTY, METHOD), old, new));
+        let read = |text: &str| text.replace("size()", "size");
+        let a = file("a.py", PROPERTY, METHOD, PROPERTY);
+        assert_silent(name, &files(a, &read(old), &read(new)));
+    }
+    let moved = [
+        file("a.py", METHOD, PROPERTY, METHOD),
+        file("b.py", &bare, &bare, ""),
+        file("c.py", "", "", &hinted),
+    ];
+    assert_silent("annotated and moved", &moved);
+}
+
+#[test]
+fn reports_only_the_new_use_beside_old_ones() {
+    let bare = CALL.replace("k: K", "k");
+    let new = "\n\ndef more(j: K):\n    return j.size()\n";
+    let message = CALLED.replace("k.size", "j.size");
+    let a = || file("a.py", METHOD, PROPERTY, METHOD);
+    // The old use stays unreadable, or becomes readable.
+    for old in [&bare, CALL] {
+        let files = [a(), file("b.py", &bare, &bare, &format!("{old}{new}"))];
+        assert_finds("beside an old use", &files, "b.py", &message);
+    }
+    // One moves to `c.py`, which is not reported, and `d.py` has a new one.
+    let files = [
+        a(),
+        file("b.py", &bare, &bare, ""),
+        file("c.py", "", "", CALL),
+        file("d.py", "", "", &format!("from a import K\n{new}")),
+    ];
+    assert_finds("beside a moved use", &files, "d.py", &message);
 }
 
 #[test]

@@ -15,10 +15,14 @@
 //!
 //! A use counts if its receiver surely is a `K`: a name with one binding in
 //! its function, which is a parameter annotated `K`, an assignment `k = K(..)`
-//! or the first parameter of a method of `K`. A file must have more broken
-//! uses after the merge than on the side that changed the kind, and the other
-//! side more than base, also summed over all files, so that moved code that
-//! was already broken stays quiet.
+//! or the first parameter of a method of `K`.
+//!
+//! It must also be new. Misuses of `.size` on any receiver are counted in all
+//! four versions, because a type hint, a removed guard or another import can
+//! make the receiver of an old use readable without adding one. The merge must
+//! have more of them than the side that changed the kind, and the other side
+//! more than base, by more than the new ones with an unsure receiver explain:
+//! per file, and over all files, so that moved code stays quiet.
 //!
 //! The rest is unknown, and reports nothing:
 //!
@@ -32,7 +36,8 @@
 //! - a class with a metaclass or an unknown decorator, a `Protocol`, and a
 //!   file that mentions `setattr`, `__getattribute__` or `__new__`;
 //! - a member that a subclass may override, or that any file assigns to;
-//! - a file with a star import, or that mentions `setattr` or `patch`;
+//! - a use in a file with a star import, or that mentions `setattr` or
+//!   `patch`;
 //! - a use in a `try` with an `except`, in a `with` for an expected error, or
 //!   in a function that tests what it got (`callable`, `isinstance`, ...).
 //!
@@ -72,6 +77,16 @@ struct Changed<'f, 'a> {
     constructs: [bool; 4],
 }
 
+/// A misuse of the member's name on some receiver.
+struct Use<'a> {
+    /// The functions and classes around it, outermost last.
+    place: String,
+    receiver: &'a str,
+    /// The receiver surely is an instance of the class, and nothing around
+    /// the use expects it to fail.
+    sure: bool,
+}
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     for home in files.iter().filter(|f| readable(f)) {
@@ -95,25 +110,27 @@ fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> 
     }
     let new = member_kinds(home, x);
     base.into_iter()
-        .filter(|(member, (property, _))| new.get(member).is_some_and(|(p, _)| p != property))
-        .filter_map(|(_, (_, names))| names)
+        .filter(|(member, property)| new.get(member).is_some_and(|p| p != property))
+        .filter_map(|(member, _)| {
+            // The names as slices of the source, which outlives the entities.
+            let src = home.src[BASE];
+            let find = |word: &str| src.find(word).and_then(|i| src.get(i..i + word.len()));
+            let (class, name) = member.split_once('.')?;
+            find(class).zip(find(name))
+        })
         .collect()
 }
 
-/// Each `Class.member` method of version `v`: whether a decorator looks like
-/// a property, and its two names in the source text.
-#[allow(clippy::type_complexity)]
-fn member_kinds<'f, 'a>(
-    home: &'f FileAnalysis<'a>,
-    v: usize,
-) -> BTreeMap<&'f str, (bool, Option<(&'a str, &'a str)>)> {
+/// Each `Class.member` method of version `v`, and whether a decorator looks
+/// like a property.
+fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, bool> {
     let src = home.src[v];
     let mut out = BTreeMap::new();
     for e in home.entities[v].iter() {
         if e.kind != EntityKind::Method {
             continue;
         }
-        let Some((class, name)) = e.name.split_once('.') else {
+        let Some((_, name)) = e.name.split_once('.') else {
             continue;
         };
         if name.contains('.') || e.name.contains(['/', '#']) {
@@ -127,9 +144,7 @@ fn member_kinds<'f, 'a>(
             .map(str::trim)
             .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "))
             .any(|l| l.starts_with('@') && l.contains("property"));
-        // The names as slices of the source, which outlives the entities.
-        let find = |word: &str| src.find(word).and_then(|i| src.get(i..i + word.len()));
-        out.insert(e.name.as_str(), (property, find(class).zip(find(name))));
+        out.insert(e.name.as_str(), property);
     }
     out
 }
@@ -180,32 +195,42 @@ fn check_member<'a>(
     };
 
     // The merged uses first: mostly there are none.
-    let after: Vec<_> = files
-        .iter()
-        .filter(|f| readable(f))
-        .filter_map(|f| Some((f, uses(files, f, MERGED, &changed)?)))
-        .collect();
-    if after.iter().all(|(_, m)| m.is_empty()) {
+    let files_uses = |v: usize| -> Option<Vec<Vec<Use<'a>>>> {
+        let python = files.iter().filter(|f| readable(f));
+        python.map(|f| uses(files, f, v, &changed)).collect()
+    };
+    let Some(after) = files_uses(MERGED) else {
+        return;
+    };
+    if !after.iter().flatten().any(|u| u.sure) {
+        return;
+    }
+    let (Some(in_x), Some(in_y), Some(in_base)) = (files_uses(x), files_uses(y), files_uses(BASE))
+    else {
+        return;
+    };
+    let total = added(in_x.iter().flatten(), after.iter().flatten());
+    if total == 0 || added(in_base.iter().flatten(), in_y.iter().flatten()) == 0 {
         return;
     }
     let mut broken = Vec::new();
-    let (mut sum_m, mut sum_x, mut sum_y, mut sum_b) = (0, 0, 0, 0);
-    for (f, m) in after {
-        let before = |v| uses(files, f, v, &changed);
-        let (Some(x), Some(y), Some(b)) = (before(x), before(y), before(BASE)) else {
-            continue; // Unknown in one version: say nothing about this file.
-        };
-        sum_m += m.len();
-        sum_x += x.len();
-        sum_y += y.len();
-        sum_b += b.len();
-        if m.len() > x.len() && y.len() > b.len() {
-            broken.push((f, m, x));
+    let sides = after.iter().zip(&in_x).zip(in_y.iter().zip(&in_base));
+    for (f, ((m, x), (y, b))) in files.iter().filter(|f| readable(f)).zip(sides) {
+        let new = added(x, m).min(total);
+        if new == 0 || added(b, y) == 0 {
+            continue;
+        }
+        // Name one that is new here, and not moved here from another file.
+        let named = m.iter().find(|u| {
+            u.sure
+                && count(m, u) > count(x, u)
+                && count(after.iter().flatten(), u) > count(in_x.iter().flatten(), u)
+        });
+        if let Some(named) = named {
+            broken.push((f, named.receiver, new));
         }
     }
     if broken.is_empty()
-        || sum_m <= sum_x
-        || sum_y <= sum_b
         || opaque
             .iter()
             .any(|t| mentions(t, class) && mentions(t, name))
@@ -214,13 +239,7 @@ fn check_member<'a>(
     {
         return;
     }
-    for (f, m, x) in broken {
-        // Name a receiver the merge has more uses of than `side`.
-        let count = |uses: &[&str], r: &str| uses.iter().filter(|u| **u == r).count();
-        let added = m.iter().find(|r| count(&m, r) > count(&x, r));
-        let Some(receiver) = added.or(m.first()) else {
-            continue;
-        };
+    for (f, receiver, new) in broken {
         let (kind, what) = if changed.property {
             ("property", format!("`{receiver}.{name}()`"))
         } else {
@@ -229,7 +248,7 @@ fn check_member<'a>(
                 format!("a read of `{receiver}.{name}` without calling it"),
             )
         };
-        let times = match m.len() - x.len() {
+        let times = match new {
             1 => String::new(),
             n => format!(" ({n} such uses)"),
         };
@@ -245,6 +264,40 @@ fn check_member<'a>(
             ),
         });
     }
+}
+
+/// How many of `uses` are in the same place, on the same receiver, as `like`.
+fn count<'u, 'a: 'u>(uses: impl IntoIterator<Item = &'u Use<'a>>, like: &Use) -> usize {
+    uses.into_iter()
+        .filter(|u| u.receiver == like.receiver && u.place == like.place)
+        .count()
+}
+
+/// How many sure uses `after` surely has that `before` doesn't: by how many
+/// uses it grew, whatever their receivers, less those that may be new ones
+/// with an unsure receiver.
+fn added<'u, 'a: 'u>(
+    before: impl IntoIterator<Item = &'u Use<'a>>,
+    after: impl IntoIterator<Item = &'u Use<'a>>,
+) -> usize {
+    let (mut old, mut unsure) = (0usize, 0usize);
+    let mut left: HashMap<_, usize> = HashMap::new();
+    for u in before {
+        old += 1;
+        *left.entry((u.place.as_str(), u.receiver)).or_default() += 1;
+    }
+    let mut new = 0usize;
+    for u in after {
+        new += 1;
+        if u.sure {
+            continue;
+        }
+        match left.get_mut(&(u.place.as_str(), u.receiver)) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => unsure += 1,
+        }
+    }
+    new.saturating_sub(old + unsure)
 }
 
 /// Whether `f` is a Python file whose four versions all parse.
@@ -525,20 +578,17 @@ fn plain_value(node: Node) -> bool {
     true
 }
 
-/// The receivers of the uses in version `v` of `f` that don't fit what the
-/// member became, in order. `None` when a name there may mean something else.
+/// The uses in version `v` of `f` that don't fit what the member became, on
+/// any receiver, in order. `None` when the version can't be read.
 fn uses<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     v: usize,
     changed: &Changed<'_, 'a>,
-) -> Option<Vec<&'a str>> {
+) -> Option<Vec<Use<'a>>> {
     let src = f.src[v];
     if !mentions(src, changed.name) {
         return Some(Vec::new());
-    }
-    if mentions(src, "setattr") || mentions(src, "patch") {
-        return None;
     }
     let tree = f.tree(v)?;
     let root = tree.root_node();
@@ -555,37 +605,38 @@ fn uses<'a>(
             found.push(n);
         }
     });
-    if star {
-        return None;
-    }
     if found.is_empty() {
         return Some(Vec::new());
     }
-    let mut scope = Scope {
-        src,
-        local: changed.class,
-        class: None,
-        constructs: changed.constructs[v],
-        known: HashMap::new(),
-    };
-    if std::ptr::eq(f, changed.home) {
-        scope.class = Some(find_class(root, src, changed.class)?.1);
+    // Without a scope no receiver is sure.
+    let mut scope = if star || mentions(src, "setattr") || mentions(src, "patch") {
+        None
     } else {
-        match imported_as(files, f, v, root, changed)? {
-            Some(local) => scope.local = local,
-            None => return Some(Vec::new()),
-        }
-    }
+        Scope::new(files, f, v, root, changed)
+    };
     let mut out = Vec::new();
     for n in found {
-        let Some(object) = n.child_by_field_name("object") else {
-            continue;
-        };
-        if scope.is_instance(object) && !guarded(n, src) {
-            out.push(text(object, src)?);
-        }
+        let object = n.child_by_field_name("object")?;
+        let sure = scope.as_mut().is_some_and(|s| s.is_instance(object)) && !guarded(n, src);
+        out.push(Use {
+            place: place(n, src),
+            receiver: text(object, src)?,
+            sure,
+        });
     }
     Some(out)
+}
+
+/// The names of the functions and classes around `node`.
+fn place(node: Node, src: &str) -> String {
+    let mut out = String::new();
+    for n in ancestors(node) {
+        if matches!(n.kind(), "function_definition" | "class_definition") {
+            out.push_str(def_name(n, src).unwrap_or(""));
+            out.push('.');
+        }
+    }
+    out
 }
 
 /// Whether the `attribute` node calls a property, or (if the member is not
@@ -605,18 +656,18 @@ fn misused(attribute: Node, property: bool) -> bool {
     !called && !is_target(attribute) && parent.kind() != "expression_statement"
 }
 
-/// What `f` calls the class of `changed`: `Some(None)` if it doesn't import
-/// it, `None` when that name may mean something else.
+/// What `f` calls the class of `changed`: `None` if it doesn't import it, or
+/// when that name may mean something else.
 fn imported_as<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     v: usize,
     root: Node,
     changed: &Changed<'_, 'a>,
-) -> Option<Option<&'a str>> {
+) -> Option<&'a str> {
     let src = f.src[v];
     if !mentions(src, changed.class) {
-        return Some(None);
+        return None;
     }
     let mut locals = Vec::new();
     for stmt in children(root) {
@@ -642,8 +693,7 @@ fn imported_as<'a>(
         }
     }
     match locals.as_slice() {
-        [] => Some(None),
-        [local] if bindings(root, local, src) == 1 => Some(Some(local)),
+        [local] if bindings(root, local, src) == 1 => Some(local),
         _ => None,
     }
 }
@@ -683,6 +733,30 @@ struct Scope<'t, 'a> {
 }
 
 impl<'t, 'a> Scope<'t, 'a> {
+    /// The scope of version `v` of `f`; `None` when it can't name the class.
+    fn new(
+        files: &[FileAnalysis<'a>],
+        f: &FileAnalysis<'a>,
+        v: usize,
+        root: Node<'t>,
+        changed: &Changed<'_, 'a>,
+    ) -> Option<Self> {
+        let src = f.src[v];
+        let (local, class) = if std::ptr::eq(f, changed.home) {
+            let (_, class) = find_class(root, src, changed.class)?;
+            (changed.class, Some(class))
+        } else {
+            (imported_as(files, f, v, root, changed)?, None)
+        };
+        Some(Scope {
+            src,
+            local,
+            class,
+            constructs: changed.constructs[v],
+            known: HashMap::new(),
+        })
+    }
+
     /// Whether the expression `object` surely is an instance of the class.
     fn is_instance(&mut self, object: Node<'t>) -> bool {
         if object.kind() != "identifier" {
@@ -806,10 +880,12 @@ fn guarded(node: Node, src: &str) -> bool {
                 .iter()
                 .any(|w| t.contains(w))
         }),
-        "function_definition" => names(
-            n,
-            &["callable", "hasattr", "getattr", "isinstance", "issubclass"],
-        ),
+        "function_definition" => {
+            names(
+                n,
+                &["callable", "hasattr", "getattr", "isinstance", "issubclass"],
+            ) || text(n, src).map_or(true, |t| t.contains("type("))
+        }
         _ => false,
     })
 }
