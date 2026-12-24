@@ -183,6 +183,65 @@ fn locals_of_inner_scopes_are_reported() {
     }
 }
 
+/// A type switch in `One` with `clause` as its first line, `rest` as its body
+/// after the two uses of `err`, and `tail` after that.
+fn type_switch(head: &str, clause: &str, rest: &str, tail: &str) -> [String; 3] {
+    let base = format!(
+        "package a\n\nfunc One(x any) error {{\n\tswitch {head} {{\n\t{clause}\n\
+         \t\tprintln(err)\n{PAD}\t\tprintln(err, 0)\n{PAD}{rest}\t}}\n{tail}\treturn nil\n}}\n"
+    );
+    edits(
+        &base,
+        ("println(err)", "println(1)"),
+        ("println(err, 0)", "println(2, 0)"),
+    )
+}
+
+/// Go declares the alias in each clause's own scope, so this `:=` assigns to it.
+#[test]
+fn a_type_switch_alias_set_by_short_declaration_in_its_clause_is_quiet() {
+    let rest = "\t\tn, err := next()\n\t\tprintln(n)\n\t\treturn err\n";
+    for clause in ["case error:", "default:"] {
+        quiet(clause, &type_switch("err := x.(type)", clause, rest, ""));
+        // The one use left is in another clause.
+        for other in ["case error, nil:", "default:"] {
+            if clause != other {
+                let rest = format!("\t{other}\n{rest}");
+                let versions = type_switch("err := x.(type)", clause, &rest, "");
+                quiet(&format!("{clause} then {other}"), &versions);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unused_type_switch_alias_is_reported() {
+    let nested = "\t\tif x != nil {\n\t\t\tn, err := next()\n\t\t\tprintln(n)\n\
+                  \t\t\treturn err\n\t\t}\n";
+    for clause in ["case error:", "default:"] {
+        for (name, head, rest) in [
+            ("shadowed in a nested block", "err := x.(type)", nested),
+            (
+                "only assigned to",
+                "err := x.(type)",
+                "\t\tn, err := next()\n\t\tprintln(n)\n",
+            ),
+            (
+                "the initializer has the name too",
+                "err := next(); err := err.(type)",
+                "",
+            ),
+        ] {
+            let versions = type_switch(head, clause, rest, "");
+            found(&format!("{clause} {name}"), &versions, "One", &["err"]);
+        }
+    }
+    // The alias ends with the switch.
+    let tail = "\tn, err := next()\n\tprintln(n, err)\n";
+    let versions = type_switch("err := x.(type)", "case error:", "", tail);
+    found("another after the switch", &versions, "One", &["err"]);
+}
+
 #[test]
 fn two_locals_are_two_findings() {
     let versions = sides(

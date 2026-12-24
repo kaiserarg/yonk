@@ -242,6 +242,8 @@ enum Step<'t> {
     /// Every name below is a mention that may be a use.
     Odd(Node<'t>),
     Bind(Node<'t>, Declares),
+    /// The innermost declaration of this name is in the current scope too.
+    Rebind(Node<'t>),
     Open,
     Close,
 }
@@ -286,6 +288,13 @@ fn bindings<'a>(func: Node, src: &'a str, names: &HashSet<&str>) -> Option<Vec<B
                     reads: 0,
                     odd: 0,
                 });
+                continue;
+            }
+            Step::Rebind(node) => {
+                let name = src.get(node.byte_range())?;
+                if let Some(&i) = visible.iter().rev().find(|&&i| all[i].name == name) {
+                    visible.push(i);
+                }
                 continue;
             }
             Step::Visit(node) => (node, false),
@@ -360,21 +369,33 @@ fn bindings<'a>(func: Node, src: &'a str, names: &HashSet<&str>) -> Option<Vec<B
                     }
                 }
             }
+            // Go declares the alias in the scope of each clause, so a `:=` of
+            // its name directly in one assigns to it. It is one binding here,
+            // as Go wants it used in any one clause, not in all.
             "type_switch_statement" => {
                 stack.push(Step::Open);
-                let mut alias = None;
+                let mut names: Vec<Node> = Vec::new();
                 for &(field, k) in &kids {
                     if field == Some("alias") {
-                        alias = Some(k);
-                        continue;
+                        let mut inner = k.walk();
+                        names.extend(k.named_children(&mut inner));
+                    } else if matches!(k.kind(), "type_case" | "default_case") {
+                        stack.push(Step::Open);
+                        stack.extend(names.iter().map(|&n| Step::Rebind(n)));
+                        let mut inner = k.walk();
+                        stack.extend(k.named_children(&mut inner).map(Step::Visit));
+                        stack.push(Step::Close);
+                    } else {
+                        stack.push(Step::Visit(k));
                     }
-                    stack.push(Step::Visit(k));
-                    if let (Some("value"), Some(list)) = (field, alias) {
-                        let mut inner = list.walk();
-                        let names = list.named_children(&mut inner);
-                        stack.extend(names.map(|k| Step::Bind(k, Declares::Short)));
+                    if field == Some("value") {
+                        // Not the scope of the initializer, which may declare
+                        // the same name.
+                        stack.push(Step::Open);
+                        stack.extend(names.iter().map(|&n| Step::Bind(n, Declares::Short)));
                     }
                 }
+                stack.push(Step::Close);
                 stack.push(Step::Close);
             }
             "var_spec"
@@ -459,7 +480,6 @@ fn opens_scope(kind: &str) -> bool {
             | "for_statement"
             | "expression_switch_statement"
             | "expression_case"
-            | "type_case"
             | "default_case"
             | "communication_case"
     )
