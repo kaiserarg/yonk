@@ -9,6 +9,9 @@
 //!   checked by `docs_links.rs`, which covers every `docs/*.md`.
 //! - `how_it_works_lists_structured_files`: step 2 names every structured
 //!   file pattern (`yonk_core::structured::ATTR_PATTERNS`).
+//! - `how_it_works_explains_moved_leading_comments`: step 3 and the
+//!   `Ambiguous` fallback say the line merge decides when one side drops a
+//!   leading comment the other moves.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -153,4 +156,28 @@ fn how_it_works_lists_structured_files() {
             "step 2 does not link {module}"
         );
     }
+}
+
+/// yonk-2r10w: the page says the line merge decides when one side drops a
+/// leading comment that the other moves within the file header, and names
+/// the function that finds the case, which must still exist.
+#[test]
+fn how_it_works_explains_moved_leading_comments() {
+    let doc = read("docs/HOW_IT_WORKS.md");
+    let parse = step(&doc, "3. Parse each version once");
+    for phrase in ["leading comment", "`moved_in_header`"] {
+        assert!(parse.contains(phrase), "step 3 lacks {phrase:?}");
+    }
+    assert!(
+        read("crates/yonk-core/src/merge/comments.rs").contains("fn moved_in_header("),
+        "merge/comments.rs has no `moved_in_header`; update step 3 of docs/HOW_IT_WORKS.md"
+    );
+    let row = section(&doc, "When Yonk falls back to git")
+        .lines()
+        .find(|l| l.starts_with("| `Ambiguous` |"))
+        .expect("no `Ambiguous` row in the fallback table");
+    assert!(
+        row.contains("leading comment"),
+        "the `Ambiguous` row does not mention a moved leading comment: {row}"
+    );
 }
