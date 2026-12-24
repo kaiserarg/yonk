@@ -1068,7 +1068,7 @@ Usage: yonk verify [OPTIONS]
 Options:
       --base <BASE>                Compare against the merge base of this ref and HEAD [default: origin/main, else main, else master]
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
-      --list                       Print the affected test ids, one per line, instead of running them
+      --list                       Print the affected test ids, one per line, instead of running them (with Vitest, Jest, Bun, pytest, go test, cargo test or JUnit)
       --why <TEST>                 Show the shortest dependency chain from each reaching change to a repo-relative test path or --list id. Runs nothing
       --json                       Print the selection as one JSON object (for harnesses), with known flaky tests under `flaky` (still selected). Runs nothing
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
