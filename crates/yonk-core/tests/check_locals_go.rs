@@ -1,5 +1,6 @@
 //! A Go local or label one side removes or renames while the other side adds a
-//! use of it in the same function (bead yonk-pn5cy). Git merges these clean.
+//! use of it in the same function (bead yonk-pn5cy), or whose declaration one
+//! side moves below that use (bead yonk-y3ql3). Git merges these clean.
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,28 +56,42 @@ impl Case {
     /// Check git's merge in both side orders for `expected` lost names, each
     /// blamed on the side that made the `a` change.
     fn assert_finds(&self, expected: &[&str]) {
-        let name = self.name;
-        let [base, removed, used] = self.versions();
-        for (side, ours, theirs) in [
-            (MergeSide::Ours, &removed, &used),
-            (MergeSide::Theirs, &used, &removed),
-        ] {
-            let merged = git_merge(name, &base, ours, theirs);
-            for src in [&base, ours, theirs, &merged] {
-                let parsed = parse_entities(Language::Go, src);
-                assert!(parsed.is_ok(), "{name}: {parsed:?}\n{src}");
-            }
-            let want: Vec<_> = expected
-                .iter()
-                .map(|n| (n.to_string(), Some(side)))
-                .collect();
-            assert_eq!(
-                broken(&base, ours, theirs, &merged),
-                want,
-                "{name}, removed by {side:?}\n{merged}"
-            );
-        }
+        assert_finds(self.name, &self.versions(), expected);
     }
+}
+
+/// Check git's merge in both side orders for `expected` lost names, each
+/// blamed on the side that made `removed`.
+fn assert_finds(name: &str, [base, removed, used]: &[String; 3], expected: &[&str]) {
+    for (side, ours, theirs) in [
+        (MergeSide::Ours, removed, used),
+        (MergeSide::Theirs, used, removed),
+    ] {
+        let merged = git_merge(name, base, ours, theirs);
+        for src in [base, ours, theirs, &merged] {
+            let parsed = parse_entities(Language::Go, src);
+            assert!(parsed.is_ok(), "{name}: {parsed:?}\n{src}");
+        }
+        let want: Vec<_> = expected
+            .iter()
+            .map(|n| (n.to_string(), Some(side)))
+            .collect();
+        assert_eq!(
+            broken(base, ours, theirs, &merged),
+            want,
+            "{name}, removed by {side:?}\n{merged}"
+        );
+    }
+}
+
+/// Base, the side that moves `decl` from `{A}` to `{C}` in `text`, and the side
+/// that adds `new` at `{B}`.
+fn moved(text: &str, decl: &str, new: &str) -> [String; 3] {
+    [(decl, "", ""), ("", "", decl), (decl, new, "")].map(|(a, b, c)| {
+        text.replace("{A}", a)
+            .replace("{B}", b)
+            .replace("{C}", c)
+    })
 }
 
 const fn case(
@@ -107,6 +122,10 @@ const LABEL: Case = case(
 const F: &str = "package p\n\nfunc f() {\n{A}\tone()\n\ttwo()\n\tthree()\n{B}}\n";
 const SET: (&str, &str) = ("\tx := g()\n\tzero(x)\n", "\tzero(g())\n");
 const USE: (&str, &str) = ("", "\tfour(x)\n");
+
+/// A function with room for a declaration that moves down past a new use.
+const M: &str = "package p\n\nfunc f() {\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n}\n";
+const DECL: &str = "\tx := g()\n\tzero(x)\n";
 
 #[test]
 fn reports_the_beads_cases() {
@@ -419,6 +438,111 @@ fn quiet_when_another_file_of_the_merge_declares_it() {
 }
 
 #[test]
+fn reports_a_local_moved_below_a_new_use() {
+    let used = "\tuse(x)\n";
+    let cases = [
+        ("short declaration", M, DECL, used),
+        ("var", M, "\tvar x = g()\n", used),
+        ("const", M, "\tconst x = 1\n", used),
+        ("type", M, "\ttype x int\n", "\tuse(x(1))\n"),
+        ("in a function literal", M, DECL, "\tdefer func() { use(x) }()\n"),
+        ("in a nested block", M, DECL, "\tif ok {\n\t\tuse(x)\n\t}\n"),
+        ("assignment", M, DECL, "\tx = 1\n"),
+        ("line repeated from base", M, DECL, "\tzero(x)\n"),
+        (
+            "both in a function literal",
+            "package p\n\nfunc f() {\n\tgo func() {\n{A}\t\tone()\n\t\ttwo()\n{B}\t\tthree()\n\t\tfour()\n{C}\t\tfive()\n\t}()\n}\n",
+            "\t\tx := g()\n",
+            "\t\tuse(x)\n",
+        ),
+    ];
+    for (name, text, decl, new) in cases {
+        assert_finds(name, &moved(text, decl, new), &["x"]);
+    }
+    // `err` has a second binding, which stays below.
+    let text = M.replace("\tfive()\n", "\tfive()\n\tb, err := h()\n\tsix(b, err)\n");
+    let versions = moved(&text, "\ta, err := g()\n\tzero(a)\n", "\tuse(err)\n");
+    assert_finds("bound again later", &versions, &["err"]);
+}
+
+#[test]
+fn quiet_when_a_moved_local_is_still_bound() {
+    let used = "\tuse(x)\n";
+    let cases = [
+        (
+            "used below the new place",
+            "package p\n\nfunc f() {\n{A}\tone()\n\ttwo()\n{C}\tthree()\n\tfour()\n{B}\tfive()\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "parameter",
+            "package p\n\nfunc f(x int) {\n\t{\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n\t}\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "outer block",
+            "package p\n\nfunc f() {\n\tx := 0\n\tzero(x)\n\t{\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n\t}\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "package-level var",
+            "package p\n\nvar x = 1\n\nfunc f() {\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "import",
+            "package p\n\nimport \"a/x\"\n\nfunc f() {\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n}\n",
+            DECL,
+            "\tuse(x.Y)\n",
+        ),
+        (
+            "already unbound in base",
+            "package p\n\nfunc f() {\n\tzero(x)\n\tnone()\n{A}\tone()\n\ttwo()\n{B}\tthree()\n\tfour()\n{C}\tfive()\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "used in another function",
+            "package p\n\nfunc f() {\n{A}\tone()\n\ttwo()\n{C}\tthree()\n}\n\nfunc h() {\n\tfour()\n{B}\tfive()\n}\n",
+            DECL,
+            used,
+        ),
+        (
+            "label",
+            M,
+            "L:\n\tfor {\n\t\tbreak L\n\t}\n",
+            "\tgoto L\n",
+        ),
+    ];
+    for (name, text, decl, new) in cases {
+        assert_finds(name, &moved(text, decl, new), &[]);
+    }
+}
+
+#[test]
+fn the_message_says_who_moved_the_local() {
+    let [base, mover, user] = moved(M, DECL, "\tuse(x)\n");
+    for (ours, theirs, by, other) in [
+        (&mover, &user, "ours", "theirs"),
+        (&user, &mover, "theirs", "ours"),
+    ] {
+        let merged = git_merge("message", &base, ours, theirs);
+        let messages: Vec<_> = check(Language::Go, &base, ours, theirs, &merged)
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::BrokenReference)
+            .map(|f| f.message)
+            .collect();
+        let want =
+            format!("local `x` of `f` was moved by {by} below a use of it that {other} added");
+        assert_eq!(messages, [want]);
+    }
+}
+
+#[test]
 fn quiet_when_the_merged_text_does_not_parse() {
     let [base, removed, used] = RENAMED.versions();
     let merged = "package p\n\nfunc f( {\n\ty := g()\n\tone(y)\n\ttwo()\n\tthree()\n\tfour(x)\n}\n";
@@ -430,13 +554,16 @@ fn quiet_when_the_merged_text_does_not_parse() {
 /// The finding makes no conflict git doesn't have: `yonk check` reports it.
 #[test]
 fn merge_stays_as_clean_as_git() {
-    for c in [RENAMED, LABEL] {
-        let [base, removed, used] = c.versions();
+    for (name, [base, removed, used]) in [
+        (RENAMED.name, RENAMED.versions()),
+        (LABEL.name, LABEL.versions()),
+        ("go local moved", moved(M, DECL, "\tuse(x)\n")),
+    ] {
         for (ours, theirs) in [(&removed, &used), (&used, &removed)] {
-            let git = git_merge(c.name, &base, ours, theirs);
+            let git = git_merge(name, &base, ours, theirs);
             let path = Path::new("x.go");
             let merged = merge_files(path, &base, ours, theirs, &MergeOptions::default()).unwrap();
-            assert_eq!(merged, MergeOutcome::Clean(git), "{}", c.name);
+            assert_eq!(merged, MergeOutcome::Clean(git), "{name}");
         }
     }
 }
