@@ -215,7 +215,7 @@ why = "strict typing is a setting; needs a type checker"
 candidate = "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
 flagged = true
 conflict = false
-why = "names another clash that the same repair fixed: via_device, removed by c369f973abfc (#178465), still used by the second change. The constructor call itself is not reported"
+why = "names another clash that the same repair fixed: c369f973abfc (#178465) took via_device out of the DeviceInfo type, and the second change still passes it. That fails the type check. The device registry still knows the key as deprecated, but raises an error when core code passes it. The constructor call itself, which fails first at run time, is not reported"
 
 [[break]]
 candidate = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
