@@ -22,9 +22,10 @@
 //! Not reported: a local bound in a larger pattern (`let (mut a, b) = ..`), a
 //! deferred first assignment (`let x; x = 1;`), a write to a field or an
 //! element (the local may be a `&mut T`, which needs no `mut`), a method call
-//! (its receiver type is unknown), a write in a macro or in a destructuring
-//! assignment, a function defined twice (`#[cfg]` twins) or inside another one,
-//! and a drop hidden by a new `mut` of the same name elsewhere in the file.
+//! (its receiver type is unknown), a write in a macro, in parentheses
+//! (`(total) = 1`) or in a destructuring assignment, a dropped `mut self`, a
+//! function defined twice (`#[cfg]` twins) or inside another one, and a drop
+//! hidden by a new `mut` of the same name elsewhere in the file.
 //!
 //! # Cost
 //!
@@ -117,15 +118,17 @@ fn candidates<'a>(base: &'a str, ours: &str, theirs: &str) -> Vec<&'a str> {
     names
 }
 
-/// How often each name follows a `mut` in `src`, except in `&mut x` and
-/// `*mut T`.
+/// How often each name follows a `mut` in `src`, except in `&mut x`,
+/// `&'a mut T` and `*mut T`.
 fn muts(src: &str) -> HashMap<&str, usize> {
     let mut found = HashMap::new();
     for (i, word) in src.match_indices("mut") {
         let (Some(before), Some(after)) = (src.get(..i), src.get(i + word.len()..)) else {
             continue;
         };
-        if before.ends_with(is_word) || before.trim_end().ends_with(['&', '*']) {
+        let head = before.trim_end();
+        let lifetime = || head.trim_end_matches(is_word).ends_with('\'');
+        if before.ends_with(is_word) || head.ends_with(['&', '*']) || lifetime() {
             continue;
         }
         let rest = after.trim_start();
@@ -424,6 +427,8 @@ mod tests {
             ("let mut x = 1; let mut x = 2;", &[("x", 2)]),
             ("fn f(mut a: u8, b: &mut T) {}", &[("a", 1)]),
             ("g(&mut x, & mut y); let p: *mut T;", &[]),
+            ("fn f<'a>(a: &'a mut T, b: &'static mut U) {}", &[]),
+            ("fn f<'a>(mut a: &'a mut T) {}", &[("a", 1)]),
             ("mutable x; let commut y; mut_z w", &[]),
             ("let mut\n    total = 1;", &[("total", 1)]),
             ("é mut é = \"é\"; émut x", &[("é", 1)]),
@@ -449,6 +454,10 @@ mod tests {
         assert!(candidates(&drops, &drops, &adds).is_empty());
         assert_eq!(candidates(base, &drops, &adds), ["total"]);
         assert_eq!(candidates(base, &adds, &drops), ["total"]);
+        let base = "fn f<'a>(a: &'a mut T) {}\n";
+        let shared = base.replace("mut ", "");
+        assert!(candidates(base, &shared, base).is_empty());
+        assert!(candidates(base, base, &shared).is_empty());
     }
 
     #[test]

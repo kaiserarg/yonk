@@ -1393,7 +1393,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
-    mut_rust::run(files, opaque, &mut out);
     cases_ecma::run(files, opaque, &mut out);
     run_ecma(files, opaque, &mut out);
     run_go(files, opaque, &mut out);
@@ -1452,6 +1451,7 @@ fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
+    mut_rust::run(files, opaque, out);
 }
 
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name

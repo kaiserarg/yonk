@@ -148,6 +148,7 @@ fn each_kind_of_write_is_reported() {
         ("total = 1;", "total = 1"),
         ("total\n+        <<= 1;", "total <<= 1"),
         ("g(&mut total);", "&mut total"),
+        ("g(&raw mut total);", "&raw mut total"),
         ("(0..n).for_each(|i| total += i);", "total += i"),
         ("if n > 1 { total -= 1; }", "total -= 1"),
         ("total += 1; total += 2;", "total += 1"),
