@@ -644,6 +644,21 @@ fn name_helpers() {
     assert_eq!(simple_name("try/except E/C.m"), Some("m"));
     assert_eq!(simple_name("default"), None);
     assert_eq!(simple_name("\"mod\""), None);
+    // A JavaScript private name keeps its `#`: `k` is another member.
+    for (name, want) in [
+        ("C.#k", Some("#k")),
+        ("C.get #k", Some("#k")),
+        ("C.set #k", Some("#k")),
+        ("C.k", Some("k")),
+        ("#", None),
+        ("##k", None),
+        ("#2", None),
+    ] {
+        assert_eq!(simple_name(name), want, "{name}");
+    }
+    // Only the parser's `#<digits>` suffix is stripped, never the private name.
+    assert_eq!(strip_dup_suffix("C.#k"), "C.#k");
+    assert_eq!(strip_dup_suffix("C.#k#2"), "C.#k");
     assert!(mentions("x Foo y", "Foo"));
     assert!(mentions("Foo", "Foo"));
     assert!(!mentions("Foobar aFoo", "Foo"));
@@ -1422,5 +1437,604 @@ fn rival_test_adds_linked_to_a_cross_file_conflict() {
                 assert!(message.contains(part), "{name}: {message}");
             }
         }
+    }
+}
+
+// ------------------------------- deleted members and uses of other things
+
+/// The broken references of a merge in which one side deletes what the other
+/// side's new code seems to use, as (path, symbol). Checked with the deleting
+/// side as ours and as theirs, which must agree. `files`: (path, base,
+/// deleting side, other side, merged).
+fn member_breaks(files: &[(&str, &str, &str, &str, &str)]) -> Vec<(String, String)> {
+    let run = |swap: bool| {
+        let versions: Vec<FileVersions> = files
+            .iter()
+            .map(|&(path, base, deleting, adding, merged)| {
+                let (ours, theirs) = if swap {
+                    (adding, deleting)
+                } else {
+                    (deleting, adding)
+                };
+                FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                }
+            })
+            .collect();
+        let side = if swap {
+            MergeSide::Theirs
+        } else {
+            MergeSide::Ours
+        };
+        check_merge(&versions)
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::BrokenReference)
+            .map(|f| {
+                assert_eq!(f.side, Some(side), "{f}");
+                (f.path.unwrap_or_default(), f.symbol)
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = run(false);
+    assert_eq!(found, run(true), "the side order changed the findings");
+    found
+}
+
+/// One side deletes a member in `def.0` (`def.1` -> `def.2`), the other adds
+/// `added` to `user.0`, which holds `user.1` before.
+fn member_case(def: (&str, &str, &str), user: (&str, &str), added: &str) -> Vec<(String, String)> {
+    let with = format!("{}{added}", user.1);
+    member_breaks(&[
+        (def.0, def.1, def.2, def.1, def.2),
+        (user.0, user.1, user.1, &with, &with),
+    ])
+}
+
+const LOGF_FIELD: (&str, &str, &str) = (
+    "pkg/log/log.go",
+    "package log\n\ntype Sink struct {\n\tName string\n\tLogf func(string)\n}\n",
+    "package log\n\ntype Sink struct {\n\tName string\n}\n",
+);
+const LOGF_ONE_LINE: (&str, &str, &str) = (
+    "pkg/log/log.go",
+    "package log\n\ntype Sink struct{ Name string; Logf func(string) }\n",
+    "package log\n\ntype Sink struct{ Name string }\n",
+);
+const ERRORF_METHOD: (&str, &str, &str) = (
+    "receiver/double_test.go",
+    "package receiver\n\ntype double struct{}\n\nfunc (d *double) Errorf(f string) {}\n",
+    "package receiver\n\ntype double struct{}\n",
+);
+const SAVED_FIELD: (&str, &str, &str) = (
+    "build/x.ts",
+    "export class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+    "export class Cache {\n  size = 1;\n}\n",
+);
+
+#[test]
+fn go_uses_of_other_things_are_no_uses_of_a_deleted_member() {
+    let mut wrong = Vec::new();
+    let head = "package app\n\nimport (\n\t\"fmt\"\n\tf2 \"fmt\"\n\t\"testing\"\n\t\"time\"\n)\n";
+    for (name, def, added) in [
+        (
+            "kubernetes aad87f2ee976: t.Logf",
+            LOGF_FIELD,
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "the same, one-line struct",
+            LOGF_ONE_LINE,
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "opentelemetry ab8022a4ba6b: fmt.Errorf",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\treturn fmt.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "aliased import",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\treturn f2.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "captured in a closure",
+            LOGF_FIELD,
+            "\nfunc TestA(t *testing.T) {\n\tfunc() {\n\t\tt.Logf(\"x\")\n\t}()\n}\n",
+        ),
+        (
+            "closure parameter over an unknown local",
+            LOGF_FIELD,
+            "\nfunc a() {\n\tt := b()\n\tt.Run(func(t *testing.T) {\n\t\tt.Logf(\"x\")\n\t})\n}\n",
+        ),
+        (
+            "benchmark",
+            LOGF_FIELD,
+            "\nfunc BenchmarkA(b *testing.B) {\n\tb.Logf(\"x\")\n}\n",
+        ),
+        (
+            "local variable with a foreign type",
+            LOGF_FIELD,
+            "\nfunc a() {\n\tvar t testing.T\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "a shadow that ended before the use",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\tif fmt := b(); fmt != nil {\n\t\tc()\n\t}\n\treturn fmt.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "a merge file in pkg/testing",
+            (
+                "pkg/testing/log.go",
+                "package testing\n\ntype Sink struct {\n\tName string\n\tLogf func(string)\n}\n",
+                "package testing\n\ntype Sink struct {\n\tName string\n}\n",
+            ),
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "a qualified type of the member's name",
+            (
+                "pkg/log/log.go",
+                "package log\n\ntype Sink struct {\n\tName string\n\tDuration int\n}\n",
+                "package log\n\ntype Sink struct {\n\tName string\n}\n",
+            ),
+            "\nfunc a(d time.Duration) {}\n",
+        ),
+    ] {
+        let found = member_case(def, ("app/a_test.go", head), added);
+        if !found.is_empty() {
+            wrong.push((name, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_removing_side_with_more_other_uses_hides_no_member_use_and_adds_none() {
+    // The removing side has two `fmt.Errorf`, the merge one and a new
+    // `d.Errorf`. The counts alone never reported this; the filter must not.
+    let head = "package app\n\nimport \"fmt\"\n";
+    let two = format!("{head}\nfunc a() {{\n\tfmt.Errorf(\"x\")\n\tfmt.Errorf(\"y\")\n}}\n");
+    let one = format!("{head}\nfunc a() {{\n\tfmt.Errorf(\"x\")\n}}\n");
+    let merged = format!("{one}\nfunc b(d *double) {{\n\td.Errorf(\"x\")\n}}\n");
+    let (path, with, without) = ERRORF_METHOD;
+    let found = member_breaks(&[
+        (path, with, without, with, without),
+        ("app/a.go", &two, &two, &merged, &merged),
+    ]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn go_uses_that_may_be_of_the_deleted_member_are_still_reported() {
+    let head = "package app\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/m/opts\"\n)\n";
+    let field: (&str, &str, &str) = (
+        "opts/opts.go",
+        "package opts\n\ntype Opts struct {\n\tA int\n\tB int\n}\n",
+        "package opts\n\ntype Opts struct {\n\tA int\n}\n",
+    );
+    let grouped: (&str, &str, &str) = (
+        "opts/opts.go",
+        "package opts\n\nconst (\n\tA = 1\n\tB = 2\n)\n\ntype T struct {\n\tC int\n\tB int\n}\n",
+        "package opts\n\nconst (\n\tA = 1\n)\n\ntype T struct {\n\tC int\n}\n",
+    );
+    for (name, def, added, symbol) in [
+        (
+            "shadowed import",
+            ERRORF_METHOD,
+            "\nfunc a() {\n\tfmt := newDouble()\n\tfmt.Errorf(\"x\")\n}\n",
+            "Errorf",
+        ),
+        (
+            "import shadowed by a parameter",
+            ERRORF_METHOD,
+            "\nfunc a(fmt *double) {\n\tfmt.Errorf(\"x\")\n}\n",
+            "Errorf",
+        ),
+        (
+            "type of a package of the merge",
+            field,
+            "\nfunc a(o opts.Opts) int {\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "unknown type",
+            field,
+            "\nfunc a() int {\n\to := c()\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "unbound receiver",
+            field,
+            "\nfunc a() int {\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "also a constant of a group",
+            grouped,
+            "\nfunc a() int {\n\treturn opts.B\n}\n",
+            "B",
+        ),
+    ] {
+        let found = member_case(def, ("app/a.go", head), added);
+        let want = [("app/a.go".to_string(), symbol.to_string())];
+        assert_eq!(found, want, "{name}");
+    }
+}
+
+#[test]
+fn a_go_import_path_is_matched_to_the_directories_of_the_merge() {
+    let root: &[(&str, &str)] = &[("", "example.com/m")];
+    let nested: &[(&str, &str)] = &[("", "example.com/m"), ("tools", "example.com/t")];
+    for (path, dir, modules, want) in [
+        ("testing", "pkg/testing", &[][..], false),
+        ("testing", "pkg/testing", root, false),
+        ("example.com/m/opts", "opts", &[], true),
+        ("example.com/m/opts", "opts", root, true),
+        ("example.com/other/opts", "opts", root, false),
+        ("example.com/m", "", root, true),
+        ("example.com/m", "", &[], true),
+        ("testing", "", &[], false),
+        ("example.com/t/gen", "tools/gen", nested, true),
+        ("example.com/m/tools/gen", "tools/gen", nested, false),
+        // A directory no known module holds.
+        (
+            "example.com/m/opts",
+            "opts",
+            &[("tools", "example.com/t")],
+            true,
+        ),
+        ("k8s.io/api", "staging/src/k8s.io/api", root, true),
+        ("github.com/a/b", "vendor/github.com/a/b", root, true),
+    ] {
+        assert_eq!(
+            go_dir_may_be(path, dir, modules),
+            want,
+            "{path} in {dir:?} with {modules:?}"
+        );
+    }
+}
+
+#[test]
+fn ecma_locals_are_no_uses_of_a_deleted_member() {
+    let mut wrong = Vec::new();
+    for (name, added) in [
+        (
+            "vscode 7d32bacb9788: a local",
+            "export function f() {\n  const saved = g();\n  use(saved);\n}\n",
+        ),
+        ("parameter", "export function f(saved) {\n  use(saved);\n}\n"),
+        ("lone arrow parameter", "export const f = saved => use(saved);\n"),
+        (
+            "catch variable",
+            "export function f() {\n  try {\n    g();\n  } catch (saved) {\n    use(saved);\n  }\n}\n",
+        ),
+        (
+            "loop variable",
+            "export function f(xs) {\n  for (const saved of xs) {\n    use(saved);\n  }\n}\n",
+        ),
+        (
+            "import",
+            "import { saved } from './state';\nexport function f() {\n  use(saved);\n}\n",
+        ),
+        (
+            "shorthand",
+            "export function f() {\n  const saved = g();\n  use({ saved });\n}\n",
+        ),
+        (
+            "renaming and array patterns",
+            "export function f(x) {\n  const { a: [saved = 1] } = x;\n  use(saved);\n}\n",
+        ),
+        (
+            "nested function",
+            "export function f() {\n  function saved() {}\n  use(saved);\n}\n",
+        ),
+    ] {
+        for path in ["src/a.ts", "src/a.tsx", "src/a.js"] {
+            let found = member_case(SAVED_FIELD, (path, "export const z = 1;\n"), added);
+            if !found.is_empty() {
+                wrong.push((name, path, found));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn ecma_uses_that_may_be_of_the_deleted_member_are_still_reported() {
+    let pair: (&str, &str, &str) = (
+        "build/x.ts",
+        "export const a = 1, saved = 2;\n\nexport class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+        "export const a = 1;\n\nexport class Cache {\n  size = 1;\n}\n",
+    );
+    let function: (&str, &str, &str) = (
+        "build/x.ts",
+        "export function saved() {}\n\nexport class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+        "export class Cache {\n  size = 1;\n}\n",
+    );
+    for (name, def, added) in [
+        (
+            "this.saved beside a local",
+            SAVED_FIELD,
+            "export function f() {\n  const saved = this.saved;\n  use(saved);\n}\n",
+        ),
+        (
+            "destructured from an object",
+            SAVED_FIELD,
+            "export function f() {\n  const { saved } = this;\n  use(saved);\n}\n",
+        ),
+        (
+            "no binding in the file",
+            SAVED_FIELD,
+            "export function f() {\n  use(saved);\n}\n",
+        ),
+        (
+            "also a function",
+            function,
+            "import { saved } from '../build/x';\nexport const f = () => use(saved);\n",
+        ),
+        (
+            "also the second constant of a declaration",
+            pair,
+            "import { saved } from '../build/x';\nexport const f = () => use(saved);\n",
+        ),
+    ] {
+        let found = member_case(def, ("src/a.ts", "export const z = 1;\n"), added);
+        let want = [("src/a.ts".to_string(), "saved".to_string())];
+        assert_eq!(found, want, "{name}");
+    }
+}
+
+#[test]
+fn member_filter_survives_broken_and_deep_input() {
+    let go = "package app\n\nimport \"fmt\"\n";
+    let deep_go = format!(
+        "\nfunc a() {{\n\tx := {}fmt.Errorf(\"x\"){}\n}}\n",
+        "(".repeat(3000),
+        ")".repeat(3000)
+    );
+    let deep_ts = format!(
+        "const saved = {}saved{};\n",
+        "[".repeat(3000),
+        "]".repeat(3000)
+    );
+    for added in [
+        deep_go.as_str(),
+        "\nfunc ( {\n\tfmt := fmt.Errorf(\n",
+        "\nfunc a(é",
+    ] {
+        let _ = member_case(ERRORF_METHOD, ("app/a.go", go), added);
+    }
+    for added in [
+        deep_ts.as_str(),
+        "const { saved = } = (saved =>\n",
+        "é saved(",
+    ] {
+        let _ = member_case(SAVED_FIELD, ("src/a.ts", "let z = 1;\n"), added);
+    }
+}
+
+// --------------------------------- YAML that mentions a deleted name
+
+/// The breaks of a merge where one side deletes Go's `NewFoo` and the other
+/// adds a call of it, with `extra` files (path, text) the adding side added.
+fn deleted_go_function(extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut files = vec![
+        (
+            "a.go",
+            "package p\n\nfunc NewFoo() int { return 1 }\n",
+            "package p\n",
+            "package p\n\nfunc NewFoo() int { return 1 }\n",
+            "package p\n",
+        ),
+        (
+            "b.go",
+            "package p\n\nfunc Main() int { return 0 }\n",
+            "package p\n\nfunc Main() int { return 0 }\n",
+            "package p\n\nfunc Main() int { return NewFoo() }\n",
+            "package p\n\nfunc Main() int { return NewFoo() }\n",
+        ),
+    ];
+    files.extend(extra.iter().map(|&(path, text)| (path, "", "", text, text)));
+    member_breaks(&files)
+}
+
+fn broken_new_foo() -> Vec<(String, String)> {
+    vec![("b.go".to_string(), "NewFoo".to_string())]
+}
+
+/// The shape of an opentelemetry-collector-contrib `.chloggen` entry.
+const CHANGELOG: &str = "\
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: breaking
+
+component: pkg/ottl
+
+# Surround your text with quotes (\"\") if it needs to start with a backtick.
+note: \"Rename NewFoo to NewBar\"
+
+issues: [43315]
+
+subtext: |
+  NewFoo
+  NewFoo: gone
+  - Call NewBar instead of NewFoo.
+
+change_logs: [api]
+";
+
+#[test]
+fn yaml_prose_does_not_hide_a_broken_reference() {
+    assert_eq!(deleted_go_function(&[]), broken_new_foo());
+    for yaml in [
+        CHANGELOG,
+        "note: \"Rename NewFoo to NewBar\"\n",
+        "note: \"Rename \\\"NewFoo\\\" to NewBar\"\n",
+        "note: Remove NewFoo from ottl\n",
+        "note: Remove `NewFoo`\n",
+        "# NewFoo\nnote: x # NewFoo\n",
+        "subtext: |\n  NewFoo\n\n  NewFoo: gone\n  # NewFoo\nend: x\n",
+        "- note: >-\n    NewFoo\n    is gone\n- note: x\n",
+        "- |\n  NewFoo\n",
+    ] {
+        for path in [".chloggen/x.yaml", "x.yml", "X.YAML"] {
+            let found = deleted_go_function(&[(path, yaml)]);
+            assert_eq!(found, broken_new_foo(), "{path}: {yaml}");
+        }
+    }
+}
+
+#[test]
+fn prose_files_still_do_not_hide_a_broken_reference() {
+    for path in ["a.md", "a.markdown", "a.rst", "a.txt", "a.adoc"] {
+        let found = deleted_go_function(&[(path, "NewFoo\n")]);
+        assert_eq!(found, broken_new_foo(), "{path}");
+    }
+}
+
+#[test]
+fn yaml_that_may_name_generated_code_keeps_the_check_silent() {
+    for yaml in [
+        "components:\n  schemas:\n    NewFoo:\n      type: object\n",
+        "get:\n  operationId: NewFoo\n",
+        "- name: \"NewFoo\" # x\n",
+        "- NewFoo\n",
+        "names: [A, NewFoo]\n",
+        "names: {NewFoo: 1}\n",
+        "names: [\n  A, # a\n  NewFoo # last\n]\n",
+        "names: {\n  a: 1, NewFoo: 2,\n}\n",
+        "  NewFoo,\n",
+        "text: |\n  prose\nNewFoo: 1\n",
+        "- text: |\n    prose\n  NewFoo: 1\n",
+    ] {
+        for path in ["api.yaml", "api.yml"] {
+            assert_eq!(deleted_go_function(&[(path, yaml)]), [], "{path}: {yaml}");
+        }
+    }
+}
+
+#[test]
+fn yaml_prose_adds_no_finding_of_its_own() {
+    let log = ("x.yaml", CHANGELOG);
+    // Another file of the merge defines the name, or may define it.
+    let go = ("c.go", "package p\n\nfunc NewFoo() int { return 2 }\n");
+    assert_eq!(deleted_go_function(&[log, go]), []);
+    let c = ("gen/foo.c", "int NewFoo(void) { return 1; }\n");
+    assert_eq!(deleted_go_function(&[log, c]), []);
+    // Nothing calls the deleted function.
+    let with = "package p\n\nfunc NewFoo() int { return 1 }\n";
+    let found = member_breaks(&[
+        ("a.go", with, "package p\n", with, "package p\n"),
+        (log.0, "", log.1, "", log.1),
+    ]);
+    assert_eq!(found, []);
+}
+
+#[test]
+fn yaml_prose_is_no_definition_in_any_language() {
+    // (defining file, its text, what is left, using file, before, after)
+    for (def, with, without, user, before, after) in [
+        (
+            "src/a.ts",
+            "export function newFoo() {\n  return 1;\n}\nexport const z = 1;\n",
+            "export const z = 1;\n",
+            "src/b.ts",
+            "export const y = 1;\n",
+            "import { newFoo } from './a';\nexport const y = newFoo();\n",
+        ),
+        (
+            "src/a.js",
+            "export function newFoo() {\n  return 1;\n}\nexport const z = 1;\n",
+            "export const z = 1;\n",
+            "src/b.js",
+            "export const y = 1;\n",
+            "import { newFoo } from './a.js';\nexport const y = newFoo();\n",
+        ),
+        (
+            "pkg/a.py",
+            "def newFoo():\n    return 1\n\n\nZ = 1\n",
+            "Z = 1\n",
+            "pkg/b.py",
+            "Y = 1\n",
+            "from pkg.a import newFoo\n\nY = newFoo()\n",
+        ),
+        (
+            "src/a.rs",
+            "pub fn newFoo() -> u8 {\n    1\n}\n\npub const Z: u8 = 1;\n",
+            "pub const Z: u8 = 1;\n",
+            "src/b.rs",
+            "pub fn y() -> u8 {\n    1\n}\n",
+            "pub fn y() -> u8 {\n    crate::a::newFoo()\n}\n",
+        ),
+        (
+            "p/A.java",
+            "package p;\n\nclass A {\n  static int newFoo() { return 1; }\n  static int z() { return 1; }\n}\n",
+            "package p;\n\nclass A {\n  static int z() { return 1; }\n}\n",
+            "p/B.java",
+            "package p;\n\nclass B {\n  int y() { return 1; }\n}\n",
+            "package p;\n\nclass B {\n  int y() { return A.newFoo(); }\n}\n",
+        ),
+    ] {
+        let breaks = |yaml: &str| {
+            member_breaks(&[
+                (def, with, without, with, without),
+                (user, before, before, after, after),
+                ("x.yaml", "", yaml, "", yaml),
+            ])
+        };
+        let want = [(user.to_string(), "newFoo".to_string())];
+        assert_eq!(breaks("note: Remove newFoo from a\n"), want, "{user}");
+        assert_eq!(breaks("operationId: newFoo\n"), [], "{user}");
+    }
+}
+
+#[test]
+fn yaml_names_are_whole_keys_and_scalars() {
+    for (yaml, want) in [
+        (
+            CHANGELOG,
+            "change_type breaking component note issues 43315 subtext change_logs api",
+        ),
+        ("a: b\r\nc: d # e\r\n", "a b c d"),
+        ("\u{feff}a: |\r\n  b\r\nc:\r\n", "a c"),
+        ("\"a\": 'b'\n'c d': \"e\"\n", "a b e"),
+        ("\"a\\\"b\": c\n'it''s': d\n", "c d"),
+        ("a: &x !t b\n&y c: !u\n", "a b c"),
+        ("- - a\n- ? b\n  : c\n", "a b c"),
+        ("a: [b, 'c', {d: \"e\"}]\n", "a b c d e"),
+        (
+            "a: {\n  b: 1, c: d,\n  # e\n  f\n}\ng: h i\n",
+            "a b 1 c d f g",
+        ),
+        ("a: http://b\nc: d: e\n", "a c"),
+        ("a # b: c\n", "a"),
+        ("a: >2- # b\n   c\n d: |\n  e\n", "a"),
+        ("- |\n b\n- c\n", "c"),
+        ("a: | b\n  c\n", "a c"),
+        ("|\n  a\n", "a"),
+        ("a:\n\t b: c\n", "a b c"),
+        // Malformed or odd input must not panic.
+        ("", ""),
+        ("\"", ""),
+        ("'", ""),
+        ("\"\\", ""),
+        ("\"a", "a"),
+        (":", ""),
+        ("-", ""),
+        ("- ?", ""),
+        ("&", ""),
+        ("!é", ""),
+        ("[", ""),
+        ("]}", ""),
+        ("#", ""),
+        ("é: \"ü\"\n\u{a0}ß: 名前 # ø\n", "é ü ß 名前"),
+        ("\"é\\é\": 'é''é'\n", ""),
+    ] {
+        let names = yaml_names(yaml);
+        let names: Vec<&str> = names.lines().collect();
+        assert_eq!(names.join(" "), want, "{yaml:?}");
     }
 }

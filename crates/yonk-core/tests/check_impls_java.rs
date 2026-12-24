@@ -293,6 +293,88 @@ fn a_class_in_another_file_is_reported_there() {
     assert_found("new file", &files, &["T.java"]);
 }
 
+/// `two_files` at these paths.
+fn in_trees(interface: &'static str, class: &'static str, head: &str) -> Vec<File> {
+    let mut files = two_files(head, NEW_CLASS);
+    files[0].path = interface;
+    files[1].path = class;
+    files
+}
+
+const IN_P: &str = "package p;\n";
+const IN_Q: &str = "package q;\n\nimport p.I;\n";
+
+#[test]
+fn a_class_in_the_same_source_tree_is_reported() {
+    for (interface, class, head) in [
+        ("a/src/p/X.java", "a/src/p/T.java", IN_P),
+        ("a/src/p/X.java", "a/src/q/T.java", IN_Q),
+        (
+            "a/src/p/X.java",
+            "a/src/p/q/T.java",
+            "package p.q;\n\nimport p.I;\n",
+        ),
+        ("p/X.java", "q/T.java", IN_Q),
+        // No directories for the package.
+        ("a/X.java", "a/T.java", IN_P),
+        // Tests see the main tree of their module.
+        ("src/main/java/p/X.java", "src/test/java/p/T.java", IN_P),
+        (
+            "m/src/main/java/p/X.java",
+            "m/src/integrationTest/java/p/T.java",
+            IN_P,
+        ),
+    ] {
+        assert_found(class, &in_trees(interface, class, head), &[class]);
+    }
+}
+
+/// The other tree may have its own `p.I`, which the merge doesn't show.
+#[test]
+fn a_class_in_another_source_tree_is_not_reported() {
+    for (interface, class, head) in [
+        ("a/src/p/X.java", "b/src/p/T.java", IN_P),
+        ("a/src/p/X.java", "b/src/q/T.java", IN_Q),
+        ("guava/src/p/X.java", "android/guava/src/p/T.java", IN_P),
+        ("m/src/test/java/p/X.java", "m/src/main/java/p/T.java", IN_P),
+        ("a/src/main/java/p/X.java", "b/src/test/java/p/T.java", IN_P),
+        (
+            "m/src/main/java/p/X.java",
+            "m/src/main/java9/p/T.java",
+            IN_P,
+        ),
+        // `ap` is not the directory of package `p` in `a`.
+        ("ap/X.java", "a/p/T.java", IN_P),
+    ] {
+        assert_found(class, &in_trees(interface, class, head), &[]);
+    }
+
+    // The superclass that `T` sees may have the method.
+    let extends = NEW_CLASS.replace("class T", "class T extends S");
+    let superclass = |path| {
+        let mut files = two_files(IN_P, &extends);
+        files[0].path = "a/src/p/X.java";
+        files[1].path = "a/src/p/T.java";
+        files.push(same(path, "package p;\n\nclass S {}\n"));
+        files
+    };
+    assert_found(
+        "superclass in the tree",
+        &superclass("a/src/p/S.java"),
+        &["a/src/p/T.java"],
+    );
+    assert_found("superclass elsewhere", &superclass("b/src/p/S.java"), &[]);
+}
+
+/// `U` implements the `I` of its own tree, so it says nothing about this one.
+#[test]
+fn a_class_in_another_source_tree_does_not_hide_a_finding() {
+    let mut files = in_trees("a/src/p/X.java", "a/src/p/T.java", IN_P);
+    let other = NEW_CLASS.replace("class T", "class U");
+    files.push(same("b/src/p/U.java", &format!("{IN_P}{other}")));
+    assert_found("other tree", &files, &["a/src/p/T.java"]);
+}
+
 #[test]
 fn an_interface_of_another_package_is_not_reported() {
     no_finding(vec![
@@ -430,6 +512,7 @@ fn a_type_that_has_or_may_have_the_method_is_not_reported() {
 fn a_problem_the_merge_did_not_cause_is_not_reported() {
     let broken = BASE.replacen(A, &format!("{A}    void b();\n"), 1);
     let old = format!("{BASE}{}", NEW_CLASS.replace("class T", "class Old"));
+    let marked = |text: &str| text.replace("implements I", "implements I, Serializable");
     no_finding(vec![
         (
             "the same problem in base",
@@ -442,6 +525,13 @@ fn a_problem_the_merge_did_not_cause_is_not_reported() {
         (
             "the method's own side left a class behind",
             vec![file(&old, NEW_CLASS)],
+        ),
+        (
+            "the same through Serializable",
+            vec![file(
+                &format!("import java.io.Serializable;\n\n{}", marked(&old)),
+                &marked(NEW_CLASS),
+            )],
         ),
         (
             "the class's side has the problem too",
@@ -503,4 +593,172 @@ fn an_old_class_that_starts_to_implement_the_interface_is_reported() {
         messages,
         ["`I` gained method `b` in ours, but class `P` doesn't implement it"]
     );
+}
+
+/// `NEW_CLASS` that implements `list`.
+fn implements(list: &str) -> String {
+    NEW_CLASS.replace("implements I", &format!("implements {list}"))
+}
+
+/// The bead's interface under `imports`, and this class.
+fn importing(imports: &str, added: &str) -> Vec<File> {
+    vec![file(&format!("{imports}\n\n{BASE}"), added)]
+}
+
+const SERIALIZABLE: &str = "import java.io.Serializable;";
+
+#[test]
+fn a_jdk_interface_without_methods_is_seen_through() {
+    let t = "class `T`";
+    for (name, files, message) in [
+        (
+            "import",
+            importing(SERIALIZABLE, &implements("I, Serializable")),
+            t,
+        ),
+        (
+            "glob import",
+            importing("import java.io.*;", &implements("I, Serializable")),
+            t,
+        ),
+        (
+            "other order",
+            importing(SERIALIZABLE, &implements("Serializable, I")),
+            t,
+        ),
+        (
+            "written path of Serializable",
+            class(&implements("I, java.io.Serializable")),
+            t,
+        ),
+        (
+            "written path of Cloneable",
+            class(&implements("I, java.lang.Cloneable")),
+            t,
+        ),
+        ("Cloneable", class(&implements("I, Cloneable")), t),
+        (
+            "both",
+            importing(SERIALIZABLE, &implements("I, Serializable, Cloneable")),
+            t,
+        ),
+        (
+            "the interface extends it",
+            vec![file(
+                &format!(
+                    "{SERIALIZABLE}\n\n{}",
+                    BASE.replace("interface I", "interface I extends Serializable")
+                ),
+                NEW_CLASS,
+            )],
+            t,
+        ),
+        (
+            "a superclass implements it",
+            vec![file(
+                &format!("{SERIALIZABLE}\n\n{BASE}\nclass S implements Serializable {{}}\n"),
+                &NEW_CLASS.replace("class T", "class T extends S"),
+            )],
+            t,
+        ),
+        (
+            "record",
+            importing(
+                SERIALIZABLE,
+                "\nrecord R(int x) implements I, Serializable {\n    public void a() {}\n}\n",
+            ),
+            "record `R`",
+        ),
+        (
+            "enum",
+            importing(
+                SERIALIZABLE,
+                "\nenum E implements I, Serializable {\n    X, Y;\n    public void a() {}\n}\n",
+            ),
+            "enum `E`",
+        ),
+        (
+            "type around it",
+            class(&format!("\nclass Q implements Cloneable {{{NEW_CLASS}}}\n")),
+            t,
+        ),
+    ] {
+        let messages = assert_found(name, &files, &["X.java"]);
+        assert!(messages[0].contains(message), "{name}: {messages:?}");
+    }
+    assert_found(
+        "another file",
+        &two_files(
+            "package p;\n\nimport java.io.Serializable;\n",
+            &implements("I, Serializable"),
+        ),
+        &["T.java"],
+    );
+}
+
+#[test]
+fn a_name_that_may_not_be_the_jdk_interface_is_not_reported() {
+    let serializable = implements("I, Serializable");
+    let cloneable = implements("I, Cloneable");
+    no_finding(vec![
+        ("no import", class(&serializable)),
+        (
+            "glob import of another package",
+            importing("import other.*;", &serializable),
+        ),
+        (
+            "import of another Serializable",
+            importing("import other.Serializable;", &serializable),
+        ),
+        (
+            "import of another Cloneable",
+            importing("import other.Cloneable;", &cloneable),
+        ),
+        (
+            "import beats glob",
+            importing(
+                "import other.Serializable;\nimport java.io.*;",
+                &serializable,
+            ),
+        ),
+        (
+            "written path of another Serializable",
+            class(&implements("I, other.Serializable")),
+        ),
+        (
+            "superclass",
+            class(&NEW_CLASS.replace("class T", "class T extends Cloneable")),
+        ),
+        (
+            "superclass of the type around it",
+            class(&format!("\nclass Q extends Cloneable {{{NEW_CLASS}}}\n")),
+        ),
+        (
+            "declared in the merge",
+            vec![file(
+                &format!(
+                    "{BASE}\ninterface Cloneable extends I {{\n    default void b() {{}}\n}}\n"
+                ),
+                &cloneable,
+            )],
+        ),
+        (
+            "type parameter",
+            vec![file(
+                &format!("{BASE}\nclass G<Cloneable> {{}}\n"),
+                &cloneable,
+            )],
+        ),
+        (
+            "another interface is unseen",
+            importing(SERIALIZABLE, &implements("I, Serializable, K")),
+        ),
+        (
+            "it has the method",
+            importing(
+                SERIALIZABLE,
+                &serializable.replace("a() {}\n", "a() {}\n    public void b() {}\n"),
+            ),
+        ),
+    ]);
 }

@@ -1,4 +1,5 @@
-//! Test-runner recognizers for `yonk run` (bead yonk-5ns.18).
+//! Recognizes test-runner output and names the failing tests, for `yonk run`
+//! and the merge queue (beads yonk-5ns.18, yonk-1lp83.10).
 //!
 //! Each recognizer reads the command's whole output (stdout and stderr
 //! interleaved by line, ANSI codes stripped) and, when it sees its runner's
@@ -8,7 +9,22 @@
 //! recognized. A runner that prints no summary we know gives `None`, and the
 //! caller falls back to the tail of the output.
 //!
+//! Callers must strip ANSI codes first. `None` means "not recognized", never
+//! "passed": judge success by the command's exit code.
+//!
 //! Pure functions over `&[&str]`: no I/O, no panics on any input.
+//!
+//! ```
+//! use yonk_core::test_output::recognize;
+//!
+//! let output = "..F\nFAILED t.py::test_x - assert 1 == 2\n1 failed, 2 passed in 0.01s\n";
+//! let lines: Vec<&str> = output.lines().collect();
+//! let report = recognize(&lines, 8).expect("a pytest summary");
+//! assert_eq!(report.runner, "pytest");
+//! assert_eq!((report.passed, report.failed), (2, 1));
+//! assert_eq!(report.failures[0].name, "t.py::test_x");
+//! assert_eq!(report.failures[0].lines, ["assert 1 == 2"]);
+//! ```
 
 /// What one recognizer made of the output.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -815,7 +831,7 @@ mod tests {
 }
 
 /// Whole outputs rendered from a model of the run, in the layouts recorded in
-/// `tests/fixtures/run/`: the report must say what the model says.
+/// `crates/yonk/tests/fixtures/run/`: the report must say what the model says.
 #[cfg(test)]
 mod property {
     use super::*;

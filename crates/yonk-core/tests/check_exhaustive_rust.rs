@@ -262,9 +262,329 @@ fn a_match_in_another_file_is_reported_there() {
             &NEW_MATCH.replace("E::", "F::"),
         ),
         ("written path", "", &written),
+        ("glob", "use crate::m::*;\n", NEW_MATCH),
+        // rustc rejects `E` if both globs bind it.
+        ("two globs", "use crate::m::*;\nuse other::*;\n", NEW_MATCH),
     ] {
         assert_found(name, &two_files(head, added), &["src/n.rs"]);
     }
+}
+
+/// A file the merge does not change.
+fn same(path: &'static str, text: &str) -> File {
+    File {
+        path,
+        base: text.into(),
+        variant: text.into(),
+        matching: text.into(),
+    }
+}
+
+/// [`two_files`], and unchanged files.
+fn with_files(head: &str, added: &str, rest: &[(&'static str, &str)]) -> Vec<File> {
+    let mut files = two_files(head, added);
+    files.extend(rest.iter().map(|(path, text)| same(path, text)));
+    files
+}
+
+/// [`NEW_MATCH`] in a child module that starts with `head`.
+fn in_mod(head: &str) -> String {
+    format!("\nmod t {{\n    {head}\n{NEW_MATCH}}}\n")
+}
+
+#[test]
+fn a_match_through_a_re_export_is_reported() {
+    let lib = "src/lib.rs";
+    let api = "src/api.rs";
+    let written = NEW_MATCH.replace("E::", "crate::E::");
+    let alias = NEW_MATCH.replace("E::", "F::");
+    let by_name = "mod m;\nmod n;\npub use m::E;\n";
+    let inline = "mod m;\nmod n;\npub mod api {\n    pub use crate::m::E;\n}\n";
+    let chain: String = (0..20)
+        .map(|i| format!("mod c{i} {{\n    pub use super::c{}::E;\n}}\n", i + 1))
+        .collect();
+    let chain = format!("mod m;\nmod n;\n{chain}mod c20 {{\n    pub use crate::m::E;\n}}\n");
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a [(&'static str, &'a str)]);
+    let cases: &[Case] = &[
+        ("by name", "use crate::E;\n", NEW_MATCH, &[(lib, by_name)]),
+        ("written path", "", &written, &[(lib, by_name)]),
+        (
+            "pub(crate)",
+            "use crate::E;\n",
+            NEW_MATCH,
+            &[(lib, "mod m;\nmod n;\npub(crate) use m::E;\n")],
+        ),
+        (
+            "renamed",
+            "use crate::F;\n",
+            &alias,
+            &[(lib, "mod m;\nmod n;\npub use m::E as F;\n")],
+        ),
+        (
+            "two steps",
+            "use crate::E;\n",
+            NEW_MATCH,
+            &[
+                (lib, "mod api;\nmod m;\nmod n;\npub use api::E;\n"),
+                (api, "pub use crate::m::E;\n"),
+            ],
+        ),
+        (
+            "in an inline module",
+            "use crate::api::E;\n",
+            NEW_MATCH,
+            &[(lib, inline)],
+        ),
+        (
+            "a glob of globs",
+            "use crate::*;\n",
+            NEW_MATCH,
+            &[(lib, "mod m;\nmod n;\npub use m::*;\n")],
+        ),
+        (
+            "by name from a glob",
+            "use crate::E;\n",
+            NEW_MATCH,
+            &[(lib, "mod m;\nmod n;\npub use m::*;\n")],
+        ),
+        (
+            "super::* of an importing parent",
+            "use crate::m::E;\n",
+            &in_mod("use super::*;"),
+            &[],
+        ),
+        (
+            "a raw name",
+            "use crate::E;\n",
+            NEW_MATCH,
+            &[(lib, "mod m;\nmod n;\npub use m::r#E;\n")],
+        ),
+        (
+            "imported at the top and in the match's module",
+            "use crate::m::E;\n",
+            &in_mod("use crate::m::E;"),
+            &[],
+        ),
+        ("20 steps", "use crate::c0::E;\n", NEW_MATCH, &[(lib, &chain)]),
+        (
+            "a cycle of globs with the enum",
+            "use crate::a::E;\n",
+            NEW_MATCH,
+            &[
+                ("src/a.rs", "pub use crate::b::*;\n"),
+                ("src/b.rs", "pub use crate::a::*;\npub use crate::m::*;\n"),
+            ],
+        ),
+    ];
+    for (name, head, added, rest) in cases {
+        assert_found(name, &with_files(head, added, rest), &["src/n.rs"]);
+    }
+
+    // The module that defines the enum is itself in the cycle.
+    let mut files = with_files(
+        "use crate::a::E;\n",
+        NEW_MATCH,
+        &[("src/a.rs", "pub use crate::m::*;\n")],
+    );
+    let m = &mut files[0];
+    for text in [&mut m.base, &mut m.variant, &mut m.matching] {
+        text.insert_str(0, "pub use crate::a::*;\n\n");
+    }
+    assert_found("a cycle through the enum's module", &files, &["src/n.rs"]);
+
+    // A crate root of its own: only its inline modules are known.
+    let base = "mod a {\n    pub enum E {\n        A,\n        B,\n    }\n}\n\nfn pad1() {\n    one();\n    two();\n}\n";
+    let mut x = grown(
+        base,
+        "        B,\n",
+        "        B,\n        C,\n",
+        &in_mod("use super::a::*;"),
+    );
+    x.path = "tests/x.rs";
+    assert_found("a glob between inline modules", &[x], &["tests/x.rs"]);
+}
+
+/// Macro calls and `#[cfg]` don't hide an enum of the parent module.
+#[test]
+fn a_match_under_use_super_is_reported_despite_macros_and_cfg() {
+    let tests = format!(
+        "{BASE}\n#[cfg(test)]\nmod tests {{\n    use super::*;\n\n    proptest! {{ fn p() {{}} }}\n\n    fn pad2() {{}}\n}}\n"
+    );
+    let mut in_tests = file(&tests, "");
+    let added = format!("    fn pad2() {{}}\n{NEW_MATCH}");
+    in_tests.matching = tests.replace("    fn pad2() {}\n", &added);
+    assert_ne!(in_tests.matching, tests);
+
+    let twice = |head: &str| {
+        format!(
+            "\n#[cfg(unix)]{}\n#[cfg(windows)]\nmod t {{\n    fn other() {{}}\n}}\n",
+            in_mod(head)
+        )
+    };
+    let child = |head: &str| vec![file(BASE, &in_mod(head))];
+    one_finding(vec![
+        ("m! { .. }", child("use super::*;\n    proptest! { fn p() {} }")),
+        ("m!(..);", child("use super::*;\n    thread_local!(static X: u8 = 0);")),
+        ("existing test module with a macro", vec![in_tests]),
+        ("`#[cfg]` glob", child("#[cfg(feature = \"x\")]\n    use super::*;")),
+        ("module written twice", vec![file(BASE, &twice("use super::*;"))]),
+        (
+            "module written twice, by name",
+            vec![file(BASE, &twice("use super::E;"))],
+        ),
+    ]);
+    assert_found(
+        "module written twice, enum in another file",
+        &two_files("", &twice("use crate::m::E;")),
+        &["src/n.rs"],
+    );
+    no_finding(vec![
+        (
+            "an explicit import shadows the glob",
+            child("use super::*;\n    use other::E;"),
+        ),
+        (
+            "module written twice, glob of another file",
+            two_files("", &twice("use crate::m::*;")),
+        ),
+    ]);
+}
+
+#[test]
+fn an_unclear_re_export_is_not_reported() {
+    let lib = "src/lib.rs";
+    let glob = "use crate::m::*;\n";
+    let by_name = "mod m;\nmod n;\npub use m::E;\n";
+    let private = |head: &str| {
+        let mut files = two_files(head, NEW_MATCH);
+        let m = &mut files[0];
+        for text in [&mut m.base, &mut m.variant, &mut m.matching] {
+            *text = text.replacen("pub enum", "enum", 1);
+        }
+        files
+    };
+    let from_lib = |text: &str| with_files("use crate::E;\n", NEW_MATCH, &[(lib, text)]);
+    let after_glob = |head: &str| two_files(&format!("{glob}{head}"), NEW_MATCH);
+    let long: String = (0..200)
+        .map(|i| format!("mod c{i} {{\n    pub use super::c{}::E;\n}}\n", i + 1))
+        .collect();
+    let long = format!("mod m;\nmod n;\n{long}mod c200 {{\n    pub use crate::m::E;\n}}\n");
+    // Base has a match without B, which only the glob leads to the enum.
+    let old = arms("E::A => 1,").replace("fn h", "fn old");
+    let broken = two_files(&format!("{glob}{old}"), NEW_MATCH);
+    no_finding(vec![
+        ("glob of a private enum", private(glob)),
+        (
+            "glob through a private use",
+            with_files("use crate::k::*;\n", NEW_MATCH, &[("src/k.rs", "use crate::m::E;\n")]),
+        ),
+        (
+            "glob through a private glob",
+            with_files("use crate::k::*;\n", NEW_MATCH, &[("src/k.rs", "use crate::m::*;\n")]),
+        ),
+        ("glob and a local struct", after_glob("struct E;\n")),
+        ("glob and an explicit import", after_glob("use other::E;\n")),
+        ("glob and a macro call", after_glob("define!();\n")),
+        (
+            "glob and a macro call in an inline module",
+            two_files("", &in_mod("use crate::m::*;\n    define! {}")),
+        ),
+        (
+            "`#[cfg]` glob",
+            two_files(&format!("#[cfg(unix)]\n{glob}"), NEW_MATCH),
+        ),
+        (
+            "`#[cfg]` re-export",
+            from_lib("mod m;\nmod n;\n#[cfg(unix)]\npub use m::E;\n"),
+        ),
+        (
+            "`#[cfg]` re-export by a written path",
+            with_files(
+                "",
+                &NEW_MATCH.replace("E::", "crate::E::"),
+                &[(lib, "mod m;\nmod n;\n#[cfg(unix)]\npub use m::E;\n")],
+            ),
+        ),
+        (
+            "two re-exports of one name",
+            from_lib("mod m;\nmod n;\npub use m::E;\npub use other::E;\n"),
+        ),
+        (
+            "two inline modules of one name",
+            with_files(
+                "use crate::api::E;\n",
+                NEW_MATCH,
+                &[(
+                    lib,
+                    "mod n;\n#[cfg(unix)]\nmod api {\n    pub use crate::m::E;\n}\n#[cfg(windows)]\nmod api {\n    pub use other::*;\n}\n",
+                )],
+            ),
+        ),
+        (
+            "an alias and another enum in a function",
+            with_files(
+                "use crate::F;\n\nfn g() {\n    enum F {\n        A,\n        B,\n    }\n}\n",
+                &NEW_MATCH.replace("E::", "F::"),
+                &[(lib, "mod m;\nmod n;\npub use m::E as F;\n")],
+            ),
+        ),
+        (
+            "re-export outside the merge",
+            two_files("use crate::E;\n", NEW_MATCH),
+        ),
+        (
+            "lib.rs and main.rs",
+            with_files(
+                "use crate::E;\n",
+                NEW_MATCH,
+                &[(lib, by_name), ("src/main.rs", "mod m;\nmod n;\n")],
+            ),
+        ),
+        // `lib.rs`, outside the merge, may be the root that has `mod n`.
+        (
+            "main.rs without the match's module",
+            with_files(
+                "use crate::E;\n",
+                NEW_MATCH,
+                &[("src/main.rs", "mod m;\npub use m::E;\n")],
+            ),
+        ),
+        (
+            "`#[path]`",
+            from_lib(&format!("#[path = \"q.rs\"]\nmod q;\n{by_name}")),
+        ),
+        (
+            "`_` arm through a glob",
+            two_files(glob, &arms("E::A => 1,\n        _ => 2,")),
+        ),
+        (
+            "a cycle of globs without the enum",
+            with_files(
+                "use crate::a::*;\n",
+                NEW_MATCH,
+                &[
+                    ("src/a.rs", "pub use crate::b::*;\n"),
+                    ("src/b.rs", "pub use crate::a::*;\n"),
+                ],
+            ),
+        ),
+        (
+            "a cycle by name",
+            with_files(
+                "use crate::a::E;\n",
+                NEW_MATCH,
+                &[
+                    ("src/a.rs", "pub use crate::b::E;\n"),
+                    ("src/b.rs", "pub use crate::a::E;\n"),
+                ],
+            ),
+        ),
+        (
+            "200 steps",
+            with_files("use crate::c0::E;\n", NEW_MATCH, &[(lib, &long)]),
+        ),
+        ("broken in base through a glob", broken),
+    ]);
 }
 
 #[test]
@@ -274,7 +594,6 @@ fn an_enum_of_another_path_is_not_reported() {
         ("other crate", two_files("use other::E;\n", NEW_MATCH)),
         ("other module", two_files("use crate::k::E;\n", NEW_MATCH)),
         ("no import", two_files("", NEW_MATCH)),
-        ("glob", two_files("use crate::m::*;\n", NEW_MATCH)),
         (
             "moved by #[path]",
             two_files("#[path = \"q.rs\"]\nmod q;\nuse crate::m::E;\n", NEW_MATCH),
@@ -491,4 +810,62 @@ fn variants_from_both_sides_are_one_finding() {
           `E` gained variant `D` in theirs, but 1 match from ours doesn't cover it"
         ]
     );
+}
+
+#[test]
+fn raw_identifiers_are_the_same_names() {
+    let raw_enum = BASE.replace("enum E", "enum r#E");
+    let raw_variant = BASE.replace("    A,", "    r#A,");
+    one_finding(vec![
+        ("raw enum", vec![file(&raw_enum, NEW_MATCH)]),
+        ("raw variant", vec![file(&raw_variant, NEW_MATCH)]),
+        (
+            "raw variant in an arm",
+            with_arms("E::r#A => 1,\n        E::B => 2,"),
+        ),
+        (
+            "raw enum in an arm",
+            with_arms("r#E::A => 1,\n        E::B => 2,"),
+        ),
+    ]);
+}
+
+#[test]
+fn a_path_that_may_lead_to_another_item_is_not_reported() {
+    no_finding(vec![
+        // `x.rs` may not be the crate's root.
+        (
+            "crate path outside src",
+            vec![file(BASE, &NEW_MATCH.replace("E::", "crate::E::"))],
+        ),
+        (
+            "a trait of that name",
+            vec![file(
+                BASE,
+                &format!("\nmod m {{\n    trait E {{}}\n}}\n{NEW_MATCH}"),
+            )],
+        ),
+    ]);
+}
+
+/// A second file that can't be parsed may define the enum again.
+#[test]
+fn an_unparsable_file_with_the_enum_ends_the_check() {
+    let y = |name: &str| File {
+        path: "y.rs",
+        base: "fn y() {}\n".into(),
+        variant: "fn y() {}\n".into(),
+        matching: format!("enum {name} {{}}\nfn broken( {{\n"),
+    };
+    for (name, count) in [("r#E", 0), ("E", 0), ("Other", 1)] {
+        let files = [file(BASE, NEW_MATCH), y(name)];
+        let broken = files[1].matching.clone();
+        let rust = Language::from_path(Path::new("y.rs")).unwrap();
+        assert!(parse_entities(rust, &broken).is_err());
+        let merged = [BEAD_MERGED.to_string(), broken];
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let found = findings(&files, &merged, side);
+            assert_eq!(found.len(), count, "{name}: {found:?}");
+        }
+    }
 }

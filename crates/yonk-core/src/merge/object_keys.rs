@@ -19,15 +19,20 @@
 //! return `None`, and the caller keeps its line merge. A clean result is
 //! parsed again and must hold exactly the entries the merge meant to write.
 //!
-//! Go keyed composite literals (`map[string]T{"a": x}`, `Options{Name: x}`)
-//! merge the same way but never entry by entry with conflicts: unless every
-//! base key survives on both sides, no entry changed two ways and the type is
-//! the same in all versions (`go_provable`), [`merge`] returns `None`.
+//! Go keyed composite literals (`map[string]T{"a": x}`, `Options{Name: x}`,
+//! `&Options{Name: x}`), in a `var` of their own or as one spec of a
+//! `var (...)` group (its own unit, see `go_parse`), merge the same
+//! way but never entry by entry with conflicts: unless every base key survives
+//! on both sides, no entry changed two ways and the type is the same in all
+//! versions (`go_provable`), [`merge`] returns `None`.
 //! Unkeyed elements, slices and arrays never qualify, since position carries
-//! meaning there, nor do map keys that aren't literals, since two names may
-//! hold one value. A key both sides added in different places merges clean by
-//! lines but is then there twice: [`clashes`] catches that for any Go literal,
-//! and it is kept once if both entries are alike, else a conflict. One unit
+//! meaning there. Map keys that aren't literals may hold one value under two
+//! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
+//! only when at most one side changes which keys there are ([`GoKey`]).
+//!
+//! A key both sides added in different places merges clean by lines but is
+//! then there twice: [`clashes`] catches that for any Go literal, and it is
+//! kept once if both entries are alike, else a conflict. One unit
 //! can't show whether `T{A: 1}` is a struct or a named map type, whose
 //! variable keys may hold one value: `go_map_keys` reads the file's
 //! declarations for that, and lists what it can't see.
@@ -35,7 +40,7 @@
 //! The literal scanner ([`literal`]) is shared with the list-append merge.
 
 use crate::line::{self, ConflictStyle, Labels};
-use crate::parse::{named_children, parse_with_tree};
+use crate::parse::{named_children, parse_with_tree, Parsed};
 use crate::Language;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -78,21 +83,88 @@ pub(super) struct Literal<'a> {
     pub post: &'a str,
     /// A Python tuple: one element needs its trailing comma.
     pub tuple: bool,
+    /// What the keys of a Go literal are; `None` without entries and in
+    /// other languages.
+    go_key: Option<GoKey>,
+}
+
+/// What a Go literal's keys are. One literal can't mix them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GoKey {
+    /// A string or integer literal: different text is a different key.
+    Basic,
+    /// An identifier in a literal whose type isn't written as a map: a struct
+    /// field, or a name if the type is a named map (see `go_map_keys`).
+    Field,
+    /// An identifier in a `map[...]` literal: a constant or a variable.
+    Name,
+    /// `pkg.Name`: a constant or a variable of another package.
+    Selector,
 }
 
 /// The literal the first statement of `unit` assigns, if it is a top-level
 /// `const`/`let`/`var` (optionally exported), Python module-level
-/// assignment or Go `var` ([`Shape::Object`] only) of a `shape` literal
-/// whose entries are all plain and whose separators are bare commas and
-/// whitespace. `None` on anything else, including a parse error.
+/// assignment or Go `var` or `var (...)` spec ([`Shape::Object`] only) of a
+/// `shape` literal whose entries are all plain and whose separators are bare
+/// commas and whitespace. `None` on anything else, including a parse error.
 pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Literal<'_>> {
-    let python = lang == Language::Python;
     let go = lang == Language::Go;
     // A Go slice's elements have no keys, and `list_append` doesn't know Go.
-    if !python && !is_ecma(lang) && !(go && shape == Shape::Object) {
+    if lang != Language::Python && !is_ecma(lang) && !(go && shape == Shape::Object) {
         return None;
     }
+    if go {
+        let (parsed, src, offset) = go_parse(unit)?;
+        return literal_in(lang, unit, &parsed, &src, offset, shape);
+    }
     let parsed = parse_with_tree(lang, unit).ok()?;
+    literal_in(lang, unit, &parsed, unit, 0, shape)
+}
+
+/// What [`go_parse`] puts before a spec of a `var (...)` group.
+const GO_GROUP: &str = "var (\n";
+
+/// The tree of a Go unit, the source it was parsed from (what the tree's
+/// ranges index) and where `unit` starts in that source.
+///
+/// A spec of a `var (...)` group is a unit without the group around it. On
+/// its own `x = T{}` reads as an assignment, `x *T = &T{}` as one to a
+/// product and `x T = T{}` as a syntax error, so a unit that doesn't start
+/// with a declaration is read inside a group, if it parses there.
+pub(super) fn go_parse(unit: &str) -> Option<(Parsed, Cow<'_, str>, usize)> {
+    let bare = parse_with_tree(Language::Go, unit).ok();
+    let declares = bare.as_ref().is_some_and(|p| {
+        named_children(p.tree.root_node())
+            .into_iter()
+            .find(|n| n.kind() != "comment")
+            .is_some_and(|n| n.kind().ends_with("_declaration"))
+    });
+    if !declares {
+        let src = format!("{GO_GROUP}{unit}\n)\n");
+        if let Ok(parsed) = parse_with_tree(Language::Go, &src) {
+            return Some((parsed, Cow::Owned(src), GO_GROUP.len()));
+        }
+    }
+    bare.map(|parsed| (parsed, Cow::Borrowed(unit), 0))
+}
+
+/// [`literal`] on the parse of `src`, which holds `unit` from byte `offset`
+/// on. The result borrows from `unit` only.
+fn literal_in<'a>(
+    lang: Language,
+    unit: &'a str,
+    parsed: &Parsed,
+    src: &str,
+    offset: usize,
+    shape: Shape,
+) -> Option<Literal<'a>> {
+    let python = lang == Language::Python;
+    let go = lang == Language::Go;
+    // Where a node of `src` is in `unit`.
+    let in_unit = |node: Node| {
+        let r = node.byte_range();
+        Some(r.start.checked_sub(offset)?..r.end.checked_sub(offset)?)
+    };
     let root = parsed.tree.root_node();
     let (value, go_map) = if go {
         go_value(root)?
@@ -110,7 +182,7 @@ pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Litera
     if !ok_kind {
         return None;
     }
-    let range = value.byte_range();
+    let range = in_unit(value)?;
     // Brackets are one byte each: `{`/`}`, `[`/`]`, `(`/`)`.
     let (open, close) = (range.start + 1, range.end.checked_sub(1)?);
     if open > close {
@@ -119,10 +191,9 @@ pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Litera
     let mut items = Vec::new();
     let mut at = open;
     let mut seen = HashSet::new();
-    // Whether the Go keys are identifiers; one literal can't mix both kinds.
-    let mut go_names = None;
+    let mut go_class = None;
     for child in named_children(value) {
-        let r = child.byte_range();
+        let r = in_unit(child)?;
         if r.start < at || r.end > close {
             return None;
         }
@@ -137,13 +208,13 @@ pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Litera
         }
         let key = match shape {
             Shape::Object if go => {
-                let (key, name) = go_key(child, unit, go_map)?;
-                if *go_names.get_or_insert(name) != name {
+                let (key, class) = go_key(child, src, go_map)?;
+                if *go_class.get_or_insert(class) != class {
                     return None;
                 }
                 key
             }
-            Shape::Object => key_of(child, unit, python)?,
+            Shape::Object => key_of(child, src, python)?,
             Shape::List => {
                 if matches!(
                     child.kind(),
@@ -180,6 +251,7 @@ pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Litera
         tail,
         post: unit.get(close..)?,
         tuple,
+        go_key: go_class,
     })
 }
 
@@ -238,26 +310,35 @@ fn python_value(stmt: Node) -> Option<Node> {
     assign.child_by_field_name("right")
 }
 
-/// The braces of the composite literal a Go `var x = T{...}` assigns, and
-/// whether its type is written as a map. `None` for a `var (...)` group,
-/// several names and slice or array types.
+/// The only node in `nodes` that isn't a comment.
+fn only(nodes: Vec<Node>) -> Option<Node> {
+    let mut code = nodes.into_iter().filter(|n| n.kind() != "comment");
+    code.next().filter(|_| code.next().is_none())
+}
+
+/// The braces of the composite literal a Go `var x = T{...}` or `&T{...}`
+/// assigns, and whether its type is written as a map. A `var (...)` group
+/// must hold one spec. `None` for several names and slice or array types.
 pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     let decl = named_children(root)
         .into_iter()
         .find(|n| n.kind() != "comment")
         .filter(|n| n.kind() == "var_declaration")?;
-    let specs = named_children(decl);
-    let [spec] = specs.as_slice() else {
-        return None;
-    };
+    let mut spec = only(named_children(decl))?;
+    if spec.kind() == "var_spec_list" {
+        spec = only(named_children(spec))?;
+    }
     let mut cursor = spec.walk();
     if spec.kind() != "var_spec" || spec.children_by_field_name("name", &mut cursor).count() != 1 {
         return None;
     }
     let values = named_children(spec.child_by_field_name("value")?);
-    let [value] = values.as_slice() else {
+    let [mut value] = values.as_slice() else {
         return None;
     };
+    if value.kind() == "unary_expression" && value.child_by_field_name("operator")?.kind() == "&" {
+        value = value.child_by_field_name("operand")?;
+    }
     if value.kind() != "composite_literal" {
         return None;
     }
@@ -269,9 +350,10 @@ pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     Some((value.child_by_field_name("body")?, map))
 }
 
-/// The key of a Go keyed element, if it is plain, and whether it is an
-/// identifier: a struct field name, never a map key (`map`).
-fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, bool)> {
+/// The key of a Go keyed element and what it is, if it is plain: a literal
+/// written the one plain way, an identifier or `pkg.Name`. `map` says that the
+/// literal's type is written as a map, so an identifier is no struct field.
+fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, GoKey)> {
     if entry.kind() != "keyed_element" {
         return None;
     }
@@ -281,12 +363,19 @@ fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, bool)> {
     };
     let text = src.get(key.byte_range())?;
     match key.kind() {
-        "identifier" if !map => Some((text.to_owned(), true)),
+        "identifier" => {
+            let class = if map { GoKey::Name } else { GoKey::Field };
+            Some((text.to_owned(), class))
+        }
+        // Without layout or comments inside, so one key has one text.
+        "selector_expression" => (key.child_by_field_name("operand")?.kind() == "identifier"
+            && !text.contains(|c: char| c.is_whitespace() || c == '/'))
+        .then(|| (text.to_owned(), GoKey::Selector)),
         "interpreted_string_literal" => {
             let inner = text.strip_prefix('"')?.strip_suffix('"')?;
-            (!inner.contains('\\')).then(|| (inner.to_owned(), false))
+            (!inner.contains('\\')).then(|| (inner.to_owned(), GoKey::Basic))
         }
-        "int_literal" => plain_int(text).then(|| (text.to_owned(), false)),
+        "int_literal" => plain_int(text).then(|| (text.to_owned(), GoKey::Basic)),
         _ => None,
     }
 }
@@ -302,11 +391,35 @@ fn plain_int(text: &str) -> bool {
 /// type everywhere (a new type may not fit the other side's new entry), every
 /// base key kept on both sides (else a rename reads as a delete and an add),
 /// no base entry changed two ways, and a key both sides added added alike.
+///
+/// Keys that may be equal under two names need more, as the order of their
+/// entries decides which one wins: at most one side may have changed the
+/// sequence of keys. The merge then has exactly that side's sequence and is
+/// safe whatever the keys hold. `go_map_keys::clashing` can't stand in for
+/// this rule: it compares the units with their leading blank lines, which the
+/// merge of a moved unit leaves out, so it may miss what is merged here.
 fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
     let [bt, ot, tt] = [b, o, t].map(|l| -> HashMap<&str, &str> {
         l.items.iter().map(|i| (i.key.as_str(), i.text)).collect()
     });
-    b.pre == o.pre
+    // Versions without entries have no class. The others must agree.
+    let mut classes = [b, o, t].into_iter().filter_map(|l| l.go_key);
+    let class = classes.next();
+    if classes.any(|c| Some(c) != class) {
+        return false;
+    }
+    let same_keys = |x: &Literal, y: &Literal| {
+        let [x, y] = [x, y].map(|l| l.items.iter().map(|i| &i.key));
+        x.eq(y)
+    };
+    let order_is_safe = match class {
+        None | Some(GoKey::Basic | GoKey::Field) => true,
+        Some(GoKey::Name | GoKey::Selector) => {
+            same_keys(o, b) || same_keys(t, b) || same_keys(o, t)
+        }
+    };
+    order_is_safe
+        && b.pre == o.pre
         && b.pre == t.pre
         && bt.iter().all(|(k, base)| {
             matches!((ot.get(k), tt.get(k)), (Some(x), Some(y)) if merge3(base, x, y).is_some())
@@ -921,10 +1034,11 @@ fn go_clashes(units: [&str; 3]) -> bool {
 }
 
 /// The keys the composite literals in a Go unit repeat, with how many extra
-/// times each is written.
+/// times each is written. Empty for the opener and closer of a group, which
+/// don't parse and hold no literal.
 fn go_repeats(unit: &str) -> HashMap<String, usize> {
     let mut out = HashMap::new();
-    let Ok(parsed) = parse_with_tree(Language::Go, unit) else {
+    let Some((parsed, src, _)) = go_parse(unit) else {
         return out;
     };
     for body in descendants(parsed.tree.root_node()) {
@@ -934,9 +1048,9 @@ fn go_repeats(unit: &str) -> HashMap<String, usize> {
         let mut seen = HashSet::new();
         for entry in named_children(body) {
             // A key `go_key` can't normalise counts by its text.
-            let key = go_key(entry, unit, false).or_else(|| {
+            let key = go_key(entry, &src, false).or_else(|| {
                 let key = entry.child_by_field_name("key")?;
-                Some((unit.get(key.byte_range())?.to_owned(), true))
+                Some((src.get(key.byte_range())?.to_owned(), GoKey::Selector))
             });
             let Some(key) = key else { continue };
             if !seen.insert(key.clone()) {
@@ -1186,6 +1300,73 @@ fn marker(s: &mut String, opts: &line::MergeOptions, ch: char) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn go_parse_reads_a_spec_in_a_group_and_anything_else_as_it_is() {
+        for (unit, offset) in [
+            ("var x = T{}\n", Some(0)),
+            ("// Doc.\nfunc f() {}\n", Some(0)),
+            ("package p\n", Some(0)),
+            ("\tx = T{}\n", Some(6)),
+            ("\tx *T = &T{}\n", Some(6)),
+            ("\tx T = T{} // é, no newline", Some(6)),
+            ("\tx T = T{\r\n\t}\r\n", Some(6)),
+            ("var (", None),
+            (")", None),
+        ] {
+            let got = super::go_parse(unit);
+            assert_eq!(got.as_ref().map(|g| g.2), offset, "{unit:?}");
+            if let Some((parsed, src, at)) = got {
+                assert!(src[at..].starts_with(unit), "{unit:?}");
+                assert_eq!(parsed.tree.root_node().end_byte(), src.len());
+            }
+        }
+        super::go_parse("");
+    }
+
+    #[test]
+    fn go_group_specs_are_cut_from_the_unit_itself() {
+        use super::{literal, Shape};
+        for (unit, pre, keys) in [
+            ("\tx = T{\n\t\tA: 1,\n\t\tB: 2,\n\t}\n", "\tx = T{", 2),
+            ("\tx M = M{\"a\": 1}\n", "\tx M = M{", 1),
+            ("\tx *T = &T{A: 1}\n", "\tx *T = &T{", 1),
+            (
+                "\t// Doc.\n\tx = &T{A: 1} // end",
+                "\t// Doc.\n\tx = &T{",
+                1,
+            ),
+            ("\tx = T{\r\n\t\tA: 1,\r\n\t}\r\n", "\tx = T{", 1),
+            ("\tx = T{}", "\tx = T{", 0),
+            ("var x = &T{A: 1}\n", "var x = &T{", 1),
+        ] {
+            let l = literal(crate::Language::Go, unit, Shape::Object).expect(unit);
+            assert_eq!((l.pre, l.items.len()), (pre, keys), "{unit:?}");
+            let mut again = l.pre.to_owned();
+            for (i, item) in l.items.iter().enumerate() {
+                again.push_str(if i > 0 { "," } else { "" });
+                again.push_str(item.lead);
+                again.push_str(item.text);
+            }
+            again.push_str(if l.items.is_empty() { l.head } else { l.tail });
+            again.push_str(l.post);
+            assert_eq!(again, unit);
+        }
+        for unit in [
+            "\tx, y = T{A: 1}, 2\n",
+            "\tx = T{A: 1}\n\ty = T{A: 1}\n",
+            "\tx = &[]T{0: 1}\n",
+            "\tx = *T{A: 1}\n",
+            "\tx = &(T{A: 1})\n",
+            "var (\n",
+            ")\n",
+            "",
+            "// note",
+        ] {
+            let l = literal(crate::Language::Go, unit, Shape::Object);
+            assert!(l.is_none(), "{unit:?}: {l:?}");
+        }
+    }
+
     #[test]
     fn unsafe_line_merges() {
         let mut failures = Vec::new();

@@ -19,7 +19,9 @@
 //!    not the merge's first parent. An edit the merge discarded is thus never
 //!    named. When the text matches no parent's, the merge (usually a conflict
 //!    resolution) changed it: it is listed, and every parent that has the
-//!    entity is followed, each under the entity's name there.
+//!    entity is followed, each under the entity's name there. A parent that
+//!    has the file under another name (only one side renamed it) is found with
+//!    a rename-detecting diff against that parent.
 //! 5. The walk stops as soon as `--limit` commits are found, or when every
 //!    branch it follows has reached the commit that added the entity.
 //!
@@ -348,7 +350,7 @@ pub(crate) fn walk(
             };
             let mut touches = Vec::with_capacity(c.parents.len());
             for i in 0..c.parents.len() {
-                let (parent_path, version) = parent_version(&mut store, &c, i)?;
+                let (parent_path, version) = parent_version(top, &mut store, &c, i)?;
                 let Some(touch) = touch_since(version.as_deref(), &current, &opts) else {
                     // As in this parent: not this commit's change.
                     touches.clear();
@@ -387,7 +389,7 @@ pub(crate) fn walk(
         } else {
             // Can't locate the entity here: keep the name, on every side.
             for i in 0..c.parents.len() {
-                let (parent_path, _) = parent_version(&mut store, &c, i)?;
+                let (parent_path, _) = parent_version(top, &mut store, &c, i)?;
                 next.push((i, parent_path, name.clone()));
             }
         }
@@ -409,8 +411,10 @@ pub(crate) fn walk(
 
 /// The file at the commit's parent `i`, with its path there. The commit is
 /// diffed against its first parent, which gives the path in that one; other
-/// parents are tried at the commit's path, then at the first parent's.
+/// parents are tried at the commit's path, then at the first parent's, then
+/// (it takes a process) at the path git says the commit's file was renamed from.
 fn parent_version(
+    top: &Path,
     store: &mut BlobStore,
     c: &Commit,
     i: usize,
@@ -422,6 +426,13 @@ fn parent_version(
         }
     }
     let version = store.get(&format!("{parent}:{}", c.old_path))?;
+    if i > 0 && version.is_none() {
+        if let Some(path) = renamed_from(top, parent, &c.sha, &c.path) {
+            if let Some(v) = store.get(&format!("{parent}:{path}"))? {
+                return Ok((path, Some(v)));
+            }
+        }
+    }
     Ok((c.old_path.clone(), version))
 }
 
@@ -701,6 +712,32 @@ fn is_ancestor(top: &Path, a: &str, b: &str) -> Result<bool> {
         .status()
         .context("running git merge-base")?;
     Ok(status.success())
+}
+
+/// The path in `parent` of the file that is `path` in `commit`, when git sees
+/// a rename between the two; `None` also when git fails. The whole trees are
+/// compared: a pathspec would hide the rename's source. Copies don't count,
+/// since the file they were made from is still there.
+fn renamed_from(top: &Path, parent: &str, commit: &str, path: &str) -> Option<String> {
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "-M",
+        "--diff-filter=R",
+        "--name-status",
+        parent,
+        commit,
+    ];
+    let out = git_text(top, &args).ok()?;
+    // `R<score>\0old\0new\0`, repeated.
+    let mut fields = out.split('\0');
+    loop {
+        let (_status, old, new) = (fields.next()?, fields.next()?, fields.next()?);
+        if new == path {
+            return Some(old.to_string());
+        }
+    }
 }
 
 fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
@@ -1091,6 +1128,31 @@ mod property {
         out
     }
 
+    /// Runs `git fast-import` on `input` in a new repository; returns the ids
+    /// of the commits marked 1 to `n`.
+    fn fast_import(dir: &Path, input: &[u8], n: usize) -> Vec<String> {
+        git_text(dir, &["init", "-q", "-b", "main"]).expect("git init");
+        let marks = dir.join(".git/marks");
+        let mut child = git_cmd(dir)
+            .args(["fast-import", "--quiet", "--force"])
+            .arg(format!("--export-marks={}", marks.display()))
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("git fast-import");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input).expect("write to fast-import");
+        drop(stdin);
+        assert!(child.wait().expect("fast-import").success());
+
+        let marks = std::fs::read_to_string(marks).expect("marks");
+        let ids: HashMap<usize, &str> = marks
+            .lines()
+            .filter_map(|l| l.strip_prefix(':')?.split_once(' '))
+            .map(|(m, id)| (m.parse().expect("mark"), id))
+            .collect();
+        (1..=n).map(|m| ids[&m].to_string()).collect()
+    }
+
     impl Case {
         fn path(&self) -> &'static str {
             match (self.ts, self.space) {
@@ -1188,26 +1250,7 @@ mod property {
                 input.extend_from_slice(b"\n\n");
             }
 
-            git_text(dir, &["init", "-q", "-b", "main"]).expect("git init");
-            let marks = dir.join(".git/marks");
-            let mut child = git_cmd(dir)
-                .args(["fast-import", "--quiet", "--force"])
-                .arg(format!("--export-marks={}", marks.display()))
-                .stdin(Stdio::piped())
-                .spawn()
-                .expect("git fast-import");
-            let mut stdin = child.stdin.take().expect("stdin");
-            stdin.write_all(&input).expect("write to fast-import");
-            drop(stdin);
-            assert!(child.wait().expect("fast-import").success());
-
-            let marks = std::fs::read_to_string(marks).expect("marks");
-            let ids: HashMap<usize, &str> = marks
-                .lines()
-                .filter_map(|l| l.strip_prefix(':')?.split_once(' '))
-                .map(|(m, id)| (m.parse().expect("mark"), id))
-                .collect();
-            (1..=nodes.len()).map(|m| ids[&m].to_string()).collect()
+            fast_import(dir, &input, nodes.len())
         }
 
         fn rendered(&self, nodes: &[Node]) -> Vec<Vec<u8>> {
@@ -1539,6 +1582,177 @@ mod property {
             assert!(walk(&dir, &rev, case.path(), "name1", 5).is_err());
         }
         assert!(!out.exists());
+    }
+
+    // --- file renames on one side of a merge ---------------------------------
+
+    /// A commit's parents and its whole tree.
+    type Tree<'a> = (&'a [usize], &'a [(&'a str, &'a File)]);
+
+    /// Builds the commits, one second apart; returns their ids.
+    fn build_trees(dir: &Path, commits: &[Tree]) -> Vec<String> {
+        let mut input = String::new();
+        for (i, (parents, files)) in commits.iter().enumerate() {
+            let msg = format!("commit {i}\n\nBead: b-{i}\n");
+            input.push_str(&format!(
+                "commit refs/heads/main\nmark :{}\ncommitter t <t@example.com> {} +0000\ndata {}\n{msg}\n",
+                i + 1,
+                1_700_000_000 + i,
+                msg.len()
+            ));
+            for (n, p) in parents.iter().enumerate() {
+                let word = if n == 0 { "from" } else { "merge" };
+                input.push_str(&format!("{word} :{}\n", p + 1));
+            }
+            input.push_str("deleteall\n");
+            for (path, file) in *files {
+                let text = file.render(false);
+                input.push_str(&format!(
+                    "M 100644 inline {path}\ndata {}\n{text}\n",
+                    text.len()
+                ));
+            }
+            input.push('\n');
+        }
+        fast_import(dir, input.as_bytes(), commits.len())
+    }
+
+    /// Three functions, with this token in `name1`.
+    fn with_token(token: usize) -> File {
+        let mut funcs: Vec<Func> = (1..=3).map(func).collect();
+        funcs[0].token = token;
+        File { funcs, gap: 2 }
+    }
+
+    /// What `walk` says about `name1` of `path`, and the path at each commit.
+    fn blame_trees(commits: &[Tree], path: &str, limit: usize) -> (Vec<Seen>, Vec<String>) {
+        let dir = TempDir::new("blame-file-rename");
+        let ids = build_trees(&dir, commits);
+        let hits = walk(&dir, "HEAD", path, "name1", limit).expect("walk");
+        let paths = hits.iter().map(|h| h.path.clone()).collect();
+        (named(&ids, &hits), paths)
+    }
+
+    /// Only main renamed the file: the side's edit was not found, and the
+    /// merge was named instead.
+    #[test]
+    fn a_file_only_the_first_parent_renamed_is_found_in_the_second() {
+        let (base, edited) = (with_token(1), with_token(200));
+        for (old, new) in [("old.py", "new.py"), ("my old.py", "my new.py")] {
+            let commits: [Tree; 4] = [
+                (&[], &[(old, &base)]),
+                (&[0], &[(new, &base)]),
+                (&[0], &[(old, &edited)]),
+                (&[1, 2], &[(new, &edited)]),
+            ];
+            let want = [
+                hit(2, "name1", Touch::Modified),
+                hit(0, "name1", Touch::Added),
+            ];
+            let (hits, paths) = blame_trees(&commits, new, 100);
+            assert_eq!(hits, want, "{new}");
+            assert_eq!(paths, [old, old]);
+            assert_eq!(blame_trees(&commits, new, 1).0, want[..1], "{new}");
+        }
+    }
+
+    #[test]
+    fn a_file_both_sides_renamed_differently_is_found_in_the_second() {
+        let (base, edited) = (with_token(1), with_token(200));
+        let (hits, paths) = blame_trees(
+            &[
+                (&[], &[("old.py", &base)]),
+                (&[0], &[("new.py", &base)]),
+                (&[0], &[("side.py", &edited)]),
+                (&[1, 2], &[("new.py", &edited)]),
+            ],
+            "new.py",
+            100,
+        );
+        assert_eq!(
+            hits,
+            [
+                hit(2, "name1", Touch::Modified),
+                hit(0, "name1", Touch::Added)
+            ]
+        );
+        assert_eq!(paths, ["side.py", "old.py"]);
+    }
+
+    /// The merge did change the function, and both sides are followed.
+    #[test]
+    fn a_merge_that_edits_a_renamed_file_follows_both_sides() {
+        let (base, ours, theirs, both) = (
+            with_token(1),
+            with_token(100),
+            with_token(200),
+            with_token(300),
+        );
+        let (hits, paths) = blame_trees(
+            &[
+                (&[], &[("old.py", &base)]),
+                (&[0], &[("new.py", &ours)]),
+                (&[0], &[("old.py", &theirs)]),
+                (&[1, 2], &[("new.py", &both)]),
+            ],
+            "new.py",
+            100,
+        );
+        assert_eq!(
+            hits,
+            [
+                hit(3, "name1", Touch::Merge),
+                hit(2, "name1", Touch::Modified),
+                hit(1, "name1", Touch::Modified),
+                hit(0, "name1", Touch::Added)
+            ]
+        );
+        assert_eq!(paths, ["new.py", "old.py", "new.py", "old.py"]);
+    }
+
+    /// The side never had the file; its near-copy is another file.
+    #[test]
+    fn a_similar_file_in_the_second_parent_is_not_followed() {
+        let unrelated = File {
+            funcs: (7..=9).map(func).collect(),
+            gap: 1,
+        };
+        let (new, copy, edited) = (with_token(1), with_token(200), with_token(300));
+        let (hits, _) = blame_trees(
+            &[
+                (&[], &[("x.py", &unrelated)]),
+                (&[0], &[("x.py", &unrelated), ("new.py", &new)]),
+                (&[0], &[("x.py", &unrelated), ("other.py", &copy)]),
+                (
+                    &[1, 2],
+                    &[
+                        ("x.py", &unrelated),
+                        ("new.py", &edited),
+                        ("other.py", &copy),
+                    ],
+                ),
+            ],
+            "new.py",
+            100,
+        );
+        assert_eq!(
+            hits,
+            [hit(3, "name1", Touch::Merge), hit(1, "name1", Touch::Added)]
+        );
+    }
+
+    #[test]
+    fn renamed_from_reads_renames_and_survives_a_missing_parent() {
+        let base = with_token(1);
+        let dir = TempDir::new("blame-renamed-from");
+        let ids = build_trees(
+            &dir,
+            &[(&[], &[("old.py", &base)]), (&[0], &[("new.py", &base)])],
+        );
+        let from = |parent: &str, path: &str| renamed_from(&dir, parent, &ids[1], path);
+        assert_eq!(from(&ids[0], "new.py").as_deref(), Some("old.py"));
+        assert_eq!(from(&ids[0], "old.py"), None);
+        assert_eq!(from(&"1".repeat(40), "new.py"), None);
     }
 
     // --- garbage ------------------------------------------------------------

@@ -15,7 +15,8 @@
 //! - **Rust**: a `struct` with named fields; every field is required. Tuple
 //!   and unit structs are skipped. A literal is `Name { .. }`,
 //!   `path::Name { .. }`, `Name::<T> { .. }` or `Self { .. }` inside an
-//!   `impl Name`.
+//!   `impl Name`. An `enum` variant with named fields is a shape of its own,
+//!   and `E::V { .. }` a literal of it (see "Enum variants" below).
 //! - **Go**: a `type Name struct { .. }`. A keyed literal (`T{A: 1}`) may
 //!   omit fields, so it only breaks when it names a field that is gone; an
 //!   unkeyed literal (`T{1, 2}`) must list every field, so it breaks when the
@@ -86,15 +87,65 @@
 //! changing side fits the new one; and the merged file has more literals
 //! that fit the old shape but not the new one than the changing side had.
 //!
+//! # Enum variants (Rust)
+//!
+//! A variant with named fields (`enum E { V { a: u8 } }`) follows the rules of
+//! a struct, as a type `V` of a module `E`; the finding's symbol is `E::V`
+//! (bead yonk-z9wn5.18). Its literals are `E::V { .. }`, `Self::V { .. }` in an
+//! `impl E`, and `V { .. }` after a `use` that names `V`. The elements of a
+//! `vec![..]` count too when they are such a literal with a path, though the
+//! parser leaves macro arguments as plain tokens. Patterns are not literals.
+//!
+//! Resolution is stricter than for structs: always by module path, never by
+//! name alone, and not from the crate root for a plain first segment (`use
+//! tracing::E` in a nested module is the external crate). These stay
+//! unresolved or unknown, so nothing is reported:
+//!
+//! - tuple and unit variants, a variant or enum under `#[cfg(..)]`, and an
+//!   enum declared in a function;
+//! - a literal whose first path segment has more than one meaning in its
+//!   module (two `use`s in two functions, a local `type E = ..`), or in a
+//!   block with a glob import;
+//! - a bare `V { .. }` a glob brings in (`use E::*`);
+//! - paths through a type alias, `E::<T>::V { .. }`, and literals in any macro
+//!   but `vec!`, or deeper inside a `vec!` element.
+//!
+//! # A lost embedded lock (Go)
+//!
+//! A Go struct also gets the methods of its embedded fields. When one side
+//! removes an embedded `sync.Mutex` or `sync.RWMutex`, whose methods are
+//! known, and the other side uses one of them on the struct (`t.Lock()`), the
+//! merge does not compile. That is a [`FindingKind::BrokenReference`]
+//! (`T.Lock`), bead yonk-z9wn5.17. It needs all of these:
+//!
+//! - the variable is a parameter or the receiver, declared `T`, `*T`, `pkg.T`
+//!   or `*pkg.T`, and its function binds that name only once and has no type
+//!   parameters;
+//! - `pkg` is imported from a path that ends with the directory (two elements
+//!   or more) of exactly one package of the merge;
+//! - `T` is declared once in each version, as a struct that is not generic,
+//!   embeds nothing but the lock, and has no field or method named like any
+//!   lock method;
+//! - the side that removed the lock has no such use of `T` left;
+//! - the files of the struct and of the use parse, and no build constraint
+//!   applies to them.
+//!
+//! Two things stay unseen: a file outside the merge, or one too large or
+//! broken to analyze, may declare `T.Lock`, and the module of the use may pin
+//! an older release of the struct's package.
+//!
 //! # Cost
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
 //! already hold. The merged trees are only walked when some shape changed
-//! on exactly one side.
+//! on exactly one side. The lock check walks base only when a base file has
+//! `sync.` and a merged one `ock`, and the rest only when the merge lost a
+//! lock.
 
-use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Languages whose literals can reach each other's types.
@@ -147,9 +198,36 @@ struct Literal<'a> {
     positional: Option<usize>,
     /// Has a rest, spread or computed key: never judged.
     open: bool,
+    /// Rust: where the literal starts in its file.
+    at: usize,
+    /// Rust: read from the tokens of a `vec!`; only an enum variant's literal
+    /// counts there.
+    in_macro: bool,
 }
 
-impl Literal<'_> {
+impl<'a> Literal<'a> {
+    /// Rust: the first segment as written, which a `use` may bind.
+    fn first(&self) -> &'a str {
+        self.path.first().copied().unwrap_or(self.name)
+    }
+
+    /// Rust: the literal's path and name, with `bind`, the `use` of its first
+    /// segment, put in.
+    fn expand(&self, bind: Option<&Use<'a>>) -> Option<(Vec<&'a str>, &'a str)> {
+        Some(match bind {
+            Some(u) if self.path.is_empty() => {
+                let (name, segs) = u.path.split_last()?;
+                (segs.to_vec(), *name)
+            }
+            Some(u) => {
+                let mut segs = u.path.clone();
+                segs.extend(self.path.iter().skip(1));
+                (segs, self.name)
+            }
+            None => (self.path.clone(), self.name),
+        })
+    }
+
     /// Whether the literal resolved to type `name` of `module`.
     fn is(&self, module: &str, name: &str) -> bool {
         self.name == name && self.module.as_deref() == Some(module)
@@ -179,10 +257,15 @@ impl Literal<'_> {
 struct Collected<'a> {
     /// Shapes by (inline `mod` scope, name); the scope is empty outside Rust.
     shapes: HashMap<(String, &'a str), Shape<'a>>,
+    /// Rust: shapes of enum variants by (inline `mod` scope and the enum's
+    /// name, variant): the enum acts as a module.
+    variants: HashMap<(String, &'a str), Shape<'a>>,
+    /// Rust: every type and trait declared, as (inline scope, name).
+    types: Vec<(String, &'a str)>,
     /// Rust: the names `use` declarations bring in.
     uses: Vec<Use<'a>>,
-    /// Rust: glob imports (`use a::*`) as (inline scope, path to the module).
-    globs: Vec<(String, Vec<&'a str>)>,
+    /// Rust: glob imports (`use a::*`).
+    globs: Vec<Glob<'a>>,
     /// Rust: file modules declared (`mod name;`), with their `#[path]`.
     mods: Vec<ModDecl<'a>>,
     /// Rust: every module declared (`mod name;` or `mod name { .. }`), as
@@ -215,8 +298,24 @@ struct Collected<'a> {
 #[derive(Debug)]
 struct Use<'a> {
     scope: String,
+    /// The block (of a function) the `use` is in; `None` directly in a module.
+    block: Option<Range<usize>>,
     alias: &'a str,
     path: Vec<&'a str>,
+}
+
+/// One Rust glob import, `use path::*`, in inline scope `scope`.
+#[derive(Debug)]
+struct Glob<'a> {
+    scope: String,
+    /// As in [`Use`].
+    block: Option<Range<usize>>,
+    path: Vec<&'a str>,
+}
+
+/// Whether a `use` in `block` of scope `scope` applies to literal `l`.
+fn sees(l: &Literal, scope: &str, block: &Option<Range<usize>>) -> bool {
+    l.scope == scope && block.as_ref().map_or(true, |b| b.contains(&l.at))
 }
 
 /// A Rust file module declaration, `#[path = "path"] mod name;` in inline
@@ -277,7 +376,8 @@ type Key<'a> = (Family, String, &'a str);
 /// Report struct literals the merge kept that are written for fields one
 /// side changed.
 pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
-    // (file, family, collected base / ours / theirs)
+    let _ = go_lost_embeds(files, out); // `None`: nothing to report.
+                                        // (file, family, collected base / ours / theirs)
     let mut scanned = Vec::new();
     for f in files {
         let Some(fam) = family(f.lang) else { continue };
@@ -323,7 +423,9 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     let mut declared: HashMap<&str, BTreeSet<String>> = HashMap::new();
     // Every module the merge shows to exist, in any version: each file's
     // module and its parents, and each `mod` item.
+    // Types count as modules: one shadows what a glob brings in.
     let mut modules: HashSet<String> = HashSet::new();
+    let mut variants: HashMap<&str, BTreeSet<String>> = HashMap::new();
     for ((_, fam, row), m) in scanned.iter().zip(&mods) {
         if *fam != Family::Rust {
             continue;
@@ -335,7 +437,10 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
             for (scope, name) in c.shapes.keys() {
                 declared.entry(name).or_default().insert(m.module(scope));
             }
-            for (scope, name) in &c.children {
+            for (scope, name) in c.variants.keys() {
+                variants.entry(name).or_default().insert(m.module(scope));
+            }
+            for (scope, name) in c.children.iter().chain(&c.types) {
                 let mut segs = m.module.clone();
                 segs.extend(scope.split("::").filter(|s| !s.is_empty()));
                 segs.push(name);
@@ -347,10 +452,20 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
         .iter()
         .filter_map(|m| Some((m.name.as_deref()?, m.krate.as_str())))
         .collect();
-    let resolver = Resolver {
-        declared: &declared,
+    let resolver = |declared, strict| Resolver {
+        declared,
         modules: &modules,
         crates: &crates,
+        strict,
+    };
+    let resolvers = Resolvers {
+        structs: resolver(&declared, false),
+        variants: resolver(&variants, true),
+        enums: variants
+            .values()
+            .flatten()
+            .map(|module| last_segment(module))
+            .collect(),
     };
     for v in 0..3 {
         let imports = imports(
@@ -360,7 +475,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 .filter_map(|(s, m)| (s.1 == Family::Rust).then_some((m, &s.2[v]))),
         );
         for ((_, fam, row), m) in scanned.iter_mut().zip(&mods) {
-            resolver.resolve(*fam, m, &mut row[v], &imports);
+            resolvers.resolve(*fam, m, &mut row[v], &imports);
         }
     }
 
@@ -368,7 +483,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     let mut shapes: [HashMap<Key, Shape>; 3] = Default::default();
     for ((_, fam, row), m) in scanned.iter().zip(&mods) {
         for (v, c) in row.iter().enumerate() {
-            for ((scope, name), shape) in &c.shapes {
+            for ((scope, name), shape) in c.shapes.iter().chain(&c.variants) {
                 let key = (*fam, module_of(*fam, m, scope), *name);
                 declare(&mut shapes[v], key, shape.clone());
             }
@@ -415,11 +530,11 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
             .filter_map(|((s, m), c)| (s.1 == Family::Rust).then_some((m, c))),
     );
     for (((_, fam, _), m), c) in scanned.iter().zip(&mods).zip(merged.iter_mut()) {
-        resolver.resolve(*fam, m, c, &imports);
+        resolvers.resolve(*fam, m, c, &imports);
     }
     let mut merged_shapes: HashMap<Key, Shape> = HashMap::new();
     for (((_, fam, _), c), m) in scanned.iter().zip(&merged).zip(&mods) {
-        for ((scope, name), shape) in &c.shapes {
+        for ((scope, name), shape) in c.shapes.iter().chain(&c.variants) {
             let key = (*fam, module_of(*fam, m, scope), *name);
             declare(&mut merged_shapes, key, shape.clone());
         }
@@ -464,12 +579,19 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 continue;
             }
             let extra = kept - own;
+            // No struct shares a module path with a variant: `E` would be
+            // both an enum and a module.
+            let is_variant = variants.get(name).is_some_and(|m| m.contains(module));
+            let name = match is_variant {
+                true => format!("{}::{name}", last_segment(module)),
+                false => name.to_string(),
+            };
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::MissingField,
-                symbol: name.to_string(),
+                message: message(&name, *side, old, new, extra),
+                symbol: name,
                 side: Some(*side),
-                message: message(name, *side, old, new, extra),
             });
         }
     }
@@ -570,33 +692,30 @@ fn rust_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
             };
             let key = (rust_scope(node, src), name);
             let shape = match node.child_by_field_name("body") {
-                Some(body) if body.kind() == "field_declaration_list" => {
-                    let mut fields = Vec::new();
-                    let mut c = body.walk();
-                    for f in body.named_children(&mut c) {
-                        match f.kind() {
-                            "field_declaration" => {
-                                match f.child_by_field_name("name").and_then(|n| text(n, src)) {
-                                    Some(n) => fields.push(n),
-                                    None => return declare(&mut out.shapes, key, Shape::Unknown),
-                                }
-                            }
-                            // Attributes (`#[cfg(..)]` makes a field
-                            // conditional: unknown) and comments.
-                            "attribute_item"
-                                if text(f, src).is_some_and(|t| t.starts_with("#[cfg")) =>
-                            {
-                                return declare(&mut out.shapes, key, Shape::Unknown);
-                            }
-                            _ => {}
-                        }
-                    }
-                    let required = fields.iter().copied().collect();
-                    known(fields, required)
-                }
+                Some(body) if body.kind() == "field_declaration_list" => rust_fields(body, src),
                 _ => Shape::Unknown, // Tuple or unit struct.
             };
+            out.types.push(key.clone());
             declare(&mut out.shapes, key, shape);
+        }
+        "enum_item" => rust_enum(node, src, out),
+        "union_item" | "trait_item" | "type_item" => {
+            // `type Error = E;` in an `impl` is reached through `Self::` only.
+            let in_impl = node
+                .parent()
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.kind() == "impl_item");
+            if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
+                if !in_impl {
+                    out.types.push((rust_scope(node, src), name));
+                }
+            }
+        }
+        "macro_invocation" => {
+            let name = node.child_by_field_name("macro");
+            if name.and_then(|n| text(n, src)) == Some("vec") {
+                rust_vec(node, src, out);
+            }
         }
         "struct_expression" => {
             let (Some(ty), Some(body)) = (
@@ -650,6 +769,8 @@ fn rust_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
                 positional: None,
                 open,
                 module: None,
+                at: node.start_byte(),
+                in_macro: false,
             });
         }
         "mod_item" => {
@@ -669,17 +790,207 @@ fn rust_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
         }
         "use_declaration" => {
             if let Some(arg) = node.child_by_field_name("argument") {
-                let scope = rust_scope(node, src);
-                rust_use(arg, src, &[], &scope, out);
+                let place = (rust_scope(node, src), rust_block(node));
+                rust_use(arg, src, &[], &place, out);
             }
         }
         _ => {}
     }
 }
 
+/// The fields a struct or an enum variant declares in `body`, all required.
+fn rust_fields<'a>(body: Node, src: &'a str) -> Shape<'a> {
+    let mut fields = Vec::new();
+    let mut c = body.walk();
+    for f in body.named_children(&mut c) {
+        match f.kind() {
+            "field_declaration" => match f.child_by_field_name("name").and_then(|n| text(n, src)) {
+                Some(n) => fields.push(n),
+                None => return Shape::Unknown,
+            },
+            // Attributes (`#[cfg(..)]` makes a field conditional: unknown)
+            // and comments.
+            "attribute_item" if text(f, src).is_some_and(|t| t.starts_with("#[cfg")) => {
+                return Shape::Unknown;
+            }
+            _ => {}
+        }
+    }
+    let required = fields.iter().copied().collect();
+    known(fields, required)
+}
+
+/// Record the variants of an `enum_item`.
+fn rust_enum<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let (Some(name), Some(body)) = (
+        node.child_by_field_name("name").and_then(|n| text(n, src)),
+        node.child_by_field_name("body"),
+    ) else {
+        return;
+    };
+    let mut segs = rust_scope_segs(node, src);
+    out.types.push((segs.join("::"), name));
+    segs.push(name);
+    let scope = segs.join("::");
+    // Another enum may take its place where the `cfg` is off, and no path
+    // leads to an enum in a function.
+    let mut unclear = !matches!(super::paths_rust::scope(node, src), Some((_, false)));
+    let mut p = node.prev_named_sibling();
+    while let Some(n) = p.filter(|n| n.kind() == "attribute_item" || n.is_extra()) {
+        unclear |= text(n, src).is_some_and(|t| t.starts_with("#[cfg("));
+        p = n.prev_named_sibling();
+    }
+    let mut cfg = false;
+    let mut c = body.walk();
+    for v in body.named_children(&mut c) {
+        match v.kind() {
+            "attribute_item" => cfg |= text(v, src).is_some_and(|t| t.starts_with("#[cfg")),
+            "enum_variant" => {
+                let shape = match v.child_by_field_name("body") {
+                    Some(b) if b.kind() == "field_declaration_list" && !cfg && !unclear => {
+                        rust_fields(b, src)
+                    }
+                    _ => Shape::Unknown,
+                };
+                cfg = false;
+                if let Some(v) = v.child_by_field_name("name").and_then(|n| text(n, src)) {
+                    declare(&mut out.variants, (scope.clone(), v), shape);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Record the elements of a `vec![..]` that are exactly a literal with a path
+/// (`E::V { .. }`). The parser leaves them as tokens.
+fn rust_vec<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
+    let mut c = node.walk();
+    let Some(tree) = node
+        .named_children(&mut c)
+        .find(|n| n.kind() == "token_tree")
+    else {
+        return;
+    };
+    let tokens = token_tree(tree);
+    // A closure's parameters are patterns.
+    if tokens.iter().any(|t| matches!(t.kind(), "|" | "||")) {
+        return;
+    }
+    for element in tokens.split(|t| matches!(t.kind(), "," | ";")) {
+        if let Some(l) = rust_vec_element(node, element, src) {
+            out.literals.push(l);
+        }
+    }
+}
+
+/// The tokens between the delimiters of a `token_tree`, without comments.
+fn token_tree(tree: Node) -> Vec<Node> {
+    let mut tokens = super::paths_rust::children(tree);
+    tokens.pop();
+    if !tokens.is_empty() {
+        tokens.remove(0);
+    }
+    tokens
+}
+
+/// Whether token `t` is a name, raw (`r#type`) or a word the parser has a
+/// token of its own for (`default`, `str`).
+fn is_rust_name(t: &str) -> bool {
+    is_ident(t.strip_prefix("r#").unwrap_or(t))
+}
+
+/// `element`, one element of the `vec!` at `node`, if it is a literal with a
+/// path.
+fn rust_vec_element<'a>(node: Node, element: &[Node], src: &'a str) -> Option<Literal<'a>> {
+    let (body, written) = element.split_last()?;
+    if body.kind() != "token_tree" || !text(*body, src)?.starts_with('{') {
+        return None;
+    }
+    let mut path = Vec::new();
+    for (i, t) in written.iter().enumerate() {
+        let t = text(*t, src)?;
+        match i % 2 {
+            0 if is_rust_name(t) => path.push(t),
+            1 if t == "::" => {}
+            _ => return None,
+        }
+    }
+    if written.len() % 2 == 0 {
+        return None; // Empty, or ends with `::`.
+    }
+    let name = path.pop()?;
+    if path.is_empty() {
+        return None;
+    }
+    let path = rust_self_path(node, path, src)?;
+    let mut keys = BTreeSet::new();
+    let mut open = false;
+    let tokens = token_tree(*body);
+    let mut parts = tokens.split(|t| t.kind() == ",").peekable();
+    while let Some(part) = parts.next() {
+        let key = match part {
+            [] if parts.peek().is_none() => continue, // After the last `,`.
+            [k] => text(*k, src),
+            [k, colon, _, ..] if colon.kind() == ":" => text(*k, src),
+            _ => None,
+        };
+        match key.filter(|k| is_rust_name(k)) {
+            Some(k) => {
+                keys.insert(k);
+            }
+            None => open = true, // `..base`, `#[cfg(..)]`, or a `<A, B>`.
+        }
+    }
+    Some(Literal {
+        name,
+        scope: rust_scope(node, src),
+        path,
+        keys,
+        open,
+        at: node.start_byte(),
+        in_macro: true,
+        ..Literal::default()
+    })
+}
+
+/// The written path of a literal at `node`, with a lone `Self` (`Self::V {
+/// .. }`) replaced by the path and name of the type of the `impl` around it.
+fn rust_self_path<'a>(node: Node, path: Vec<&'a str>, src: &'a str) -> Option<Vec<&'a str>> {
+    if path != ["Self"] {
+        return Some(path);
+    }
+    let mut p = node.parent();
+    while let Some(n) = p {
+        match n.kind() {
+            "impl_item" => {
+                let mut t = n.child_by_field_name("type")?;
+                if t.kind() == "generic_type" {
+                    t = t.child_by_field_name("type")?;
+                }
+                return match t.kind() {
+                    "type_identifier" | "scoped_type_identifier" | "scoped_identifier" => {
+                        Some(rust_path(text(t, src)?))
+                    }
+                    _ => None,
+                };
+            }
+            "trait_item" => return None,
+            _ => p = n.parent(),
+        }
+    }
+    None
+}
+
+/// The block a `use` declaration is in; `None` directly in a module.
+fn rust_block(node: Node) -> Option<Range<usize>> {
+    let p = node.parent()?;
+    (!matches!(p.kind(), "source_file" | "declaration_list")).then(|| p.byte_range())
+}
+
 /// The type of a struct literal as (written path, name): `a::B` ->
 /// (`[a]`, `B`), `B::<T>` -> (`[]`, `B`), `Self` -> the type of the
-/// enclosing `impl`.
+/// enclosing `impl`, `Self::V` -> (that type, `V`).
 fn rust_type_name<'a>(literal: Node, ty: Node, src: &'a str) -> Option<(Vec<&'a str>, &'a str)> {
     let scoped = |t: Node| -> Option<(Option<&'a str>, &'a str)> {
         Some((
@@ -705,7 +1016,7 @@ fn rust_type_name<'a>(literal: Node, ty: Node, src: &'a str) -> Option<(Vec<&'a 
         None => Vec::new(),
     };
     if name != "Self" {
-        return Some((path, name));
+        return Some((rust_self_path(literal, path, src)?, name));
     }
     let mut p = literal.parent();
     while let Some(n) = p {
@@ -791,14 +1102,16 @@ fn rust_path_attr<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     None
 }
 
-/// Record the names one `use` tree binds, and its globs.
+/// Record the names one `use` tree binds, and its globs; `place` is the
+/// inline scope and the block it is in.
 fn rust_use<'a>(
     node: Node,
     src: &'a str,
     prefix: &[&'a str],
-    scope: &str,
+    place: &(String, Option<Range<usize>>),
     out: &mut Collected<'a>,
 ) {
+    let (scope, block) = place;
     let joined = |p: &'a str| {
         let mut path = prefix.to_vec();
         path.extend(rust_path(p));
@@ -814,7 +1127,8 @@ fn rust_use<'a>(
             };
             if let Some(&alias) = path.last() {
                 out.uses.push(Use {
-                    scope: scope.to_string(),
+                    scope: scope.clone(),
+                    block: block.clone(),
                     alias,
                     path,
                 });
@@ -829,7 +1143,8 @@ fn rust_use<'a>(
             };
             if alias != "_" {
                 out.uses.push(Use {
-                    scope: scope.to_string(),
+                    scope: scope.clone(),
+                    block: block.clone(),
                     alias,
                     path: joined(path),
                 });
@@ -841,13 +1156,13 @@ fn rust_use<'a>(
                 path.extend(rust_path(p));
             }
             if let Some(list) = node.child_by_field_name("list") {
-                rust_use(list, src, &path, scope, out);
+                rust_use(list, src, &path, place, out);
             }
         }
         "use_list" => {
             let mut c = node.walk();
             for item in node.named_children(&mut c) {
-                rust_use(item, src, prefix, scope, out);
+                rust_use(item, src, prefix, place, out);
             }
         }
         "use_wildcard" => {
@@ -860,7 +1175,11 @@ fn rust_use<'a>(
                 }
             }
             if !path.is_empty() {
-                out.globs.push((scope.to_string(), path));
+                out.globs.push(Glob {
+                    scope: scope.clone(),
+                    block: block.clone(),
+                    path,
+                });
             }
         }
         _ => {} // Comments.
@@ -892,6 +1211,11 @@ impl RustFile<'_> {
 
 fn module_key(krate: &str, segs: &[&str]) -> String {
     format!("{krate}#{}", segs.join("::"))
+}
+
+/// The last segment of a module key: an enum's name, for its variants.
+fn last_segment(module: &str) -> &str {
+    module.rsplit(['#', ':']).next().unwrap_or(module)
 }
 
 /// The module key of a type declared in inline scope `scope` of `file`:
@@ -1111,10 +1435,10 @@ fn follow_mod_paths<'a>(decls: &[(Option<&'a str>, Vec<&ModDecl<'a>>)], mods: &m
 /// modules see through `pub use` re-exports and glob imports.
 #[derive(Debug, Default)]
 struct Imports<'a> {
-    /// (alias, path) of each name a `use` binds.
-    named: Vec<(&'a str, Vec<&'a str>)>,
-    /// The module path of each glob import.
-    globs: Vec<Vec<&'a str>>,
+    /// (alias, path, in a block) of each name a `use` binds.
+    named: Vec<(&'a str, Vec<&'a str>, bool)>,
+    /// (module path, in a block) of each glob import.
+    globs: Vec<(Vec<&'a str>, bool)>,
 }
 
 /// The imports of every Rust module of one version.
@@ -1141,11 +1465,11 @@ where
                 out.renames.insert(u.alias);
             }
             let e = out.modules.entry(file.module(&u.scope)).or_default();
-            e.named.push((u.alias, u.path.clone()));
+            e.named.push((u.alias, u.path.clone(), u.block.is_some()));
         }
-        for (scope, path) in &c.globs {
-            let e = out.modules.entry(file.module(scope)).or_default();
-            e.globs.push(path.clone());
+        for g in &c.globs {
+            let e = out.modules.entry(file.module(&g.scope)).or_default();
+            e.globs.push((g.path.clone(), g.block.is_some()));
         }
     }
     out
@@ -1164,6 +1488,10 @@ struct Resolver<'r> {
     modules: &'r HashSet<String>,
     /// (name, crate) of each crate of the merge.
     crates: &'r [(&'r str, &'r str)],
+    /// For enum variants: skip `use`s in a function's block, which no other
+    /// module sees; don't read a plain path from the crate root; and give up
+    /// on a name that two `use`s of one module bind differently.
+    strict: bool,
 }
 
 /// The state of one literal's resolution through imports.
@@ -1172,11 +1500,21 @@ struct Search<'a> {
     seen: BTreeSet<(String, &'a str)>,
     /// The (module key, name) of each struct the literal may mean.
     hits: BTreeSet<(String, &'a str)>,
-    /// Ran past [`MAX_STEPS`]: the hits may be incomplete.
+    /// Ran past [`MAX_STEPS`], or (strict) met a name bound twice: the hits
+    /// may be incomplete.
     overflow: bool,
 }
 
-impl Resolver<'_> {
+/// Resolves literals to structs and to enum variants.
+struct Resolvers<'r> {
+    structs: Resolver<'r>,
+    /// Its `declared` holds the variants, each in its enum as a module.
+    variants: Resolver<'r>,
+    /// The name of every enum of the merge, in any version.
+    enums: HashSet<&'r str>,
+}
+
+impl Resolvers<'_> {
     /// Set `module` (and, through a `use` alias, `name`) of each literal of
     /// `c`, one version of `file`; `imports` are that version's imports of
     /// every Rust module of the merge.
@@ -1187,40 +1525,108 @@ impl Resolver<'_> {
         c: &mut Collected<'a>,
         imports: &Imported<'a>,
     ) {
-        let Collected { literals, uses, .. } = c;
+        let Collected {
+            literals,
+            uses,
+            globs,
+            types,
+            ..
+        } = c;
         for l in literals.iter_mut() {
             if fam != Family::Rust {
                 l.module = Some(String::new());
                 continue;
             }
-            if let Some((module, name)) = self.rust(file, uses, imports, l) {
+            let found = self
+                .variant(file, uses, globs, types, imports, l)
+                .or_else(|| self.structure(file, uses, imports, l));
+            if let Some((module, name)) = found {
                 l.module = Some(module);
                 l.name = name;
             }
         }
     }
 
-    fn rust<'a>(
+    /// The enum (as a module) and variant `l` is a literal of.
+    fn variant<'a>(
+        &self,
+        file: &RustFile<'a>,
+        uses: &[Use<'a>],
+        globs: &[Glob<'a>],
+        types: &[(String, &'a str)],
+        imports: &Imported<'a>,
+        l: &Literal<'a>,
+    ) -> Option<(String, &'a str)> {
+        if self.enums.is_empty() {
+            return None;
+        }
+        let first = l.first();
+        let mut bound = uses
+            .iter()
+            .filter(|u| u.alias == first && sees(l, &u.scope, &u.block));
+        let bind = bound.next();
+        let declared = types
+            .iter()
+            .filter(|(scope, name)| *scope == l.scope && *name == first)
+            .count();
+        // One meaning of the first segment, or none in this module.
+        if bind.is_some_and(|b| declared > 0 || bound.any(|u| u.path != b.path)) || declared > 1 {
+            return None;
+        }
+        // A block's glob import may bring in the name, before the module's.
+        if bind.is_none()
+            && !matches!(first, "crate" | "self" | "super")
+            && globs
+                .iter()
+                .any(|g| g.block.is_some() && sees(l, &g.scope, &g.block))
+        {
+            return None;
+        }
+        let (segs, name) = l.expand(bind)?;
+        if segs.is_empty() {
+            return None; // A bare name no `use` binds.
+        }
+        let known = self.variants.declared.contains_key(name) || imports.renames.contains(name);
+        known
+            .then(|| self.variants.search(file, imports, l, &segs, name))
+            .flatten()
+    }
+
+    /// The module and name of the struct `l` is a literal of.
+    fn structure<'a>(
         &self,
         file: &RustFile<'a>,
         uses: &[Use<'a>],
         imports: &Imported<'a>,
         l: &Literal<'a>,
     ) -> Option<(String, &'a str)> {
-        // A `use` alias at the front of the written path, or as the name.
-        let first = l.path.first().copied().unwrap_or(l.name);
-        let (segs, name) = match uses.iter().find(|u| u.scope == l.scope && u.alias == first) {
-            Some(u) if l.path.is_empty() => {
-                let (name, segs) = u.path.split_last()?;
-                (segs.to_vec(), *name)
-            }
-            Some(u) => {
-                let mut segs = u.path.clone();
-                segs.extend(&l.path[1..]);
-                (segs, l.name)
-            }
-            None => (l.path.clone(), l.name),
+        if l.in_macro {
+            return None;
+        }
+        let first = l.first();
+        let bind = uses.iter().find(|u| u.scope == l.scope && u.alias == first);
+        let (segs, name) = l.expand(bind)?;
+        // `E::P { .. }` is a variant of an enum, not a struct `P`; an enum from
+        // outside the merge shows by its case, or its type arguments.
+        let is_type = |s: &&str| {
+            self.enums.contains(s) || s.starts_with(char::is_uppercase) || s.ends_with('>')
         };
+        if segs.last().is_some_and(is_type) {
+            return None;
+        }
+        self.structs.rust(file, imports, l, &segs, name)
+    }
+}
+
+impl Resolver<'_> {
+    fn rust<'a>(
+        &self,
+        file: &RustFile<'a>,
+        imports: &Imported<'a>,
+        l: &Literal<'a>,
+        segs: &[&'a str],
+        name: &'a str,
+    ) -> Option<(String, &'a str)> {
         match self.declared.get(name) {
             // One module declares the name: match by name, as Go and
             // TypeScript do.
@@ -1229,6 +1635,18 @@ impl Resolver<'_> {
             None if !imports.renames.contains(name) => return None,
             _ => {}
         }
+        self.search(file, imports, l, segs, name)
+    }
+
+    /// The one type `segs::name`, written at literal `l`, leads to.
+    fn search<'a>(
+        &self,
+        file: &RustFile<'a>,
+        imports: &Imported<'a>,
+        l: &Literal<'a>,
+        segs: &[&'a str],
+        name: &'a str,
+    ) -> Option<(String, &'a str)> {
         let mut cur = file.module.clone();
         cur.extend(l.scope.split("::").filter(|s| !s.is_empty()));
         let mut search = Search {
@@ -1236,7 +1654,7 @@ impl Resolver<'_> {
             hits: BTreeSet::new(),
             overflow: false,
         };
-        for (krate, module) in self.targets(&file.krate, &cur, &segs)? {
+        for (krate, module) in self.targets(&file.krate, &cur, segs)? {
             self.lookup(&krate, &module, name, imports, &mut search);
         }
         if search.overflow || search.hits.len() != 1 {
@@ -1249,7 +1667,8 @@ impl Resolver<'_> {
     /// may name, as (crate, module path): the module itself for an empty
     /// path; `crate::`, `self::` and `super::` paths; and for a plain first
     /// segment a child module, another crate of the merge, or (2015 paths)
-    /// a module from the crate root. `None` past the crate root.
+    /// a module from the crate root, unless `strict`. `None` past the crate
+    /// root.
     fn targets<'a>(
         &self,
         krate: &str,
@@ -1273,7 +1692,9 @@ impl Resolver<'_> {
                         out.push((k.to_string(), segs[1..].to_vec()));
                     }
                 }
-                out.push(here(segs.to_vec()));
+                if !self.strict {
+                    out.push(here(segs.to_vec()));
+                }
                 out
             }
         })
@@ -1314,10 +1735,11 @@ impl Resolver<'_> {
         let mut named = imp
             .named
             .iter()
-            .filter(|(alias, _)| *alias == name)
+            .filter(|(alias, _, block)| *alias == name && !(self.strict && *block))
             .peekable();
-        if named.peek().is_some() {
-            for (_, path) in named {
+        if let Some((_, first, _)) = named.peek() {
+            for (_, path, _) in named {
+                search.overflow |= self.strict && path != first;
                 let Some((target, segs)) = path.split_last() else {
                     continue;
                 };
@@ -1328,7 +1750,10 @@ impl Resolver<'_> {
             }
             return;
         }
-        for path in &imp.globs {
+        for (path, block) in &imp.globs {
+            if self.strict && *block {
+                continue;
+            }
             for (k, m) in self.targets(krate, module, path).unwrap_or_default() {
                 self.lookup(&k, &m, name, imports, search);
             }
@@ -1360,15 +1785,23 @@ impl Resolver<'_> {
                 continue;
             };
             let mut bound = false;
-            for (_, path) in imp.named.iter().filter(|(alias, _)| *alias == module[j]) {
+            let mut first = None;
+            for (alias, path, block) in &imp.named {
+                if *alias != module[j] || self.strict && *block {
+                    continue;
+                }
                 bound = true;
+                search.overflow |= self.strict && first.get_or_insert(path) != &path;
                 for (k, mut m) in self.targets(krate, &module[..j], path).unwrap_or_default() {
                     m.extend_from_slice(&module[j + 1..]);
                     self.lookup(&k, &m, name, imports, search);
                 }
             }
             if !bound && !self.modules.contains(&module_key(krate, &module[..=j])) {
-                for path in &imp.globs {
+                for (path, block) in &imp.globs {
+                    if self.strict && *block {
+                        continue;
+                    }
                     // A glob read through the segment itself
                     // (`use b::*;`) can't be what brings that segment in.
                     if path.iter().find(|s| **s != "self") == Some(&module[j]) {
@@ -1616,6 +2049,473 @@ fn is_ident(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
         && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+// ------------------------------------------------- Go: a lost embedded lock
+
+/// The methods of `sync.RWMutex`; the first three are those of `sync.Mutex`.
+const GO_LOCKS: &[&str] = &[
+    "Lock", "Unlock", "TryLock", "RLock", "RUnlock", "TryRLock", "RLocker",
+];
+
+/// `GOOS` and `GOARCH` values that constrain a file by its name
+/// (`x_linux.go`), from Go's `internal/syslist`.
+const GO_PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios js linux nacl \
+    netbsd openbsd plan9 solaris wasip1 windows zos 386 amd64 amd64p32 arm armbe arm64 arm64be \
+    loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv riscv64 \
+    s390 s390x sparc sparc64 wasm";
+
+/// A Go package of the merge: its directory and its `package` clause's name.
+type GoPackage<'a> = (&'a str, &'a str);
+
+/// A type of the merge: its package and its name.
+type GoType<'a> = (GoPackage<'a>, &'a str);
+
+/// The lock a struct embeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoLock {
+    None,
+    Mutex,
+    RwMutex,
+}
+
+impl GoLock {
+    fn methods(self) -> &'static [&'static str] {
+        match self {
+            GoLock::None => &[],
+            GoLock::Mutex => GO_LOCKS.get(..3).unwrap_or_default(),
+            GoLock::RwMutex => GO_LOCKS,
+        }
+    }
+}
+
+/// A use `v.Lock` in a function where `v` is a parameter or the receiver.
+#[derive(Debug)]
+struct GoLockUse<'a> {
+    file: usize,
+    /// The type of `v`.
+    ty: GoType<'a>,
+    method: &'a str,
+}
+
+/// The type of a parameter: its package as written, if any, and its name.
+type GoParamType<'a> = (Option<&'a str>, &'a str);
+
+/// What one version of the merge's Go files says about embedded locks. Files
+/// are indices.
+#[derive(Debug, Default)]
+struct GoLocks<'a> {
+    packages: BTreeSet<GoPackage<'a>>,
+    /// Every top-level declaration of a type, with the lock it embeds: `None`
+    /// if it is not a plain struct, embeds something else, or has a field
+    /// named like a lock method.
+    types: BTreeMap<GoType<'a>, Vec<(usize, Option<GoLock>)>>,
+    /// The receivers, as written, of the methods named like a lock method.
+    receivers: Vec<(GoPackage<'a>, &'a str)>,
+    uses: Vec<GoLockUse<'a>>,
+}
+
+impl<'a> GoLocks<'a> {
+    /// Version `v` of `files`; `None` if a file can't be read.
+    fn collect(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
+        let mut out = Self::default();
+        // Resolved once every package is known.
+        let mut uses: Vec<(usize, GoPackage<'a>, GoParamType<'a>, &'a str)> = Vec::new();
+        let mut imports = BTreeMap::new();
+        for (i, f) in files.iter().enumerate() {
+            let (path, src) = (f.path?, f.src[v]);
+            let tree = f.tree(v)?;
+            let decls = go_children(tree.root_node());
+            let Some(name) = decls
+                .iter()
+                .find(|n| n.kind() == "package_clause")
+                .and_then(|&n| text(go_inner(n)?, src))
+            else {
+                continue; // No such file in this version.
+            };
+            let package = (path.rsplit_once('/').map_or("", |(dir, _)| dir), name);
+            out.packages.insert(package);
+            let imported = go_imports(&decls, src);
+            let has_sync = imported.contains(&(None, "sync"));
+            // A dot import may bring in any type name.
+            let dot = imported.iter().any(|(alias, _)| *alias == Some("."));
+            for decl in decls {
+                match decl.kind() {
+                    "type_declaration" => {
+                        for spec in go_children(decl) {
+                            let name = spec.child_by_field_name("name");
+                            if let Some(name) = name.and_then(|n| text(n, src)) {
+                                let lock = go_embedded_lock(spec, has_sync, src);
+                                out.types
+                                    .entry((package, name))
+                                    .or_default()
+                                    .push((i, lock));
+                            }
+                        }
+                    }
+                    "function_declaration" | "method_declaration" => {
+                        let field = |name| text(decl.child_by_field_name(name)?, src);
+                        if let Some(receiver) = field("receiver") {
+                            if field("name").is_some_and(|n| GO_LOCKS.contains(&n)) {
+                                out.receivers.push((package, receiver));
+                            }
+                        }
+                        let found = go_lock_uses(decl, src);
+                        uses.extend(
+                            found
+                                .into_iter()
+                                .filter(|((qualifier, _), _)| qualifier.is_some() || !dot)
+                                .map(|(ty, method)| (i, package, ty, method)),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            imports.insert(i, imported);
+        }
+        for (file, own, (qualifier, name), method) in uses {
+            let package = match qualifier {
+                None => Some(own),
+                Some(q) => imports.get(&file).and_then(|i| out.imported(i, q)),
+            };
+            if let Some(package) = package {
+                let ty = (package, name);
+                out.uses.push(GoLockUse { file, ty, method });
+            }
+        }
+        Some(out)
+    }
+
+    /// The package of the merge that `name` stands for in a file with these
+    /// `imports`: its directory is a whole-element suffix, of two elements or
+    /// more, of the import path, and no other directory is.
+    fn imported(&self, imports: &[GoImport<'a>], name: &str) -> Option<GoPackage<'a>> {
+        imports.iter().find_map(|(alias, path)| {
+            let mut targets = self.packages.iter().filter(|(dir, package)| {
+                dir.contains('/')
+                    && !package.ends_with("_test")
+                    && path
+                        .strip_suffix(dir)
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+            });
+            let target = *targets.next()?;
+            (targets.next().is_none() && alias.unwrap_or(target.1) == name).then_some(target)
+        })
+    }
+
+    /// The file of the only declaration of `ty`, if it can be read, and the
+    /// lock it embeds.
+    fn lock(&self, ty: &GoType<'a>) -> Option<(usize, GoLock)> {
+        match self.types.get(ty)?.as_slice() {
+            [(file, lock)] => Some((*file, (*lock)?)),
+            _ => None,
+        }
+    }
+
+    /// Whether a method named like a lock method may be declared on `ty`.
+    fn declares_method(&self, ty: &GoType<'a>) -> bool {
+        self.receivers
+            .iter()
+            .any(|(package, receiver)| *package == ty.0 && mentions(receiver, ty.1))
+    }
+
+    /// The lock methods that `file` uses on `ty`.
+    fn used(&self, file: usize, ty: &GoType<'a>) -> BTreeSet<&'a str> {
+        self.uses
+            .iter()
+            .filter(|u| u.file == file && u.ty == *ty)
+            .map(|u| u.method)
+            .collect()
+    }
+}
+
+/// Report uses of `Lock` and the like on a Go struct whose embedded
+/// `sync.Mutex` or `sync.RWMutex` the other side removed (see the module
+/// docs). `None`: unknown, nothing to report.
+fn go_lost_embeds(files: &[FileAnalysis], out: &mut Vec<Finding>) -> Option<()> {
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang == Language::Go && f.path.is_some())
+        .collect();
+    let any_has = |v: usize, word: &str| files.iter().any(|f| f.src[v].contains(word));
+    if !any_has(BASE, "sync.") || !any_has(MERGED, "ock") {
+        return None;
+    }
+    // A file that can't be read may declare anything.
+    if !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
+        return None;
+    }
+    // The other versions are only read when the merge lost an embedded lock.
+    let base = GoLocks::collect(&files, BASE)?;
+    let mut lost: Vec<_> = base
+        .types
+        .keys()
+        .filter(|ty| base.lock(ty).is_some_and(|(_, l)| l != GoLock::None))
+        .collect();
+    if lost.is_empty() {
+        return None;
+    }
+    let merged = GoLocks::collect(&files, MERGED)?;
+    lost.retain(|ty| {
+        merged.lock(ty).is_some_and(|(_, l)| l == GoLock::None)
+            && merged.uses.iter().any(|u| u.ty == **ty)
+    });
+    if lost.is_empty() {
+        return None;
+    }
+    let ours = GoLocks::collect(&files, OURS)?;
+    let theirs = GoLocks::collect(&files, THEIRS)?;
+    let versions = [&base, &ours, &theirs, &merged];
+    for ty in lost {
+        let (Some((_, in_ours)), Some((_, in_theirs))) = (ours.lock(ty), theirs.lock(ty)) else {
+            continue;
+        };
+        let (side, lock) = match (in_ours, in_theirs) {
+            (GoLock::None, lock) if lock != GoLock::None => (MergeSide::Ours, lock),
+            (lock, GoLock::None) if lock != GoLock::None => (MergeSide::Theirs, lock),
+            _ => continue,
+        };
+        let (remover, user) = match side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        let constrained = |i: usize| files.get(i).map_or(true, |f| go_constrained(f));
+        // A remover that still locks it has the methods from somewhere unseen.
+        if remover.uses.iter().any(|u| u.ty == *ty)
+            || versions.iter().any(|v| v.declares_method(ty))
+            || versions
+                .iter()
+                .filter_map(|v| v.lock(ty))
+                .any(|(file, _)| constrained(file))
+        {
+            continue;
+        }
+        for (i, f) in files.iter().enumerate() {
+            let theirs = user.used(i, ty);
+            let methods: Vec<&str> = merged
+                .used(i, ty)
+                .into_iter()
+                .filter(|m| theirs.contains(m) && lock.methods().contains(m))
+                .collect();
+            let Some(first) = methods.first().filter(|_| !constrained(i)) else {
+                continue;
+            };
+            let name = ty.1;
+            let embed = match lock {
+                GoLock::RwMutex => "sync.RWMutex",
+                _ => "sync.Mutex",
+            };
+            let list: Vec<String> = methods.iter().map(|m| format!("`{m}`")).collect();
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: format!("{name}.{first}"),
+                side: Some(side),
+                message: format!(
+                    "{} removed the embedded `{embed}` of `{name}`, but {} uses {} on it, \
+                     which the merge kept",
+                    side.name(),
+                    side.other().name(),
+                    list.join(", "),
+                ),
+            });
+        }
+    }
+    Some(())
+}
+
+/// Whether some builds leave the file out, in any version: by a build
+/// constraint, or by its name (`x_linux.go`, `_x.go`).
+fn go_constrained(f: &FileAnalysis) -> bool {
+    let Some(path) = f.path else { return true };
+    let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
+    let stem = name.strip_suffix(".go").unwrap_or(name);
+    let stem = stem.strip_suffix("_test").unwrap_or(stem);
+    name.starts_with(['_', '.'])
+        || stem
+            .rsplit_once('_')
+            .is_some_and(|(_, last)| GO_PLATFORMS.split(' ').any(|p| p == last))
+        || f.src.iter().flat_map(|s| s.lines()).any(|l| {
+            l.trim_start()
+                .strip_prefix("//")
+                .is_some_and(|l| l.starts_with("go:build") || l.trim_start().starts_with("+build"))
+        })
+}
+
+/// The named children, without comments.
+fn go_children(node: Node) -> Vec<Node> {
+    let mut c = node.walk();
+    node.named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+/// An import: its alias (`.` and `_` too), if any, and its path.
+type GoImport<'a> = (Option<&'a str>, &'a str);
+
+/// The imports among a file's top-level declarations.
+fn go_imports<'a>(decls: &[Node], src: &'a str) -> Vec<GoImport<'a>> {
+    decls
+        .iter()
+        .filter(|n| n.kind() == "import_declaration")
+        .flat_map(|&n| go_children(n))
+        .flat_map(|n| match n.kind() {
+            "import_spec_list" => go_children(n),
+            _ => vec![n],
+        })
+        .filter_map(|spec| {
+            let path = text(spec.child_by_field_name("path")?, src)?;
+            let alias = spec.child_by_field_name("name").and_then(|n| text(n, src));
+            Some((alias, path.trim_matches(['"', '`'])))
+        })
+        .collect()
+}
+
+/// The lock that the type of a `type_spec` embeds (see [`GoLocks::types`]).
+/// `has_sync`: the file imports `sync` under its own name.
+fn go_embedded_lock(spec: Node, has_sync: bool, src: &str) -> Option<GoLock> {
+    let ty = spec.child_by_field_name("type")?;
+    let plain = spec.kind() == "type_spec"
+        && ty.kind() == "struct_type"
+        && spec.child_by_field_name("type_parameters").is_none();
+    if !plain {
+        return None;
+    }
+    let mut lock = GoLock::None;
+    for list in go_children(ty) {
+        for member in go_struct_members(list, src) {
+            if member.name.map_or(true, |n| GO_LOCKS.contains(&n)) {
+                return None;
+            }
+            if !member.embedded {
+                continue;
+            }
+            let embedded = member.node.child_by_field_name("type")?;
+            let found = match text(embedded, src)? {
+                "sync.Mutex" => GoLock::Mutex,
+                "sync.RWMutex" => GoLock::RwMutex,
+                _ => return None,
+            };
+            if !has_sync || lock != GoLock::None {
+                return None;
+            }
+            lock = found;
+        }
+    }
+    Some(lock)
+}
+
+/// The uses `v.Lock` of a lock method in a top-level function, where `v` is a
+/// parameter or the receiver and nothing else in the function has that name:
+/// the type of `v`, and the method.
+fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a str)> {
+    // Type parameters (`func f[T any]`, `func (s *S[T]) f`) may hide a type.
+    let generic = function.child_by_field_name("type_parameters").is_some()
+        || function
+            .child_by_field_name("receiver")
+            .and_then(|r| text(r, src))
+            .is_some_and(|r| r.contains('['));
+    if generic || !text(function, src).is_some_and(|t| t.contains("ock")) {
+        return Vec::new();
+    }
+    let mut types: HashMap<&str, GoParamType> = HashMap::new();
+    for list in ["receiver", "parameters"] {
+        let Some(list) = function.child_by_field_name(list) else {
+            continue;
+        };
+        for param in go_children(list) {
+            if param.kind() != "parameter_declaration" {
+                continue;
+            }
+            let ty = param.child_by_field_name("type");
+            let Some(ty) = ty.and_then(|t| go_param_type(t, src)) else {
+                continue;
+            };
+            let mut c = param.walk();
+            for name in param.children_by_field_name("name", &mut c) {
+                types.extend(text(name, src).map(|n| (n, ty)));
+            }
+        }
+    }
+    if types.is_empty() {
+        return Vec::new();
+    }
+
+    let mut bound: HashMap<&str, usize> = HashMap::new();
+    let mut uses = Vec::new();
+    // Iterative walk: deep trees must not overflow the stack.
+    let mut cursor = function.walk();
+    'walk: loop {
+        let node = cursor.node();
+        // What the node binds: identifiers in one of its fields.
+        let binder = match node.kind() {
+            "parameter_declaration"
+            | "variadic_parameter_declaration"
+            | "var_spec"
+            | "const_spec"
+            | "type_spec"
+            | "type_alias" => Some("name"),
+            "short_var_declaration" | "range_clause" | "receive_statement" => Some("left"),
+            "type_switch_statement" => Some("alias"),
+            "selector_expression" => {
+                uses.extend(go_lock_selector(node, src));
+                None
+            }
+            _ => None,
+        };
+        if let Some(field) = binder {
+            let mut c = node.walk();
+            for n in node.children_by_field_name(field, &mut c) {
+                let names = match n.kind() {
+                    "expression_list" => go_children(n),
+                    _ => vec![n],
+                };
+                for name in names.into_iter().filter_map(|n| text(n, src)) {
+                    *bound.entry(name).or_default() += 1;
+                }
+            }
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    uses.into_iter()
+        .filter(|(v, _)| bound.get(v) == Some(&1))
+        .filter_map(|(v, method)| Some((*types.get(v)?, method)))
+        .collect()
+}
+
+/// `v` and the method of a selector `v.Lock`.
+fn go_lock_selector<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+    let method = text(node.child_by_field_name("field")?, src)?;
+    let operand = node.child_by_field_name("operand")?;
+    (operand.kind() == "identifier" && GO_LOCKS.contains(&method))
+        .then(|| text(operand, src))?
+        .map(|v| (v, method))
+}
+
+/// The type of a parameter declared `T`, `*T`, `pkg.T` or `*pkg.T`.
+fn go_param_type<'a>(ty: Node, src: &'a str) -> Option<GoParamType<'a>> {
+    let mut ty = go_unparen(ty)?;
+    if ty.kind() == "pointer_type" {
+        ty = go_unparen(go_inner(ty)?)?;
+    }
+    match ty.kind() {
+        "type_identifier" => Some((None, text(ty, src)?)),
+        "qualified_type" => Some((
+            Some(text(ty.child_by_field_name("package")?, src)?),
+            text(ty.child_by_field_name("name")?, src)?,
+        )),
+        _ => None,
+    }
 }
 
 // ------------------------------------------------------------ TypeScript

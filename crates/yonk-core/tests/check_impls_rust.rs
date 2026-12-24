@@ -478,3 +478,41 @@ fn the_merge_stays_clean() {
         }
     }
 }
+
+#[test]
+fn an_impl_whose_trait_may_be_hidden_is_not_reported() {
+    no_finding(vec![
+        // Unlike for an enum, a glob of variants counts too.
+        (
+            "variant glob in the function",
+            added(&format!("\nfn f() {{\n    use E::*;\n{NEW_IMPL}}}\n")),
+        ),
+        (
+            "an enum of that name",
+            added(&format!("\nmod m {{\n    enum I {{}}\n}}\n{NEW_IMPL}")),
+        ),
+    ]);
+}
+
+/// A second file that can't be parsed may define the trait again.
+#[test]
+fn an_unparsable_file_with_the_trait_ends_the_check() {
+    let y = |name: &str| File {
+        path: "y.rs",
+        base: "fn y() {}\n".into(),
+        grown: "fn y() {}\n".into(),
+        implementing: format!("trait {name} {{}}\nfn broken( {{\n"),
+    };
+    for (name, count) in [("r#I", 0), ("I", 0), ("Other", 1)] {
+        let mut files = added(NEW_IMPL);
+        files.push(y(name));
+        let broken = files[1].implementing.clone();
+        assert!(parse_entities(rust(), &broken).is_err());
+        let merged = [BEAD_MERGED.to_string(), broken];
+        for side in SIDES {
+            let mut found = findings(&files, &merged, side);
+            found.retain(|f| f.kind == FindingKind::MissingField);
+            assert_eq!(found.len(), count, "{name}: {found:?}");
+        }
+    }
+}
