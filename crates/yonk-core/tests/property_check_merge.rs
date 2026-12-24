@@ -1,7 +1,8 @@
 //! Check the cross-file pass of `checks::check_merge` against a model: one side
 //! renames, deletes or moves functions and updates every use it knows, the
 //! other side adds uses. A broken reference must be reported exactly in the
-//! merged files that use an old name no merged file defines.
+//! merged files that use an old name no merged file defines, and in those that
+//! import a moved TypeScript function by name from the file it left.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -119,7 +120,7 @@ struct Case {
     homes: Vec<usize>,
     ops: Vec<Op>,
     /// The file the merged text defines the old name in again, for each
-    /// definition; only for a renamed or deleted one.
+    /// definition: a renamed or deleted one, or its old file for a moved one.
     restored: Vec<Option<usize>>,
     callers: Vec<Caller>,
     adds: Vec<Add>,
@@ -256,7 +257,16 @@ impl Case {
                 !def.is_some_and(resolved)
             });
         }
-        v.imports.extend(self.needed(&v.callers, resolved));
+        // An import the removing side dropped stays dropped, unless its file
+        // has the definition again.
+        let dropped = |i: &(usize, &str, usize)| {
+            base.imports.contains(i)
+                && !removing.imports.contains(i)
+                && !(0..self.ops.len())
+                    .any(|def| name(def, false) == i.1 && self.restored[def] == Some(i.2))
+        };
+        let needed = self.needed(&v.callers, resolved);
+        v.imports.extend(needed.into_iter().filter(|i| !dropped(i)));
         for (def, file) in self.restored.iter().enumerate() {
             v.defs.extend(file.map(|file| (file, def, false)));
         }
@@ -356,7 +366,9 @@ impl Case {
     }
 
     /// The model's answer: each merged file that uses an old name which no
-    /// merged file defines, with that name and the side that removed it.
+    /// merged file defines, with that name and the side that removed it. A
+    /// TypeScript import names a file too, so one of a function that is now
+    /// in another file is as broken.
     fn expected(&self) -> Broken {
         let merged = self.merged();
         let defined: BTreeSet<_> = merged.defs.iter().map(|d| name(d.1, d.2)).collect();
@@ -366,7 +378,28 @@ impl Case {
                 out.insert((self.path(c.file), u.name().into(), Some(self.remover)));
             }
         }
+        for (file, name) in self.stale_imports(&merged) {
+            out.insert((self.path(file), name.into(), Some(self.remover)));
+        }
         out
+    }
+
+    /// (file, name) of the TypeScript imports of a function from a file that
+    /// lacks it, while another file has it.
+    fn stale_imports(&self, v: &Version) -> BTreeSet<(usize, &'static str)> {
+        if self.lang != Ts || self.qualified {
+            return BTreeSet::new();
+        }
+        let has = |name: &str, file: Option<usize>| {
+            v.defs
+                .iter()
+                .any(|d| self::name(d.1, d.2) == name && file.map_or(true, |f| f == d.0))
+        };
+        v.imports
+            .iter()
+            .filter(|(_, name, home)| has(name, None) && !has(name, Some(*home)))
+            .map(|(file, name, _)| (*file, *name))
+            .collect()
     }
 }
 
@@ -439,7 +472,7 @@ fn swapped(mut f: Finding) -> Finding {
 
 fn cases() -> impl Strategy<Value = Case> {
     let shape = (
-        prop::sample::select(vec![Ts, Python, Go]),
+        prop::sample::select(vec![Ts, Ts, Python, Go]),
         2usize..5,
         any::<[bool; 3]>(),
     );
@@ -477,7 +510,7 @@ fn cases() -> impl Strategy<Value = Case> {
                 .map(|(i, d)| match d.1 {
                     0..=2 => Op::Rename,
                     3 | 4 => Op::Delete,
-                    5 => Op::Move((homes[i] + 1 + d.2 % (files - 1)) % files),
+                    5 | 6 => Op::Move((homes[i] + 1 + d.2 % (files - 1)) % files),
                     _ if i == 0 => Op::Rename,
                     _ => Op::Leave,
                 })
@@ -567,7 +600,7 @@ proptest! {
         adapted.adds.iter_mut().for_each(|a| a.adapted = true);
         let mut restored = c;
         for def in 0..restored.ops.len() {
-            if restored.removed(def) {
+            if restored.ops[def] != Op::Leave {
                 restored.restored[def].get_or_insert(restored.homes[def]);
             }
         }
@@ -628,7 +661,7 @@ fn generator_reaches_the_check() {
         ..config()
     });
     let strategy = cases();
-    const CASES: usize = 512;
+    const CASES: usize = 2048;
     // Cases per language, and whether uses are qualified, with a finding.
     let mut broken: BTreeMap<(Lang, bool), usize> = BTreeMap::new();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -647,6 +680,7 @@ fn generator_reaches_the_check() {
         count("renamed", any(&|d| c.ops[d] == Op::Rename && reported(d)));
         count("deleted", any(&|d| c.ops[d] == Op::Delete && reported(d)));
         count("moved", any(&|d| matches!(c.ops[d], Op::Move(_)) && added(d)));
+        count("moved import", !c.stale_imports(&c.merged()).is_empty() && !found.is_empty());
         count("restored", any(&|d| c.restored[d].is_some() && added(d)));
         count("adapted", c.adds.iter().any(|a| a.adapted && c.removed(a.def)));
         let mut place = |what, yes: &dyn Fn(&Add, usize) -> bool| {
