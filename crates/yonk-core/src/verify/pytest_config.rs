@@ -4,6 +4,9 @@
 //! `pytest_plugins` entry in the root `conftest.py`. This reads the specs
 //! and packaging declarations textually. Missing a plugin can select fewer
 //! tests, while matching an extra declaration can widen selection.
+//!
+//! The same files name the directories Python imports from: pytest's
+//! [`pythonpath`] and the [`package_roots`] of the packaging tools.
 
 use super::graph::MAX_PLUGINS;
 
@@ -23,7 +26,7 @@ pub(super) fn addopts_plugins(file_name: &str, text: &str) -> Vec<String> {
     specs(&match file_name {
         "pytest.ini" | ".pytest.ini" | "tox.ini" => ini("[pytest]"),
         "setup.cfg" => ini("[tool:pytest]"),
-        "pyproject.toml" => toml_addopts(text),
+        "pyproject.toml" => toml_pytest_option(text, "addopts"),
         _ => Vec::new(),
     })
 }
@@ -84,6 +87,229 @@ pub(super) fn entry_point_plugins(file_name: &str, text: &str) -> Vec<String> {
     out
 }
 
+/// The directories pytest's `pythonpath` option in the config file
+/// `file_name` puts on `sys.path`, relative to the file's directory.
+pub(super) fn pythonpath(file_name: &str, text: &str) -> Vec<String> {
+    let ini = |section| split_args(&ini_value(text, section, "pythonpath").join("\n"));
+    let mut out = match file_name {
+        "pytest.ini" | ".pytest.ini" | "tox.ini" => ini("[pytest]"),
+        "setup.cfg" => ini("[tool:pytest]"),
+        "pyproject.toml" => toml_pytest_option(text, "pythonpath"),
+        _ => Vec::new(),
+    };
+    out.truncate(MAX_PLUGINS);
+    out
+}
+
+/// The directories the packages of the project that `file_name` declares
+/// may be imported from, relative to the file's directory: that directory
+/// (`""`), its `src`, and those named literally in the setuptools, hatch
+/// or uv settings. Empty for a file that declares no project.
+pub(super) fn package_roots(file_name: &str, text: &str) -> Vec<String> {
+    if !matches!(file_name, "pyproject.toml" | "setup.cfg" | "setup.py") {
+        return Vec::new();
+    }
+    let mut out = vec![String::new(), "src".to_owned()];
+    let mut add = |root: &str| {
+        if out.len() < MAX_PLUGINS && !out.iter().any(|r| r == root) {
+            out.push(root.to_owned());
+        }
+    };
+    match file_name {
+        "pyproject.toml" => {
+            for (path, value) in toml_leaves(text) {
+                let path: Vec<&str> = path.iter().map(String::as_str).collect();
+                let strings = || literals(&value.chars().collect::<Vec<_>>(), false);
+                match path.as_slice() {
+                    ["tool", "setuptools", "packages", "find", "where"]
+                    | ["tool", "hatch", "build", "sources" | "dev-mode-dirs"]
+                    | ["tool", "hatch", "build", "targets", "wheel", "sources" | "dev-mode-dirs"]
+                    | ["tool", "uv", "build-backend", "module-root"] => {
+                        strings().iter().for_each(|dir| add(dir));
+                    }
+                    ["tool", "setuptools", "package-dir", package @ ..] if !package.is_empty() => {
+                        for dir in strings() {
+                            package_dir_root(&package.join("."), &dir)
+                                .into_iter()
+                                .for_each(&mut add);
+                        }
+                    }
+                    ["tool", "hatch", "build", "packages"]
+                    | ["tool", "hatch", "build", "targets", "wheel", "packages"] => {
+                        for package in strings() {
+                            let package = package.trim_end_matches('/');
+                            add(package.rsplit_once('/').map_or("", |(dir, _)| dir));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "setup.cfg" => {
+            for option in ["package_dir", "package-dir"] {
+                for line in ini_value(text, "[options]", option) {
+                    for (package, dir) in line.split(',').filter_map(|p| p.split_once('=')) {
+                        package_dir_root(package.trim(), dir.trim())
+                            .into_iter()
+                            .for_each(&mut add);
+                    }
+                }
+            }
+            for line in ini_value(text, "[options.packages.find]", "where") {
+                line.split(',').for_each(|dir| add(dir.trim()));
+            }
+        }
+        _ => {
+            for (at, name) in text.match_indices("package_dir").take(MAX_PLUGINS) {
+                // `package_dir={...}` or `"package_dir": {...}`.
+                let rest = text[at + name.len()..].trim_start_matches(['"', '\'']);
+                let Some(dict) = rest
+                    .trim_start()
+                    .strip_prefix(['=', ':'])
+                    .and_then(|r| r.trim_start().strip_prefix('{'))
+                else {
+                    continue;
+                };
+                for (package, dir) in entries(dict)
+                    .into_iter()
+                    .filter_map(|e| find_unquoted(e, ':'))
+                {
+                    if let (Some(package), Some(dir)) = (literal(package), literal(dir)) {
+                        package_dir_root(&package, &dir)
+                            .into_iter()
+                            .for_each(&mut add);
+                    }
+                }
+            }
+            for name in ["find_packages", "find_namespace_packages"] {
+                for (at, _) in text.match_indices(name).take(MAX_PLUGINS) {
+                    let rest = text[at + name.len()..].trim_start();
+                    let Some(args) = rest.strip_prefix('(') else {
+                        continue;
+                    };
+                    for (i, arg) in entries(args).into_iter().enumerate() {
+                        let dir = match find_unquoted(arg, '=') {
+                            Some((key, value)) if key.trim() == "where" => literal(value),
+                            None if i == 0 => literal(arg),
+                            _ => None,
+                        };
+                        dir.iter().for_each(|dir| add(dir));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The directory `package` is imported from when setuptools' `package-dir`
+/// maps it to `dir`: `a.b` in `x/a/b` is imported from `x`, and `""` names
+/// the root itself. `None` for a mapping that renames the package.
+fn package_dir_root<'a>(package: &str, dir: &'a str) -> Option<&'a str> {
+    if package.is_empty() {
+        return Some(dir);
+    }
+    let rest = dir
+        .trim_end_matches('/')
+        .strip_suffix(package.replace('.', "/").as_str())?;
+    if rest.is_empty() {
+        Some(rest)
+    } else {
+        rest.strip_suffix('/')
+    }
+}
+
+/// [`toml_items`] with the items of inline tables listed one by one.
+fn toml_leaves(text: &str) -> Vec<(Vec<String>, &str)> {
+    // No setting read here is deeper; stops at pathological nesting.
+    const MAX_KEYS: usize = 8;
+    let mut out = Vec::new();
+    let mut stack = toml_items(text);
+    stack.reverse();
+    while let Some((path, value)) = stack.pop() {
+        let Some(table) = value.strip_prefix('{') else {
+            out.push((path, value));
+            continue;
+        };
+        if path.len() >= MAX_KEYS {
+            continue;
+        }
+        for (key, value) in entries(table)
+            .into_iter()
+            .rev()
+            .filter_map(|e| find_unquoted(e, '='))
+        {
+            let mut path = path.clone();
+            path.extend(toml_path(key));
+            stack.push((path, value.trim()));
+        }
+    }
+    out
+}
+
+/// The comma-separated entries of a TOML inline table or a Python dict or
+/// argument list, from after its opening bracket up to the closing one (or
+/// the end of a truncated file), without the comments before each.
+fn entries(s: &str) -> Vec<&str> {
+    // Every delimiter is ASCII, so byte offsets of them are char boundaries.
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    // Where the current entry starts, once something but space is seen.
+    let mut start = None;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b')' | b']' | b'}' if depth == 0 => break,
+            b',' if depth == 0 => {
+                out.extend(start.take().map(|from| &s[from..i]));
+                i += 1;
+                continue;
+            }
+            c if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        start = start.or(Some(i));
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'"' | b'\'' => {
+                i += string_len(&b[i..]);
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.extend(start.map(|from| &s[from..i]));
+    out
+}
+
+/// The value of the Python expression `s` if it is one plain string
+/// literal, maybe with a comment after it.
+fn literal(s: &str) -> Option<String> {
+    let s = s.trim_start();
+    let s = s.strip_prefix(['r', 'R', 'u', 'U']).unwrap_or(s);
+    if !s.starts_with(['"', '\'']) {
+        return None;
+    }
+    let (string, rest) = s.split_at(string_len(s.as_bytes()));
+    let rest = rest.trim_start();
+    if !rest.is_empty() && !rest.starts_with('#') {
+        return None;
+    }
+    literals(&string.chars().collect::<Vec<_>>(), false).pop()
+}
+
 /// Keep continuation lines separate for entry points.
 fn ini_value<'a>(text: &'a str, section: &str, option: &str) -> Vec<&'a str> {
     let mut in_section = false;
@@ -127,14 +353,14 @@ fn ini_value<'a>(text: &'a str, section: &str, option: &str) -> Vec<&'a str> {
     value
 }
 
-/// The `addopts` arguments of `[tool.pytest.ini_options]` or `[tool.pytest]`.
+/// The words of `option` in `[tool.pytest.ini_options]` or `[tool.pytest]`.
 /// pytest splits a string like a shell, and takes an array's items as they are.
-fn toml_addopts(text: &str) -> Vec<String> {
+fn toml_pytest_option(text: &str, option: &str) -> Vec<String> {
     for (path, value) in toml_items(text) {
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
         if matches!(
             path.as_slice(),
-            ["tool", "pytest", "addopts"] | ["tool", "pytest", "ini_options", "addopts"]
+            ["tool", "pytest", key] | ["tool", "pytest", "ini_options", key] if *key == option
         ) {
             let lits = literals(&value.chars().collect::<Vec<_>>(), false);
             return if value.starts_with('[') {
@@ -231,26 +457,8 @@ fn toml_value_len(s: &str) -> usize {
                 }
                 continue;
             }
-            q @ (b'"' | b'\'') => {
-                let triple = b[i..].starts_with(&[q; 3]);
-                i += if triple { 3 } else { 1 };
-                while i < b.len() {
-                    if q == b'"' && b[i] == b'\\' {
-                        i += 2;
-                    } else if triple && b[i..].starts_with(&[q; 3]) {
-                        i += 3;
-                        // Up to two more quotes belong to the string.
-                        i += b[i..].iter().take(2).take_while(|&&c| c == q).count();
-                        break;
-                    } else if !triple && b[i] == q {
-                        i += 1;
-                        break;
-                    } else if !triple && b[i] == b'\n' {
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
+            b'"' | b'\'' => {
+                i += string_len(&b[i..]);
                 continue;
             }
             _ => {}
@@ -258,6 +466,32 @@ fn toml_value_len(s: &str) -> usize {
         i += 1;
     }
     b.len()
+}
+
+/// The length of the string literal `b` starts with, quotes included. A
+/// one-line string left open ends before the newline.
+fn string_len(b: &[u8]) -> usize {
+    let q = b[0];
+    let triple = b.starts_with(&[q; 3]);
+    let mut i = if triple { 3 } else { 1 };
+    while i < b.len() {
+        if q == b'"' && b[i] == b'\\' {
+            i += 2;
+        } else if triple && b[i..].starts_with(&[q; 3]) {
+            i += 3;
+            // Up to two more quotes belong to the string.
+            i += b[i..].iter().take(2).take_while(|&&c| c == q).count();
+            break;
+        } else if !triple && b[i] == q {
+            i += 1;
+            break;
+        } else if !triple && b[i] == b'\n' {
+            break;
+        } else {
+            i += 1;
+        }
+    }
+    i.min(b.len())
 }
 
 /// The string literals of a TOML string or array value (`"…"`, `'…'`, and
@@ -488,6 +722,94 @@ mod tests {
         let value: String = (0..MAX_PLUGINS + 50).map(|i| format!(" -p m{i}")).collect();
         let got = addopts_plugins("pytest.ini", &format!("[pytest]\naddopts ={value}\n"));
         assert_eq!(got.len(), MAX_PLUGINS);
+    }
+
+    #[test]
+    fn reads_pythonpath() {
+        let many = format!("[pytest]\npythonpath ={}\n", " x".repeat(MAX_PLUGINS + 9));
+        assert_eq!(pythonpath("pytest.ini", &many).len(), MAX_PLUGINS);
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "pytest.ini",
+                "[pytest]\npythonpath = src lib/x\n",
+                &["src", "lib/x"],
+            ),
+            (".pytest.ini", "[pytest]\npythonpath = .\n", &["."]),
+            (
+                "tox.ini",
+                "[pytest]\npythonpath =\n  # note\n  a\n  'b c'\n",
+                &["a", "b c"],
+            ),
+            ("setup.cfg", "[tool:pytest]\npythonpath = ../a\n", &["../a"]),
+            ("setup.cfg", "[pytest]\npythonpath = a\n", &[]),
+            (
+                "pyproject.toml",
+                "[tool.pytest.ini_options]\npythonpath = \"a b\"\n",
+                &["a", "b"],
+            ),
+            (
+                "pyproject.toml",
+                "[tool.pytest.ini_options]\npythonpath = [\n  \"a b\", # c\n  'd',\n]\n",
+                &["a b", "d"],
+            ),
+            (
+                "pyproject.toml",
+                "[tool.pytest]\naddopts = '-q'\npythonpath = ['a']\n",
+                &["a"],
+            ),
+            ("pyproject.toml", "[tool.other]\npythonpath = ['a']\n", &[]),
+            (
+                "pyproject.toml",
+                "[tool.pytest]\npythonpath = ['a', 'b",
+                &["a", "b"],
+            ),
+            ("setup.py", "pythonpath = 'a'", &[]),
+        ];
+        for (name, text, want) in cases {
+            assert_eq!(pythonpath(name, text), *want, "{name}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn reads_package_roots() {
+        assert!(package_roots("pytest.ini", "[pytest]\n").is_empty());
+        // The roots besides the project's directory and its `src`.
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("pyproject.toml", "", &[]),
+            // setuptools
+            ("pyproject.toml", "[tool.setuptools.packages.find]\nwhere = ['a', \"../b\"] # c\n", &["a", "../b"]),
+            ("pyproject.toml", "[tool.setuptools]\npackages.find.where = ['a']\n", &["a"]),
+            ("pyproject.toml", "[tool.setuptools]\npackages = {find = {exclude = ['x'], where = ['a']}}\n", &["a"]),
+            ("pyproject.toml", "[tool.setuptools.packages]\nfind = {where = ['a'", &["a"]),
+            ("pyproject.toml", "[tool.setuptools]\npackages = ['a']\n", &[]),
+            ("pyproject.toml", "[tool.setuptools.package-dir]\n'' = 'a'\n\"x.y\" = 'b/x/y'\nz = 'z'\nq = 'other'\nk = 'sock'\n", &["a", "b"]),
+            ("pyproject.toml", "[tool.setuptools]\npackage-dir = {\"\" = \"a\", x = 'b/x/'}\n", &["a", "b"]),
+            // hatch
+            ("pyproject.toml", "[tool.hatch.build.targets.wheel]\npackages = ['a/foo', 'bar', 'b/c/d/']\nsources = ['e']\n", &["a", "b/c", "e"]),
+            ("pyproject.toml", "[tool.hatch.build]\npackages = ['a/foo']\ndev-mode-dirs = ['b']\n", &["a", "b"]),
+            ("pyproject.toml", "[tool.hatch.build.targets.sdist]\npackages = ['a/foo']\n", &[]),
+            // uv
+            ("pyproject.toml", "[tool.uv.build-backend]\nmodule-root = 'a'\n", &["a"]),
+            ("pyproject.toml", "[tool.uv]\nbuild-backend = { module-root = 'a' }\n", &["a"]),
+            ("pyproject.toml", "[tool.uv.build-backend]\n# module-root = 'a'\n", &[]),
+            ("setup.cfg", "[options]\npackage_dir =\n  = a\n  # = c\n  x.y = b/x/y\n", &["a", "b"]),
+            ("setup.cfg", "[options]\npackage_dir = =a, x=b/x, y=z\n", &["a", "b"]),
+            ("setup.cfg", "[options.packages.find]\nwhere = a\n", &["a"]),
+            ("setup.cfg", "[other]\nwhere = a\npackage_dir = =a\n", &[]),
+            ("setup.py", "setup(\n  package_dir = {\n    # it's {\n    '': 'a', # )\n    \"x.y\": r\"b/x/y\",\n  },\n  k={'': 'no'},\n)", &["a", "b"]),
+            ("setup.py", "args = {'package_dir': {'': 'a'}}", &["a"]),
+            ("setup.py", "setup(package_dir={'': A, 'x': 'b/' + x, y: 'y', '': f'{z}'})", &[]),
+            ("setup.py", "setup(package_dir={'': 'a'", &["a"]),
+            ("setup.py", "setup(packages=find_packages('a', exclude=['x']))", &["a"]),
+            ("setup.py", "find_packages(exclude=['x'], where='a') + find_namespace_packages(where=\"b\")", &["a", "b"]),
+            ("setup.py", "from setuptools import find_packages\nfind_packages() + find_packages(HERE) + find_packages(exclude='x') + find_packages('a' + b)", &[]),
+            ("setup.py", "find_packages('é", &["é"]),
+        ];
+        for (name, text, want) in cases {
+            let got = package_roots(name, text);
+            assert_eq!(got[..2], ["", "src"], "{name}: {text:?}");
+            assert_eq!(got[2..], **want, "{name}: {text:?}");
+        }
     }
 
     #[test]
@@ -1002,7 +1324,12 @@ mod property {
                         }
                     }
                     for name in CONFIG_FILES.into_iter().chain(["setup.py"]) {
-                        for read in [addopts_plugins, entry_point_plugins] {
+                        for read in [
+                            addopts_plugins,
+                            entry_point_plugins,
+                            pythonpath,
+                            package_roots,
+                        ] {
                             let got = read(name, &text);
                             prop_assert!(got.len() <= MAX_PLUGINS);
                             any |= !got.is_empty();
