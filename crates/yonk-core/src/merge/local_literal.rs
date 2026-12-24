@@ -1,6 +1,7 @@
 //! A key that both sides added to one object literal inside a function, a
 //! method or a class field, at different places (bead yonk-a1pyn), or to one
-//! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo).
+//! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
+//! or to one Go map or struct literal (bead yonk-7c8so).
 //!
 //! ```ts
 //! export function f() {
@@ -14,7 +15,7 @@
 //!
 //! The line merge keeps both entries: JavaScript silently uses the last one,
 //! TypeScript doesn't compile. Python also uses the last entry of a dict, and
-//! can't load a file that repeats a keyword argument.
+//! can't load a file that repeats a keyword argument. Go doesn't compile.
 //!
 //! `object_keys` compares the entries of top-level literals only, as those can
 //! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more
@@ -25,8 +26,8 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
-//! A language needs [`Rules`]: a module like [`ecma`] or [`python`] and an arm
-//! in [`rules`].
+//! A language needs [`Rules`]: a module like [`ecma`], [`python`] or [`go`] and
+//! an arm in [`rules`].
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -34,6 +35,8 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 // Declared by path: next to this file, not in a directory of its own.
+#[path = "local_literal_go.rs"]
+mod go;
 #[path = "local_literal_python.rs"]
 mod python;
 
@@ -72,6 +75,7 @@ fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
         Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::RULES),
         Language::Python => Some(&python::RULES),
+        Language::Go => Some(&go::RULES),
         _ => None,
     }
 }
@@ -256,7 +260,8 @@ mod tests {
             ["f({ (", "f({ n: 1 });", "f({ n: 9 });"],
             twice
         ));
-        assert!(!filled(Language::Go, "var x = T{ $ }\n"));
+        let rust = Language::from_name("rust").expect("built in");
+        assert!(!filled(rust, "const X: T = T { $ };\n"));
         assert!(!doubled(TS, ["", "", ""], ""));
     }
 
