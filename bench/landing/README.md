@@ -24,6 +24,9 @@ each merged PR, so `--job-sample 200` is much quicker than the default 1000.
 
 ## Baseline: kaiserarg/yonk
 
+This is the period before its own merge queue. Since December 24, 2026, pull requests
+to this repo land through `yonk queue run --strict-check`.
+
 ```text
 9.0 days, 260 merged PRs
 kaiserarg/yonk, 2026-12-15T00:00:00Z to 2026-12-24T00:00:00Z, read 2026-12-24T00:49:10Z

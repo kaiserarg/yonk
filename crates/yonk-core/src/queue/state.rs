@@ -3,19 +3,36 @@
 //! state it replaces, and the ref moves by compare-and-swap (`git
 //! update-ref <ref> <new> <old>` locally, a non-forced push remotely), so two
 //! writers can never silently overwrite each other.
+//!
+//! Why the latest ejected PRs failed is in a second file of the same commit
+//! ([`Failure`]), which older versions of yonk ignore. Whoever can read the
+//! repository can read both.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::engine::{Entry, Event, State, Touch};
+use super::engine::{BrokenMain, Entry, Event, State, Step, Touch};
 use super::error::{bail, Context, Result};
 use super::git::Git;
+use crate::failure::Report;
 
 /// The ref that holds the queue.
 pub const QUEUE_REF: &str = "refs/yonk/queue";
 /// The file inside the state commit.
 const FILE: &str = "queue.json";
 const VERSION: u64 = 1;
+/// The file next to it that says why PRs failed.
+const FAILURES_FILE: &str = "failures.json";
+const FAILURES_VERSION: u64 = 1;
+/// The most failures the queue keeps, one per PR.
+pub const FAILURE_LIMIT: usize = 50;
+
+/// Why a PR was ejected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failure {
+    pub pr: u64,
+    pub report: Report,
+}
 
 /// The queue state plus the commit it was read from (for compare-and-swap).
 pub struct Stored {
@@ -67,7 +84,8 @@ pub fn load(git: &Git, remote: Option<&str>) -> Result<Stored> {
 }
 
 /// Save `state` over `stored.commit`. Fails if the queue ref moved since it
-/// was loaded (another queue process wrote it): reload and retry.
+/// was loaded (another queue process wrote it): reload and retry. The stored
+/// failures stay as they are; [`save_step`] updates them.
 pub fn save(
     git: &Git,
     remote: Option<&str>,
@@ -75,17 +93,131 @@ pub fn save(
     state: &State,
     why: &str,
 ) -> Result<String> {
-    let text = to_text(state)?;
-    let blob = git.run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
-    let tree = git.run_stdin(
-        &["mktree"],
-        format!("100644 blob {}\t{FILE}\n", blob.trim()).as_bytes(),
-    )?;
-    let mut args = vec!["commit-tree", tree.trim(), "-m", why];
+    // Dropped if it can't be read, as in `save_step`. Reading it also fetches
+    // it in a partial clone: `git mktree` refuses an object that is not there.
+    let failures = old
+        .and_then(|old| failures_blob(git, old).ok().flatten())
+        .filter(|blob| git.run(&["cat-file", "-e", blob]).is_ok());
+    save_with(git, remote, old, state, why, failures)
+}
+
+/// Like [`save`], for the state after `step`: an ejected PR's `report`
+/// replaces what was stored about that PR, and landed PRs are forgotten. Only
+/// the last [`FAILURE_LIMIT`] are kept. Failures that can't be read count as
+/// none: they are only a note and must not block the queue.
+pub fn save_step(
+    git: &Git,
+    remote: Option<&str>,
+    old: Option<&str>,
+    state: &State,
+    why: &str,
+    step: &Step,
+    report: Option<&Report>,
+) -> Result<String> {
+    let gone: Vec<u64> = match step {
+        Step::Ejected { pr, .. } => vec![*pr],
+        Step::Landed { prs, .. } => prs.iter().map(|(pr, _)| *pr).collect(),
+        Step::Idle | Step::Split { .. } | Step::MainMoved => {
+            return save(git, remote, old, state, why);
+        }
+    };
+    let mut failures = old
+        .and_then(|old| load_failures(git, old).ok())
+        .unwrap_or_default();
+    failures.retain(|f| !gone.contains(&f.pr));
+    if let (Step::Ejected { pr, .. }, Some(report)) = (step, report) {
+        failures.push(Failure {
+            pr: *pr,
+            report: report.clone(),
+        });
+    }
+    let extra = failures.len().saturating_sub(FAILURE_LIMIT);
+    failures.drain(..extra);
+    let blob = match failures.is_empty() {
+        true => None,
+        false => Some(write_blob(git, &failures_text(&failures)?)?),
+    };
+    save_with(git, remote, old, state, why, blob)
+}
+
+/// The failures stored in the state commit `commit`, newest last.
+pub fn load_failures(git: &Git, commit: &str) -> Result<Vec<Failure>> {
+    let Some(blob) = failures_blob(git, commit)? else {
+        return Ok(Vec::new());
+    };
+    let text = git.run(&["cat-file", "blob", &blob])?;
+    failures_from_text(&text).with_context(|| format!("reading {FAILURES_FILE} in {QUEUE_REF}"))
+}
+
+/// The id of the failures file in `commit`, if it has one.
+fn failures_blob(git: &Git, commit: &str) -> Result<Option<String>> {
+    // `--full-tree`: the repository path may be a subdirectory.
+    let listed = git.run(&["ls-tree", "--full-tree", commit, "--", FAILURES_FILE])?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, name)| *name == FAILURES_FILE)
+        .find_map(|(meta, _)| meta.strip_prefix("100644 blob "))
+        .map(str::to_string))
+}
+
+fn failures_text(failures: &[Failure]) -> Result<String> {
+    #[derive(Serialize)]
+    struct File<'a> {
+        version: u64,
+        failures: &'a [Failure],
+    }
+    let file = File {
+        version: FAILURES_VERSION,
+        failures,
+    };
+    let text = serde_json::to_string_pretty(&file).context("writing the queue failures")?;
+    Ok(text + "\n")
+}
+
+fn failures_from_text(text: &str) -> Result<Vec<Failure>> {
+    #[derive(Deserialize)]
+    struct File {
+        version: u64,
+        failures: Vec<Failure>,
+    }
+    let file: File = serde_json::from_str(text).context("not a list of failures")?;
+    if file.version != FAILURES_VERSION {
+        bail!("unsupported version {}", file.version);
+    }
+    Ok(file.failures)
+}
+
+fn write_blob(git: &Git, text: &str) -> Result<String> {
+    let id = git.run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
+    Ok(id.trim().to_string())
+}
+
+/// Save `state`, with the blob `failures` as the failures file if given.
+fn save_with(
+    git: &Git,
+    remote: Option<&str>,
+    old: Option<&str>,
+    state: &State,
+    why: &str,
+    failures: Option<String>,
+) -> Result<String> {
+    let mut files = format!(
+        "100644 blob {}\t{FILE}\n",
+        write_blob(git, &to_text(state)?)?
+    );
+    if let Some(blob) = failures {
+        files.push_str(&format!("100644 blob {blob}\t{FAILURES_FILE}\n"));
+    }
+    let tree = git.run_stdin(&["mktree"], files.as_bytes())?;
+    // The message goes through stdin: one that lists held PRs can be long.
+    let mut args = vec!["commit-tree", tree.trim(), "-F", "-"];
     if let Some(old) = old {
         args.extend(["-p", old]);
     }
-    let commit = git.run(&args)?.trim().to_string();
+    let message = format!("{why}\n");
+    let commit = git.run_stdin(&args, message.as_bytes())?;
+    let commit = commit.trim().to_string();
     match remote {
         None => {
             let ok = git.update_ref(QUEUE_REF, &commit, old)?;
@@ -144,6 +276,90 @@ pub fn flaky_landings(git: &Git, at: &str) -> Result<Vec<(String, String)>> {
         .filter_map(|line| line.strip_prefix(FLAKY)?.split_once(' '))
         .map(|(commit, reason)| (commit.to_string(), reason.to_string()))
         .collect())
+}
+
+/// Marks, like [`FLAKY`], what a test of main itself found.
+const MAIN: &str = "Yonk-Main: ";
+
+/// The message to [`save`] the result of testing main at `commit` with:
+/// `broken` is why its tests failed, or `None` if they passed.
+pub fn main_message(commit: &str, broken: Option<&str>) -> String {
+    let result = match broken {
+        Some(reason) => format!("broken {}", reason.replace(char::is_control, " ")),
+        None => "ok".into(),
+    };
+    format!("run\n\n{MAIN}{commit} {result}")
+}
+
+/// Follows the [`MAIN`] line of a broken main: the PRs held for it.
+const HELD: &str = "Yonk-Held: ";
+
+/// PRs held because main fails its own tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    pub main: BrokenMain,
+    /// Names the test command that main failed, as one word: the hold means
+    /// nothing to another command.
+    pub tests: String,
+    /// The held PRs, at these heads.
+    pub held: Vec<(u64, String)>,
+}
+
+/// The message to [`save`] a hold with.
+pub fn hold_message(hold: &Hold) -> String {
+    let mut message = main_message(&hold.main.commit, Some(&hold.main.reason));
+    message.push_str(&format!("\n{HELD}{}", hold.tests));
+    for (pr, head) in &hold.held {
+        message.push_str(&format!(" {pr}:{head}"));
+    }
+    message
+}
+
+/// The hold recorded last, up to the state commit `at`; `None` if main was
+/// never found broken, or passed since. Main may have moved meanwhile: compare
+/// the commit with its tip.
+pub fn last_hold(git: &Git, at: &str) -> Result<Option<Hold>> {
+    let grep = format!("--grep={MAIN}");
+    let messages = git.run(&[
+        "log",
+        "--fixed-strings",
+        &grep,
+        "-n",
+        "100",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    let mut lines = messages.lines();
+    let Some(Some(main)) = lines.find_map(parse_main) else {
+        return Ok(None);
+    };
+    let mut words = lines
+        .next()
+        .and_then(|line| line.strip_prefix(HELD))
+        .unwrap_or_default()
+        .split(' ');
+    Ok(Some(Hold {
+        main,
+        tests: words.next().unwrap_or_default().to_string(),
+        held: words
+            .filter_map(|word| word.split_once(':'))
+            .filter_map(|(pr, head)| Some((pr.parse().ok()?, head.to_string())))
+            .collect(),
+    }))
+}
+
+/// The result in one line of a [`main_message`]; `None` for any other line.
+fn parse_main(line: &str) -> Option<Option<BrokenMain>> {
+    let (commit, result) = line.strip_prefix(MAIN)?.split_once(' ')?;
+    if result == "ok" {
+        return Some(None);
+    }
+    let reason = result.strip_prefix("broken ")?;
+    Some(Some(BrokenMain {
+        commit: commit.to_string(),
+        reason: reason.to_string(),
+    }))
 }
 
 /// The exact text of the state file. Other clones read this file, so its bytes
@@ -434,6 +650,92 @@ mod tests {
     }
 
     #[test]
+    fn broken_main_is_the_newest_marker() {
+        let (_dir, git) = init("queue-broken-main", false);
+        let mut at: Option<String> = None;
+        let broken = |commit: &str, reason: &str| {
+            Some(BrokenMain {
+                commit: commit.into(),
+                reason: reason.into(),
+            })
+        };
+        let marker_inside = format!("run\n\nsee {MAIN}c9 broken no");
+        for (why, want) in [
+            ("run".to_string(), None),
+            (
+                main_message("c1", Some("exit\nYonk-Main: c1 ok\r\t1")),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            // Other saves, even ones that mention the marker, change nothing.
+            (
+                "enqueue #2".to_string(),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            (marker_inside, broken("c1", "exit Yonk-Main: c1 ok  1")),
+            (main_message("c1", None), None),
+            (
+                main_message("c2", Some("timed out")),
+                broken("c2", "timed out"),
+            ),
+        ] {
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            let hold = last_hold(&git, &commit).unwrap();
+            assert_eq!(hold.map(|h| h.main), want, "{why:?}");
+            at = Some(commit);
+        }
+        assert!(last_hold(&git, "no-such-commit").is_err());
+    }
+
+    /// As written before holds existed: the same file format, and a message
+    /// with no marker.
+    #[test]
+    fn a_state_saved_before_holds_loads_with_none() {
+        let (_dir, git) = init("queue-old-state", false);
+        let old = r#"{
+  "version": 1,
+  "entries": [{"pr": 7, "head": "abc", "touches": []}],
+  "splits": [[7]],
+  "log": [{"event": "ejected", "pr": 3, "reason": "tests failed"}]
+}"#;
+        let blob = git
+            .run_stdin(&["hash-object", "-w", "--stdin"], old.as_bytes())
+            .unwrap();
+        let listing = format!("100644 blob {}\t{FILE}\n", blob.trim());
+        let tree = git.run_stdin(&["mktree"], listing.as_bytes()).unwrap();
+        let commit = git.run(&["commit-tree", tree.trim(), "-m", "run"]).unwrap();
+        let commit = commit.trim();
+        git.run(&["update-ref", QUEUE_REF, commit]).unwrap();
+
+        let stored = load(&git, None).unwrap();
+        assert_eq!(stored.commit.as_deref(), Some(commit));
+        assert_eq!(stored.state.entries, state_with(7).entries);
+        assert_eq!(stored.state.splits, [[7]]);
+        assert_eq!(stored.state.log.len(), 1);
+        assert_eq!(last_hold(&git, commit).unwrap(), None);
+    }
+
+    #[test]
+    fn a_hold_round_trips_whatever_its_size() {
+        let (_dir, git) = init("queue-hold", false);
+        let mut at: Option<String> = None;
+        // The last one is more than one command-line argument can hold.
+        for n in [1, 2, 5000] {
+            let hold = Hold {
+                main: BrokenMain {
+                    commit: format!("c{n}"),
+                    reason: "tests failed (exit status: 1)".into(),
+                },
+                tests: "abc".into(),
+                held: (1..=n).map(|pr| (pr, format!("{pr:040x}"))).collect(),
+            };
+            let why = hold_message(&hold);
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            assert_eq!(last_hold(&git, &commit).unwrap(), Some(hold), "{n}");
+            at = Some(commit);
+        }
+    }
+
+    #[test]
     fn json_round_trip() {
         let state = State {
             entries: vec![
@@ -489,5 +791,149 @@ mod tests {
         }
         let empty = r#"{"version": 1, "entries": [], "splits": [], "log": []}"#;
         assert_eq!(from_json(empty).unwrap(), State::default());
+    }
+
+    fn report(log: &str) -> Report {
+        let mut report = Report::new(crate::failure::Stage::Tests);
+        report.set_log(log);
+        report
+    }
+
+    fn ejected(pr: u64) -> Step {
+        Step::Ejected {
+            pr,
+            head: "h".into(),
+            reason: "tests failed".into(),
+        }
+    }
+
+    /// Save an ejection of `pr` on top of `old`.
+    fn eject(git: &Git, old: Option<&str>, pr: u64, log: Option<&str>) -> String {
+        let report = log.map(report);
+        let state = State::default();
+        save_step(git, None, old, &state, "run", &ejected(pr), report.as_ref()).unwrap()
+    }
+
+    fn stored(git: &Git, at: &str) -> Vec<(u64, String)> {
+        let failures = load_failures(git, at).unwrap();
+        failures
+            .into_iter()
+            .map(|f| (f.pr, f.report.log().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn an_old_state_file_loads_and_has_no_failures() {
+        let (_dir, git) = init("queue-old-state", false);
+        let text = include_str!("testdata/state_v1.json");
+        let blob = write_blob(&git, text).unwrap();
+        let line = format!("100644 blob {blob}\t{FILE}\n");
+        let tree = git.run_stdin(&["mktree"], line.as_bytes()).unwrap();
+        let tree = tree.trim();
+        let old = git.run(&["commit-tree", tree, "-m", "old"]).unwrap();
+        let old = old.trim();
+        git.run(&["update-ref", QUEUE_REF, old]).unwrap();
+
+        let loaded = load(&git, None).unwrap();
+        assert_eq!(loaded.state, from_json(text).unwrap());
+        assert_eq!(stored(&git, old), []);
+        // Without failures, a save writes what it always wrote.
+        let new = save(&git, None, Some(old), &loaded.state, "same").unwrap();
+        let names = git.run(&["ls-tree", "--name-only", &new]).unwrap();
+        assert_eq!(names, "queue.json\n");
+        // An older yonk reads only queue.json, which an ejection leaves alone.
+        let new = eject(&git, Some(&new), 1, Some("red"));
+        assert_eq!(stored(&git, &new), [(1, "red".to_string())]);
+        assert!(load(&git, None).is_ok());
+    }
+
+    /// A partial clone has the tree that names the failures, but not the file.
+    #[test]
+    fn a_save_in_a_partial_clone_keeps_the_failures() {
+        let (remote_dir, remote) = init("queue-partial-remote", true);
+        remote
+            .run(&["config", "uploadpack.allowFilter", "true"])
+            .unwrap();
+        let one = eject(&remote, None, 1, Some("a"));
+        let url = format!("file://{}", remote_dir.path().display());
+        let (_dir, git) = init("queue-partial", false);
+        git.run(&["remote", "add", "origin", &url]).unwrap();
+        for (key, value) in [
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.partialclonefilter", "blob:none"),
+        ] {
+            git.run(&["config", key, value]).unwrap();
+        }
+        let old = load(&git, Some("origin")).unwrap().commit;
+        assert_eq!(old.as_deref(), Some(one.as_str()));
+        let state = state_with(7);
+        let new = save(&git, Some("origin"), old.as_deref(), &state, "enqueue").unwrap();
+        assert_eq!(stored(&remote, &new), [(1, "a".to_string())]);
+    }
+
+    #[test]
+    fn failures_are_carried_forward_replaced_and_forgotten() {
+        let (_dir, git) = init("queue-failures", false);
+        let one = eject(&git, None, 1, Some("a"));
+        let two = eject(&git, Some(&one), 2, Some("b"));
+        let both = [(1, "a".to_string()), (2, "b".to_string())];
+        assert_eq!(stored(&git, &two), both);
+        // A plain save, and a split, keep them.
+        let kept = save(&git, None, Some(&two), &state_with(7), "enqueue").unwrap();
+        assert_eq!(stored(&git, &kept), both);
+        let split = Step::Split {
+            left: vec![1],
+            right: vec![2],
+            reason: "red".into(),
+        };
+        let old = Some(kept.as_str());
+        let kept = save_step(&git, None, old, &state_with(7), "run", &split, None).unwrap();
+        assert_eq!(stored(&git, &kept), both);
+        // Ejected again: one record per PR, and the newest is last.
+        let again = eject(&git, Some(&kept), 1, Some("c"));
+        let want = [(2, "b".to_string()), (1, "c".to_string())];
+        assert_eq!(stored(&git, &again), want);
+        // Ejected with nothing to say: the old report is about another run.
+        let silent = eject(&git, Some(&again), 1, None);
+        assert_eq!(stored(&git, &silent), want[..1]);
+        let landed = Step::Landed {
+            prs: vec![(2, "h".into())],
+            commit: "c".into(),
+            base: "b".into(),
+        };
+        let (old, state) = (Some(silent.as_str()), State::default());
+        let landed = save_step(&git, None, old, &state, "run", &landed, None).unwrap();
+        assert_eq!(stored(&git, &landed), []);
+    }
+
+    #[test]
+    fn only_the_latest_failures_are_kept() {
+        let (_dir, git) = init("queue-failures-limit", false);
+        let mut at = None;
+        for pr in 1..=FAILURE_LIMIT as u64 + 1 {
+            at = Some(eject(&git, at.as_deref(), pr, Some("x")));
+        }
+        let prs: Vec<u64> = stored(&git, &at.unwrap()).iter().map(|f| f.0).collect();
+        assert_eq!(prs, (2..=FAILURE_LIMIT as u64 + 1).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn unreadable_failures_do_not_block_the_queue() {
+        let (_dir, git) = init("queue-failures-corrupt", false);
+        for text in [
+            "",
+            "[]",
+            r#"{"version": 2, "failures": []}"#,
+            r#"{"version": 1, "failures": [{"pr": 1}]}"#,
+        ] {
+            let blob = write_blob(&git, text).unwrap();
+            let bad = save_with(&git, None, None, &state_with(7), "bad", Some(blob)).unwrap();
+            assert!(load_failures(&git, &bad).is_err(), "{text:?}");
+            assert_eq!(load(&git, None).unwrap().state, state_with(7));
+            let kept = save(&git, None, Some(&bad), &state_with(8), "enqueue").unwrap();
+            let new = eject(&git, Some(&kept), 1, Some("x"));
+            assert_eq!(stored(&git, &new), [(1, "x".to_string())]);
+            git.run(&["update-ref", "-d", QUEUE_REF]).unwrap();
+        }
     }
 }

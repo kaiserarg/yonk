@@ -4,7 +4,7 @@
   "description": "Pretty-printed JSON on stdout after `yonk queue status --json`: the stored merge-queue state plus the batch that would be tried next.",
   "schema_version": 1,
   "type": "object",
-  "required": ["schema", "schema_version", "version", "entries", "splits", "log", "next_batch"],
+  "required": ["schema", "schema_version", "version", "entries", "splits", "log", "next_batch", "main_broken"],
   "additionalProperties": false,
   "properties": {
     "schema": { "const": "yonk/queue-status" },
@@ -45,9 +45,73 @@
       "description": "Recent events.",
       "items": { "oneOf": [{ "$ref": "#/$defs/landed" }, { "$ref": "#/$defs/ejected" }] }
     },
-    "next_batch": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+    "next_batch": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+    "main_broken": {
+      "type": ["object", "null"],
+      "description": "Set while PRs are held because main fails its own tests; null otherwise.",
+      "required": ["commit", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "commit": { "type": "string", "description": "The commit of main that fails." },
+        "reason": { "type": "string" }
+      }
+    },
+    "pr_status": { "$ref": "#/$defs/pr_status" }
   },
   "$defs": {
+    "pr_status": {
+      "type": "object",
+      "description": "Only with `--pr <N>`: that PR, and why it failed.",
+      "required": ["pr", "queued", "event", "failure"],
+      "additionalProperties": false,
+      "properties": {
+        "pr": { "type": "integer", "minimum": 0 },
+        "queued": { "type": "boolean" },
+        "event": {
+          "description": "The latest event in `log` that names the PR; null if there is none.",
+          "oneOf": [{ "$ref": "#/$defs/landed" }, { "$ref": "#/$defs/ejected" }, { "type": "null" }]
+        },
+        "failure": {
+          "description": "Why the PR was last ejected; null if nothing is stored. Kept for the last 50 ejected PRs.",
+          "oneOf": [{ "$ref": "#/$defs/failure" }, { "type": "null" }]
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["stage", "tests", "tests_omitted", "log", "log_cut"],
+      "additionalProperties": false,
+      "properties": {
+        "stage": { "enum": ["conflict", "semantic-check", "quick", "tests", "timeout"] },
+        "clash": {
+          "type": "object",
+          "description": "What the PR clashes with, as far as it is known.",
+          "additionalProperties": false,
+          "properties": {
+            "pr": { "type": "integer", "minimum": 0 },
+            "function": { "type": "string", "description": "`path::function`, or only the function if that is too long." }
+          }
+        },
+        "tests": {
+          "type": "array",
+          "description": "The first failing tests.",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "errors": { "type": "array", "items": { "type": "string" }, "description": "Its first error lines; absent if none are known." }
+            }
+          }
+        },
+        "tests_omitted": { "type": "integer", "minimum": 0, "description": "Failing tests left out of `tests`." },
+        "log": { "type": "string", "description": "The end of the log, or the reason if no tests ran. At most 4096 bytes, without what looks like a secret." },
+        "log_cut": { "type": "boolean", "description": "Whether `log` is only the end." },
+        "main": { "type": "string", "description": "The commit of main the PR was tested on." },
+        "head": { "type": "string", "description": "The PR's head commit." }
+      }
+    },
     "landed": {
       "type": "object",
       "required": ["event", "prs", "commit", "base"],
