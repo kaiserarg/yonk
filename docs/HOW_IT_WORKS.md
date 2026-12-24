@@ -127,7 +127,11 @@ version over 8 times the size limit, means Yonk carries on as if the file had
 no structured driver, which for these files ends in the line merge. A structural
 `Conflict` is never turned into a clean merge: Yonk writes the line merge's
 conflicts, or one whole-file conflict when the line merge would have been
-clean ([`merge_report`](../crates/yonk-core/src/structured/mod.rs)).
+clean ([`merge_report`](../crates/yonk-core/src/structured/mod.rs)). In
+`package.json` that conflict is narrower when the only clashes are arrays both
+sides changed in ways that can't be combined (two edits to one element, say):
+each such array gets its own markers, and the rest of the file is merged key by
+key. Any other clash still marks the whole file.
 
 #### Versions bumped on both sides: `merge.yonk.bumps`
 
