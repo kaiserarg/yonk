@@ -2,7 +2,7 @@
 
 use super::{field_text, leading_start, named_children, text, Item, LanguagePack};
 use crate::{Entity, EntityKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 pub(super) const PACKS: &[&dyn LanguagePack] = &[&Go];
@@ -276,10 +276,11 @@ const CLOSER: &str = " }";
 ///
 /// A member is a field (named by its first name: `X, Y int` is `X`), an
 /// embedded field (named by its type, `*pkg.Logger` is `Logger`, as Go
-/// names it), an interface method or an embedded interface. Its doc
-/// comment, struct tag and a comment trailing it on its last line are part
-/// of it. A struct or interface spec inside a `type ( ... )` [`Group`] is
-/// split the same way, between the group's opener and closer.
+/// names it), an interface method or an embedded interface (named as
+/// written, `pkg.Reader`: see [`interface_embed_name`]). Its doc comment,
+/// struct tag and a comment trailing it on its last line are part of it. A
+/// struct or interface spec inside a `type ( ... )` [`Group`] is split the
+/// same way, between the group's opener and closer.
 struct Body<'t> {
     name: &'t str,
     /// Each member's entity name and byte range.
@@ -328,7 +329,7 @@ impl<'t> Body<'t> {
         }
         let named: Vec<Node> = children.into_iter().filter(|c| c.is_named()).collect();
         let mut members = Vec::with_capacity(named.len());
-        let mut seen = std::collections::HashSet::with_capacity(named.len());
+        let mut seen = HashSet::with_capacity(named.len());
         for (i, member) in named.iter().enumerate() {
             if member.kind() == "comment" {
                 continue;
@@ -422,14 +423,36 @@ fn member_names<'a>(member: Node, src: &'a str) -> Option<(&'a str, Vec<&'a str>
             let [ty] = types.as_slice() else {
                 return None;
             };
-            let name = embedded_name(*ty, src)?;
+            let name = interface_embed_name(*ty, src)?;
             Some((name, vec![name]))
         }
         _ => None,
     }
 }
 
-/// The name Go gives an embedded type: its unqualified base name.
+/// The key of an interface embedded in an interface: its type as written,
+/// without type arguments (`a.Reader`, `Reader`, `a.Set` for `a.Set[int]`).
+/// Unlike an embedded struct field it declares no name, so `a.Reader` and
+/// `b.Reader` can stand side by side. `None` for anything else (a union,
+/// `~int`, a name spaced or commented like `a . Reader`).
+fn interface_embed_name<'a>(mut ty: Node, src: &'a str) -> Option<&'a str> {
+    loop {
+        ty = match ty.kind() {
+            "type_identifier" => return Some(text(ty, src)),
+            "generic_type" => ty.child_by_field_name("type")?,
+            "qualified_type" => {
+                let package = field_text(ty, "package", src)?;
+                let name = field_text(ty, "name", src)?;
+                let whole = text(ty, src);
+                return (whole.len() == package.len() + 1 + name.len()).then_some(whole);
+            }
+            _ => return None,
+        };
+    }
+}
+
+/// The name Go gives an embedded struct field: its type's unqualified base
+/// name.
 fn embedded_name<'a>(mut ty: Node, src: &'a str) -> Option<&'a str> {
     loop {
         ty = match ty.kind() {
@@ -447,23 +470,82 @@ fn embedded_name<'a>(mut ty: Node, src: &'a str) -> Option<&'a str> {
 /// fields from one struct into another. The matcher would pair the two as a
 /// rename and carry the other side's edit of `A.f` over to `B.f`; like a
 /// spec moved between `const` groups, the merge falls back to lines then.
+///
+/// Members are compared by their [`simple_name`], so an embedded `io.Reader`
+/// moved from a struct (`A.Reader`) to an interface (`B.io.Reader`) counts,
+/// and `a.Reader` replaced by `b.Reader` in one type does not.
 fn moves_member(base: &[Entity], side: &[Entity]) -> bool {
-    fn keys(v: &[Entity]) -> std::collections::HashSet<(&str, &str)> {
-        v.iter()
-            .filter(|e| e.kind == EntityKind::Type)
-            .filter_map(|e| e.name.split_once('.'))
-            .collect()
+    let (before, after) = (member_keys(base), member_keys(side));
+    // Each lost member's simple name, with the types that lost one.
+    let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &(owner, member) in before.difference(&after) {
+        gone.entry(simple_name(member)).or_default().push(owner);
     }
-    let (before, after) = (keys(base), keys(side));
-    let gone: std::collections::HashSet<&str> = before
-        .iter()
-        .filter(|k| !after.contains(*k))
-        .map(|&(_, field)| field)
-        .collect();
     !gone.is_empty()
-        && after
-            .iter()
-            .any(|k| !before.contains(k) && gone.contains(k.1))
+        && after.difference(&before).any(|&(owner, member)| {
+            gone.get(simple_name(member))
+                .is_some_and(|owners| owners.iter().any(|o| *o != owner))
+        })
+}
+
+/// Every struct or interface member in `v`, as its type and its key there:
+/// `A.io.Reader` is `("A", "io.Reader")`.
+fn member_keys(v: &[Entity]) -> HashSet<(&str, &str)> {
+    v.iter()
+        .filter(|e| e.kind == EntityKind::Type)
+        .filter_map(|e| e.name.split_once('.'))
+        .collect()
+}
+
+/// A member key without its package: `io.Reader` is `Reader`.
+fn simple_name(member: &str) -> &str {
+    member.rsplit_once('.').map_or(member, |(_, name)| name)
+}
+
+/// Whether both sides replaced an embedded interface of one type, each in
+/// its own way: ours turned `a.Reader` into `b.Reader`, and theirs turned it
+/// into `c.Reader` or deleted it. By key (see [`interface_embed_name`]) that
+/// reads as a deletion both sides made and unrelated additions, which would
+/// merge clean with both replacements; git conflicts, so the merge falls
+/// back to lines.
+fn rival_embeds(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> bool {
+    let (in_base, in_ours, in_theirs) = (member_keys(base), member_keys(ours), member_keys(theirs));
+    if ![&in_base, &in_ours, &in_theirs]
+        .iter()
+        .any(|keys| keys.iter().any(|(_, member)| member.contains('.')))
+    {
+        return false;
+    }
+    // Members both sides lost, by type: their simple names.
+    let mut gone: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for key in &in_base {
+        if !in_ours.contains(key) && !in_theirs.contains(key) {
+            gone.entry(key.0).or_default().insert(simple_name(key.1));
+        }
+    }
+    // A type a side deleted is an ordinary edit/delete conflict.
+    let has_type = |v: &[Entity], name: &str| {
+        v.iter()
+            .any(|e| e.kind == EntityKind::Type && e.name == name)
+    };
+    gone.retain(|owner, _| has_type(ours, owner) && has_type(theirs, owner));
+    if gone.is_empty() {
+        return false;
+    }
+    // What each side added to those types, by type and simple name.
+    let mut added: HashMap<(&str, &str), [HashSet<&str>; 2]> = HashMap::new();
+    for (side, keys) in [&in_ours, &in_theirs].into_iter().enumerate() {
+        for &(owner, member) in keys.difference(&in_base) {
+            if gone.contains_key(owner) {
+                let sides = added.entry((owner, simple_name(member))).or_default();
+                sides[side].insert(member);
+            }
+        }
+    }
+    added.iter().any(|((owner, name), [o, t])| {
+        let replaces = gone.get(owner).is_some_and(|names| names.contains(name));
+        o != t && (replaces || (!o.is_empty() && !t.is_empty()))
+    })
 }
 
 /// Safety net for split struct and interface bodies (see [`Body`]), given
@@ -474,6 +556,8 @@ fn moves_member(base: &[Entity], side: &[Entity]) -> bool {
 ///   apart from the whole, so the merge falls back to lines;
 /// - a member key is numbered (`X.A#2`: a duplicate);
 /// - a side moved a member to another type (see [`moves_member`]);
+/// - the sides replaced one embedded interface differently (see
+///   [`rival_embeds`]);
 /// - the result has a type or member neither side has, such as a field
 ///   one side added to a grouped struct the other side deleted, which
 ///   parses as a spec of the `type ( ... )` group, or a field one side
@@ -491,7 +575,7 @@ fn members_changed(versions: &[&[Entity]]) -> bool {
     }
     let mut split: HashMap<&str, bool> = HashMap::new();
     for version in versions {
-        let closers: std::collections::HashSet<&str> = version
+        let closers: HashSet<&str> = version
             .iter()
             .filter(|e| e.kind == EntityKind::Type)
             .filter_map(|e| e.name.strip_suffix(CLOSER))
@@ -513,12 +597,12 @@ fn members_changed(versions: &[&[Entity]]) -> bool {
     let [base, ours, theirs, result] = versions else {
         return false;
     };
-    if moves_member(base, ours) || moves_member(base, theirs) {
+    if moves_member(base, ours) || moves_member(base, theirs) || rival_embeds(base, ours, theirs) {
         return true;
     }
     // A member that lost its type inside a `type ( ... )` group still
     // parses, as a spec of its own (`W int`): no side has that spec.
-    fn types(v: &[Entity]) -> std::collections::HashSet<&str> {
+    fn types(v: &[Entity]) -> HashSet<&str> {
         v.iter()
             .filter(|e| e.kind == EntityKind::Type)
             .map(|e| e.name.as_str())
@@ -1098,7 +1182,7 @@ mod tests {
                 (Type, "Config }", "}\n"),
                 (Gap, "Config }|Store", "\n"),
                 (Type, "Store", "type Store interface {\n"),
-                (Type, "Store.Closer", "\tio.Closer\n"),
+                (Type, "Store.io.Closer", "\tio.Closer\n"),
                 (Type, "Store.Get", "\t// Get gets.\n\tGet(k string) (string, error)\n"),
                 (Type, "Store }", "}\n"),
                 (Gap, "Store }|Config.Name2", "\n"),
