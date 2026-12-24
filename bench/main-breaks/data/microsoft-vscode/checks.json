@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "microsoft/vscode",
- "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "490adb69a02d06615804ef53e67bf42985bb941e",
@@ -87,9 +87,18 @@
    "merge_base": "a614751953c4e882395f955531d7ba0bc4ad018b",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 23,
-   "findings": [],
+   "findings": [
+    {
+     "path": "src/vs/workbench/services/extensionManagement/common/extensionsIcons.ts",
+     "kind": "broken-reference",
+     "symbol": "extensionLarge",
+     "side": "ours",
+     "message": "`Codicon.extensionLarge` was renamed or deleted by ours in `codiconsLibrary`, which `Codicon` spreads, but theirs added 1 use of it that the merge kept",
+     "line": 11
+    }
+   ],
    "conflicts": []
   },
   {
@@ -104,35 +113,19 @@
    "status": "ok",
    "exit": 0,
    "files": 43,
-   "findings": [
-    {
-     "path": "src/vs/platform/agentHost/node/copilot/copilotAgent.ts",
-     "kind": "both-edited",
-     "symbol": "CopilotAgent._buildSessionConfig",
-     "side": null,
-     "message": "both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it",
-     "line": 967
-    }
-   ],
-   "conflicts": []
+   "findings": [],
+   "conflicts": [
+    "src/vs/platform/agentHost/node/copilot/copilotAgent.ts"
+   ]
   }
  ],
  "sample": [
   {
    "merge": "7d32bacb97889f20a3c1b3887341e8ffeea4595f",
    "status": "ok",
-   "exit": 2,
+   "exit": 0,
    "files": 65,
-   "findings": [
-    {
-     "path": "src/vs/sessions/contrib/inboxOne/browser/inboxNotificationsService.ts",
-     "kind": "broken-reference",
-     "symbol": "saved",
-     "side": "ours",
-     "message": "`saved` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
-     "line": 689
-    }
-   ],
+   "findings": [],
    "conflicts": []
   },
   {
