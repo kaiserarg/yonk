@@ -743,7 +743,7 @@ fn entity_merge(
         // one side removed, the other side's new use far from it): then
         // the entity merge below decides (see `unbound`).
         let unbound = |text: &str| {
-            let names = unbound::unresolved(lang, src, parses, text);
+            let names = unbound::unresolved(lang, &changes, [&b, &o, &t], src, parses, text);
             let lost = unbound::lost(lang, [&b, &o, &t], src, parses, &names, false);
             unbound::units(
                 lang,
@@ -955,8 +955,8 @@ fn entity_merge(
             // git's clean result standing, flagged: still counted.
             let (force, dangling) = match lm.is_clean() && validate::removes_names(&changes) {
                 true => {
-                    let names = unbound::unresolved(lang, src, parses, &lm.text);
                     let units = [&b[..], &o[..], &t[..]];
+                    let names = unbound::unresolved(lang, &changes, units, src, parses, &lm.text);
                     let imports = unbound::lost(lang, units, src, parses, &names, false);
                     (
                         unbound::units(
@@ -2047,7 +2047,7 @@ fn unbound_fallback(
     if !validate::removes_names(changes) {
         return r;
     }
-    let names = unbound::unresolved(lang, src, parses, text);
+    let names = unbound::unresolved(lang, changes, units, src, parses, text);
     if names.is_empty() {
         return r;
     }
