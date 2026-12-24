@@ -26,6 +26,7 @@ conflict = false
 why = "no check looks for a := that declares nothing new"
 catchable = true
 catchable_why = "in the merged function every name left of := is already declared in the same scope, and that is so in neither side: Go always rejects it"
+bead = "yonk-z9wn5.14"
 
 [[break]]
 candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
@@ -54,6 +55,7 @@ conflict = false
 why = "the type is looked up by a string, ['AnalyticsResponse'], and strings are not read as uses"
 catchable = true
 catchable_why = "a string in a TypeScript indexed access type can only name a member; report it when the member is gone from every file and the other side added the lookup"
+bead = "yonk-z9wn5.15"
 
 [[break]]
 candidate = "f233b5d7c869faf0b89b6af334e28b04fd9a47f5"
@@ -94,6 +96,7 @@ conflict = false
 why = "a changelog file (.yaml) in the same merge mentions the old name, so yonk treats the name as possibly still defined; without that file it is flagged"
 catchable = true
 catchable_why = "a YAML file can't define a Go function; .md and .txt are already left out for this reason"
+bead = "yonk-z9wn5.16"
 
 [[break]]
 candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
@@ -102,6 +105,7 @@ conflict = false
 why = "Lock came from a mutex embedded in the struct; the lost embedding is not tracked"
 catchable = true
 catchable_why = "the variable is a parameter with the struct's name as its type, the struct lost its embedded sync.Mutex, and the other side added the call"
+bead = "yonk-z9wn5.17"
 
 [[break]]
 candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
@@ -144,6 +148,7 @@ conflict = false
 why = "required fields are checked for Rust structs, not for the variants of an enum"
 catchable = true
 catchable_why = "a variant literal without .. must name every field, as a struct literal must; the same rule applies"
+bead = "yonk-z9wn5.18"
 
 [[break]]
 candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
@@ -158,6 +163,7 @@ conflict = false
 why = "no check follows a function that became async"
 catchable = true
 catchable_why = "report only a new call whose result goes into a variable that is never awaited, returned or chained, when the other side made that function async"
+bead = "yonk-z9wn5.19"
 
 [[break]]
 candidate = "ec81c0e8f45e059ab27fea47ed9470bc250890f4"
@@ -276,6 +282,7 @@ conflict = false
 why = "the icon is a key of one object that another, unchanged file spreads into Codicon; that link is not followed"
 catchable = true
 catchable_why = "the file that spreads the object can be read from the base's tree; report the key only when no other spread or key supplies it"
+bead = "yonk-z9wn5.20"
 
 [[break]]
 candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
@@ -284,3 +291,4 @@ conflict = false
 why = "duplicate keys that both sides added to one object literal are not looked for; the function is only listed as both-edited"
 catchable = true
 catchable_why = "the merged literal has a key twice, each side has it once and the base not at all: TypeScript always rejects it"
+bead = "yonk-z9wn5.21"
