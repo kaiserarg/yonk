@@ -126,6 +126,7 @@ mod dups_go;
 mod dups_jsx;
 mod dups_python;
 mod exhaustive_rust;
+mod field_dups_rust;
 pub(crate) mod fields;
 mod impls_ecma;
 mod impls_go;
@@ -1389,6 +1390,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     cases_ecma::run(files, opaque, &mut out);
     cases_go::run(files, opaque, &mut out);
     cases_rust::run(files, opaque, &mut out);
+    field_dups_rust::run(files, opaque, &mut out);
     dups_go::run(files, opaque, &mut out);
     dups_ecma::run(files, opaque, &mut out);
     dups_python::run(files, opaque, &mut out);
