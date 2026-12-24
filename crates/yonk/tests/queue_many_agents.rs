@@ -144,12 +144,6 @@ enum Expect {
         name: String,
         blind: bool,
     },
-    /// Edits another line of the function that PR `with`, ahead of it, edits.
-    /// That merges cleanly, but `--strict-check` wants a review of it.
-    Review {
-        with: u64,
-        name: String,
-    },
     Conflict,
     FailTests,
 }
@@ -323,12 +317,9 @@ fn plan(seed: u64) -> Plan {
                         let (new, marks) = number(i, 1000 + id as usize);
                         pr(id, format!("tune {name}"), vec![edit(new)], marks, expect)
                     };
-                    let review = Expect::Review {
-                        with: first,
-                        name: name.clone(),
-                    };
+                    // `yonk check` notes that both edited it. That is no break.
                     let b = if lang == Lang::Py {
-                        one(second, 1, review)
+                        one(second, 1, Expect::Land)
                     } else {
                         one(second, 0, Expect::Conflict)
                     };
@@ -806,15 +797,7 @@ fn assert_fates(report: &Report, strict: bool) {
             Expect::Clash { with, name, .. } if strict => {
                 sent_back(&["yonk check", name, &format!("clashes with PR #{with}")])
             }
-            Expect::Review { with, name } if strict => sent_back(&[
-                "yonk check: ",
-                "both sides edited",
-                name,
-                &format!("clashes with PR #{with}"),
-            ]),
-            Expect::Clash { blind: true, .. } | Expect::Review { .. } => {
-                *fate == Fate::Landed { flaky: false }
-            }
+            Expect::Clash { blind: true, .. } => *fate == Fate::Landed { flaky: false },
             Expect::Clash { .. } | Expect::FailTests => sent_back(&["tests failed"]),
             Expect::Conflict => sent_back(&["conflicts with main"]),
         };
@@ -832,7 +815,7 @@ fn good_prs_land_bad_ones_are_sent_back_and_main_never_breaks() {
     assert!(report.broken.is_empty(), "{:?}", report.broken);
     assert_fates(report, true);
     let landed = |f: &&Fate| matches!(f, Fate::Landed { .. });
-    assert_eq!(report.fates.values().filter(landed).count(), 20);
+    assert_eq!(report.fates.values().filter(landed).count(), 21);
     // PRs that overlap were tested one after the other.
     for (a, b) in plan(SEED).overlaps {
         let (a, b) = (a.to_string(), b.to_string());
@@ -844,7 +827,7 @@ fn good_prs_land_bad_ones_are_sent_back_and_main_never_breaks() {
     }
     // They shared test runs: fewer batches than PRs that landed.
     let batches = report.output.lines().filter(|l| l.starts_with("landed"));
-    assert!(batches.count() < 20, "{}", report.output);
+    assert!(batches.count() < 21, "{}", report.output);
 }
 
 /// The agents race, so a run is repeated in the order in which their PRs
