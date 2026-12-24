@@ -115,11 +115,11 @@ use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
 mod async_ecma;
-mod async_python;
 mod attrs_python;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
+mod const_ecma;
 pub mod crossfile_conflicts;
 mod dups_ecma;
 mod dups_go;
@@ -141,6 +141,7 @@ mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
+mod member_kind_ecma;
 mod moved_import_ecma;
 mod moved_import_python;
 pub mod npm_deps;
@@ -148,9 +149,11 @@ mod npm_lock;
 mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
+mod props_jsx;
 mod py_pins;
 #[cfg(test)]
 mod tests;
+mod unsafe_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1378,6 +1381,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     arity::arity_mismatches(files, &context.go_modules, context.py_modules, &mut out);
     fields::missing_fields(files, &mut out);
     locals_ecma::run(files, opaque, &mut out);
+    const_ecma::run(files, opaque, &mut out);
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
@@ -1388,17 +1392,19 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     dups_ecma::run(files, opaque, &mut out);
     dups_python::run(files, opaque, &mut out);
     dups_jsx::run(files, opaque, &mut out);
+    props_jsx::run(files, &mut out);
     exhaustive_rust::run(files, opaque, &mut out);
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
-    async_python::run(files, &mut out);
+    member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
+    unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
