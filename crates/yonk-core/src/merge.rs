@@ -4175,7 +4175,8 @@ fn unit_merge_unchecked(
         None => match header::merge(texts, names, lang, kind, opts) {
             Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
             // One side's change at the conflict is whitespace only (JS, TS
-            // and Go, never Python): see `whitespace`. Else both sides edited
+            // and Go; in Python only blank lines inside a region the other
+            // side rewrote): see `whitespace`. Else both sides edited
             // one statement in different tokens (`same_statement`); not for a
             // top-level literal (`object_keys` and `list_append` own those)
             // nor a type: a struct field or interface method both sides
