@@ -205,9 +205,25 @@ this directory. What differs:
    rules differ in two values: the seed, and six rounds instead of four, because
    the first sample ran out of rounds at 27 breaks. No repo was swapped.
 2. **Repos.** Ten active TypeScript, Python and Go repos that are not in the first
-   sample. In five of them (`agent_heavy` in `repos.toml`: langfuse, cline, sentry,
-   grafana and typescript-go) many of the newest 60 commits carry the trailer of a
-   coding agent.
+   sample. `agent_heavy` in `repos.toml` was set when the repos were picked. A later
+   count of the newest 60 first-parent commits at each saved `head` differs from it.
+   The file stays as it was, because every data file stores its hash.
+
+   | Repo | `agent_heavy` | Commits of 60 with a coding agent's trailer |
+   |---|---|--:|
+   | langfuse | yes | 28 |
+   | ray | no | 26 |
+   | vllm | no | 25 |
+   | typescript-go | yes | 19 |
+   | sentry | yes | 14 |
+   | n8n | no | 10 |
+   | grafana | yes | 9 |
+   | istio | no | 6 |
+   | cline | yes | 4 |
+   | tidb | no | 0 |
+
+   The five highest are langfuse, ray, vllm, typescript-go and sentry, so half the
+   sample is still agent-heavy, but not the half that was labelled so.
 3. **Reading.** All 483 candidates of the six rounds have a cause and a reason in
    `data/verdicts.toml`, committed before the first `yonk check` run. One file name in
    a lock file clash was corrected right after, before the ray checks.
@@ -234,8 +250,9 @@ this directory. What differs:
 - **The fixes for the first sample's misses** were still open work when this yonk was
   built, so this is the score before them, not a test that they helped.
 - **The 3 false alarms:** two compare a name without what it belongs to, as in the first
-  sample (`initialState`, `render`). The third says that a lock file is out of date,
-  which is true, but it was so on main before either change.
+  sample (`initialState`, `render`). The third says that a lock file is out of date.
+  That is true, but main caused it alone: after the branch left, main dropped `cline`
+  from `evals/package.json` and not from the lock file. The branch touched neither file.
 - **Quiet repairs are missing, nothing was rebuilt, and one reader** judged every
   candidate and finding, as in the first sample.
 
