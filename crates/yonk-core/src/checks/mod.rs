@@ -137,6 +137,7 @@ mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
+mod moved_import_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod paths_rust;
@@ -1382,6 +1383,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
+    moved_import_ecma::run(files, opaque, &mut out);
     out.sort();
     out.dedup();
     out
