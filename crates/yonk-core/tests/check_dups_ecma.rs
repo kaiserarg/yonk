@@ -1,6 +1,6 @@
-//! A TypeScript enum member, or a `let`, `const` or `class` of one block,
-//! both sides add on different lines: git merges it clean and the result
-//! doesn't compile (bead yonk-wxhgh). Every case runs in both side orders.
+//! A TypeScript enum member, a `let`, `const` or `class` of one block, or a
+//! key of one object literal, both sides add on different lines: git merges it
+//! clean and the result doesn't compile (beads yonk-wxhgh, yonk-z9wn5.21). Every case runs in both side orders.
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
@@ -36,6 +36,21 @@ const LOCAL: Case = Case {
     text: "function f() {\n  one();\n{1}\n  two();\n  three();\n{2}\n  four();\n}\n",
     ours: "  const z = 8;",
     theirs: "  const z = 9;",
+};
+
+const OBJECT: Case = Case {
+    name: "object key",
+    lang: Language::TypeScript,
+    text:
+        "function f() {\n  go({\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  });\n}\n",
+    ours: "    z: 8,",
+    theirs: "    z: 9,",
+};
+
+const OBJECT_JS: Case = Case {
+    name: "object key in JavaScript",
+    lang: Language::JavaScript,
+    ..OBJECT
 };
 
 fn fill(text: &str, one: &str, two: &str) -> String {
@@ -242,18 +257,32 @@ fn check_merge_names_the_file() {
             "z",
             "the merged file declares `z` 2 times in one block, which is a syntax error",
         ),
+        (
+            OBJECT,
+            "z",
+            "the merged file has the key `z` 2 times in one object literal, which doesn't compile",
+        ),
+        (
+            OBJECT_JS,
+            "z",
+            "the merged file has the key `z` 2 times in one object literal, only the last value is used",
+        ),
     ];
     for (case, symbol, message) in &cases {
+        let path = match case.lang {
+            Language::JavaScript => "x.js",
+            _ => "x.ts",
+        };
         for [base, ours, theirs, merged] in versions(case) {
             let found = duplicates(check_merge(&[FileVersions {
-                path: "x.ts",
+                path,
                 base: &base,
                 ours: &ours,
                 theirs: &theirs,
                 merged: &merged,
             }]));
             assert_eq!(found.len(), 1, "{found:?}");
-            assert_eq!(found[0].path.as_deref(), Some("x.ts"));
+            assert_eq!(found[0].path.as_deref(), Some(path));
             assert_eq!(found[0].symbol, *symbol);
             assert_eq!(found[0].message, *message);
         }
@@ -383,12 +412,305 @@ fn a_duplicate_the_merge_did_not_cause_is_not_reported() {
 
 #[test]
 fn a_merged_text_that_does_not_parse_is_not_reported() {
-    for case in [ENUM, LOCAL] {
+    for case in [ENUM, LOCAL, OBJECT, OBJECT_JS] {
         for [base, ours, theirs, merged] in versions(&case) {
             let broken = format!("{merged}\nfunction (((\n");
             assert!(parse_entities(case.lang, &broken).is_err());
             let found = duplicates(check(case.lang, &base, &ours, &theirs, &broken));
             assert!(found.is_empty(), "{}: {found:?}", case.name);
         }
+    }
+}
+
+#[test]
+fn an_object_key_both_sides_add_is_reported_once() {
+    assert_symbols(&OBJECT, &["z"]);
+    let cases = [
+        Case {
+            name: "equal values",
+            theirs: "    z: 8,",
+            ..OBJECT
+        },
+        Case {
+            name: "TSX",
+            lang: Language::Tsx,
+            ..OBJECT
+        },
+        OBJECT_JS,
+        Case {
+            name: "identifier and string",
+            theirs: "    'z': 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "shorthand and pair",
+            ours: "    z,",
+            ..OBJECT
+        },
+        Case {
+            name: "method and pair",
+            ours: "    z() {},",
+            ..OBJECT
+        },
+        Case {
+            name: "getter and pair",
+            ours: "    get z() { return 1; },",
+            ..OBJECT
+        },
+        Case {
+            name: "two getters",
+            ours: "    get z() { return 1; },",
+            theirs: "    get z() { return 2; },",
+            ..OBJECT
+        },
+        Case {
+            name: "two different getters and a setter in JavaScript",
+            ours: "    get z() { return 1; },\n    set z(v) {},",
+            theirs: "    get z() { return 2; },",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "two methods in JavaScript",
+            ours: "    z() { one(); },",
+            theirs: "    z() { two(); },",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "method and async method in JavaScript",
+            ours: "    z() {},",
+            theirs: "    async z() {},",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "nested literal",
+            text: "const x = {\n  o: {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  },\n};\n",
+            ..OBJECT
+        },
+    ];
+    for case in &cases {
+        assert_symbols(case, &["z"]);
+    }
+    let number = Case {
+        name: "number and string",
+        ours: "    1: 8,",
+        theirs: "    '1': 9,",
+        ..OBJECT
+    };
+    assert_symbols(&number, &["1"]);
+}
+
+/// A reduced shape of a real break in vscode (its repair is commit
+/// 2f157094cb49), not a copy of it.
+#[test]
+fn an_option_both_sides_add_to_one_call_is_reported() {
+    let case = Case {
+        name: "enableConfigDiscovery",
+        text: "export class Agent {\n  private async start(id: string): Promise<Session> {\n    const client = await this.client();\n    return client.createSession({\n      sessionId: id,\n{1}\n      streaming: true,\n      tools: this.tools.map(t => ({ name: t.name })),\n{2}\n      hooks: { onEnd: () => this.end(id) },\n    });\n  }\n}\n",
+        ours: "      enableConfigDiscovery: true,",
+        theirs: "      // Find the user's own config.\n      enableConfigDiscovery: true,",
+        ..OBJECT
+    };
+    assert_symbols(&case, &["enableConfigDiscovery"]);
+}
+
+#[test]
+fn a_key_both_sides_move_apart_is_reported() {
+    let text = |keys: &str| format!("go({{\n{}\n}});\n", keys.replace(' ', "\n"));
+    let base = text("a:1, b:2, z:0, c:3, d:4,");
+    let up = text("a:1, z:0, b:2, c:3, d:4,");
+    let down = text("a:1, b:2, c:3, z:0, d:4,");
+    let merged = text("a:1, z:0, b:2, c:3, z:0, d:4,");
+    for (ours, theirs) in [(&up, &down), (&down, &up)] {
+        let found = duplicates(check(Language::TypeScript, &base, ours, theirs, &merged));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].symbol, "z");
+    }
+}
+
+#[test]
+fn object_keys_of_correct_merges_are_not_reported() {
+    let cases = [
+        Case {
+            name: "two literals of one function",
+            text: "function f() {\n  go({\n    a: 1,\n{1}\n    b: 2,\n  });\n  go({\n    c: 3,\n{2}\n    d: 4,\n  });\n}\n",
+            ..OBJECT
+        },
+        Case {
+            name: "an outer and a nested literal",
+            text: "go({\n    a: 1,\n{1}\n    b: {\n    c: 3,\n{2}\n    d: 4,\n  },\n});\n",
+            ..OBJECT
+        },
+        Case {
+            name: "different keys",
+            theirs: "    y: 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "getter and setter",
+            ours: "    get z() { return 1; },",
+            theirs: "    set z(v) {},",
+            ..OBJECT
+        },
+        Case {
+            name: "getter and setter in JavaScript",
+            ours: "    get z() { return 1; },",
+            theirs: "    set z(v) {},",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "methods called get and set",
+            ours: "    get() { return 1; },",
+            theirs: "    set(v) {},",
+            ..OBJECT
+        },
+        Case {
+            name: "computed keys",
+            ours: "    [z]: 8,",
+            theirs: "    [z]: 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "computed strings",
+            ours: "    ['z']: 8,",
+            theirs: "    ['z']: 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "escaped key",
+            theirs: "    '\\u007a': 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "a number that prints differently",
+            ours: "    1.0: 8,",
+            theirs: "    '1.0': 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "spreads",
+            ours: "    ...z,",
+            theirs: "    ...z,",
+            ..OBJECT
+        },
+        Case {
+            name: "a key and a spread literal",
+            theirs: "    ...{ z: 9 },",
+            ..OBJECT
+        },
+        Case {
+            name: "__proto__",
+            ours: "    __proto__: x,",
+            theirs: "    __proto__: y,",
+            ..OBJECT
+        },
+        Case {
+            name: "a key and a local",
+            text: "function f() {\n  one();\n{1}\n  two();\n  go({\n    a: 1,\n{2}\n    b: 2,\n  });\n}\n",
+            ours: "  const z = 8;",
+            ..OBJECT
+        },
+        Case {
+            name: "destructuring patterns",
+            ours: "  const { z: a } = one();",
+            theirs: "  const { z: b } = two();",
+            ..LOCAL
+        },
+        Case {
+            name: "one destructuring pattern",
+            text: "const {\n    a,\n{1}\n    b,\n    c,\n{2}\n    d,\n} = one();\n",
+            ours: "    z: x,",
+            theirs: "    z: y,",
+            ..OBJECT
+        },
+        Case {
+            name: "one destructuring assignment",
+            text: "({\n    a,\n{1}\n    b,\n    c,\n{2}\n    d,\n} = one());\n",
+            ours: "    z: x,",
+            theirs: "    z: y,",
+            ..OBJECT
+        },
+        Case {
+            name: "type members in two types",
+            text: "type T = {\n    a: 1,\n{1}\n    b: 2,\n};\ntype U = {\n    c: 3,\n{2}\n    d: 4,\n};\n",
+            ..OBJECT
+        },
+        Case {
+            name: "equal values in JavaScript",
+            theirs: "    z: 8,",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "equal values in another style in JavaScript",
+            ours: "    z: go('a', 1),",
+            theirs: "    z: go(\"a\",1),",
+            ..OBJECT_JS
+        },
+        Case {
+            name: "equal getters and a setter in JavaScript",
+            ours: "    get z() { return 1; },\n    set z(v) {},",
+            theirs: "    get z() { return 1; },",
+            ..OBJECT_JS
+        },
+    ];
+    for case in &cases {
+        assert_symbols(case, &[]);
+    }
+}
+
+#[test]
+fn an_object_key_the_merge_did_not_repeat_is_not_reported() {
+    let cases = [
+        Case {
+            name: "key repeated in base",
+            text: "go({\n    z: 1,\n{1}\n    b: 2,\n    z: 3,\n{2}\n    d: 4,\n});\n",
+            ours: "    x: 8,",
+            theirs: "    y: 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "key repeated by one side",
+            ours: "    z: 7,\n    z: 8,",
+            theirs: "    y: 9,",
+            ..OBJECT
+        },
+        Case {
+            name: "key repeated by one side and added by the other",
+            ours: "    z: 7,\n    z: 8,",
+            ..OBJECT
+        },
+        Case {
+            name: "equal values repeated in a JavaScript base",
+            text: "go({\n    z: 1,\n{1}\n    b: 2,\n    z: 1,\n{2}\n    d: 4,\n});\n",
+            ours: "    z: 8,",
+            theirs: "    y: 9,",
+            ..OBJECT_JS
+        },
+    ];
+    for case in &cases {
+        assert_symbols(case, &[]);
+    }
+}
+
+/// A local and a key of one name, each repeated, are two breaks.
+#[test]
+fn a_local_does_not_hide_a_key() {
+    let case = Case {
+        name: "local and key",
+        text: "function f() {\n  one();\n{1}\n  two();\n  three();\n{2}\n  four();\n}\n",
+        ours: "  const z = 8;",
+        theirs: "  const z = 9;",
+        ..OBJECT
+    };
+    let add = |v: String, keys: &str| format!("{v}go({{\n{keys}}});\n");
+    for [base, ours, theirs, merged] in versions(&case) {
+        let found = duplicates(check(
+            case.lang,
+            &add(base, "a: 1,\nb: 2,\n"),
+            &add(ours, "z: 1,\na: 1,\nb: 2,\n"),
+            &add(theirs, "a: 1,\nb: 2,\nz: 2,\n"),
+            &add(merged, "z: 1,\na: 1,\nb: 2,\nz: 2,\n"),
+        ));
+        let got: Vec<&str> = found.iter().map(|f| f.symbol.as_str()).collect();
+        assert_eq!(got, ["z", "z"], "{found:?}");
     }
 }

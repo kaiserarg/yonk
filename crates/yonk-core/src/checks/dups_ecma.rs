@@ -1,26 +1,60 @@
-//! A TypeScript enum member, or a `let`, `const` or `class` of one block,
-//! that the merged file has twice while base and both sides have it once:
-//! each side added it on different lines. The texts merge clean and the
-//! result doesn't compile, or doesn't load (bead yonk-wxhgh).
+//! A TypeScript enum member, a `let`, `const` or `class` of one block, or a
+//! key of one object literal, that the merged file has twice while base and
+//! both sides have it once at most: each side added it, or moved it, on
+//! different lines. The texts merge clean and the result doesn't compile, or
+//! doesn't load (beads yonk-wxhgh and yonk-z9wn5.21).
 //!
-//! Only the merged text says where the duplicate is; blocks and enums are
-//! never matched between versions. A name that base or a side already
-//! repeats anywhere in the file is left alone. Not reported: a clash with
-//! something that may itself repeat (`var`, a function, a parameter), and
-//! top-level definitions, which [`super::duplicate_definitions`] compares.
+//! Only the merged text says where the duplicate is; blocks, enums and
+//! literals are never matched between versions. A name that base or a side
+//! already repeats anywhere in the file is left alone.
+//!
+//! Plain JavaScript accepts a repeated key and keeps the last value, so there
+//! a repeat of equal values loses nothing and is not reported. A getter with
+//! its setter is no repeat. Computed and escaped keys, `__proto__` and keys
+//! inside `{...spread}` don't count.
+//!
+//! Not reported: a clash with something that may itself repeat (`var`, a
+//! function, a parameter), and top-level definitions, which
+//! [`super::duplicate_definitions`] compares.
 
 use super::{
-    enum_member_name, node_field, strip_dup_suffix, uses_ts, walk, FileAnalysis, Finding,
-    FindingKind, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
+    Finding, FindingKind, BASE, MERGED, OURS, THEIRS,
 };
+use crate::Language;
 use std::collections::{BTreeMap, HashMap};
 use tree_sitter::{Node, Tree};
 
-/// The enum's name for a member, `None` for a local; then the name itself.
-type Key<'a> = (Option<&'a str>, &'a str);
+/// What is repeated. A local `z` and a key `z` have nothing to do with each
+/// other.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Key<'a> {
+    /// An enum's name and its member's.
+    Member(&'a str, &'a str),
+    /// A name declared in a block.
+    Local(&'a str),
+    /// A key of an object literal.
+    Property(&'a str),
+}
+
+/// How a [`Key`] is repeated in one container.
+struct Repeat {
+    count: usize,
+    /// Whether a value is lost; always true but for a [`Key::Property`].
+    values_differ: bool,
+}
+
+/// What an entry of an object literal defines for its key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Getter,
+    Setter,
+    Value,
+}
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
+    let earlier = out.len();
     for f in files.iter().filter(|f| uses_ts(f.lang)) {
         // The merge took one side whole: it added nothing of its own.
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
@@ -30,6 +64,10 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         let Some(mut found) = repeats(MERGED) else {
             continue;
         };
+        // Only here: a side's harmless repeat still silences the name.
+        if f.lang == Language::JavaScript {
+            found.retain(|k, r| r.values_differ || !matches!(k, Key::Property(_)));
+        }
         for v in [BASE, OURS, THEIRS] {
             if found.is_empty() {
                 break;
@@ -39,9 +77,9 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 None => found.clear(),
             }
         }
-        for (key, n) in found {
+        for (key, Repeat { count: n, .. }) in found {
             // `duplicate_definitions` runs first and sees some of these.
-            if out.iter().any(|o| {
+            if out.iter().take(earlier).any(|o| {
                 o.kind == FindingKind::DuplicateDefinition
                     && o.path.as_deref() == f.path
                     && names(&o.symbol, key)
@@ -49,13 +87,24 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 continue;
             }
             let (symbol, message) = match key {
-                (Some(owner), name) => (
+                Key::Member(owner, name) => (
                     format!("{owner}.{name}"),
                     format!(
                         "the merged file has the member `{name}` {n} times in enum `{owner}`, which doesn't compile"
                     ),
                 ),
-                (None, name) => (
+                Key::Property(name) => (
+                    name.to_string(),
+                    format!(
+                        "the merged file has the key `{name}` {n} times in one object literal, {}",
+                        if f.lang == Language::JavaScript {
+                            "only the last value is used"
+                        } else {
+                            "which doesn't compile"
+                        }
+                    ),
+                ),
+                Key::Local(name) => (
                     name.to_string(),
                     format!(
                         "the merged file declares `{name}` {n} times in one block, which is a syntax error"
@@ -74,9 +123,12 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
 }
 
 /// Whether the entity name `symbol` (`if (X)/Z`, `K.Z`, `K.'Z'`) is `key`.
-fn names(symbol: &str, (owner, name): Key) -> bool {
-    let Some(owner) = owner else {
-        return symbol.rsplit('/').next() == Some(name);
+/// Never for an object's key: those are no entities.
+fn names(symbol: &str, key: Key) -> bool {
+    let (owner, name) = match key {
+        Key::Member(owner, name) => (owner, name),
+        Key::Local(name) => return symbol.rsplit('/').next() == Some(name),
+        Key::Property(_) => return false,
     };
     symbol
         .trim_end_matches(['\'', '"', ']'])
@@ -87,8 +139,9 @@ fn names(symbol: &str, (owner, name): Key) -> bool {
 }
 
 /// The names `tree` has more than once in one container (an enum body, a
-/// block, the cases of a `switch`), with their highest count.
-fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, usize> {
+/// block, the cases of a `switch`, an object literal), with their highest
+/// count.
+fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, Repeat> {
     let mut out = BTreeMap::new();
     walk(tree, |node| {
         let mut owner = None;
@@ -127,6 +180,8 @@ fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, usize> {
                     }
                 }
             }
+            // Not `object_pattern`, which binds and may read a key twice.
+            "object" => return object_repeats(node, src, &mut out),
             _ => return,
         }
         if found.len() < 2 {
@@ -137,11 +192,135 @@ fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, usize> {
             *counts.entry(name).or_insert(0) += 1;
         }
         for (name, n) in counts.into_iter().filter(|&(_, n)| n > 1) {
-            let most = out.entry((owner, name)).or_insert(n);
-            *most = n.max(*most);
+            let key = owner.map_or(Key::Local(name), |o| Key::Member(o, name));
+            add(&mut out, key, n, true);
         }
     });
     out
+}
+
+/// Record that one container has `key` `count` times.
+fn add<'a>(out: &mut BTreeMap<Key<'a>, Repeat>, key: Key<'a>, count: usize, values_differ: bool) {
+    let repeat = out.entry(key).or_insert(Repeat {
+        count,
+        values_differ,
+    });
+    repeat.count = repeat.count.max(count);
+    repeat.values_differ |= values_differ;
+}
+
+/// Add the keys the object literal `object` itself has more than once, not
+/// those of literals inside it.
+fn object_repeats<'a>(object: Node, src: &'a str, out: &mut BTreeMap<Key<'a>, Repeat>) {
+    if object.named_child_count() < 2 {
+        return;
+    }
+    let mut by_key: HashMap<&str, Vec<Node>> = HashMap::new();
+    let mut c = object.walk();
+    for entry in object.named_children(&mut c) {
+        if let Some(key) = object_key(entry, src) {
+            by_key.entry(key).or_default().push(entry);
+        }
+    }
+    for (key, entries) in by_key.into_iter().filter(|(_, e)| e.len() > 1) {
+        // A getter with its setter is one property.
+        let accessors = |a: Role, b: Role| {
+            matches!(
+                (a, b),
+                (Role::Getter, Role::Setter) | (Role::Setter, Role::Getter)
+            )
+        };
+        if let [a, b] = entries.as_slice() {
+            if accessors(role(*a), role(*b)) {
+                continue;
+            }
+        }
+        let mut values: Vec<(Role, Option<String>)> = Vec::new();
+        for entry in &entries {
+            let value = (role(*entry), entry_value(*entry, src));
+            if !values.contains(&value) {
+                values.push(value);
+            }
+            // Three different ones decide it.
+            if values.len() > 2 {
+                break;
+            }
+        }
+        let differ = match values.as_slice() {
+            [_] => false,
+            [a, b] => !accessors(a.0, b.0),
+            _ => true,
+        };
+        add(out, Key::Property(key), entries.len(), differ);
+    }
+}
+
+/// The key of an object literal's entry. `None` unless it is certain which
+/// property it sets: a spread, a computed or escaped key, a number that isn't
+/// written the way JavaScript prints it, and `__proto__`, which may set the
+/// prototype instead.
+fn object_key<'a>(entry: Node, src: &'a str) -> Option<&'a str> {
+    let key = match entry.kind() {
+        "pair" => entry.child_by_field_name("key")?,
+        "method_definition" => entry.child_by_field_name("name")?,
+        "shorthand_property_identifier" => entry,
+        _ => return None,
+    };
+    let name = match key.kind() {
+        "property_identifier" | "shorthand_property_identifier" => src
+            .get(key.byte_range())
+            .filter(|n| !n.is_empty() && !n.contains('\\'))?,
+        "string" => plain_string(key, src)?,
+        "number" => src.get(key.byte_range()).filter(|n| {
+            n.len() <= 15
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && (*n == "0" || !n.starts_with('0'))
+        })?,
+        _ => return None,
+    };
+    (name != "__proto__").then_some(name)
+}
+
+/// Whether an object literal's entry is a getter, a setter or neither. In a
+/// method called `get` that word is the name, not a keyword.
+fn role(entry: Node) -> Role {
+    if entry.kind() != "method_definition" {
+        return Role::Value;
+    }
+    let name = entry.child_by_field_name("name");
+    let mut c = entry.walk();
+    let found = entry
+        .children(&mut c)
+        .take_while(|&n| Some(n) != name)
+        .find_map(|n| match n.kind() {
+            "get" => Some(Role::Getter),
+            "set" => Some(Role::Setter),
+            _ => None,
+        });
+    found.unwrap_or(Role::Value)
+}
+
+/// What an object literal's entry sets its key to, to compare with another:
+/// without whitespace and quote style. Loose on purpose: values that look
+/// equal only suppress a finding.
+fn entry_value(entry: Node, src: &str) -> Option<String> {
+    let whole = entry.byte_range();
+    let (before, after) = match entry.kind() {
+        "pair" => ("", entry.child_by_field_name("value")?.byte_range()),
+        "method_definition" => {
+            let name = entry.child_by_field_name("name")?.byte_range();
+            (src.get(whole.start..name.start)?, name.end..whole.end)
+        }
+        _ => ("", whole),
+    };
+    Some(
+        before
+            .chars()
+            .chain(src.get(after)?.chars())
+            .filter(|c| !c.is_whitespace())
+            .map(|c| if c == '\'' { '"' } else { c })
+            .collect(),
+    )
 }
 
 /// Add the names `statement` itself binds in its block with `let`, `const`
