@@ -115,6 +115,7 @@ use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
 mod async_ecma;
+mod async_python;
 mod attrs_python;
 mod cases_ecma;
 mod cases_go;
@@ -1403,6 +1404,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
+    async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
