@@ -73,7 +73,12 @@
 //!
 //!    The header must stay the header of the same `if`: an identifier in
 //!    common, and not the old condition negated or compared the other way,
-//!    nor any term of it (`p.x` and `!p.x && p.y`).
+//!    nor any term of it (`p.x` and `!p.x && p.y`). There is no list of ways
+//!    to negate: where an old and a new term read the same value, both must
+//!    be in both conditions as they are, bar two proven equivalents
+//!    ([`flips_a_term`]). A conditional expression, or a TS/JS header with a
+//!    `/` (a regex, whose text is a literal the lexer can't tell from code),
+//!    is refused.
 //!    Its side must keep the `else` chain as it was, and edit nothing else
 //!    from the header to the line after the end of the `if` (the branches
 //!    may have been swapped).
@@ -1307,8 +1312,19 @@ fn condition_and_body(
         return None;
     }
 
-    // Nor one term of it turned round next to new ones.
-    if old != new && flips_a_term(old, new) {
+    let raw_headers = [literals(base.lines[h0]), literals(pv.lines[h1])];
+    // A regex is a literal that `literals` doesn't see: `/\.js$/.test(x)`.
+    if fam == Family::Ecma && (old.contains('/') || new.contains('/')) {
+        return None;
+    }
+    // Nor one term of it turned round next to new ones. What a template
+    // string or f-string reads is in no term.
+    let reads = |l: &Line| !l.interp.trim().is_empty();
+    if old != new
+        && (reads(&base.lexed[h0])
+            || reads(&pv.lexed[h1])
+            || flips_a_term(old, new, raw_headers[0] == raw_headers[1]))
+    {
         return None;
     }
 
@@ -1327,7 +1343,6 @@ fn condition_and_body(
     };
     let mut tested = paths(base, h0..h0 + 1);
     tested.extend(paths(pv, h1..h1 + 1));
-    let raw_headers = [literals(base.lines[h0]), literals(pv.lines[h1])];
     // An empty string is false in TS/JS and Python, but `code` hides which
     // strings are empty: `p.x == ""` may be `p.x` turned round.
     if old != new && raw_headers.iter().flatten().any(|l| l == "\"") {
@@ -1340,7 +1355,9 @@ fn condition_and_body(
         }
         let mut lines = h.base.clone().zip(h.new.clone());
         if lines.any(|(i, j)| {
-            coupled_literals(base.lines[i], qv.lines[j], &raw_headers, compares)
+            // `nil` and `true` are literals, too: any edit is one here.
+            raw_headers[0] != raw_headers[1]
+                || coupled_literals(base.lines[i], qv.lines[j], &raw_headers, compares)
                 || flips_a_flag(&base.lexed[i].code, &qv.lexed[j].code)
         }) {
             return None;
@@ -1412,19 +1429,18 @@ fn literals(raw: &str) -> Vec<String> {
 }
 
 /// Whether the edit of source line `old` to `new` changes literals that may
-/// belong to the condition: any, when the literals of the two `headers`
-/// differ; one that a header holds; a number, when a header `compares`.
+/// belong to the condition: one that one of the `headers` holds, or a number
+/// when a header `compares`.
 fn coupled_literals(old: &str, new: &str, headers: &[Vec<String>; 2], compares: bool) -> bool {
     let (old, new) = (literals(old), literals(new));
     if old == new {
         return false;
     }
     let count = |list: &[String], l: &String| list.iter().filter(|x| *x == l).count();
-    headers[0] != headers[1]
-        || old.iter().chain(&new).any(|l| {
-            count(&old, l) != count(&new, l)
-                && (headers.iter().any(|h| h.contains(l)) || (compares && !l.starts_with('"')))
-        })
+    old.iter().chain(&new).any(|l| {
+        count(&old, l) != count(&new, l)
+            && (headers.iter().any(|h| h.contains(l)) || (compares && !l.starts_with('"')))
+    })
 }
 
 /// Whether the edit of code line `old` to `new` trades true literals for
@@ -1437,68 +1453,219 @@ fn flips_a_flag(old: &str, new: &str) -> bool {
     t.is_ne() && t == f.reverse()
 }
 
-/// Whether a term of the `if` header `new` tests a value that a term of `old`
-/// tests the other way round, or may do so: a negated group is not taken
-/// apart.
-fn flips_a_term(old: &str, new: &str) -> bool {
-    let group = |code: &str| {
-        let words: Vec<&str> = tokens(code).collect();
-        words
-            .windows(2)
-            .any(|w| matches!(w[0], "!" | "not") && w[1] == "(")
-    };
-    if group(old) || group(new) {
+/// Whether a term of the `if` header `new` may test a value the other way
+/// round than a term of `old`. No list of negations is complete, so two terms
+/// that read one value pass only when
+///
+/// - both headers hold both terms, token for token, but for the equivalents
+///   of [`canonical`]; or
+/// - both are bare calls of different functions that share arguments
+///   (`off(id)` and `trip(k, id)`): two tests, not one turned round. A call
+///   may set the names the header tests (`v, err := get(id); err != nil`);
+///   each of those tests must then be a bare call or value, or in both
+///   headers.
+///
+/// `same_literals`: the headers hold the same strings, which terms hide.
+fn flips_a_term(old: &str, new: &str, same_literals: bool) -> bool {
+    let (Some(old), Some(new)) = (terms(old), terms(new)) else {
         return true;
-    }
-    let (old, new) = (terms(old), terms(new));
-    old.iter()
-        .any(|(paths, sense)| new.iter().any(|(p, s)| s != sense && !p.is_disjoint(paths)))
-}
-
-/// The terms of a condition: the paths each reads, and its sense (whether it
-/// is negated, and whether it holds a `<` and a `>`).
-fn terms(code: &str) -> Vec<(HashSet<String>, [bool; 3])> {
-    let code = code
-        .replace(" and ", "&&")
-        .replace(" or ", "&&")
-        .replace("||", "&&")
-        .replace(';', "&&");
-    code.split("&&")
-        .map(|t| {
-            let sense = [negated(t), t.contains('<'), t.contains('>')];
-            (paths_in(t), sense)
+    };
+    let same = |a: &Term, b: &Term| {
+        a.init == b.init && a.words == b.words && (same_literals || !a.words.contains(&"\""))
+    };
+    let within = |a: &Term, list: &[Term]| list.iter().any(|b| same(a, b));
+    let settled = |list: &[Term], other: &[Term]| {
+        let mut tests = list.iter().filter(|t| !t.init);
+        tests.all(|t| within(t, other) || is_path(&t.words) || callee(&t.words).is_some())
+    };
+    let inits_settled = settled(&old, &new) && settled(&new, &old);
+    let two_tests = |a: &Term, b: &Term| {
+        let (Some(f), Some(g)) = (a.call(), b.call()) else {
+            return false;
+        };
+        f != g && (inits_settled || !(a.init || b.init))
+    };
+    old.iter().any(|a| {
+        new.iter().any(|b| {
+            a.shares_value(b)
+                && !same(a, b)
+                && !(within(a, &new) && within(b, &old))
+                && !two_tests(a, b)
         })
-        .collect()
+    })
 }
 
-/// Whether `term` holds when its value is false: `!x`, `x == nil`,
-/// `x is None`, but not `x != nil`.
-fn negated(term: &str) -> bool {
-    const FALSY: &[&str] = &["nil", "null", "undefined", "None", "false", "False", "0"];
-    // The `!` of `x!.y` (TS) follows a value and negates nothing.
-    let mut nots = tokens(term).filter(|t| *t == "not").count();
-    let mut before = ' ';
-    let mut chars = term.chars().peekable();
-    while let Some(c) = chars.next() {
-        let value = before.is_alphanumeric() || matches!(before, '_' | '$' | ')' | ']');
-        if c == '!' && (!value || chars.peek() == Some(&'=')) {
-            nots += 1;
-        }
-        before = c;
+/// One operand of the `&&`s and `||`s of a condition, or the statement
+/// before a Go condition (`init`).
+struct Term<'a> {
+    words: Vec<&'a str>,
+    paths: HashSet<String>,
+    init: bool,
+}
+
+impl<'a> Term<'a> {
+    fn new(words: &[&'a str], init: bool) -> Self {
+        let words = canonical(words);
+        let mut paths = paths_in(&words.join(" "));
+        // `paths_in` leaves receivers out, but `self is None` tests one.
+        let receivers = words
+            .iter()
+            .filter(|w| matches!(**w, "this" | "self" | "cls"));
+        paths.extend(receivers.map(|w| (*w).to_owned()));
+        Term { words, paths, init }
     }
-    let words: Vec<&str> = tokens(term).collect();
-    let word = |i: usize| words.get(i).copied().unwrap_or("");
-    let equality = words.contains(&"is")
-        || words
-            .windows(2)
-            .any(|w| matches!(w[0], "=" | "!") && w[1] == "=");
-    let falsy = (0..words.len()).any(|i| {
-        let after = i > 0 && matches!(word(i - 1), "=" | "is" | "not");
-        FALSY.contains(&word(i))
-            && word(i + 1) != "."
-            && (after || matches!(word(i + 1), "=" | "!" | "is"))
-    });
-    (nots % 2 == 1) != (equality && falsy)
+
+    /// Whether both read one value, or a part of it. Constants (`true`)
+    /// count as one value.
+    fn shares_value(&self, other: &Self) -> bool {
+        (self.paths.is_empty() && other.paths.is_empty())
+            || self
+                .paths
+                .iter()
+                .any(|a| other.paths.iter().any(|b| same_value(a, b)))
+    }
+
+    /// The function a bare call calls; for an `init`, the one whose results
+    /// it assigns.
+    fn call(&self) -> Option<&[&'a str]> {
+        let mut words = self.words.as_slice();
+        if self.init {
+            words = &words[words.iter().position(|w| *w == "=")? + 1..];
+        }
+        callee(words)
+    }
+}
+
+/// The terms of an `if` header, taken out of their parentheses. `None` when
+/// it holds an operator that binds weaker than `&&` and `||` and may turn a
+/// term round: a conditional expression, `??`, a lambda or a comma.
+fn terms(header: &str) -> Option<Vec<Term<'_>>> {
+    let code = header.strip_prefix("if")?.trim_end();
+    let code = code.strip_suffix(['{', ':']).unwrap_or(code);
+    let words: Vec<&str> = tokens(code).collect();
+    let conditional = |i: usize| match words[i] {
+        "else" | "lambda" => true,
+        // Not the `?.` of a member (`a ?.5 : b` is a conditional).
+        "?" => {
+            words.get(i + 1) != Some(&".")
+                || !words
+                    .get(i + 2)
+                    .is_some_and(|w| !w.starts_with(|c: char| c.is_ascii_digit()))
+        }
+        "=" => words.get(i + 1) == Some(&">"),
+        _ => false,
+    };
+    if (0..words.len()).any(conditional) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut rest = words.as_slice();
+    if let Some(at) = top_level(rest, |w| w[0] == ";").first() {
+        out.push(Term::new(&rest[..*at], true));
+        rest = &rest[at + 1..];
+    }
+    let mut todo = vec![rest];
+    while let Some(part) = todo.pop() {
+        let part = unwrapped(part);
+        if !top_level(part, |w| matches!(w[0], "," | ";")).is_empty() {
+            return None;
+        }
+        let double = |w: &[&str]| matches!(w, ["&", "&", ..] | ["|", "|", ..]);
+        let cut = top_level(part, |w| double(w) || matches!(w[0], "and" | "or"));
+        match cut.first() {
+            Some(&at) => {
+                let len = if double(&part[at..]) { 2 } else { 1 };
+                todo.push(&part[..at]);
+                todo.push(&part[at + len..]);
+            }
+            None => out.push(Term::new(part, false)),
+        }
+    }
+    Some(out)
+}
+
+/// The positions in `words`, outside all brackets, where `found` holds for
+/// the words from there on (never empty).
+fn top_level(words: &[&str], found: impl Fn(&[&str]) -> bool) -> Vec<usize> {
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        match *w {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ if depth == 0 && found(&words[i..]) => out.push(i),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `words` without the parentheses around all of it.
+fn unwrapped<'w, 'a>(mut words: &'w [&'a str]) -> &'w [&'a str] {
+    while let ["(", inner @ .., ")"] = words {
+        // `(a) == (b)`: the first one closes before the end.
+        let mut depth = 1usize;
+        for w in inner {
+            match *w {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return words;
+            }
+        }
+        words = inner;
+    }
+    words
+}
+
+/// The words of a term, with the proven equivalents made equal: `p!.x` (TS)
+/// is `p.x`, and `p.x != null` (`undefined`, `is not None`) is the test
+/// `p.x`. Not Go's `err != nil`: no Go value is tested both ways.
+fn canonical<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let next = |i: usize| words.get(i + 1).copied();
+    let kept = words
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| !(**w == "!" && *i > 0 && next(*i) == Some(".")));
+    let mut out: Vec<&str> = kept.map(|(_, w)| *w).collect();
+    if let [value @ .., "!", "=", "null" | "undefined"] | [value @ .., "is", "not", "None"] =
+        out.as_slice()
+    {
+        if is_path(value) {
+            out.truncate(value.len());
+        }
+    }
+    out
+}
+
+/// Whether `words` are a name or a member path (`a.b?.c`) and no more.
+fn is_path(words: &[&str]) -> bool {
+    let mut parts = words.split(|w| *w == ".");
+    let last = parts.next_back();
+    parts.all(|p| matches!(p, [w] | [w, "?"] if is_name(w)))
+        && matches!(last, Some([w]) if is_name(w))
+}
+
+/// The path that `words` call when they are one bare call, of names only
+/// (`c.trip(k, id)`): a literal argument may turn the result round.
+fn callee<'w, 'a>(words: &'w [&'a str]) -> Option<&'w [&'a str]> {
+    const LITERAL: &[&str] = &[
+        "true",
+        "false",
+        "nil",
+        "null",
+        "undefined",
+        "None",
+        "True",
+        "False",
+    ];
+    let open = words.iter().position(|w| *w == "(")?;
+    let (path, args) = (&words[..open], words[open + 1..].strip_suffix(&[")"])?);
+    let mut each = args.split(|w| *w == ",");
+    let plain = |a: &[&str]| is_path(a) && !LITERAL.contains(&a[0]);
+    (is_path(path) && (args.is_empty() || each.all(plain))).then_some(path)
 }
 
 /// Whether hunk `h`, from `base` to its side `v`, only changes literal

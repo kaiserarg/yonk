@@ -724,10 +724,18 @@ func f(p *T, id string) {
     check(
         &[
             ("not used", "a.go", ok, &go_weak, &[BODY]),
-            ("not used", "a.ts", ts, &ts_weak, &[BODY]),
-            ("not used", "a.py", py, &py_weak, &[BODY]),
+            ("not used", "a.ts", ts, &ts_drop, &[BODY]),
+            ("not used", "a.py", py, &[(" and err is None", "")], &[BODY]),
         ],
         true,
+    );
+    // The new test of `err` may be the old one turned round.
+    check(
+        &[
+            ("another test", "a.ts", ts, &ts_weak, &[BODY]),
+            ("another test", "a.py", py, &py_weak, &[BODY]),
+        ],
+        false,
     );
     // Nothing tells this from a guarded value.
     check(
@@ -1189,6 +1197,173 @@ fn a_flipped_term_conflicts() {
             ),
         ],
         true,
+    );
+}
+
+/// The same, in ways no list of false values holds: a term that reads a
+/// tested value must be there as it was.
+#[test]
+fn a_term_turned_round_in_any_form_conflicts() {
+    let to = |t: &'static str| [("p.x", t)];
+    let py: &[&str] = &[
+        "p.x == [] and p.y",
+        "p.x == () and p.y",
+        "p.x == {} and p.y",
+        "p.x in (None, False) and p.y",
+        "len(p.x) == 0 and p.y",
+        "p.y and (p.z or (p.x) == [])",
+        "False if p.x else p.y",
+        "p.x is None and p.y",
+        "none(p.x) and p.y",
+        "bool(p.x) is False and p.y",
+        "f'{p.x}' == 'None' and p.y",
+    ];
+    let ts: &[&str] = &[
+        "typeof p.x === 'undefined' && p.y",
+        "p.x === null && p.y",
+        "p.x ? false : p.y",
+        "p.x ?.5 : p.y",
+        "(p.x) === (false) && p.y",
+        "((p.x) === false) && p.y",
+        "p.x.length === 0 && p.y",
+        "p?.x === void 0 && p.y",
+        "p.y && none(q && p.x && p.z)",
+        "p.y && (p.x, false)",
+        "p.y ?? p.x",
+        "`${p.x}` === 'false' && p.y",
+        "p[\"x\"] === null && p.y",
+    ];
+    let go: &[&str] = &[
+        "p.x == (nil) && p.y",
+        "p.y && (p.x) == (false)",
+        "bad := !p.x; bad && p.y",
+        "p.y && is(p.x, false)",
+    ];
+    // An edit with no string or number, and one with a string.
+    let message = [("a(\"missing\")", "a(\"present\")")];
+    for (path, base, forms) in [("a.py", PY, py), ("a.ts", TS, ts), ("a.go", GO, go)] {
+        let none = if path == "a.py" { "None" } else { "null" };
+        let none = if path == "a.go" { "nil" } else { none };
+        let call = format!("a({none})");
+        let text = base.replace("a()", "a(\"missing\")");
+        let null = base.replace("a()", &call);
+        for form in forms {
+            check(
+                &[
+                    (form, path, &text, &to(form), &message),
+                    (form, path, &null, &to(form), &[(&call, "a()")]),
+                ],
+                false,
+            );
+        }
+    }
+    let calls = GO.replace("p.x", "is(p.x, true)");
+    let init = GO.replace("p.x", "bad := lacks(id); !bad");
+    let found = GO.replace("p.x", "err := get(id); err != nil");
+    let slf = PY.replace("p.x", "self and p.x");
+    let on = TS.replace("p.x", "p.x && true");
+    check(
+        &[
+            (
+                "a literal argument",
+                "a.go",
+                &calls,
+                &[("is(p.x, true)", "eq(p.x, false) && p.y")],
+                &[BODY],
+            ),
+            (
+                "a negated result",
+                "a.go",
+                &init,
+                &[("bad := lacks(id); !bad", "lost(id) && p.y")],
+                &[BODY],
+            ),
+            (
+                "another call, the same test of its result",
+                "a.go",
+                &found,
+                &[("get(id)", "load(id)")],
+                &[BODY],
+            ),
+            (
+                "a failure, then a success",
+                "a.go",
+                &found,
+                &[("err := get(id); err != nil", "has(id) && p.y")],
+                &[BODY],
+            ),
+            (
+                "a receiver",
+                "a.py",
+                &slf,
+                &[("self and", "self is None and")],
+                &[BODY],
+            ),
+            ("a constant", "a.ts", &on, &[("true", "false")], &[BODY]),
+        ],
+        false,
+    );
+    let twice = TS.replace("p.x", "p.x != null && p.x.z");
+    let grouped = TS.replace("p.x", "(p.x || p.z)");
+    check(
+        &[
+            (
+                "every term kept",
+                "a.ts",
+                &twice,
+                &[("p.x.z", "p.x.z && p.y")],
+                &[BODY],
+            ),
+            (
+                "terms in a group",
+                "a.ts",
+                &grouped,
+                &[("(p.x || p.z)", "(p.x || p.z) && p.y")],
+                &[BODY],
+            ),
+            (
+                "is not None",
+                "a.py",
+                PY,
+                &to("p.x is not None and p.y"),
+                &[BODY],
+            ),
+        ],
+        true,
+    );
+}
+
+/// A regex in the condition is a literal, too.
+#[test]
+fn a_regex_in_the_condition_conflicts() {
+    let regex = TS
+        .replace("p.x", "/\\.js$/.test(p.x)")
+        .replace("a()", "emit(\"js\")");
+    let ends = TS
+        .replace("p.x", "p.x.endsWith(\".js\")")
+        .replace("a()", "emit(\"js\")");
+    let quoted = regex.replace("/\\.js$/", "/'js'/");
+    let body = [("emit(\"js\")", "emit(\"ts\")")];
+    let null = regex.replace("emit(\"js\")", "emit(null)");
+    let ends_null = ends.replace("emit(\"js\")", "emit(null)");
+    let drop = [("emit(null)", "emit()")];
+    check(
+        &[
+            ("regex", "a.ts", &regex, &[(".js$", ".ts$")], &body),
+            ("regex", "a.js", &regex, &[(".js$", ".ts$")], &body),
+            ("regex, null", "a.ts", &null, &[(".js$", ".ts$")], &drop),
+            ("quotes in it", "a.ts", &quoted, &[("'js'", "'ts'")], &body),
+            (
+                "added",
+                "a.ts",
+                &TS.replace("a()", "emit(\"js\")"),
+                &[("p.x", "p.x && /ts/.test(p.y)")],
+                &body,
+            ),
+            ("string", "a.ts", &ends, &[(".js", ".ts")], &body),
+            ("string, null", "a.ts", &ends_null, &[(".js", ".ts")], &drop),
+        ],
+        false,
     );
 }
 
