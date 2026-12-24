@@ -17,12 +17,12 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@yonk-cli/node-darwin-arm64": "0.0.1",
-    "@yonk-cli/node-darwin-x64": "0.0.1",
-    "@yonk-cli/node-linux-arm64-gnu": "0.0.1",
-    "@yonk-cli/node-linux-arm64-musl": "0.0.1",
-    "@yonk-cli/node-linux-x64-gnu": "0.0.1",
-    "@yonk-cli/node-linux-x64-musl": "0.0.1",
-    "@yonk-cli/node-win32-x64-msvc": "0.0.1"
+    "@yonk/node-darwin-arm64": "0.0.1",
+    "@yonk/node-darwin-x64": "0.0.1",
+    "@yonk/node-linux-arm64-gnu": "0.0.1",
+    "@yonk/node-linux-arm64-musl": "0.0.1",
+    "@yonk/node-linux-x64-gnu": "0.0.1",
+    "@yonk/node-linux-x64-musl": "0.0.1",
+    "@yonk/node-win32-x64-msvc": "0.0.1"
   }
 }

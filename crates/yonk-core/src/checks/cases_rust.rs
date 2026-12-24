@@ -30,12 +30,12 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             continue;
         }
         let [Some(base), Some(ours), Some(theirs), Some(merged)] =
-            [BASE, OURS, THEIRS, MERGED].map(|v| f.trees[v].as_deref())
+            [BASE, OURS, THEIRS, MERGED].map(|v| f.tree(v))
         else {
             continue;
         };
-        let mut found = repeated(merged, f.src[MERGED]);
-        for (tree, v) in [(base, BASE), (ours, OURS), (theirs, THEIRS)] {
+        let mut found = repeated(&merged, f.src[MERGED]);
+        for (tree, v) in [(&base, BASE), (&ours, OURS), (&theirs, THEIRS)] {
             if found.is_empty() {
                 break;
             }
@@ -49,8 +49,8 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             continue;
         }
         let sides = [
-            count_arms(ours, f.src[OURS]),
-            count_arms(theirs, f.src[THEIRS]),
+            count_arms(&ours, f.src[OURS]),
+            count_arms(&theirs, f.src[THEIRS]),
         ];
         for [first, second] in found {
             if let Some((symbol, message)) = describe(&first, &second, f.src[MERGED], &sides) {

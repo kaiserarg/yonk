@@ -10,7 +10,9 @@ name: Release
 # the PYPI_API_TOKEN secret is set.
 #
 # A release candidate (v1.2.3-rc.1) runs the same jobs but publishes no
-# package anywhere: it only creates a GitHub pre-release.
+# package anywhere: it only creates a GitHub pre-release. Any other pre-release
+# (v1.2.3-beta.1) is published to npm (dist-tag `next`) and crates.io, and
+# nowhere else.
 #
 # Asset names follow the contract in packaging/README.md, which install.sh and
 # the Homebrew formula read: yonk-<target>.tar.gz (binary at the archive root,
@@ -96,11 +98,11 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04
             cross_gcc: aarch64-linux-gnu-gcc
-          # macos-14 is Apple silicon; its Xcode SDK also builds x86_64.
+          # macos-15 is Apple silicon; its Xcode SDK also builds x86_64.
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           # Windows ARM64 (windows-11-arm runners, setup-yonk): cross-built on
@@ -174,7 +176,7 @@ jobs:
   #   - Linux glibc: ubuntu-22.04 for an old glibc floor, like the CLI build.
   #   - Linux musl: built inside rust:1-alpine with crt-static off (a static
   #     musl target cannot produce a cdylib); arm64 runs on an arm64 runner.
-  #   - macOS: macos-14 (Apple silicon) builds both architectures.
+  #   - macOS: macos-15 (Apple silicon) builds both architectures.
   # Where the runner can load the addon (same OS and arch), a smoke test
   # requires it with Node and runs a merge.
   # ---------------------------------------------------------------------------
@@ -207,10 +209,10 @@ jobs:
             smoke: true
           - key: darwin-x64
             target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - key: darwin-arm64
             target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             smoke: true
           - key: win32-x64-msvc
             target: x86_64-pc-windows-msvc
@@ -371,9 +373,12 @@ jobs:
 
   # crates.io versions are permanent, so publish only after the GitHub Release
   # step succeeded: a failed release then leaves nothing on crates.io and the
-  # tag can be moved (docs/RELEASING.md, section 7). A pre-release tag
-  # (v1.2.3-rc.1, anything with a `-`) never publishes: it packages and
-  # verifies both crates with `cargo package --workspace` and stops there.
+  # tag can be moved (docs/RELEASING.md, section 7). A release candidate
+  # (v1.2.3-rc.1) never publishes: it packages and verifies both crates with
+  # `cargo package --workspace` and stops there. Any other pre-release
+  # (v1.2.3-beta.1) is published; cargo only installs one when asked for it by
+  # version. A crate version already on crates.io is skipped, so a re-run
+  # finishes what a failed run left out.
   crates:
     name: publish to crates.io
     needs: [check-version, build, release]
@@ -389,8 +394,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$TAG" in
-            *-*)
-              echo "::notice::$TAG is a pre-release; packaging the crates without publishing them to crates.io."
+            *-rc*)
+              echo "::notice::$TAG is a release candidate; packaging the crates without publishing them to crates.io."
               rustup update stable --no-self-update
               rustup default stable
               cargo package --workspace --locked
@@ -405,8 +410,16 @@ jobs:
           rustup default stable
           # cargo publish waits until the crate is in the index, so yonk can
           # resolve the yonk-core it depends on right after.
-          cargo publish --locked -p yonk-core
-          cargo publish --locked -p yonk
+          for crate in yonk-core yonk; do
+            # The sparse index answers 404 for a crate that doesn't exist yet.
+            index=$(curl -fsSL "https://index.crates.io/yo/nk/$crate" || true)
+            if grep -qF "\"vers\":\"${TAG#v}\"" <<< "$index"; then
+              echo "::notice::$crate ${TAG#v} is already on crates.io; skipping it."
+              continue
+            fi
+            cargo publish --locked -p "$crate"
+          done
+
   # PyPI wheels (`uvx yonk-cli`, `pipx install yonk-cli`): the yonk binary in a wheel,
   # built by maturin from packaging/pypi/pyproject.toml. The version comes
   # from Cargo.toml, so it matches the tag checked above.
@@ -424,9 +437,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           # Same cross-build as the release archive leg.
@@ -530,7 +543,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # npm publish of `yonk-node` (the napi addon) from the node-build legs.
-  # Stages @yonk-cli/node-<platform> per addon and the main yonk-node package
+  # Stages @yonk/node-<platform> per addon and the main yonk-node package
   # with npm/scripts/stage-node.mjs, then publishes the platform packages
   # first and yonk-node last, so yonk-node never points at optional
   # dependencies that are missing. Same modes and the same NPM_TOKEN as the
@@ -602,7 +615,7 @@ jobs:
           # One addon per optional dependency of npm/yonk-node: stage-node.mjs
           # refuses an addon that is not one, and the count check below
           # refuses a missing one.
-          keys=$(node -p 'Object.keys(require("./npm/yonk-node/package.json").optionalDependencies).map((n) => n.replace("@yonk-cli/node-", "")).join(" ")')
+          keys=$(node -p 'Object.keys(require("./npm/yonk-node/package.json").optionalDependencies).map((n) => n.replace("@yonk/node-", "")).join(" ")')
           args=()
           for key in $keys; do
             test -f "node-addon/yonk.$key.node" || { echo "::error::no addon built for $key"; exit 1; }
@@ -652,15 +665,38 @@ jobs:
   # Formula/yonk.rb with packaging/homebrew/publish-tap.sh and pushes it to
   # kaiserarg/homebrew-yonk with the HOMEBREW_TAP_TOKEN secret (a fine-grained
   # token, Contents read and write on that repo only; docs/RELEASING.md,
-  # section 6). Without the secret the push is skipped with a ::warning::, like
-  # the crates.io job. Both skip pre-release tags (v1.2.3-rc.1): the tap only
-  # tracks stable releases. Neither job-level `if` uses always() or !failure(),
-  # so a failed or skipped audit also skips the push.
+  # section 6). Without the secret there is no tap to publish to, so
+  # homebrew-token says so with a ::warning:: and both jobs are skipped: a
+  # formula nobody can install must not fail the release. All three skip
+  # pre-release tags (v1.2.3-rc.1): the tap only tracks stable releases. No
+  # job-level `if` uses always() or !failure(), so a failed or skipped audit
+  # also skips the push.
   # ---------------------------------------------------------------------------
+  homebrew-token:
+    name: check for the Homebrew tap token
+    needs: check-version
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.token.outputs.present }}
+    steps:
+      # A job-level `if` can't read secrets, so pass on whether this one is set.
+      - name: Look for HOMEBREW_TAP_TOKEN
+        id: token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew audit and tap push."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
   brew-audit:
     name: brew audit (release)
-    needs: [check-version, release]
-    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [check-version, release, homebrew-token]
+    if: ${{ !contains(github.ref_name, '-') && needs.homebrew-token.outputs.present == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/brew-audit.yml
@@ -779,7 +815,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # npm publish of the `yonk-cli` packages from the release binaries.
-  # Stages @yonk-cli/<os>-<arch> from each archive with npm/scripts/stage.mjs
+  # Stages @yonk/<os>-<arch> from each archive with npm/scripts/stage.mjs
   # (bead yonk-9c3), then publishes the platform packages first and yonk-cli
   # last, so yonk-cli never points at optional dependencies that are missing.
   # The version comes from the tag (v1.2.3 -> 1.2.3). npm versions are
@@ -879,6 +915,21 @@ jobs:
           test -s npm-dist/yonk-cli/completions/yonk.bash || { echo "::error::no completion scripts staged"; exit 1; }
           test "$(wc -l < npm-dirs.txt)" -eq 7 || { echo "::error::expected 7 staged packages"; exit 1; }
           test "$(tail -n1 npm-dirs.txt)" = "$PWD/npm-dist/yonk-cli" || { echo "::error::yonk-cli must be published last"; exit 1; }
+
+      # A dry run never signs in, so say now if npm refuses the token.
+      - name: Check the npm token
+        if: steps.mode.outputs.dry_run == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc-check"
+          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
+          printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          if npm whoami >/dev/null; then
+            echo "::notice::npm accepts NPM_TOKEN."
+          else
+            echo "::warning::npm refused NPM_TOKEN (npm whoami failed)."
+          fi
 
       - name: Publish (platform packages first, then yonk-cli)
         if: steps.mode.outputs.run == 'true'

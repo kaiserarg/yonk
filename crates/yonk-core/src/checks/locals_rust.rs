@@ -16,17 +16,20 @@
 //! out. A name counts as bound when an item, a glob import, a prelude function
 //! or a macro that mentions it may bind it in an enclosing scope. The
 //! arguments of a macro are tokens, so in the merged text only those of the
-//! standard macros that take plain values count (`println!`, `assert!`,
-//! `vec!`), and not when the tokens may bind names of their own. In the other
-//! versions any macro's tokens count, which can only prevent a finding.
+//! standard macros that take plain values (`println!`, `assert!`, `vec!`) and
+//! of the logging macros of `tracing` and `log` (`info!`, `info_span!`) count,
+//! and not when the tokens may bind names of their own. In the other versions
+//! any macro's tokens count, which can only prevent a finding. The name of a
+//! logging field (`x` in `info!(x = 1)`) is a use in no version.
 //!
 //! # Known gaps
 //!
-//! Not reported: a use inside a format string (`"{x}"`) or in the arguments of
-//! any other macro; a use next to a statement macro outside that list which
-//! mentions the name; a function that a side renamed or moved to another
-//! `impl`, or that is defined twice (`#[cfg]` twins); a function inside a
-//! function, unless both sides changed the outer one.
+//! Not reported: a use inside a format string (`"{x}"`), in `log`'s `x:?`
+//! shorthand or in the arguments of any other macro; a use next to a statement
+//! macro outside those lists which mentions the name; a function that a side
+//! renamed or moved to another `impl`, or that is defined twice (`#[cfg]`
+//! twins); a function inside a function, unless both sides changed the outer
+//! one.
 //!
 //! # Cost
 //!
@@ -64,6 +67,26 @@ const VALUE_MACROS: &[&str] = &[
     "writeln",
 ];
 
+/// The macros of `tracing` and `log` whose arguments are values and fields: in
+/// `x = y`, `x` only names a field. Most other crates' macros of these names
+/// take plain values too.
+const LOG_MACROS: &[&str] = &[
+    "debug",
+    "debug_span",
+    "error",
+    "error_span",
+    "info",
+    "info_span",
+    "trace",
+    "trace_span",
+    "warn",
+    "warn_span",
+];
+
+/// Like [`LOG_MACROS`], but with names so generic that they only count with a
+/// `Level` among the arguments.
+const LEVEL_MACROS: &[&str] = &["event", "log", "span"];
+
 /// The functions the prelude binds in every file.
 const PRELUDE: &[&str] = &["align_of", "align_of_val", "drop", "size_of", "size_of_val"];
 
@@ -79,8 +102,9 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
+        let trees = [BASE, OURS, THEIRS, MERGED].map(|v| f.tree(v));
         let version = |v: usize| {
-            let root = f.trees[v].as_deref()?.root_node();
+            let root = trees[v].as_ref()?.root_node();
             (!root.has_error()).then_some(Version {
                 lang: f.lang,
                 src: f.src[v],
@@ -348,7 +372,9 @@ impl<'t, 'a> Version<'t, 'a> {
         }
     }
 
-    /// [`is_use`](Self::is_use) for a token of a macro's arguments.
+    /// [`is_use`](Self::is_use) for a token of a macro's arguments. The name of
+    /// a logging field is no use, `strict` or not: counted in an old version, it
+    /// would hide a finding.
     fn is_token_use(&self, n: Node, tree: Node, strict: bool) -> bool {
         let before = beside(n, Node::prev_sibling).map_or("", |t| t.kind());
         let after = beside(n, Node::next_sibling);
@@ -367,8 +393,14 @@ impl<'t, 'a> Version<'t, 'a> {
         let mut group = tree;
         while let Some(up) = group.parent() {
             if up.kind() != "token_tree" {
-                return up.kind() == "macro_invocation"
-                    && (!strict || (self.is_value_macro(up) && !binds_tokens(group)));
+                if up.kind() != "macro_invocation" {
+                    return false;
+                }
+                let log = self.is_log_macro(up);
+                if log && names_field(n) {
+                    return false;
+                }
+                return !strict || ((log || self.is_value_macro(up)) && !binds_tokens(group, log));
             }
             if strict && !self.is_value_group(group) {
                 return false;
@@ -403,6 +435,40 @@ impl<'t, 'a> Version<'t, 'a> {
             .and_then(|m| self.text(m))
             .and_then(|m| m.rsplit("::").next())
             .is_some_and(|m| VALUE_MACROS.contains(&m.trim()))
+    }
+
+    /// Whether the `macro_invocation` `n` is of one of [`LOG_MACROS`] or
+    /// [`LEVEL_MACROS`], and no `macro_rules!` in scope has that name.
+    fn is_log_macro(&self, n: Node) -> bool {
+        let Some(name) = n
+            .child_by_field_name("macro")
+            .and_then(|m| self.text(m))
+            .and_then(|m| m.rsplit("::").next())
+            .map(str::trim)
+        else {
+            return false;
+        };
+        let known = LOG_MACROS.contains(&name)
+            || (LEVEL_MACROS.contains(&name) && self.text(n).is_some_and(|t| mentions(t, "Level")));
+        known && !self.defines_macro(n, name)
+    }
+
+    /// Whether a scope around `n` has a `macro_rules!` called `name`.
+    fn defines_macro(&self, n: Node, name: &str) -> bool {
+        let mut scope = n.parent();
+        while let Some(s) = scope {
+            let mut c = s.walk();
+            let found = s.named_children(&mut c).any(|m| {
+                m.kind() == "macro_definition"
+                    && m.child_by_field_name("name")
+                        .is_some_and(|id| self.is(id, name))
+            });
+            if found {
+                return true;
+            }
+            scope = s.parent();
+        }
+        false
     }
 
     /// Whether something in scope at the use `node` binds, or may bind, `name`.
@@ -523,10 +589,13 @@ impl<'t, 'a> Version<'t, 'a> {
         found
     }
 
-    /// Whether the statement or item macro `n` may bind `name`.
+    /// Whether the statement or item macro `n` may bind `name`. One that only
+    /// takes values or logs them binds nothing.
     fn macro_binds(&self, n: Node, name: &str) -> bool {
         let text = self.text(n).unwrap_or("");
-        !self.is_value_macro(n) && (mentions(text, name) || mentions(text, "include"))
+        (mentions(text, name) || mentions(text, "include"))
+            && !self.is_value_macro(n)
+            && !self.is_log_macro(n)
     }
 
     /// Whether the import `decl` has a glob, which may bind any name. Directly
@@ -621,11 +690,24 @@ fn beside<'t>(n: Node<'t>, step: fn(&Node<'t>) -> Option<Node<'t>>) -> Option<No
     next
 }
 
-/// Whether the token tree `args` has a token that may start a binding.
-fn binds_tokens(args: Node) -> bool {
+/// Whether the token `n` starts the name of a logging field: `x = ..` or
+/// `x.y.z = ..`.
+fn names_field(n: Node) -> bool {
+    let mut next = beside(n, Node::next_sibling);
+    while let Some(dot) = next.filter(|t| t.kind() == ".") {
+        next = beside(dot, Node::next_sibling).and_then(|t| beside(t, Node::next_sibling));
+    }
+    next.is_some_and(|t| t.kind() == "=")
+}
+
+/// Whether the token tree `args` has a token that may start a binding. With
+/// `fields`, the arguments are those of a logging macro, where `=` gives a
+/// field its value.
+fn binds_tokens(args: Node, fields: bool) -> bool {
     let mut stack = vec![args];
     while let Some(n) = stack.pop() {
-        if BINDING_TOKENS.contains(&n.kind()) {
+        let kind = n.kind();
+        if BINDING_TOKENS.contains(&kind) && !(fields && kind == "=") {
             return true;
         }
         let mut c = n.walk();

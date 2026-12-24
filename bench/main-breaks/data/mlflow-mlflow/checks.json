@@ -1,0 +1,204 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "mlflow/mlflow",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "ee0778fe46937055801daa680ff236fa31762511",
+   "status": "ok",
+   "exit": 0,
+   "files": 47,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e0189fa1ab4f58b2a6d2190139a3bb6bb4a1029c",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "62580995448a29d89ae6f7b39dda50f0cc7badf8",
+   "status": "ok",
+   "exit": 0,
+   "files": 1289,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1df2a4ed82b4763fb4c30e187763906fda5d254d",
+   "status": "ok",
+   "exit": 0,
+   "files": 125,
+   "findings": [
+    {
+     "path": "mlflow/langchain/chat_agent_langgraph.py",
+     "kind": "both-edited",
+     "symbol": "ChatAgentToolNode._parse_input",
+     "side": null,
+     "message": "both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it",
+     "line": 128
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "0bed6fa233b3ef4f6841bbd305ca89685ff58d20",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b4291f9b0f8d4af9f0f8e9f7e93c1f0cc7b28e74",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6256e74b7e5f1bca70367de392ab3bbbc1c3dda3",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e408fdb826f6a1c87d635d2f4970f6dbfbdb76bb",
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "891e866606c94e509fbc1fb9939228c5d0bafaa8",
+   "status": "ok",
+   "exit": 0,
+   "files": 2071,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fd4399f1fc7077581b0d9f3bbc3380deb956fab2",
+   "status": "ok",
+   "exit": 0,
+   "files": 929,
+   "findings": [
+    {
+     "path": "mlflow/pyfunc/__init__.py",
+     "kind": "both-edited",
+     "symbol": "spark_udf",
+     "side": null,
+     "message": "both sides edited `spark_udf`; the combined change was never seen by either side, review it",
+     "line": 1179
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "da3b0ae75510f63b009ed7137c6ce9d1b28e7d7e",
+   "status": "ok",
+   "exit": 0,
+   "files": 54,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3391c729c6d0980c5b65bd2dbecfb9bd5af35b52",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "111ae502ac67e07a80117d47221fbb50f235b5c8",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b499d78986f26ff858d24c6bfc13233a95c555ba",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "79b4b08625a72db3a667b7d3cb8df9ec79a8022f",
+   "status": "ok",
+   "exit": 0,
+   "files": 107,
+   "findings": [
+    {
+     "path": "mlflow/server/js/src/gateway/hooks/useEditEndpointForm.ts",
+     "kind": "both-edited",
+     "symbol": "useEditEndpointForm",
+     "side": null,
+     "message": "both sides edited `useEditEndpointForm`; the combined change was never seen by either side, review it",
+     "line": 72
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "2b786ceee473e8c6a9fd8920b66090941beec449",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [
+    {
+     "path": "docs/docusaurus.config.ts",
+     "kind": "both-edited",
+     "symbol": "config",
+     "side": null,
+     "message": "both sides edited `config`; the combined change was never seen by either side, review it",
+     "line": 8
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "110e7a609ef9f819d4fd344839dd8ef29368b00d",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b527930301f0582b667b729eb0950f7578b84194",
+   "status": "ok",
+   "exit": 0,
+   "files": 86,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "15f4a0f2dc3aa0718b645d14582a87691a2354e9",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "844e33be858c32fecd58c51573229ea94f57f594",
+   "status": "ok",
+   "exit": 0,
+   "files": 338,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

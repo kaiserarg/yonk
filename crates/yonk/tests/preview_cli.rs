@@ -1426,3 +1426,435 @@ fn preview_flags_an_unchanged_file_a_directory_rename_moves_below() {
     assert_eq!(f["git_would_conflict"], true, "{doc:#}");
     assert_eq!(by_path(&doc, "nu/z")["outcome"], "clean", "{doc:#}");
 }
+
+// ------------------------------------------------------------- submodules
+
+/// One entry of a commit's tree: its path, and what is there.
+type Entry<'a> = (&'a str, Item);
+
+#[derive(Clone, Debug)]
+enum Item {
+    Text(String),
+    Exec(String),
+    Link(String),
+    /// A submodule at this commit, which need not exist.
+    Sub(String),
+}
+
+/// A made-up commit id.
+fn made_up(n: usize) -> String {
+    format!("{:040x}", 0xabc_0000 + n)
+}
+
+fn sub(n: usize) -> Item {
+    Item::Sub(made_up(n))
+}
+
+fn text(s: &str) -> Item {
+    Item::Text(s.to_string())
+}
+
+/// Commit the trees `base`, `ours` (on `main`) and `theirs` (on `feature`)
+/// with `git fast-import`, which needs neither files nor real submodules.
+fn import(r: &Repo, base: &[Entry], ours: &[Entry], theirs: &[Entry]) {
+    use std::io::Write;
+    let mut stream = String::new();
+    for (n, (branch, tree)) in [("base", base), ("main", ours), ("feature", theirs)]
+        .into_iter()
+        .enumerate()
+    {
+        stream += &format!("commit refs/heads/{branch}\nmark :{}\n", n + 1);
+        stream += "committer Tester <t@example.com> 0 +0000\ndata 1\nc\n";
+        if n > 0 {
+            stream += "from :1\ndeleteall\n";
+        }
+        for (path, item) in tree {
+            let (mode, data) = match item {
+                Item::Sub(id) => {
+                    stream += &format!("M 160000 {id} {path}\n");
+                    continue;
+                }
+                Item::Text(data) => ("100644", data),
+                Item::Exec(data) => ("100755", data),
+                Item::Link(data) => ("120000", data),
+            };
+            stream += &format!("M {mode} inline {path}\ndata {}\n{data}\n", data.len());
+        }
+    }
+    let mut child = Command::new("git")
+        .args(["fast-import", "--quiet", "--force"])
+        .current_dir(r.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(stream.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "{stream}");
+}
+
+/// Whether `git merge-tree` merges `feature` into `main` cleanly, and the
+/// paths it leaves in conflict, sorted, each as it was before git moved it out
+/// of the way. Git names no path for a file it kept out of a renamed directory
+/// ("Existing file/dir ... in the way"), though that merge is not clean.
+fn merge_tree(r: &Repo) -> (bool, Vec<String>) {
+    let out = Command::new("git")
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+        .args(["main", "feature"])
+        .current_dir(r.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    let code = out.status.code();
+    assert!(matches!(code, Some(0 | 1)), "git merge-tree: {out:?}");
+    let listed = String::from_utf8(out.stdout).unwrap();
+    // The first line is the merged tree.
+    let mut paths: Vec<String> = listed
+        .lines()
+        .skip(1)
+        .map(|p| p.trim_end_matches("~main").trim_end_matches("~feature"))
+        .map(str::to_string)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    (code == Some(0), paths)
+}
+
+/// Preview `feature` into `main`: the report and its conflicted paths.
+fn previewed(r: &Repo) -> (serde_json::Value, Vec<String>) {
+    let (code, doc) = json(r, &["preview", "feature", "--into", "main", "--json"]);
+    let mut paths: Vec<String> = doc["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["outcome"] == "conflict")
+        .map(|f| {
+            assert_eq!(f["git_would_conflict"], true, "{f:#}");
+            f["path"].as_str().unwrap().to_string()
+        })
+        .collect();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(code, Some(i32::from(!paths.is_empty())), "{doc:#}");
+    (doc, paths)
+}
+
+#[test]
+fn preview_merges_every_mix_of_submodules_and_files_like_git() {
+    const KINDS: [&str; 7] = ["none", "text1", "text2", "exec1", "link", "sub1", "sub2"];
+    // Everything is unique to its path, so that no renames pair up.
+    let item = |kind: usize, path: &str, n: usize| match KINDS[kind] {
+        "text1" => Some(Item::Text(format!("one of {path}\n"))),
+        "text2" => Some(Item::Text(format!("two of {path}\n"))),
+        "exec1" => Some(Item::Exec(format!("one of {path}\n"))),
+        "link" => Some(Item::Link(format!("to-{path}"))),
+        "sub1" => Some(sub(2 * n)),
+        "sub2" => Some(sub(2 * n + 1)),
+        _ => None,
+    };
+    let count = KINDS.len();
+    let all: Vec<(String, [usize; 3])> = (0..count.pow(3))
+        .map(|n| [n / count / count, n / count % count, n % count])
+        .map(|v| (v.map(|k| KINDS[k]).join("-") + ".txt", v))
+        .collect();
+    let tree = |side: usize| -> Vec<Entry> {
+        let entry = |(n, (path, v)): (usize, &'_ (String, [usize; 3]))| {
+            item(v[side], path, n).map(|item| (n, item))
+        };
+        all.iter()
+            .enumerate()
+            .filter_map(entry)
+            .map(|(n, item)| (all[n].0.as_str(), item))
+            .collect()
+    };
+    let r = Repo::new("sub-matrix");
+    import(&r, &tree(0), &tree(1), &tree(2));
+    let (_, conflicts) = previewed(&r);
+    assert_eq!((false, conflicts.clone()), merge_tree(&r));
+    // The two reported false cleans, in both side orders.
+    for path in [
+        "text1-sub1-none.txt",
+        "text1-none-sub1.txt",
+        "text1-sub1-sub2.txt",
+        "text1-sub2-sub1.txt",
+        "none-sub1-sub2.txt",
+        "none-sub2-sub1.txt",
+    ] {
+        assert!(has(&conflicts, path), "{path}: {conflicts:#?}");
+    }
+}
+
+#[test]
+fn preview_follows_submodules_like_git() {
+    let modules = "[submodule \"x\"]\n\tpath = x\n\turl = ./x\n\tignore = all\n";
+    let old = || ("old/a", text("moved\n"));
+    let new = || ("nu/a", text("moved\n"));
+    let keep = || ("keep", text("keep\n"));
+    /// (name, base, ours, theirs, merge.directoryRenames, conflicted paths)
+    type Case<'a> = (
+        &'a str,
+        Vec<Entry<'a>>,
+        Vec<Entry<'a>>,
+        Vec<Entry<'a>>,
+        &'a str,
+        Vec<&'a str>,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "against-a-directory",
+            vec![keep()],
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x/y.ts", text("y\n"))],
+            "conflict",
+            vec!["x"],
+        ),
+        (
+            "renamed-and-deleted",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("y", sub(1))],
+            vec![keep()],
+            "conflict",
+            vec!["y"],
+        ),
+        (
+            "renamed-and-replaced-by-a-file",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("y", sub(1))],
+            vec![keep(), ("x", text("file\n"))],
+            "conflict",
+            vec!["y"],
+        ),
+        (
+            "renamed-apart",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("y", sub(1))],
+            vec![keep(), ("z", sub(1))],
+            "conflict",
+            vec!["x"],
+        ),
+        (
+            "bumped-apart-under-ignore-all",
+            vec![(".gitmodules", text(modules)), ("x", sub(1))],
+            vec![(".gitmodules", text(modules)), ("x", sub(2))],
+            vec![(".gitmodules", text(modules)), ("x", sub(3))],
+            "conflict",
+            vec!["x"],
+        ),
+        (
+            "directory-rename-onto-a-submodule",
+            vec![old(), ("nu/s", sub(1))],
+            vec![new(), ("nu/s", sub(1))],
+            vec![old(), ("nu/s", sub(1)), ("old/s", sub(2))],
+            "true",
+            vec!["old/s"],
+        ),
+        (
+            "added-in-a-renamed-directory-by-default",
+            vec![old()],
+            vec![new()],
+            vec![old(), ("old/s", sub(1))],
+            "conflict",
+            vec!["nu/s"],
+        ),
+        (
+            "added-in-a-renamed-directory",
+            vec![old()],
+            vec![new()],
+            vec![old(), ("old/s", sub(1))],
+            "true",
+            vec![],
+        ),
+        (
+            "renamed-and-bumped",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("y", sub(1))],
+            vec![keep(), ("x", sub(2))],
+            "conflict",
+            vec![],
+        ),
+        (
+            "same-bump",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x", sub(2))],
+            vec![keep(), ("x", sub(2))],
+            "conflict",
+            vec![],
+        ),
+        (
+            "one-sided-bump",
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x", sub(2))],
+            "conflict",
+            vec![],
+        ),
+        (
+            "directory-replaced-and-edited",
+            vec![keep(), ("x/a.ts", text("one\n"))],
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x/a.ts", text("two\n"))],
+            "conflict",
+            vec!["x", "x/a.ts"],
+        ),
+        (
+            "directory-replaced-and-added-to",
+            vec![keep(), ("x/a.ts", text("one\n"))],
+            vec![keep(), ("x", sub(1))],
+            vec![keep(), ("x/a.ts", text("one\n")), ("x/b.ts", text("b\n"))],
+            "conflict",
+            vec!["x"],
+        ),
+        (
+            "directory-renamed-and-replaced-by-default",
+            vec![("x/a.ts", text("moved\n"))],
+            vec![("nu/a.ts", text("moved\n")), ("x", sub(1))],
+            vec![("x/a.ts", text("moved\n")), ("x/b.ts", text("b\n"))],
+            "conflict",
+            vec!["nu/b.ts"],
+        ),
+        (
+            "directory-renamed-and-replaced",
+            vec![("x/a.ts", text("moved\n"))],
+            vec![("nu/a.ts", text("moved\n")), ("x", sub(1))],
+            vec![("x/a.ts", text("moved\n")), ("x/b.ts", text("b\n"))],
+            "true",
+            vec![],
+        ),
+        (
+            "code-path-bumped-both",
+            vec![keep(), ("x.ts", sub(1))],
+            vec![keep(), ("x.ts", sub(2))],
+            vec![keep(), ("x.ts", sub(3))],
+            "conflict",
+            vec!["x.ts"],
+        ),
+        (
+            // Git pairs up only equal commits: a delete and two new submodules.
+            "code-path-bumped-and-moved-apart",
+            vec![keep(), ("x.ts", sub(1))],
+            vec![keep(), ("y.ts", sub(2))],
+            vec![keep(), ("z.ts", sub(3))],
+            "conflict",
+            vec![],
+        ),
+        (
+            "code-path-renamed-apart",
+            vec![keep(), ("x.ts", sub(1))],
+            vec![keep(), ("y.ts", sub(1))],
+            vec![keep(), ("z.ts", sub(1))],
+            "conflict",
+            vec!["x.ts"],
+        ),
+    ];
+    for (name, base, ours, theirs, renames, want) in cases {
+        for (side, a, b) in [("as-is", &ours, &theirs), ("swapped", &theirs, &ours)] {
+            let name = format!("{name}-{side}");
+            let r = Repo::new(&format!("sub-{name}"));
+            import(&r, &base, a, b);
+            // Git reads `ignore` from the checked-out .gitmodules.
+            r.git(&["reset", "-q", "--hard", "main"]);
+            r.git(&["config", "merge.directoryRenames", renames]);
+            let (doc, conflicts) = previewed(&r);
+            assert_eq!(conflicts, want, "{name}: {doc:#}");
+            let git = merge_tree(&r);
+            assert_eq!(git.0, want.is_empty(), "{name}: {git:?}");
+            if name.contains("renamed-apart") {
+                // Git lists the new paths too.
+                assert!(has(&git.1, want[0]), "{name}: {git:?}");
+            } else if !git.1.is_empty() {
+                // It names no path for a file it kept out of a directory.
+                assert_eq!(conflicts, git.1, "{name}: {doc:#}");
+            }
+        }
+    }
+}
+
+#[test]
+fn preview_fast_forwards_a_submodule_like_git() {
+    let r = Repo::new("sub-fast-forward");
+    r.git(&["init", "-q", "-b", "main", "sub"]);
+    let commit = |msg: &str| {
+        r.git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", msg]);
+        r.git(&["-C", "sub", "rev-parse", "HEAD"])
+    };
+    let older = commit("older");
+    let base = commit("base");
+    let ahead = commit("ahead");
+    let further = commit("further");
+    r.git(&["-C", "sub", "checkout", "-q", "--detach", &base]);
+    let aside = commit("aside");
+    let set = |b: &str, o: &str, t: &str| {
+        let tree = |id: &str| [("sub", Item::Sub(id.to_string()))];
+        import(&r, &tree(b), &tree(o), &tree(t));
+    };
+    let missing = made_up(1);
+    for (name, o, t, clean) in [
+        ("theirs contains ours", &ahead, &further, true),
+        ("ours contains theirs", &further, &ahead, true),
+        ("diverged", &ahead, &aside, false),
+        ("theirs went back", &ahead, &older, false),
+        ("ours went back", &older, &ahead, false),
+        ("not fetched", &ahead, &missing, false),
+    ] {
+        set(&base, o, t);
+        let (doc, conflicts) = previewed(&r);
+        let f = by_path(&doc, "sub");
+        let want = if clean {
+            ("clean", "trivial", 0, false)
+        } else {
+            ("conflict", "line", 1, true)
+        };
+        assert_eq!(f["outcome"], want.0, "{name}: {doc:#}");
+        assert_eq!(f["strategy"], want.1, "{name}: {doc:#}");
+        assert_eq!(f["conflicts"], want.2, "{name}: {doc:#}");
+        assert_eq!(f["git_would_conflict"], want.3, "{name}: {doc:#}");
+        assert_eq!((clean, conflicts), merge_tree(&r), "{name}: {doc:#}");
+    }
+
+    // A hook's environment must not send the question to the superproject.
+    set(&base, &ahead, &further);
+    assert_eq!(merge_tree(&r), (true, vec![]));
+    let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .args(["preview", "feature", "--into", "main"])
+        .current_dir(r.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_OBJECT_DIRECTORY", r.path().join(".git/objects"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+
+    // From a subdirectory too.
+    std::fs::create_dir(r.path().join("dir")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .args(["preview", "feature", "--into", "main"])
+        .current_dir(r.path().join("dir"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+
+    // With the repository elsewhere and a `.git` file, as `git submodule` makes.
+    r.git(&["init", "-q", "--separate-git-dir", "elsewhere.git", "sub"]);
+    assert!(r.path().join("sub/.git").is_file());
+    for (theirs, want) in [(&aside, false), (&further, true)] {
+        set(&base, &ahead, theirs);
+        let (doc, conflicts) = previewed(&r);
+        assert_eq!(conflicts.is_empty(), want, "{doc:#}");
+        assert_eq!((want, conflicts), merge_tree(&r), "{doc:#}");
+    }
+
+    // Without the submodule's repository nobody knows, so it conflicts, even
+    // when the commits are in the superproject.
+    r.git(&["fetch", "-q", "./sub", &further]);
+    std::fs::rename(r.path().join("sub/.git"), r.path().join("aside.git")).unwrap();
+    assert_eq!(previewed(&r).1, ["sub"]);
+    // An empty `.git` is no repository either.
+    std::fs::create_dir(r.path().join("sub/.git")).unwrap();
+    assert_eq!(previewed(&r).1, ["sub"]);
+}

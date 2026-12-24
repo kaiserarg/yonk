@@ -337,31 +337,6 @@ impl Case {
                 .any(|(g, new)| self.theirs.insert_at(*g).is_some_and(|n| n != new))
     }
 
-    /// Known bug, not the statement merger's (git merges it too): an
-    /// inserted block that shares its first line with the statement after
-    /// it, or its last line with the one before, can be read by the line
-    /// diff as inserted one line over. Two insertions at one place then look
-    /// apart and merge clean in a guessed order. Shrunk (TS): base
-    /// `if (x2) {` / `do_b3(x2);` / `}`; ours inserts `if (x2) {` /
-    /// `do_o1(x2);` / `}` above it, theirs `x0 = do_t1(x0);` above it;
-    /// merged: theirs, ours, base.
-    fn slid_insertion(&self, [b, o, t]: &[String; 3]) -> bool {
-        let slides = |(gap, new): &(usize, Stmt)| {
-            let new = new.lines(self.lang);
-            let first = |s: &Stmt| s.lines(self.lang).first().cloned();
-            let last = |s: &Stmt| s.lines(self.lang).pop();
-            let before = gap.checked_sub(1).and_then(|i| self.base.get(i));
-            self.base.get(*gap).and_then(first).as_ref() == new.first()
-                || before.and_then(last).as_ref() == new.last()
-        };
-        !git_conflicts(b, o, t)
-            && self.ours.inserts.iter().any(|x| {
-                self.theirs
-                    .insert_at(x.0)
-                    .is_some_and(|y| *y != x.1 && (slides(x) || slides(&(x.0, y.clone()))))
-            })
-    }
-
     /// One side writes a name, before or after its edit, that the other
     /// side's new statements read.
     fn depends(&self) -> bool {
@@ -510,9 +485,6 @@ fn both_ways(lang: Lang, [b, o, t]: &[String; 3]) -> Result<Option<String>, Test
 fn never_clean(case: &Case) -> Result<(), TestCaseError> {
     let texts = case.texts();
     let got = both_ways(case.lang, &texts)?;
-    if case.slid_insertion(&texts) {
-        return Ok(());
-    }
     let [b, o, t] = &texts;
     prop_assert!(got.is_none(), "{case:?}\n{b}\n{o}\n{t}\nmerged:\n{got:?}");
     Ok(())
@@ -588,9 +560,6 @@ proptest! {
             let Some(got) = both_ways(lang, &texts)? else {
                 continue;
             };
-            if case.slid_insertion(&texts) {
-                continue;
-            }
             prop_assert!(!case.clashes(), "clash merged: {case:?}\n{b}\n{o}\n{t}\n{got}");
             prop_assert!(
                 !(case.depends() && git_conflicts(b, o, t)),

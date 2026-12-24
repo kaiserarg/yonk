@@ -1,7 +1,10 @@
 //! End-to-end tests of the TS/JS scanner through `plan` and
 //! `apply_to_file`.
 
-use crate::refactor::{apply_to_file, plan, Op, RefactorError, SigChange, SourceFile};
+use crate::refactor::replay::{prepare_in, SideManifests};
+use crate::refactor::{
+    apply_to_file, apply_to_file_in, plan, Manifests, Op, RefactorError, SigChange, SourceFile,
+};
 
 fn rename(file: &str, symbol: &str, to: &str) -> Op {
     Op::Rename {
@@ -510,4 +513,180 @@ fn non_importer_is_out_of_scope() {
     assert_eq!(apply_to_file(&op, "src/app.ts", src), Ok(None));
     // The defining file no longer defines it: nothing to replay.
     assert_eq!(apply_to_file(&op, "src/lib.ts", "export {};\n"), Ok(None));
+}
+
+/// The files a rename of `foo` to `bar` in `def` changes, in plan order.
+/// Replay with the same file list must agree with the plan on every file.
+fn renamed_in(files: &[(&str, &str)], def: &str) -> Vec<String> {
+    let sources: Vec<SourceFile> = files
+        .iter()
+        .map(|(path, text)| SourceFile { path, text })
+        .collect();
+    // The planned operation also records the barrels it went through.
+    let p = plan(&sources, &rename(def, "foo", "bar")).unwrap();
+    let manifests = Manifests::from_files(&sources);
+    for (path, text) in files {
+        let replayed = apply_to_file_in(&p.op, path, text, &manifests).unwrap();
+        let planned = p.changes.iter().find(|c| c.path == *path);
+        assert_eq!(
+            replayed.as_deref(),
+            planned.map(|c| c.new_text.as_str()),
+            "{def}: replay of {path}"
+        );
+    }
+    p.changes.iter().map(|c| c.path.clone()).collect()
+}
+
+const FOO: &str = "export function foo() {}\n";
+
+fn imports_foo(spec: &str) -> String {
+    format!("import {{ foo }} from '{spec}';\nfoo();\n")
+}
+
+/// `src/lib.ts` and `src/lib/index.ts` both exist: an importer follows the
+/// one its specifier means, and only that one.
+#[test]
+fn file_and_index_of_the_same_name() {
+    const PATHS: &str = r#"{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}"#;
+    const BASE: &str = r#"{"compilerOptions": {"baseUrl": "."}}"#;
+    // (importer, specifier, tsconfig, whether it means the index)
+    let mut cases = vec![
+        ("src/app.ts", "@/lib", Some(PATHS), false),
+        ("src/app.ts", "@/lib.js", Some(PATHS), false),
+        ("src/app.ts", "@/lib/", Some(PATHS), true),
+        ("src/app.ts", "@/lib/index", Some(PATHS), true),
+        ("src/app.ts", "src/lib", Some(BASE), false),
+        ("src/app.ts", "src/lib/", Some(BASE), true),
+    ];
+    for config in [None, Some(PATHS)] {
+        cases.extend([
+            ("src/app.ts", "./lib", config, false),
+            ("src/app.ts", "./lib.js", config, false),
+            ("src/app.ts", "./lib/index", config, true),
+            ("src/app.ts", "./lib/index.js", config, true),
+            ("src/app.ts", "./lib/", config, true),
+            ("src/lib/x.ts", ".", config, true),
+            ("src/lib/x.ts", "../lib", config, false),
+            ("src/lib/sub/x.ts", "..", config, true),
+        ]);
+    }
+    for (importer, spec, config, index) in cases {
+        let text = imports_foo(spec);
+        let mut files = vec![
+            ("src/lib.ts", FOO),
+            ("src/lib/index.ts", FOO),
+            (importer, text.as_str()),
+        ];
+        files.extend(config.map(|c| ("tsconfig.json", c)));
+        for (def, follows) in [("src/lib.ts", !index), ("src/lib/index.ts", index)] {
+            let mut want = vec![def];
+            want.extend(follows.then_some(importer));
+            assert_eq!(
+                renamed_in(&files, def),
+                want,
+                "{spec} in {importer}, renaming in {def}, tsconfig {config:?}"
+            );
+        }
+    }
+}
+
+/// `src/lib.ts` re-exports from its own `src/lib/index.ts`.
+#[test]
+fn file_is_a_barrel_of_the_index_of_the_same_name() {
+    let app = imports_foo("./lib");
+    let files = [
+        ("src/lib/index.ts", FOO),
+        ("src/lib.ts", "export { foo } from './lib/index';\n"),
+        ("src/app.ts", app.as_str()),
+    ];
+    let mut got = renamed_in(&files, "src/lib/index.ts");
+    got.sort();
+    assert_eq!(got, ["src/app.ts", "src/lib.ts", "src/lib/index.ts"]);
+}
+
+/// With one of the two files, or a pair whose winner isn't known, `./lib`
+/// follows whichever file defines the symbol.
+#[test]
+fn file_or_index_without_a_known_winner() {
+    // (files defining `foo`, specifier, those the importer follows)
+    let cases: &[(&[&str], &str, &[&str])] = &[
+        (&["src/lib.ts"], "./lib", &["src/lib.ts"]),
+        (&["src/lib.ts"], "./lib/", &["src/lib.ts"]),
+        (&["src/lib/index.ts"], "./lib", &["src/lib/index.ts"]),
+        (&["src/lib/index.ts"], "./lib/", &["src/lib/index.ts"]),
+        // Which is first depends on tsc's `moduleResolution`.
+        (
+            &["src/lib.js", "src/lib/index.ts"],
+            "./lib",
+            &["src/lib.js", "src/lib/index.ts"],
+        ),
+        // `./lib` never names `lib.mts`.
+        (
+            &["src/lib.mts", "src/lib/index.ts"],
+            "./lib",
+            &["src/lib.mts", "src/lib/index.ts"],
+        ),
+        (
+            &["src/lib.js", "src/lib/index.js"],
+            "./lib",
+            &["src/lib.js"],
+        ),
+    ];
+    for (defs, spec, follows) in cases {
+        let text = imports_foo(spec);
+        let mut files: Vec<(&str, &str)> = defs.iter().map(|d| (*d, FOO)).collect();
+        files.push(("src/app.ts", &text));
+        for def in *defs {
+            let mut want = vec![*def];
+            want.extend(follows.contains(def).then_some("src/app.ts"));
+            assert_eq!(renamed_in(&files, def), want, "{spec} of {defs:?}: {def}");
+        }
+    }
+    // Without the file list, either definition matches.
+    for def in ["src/lib.ts", "src/lib/index.ts"] {
+        assert_eq!(
+            apply_to_file(
+                &rename(def, "foo", "bar"),
+                "src/app.ts",
+                &imports_foo("./lib")
+            ),
+            Ok(Some("import { bar } from './lib';\nbar();\n".into())),
+            "{def}"
+        );
+    }
+}
+
+/// Theirs renames the index's `foo` while ours adds a caller: only a caller
+/// of the index is rewritten.
+#[test]
+fn replay_tells_the_file_from_the_index() {
+    let tree = Manifests::from_files(&[
+        SourceFile {
+            path: "src/lib.ts",
+            text: "",
+        },
+        SourceFile {
+            path: "src/lib/index.ts",
+            text: "",
+        },
+    ]);
+    let sides = SideManifests {
+        base: tree.clone(),
+        ours: tree.clone(),
+        theirs: tree,
+    };
+    let op = rename("src/lib/index.ts", "foo", "bar");
+    let base = "export const x = 1;\n";
+    for (spec, want) in [
+        ("./lib", None),
+        (
+            "./lib/index",
+            Some("import { bar } from './lib/index';\nbar();\n"),
+        ),
+    ] {
+        let ours = imports_foo(spec);
+        let ops = std::slice::from_ref(&op);
+        let p = prepare_in("src/app.ts", base, &ours, base, &[], ops, &sides);
+        assert_eq!(p.as_ref().map(|p| p.ours.as_str()), want, "{spec}");
+    }
 }

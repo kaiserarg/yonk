@@ -1,5 +1,5 @@
 //! A release candidate tag runs the release pipeline without publishing a
-//! package. Runs the "may this tag publish?" script of each publishing job of
+//! package; any other pre-release goes to npm and crates.io only. Runs the "may this tag publish?" script of each publishing job of
 //! `release.yml` and `docker.yml` with every token set, and checks that the
 //! steps that upload or push depend on its answer.
 #![cfg(unix)]
@@ -59,6 +59,10 @@ fn step(job: &str, needle: &str) -> String {
 /// Runs the `run: |` script of `step` for `tag`, with the job's variables and
 /// every token set, and returns what it wrote to `$GITHUB_OUTPUT`.
 fn outputs(step: &str, tag: &str) -> String {
+    outputs_with(step, tag, "set")
+}
+
+fn outputs_with(step: &str, tag: &str, token: &str) -> String {
     let script: String = step
         .split("        run: |\n")
         .nth(1)
@@ -74,8 +78,9 @@ fn outputs(step: &str, tag: &str) -> String {
         .env("TAG", tag)
         .env("RAW", tag)
         .env("IMAGE", "ghcr.io/example/image")
-        .env("NPM_TOKEN", "set")
-        .env("PYPI_API_TOKEN", "set")
+        .env("NPM_TOKEN", token)
+        .env("PYPI_API_TOKEN", token)
+        .env("HOMEBREW_TAP_TOKEN", token)
         .output()
         .expect("run bash");
     assert!(
@@ -87,6 +92,7 @@ fn outputs(step: &str, tag: &str) -> String {
 }
 
 const RC: &str = "v0.0.1-rc.1";
+const BETA: &str = "v0.0.1-beta.1";
 const STABLE: &str = "v0.0.1";
 
 #[test]
@@ -94,7 +100,7 @@ fn pypi_uploads_stable_tags_only() {
     let job = job(&read(".github/workflows/release.yml"), "pypi");
     let mode = step(&job, "id: mode");
     assert_eq!(outputs(&mode, RC), "publish=false\n");
-    assert_eq!(outputs(&mode, "v0.0.1-beta.1"), "publish=false\n");
+    assert_eq!(outputs(&mode, BETA), "publish=false\n");
     assert_eq!(outputs(&mode, STABLE), "publish=true\n");
     let upload = step(&job, "twine upload");
     assert!(upload.contains("        if: steps.mode.outputs.publish == 'true'\n"));
@@ -107,7 +113,12 @@ fn npm_only_dry_runs_a_release_candidate() {
         let job = job(&wf, name);
         let mode = step(&job, "id: mode");
         assert!(outputs(&mode, RC).contains("dry_run=true\n"), "{name}");
-        assert!(outputs(&mode, STABLE).contains("dry_run=false\n"), "{name}");
+        let beta = outputs(&mode, BETA);
+        assert!(beta.contains("dry_run=false\n"), "{name}: {beta}");
+        assert!(beta.contains("dist_tag=next\n"), "{name}: {beta}");
+        let stable = outputs(&mode, STABLE);
+        assert!(stable.contains("dry_run=false\n"), "{name}: {stable}");
+        assert!(stable.contains("dist_tag=latest\n"), "{name}: {stable}");
         let publish = step(&job, "&& npm publish ");
         assert!(publish.contains("DRY_RUN: ${{ steps.mode.outputs.dry_run }}"));
         assert!(publish.contains("flags+=(--dry-run)"), "{name}");
@@ -125,6 +136,8 @@ fn container_images_are_pushed_for_stable_tags_only() {
         let rc = outputs(&mode, RC);
         assert!(rc.contains("push=false\n"), "{file}: {rc}");
         assert!(!rc.contains(":latest"), "{file}: {rc}");
+        let beta = outputs(&mode, BETA);
+        assert!(beta.contains("push=false\n"), "{file}: {beta}");
         let stable = outputs(&mode, STABLE);
         assert!(stable.contains("push=true\n"), "{file}: {stable}");
         assert!(stable.contains(":0.0.1,") && stable.contains(":latest\n"));
@@ -144,7 +157,7 @@ fn container_images_are_pushed_for_stable_tags_only() {
 fn homebrew_and_the_action_tag_skip_pre_releases() {
     let wf = read(".github/workflows/release.yml");
     for name in [
-        "brew-audit",
+        "homebrew-token",
         "homebrew",
         "packaging-update",
         "setup-action-tag",
@@ -154,17 +167,88 @@ fn homebrew_and_the_action_tag_skip_pre_releases() {
             "{name}"
         );
     }
+    assert!(job(&wf, "brew-audit").contains("    if: ${{ !contains(github.ref_name, '-') && "));
     // The yonk-core wheels have a workflow of their own.
     let publish = job(&read(".github/workflows/pypi.yml"), "publish");
     assert!(publish.contains("if: needs.check-version.outputs.prerelease == 'false'"));
 }
 
-/// crates.io: a pre-release leaves the script before `cargo publish`.
+/// The audit needs no token of its own, so `homebrew-token` turns it off when
+/// there is no tap to publish to.
 #[test]
-fn crates_io_stops_before_publishing_a_pre_release() {
+fn homebrew_is_off_without_the_tap_token() {
+    let job = job(&read(".github/workflows/release.yml"), "homebrew-token");
+    let token = step(&job, "id: token");
+    assert_eq!(outputs(&token, STABLE), "present=true\n");
+    assert_eq!(outputs_with(&token, STABLE, ""), "present=false\n");
+}
+
+/// Runs the crates.io script with stand-ins for `cargo`, `rustup` and `curl`,
+/// and returns the cargo commands it ran. `indexed` is on crates.io already.
+fn cargo_calls(tag: &str, token: &str, indexed: &str) -> Vec<String> {
     let job = job(&read(".github/workflows/release.yml"), "crates");
-    let publish = step(&job, "cargo publish");
-    let (before, _) = publish.split_once("cargo publish").unwrap();
-    let (_, guard) = before.split_once("            *-*)\n").expect("guard");
-    assert!(guard.contains("              exit 0\n"), "{guard}");
+    let script: String = step(&job, "cargo publish")
+        .split("        run: |\n")
+        .nth(1)
+        .expect("run block")
+        .lines()
+        .map(|l| format!("{}\n", l.strip_prefix("          ").unwrap_or(l)))
+        .collect();
+    let dir = test_support::TempDir::new("release-crates");
+    let log = dir.path().join("log");
+    let stubs = r#"
+cargo() { echo "$*" >> "$LOG"; }
+rustup() { :; }
+curl() {
+  case "${*: -1}" in
+    "https://index.crates.io/yo/nk/$INDEXED") echo '{"name":"x","vers":"0.0.1-beta.1"}' ;;
+    *) return 22 ;;
+  esac
+}
+"#;
+    let out = Command::new("bash")
+        .args(["-e", "-c", &format!("{stubs}{script}")])
+        .env("LOG", &log)
+        .env("TAG", tag)
+        .env("CARGO_REGISTRY_TOKEN", token)
+        .env("INDEXED", indexed)
+        .output()
+        .expect("run bash");
+    assert!(
+        out.status.success(),
+        "{tag}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    calls.lines().map(str::to_string).collect()
+}
+
+#[test]
+fn crates_io_packages_a_release_candidate_and_publishes_the_rest() {
+    let package = "package --workspace --locked";
+    let core = "publish --locked -p yonk-core";
+    let cli = "publish --locked -p yonk";
+    assert_eq!(cargo_calls(RC, "set", ""), [package]);
+    assert_eq!(cargo_calls(BETA, "set", ""), [core, cli]);
+    assert_eq!(cargo_calls(STABLE, "set", ""), [core, cli]);
+    assert!(cargo_calls(BETA, "", "").is_empty());
+    // A re-run finishes what a half-failed run left out; another version of
+    // the crate in the index doesn't count.
+    assert_eq!(cargo_calls(BETA, "set", "yonk-core"), [cli]);
+    assert_eq!(cargo_calls(STABLE, "set", "yonk-core"), [core, cli]);
+}
+
+/// GitHub cancels a job whose runner image is retired, and these workflows
+/// first run on a tag, when it is too late to notice.
+#[test]
+fn release_builds_use_a_live_macos_image() {
+    for file in ["release.yml", "pypi.yml"] {
+        let wf = read(&format!(".github/workflows/{file}"));
+        let macos: Vec<&str> = wf
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("os: macos-"))
+            .collect();
+        assert!(!macos.is_empty(), "{file}");
+        assert!(macos.iter().all(|v| *v == "15"), "{file}: {macos:?}");
+    }
 }

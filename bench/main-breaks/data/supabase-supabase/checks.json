@@ -1,0 +1,224 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "supabase/supabase",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "bf316704124b58c5986ac2149fd28973fc1d4560",
+   "merge": "d11705ded0164a7463a7a15e5475bf8794fbe5b0",
+   "pr": 49534,
+   "kind": "squash",
+   "base": "537f09be0f3e454bab38eeade42aa7bac4794335",
+   "head": "8cfa7e509f11355c796d8b2a132f7d47d2b8f0d8",
+   "merge_base": "f1e0808223737e5fadf15576517c1e32536c501b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 96,
+   "findings": [
+    {
+     "path": "apps/studio/components/interfaces/Organization/BillingSettings/Subscription/PlanUpdateSidePanel.test.tsx",
+     "kind": "broken-reference",
+     "symbol": "useTrackExperimentExposure",
+     "side": "ours",
+     "message": "`useTrackExperimentExposure` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 143
+    },
+    {
+     "path": "apps/studio/components/interfaces/Organization/BillingSettings/Subscription/plan-presentation.ts",
+     "kind": "broken-reference",
+     "symbol": "useTrackExperimentExposure",
+     "side": "ours",
+     "message": "`useTrackExperimentExposure` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 4
+    },
+    {
+     "path": "packages/common/telemetry-constants.ts",
+     "kind": "both-edited",
+     "symbol": "TelemetryEvent",
+     "side": null,
+     "message": "both sides edited `TelemetryEvent`; the combined change was never seen by either side, review it",
+     "line": 3770
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "5104754018966296247a85cd4116e35dbe02aec9",
+   "merge": "d2ed60da2728a0aeffe1351463cab4bf56819541",
+   "pr": 50174,
+   "kind": "squash",
+   "base": "38e8f12b1b77f60620cfee0e9905f51c7fceaf24",
+   "head": "4f4836bb28473d20ae0f19f0ab7b49b229968923",
+   "merge_base": "83c33e903c920aa40cfc811e2a5bd81c40e0412d",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1514,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "fd8f75e578bca427d3e1aefdf9076ef9aa24ec33",
+   "status": "ok",
+   "exit": 0,
+   "files": 161,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3cc3f1b5d8a2c751af68df9b8f494333c7957fde",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "458368c61cb0d8991199c7c141edfbe0c6638f08",
+   "status": "ok",
+   "exit": 0,
+   "files": 142,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "461c1c17835597d957087ed1c7493c91e1c952f6",
+   "status": "ok",
+   "exit": 0,
+   "files": 306,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "33e716c68439ef81d028b9b773f40159f8510ebf",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "396358c7cbccf998df72a7d225d0c7c32b73ce57",
+   "status": "ok",
+   "exit": 0,
+   "files": 69,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "682931e6c86fe262a453648eb8c4cd27b646c62f",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0e92a9574cc7389ee4fdfd67a44293e8b4885646",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6e91494b16983d005f3b3c60d6baba5d85c10425",
+   "status": "ok",
+   "exit": 0,
+   "files": 179,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5a9e33bfab7dfd635963788c21e993860f48b777",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0383f7562bbd123a0752ad9e5ef2cefcb7e31f25",
+   "status": "ok",
+   "exit": 0,
+   "files": 29,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "adf7d06de8ab30063758e1a5086453243f1eb306",
+   "status": "ok",
+   "exit": 0,
+   "files": 29,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e5bc7d8fa157f32d553da22930dfe1cd3b605d37",
+   "status": "ok",
+   "exit": 0,
+   "files": 35,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6a6d2cb1cfbf7aeb32f1829ce5110ca478274e26",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d1f54cd4111a2ac46a568c9c00a809a72ef37870",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "038e68b77750c02fd5318811b9b6dc0f15f4d32a",
+   "status": "ok",
+   "exit": 0,
+   "files": 216,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "73081ea7b84ce3eecb5afd5efe1abbdf099da76e",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7880c2f079b4a37c59069a26d39feefc41feff3c",
+   "status": "ok",
+   "exit": 0,
+   "files": 227,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "94bc3f8d074307c90c1cf78c50ac5b2a1b48162f",
+   "status": "ok",
+   "exit": 0,
+   "files": 82,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "60b51d74d53c788d120b6dd656f137828a8cc9e3",
+   "status": "ok",
+   "exit": 0,
+   "files": 347,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

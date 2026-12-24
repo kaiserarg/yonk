@@ -16,13 +16,16 @@
 //! (`jsonCodec.encode`, bead yonk-1a81) or a plain value read (`[foo]`,
 //! `f(foo)`, bead yonk-7l79), and (bead yonk-6xidi) the methods one side
 //! deleted or renamed while the other side added a use through `self` or
-//! `this` in the same class (see [`members`]). The merge emits those
+//! `this` in the same class (see [`members`]), and (bead yonk-n2pow) the
+//! units that hold a whole class one side deleted a private name from while
+//! the other side used it there (see [`privates`]). The merge emits those
 //! as conflicts, so the person merging sees the removal next to the kept
 //! version and decides.
 
 use super::mentions;
+use crate::checks::privates_ecma::{has_privates, Privates};
 use crate::checks::{check_parsed, check_parsed_strict, FindingKind, MergeSide};
-use crate::matching::{Change, EntityChange, Sources};
+use crate::matching::{Change, EntityChange, Side, Sources};
 use crate::parse::Parsed;
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
@@ -48,9 +51,19 @@ fn scoped(lang: Language) -> bool {
 pub(super) struct Unresolved {
     names: Vec<String>,
     read: Vec<String>,
-    /// Methods of base (class, name) the merged text uses through `self` or
-    /// `this` in a class that no longer has them (see [`members`]).
-    members: Vec<(String, String)>,
+    /// Methods of base the merged text uses through `self` or `this` in a
+    /// class that no longer has them (see [`members`]), also where a side
+    /// renamed that class (bead yonk-ww7jc).
+    members: Vec<LostMember>,
+}
+
+/// The method `name` of base's class `owner`, which the merged text calls
+/// `now`: `owner` itself, or a name a side gave it ([`new_owners`]).
+#[derive(PartialEq, Eq)]
+struct LostMember {
+    owner: String,
+    now: String,
+    name: String,
 }
 
 impl std::ops::Deref for Unresolved {
@@ -63,9 +76,12 @@ impl std::ops::Deref for Unresolved {
 
 /// The names the merged text uses but one side stopped binding (renamed,
 /// deleted, or no longer imported): the checks' broken references. Base,
-/// ours and theirs come parsed: only `merged` is parsed here.
+/// ours and theirs come parsed: only `merged` is parsed here. `changes` index
+/// into `units` (base's, ours' and theirs'), and tell the classes renamed.
 pub(super) fn unresolved(
     lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
     src: Sources,
     parsed: [&Parsed; 3],
     merged: &str,
@@ -119,12 +135,22 @@ pub(super) fn unresolved(
             let Some((owner, name)) = member(&e.name) else {
                 continue;
             };
-            if names.iter().any(|n| n == name)
-                && !members.iter().any(|(o, n)| o == owner && n == name)
-                && self_use(oo, root, merged, owner, name)
-                && !may_have(oo, root, merged, owner, name)
-            {
-                members.push((owner.to_string(), name.to_string()));
+            if !names.iter().any(|n| n == name) {
+                continue;
+            }
+            let renamed = new_owners(changes, units, owner);
+            for now in std::iter::once(owner).chain(renamed) {
+                let lost = LostMember {
+                    owner: owner.to_string(),
+                    now: now.to_string(),
+                    name: name.to_string(),
+                };
+                if !members.contains(&lost)
+                    && self_use(oo, root, merged, now, name)
+                    && !may_have(oo, root, merged, now, name)
+                {
+                    members.push(lost);
+                }
             }
         }
     }
@@ -210,7 +236,8 @@ pub(super) fn lost<'a>(
 /// it, a read through a member or a plain value read (beads yonk-pxp6,
 /// yonk-1a81 and yonk-7l79, see [`definitions`]), and the methods a side
 /// deleted or renamed while their class gained a use of them through `self`
-/// or `this` (bead yonk-6xidi, see [`members`]). A lost definition whose
+/// or `this` (bead yonk-6xidi, see [`members`]), and the units around a class
+/// that lost a private name (bead yonk-n2pow, see [`privates`]). A lost definition whose
 /// only new uses the rules there do not count (a Go deletion the file never
 /// used, a read the other side's own local shadows) leaves git's clean
 /// result standing, flagged (bead yonk-7f1z). `parsed` are base's, ours'
@@ -245,7 +272,72 @@ pub(super) fn units(
         lang, changes, units, parsed, src, names, merged,
     ));
     out.extend(members(lang, changes, units, parsed, src, names));
+    out.extend(privates(lang, changes, units, parsed, src, names));
     out
+}
+
+/// The units of [`units`] that hold a whole class (bead yonk-n2pow): a class
+/// expression, or a class in a function, a method or a field, is part of the
+/// unit around it, so deleting its private `#k` modifies that unit and
+/// deletes none. One side's version of the unit no longer declares the name
+/// in the same classes, and the other side changed the unit and uses the
+/// name in it. The members of a top-level class are units of their own, for
+/// [`members`]: its body is not inside one unit.
+fn privates(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    parsed: [&Parsed; 3],
+    src: Sources,
+    names: &Unresolved,
+) -> Vec<usize> {
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| n.starts_with('#'))
+        .collect();
+    if names.is_empty() || !has_privates(lang) {
+        return Vec::new();
+    }
+    let texts = [src.base, src.ours, src.theirs];
+    let scans = [0, 1, 2].map(|v| Privates::new(&parsed[v].tree, texts[v]));
+    let unit = |v: usize, i: Option<usize>| units[v].get(i?);
+    // For each class body inside `e`, in order: does it declare `name`?
+    let declares = |v: usize, e: &Entity, name: &str| -> Vec<bool> {
+        scans[v]
+            .bodies
+            .iter()
+            .filter(|(at, _)| e.span.start <= at.start && at.end <= e.span.end)
+            .map(|(_, names)| names.contains(name))
+            .collect()
+    };
+    let lost = |c: &EntityChange, name: &str| {
+        let Some(was) = unit(0, c.base) else {
+            return false;
+        };
+        let before = declares(0, was, name);
+        if !before.contains(&true) {
+            return false;
+        }
+        let index = [c.base, c.ours.index, c.theirs.index];
+        [(1, 2), (2, 1)].into_iter().any(|(x, y)| {
+            let removed = !unit(x, index[x]).is_some_and(|e| declares(x, e, name) == before);
+            removed
+                && unit(y, index[y]).is_some_and(|e| {
+                    texts[y].get(e.span.clone()) != texts[0].get(was.span.clone())
+                        && scans[y]
+                            .uses
+                            .iter()
+                            .any(|&(at, n)| n == name && e.span.contains(&at))
+                })
+        })
+    };
+    changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| names.iter().any(|n| lost(c, n)))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The side (1 ours, 2 theirs) that deleted or renamed the unit of `c` while
@@ -355,10 +447,13 @@ fn definitions(
 
 /// The method units of [`units`] (bead yonk-6xidi): a method one side
 /// deleted or renamed and the other side kept, where git's clean result uses
-/// it on the class's own receiver ([`self_use`]) and nothing in the file
+/// it on the class's own receiver ([`self_use`]; in Java also by a bare call
+/// from a nested type, bead yonk-tcw0s) and nothing in the file
 /// suggests the class still has it ([`may_have`]); both are judged in
-/// [`unresolved`], which has the merged tree. A removing side that still
-/// uses the method that way gets it from elsewhere, and in Java a static
+/// [`unresolved`], which has the merged tree. Either side may have renamed
+/// the class as well (bead yonk-ww7jc): the use then stands in the class
+/// under its new name, and a method kept there is kept. A removing side that
+/// still uses the method that way gets it from elsewhere, and in Java a static
 /// import may bind the bare call: no conflict. Other imports bind a plain
 /// name, never a member. Any other receiver (`x.n()`) has an unknown type
 /// and stays with `yonk check`, except for a JavaScript private name, which
@@ -381,19 +476,33 @@ fn members(
     let lost = |c: &EntityChange| {
         let def = units[0].get(c.base?)?;
         let (owner, name) = member(&def.name)?;
-        if !names.members.iter().any(|(o, n)| o == owner && n == name) {
-            return None;
-        }
-        let (own, tree, text) = side(removed_by(c)?.0);
-        let imported = oo == Oo::Java
-            && own
-                .iter()
-                .filter(|e| e.kind == EntityKind::Import)
-                .filter_map(|e| text.get(e.span.clone()))
-                .flat_map(str::lines)
-                .any(|l| static_import_binds(l, name));
-        let elsewhere = imported || self_use(oo, tree.tree.root_node(), text, owner, name);
-        (!elsewhere).then_some(())
+        names
+            .members
+            .iter()
+            .filter(|m| m.owner == owner && m.name == name)
+            .any(|m| {
+                let Some(v) = method_removed_by(units, c, m) else {
+                    return false;
+                };
+                let (own, tree, text) = side(v);
+                let imported = oo == Oo::Java
+                    && own
+                        .iter()
+                        .filter(|e| e.kind == EntityKind::Import)
+                        .filter_map(|e| text.get(e.span.clone()))
+                        .flat_map(str::lines)
+                        .any(|l| static_import_binds(l, name));
+                let root = tree.tree.root_node();
+                if imported || self_use(oo, root, text, owner, name) {
+                    return false;
+                }
+                // The renamed class may have the method after all, unmatched.
+                let has = |e: &Entity| {
+                    e.kind == EntityKind::Method && member(&e.name) == Some((&m.now, name))
+                };
+                m.now == owner || !own.iter().any(has) && !self_use(oo, root, text, &m.now, name)
+            })
+            .then_some(())
     };
     changes
         .iter()
@@ -401,6 +510,69 @@ fn members(
         .filter(|(_, c)| c.kind == EntityKind::Method && lost(c).is_some())
         .map(|(i, _)| i)
         .collect()
+}
+
+/// The side (1 ours, 2 theirs) that deleted or renamed the method `m`,
+/// matched as `c`, while the other side kept it. A method whose class alone
+/// was renamed (`K.n` to `J.n`) is kept, but only for a use in that class: a
+/// method moved to another class (`Q.n`) is lost to `J`.
+fn method_removed_by(units: [&[Entity]; 3], c: &EntityChange, m: &LostMember) -> Option<usize> {
+    let removed = |v: usize, side: &Side| match side.change {
+        Change::Deleted => Some(true),
+        Change::Unchanged | Change::Modified => Some(false),
+        Change::Renamed { .. } => {
+            let now = side.index.and_then(|i| units[v].get(i));
+            Some(now.and_then(|e| member(&e.name)) != Some((&m.now, &m.name)))
+        }
+        _ => None,
+    };
+    match (removed(1, &c.ours)?, removed(2, &c.theirs)?) {
+        (true, false) => Some(1),
+        (false, true) => Some(2),
+        _ => None,
+    }
+}
+
+/// The names other than `owner` a side gave base's class `owner`: from the
+/// class's own match, or from a method's (`K.m` to `J.m`), since the class
+/// may be matched with another or be declared in another file. A method may
+/// also have moved to another class, so its match counts only when base has
+/// no class of the new name and the side no longer has `owner`.
+fn new_owners<'a>(changes: &[EntityChange], units: [&'a [Entity]; 3], owner: &str) -> Vec<&'a str> {
+    fn class(e: &Entity) -> Option<&str> {
+        match e.kind {
+            EntityKind::Class | EntityKind::Type if !e.name.contains(" for ") => {
+                Some(simple_type(super::family(&e.name)))
+            }
+            EntityKind::Method => member(&e.name).map(|(owner, _)| owner),
+            _ => None,
+        }
+    }
+    let has = |v: usize, name: &str| units[v].iter().any(|e| class(e) == Some(name));
+    let mut out = Vec::new();
+    for c in changes {
+        let Some(was) = c.base.and_then(|b| units[0].get(b)) else {
+            continue;
+        };
+        if class(was) != Some(owner) {
+            continue;
+        }
+        for (v, side) in [(1, &c.ours), (2, &c.theirs)] {
+            if !matches!(side.change, Change::Renamed { .. }) {
+                continue;
+            }
+            let Some(now) = side.index.and_then(|i| units[v].get(i)).and_then(class) else {
+                continue;
+            };
+            if now.is_empty() || now == owner || out.contains(&now) {
+                continue;
+            }
+            if was.kind != EntityKind::Method || !has(0, now) && !has(v, owner) {
+                out.push(now);
+            }
+        }
+    }
+    out
 }
 
 /// Whether the Java line `import static a.B.n;` (or `a.B.*`) may bind `name`.
@@ -509,7 +681,8 @@ fn above<'t>(node: Node<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
 
 /// Whether the code under `root` uses the member `name` of the class `owner`
 /// on that class's own receiver: `self.n`, `cls.n`, `this.n`, `Self::n`, or
-/// in Java the bare call `n()`. In Rust and Java `self.n` may be a field, so
+/// in Java the bare call `n()`, also from a type nested in the class that has
+/// no `n` of its own ([`java_use`]). In Rust and Java `self.n` may be a field, so
 /// only calls and method references count.
 fn self_use(oo: Oo, root: Node, src: &str, owner: &str, name: &str) -> bool {
     let named = |n: Node| n.is_named() && n.child_count() == 0 && node_text(n, src) == name;
@@ -635,6 +808,10 @@ fn ecma_use(node: Node, src: &str, owner: &str) -> bool {
     false
 }
 
+/// Whether `node` names a method called on the class `owner`: `this.k()` and
+/// `this::k` on the innermost type around it, the bare call `k()` on the
+/// innermost one that has a `k` (bead yonk-tcw0s). A nested type that declares
+/// the name, with any parameters, or may inherit it hides the outer method.
 fn java_use(node: Node, src: &str, owner: &str) -> bool {
     let Some(p) = node.parent() else {
         return false;
@@ -648,16 +825,54 @@ fn java_use(node: Node, src: &str, owner: &str) -> bool {
         "method_reference" => p.child(0).is_some_and(|o| o.kind() == "this"),
         _ => false,
     };
-    // An anonymous class or an enum constant's body is another class.
-    used && above(node)
-        .find(|(_, p)| {
-            Oo::Java.declares(*p)
-                || p.kind() == "enum_constant"
-                || p.kind() == "object_creation_expression"
-                    && p.named_children(&mut p.walk())
-                        .any(|b| b.kind() == "class_body" && encloses(b, node))
-        })
-        .is_some_and(|(_, c)| Oo::Java.declares(c) && is(c, src, owner))
+    if !used {
+        return false;
+    }
+    let bare = p.kind() == "method_invocation" && p.child_by_field_name("object").is_none();
+    let name = node_text(node, src);
+    for (_, c) in above(node) {
+        // An anonymous class or an enum constant's body is another class,
+        // which may inherit the method.
+        let unnamed = c.kind() == "enum_constant"
+            || c.kind() == "object_creation_expression"
+                && c.named_children(&mut c.walk())
+                    .any(|b| b.kind() == "class_body" && encloses(b, node));
+        if unnamed {
+            return false;
+        }
+        if !Oo::Java.declares(c) {
+            continue;
+        }
+        if is(c, src, owner) {
+            return true;
+        }
+        if !bare || java_declares(c, src, name) || java_inherits(c, src, name) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the body of the Java type `class` itself declares a method `name`,
+/// not a type nested in it.
+fn java_declares(class: Node, src: &str, name: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let method = |m: Node| {
+        matches!(
+            m.kind(),
+            "method_declaration" | "annotation_type_element_declaration"
+        ) && m
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, src) == name)
+    };
+    body.named_children(&mut body.walk()).any(|m| {
+        method(m)
+            // An enum's methods, after the constants and the `;`.
+            || m.kind() == "enum_body_declarations"
+                && m.named_children(&mut m.walk()).any(method)
+    })
 }
 
 fn encloses(outer: Node, inner: Node) -> bool {
@@ -928,6 +1143,29 @@ fn ecma_may_have(root: Node, class: Node, src: &str, owner: &str, name: &str) ->
 }
 
 fn java_may_have(class: Node, src: &str, name: &str) -> bool {
+    java_inherits(class, src, name)
+        // A bare call reaches the enclosing classes' methods too.
+        || above(class).any(|(_, p)| match p.kind() {
+            "object_creation_expression" | "enum_constant" => true,
+            _ => Oo::Java.declares(p) && java_based(p),
+        })
+}
+
+/// Whether the Java type `class` has a base type, or is a record, which has an
+/// accessor for each component.
+fn java_based(class: Node) -> bool {
+    class.kind() == "record_declaration"
+        || class.named_children(&mut class.walk()).any(|h| {
+            matches!(
+                h.kind(),
+                "superclass" | "super_interfaces" | "extends_interfaces"
+            )
+        })
+}
+
+/// Whether the Java type `class` may have a method `name` that its body
+/// doesn't declare.
+fn java_inherits(class: Node, src: &str, name: &str) -> bool {
     const OBJECT: &[&str] = &[
         "clone",
         "equals",
@@ -948,25 +1186,10 @@ fn java_may_have(class: Node, src: &str, name: &str) -> bool {
         "valueOf",
         "values",
     ];
-    // A record has an accessor for each component.
-    let based = |c: Node| {
-        c.kind() == "record_declaration"
-            || c.named_children(&mut c.walk()).any(|h| {
-                matches!(
-                    h.kind(),
-                    "superclass" | "super_interfaces" | "extends_interfaces"
-                )
-            })
-    };
     OBJECT.contains(&name)
         || class.kind() == "enum_declaration" && ENUM.contains(&name)
         || src.contains("lombok")
-        || based(class)
-        // A bare call reaches the enclosing classes' methods too.
-        || above(class).any(|(_, p)| match p.kind() {
-            "object_creation_expression" | "enum_constant" => true,
-            _ => Oo::Java.declares(p) && based(p),
-        })
+        || java_based(class)
 }
 
 fn rust_may_have(root: Node, src: &str, owner: &str, name: &str) -> bool {

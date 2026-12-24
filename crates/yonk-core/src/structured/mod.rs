@@ -118,8 +118,10 @@
 //! then runs the ordinary line merge. A structural conflict
 //! ([`Structured::Conflict`]) is never turned into a clean merge: the caller
 //! writes the line merge's conflicts, or one whole-file conflict when the line
-//! merge would have been clean. For [`Format::JsonConfig`] and [`Format::Toml`],
-//! a clean line merge is kept with a warning ([`MergeReport::config_clash`])
+//! merge would have been clean. In `package.json`, where the only clashes are
+//! arrays that can't merge as lines, that is one conflict around each such
+//! array instead, with the rest merged by key. For [`Format::JsonConfig`] and
+//! [`Format::Toml`], a clean line merge is kept with a warning ([`MergeReport::config_clash`])
 //! unless it introduces a duplicate TOML definition, restores a deleted TOML
 //! key, or moves a TOML key into another table.
 
@@ -349,8 +351,10 @@ pub fn merge(format: Format, base: &str, ours: &str, theirs: &str) -> Structured
     merge_with(format, base, ours, theirs, line::DiffAlgorithm::default())
 }
 
-/// [`merge`] with the caller's line diff, for the formats that line the
-/// versions up by lines (changelogs, Markdown); the others ignore it.
+/// [`merge`] with the caller's line diff, for the formats that line up all or
+/// part of the versions by lines (changelogs, Markdown, XML dependencies,
+/// YAML config, arrays in `package.json` and JSON config); the others ignore
+/// it.
 pub fn merge_with(
     format: Format,
     base: &str,
@@ -359,7 +363,7 @@ pub fn merge_with(
     diff_algorithm: line::DiffAlgorithm,
 ) -> Structured {
     let result = match format {
-        Format::Json => json::merge(base, ours, theirs),
+        Format::Json => json::merge_with(base, ours, theirs, diff_algorithm),
         Format::NpmLock => json::merge_lock(base, ours, theirs),
         Format::JsonConfig => match json::merge_config_with(base, ours, theirs, diff_algorithm) {
             // Comments or trailing commas (`tsconfig.json`): the JSONC merge.
@@ -460,7 +464,9 @@ pub fn with_bump_policy<R>(
 ///
 /// A clean structured merge is reported as [`MergeStrategy::Entity`] with no
 /// entity counts. A structural conflict is written as the line merge's
-/// conflicts, or as one whole-file conflict when the line merge is clean.
+/// conflicts, or as one whole-file conflict when the line merge is clean
+/// (in `package.json`, as one conflict around each array that can't merge as
+/// lines, when nothing else clashes and no version bump was resolved).
 /// The exceptions, JSON config and TOML files, keep git's line merge where
 /// it is clean, and report it as the caller's line fallback would (the line
 /// merge already ran here, so it is not run again), with the clashing key
@@ -557,10 +563,21 @@ pub(crate) fn merge_report(
                 }
             }
             let outcome = if lm.is_clean() {
-                MergeOutcome::Conflict {
-                    merged: whole_file_conflict(base, ours, theirs, &labels, &opts.line),
-                    conflicts: 1,
-                }
+                let marked = if format == Format::Json {
+                    // In its own scope: a conflict reports no bumps, so one
+                    // resolved outside the markers would go unmentioned.
+                    let (marked, bumps) = with_bump_policy(bump::policy(), || {
+                        json::merge_marking_arrays(base, ours, theirs, &labels, &opts.line)
+                    });
+                    marked.filter(|_| bumps.is_empty())
+                } else {
+                    None
+                };
+                let (merged, conflicts) = marked.unwrap_or_else(|| {
+                    let whole = whole_file_conflict(base, ours, theirs, &labels, &opts.line);
+                    (whole, 1)
+                });
+                MergeOutcome::Conflict { merged, conflicts }
             } else {
                 MergeOutcome::Conflict {
                     merged: lm.text,
@@ -1195,6 +1212,36 @@ mod tests {
         assert_eq!(r.outcome.conflicts(), 1);
         assert_eq!(r.line_conflicts, Some(0));
         assert!(r.outcome.text().starts_with("<<<<<<< ours\n"));
+    }
+
+    /// A conflict around a refused array reports no bumps, with or without a
+    /// version both sides bumped elsewhere in the file.
+    #[test]
+    fn marked_array_conflict_reports_no_bumps() {
+        // Both sides edit one element of `files`, on lines git keeps apart.
+        let doc = |a: &str, c: &str, dep: &str| {
+            format!(
+                "{{\n  \"files\": [\n    {{\n      \"a\": \"{a}\",\n      \"b\": 0,\n      \"c\": \"{c}\"\n    }}\n  ],\n  \"dependencies\": {{\n    \"x\": \"{dep}\"\n  }}\n}}\n"
+            )
+        };
+        let base = doc("1", "1", "^1.0.0");
+        let report = |ours: &str, theirs: &str| {
+            with_bump_policy(bump::BumpPolicy::Higher, || {
+                let path = Path::new("package.json");
+                merge_report(path, &base, ours, theirs, &MergeOptions::default()).unwrap()
+            })
+        };
+        let (r, bumps) = report(&doc("2", "1", "^1.0.0"), &doc("1", "2", "^1.0.0"));
+        assert_eq!(r.line_conflicts, Some(0));
+        assert_eq!(r.outcome.conflicts(), 1);
+        assert!(r.outcome.text().starts_with("{\n<<<<<<< ours\n"), "{r:?}");
+        assert_eq!(bumps, []);
+
+        // Git conflicts on the version too: its own markers stay.
+        let (r, bumps) = report(&doc("2", "1", "^1.2.0"), &doc("1", "2", "^1.1.0"));
+        assert!(r.line_conflicts > Some(0));
+        assert!(r.outcome.conflicts() > 0);
+        assert_eq!(bumps, []);
     }
 
     /// yonk-slg.57: a `tsconfig.json` key changed differently on both sides

@@ -847,6 +847,78 @@ fn a_missing_tree_reports_nothing() {
 }
 
 #[test]
+fn a_failed_reparse_reports_nothing() {
+    let rust = Language::from_path(std::path::Path::new("a.rs")).expect("Rust");
+    let (t, s) = ("trait T {\n    fn a();\n}\n", "struct S;\n");
+    let t2 = "trait T {\n    fn a();\n    fn b();\n}\n";
+    let i = "impl T for S {\n    fn a() {}\n}\n";
+    let c = &PY[0];
+    let go = |method: &str, add: &str| {
+        format!("package p\n\ntype I interface {{\n\tA()\n{method}}}\n{add}")
+    };
+    let added = "\ntype S struct{}\n\nfunc (S) A() {}\n\nvar _ I = S{}\n";
+    let cases: [(&str, Language, [String; 4]); 3] = [
+        (
+            "python rename",
+            Language::Python,
+            [c.base, c.ours, c.theirs, c.merged].map(str::to_string),
+        ),
+        (
+            "rust trait",
+            rust,
+            [
+                format!("{t}{s}"),
+                format!("{t2}{s}"),
+                format!("{t}{s}{i}"),
+                format!("{t2}{s}{i}"),
+            ],
+        ),
+        (
+            "go interface",
+            Language::Go,
+            [
+                go("", ""),
+                go("\tB()\n", ""),
+                go("", added),
+                go("\tB()\n", added),
+            ],
+        ),
+    ];
+    for (name, lang, src) in &cases {
+        let dropped = |src: [&'static str; 4]| {
+            let mut a = analyze(*lang, Some("p/a"), src).expect("parses");
+            a.trees = Default::default();
+            a.reparse = true;
+            a
+        };
+        // Leaked for the test: `src` below is swapped after the analysis.
+        let src = src
+            .each_ref()
+            .map(|s| &*Box::leak(s.clone().into_boxed_str()));
+        let breaks = |a: FileAnalysis| {
+            let mut found = run(&[a], &[], &Default::default());
+            found.retain(|f| f.kind != FindingKind::BothEdited);
+            found
+        };
+        // Control: parsed again, the break is found.
+        assert!(!breaks(dropped(src)).is_empty(), "{name}");
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let mut failed = dropped(src);
+            // It no longer parses, but still has every name in it.
+            failed.src[v] = Box::leak(format!("{}\n)(\n", src[v]).into_boxed_str());
+            assert!(failed.tree(v).is_none(), "{name}: version {v}");
+            let found = breaks(failed);
+            // The Python break needs no tree of base or theirs.
+            let unknown = *name != "python rename" || v == OURS || v == MERGED;
+            assert!(
+                !unknown || found.is_empty(),
+                "{name}: version {v}: {found:#?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn imports_are_scanned_only_when_a_side_changed_them() {
     // Unchanged imports: no extra scan (four entity parses).
     let base = "import os\n\n\ndef f():\n    return 1\n";
@@ -1350,5 +1422,382 @@ fn rival_test_adds_linked_to_a_cross_file_conflict() {
                 assert!(message.contains(part), "{name}: {message}");
             }
         }
+    }
+}
+
+// ------------------------------- deleted members and uses of other things
+
+/// The broken references of a merge in which one side deletes what the other
+/// side's new code seems to use, as (path, symbol). Checked with the deleting
+/// side as ours and as theirs, which must agree. `files`: (path, base,
+/// deleting side, other side, merged).
+fn member_breaks(files: &[(&str, &str, &str, &str, &str)]) -> Vec<(String, String)> {
+    let run = |swap: bool| {
+        let versions: Vec<FileVersions> = files
+            .iter()
+            .map(|&(path, base, deleting, adding, merged)| {
+                let (ours, theirs) = if swap {
+                    (adding, deleting)
+                } else {
+                    (deleting, adding)
+                };
+                FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                }
+            })
+            .collect();
+        let side = if swap {
+            MergeSide::Theirs
+        } else {
+            MergeSide::Ours
+        };
+        check_merge(&versions)
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::BrokenReference)
+            .map(|f| {
+                assert_eq!(f.side, Some(side), "{f}");
+                (f.path.unwrap_or_default(), f.symbol)
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = run(false);
+    assert_eq!(found, run(true), "the side order changed the findings");
+    found
+}
+
+/// One side deletes a member in `def.0` (`def.1` -> `def.2`), the other adds
+/// `added` to `user.0`, which holds `user.1` before.
+fn member_case(def: (&str, &str, &str), user: (&str, &str), added: &str) -> Vec<(String, String)> {
+    let with = format!("{}{added}", user.1);
+    member_breaks(&[
+        (def.0, def.1, def.2, def.1, def.2),
+        (user.0, user.1, user.1, &with, &with),
+    ])
+}
+
+const LOGF_FIELD: (&str, &str, &str) = (
+    "pkg/log/log.go",
+    "package log\n\ntype Sink struct {\n\tName string\n\tLogf func(string)\n}\n",
+    "package log\n\ntype Sink struct {\n\tName string\n}\n",
+);
+const LOGF_ONE_LINE: (&str, &str, &str) = (
+    "pkg/log/log.go",
+    "package log\n\ntype Sink struct{ Name string; Logf func(string) }\n",
+    "package log\n\ntype Sink struct{ Name string }\n",
+);
+const ERRORF_METHOD: (&str, &str, &str) = (
+    "receiver/double_test.go",
+    "package receiver\n\ntype double struct{}\n\nfunc (d *double) Errorf(f string) {}\n",
+    "package receiver\n\ntype double struct{}\n",
+);
+const SAVED_FIELD: (&str, &str, &str) = (
+    "build/x.ts",
+    "export class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+    "export class Cache {\n  size = 1;\n}\n",
+);
+
+#[test]
+fn go_uses_of_other_things_are_no_uses_of_a_deleted_member() {
+    let mut wrong = Vec::new();
+    let head = "package app\n\nimport (\n\t\"fmt\"\n\tf2 \"fmt\"\n\t\"testing\"\n\t\"time\"\n)\n";
+    for (name, def, added) in [
+        (
+            "kubernetes aad87f2ee976: t.Logf",
+            LOGF_FIELD,
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "the same, one-line struct",
+            LOGF_ONE_LINE,
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "opentelemetry ab8022a4ba6b: fmt.Errorf",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\treturn fmt.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "aliased import",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\treturn f2.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "captured in a closure",
+            LOGF_FIELD,
+            "\nfunc TestA(t *testing.T) {\n\tfunc() {\n\t\tt.Logf(\"x\")\n\t}()\n}\n",
+        ),
+        (
+            "closure parameter over an unknown local",
+            LOGF_FIELD,
+            "\nfunc a() {\n\tt := b()\n\tt.Run(func(t *testing.T) {\n\t\tt.Logf(\"x\")\n\t})\n}\n",
+        ),
+        (
+            "benchmark",
+            LOGF_FIELD,
+            "\nfunc BenchmarkA(b *testing.B) {\n\tb.Logf(\"x\")\n}\n",
+        ),
+        (
+            "local variable with a foreign type",
+            LOGF_FIELD,
+            "\nfunc a() {\n\tvar t testing.T\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "a shadow that ended before the use",
+            ERRORF_METHOD,
+            "\nfunc a() error {\n\tif fmt := b(); fmt != nil {\n\t\tc()\n\t}\n\treturn fmt.Errorf(\"x\")\n}\n",
+        ),
+        (
+            "a merge file in pkg/testing",
+            (
+                "pkg/testing/log.go",
+                "package testing\n\ntype Sink struct {\n\tName string\n\tLogf func(string)\n}\n",
+                "package testing\n\ntype Sink struct {\n\tName string\n}\n",
+            ),
+            "\nfunc TestA(t *testing.T) {\n\tt.Logf(\"x\")\n}\n",
+        ),
+        (
+            "a qualified type of the member's name",
+            (
+                "pkg/log/log.go",
+                "package log\n\ntype Sink struct {\n\tName string\n\tDuration int\n}\n",
+                "package log\n\ntype Sink struct {\n\tName string\n}\n",
+            ),
+            "\nfunc a(d time.Duration) {}\n",
+        ),
+    ] {
+        let found = member_case(def, ("app/a_test.go", head), added);
+        if !found.is_empty() {
+            wrong.push((name, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_removing_side_with_more_other_uses_hides_no_member_use_and_adds_none() {
+    // The removing side has two `fmt.Errorf`, the merge one and a new
+    // `d.Errorf`. The counts alone never reported this; the filter must not.
+    let head = "package app\n\nimport \"fmt\"\n";
+    let two = format!("{head}\nfunc a() {{\n\tfmt.Errorf(\"x\")\n\tfmt.Errorf(\"y\")\n}}\n");
+    let one = format!("{head}\nfunc a() {{\n\tfmt.Errorf(\"x\")\n}}\n");
+    let merged = format!("{one}\nfunc b(d *double) {{\n\td.Errorf(\"x\")\n}}\n");
+    let (path, with, without) = ERRORF_METHOD;
+    let found = member_breaks(&[
+        (path, with, without, with, without),
+        ("app/a.go", &two, &two, &merged, &merged),
+    ]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn go_uses_that_may_be_of_the_deleted_member_are_still_reported() {
+    let head = "package app\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/m/opts\"\n)\n";
+    let field: (&str, &str, &str) = (
+        "opts/opts.go",
+        "package opts\n\ntype Opts struct {\n\tA int\n\tB int\n}\n",
+        "package opts\n\ntype Opts struct {\n\tA int\n}\n",
+    );
+    let grouped: (&str, &str, &str) = (
+        "opts/opts.go",
+        "package opts\n\nconst (\n\tA = 1\n\tB = 2\n)\n\ntype T struct {\n\tC int\n\tB int\n}\n",
+        "package opts\n\nconst (\n\tA = 1\n)\n\ntype T struct {\n\tC int\n}\n",
+    );
+    for (name, def, added, symbol) in [
+        (
+            "shadowed import",
+            ERRORF_METHOD,
+            "\nfunc a() {\n\tfmt := newDouble()\n\tfmt.Errorf(\"x\")\n}\n",
+            "Errorf",
+        ),
+        (
+            "import shadowed by a parameter",
+            ERRORF_METHOD,
+            "\nfunc a(fmt *double) {\n\tfmt.Errorf(\"x\")\n}\n",
+            "Errorf",
+        ),
+        (
+            "type of a package of the merge",
+            field,
+            "\nfunc a(o opts.Opts) int {\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "unknown type",
+            field,
+            "\nfunc a() int {\n\to := c()\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "unbound receiver",
+            field,
+            "\nfunc a() int {\n\treturn o.B\n}\n",
+            "B",
+        ),
+        (
+            "also a constant of a group",
+            grouped,
+            "\nfunc a() int {\n\treturn opts.B\n}\n",
+            "B",
+        ),
+    ] {
+        let found = member_case(def, ("app/a.go", head), added);
+        let want = [("app/a.go".to_string(), symbol.to_string())];
+        assert_eq!(found, want, "{name}");
+    }
+}
+
+#[test]
+fn a_go_import_path_is_matched_to_the_directories_of_the_merge() {
+    let root: &[(&str, &str)] = &[("", "example.com/m")];
+    let nested: &[(&str, &str)] = &[("", "example.com/m"), ("tools", "example.com/t")];
+    for (path, dir, modules, want) in [
+        ("testing", "pkg/testing", &[][..], false),
+        ("testing", "pkg/testing", root, false),
+        ("example.com/m/opts", "opts", &[], true),
+        ("example.com/m/opts", "opts", root, true),
+        ("example.com/other/opts", "opts", root, false),
+        ("example.com/m", "", root, true),
+        ("example.com/m", "", &[], true),
+        ("testing", "", &[], false),
+        ("example.com/t/gen", "tools/gen", nested, true),
+        ("example.com/m/tools/gen", "tools/gen", nested, false),
+        // A directory no known module holds.
+        (
+            "example.com/m/opts",
+            "opts",
+            &[("tools", "example.com/t")],
+            true,
+        ),
+        ("k8s.io/api", "staging/src/k8s.io/api", root, true),
+        ("github.com/a/b", "vendor/github.com/a/b", root, true),
+    ] {
+        assert_eq!(
+            go_dir_may_be(path, dir, modules),
+            want,
+            "{path} in {dir:?} with {modules:?}"
+        );
+    }
+}
+
+#[test]
+fn ecma_locals_are_no_uses_of_a_deleted_member() {
+    let mut wrong = Vec::new();
+    for (name, added) in [
+        (
+            "vscode 7d32bacb9788: a local",
+            "export function f() {\n  const saved = g();\n  use(saved);\n}\n",
+        ),
+        ("parameter", "export function f(saved) {\n  use(saved);\n}\n"),
+        ("lone arrow parameter", "export const f = saved => use(saved);\n"),
+        (
+            "catch variable",
+            "export function f() {\n  try {\n    g();\n  } catch (saved) {\n    use(saved);\n  }\n}\n",
+        ),
+        (
+            "loop variable",
+            "export function f(xs) {\n  for (const saved of xs) {\n    use(saved);\n  }\n}\n",
+        ),
+        (
+            "import",
+            "import { saved } from './state';\nexport function f() {\n  use(saved);\n}\n",
+        ),
+        (
+            "shorthand",
+            "export function f() {\n  const saved = g();\n  use({ saved });\n}\n",
+        ),
+        (
+            "renaming and array patterns",
+            "export function f(x) {\n  const { a: [saved = 1] } = x;\n  use(saved);\n}\n",
+        ),
+        (
+            "nested function",
+            "export function f() {\n  function saved() {}\n  use(saved);\n}\n",
+        ),
+    ] {
+        for path in ["src/a.ts", "src/a.tsx", "src/a.js"] {
+            let found = member_case(SAVED_FIELD, (path, "export const z = 1;\n"), added);
+            if !found.is_empty() {
+                wrong.push((name, path, found));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn ecma_uses_that_may_be_of_the_deleted_member_are_still_reported() {
+    let pair: (&str, &str, &str) = (
+        "build/x.ts",
+        "export const a = 1, saved = 2;\n\nexport class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+        "export const a = 1;\n\nexport class Cache {\n  size = 1;\n}\n",
+    );
+    let function: (&str, &str, &str) = (
+        "build/x.ts",
+        "export function saved() {}\n\nexport class Cache {\n  saved = 0;\n  size = 1;\n}\n",
+        "export class Cache {\n  size = 1;\n}\n",
+    );
+    for (name, def, added) in [
+        (
+            "this.saved beside a local",
+            SAVED_FIELD,
+            "export function f() {\n  const saved = this.saved;\n  use(saved);\n}\n",
+        ),
+        (
+            "destructured from an object",
+            SAVED_FIELD,
+            "export function f() {\n  const { saved } = this;\n  use(saved);\n}\n",
+        ),
+        (
+            "no binding in the file",
+            SAVED_FIELD,
+            "export function f() {\n  use(saved);\n}\n",
+        ),
+        (
+            "also a function",
+            function,
+            "import { saved } from '../build/x';\nexport const f = () => use(saved);\n",
+        ),
+        (
+            "also the second constant of a declaration",
+            pair,
+            "import { saved } from '../build/x';\nexport const f = () => use(saved);\n",
+        ),
+    ] {
+        let found = member_case(def, ("src/a.ts", "export const z = 1;\n"), added);
+        let want = [("src/a.ts".to_string(), "saved".to_string())];
+        assert_eq!(found, want, "{name}");
+    }
+}
+
+#[test]
+fn member_filter_survives_broken_and_deep_input() {
+    let go = "package app\n\nimport \"fmt\"\n";
+    let deep_go = format!(
+        "\nfunc a() {{\n\tx := {}fmt.Errorf(\"x\"){}\n}}\n",
+        "(".repeat(3000),
+        ")".repeat(3000)
+    );
+    let deep_ts = format!(
+        "const saved = {}saved{};\n",
+        "[".repeat(3000),
+        "]".repeat(3000)
+    );
+    for added in [
+        deep_go.as_str(),
+        "\nfunc ( {\n\tfmt := fmt.Errorf(\n",
+        "\nfunc a(é",
+    ] {
+        let _ = member_case(ERRORF_METHOD, ("app/a.go", go), added);
+    }
+    for added in [
+        deep_ts.as_str(),
+        "const { saved = } = (saved =>\n",
+        "é saved(",
+    ] {
+        let _ = member_case(SAVED_FIELD, ("src/a.ts", "let z = 1;\n"), added);
     }
 }

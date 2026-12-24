@@ -53,7 +53,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result};
 use clap::Args;
-use yonk_core::checks::crossfile_conflicts::{self, Link, RunLog};
+use yonk_core::checks::crossfile_conflicts::{self, Link, RivalTests, RunLog};
 use yonk_core::checks::npm_deps;
 use yonk_core::checks::{self, FileVersions, FindingKind};
 use yonk_core::line::{self, ConflictStyle};
@@ -228,6 +228,11 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             let names = conflicted_names(&report, &trace, core_packet.as_ref());
             record_conflicts(path, names);
         }
+    }
+    // Tests both sides changed that depend on a conflict elsewhere (bead
+    // yonk-s7emb): a report only, however this file merged.
+    if let (Some(path), None) = (&args.path, &args.output) {
+        record_rival_tests(path, [&b, &o, &t]);
     }
     let text = text.as_ref();
     std::fs::write(dest, text).with_context(|| format!("writing {}", dest.display()))?;
@@ -728,7 +733,9 @@ pub(crate) fn conflicted_names(
 /// whose new code uses one keeps git's conflict, and report the files
 /// merged earlier whose new code uses one. Every link found is kept in the
 /// log ([`Link`]), so `yonk conflicts` lists the linked file next to the
-/// conflict (bead yonk-0hko). Best effort: an I/O error changes nothing.
+/// conflict (bead yonk-0hko). Rival tests in files merged earlier are
+/// reported too ([`rivals_merged_earlier`]). Best effort: an I/O error
+/// changes nothing.
 fn record_conflicts(path: &Path, names: Vec<String>) {
     let rel = path.to_string_lossy().replace('\\', "/");
     if names.is_empty() {
@@ -764,9 +771,89 @@ fn record_conflicts(path: &Path, names: Vec<String>) {
             log.conflicts.push((rel.clone(), name));
         }
     }
+    changed |= rivals_merged_earlier(&mut log, &rel);
     if changed || log.conflicts.len() != before {
         save_run_log(&file, &log);
     }
+}
+
+/// Add `pair`, found in the test file `rel`, to `log` and report it on
+/// stderr, unless the log has it already; `true` when it was added.
+fn report_rival(log: &mut RunLog, rel: &str, pair: RivalTests) -> bool {
+    let message = pair.message(rel);
+    let added = log.add_rival(rel, pair);
+    if added {
+        eprintln!("yonk merge: {message}");
+    }
+    added
+}
+
+/// The test side of the rival-test report (bead yonk-s7emb, rule in
+/// `RunLog::rival_tests`): report a pair of tests, one from each side, that
+/// both use an entity a file merged earlier left in conflict, and record the
+/// names this file's tests share for the files merged later
+/// ([`rivals_merged_earlier`]). It never changes the merge: only stderr and
+/// the log.
+fn record_rival_tests(path: &Path, [b, o, t]: [&str; 3]) {
+    let rel = path.to_string_lossy().replace('\\', "/");
+    let shared = crossfile_conflicts::shared_test_names(&rel, b, o, t);
+    if shared.is_empty() {
+        return;
+    }
+    let Some((file, mut log)) = run_log_for(&rel) else {
+        return;
+    };
+    for pair in log.rival_tests_by_conflict(&rel, b, o, t) {
+        report_rival(&mut log, &rel, pair);
+    }
+    log.tests.retain(|(p, _)| *p != rel);
+    log.tests.push((rel, shared));
+    save_run_log(&file, &log);
+}
+
+/// The code side of the rival-test report: `rel` has just recorded its
+/// conflicts in `log`, and git may have merged the tests that use them
+/// before it. Those files' versions are read from the merge's commits, only
+/// when a recorded name matches. `true` when a pair was added; any git error
+/// reports nothing.
+fn rivals_merged_earlier(log: &mut RunLog, rel: &str) -> bool {
+    let own = log.rival_view(rel);
+    let in_conflict: Vec<&str> = own
+        .conflicts
+        .iter()
+        .filter_map(|(_, name)| crossfile_conflicts::short_name(name))
+        .collect();
+    let paths: Vec<String> = log
+        .tests
+        .iter()
+        .filter(|(p, names)| {
+            // `manifest_batch` can't name a path with whitespace.
+            p != rel
+                && !p.contains(char::is_whitespace)
+                && names.iter().any(|n| in_conflict.contains(&n.as_str()))
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    if paths.is_empty() {
+        return false;
+    }
+    let mut heads = git_heads();
+    let (Some(theirs), None) = (heads.next(), heads.next()) else {
+        return false;
+    };
+    let repo = Path::new(".");
+    let Ok(files) = merge_base(repo, &theirs)
+        .and_then(|base| manifest_batch(repo, paths, [&base, "HEAD", &theirs]))
+    else {
+        return false;
+    };
+    let mut added = false;
+    for (test, [b, o, t]) in files {
+        if let Some(pair) = own.rival_tests(&test, &b, &o, &t) {
+            added |= report_rival(log, &test, pair);
+        }
+    }
+    added
 }
 
 /// The clean side of the cross-file links (bead yonk-slg.60, rule in

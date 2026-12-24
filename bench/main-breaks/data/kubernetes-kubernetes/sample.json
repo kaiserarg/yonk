@@ -1,0 +1,208 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "kubernetes/kubernetes",
+ "pool": 6354,
+ "merges": [
+  {
+   "merge": "b9e0f9d10ae94665d6fc1817f7310672a905ffd0",
+   "pr": 137289,
+   "kind": "merge",
+   "base": "90e75ac8cf0be4d12c4f4e493911e0cbe08f6ee4",
+   "head": "f7bd739f225688833435fe295d17f2619f11bf55",
+   "merge_base": "d863fbe80b374c886453d23f7dfef60cac0f06e5",
+   "title": "e2e: node: cpumanager: create helper creation function",
+   "same_tree": true
+  },
+  {
+   "merge": "8766e51555ed89e80d4aa91fdf8ef947ef0b1f0d",
+   "pr": 133785,
+   "kind": "merge",
+   "base": "6f4d3e0f871ec9ef783528abda352df30100df0e",
+   "head": "b159d2ca59769ffd1dba08d6ba0c2d70a943be80",
+   "merge_base": "bd55877b098391ae1eaab9c7ab94ab4d4e7a3469",
+   "title": "self-nominate natasha41575 to be a sig-node reviewer",
+   "same_tree": true
+  },
+  {
+   "merge": "101ee1bc9c6c276090c9708abfd5db52eaea2657",
+   "pr": 135549,
+   "kind": "merge",
+   "base": "1faee42453db6ef76689d9e34c94f904a4038d1e",
+   "head": "531be81208e2274ef42e72525a26610a9622bcdf",
+   "merge_base": "9998041e0ffe0dd3f2abab3b9f95505c4402bf14",
+   "title": "Split up `pkg/proxy/*/proxier.go` a bit more",
+   "same_tree": true
+  },
+  {
+   "merge": "d36460703bc7febccb44dc30e963ecbae38f6563",
+   "pr": 140600,
+   "kind": "merge",
+   "base": "8b94cc85ad05cd97c56f0d2f5843b1d292a72dea",
+   "head": "d06011a65bf1663809c1331186bd7df134317d2f",
+   "merge_base": "9714bafcc4515de26804e9664a18ad941bade327",
+   "title": "DRA consumable capacity: fix DistinctAttribute for requests with multiple devices",
+   "same_tree": true
+  },
+  {
+   "merge": "30905afc242e7018cc4cd0342453b33fe73b398b",
+   "pr": 132920,
+   "kind": "merge",
+   "base": "12dc894f80247b1ef974c532b99fa1669995b34b",
+   "head": "14d1bbf36f46158618da1ed8edaa28f9a13e83ba",
+   "merge_base": "07f3e2f01b715549bf93a8b4ee08642052cae6f9",
+   "title": "chore: maxPtr utility removal with ptr.To",
+   "same_tree": true
+  },
+  {
+   "merge": "49bbe194605dd7468b7db07cc803bbdcdbb8c276",
+   "pr": 130297,
+   "kind": "merge",
+   "base": "0b1ef24a9912d1cbbbfe5641bf9cd2cdc91f32bd",
+   "head": "bdf2e2d0646fcb6fa56289d85222e2de0b686244",
+   "merge_base": "1b2262961563cf590597f5c4c210099e53f80530",
+   "title": "Fix non-recursive list should also read RequestWatchProgress feature when consistent list from cache is enabled",
+   "same_tree": true
+  },
+  {
+   "merge": "8d7db1d19e6fb80a8d56936de504c326baeef835",
+   "pr": 135834,
+   "kind": "merge",
+   "base": "f158d31d8d144b63481551bc9362abc4efbae594",
+   "head": "315c38fb8a034500acb49043756f1999f422e6ae",
+   "merge_base": "a51c7d6f315a95761a1a163db7919027227e8e1f",
+   "title": "Revert \"test/e2e: increase memory limits in pod resize tests\"",
+   "same_tree": true
+  },
+  {
+   "merge": "6e1d5e310ae1c37667a20655720b3cecc62b50ef",
+   "pr": 131435,
+   "kind": "merge",
+   "base": "c59203e051eb33d9e84c66a7368729644d0f5209",
+   "head": "c3bb59d078a023153c6ea0c9a93e535b48f2557d",
+   "merge_base": "4bcaa515c936d4cadd1ca2aba05f513b45622ae5",
+   "title": "Fix etcd3 watcher flake",
+   "same_tree": true
+  },
+  {
+   "merge": "59d65dad343a451ff1109b040d333c9e3bc41ee6",
+   "pr": 134945,
+   "kind": "merge",
+   "base": "50b4bcbab5cbb7a069c16792ee081e64640d4cc6",
+   "head": "024382658b680b99dc7c05323789b3173f3bd1b2",
+   "merge_base": "5e2ad84f6701a89fb9598fbcef46738f09fac386",
+   "title": "pkg/controller: Improve goroutine management (part 2)",
+   "same_tree": true
+  },
+  {
+   "merge": "fb7cf88e48beb80c7ff371b2c452c7e0cb15287c",
+   "pr": 141962,
+   "kind": "merge",
+   "base": "31a3da5b3128694734d6c13f2a2b3802ed55f5be",
+   "head": "d7bf3eeb330be4e9edfd880e7538eb7c53e184e1",
+   "merge_base": "1aed8c30340613c919f334f190f170c5dde7de79",
+   "title": "e2e logcheck: avoid thundering herd problem",
+   "same_tree": true
+  },
+  {
+   "merge": "d0bd636b3e3c1ea7e7d732cb2c20616b0052829c",
+   "pr": 137531,
+   "kind": "merge",
+   "base": "090693bd79c405df9122179f5e399adf77b8c023",
+   "head": "1f2b70a043ec27f19b5f294b55a4fad24a0ffe2a",
+   "merge_base": "dfbe79674a33c47c1f0fd7b75882314f6db5e136",
+   "title": "Lint: Use modernize/rangeint in `test/{e2e,e2e_node,images,soak}`",
+   "same_tree": true
+  },
+  {
+   "merge": "ccd2b4e8a719dabe8605b1e6b2e74bb5352696e1",
+   "pr": 129101,
+   "kind": "merge",
+   "base": "8a5cf7b66f4bf8c76c4a78e249ee7c21f7d7403e",
+   "head": "0e55e47cff18d8dfed649aba5b8b454c2dfac202",
+   "merge_base": "a38edf3a4785d1c0d668bdf71f85aeb8b8cf9f64",
+   "title": "Adjust the log level of the FilterActivePods method",
+   "same_tree": true
+  },
+  {
+   "merge": "57144b592ddabb9638ab4027fd4782eb30c5a75f",
+   "pr": 137001,
+   "kind": "merge",
+   "base": "6c300757e80934ef07ed29a2fbf5e6db55e3005b",
+   "head": "d5e87fe5c7bba33d2129780481a92e98378713b9",
+   "merge_base": "04d82d95fa3c245906e0f9dfe062b4a9c0dd2048",
+   "title": "fix: remove duplicate SSH execution in masterExec function",
+   "same_tree": true
+  },
+  {
+   "merge": "ac968f40def37869475cecb65cbeef6f0e371928",
+   "pr": 143261,
+   "kind": "merge",
+   "base": "b3b65799be11c6bd1103bc393b3c49a92f82f093",
+   "head": "7c910a663eb5d607da28c6821c59193340de06bd",
+   "merge_base": "c7c3571e83e48b1edd1a0e50ac229654aa7c50fd",
+   "title": "InterPodAffinity: handle namespaceSelector in assigned-pod queueing hints",
+   "same_tree": true
+  },
+  {
+   "merge": "7f7deb8c7ffac552e0a7dea80075b41c2e24a61e",
+   "pr": 136578,
+   "kind": "merge",
+   "base": "f2b4e9f9c56ae510a5f291bc850faf3cf650f7c0",
+   "head": "ee926bc113f5b6708afbe06c4e7e0008eebf65ce",
+   "merge_base": "c70b61069d831047f6033be6f0e685111a811743",
+   "title": "docs: Add comprehensive overview of Kubernetes Code Generator",
+   "same_tree": true
+  },
+  {
+   "merge": "9ac30b9c2925e791e10e3e1a6fb2bbcd74abf50c",
+   "pr": 143466,
+   "kind": "merge",
+   "base": "8fa5e0bf67d755c959e89714f12aff3bd7975e94",
+   "head": "8ef65551ac9fc99a9eaec613982612b0f44ae68e",
+   "merge_base": "4fc327fb3a0854a9946923b9133b6e260f9d5fea",
+   "title": "Bump golang/glog to v1.2.5 in hack/tools",
+   "same_tree": true
+  },
+  {
+   "merge": "3f1255dd5fc332de16e920c3b92168002841e545",
+   "pr": 134913,
+   "kind": "merge",
+   "base": "4f3a08592be1c8706d1a084e93c2236e1fe76b41",
+   "head": "bda0e6a83c5e8f5bd6ffdc22c8034498ed38fecc",
+   "merge_base": "7415b9a979c8774dd10d386e0fab811e29ec8a7c",
+   "title": "Drop support for discoveryv1beta1.EndpointSlice in kubectl",
+   "same_tree": true
+  },
+  {
+   "merge": "aad87f2ee9761326850347f29c034c451117737d",
+   "pr": 130388,
+   "kind": "merge",
+   "base": "d496b6c49c14c48c745484257acc8926ffebe83f",
+   "head": "c8111709e564d171b23698b3cad0f86e9733ec43",
+   "merge_base": "803e9d64952407981b3815b1d749cc96a39ba3c6",
+   "title": "Add an error matcher, convert 2 tests",
+   "same_tree": true
+  },
+  {
+   "merge": "758ef0ffbce5cbca7a893d839dde892d79c2738f",
+   "pr": 136108,
+   "kind": "merge",
+   "base": "25b452b97191c596ad8d6161bb7e556259e6cc8d",
+   "head": "f8a0c80ed81711f6add7a765d22b56d2d41ac522",
+   "merge_base": "b54554b72d5a7ccff052da0a8b6b462d40d3919f",
+   "title": "dependencies: ginkgo v2.27.4, gomega v1.39.0",
+   "same_tree": true
+  },
+  {
+   "merge": "289ca7eb1ce062133121cb10a70e014394c99dd6",
+   "pr": 143512,
+   "kind": "merge",
+   "base": "9151c220ed6103c378e98d10056a13ed733e8ac3",
+   "head": "b09fdd9b62729fc59bc0cda70a4346e8f52ff4e9",
+   "merge_base": "80db1bf02d035de700a8db8d7969669f31238d5f",
+   "title": "scheduler: use contextual logging APIs",
+   "same_tree": true
+  }
+ ],
+ "skipped": []
+}
