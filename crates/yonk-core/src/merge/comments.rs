@@ -25,6 +25,12 @@
 //! class's closer and another as a unit, and with a comment at the end of the
 //! file ([`tail`]), which is never split off. [`unsafe_to_fold`] finds those
 //! places, and the line merge decides the file.
+//!
+//! The line merge can be wrong too: where comments look alike
+//! ([`look_alike`]), a diff can pair one with the other and cleanly put an
+//! addition on the wrong side of it. `git merge` does the same, so its
+//! agreement proves nothing. [`misplaced`] checks the clean text itself, and
+//! the file conflicts when it fails.
 
 use super::{CLASS_END, HEADER, TRAILER};
 use crate::line::{diff_hunks, DiffAlgorithm};
@@ -423,6 +429,82 @@ pub(super) fn look_alike(versions: [&str; 3], openers: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// The blank-line separated paragraphs of one text, by what they read: the
+/// positions of each one's copies, in order. The flag tells a stand-alone
+/// comment from code, whose keys can be equal (an indented comment).
+type Places = HashMap<(bool, String), Vec<usize>>;
+
+fn places(text: &str, openers: &[&str]) -> Places {
+    let mut out = Places::new();
+    for (at, p) in host_paragraphs(text).into_iter().enumerate() {
+        let comment = openers.iter().any(|o| p.starts_with(o)) && only_comments(p, openers);
+        out.entry((comment, key(p))).or_default().push(at);
+    }
+    out
+}
+
+/// Whether `merged`, a clean merge of `versions` (base, ours, theirs) whose
+/// comments look alike ([`look_alike`]), has something in the wrong place
+/// (bead yonk-nrtxs). Always `false` when none do. Any of these is wrong:
+///
+/// - A paragraph only one side added has another number of copies of a
+///   comment above it than on that side. Only comments with as many copies as
+///   that side has are compared, and only if unique there or not added or
+///   removed by the other side, whose copies may rightly land above the
+///   addition.
+/// - A comment has another number of copies than the side that changed that
+///   number (both sides changing it proves nothing).
+/// - Code one side deleted, and the other kept as often as base, is back.
+///
+/// Code that got lost is not checked for: two edits merged inside one
+/// paragraph look the same. A correct merge can fail this check (a comment
+/// the other side moved across an addition), which costs a conflict.
+pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> bool {
+    if !look_alike(versions, openers) {
+        return false;
+    }
+    let [base, ours, theirs] = versions.map(|v| places(v, openers));
+    let merged = places(merged, openers);
+    let count = |v: &Places, k: &(bool, String)| v.get(k).map_or(0, Vec::len);
+    let recounted = base
+        .keys()
+        .chain(ours.keys())
+        .chain(theirs.keys())
+        .any(|k| {
+            let [nb, no, nt, n] = [&base, &ours, &theirs, &merged].map(|v| count(v, k));
+            if k.0 {
+                (no == nb && n != nt) || (nt == nb && n != no)
+            } else {
+                n > 0 && nb > 0 && ((no == 0 && nt == nb) || (nt == 0 && no == nb))
+            }
+        });
+    recounted
+        || [(&ours, &theirs), (&theirs, &ours)]
+            .into_iter()
+            .any(|(side, other)| {
+                let comments: Vec<_> = side
+                    .iter()
+                    .filter(|(k, at)| {
+                        k.0 && count(&merged, k) == at.len()
+                            && (at.len() == 1 || count(&base, k) == count(other, k))
+                    })
+                    .filter_map(|(k, at)| Some((at, merged.get(k)?)))
+                    .collect();
+                side.iter().any(|(k, at)| {
+                    if base.contains_key(k) || other.contains_key(k) {
+                        return false;
+                    }
+                    let (&[was], Some(&[is])) = (&at[..], merged.get(k).map(|v| &v[..])) else {
+                        return false;
+                    };
+                    let above = |v: &[usize], x: usize| v.partition_point(|&c| c < x);
+                    comments
+                        .iter()
+                        .any(|(in_side, in_merged)| above(in_side, was) != above(in_merged, is))
+                })
+            })
 }
 
 /// Whether every line of the paragraph `text` is a comment.
@@ -1513,6 +1595,152 @@ mod merge_tests {
     fn look_alike_file(path: &str, items: &str) -> String {
         let second = if path.ends_with(".py") { "# " } else { "// " };
         file(path, items).replace("' ----", &format!(" ----\n{second}shared"))
+    }
+
+    #[test]
+    fn misplaced_finds_what_a_clean_merge_put_in_the_wrong_place() {
+        // (name, base, ours, theirs, merged, want), as `file` reads them.
+        let cases = [
+            (
+                "added between equal comments, landed above",
+                ["a X X b", "a o X p X q b", "a X t X b"],
+                "a o t X p X q b",
+                true,
+            ),
+            (
+                "a comment added between equal comments, landed above",
+                ["a X X b", "a o X p X q b", "a X Z X b"],
+                "a o Z X p X q b",
+                true,
+            ),
+            (
+                "same, right",
+                ["a X X b", "a o X X b", "a X t X b"],
+                "a o X t X b",
+                false,
+            ),
+            (
+                "moved across a unique comment",
+                ["a X X' b", "a o X Y b", "a X t X' b"],
+                "a o t X Y b",
+                true,
+            ),
+            (
+                "comment came back",
+                ["a X X' b", "a X b", "a X X' t b"],
+                "a X X' t b",
+                true,
+            ),
+            (
+                "comment lost",
+                ["a X X b", "a c X X b", "a X X X b"],
+                "a c X X b",
+                true,
+            ),
+            (
+                "both changed the count",
+                ["a X X b", "a X b", "a X X X b"],
+                "a X X b",
+                false,
+            ),
+            (
+                "deleted code came back",
+                ["a X c X b", "a X X b", "a X c X d b"],
+                "a X c X d b",
+                true,
+            ),
+            (
+                "deleted code stayed away",
+                ["a X c X b", "a X X b", "a X c X d b"],
+                "a X X d b",
+                false,
+            ),
+            (
+                "each side beside its own copy",
+                ["a X b X c", "a X d b X c", "a e X b X c"],
+                "a e X d b X c",
+                false,
+            ),
+            (
+                "unique comments are not checked",
+                ["a X b", "a X o b", "t a X b"],
+                "t a o X b",
+                false,
+            ),
+            ("empty", ["", "", ""], "", false),
+        ];
+        for path in ["f.ts", "f.py"] {
+            let openers = if path == "f.py" {
+                &["#"][..]
+            } else {
+                &["//", "/*", "*"]
+            };
+            for (name, versions, merged, want) in cases {
+                let text = |items: &str| look_alike_file(path, items);
+                let [b, o, t] = versions.map(text);
+                let m = text(merged);
+                for (o, t) in [(&o, &t), (&t, &o)] {
+                    assert_eq!(
+                        super::misplaced([&b, o, t], &m, openers),
+                        want,
+                        "{path} {name}"
+                    );
+                    // Line endings don't matter, not even mixed ones.
+                    let crlf = m.replace('\n', "\r\n");
+                    assert_eq!(
+                        super::misplaced([&b, o, t], &crlf, openers),
+                        want,
+                        "{path} {name}"
+                    );
+                }
+            }
+        }
+        assert!(!super::misplaced([""; 3], "", &["#"]));
+    }
+
+    #[test]
+    fn a_misplaced_addition_conflicts_where_git_is_clean() {
+        for path in ["f.ts", "f.py"] {
+            let [base, x, y] =
+                ["a X X b", "a o X p X q b", "a X t X b"].map(|items| file(path, items));
+            for (o, t) in [(&x, &y), (&y, &x)] {
+                // `git merge` is clean, and wrong.
+                assert!(git(DiffAlgorithm::Histogram, [&base, o, t]).is_some());
+                let r = report(path, &base, o, t);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
+                assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
+                assert_eq!((r.entities, r.line_conflicts), (None, Some(0)));
+                assert_eq!((r.breaks, r.refused_clean), (0, true));
+            }
+        }
+    }
+
+    #[test]
+    fn a_misplaced_addition_conflicts_in_the_early_fallbacks_too() {
+        for (path, broken) in [("f.ts", "\nfunction (\n"), ("f.py", "\ndef (\n")] {
+            let files = ["a X X b", "a o X p X q b", "a X t X b"].map(|items| file(path, items));
+            let syntax = files.each_ref().map(|f| format!("{f}{broken}"));
+            // This fallback runs only the diff it is given, and Myers conflicts.
+            let small = MergeOptions {
+                max_file_bytes: 8,
+                line: crate::line::MergeOptions {
+                    diff_algorithm: DiffAlgorithm::Histogram,
+                    ..Default::default()
+                },
+            };
+            for ([base, x, y], opts, reason) in [
+                (&syntax, MergeOptions::default(), FallbackReason::ParseError),
+                (&files, small, FallbackReason::TooLarge),
+            ] {
+                for (o, t) in [(x, y), (y, x)] {
+                    assert!(git(DiffAlgorithm::Histogram, [base, o, t]).is_some());
+                    let r = merge_files_report(Path::new(path), base, o, t, &opts).unwrap();
+                    assert!(r.outcome.conflicts() > 0, "{path} {r:?}");
+                    assert_eq!(r.strategy, MergeStrategy::Line(reason));
+                    assert_eq!((r.line_conflicts, r.refused_clean), (Some(0), true));
+                }
+            }
+        }
     }
 
     #[test]
