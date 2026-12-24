@@ -25,6 +25,10 @@
 //! way but never entry by entry with conflicts: unless every base key survives
 //! on both sides, no entry changed two ways and the type is the same in all
 //! versions (`go_provable`), [`merge`] returns `None`.
+//! gofmt pads the values of neighbouring entries to one column, so a new key
+//! can re-pad the entries around it: padding after a key's colon is not a
+//! change (`same_code`), and the merge is padded anew if both sides were
+//! padded that way (`go_realign`).
 //! Unkeyed elements, slices and arrays never qualify, since position carries
 //! meaning there. Map keys that aren't literals may hold one value under two
 //! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
@@ -391,6 +395,7 @@ fn plain_int(text: &str) -> bool {
 /// type everywhere (a new type may not fit the other side's new entry), every
 /// base key kept on both sides (else a rename reads as a delete and an add),
 /// no base entry changed two ways, and a key both sides added added alike.
+/// The padding gofmt puts after a key's colon is not a change.
 ///
 /// Keys that may be equal under two names need more, as the order of their
 /// entries decides which one wins: at most one side may have changed the
@@ -418,16 +423,138 @@ fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
             same_keys(o, b) || same_keys(t, b) || same_keys(o, t)
         }
     };
+    let same = |x: &str, y: &str| same_code(Language::Go, x, y);
     order_is_safe
         && b.pre == o.pre
         && b.pre == t.pre
         && bt.iter().all(|(k, base)| {
-            matches!((ot.get(k), tt.get(k)), (Some(x), Some(y)) if merge3(base, x, y).is_some())
+            matches!((ot.get(k), tt.get(k)), (Some(x), Some(y))
+                if same(x, y) || same(base, x) || same(base, y))
         })
         && ot
             .iter()
             .filter(|(k, _)| !bt.contains_key(*k))
-            .all(|(k, x)| tt.get(k).map_or(true, |y| x == y))
+            .all(|(k, x)| tt.get(k).map_or(true, |y| same(x, y)))
+}
+
+/// The key, the padding after its colon and the value of a Go entry with a
+/// plain key ([`go_key`]), byte for byte. `None` if the key isn't directly
+/// followed by its colon.
+fn go_split(text: &str) -> Option<(&str, &str, &str)> {
+    let end = match text.strip_prefix('"') {
+        // A plain key has no escapes, so the next quote closes it.
+        Some(rest) => rest.find('"')? + 2,
+        None => text.find(':')?,
+    };
+    let (key, rest) = (text.get(..end)?, text.get(end..)?.strip_prefix(':')?);
+    // A comment before the colon may hold a colon of its own.
+    if !key.starts_with('"') && key.contains(|c: char| c.is_whitespace() || c == '/') {
+        return None;
+    }
+    let value = rest.trim_start_matches([' ', '\t']);
+    let gap = rest.get(..rest.len() - value.len())?;
+    Some((key, gap, value))
+}
+
+/// How many spaces gofmt puts after the colon of each entry, given as its
+/// lead and text; `None` for an entry it doesn't align. Entries on
+/// consecutive lines, one line each, align their values; a blank line or an
+/// entry over several lines ends such a run. `None` for the whole literal if
+/// a key is so long that gofmt also compares the lengths of the keys.
+fn go_pads(entries: &[(&str, &str)]) -> Option<Vec<Option<usize>>> {
+    /// gofmt's `smallSize`, in bytes.
+    const SMALL_KEY: usize = 40;
+    let mut pads = vec![None; entries.len()];
+    // The entries of the current run, with the widths of their keys.
+    let mut run: Vec<(usize, usize)> = Vec::new();
+    let mut close = |run: &mut Vec<(usize, usize)>| {
+        let widest = run.iter().map(|&(_, w)| w).max().unwrap_or(0);
+        for (i, width) in run.drain(..) {
+            if let Some(pad) = pads.get_mut(i) {
+                *pad = Some(widest - width + 1);
+            }
+        }
+    };
+    for (i, &(lead, text)) in entries.iter().enumerate() {
+        let key = go_split(text).map(|(key, ..)| key);
+        if key.is_some_and(|k| k.len() > SMALL_KEY) {
+            return None;
+        }
+        let lines = lead.matches('\n').count();
+        let aligned = key.filter(|_| lines > 0 && !text.contains('\n'));
+        if aligned.is_none() || lines > 1 {
+            close(&mut run);
+        }
+        if let Some(key) = aligned {
+            run.push((i, key.chars().count()));
+        }
+    }
+    close(&mut run);
+    Some(pads)
+}
+
+/// Whether `lit` is padded the way gofmt pads it.
+fn go_aligned(lit: &Literal) -> bool {
+    let entries: Vec<_> = lit.items.iter().map(|i| (i.lead, i.text)).collect();
+    go_pads(&entries).is_some_and(|pads| {
+        entries.iter().zip(pads).all(|(&(_, text), pad)| {
+            let gap = go_split(text).map(|(_, gap, _)| gap);
+            pad.map_or(true, |n| gap.is_some_and(|gap| is_pad(gap, n)))
+        })
+    })
+}
+
+fn is_pad(gap: &str, n: usize) -> bool {
+    gap.len() == n && gap.bytes().all(|b| b == b' ')
+}
+
+/// Pads the merged entries `out` the way gofmt would, if both sides were
+/// padded that way. `head` and `default` are the leads [`render`] uses. Does
+/// nothing if an entry no side touched would change: `untouched_lines_kept`
+/// rejects such a merge.
+fn go_realign([b, o, t]: [&Literal; 3], head: &str, default: &str, out: &mut [Out]) {
+    if !go_aligned(o) || !go_aligned(t) {
+        return;
+    }
+    let mut entries = Vec::with_capacity(out.len());
+    for (i, e) in out.iter().enumerate() {
+        let Out::Clean(p) = e else { return };
+        let lead = if i == 0 {
+            head
+        } else {
+            p.lead.unwrap_or(default)
+        };
+        entries.push((lead, p.text.as_ref()));
+    }
+    let Some(pads) = go_pads(&entries) else {
+        return;
+    };
+    let mut padded = Vec::new();
+    for (i, (&(_, text), pad)) in entries.iter().zip(pads).enumerate() {
+        let (Some(n), Some((key, gap, value))) = (pad, go_split(text)) else {
+            continue;
+        };
+        if is_pad(gap, n) {
+            continue;
+        }
+        padded.push((i, format!("{key}:{:n$}{value}", "")));
+    }
+    if padded.is_empty() {
+        return;
+    }
+    let texts = [b, o, t].map(|l| -> HashSet<&str> { l.items.iter().map(|i| i.text).collect() });
+    if padded.iter().any(|(i, _)| {
+        entries
+            .get(*i)
+            .is_some_and(|(_, text)| texts.iter().all(|side| side.contains(text)))
+    }) {
+        return;
+    }
+    for (i, text) in padded {
+        if let Some(Out::Clean(p)) = out.get_mut(i) {
+            p.text = Cow::Owned(text);
+        }
+    }
 }
 
 /// The normalised key of an object entry, if it is plain: `a`, `"a"` and
@@ -589,8 +716,14 @@ fn resolve(merged: &str, keep: char) -> String {
     out
 }
 
-/// Whether two entries differ at most in layout.
+/// Whether two entries differ at most in layout; in Go, at most in the
+/// padding after the key's colon.
 fn same_code(lang: Language, a: &str, b: &str) -> bool {
+    if lang == Language::Go {
+        return a == b
+            || matches!((go_split(a), go_split(b)), (Some((k, _, v)), Some((l, _, w)))
+                if k == l && v == w);
+    }
     let [x, y] = [a, b].map(|entry| assignment(lang, &format!("{{{entry}}}")));
     matches!(
         (scan(lang, &x), scan(lang, &y)),
@@ -686,6 +819,10 @@ fn merge_plain<'a>(
             out.extend(os.map(Out::Clean));
         } else if unchanged(ot) {
             out.extend(ts.map(Out::Clean));
+        } else if matches!((ot, tt), (Some(x), Some(y)) if lang == Language::Go && same_code(lang, x, y))
+        {
+            // The same edit, padded differently.
+            out.extend(os.map(Out::Clean));
         } else if let (Some(mut at), Some(ov), Some(tv)) = (os.clone(), ot, tt) {
             // Both changed the entry: merge its lines (a nested value edited
             // in different places), or conflict on it.
@@ -708,6 +845,9 @@ fn merge_plain<'a>(
         .iter()
         .find_map(|l| l.items.get(1).map(|it| it.lead))
         .unwrap_or(if head.contains('\n') { head } else { " " });
+    if lang == Language::Go {
+        go_realign([&b, &o, &t], head, default, &mut out);
+    }
     let text = render(pre, head, tail, post, default, &out, opts)?;
     let conflicts = out
         .iter()
