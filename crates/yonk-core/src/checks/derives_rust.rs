@@ -28,7 +28,8 @@
 //! - a trait that another attribute of the merged struct names, such as a
 //!   `cfg_attr` that derives it too;
 //! - a trait that the merge implements by hand for `P`, or may: in a macro
-//!   that names `P`, or through an alias of `P`. For `Default`, also any other
+//!   that names `P` (but for a [value macro](VALUE_MACROS) in a function), or
+//!   through an alias of `P`. For `Default`, also any other
 //!   `default` function that `P::default()` may call;
 //! - a trait name that the merge defines, or imports from outside `std`
 //!   (`use derive_more::Debug`);
@@ -70,6 +71,30 @@ const TRAITS: [&str; 9] = [
     "PartialOrd",
 ];
 const DEFAULT: &str = "Default";
+/// Macros of the standard library that can't implement a trait. Any other
+/// macro may, even when it is called in a function.
+const VALUE_MACROS: [&str; 20] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
 const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -439,8 +464,11 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Structs) -> Option<(
                 }
             }
             "macro_definition" => keep_named(dropped, text(node, src).unwrap_or_default()),
-            "macro_invocation" if !in_block(node) => {
-                keep_named(dropped, text(node, src).unwrap_or_default());
+            "macro_invocation" => {
+                let value = named(node, "macro").is_some_and(|m| VALUE_MACROS.contains(&m));
+                if !(value && in_block(node)) {
+                    keep_named(dropped, text(node, src).unwrap_or_default());
+                }
             }
             "use_declaration" => {
                 let path = field_text(node, "argument", src).unwrap_or_default();

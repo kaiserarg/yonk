@@ -238,9 +238,15 @@ fn one_file_without_a_path_is_reported() {
     let derive = "`#[derive(Default)]` on `W`, which has a `P` field";
     for (added, what) in [
         ("fn b() -> P {\n    P::default()\n}\n", CALL),
-        ("fn b() -> P {\n    P { x: 1, ..Default::default() }\n}\n", REST),
+        (
+            "fn b() -> P {\n    P { x: 1, ..Default::default() }\n}\n",
+            REST,
+        ),
         ("#[derive(Default)]\nstruct W {\n    p: P,\n}\n", derive),
-        ("mod tests {\n    use super::*;\n\n    fn b() -> P {\n        P::default()\n    }\n}\n", CALL),
+        (
+            "mod tests {\n    use super::*;\n\n    fn b() -> P {\n        P::default()\n    }\n}\n",
+            CALL,
+        ),
     ] {
         let f = one_file(added);
         assert_parses(added, std::slice::from_ref(&f));
@@ -264,7 +270,11 @@ const IMPL: &str = "impl Default for P {
 
 #[test]
 fn a_hand_written_impl_anywhere_is_not_reported() {
-    let own = edited(STRUCT, STRUCT, &format!("{}\n{IMPL}", STRUCT.replace(", Default", "")));
+    let own = edited(
+        STRUCT,
+        STRUCT,
+        &format!("{}\n{IMPL}", STRUCT.replace(", Default", "")),
+    );
     let elsewhere = format!("use crate::a::P;\n\n{IMPL}");
     let third = file("src/c.rs", "", &elsewhere, "");
     let full = IMPL.replace("Default for P", "std::default::Default for crate::a::P");
@@ -272,7 +282,10 @@ fn a_hand_written_impl_anywhere_is_not_reported() {
         ("in its file", vec![own, new("src/b.rs", USE)]),
         ("in the using file", used(&format!("{USE}\n{IMPL}"))),
         ("in a third file", [used(USE), vec![third]].concat()),
-        ("full paths", [used(USE), vec![new("src/c.rs", &full)]].concat()),
+        (
+            "full paths",
+            [used(USE), vec![new("src/c.rs", &full)]].concat(),
+        ),
     ]);
 }
 
@@ -287,7 +300,10 @@ fn another_default_function_is_not_reported() {
     no_finding(vec![
         ("inherent", vec![own, new("src/b.rs", USE)]),
         ("inherent, in base", beside(inherent)),
-        ("a trait's", beside("pub trait D {\n    fn default() -> i32 {\n        1\n    }\n}\n")),
+        (
+            "a trait's",
+            beside("pub trait D {\n    fn default() -> i32 {\n        1\n    }\n}\n"),
+        ),
         ("macro in an impl", beside("impl P {\n    make! {}\n}\n")),
     ]);
 }
@@ -300,13 +316,22 @@ fn derives_under_cfg_attr_are_not_reported() {
         "#[derive(Clone, Default)]\n",
         &format!("#[derive(Clone)]\n{cfg}"),
     );
-    let only_cfg = STRUCT.replace("#[derive(Clone, Default)]\n", &format!("#[derive(Clone)]\n{cfg}"));
+    let only_cfg = STRUCT.replace(
+        "#[derive(Clone, Default)]\n",
+        &format!("#[derive(Clone)]\n{cfg}"),
+    );
     let both = STRUCT.replace("pub struct", &format!("{cfg}pub struct"));
     let user = format!("use crate::a::P;\n\n{cfg}pub struct W {{\n    p: P,\n}}\n");
     no_finding(vec![
         ("moved there", vec![moved, new("src/b.rs", USE)]),
-        ("removed there", vec![edited(&only_cfg, cfg, ""), new("src/b.rs", USE)]),
-        ("in both forms", vec![edited(&both, ", Default", ""), new("src/b.rs", USE)]),
+        (
+            "removed there",
+            vec![edited(&only_cfg, cfg, ""), new("src/b.rs", USE)],
+        ),
+        (
+            "in both forms",
+            vec![edited(&both, ", Default", ""), new("src/b.rs", USE)],
+        ),
         ("on the new struct", used(&user)),
     ]);
 }
@@ -323,12 +348,31 @@ fn a_trait_that_may_come_from_elsewhere_is_not_reported() {
         ("SmartDefault", vec![smart, new("src/b.rs", USE)]),
         ("derivative", vec![derivative, new("src/b.rs", USE)]),
         ("macro call", beside("impl_default!(P);\n")),
-        ("macro", beside("macro_rules! d {\n    () => {\n        impl Default for P {}\n    };\n}\n")),
+        (
+            "macro call in a function",
+            beside("fn f() {\n    impl_default!(P);\n}\n"),
+        ),
+        (
+            "macro",
+            beside("macro_rules! d {\n    () => {\n        impl Default for P {}\n    };\n}\n"),
+        ),
         ("alias", beside("pub type Q = P;\n")),
-        ("import alias", [used(USE), vec![same("src/c.rs", "use crate::a::P as Q;\n")]].concat()),
+        (
+            "import alias",
+            [used(USE), vec![same("src/c.rs", "use crate::a::P as Q;\n")]].concat(),
+        ),
         ("own trait", beside("pub trait Default {}\n")),
-        ("derive_more", vec![edited(&debug, ", Debug", ""), new("src/b.rs", import)]),
+        (
+            "derive_more",
+            vec![edited(&debug, ", Debug", ""), new("src/b.rs", import)],
+        ),
     ]);
+}
+
+#[test]
+fn a_std_macro_in_a_function_does_not_hide_the_use() {
+    let files = beside("fn f(p: &P) {\n    println!(\"{}\", P::NAME);\n}\n");
+    assert_found("println", &files, "Default", CALL);
 }
 
 #[test]
@@ -368,16 +412,43 @@ fn another_type_of_that_name_is_not_reported() {
 fn a_field_that_may_not_need_the_trait_is_not_reported() {
     let user = |item: &str| used(&format!("use crate::a::P;\n\n{item}"));
     no_finding(vec![
-        ("Option", user("#[derive(Default)]\npub struct W {\n    p: Option<P>,\n}\n")),
-        ("Option, tuple", user("#[derive(Default)]\npub struct W(Option<P>);\n")),
-        ("attribute", user("#[derive(Default)]\npub struct W {\n    #[skip]\n    p: P,\n}\n")),
-        ("attribute, tuple", user("#[derive(Default)]\npub struct W(#[skip] P);\n")),
-        ("struct attribute", user("#[derive(Default)]\n#[change]\npub struct W(P);\n")),
-        ("cfg", user("#[derive(Default)]\n#[cfg(unix)]\npub struct W(P);\n")),
-        ("another trait", user("#[derive(Debug)]\npub struct W {\n    p: P,\n}\n")),
+        (
+            "Option",
+            user("#[derive(Default)]\npub struct W {\n    p: Option<P>,\n}\n"),
+        ),
+        (
+            "Option, tuple",
+            user("#[derive(Default)]\npub struct W(Option<P>);\n"),
+        ),
+        (
+            "attribute",
+            user("#[derive(Default)]\npub struct W {\n    #[skip]\n    p: P,\n}\n"),
+        ),
+        (
+            "attribute, tuple",
+            user("#[derive(Default)]\npub struct W(#[skip] P);\n"),
+        ),
+        (
+            "struct attribute",
+            user("#[derive(Default)]\n#[change]\npub struct W(P);\n"),
+        ),
+        (
+            "cfg",
+            user("#[derive(Default)]\n#[cfg(unix)]\npub struct W(P);\n"),
+        ),
+        (
+            "another trait",
+            user("#[derive(Debug)]\npub struct W {\n    p: P,\n}\n"),
+        ),
         ("no derive", user("pub struct W {\n    p: P,\n}\n")),
-        ("literal without a rest", user("fn b() -> P {\n    P { x: 1 }\n}\n")),
-        ("literal of a P", user("fn b(p: P) -> P {\n    P { x: 1, ..p }\n}\n")),
+        (
+            "literal without a rest",
+            user("fn b() -> P {\n    P { x: 1 }\n}\n"),
+        ),
+        (
+            "literal of a P",
+            user("fn b(p: P) -> P {\n    P { x: 1, ..p }\n}\n"),
+        ),
         ("clone", user("fn b(p: P) -> P {\n    p.clone()\n}\n")),
     ]);
 
@@ -413,8 +484,14 @@ fn what_the_merge_did_not_break_is_not_reported() {
     let holder = "use crate::a::P;\n\n#[derive(Clone)]\npub struct W {\n    p: P,\n}\n";
     let no_clone = || edited(STRUCT, "Clone, ", "");
     no_finding(vec![
-        ("all on one side", vec![dropped(), file("src/b.rs", "", USE, "")]),
-        ("used there too", [used(USE), vec![on_removing(USE)]].concat()),
+        (
+            "all on one side",
+            vec![dropped(), file("src/b.rs", "", USE, "")],
+        ),
+        (
+            "used there too",
+            [used(USE), vec![on_removing(USE)]].concat(),
+        ),
         ("used in base", vec![dropped(), same("src/b.rs", USE)]),
         (
             "used in base, another added",
@@ -422,7 +499,11 @@ fn what_the_merge_did_not_break_is_not_reported() {
         ),
         (
             "an old enum",
-            vec![no_clone(), new("src/b.rs", holder), same("src/c.rs", clones)],
+            vec![
+                no_clone(),
+                new("src/b.rs", holder),
+                same("src/c.rs", clones),
+            ],
         ),
         ("both removed it", vec![both, new("src/b.rs", USE)]),
         ("never derived", vec![without, new("src/b.rs", USE)]),
