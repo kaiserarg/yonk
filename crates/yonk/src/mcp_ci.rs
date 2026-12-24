@@ -957,7 +957,7 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
                 } else {
                     facts.errors.push(format!(
                         "git reports a conflict on {path} that Yonk does not model (such as \
-                         a submodule against a directory, file modes, or a rename)"
+                         file modes, or a rename)"
                     ));
                 }
             }
@@ -1970,7 +1970,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_conflicts_only_git_sees_are_unknown() {
+    fn repo_submodule_against_a_directory_blocks() {
         // A submodule where the change has a directory.
         let r = Repo::forked(NOTES, &[("a/b", "x\n")], &[]);
         let id = r.git(&["rev-parse", "HEAD"]);
@@ -1978,8 +1978,9 @@ mod tests {
         r.git(&["update-index", "--add", "--cacheinfo", &link]);
         std::fs::create_dir(r.0.join("a")).unwrap();
         r.git(&["commit", "-q", "-m", "submodule"]);
-        let (_, d) = r.ask();
-        assert_eq!(top(&d), (Verdict::Unknown, Category::Conflict), "{d:#?}");
+        let (facts, d) = r.ask();
+        assert_eq!(top(&d), (Verdict::Blocked, Category::Conflict), "{d:#?}");
+        assert!(facts.merge.conflicts.contains("a"), "{facts:#?}");
     }
 
     #[test]
