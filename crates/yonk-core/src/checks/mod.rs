@@ -559,6 +559,8 @@ fn check_merge_budget(
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
+    // After `run`: it replaces what other checks said of the package's names.
+    package_moved_go::run(&known, &analyses, &context.go_modules, repo, &mut out);
     cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     workflow_needs::removed_needs(files, &mut out);
@@ -1488,7 +1490,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     moved_item_rust::run(files, opaque, &mut out);
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
-    package_moved_go::run(files, opaque, &mut out);
     proto_numbers::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
     receiver_go::run(files, opaque, &mut out);
