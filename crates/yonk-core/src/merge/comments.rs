@@ -34,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// Name prefix of a section-comment unit; the rest is its text.
-pub(super) const COMMENT: &str = "$comment:";
+pub(crate) const COMMENT: &str = "$comment:";
 
 /// The line-comment openers of `lang` that may start a section comment, or
 /// `None` for a language this split is not done for.
@@ -1427,6 +1427,56 @@ mod merge_tests {
                         "{path}: {b:?} {o:?} {t:?}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Theirs deletes `c` and adds a look-alike `u` above it, which the
+    /// matcher pairs as a rename that moved. Ours' addition after `c` stays
+    /// where ours put it instead of following `u` (bead yonk-7cm46). Git
+    /// gives the same texts.
+    #[test]
+    fn an_addition_stays_when_the_definition_before_it_looks_renamed_and_moved() {
+        // (base, ours, theirs, merged)
+        let cases = [
+            ("a X b c d", "a X b c o d", "X u a b d", "X u a b o d"),
+            ("a b c d", "a b c o d", "u a b d", "u a b o d"),
+            ("c e d", "c o e d", "e u d", "o e u d"),
+            ("a b c", "a b c o", "u a b", "u a b o"),
+            ("a b c d", "a b c o p d", "u a b d", "u a b o p d"),
+            ("a b c d", "a b c C{m} d", "u a b d", "u a b C{m} d"),
+            ("a b c d", "a b c Y o d", "u a b d", "u a b Y o d"),
+        ];
+        let mut wrong = Vec::new();
+        for path in ["f.ts", "f.py"] {
+            for (b, o, t, want) in cases {
+                for (o, t) in [(o, t), (t, o)] {
+                    let got = merge(path, &file(path, b), &file(path, o), &file(path, t));
+                    if got != MergeOutcome::Clean(file(path, want)) {
+                        wrong.push(format!("{path}: {b:?} {o:?} {t:?}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_addition_that_calls_the_definition_that_looks_renamed_conflicts() {
+        for (path, call) in [
+            ("f.ts", "function o() {\n  return c();\n}"),
+            ("f.py", "def o():\n    return c()"),
+        ] {
+            let plain = file(path, "o").trim_end().to_owned();
+            let ours = file(path, "a b c o d").replace(&plain, call);
+            assert!(ours.contains(call));
+            let (base, theirs) = (file(path, "a b c d"), file(path, "u a b d"));
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let got = merge(path, &base, o, t);
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{path}: {got:?}"
+                );
             }
         }
     }

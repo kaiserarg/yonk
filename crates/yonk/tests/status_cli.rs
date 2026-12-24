@@ -483,6 +483,34 @@ fn status_prints_a_path_with_control_characters_on_one_line() {
 
 #[cfg(unix)]
 #[test]
+fn status_and_diff_quote_paths_the_same() {
+    let r = Repo::new("quote-same");
+    r.write("src/x\ny.ts", TS);
+    r.write("src/old\nname.ts", &TS.replace("foo", "moved"));
+    r.commit("odd names");
+    let edited = TS.replace("return 1", "return 10");
+    r.write("src/a.ts", &edited);
+    r.write("src/x\ny.ts", &edited);
+    r.git(&["mv", "src/old\nname.ts", "src/new\tname.ts"]);
+    r.write("q\"\\\x1b.txt", "tmp\n");
+    r.git(&["add", "-A"]);
+
+    for args in [&["status"][..], &["diff", "--staged"]] {
+        let out = r.yonk(args);
+        for prefix in [
+            "M src/a.ts",
+            r#"M "src/x\ny.ts""#,
+            r#"R "src/new\tname.ts" <- "src/old\nname.ts""#,
+            r#"A "q\"\\\033.txt""#,
+        ] {
+            let n = out.lines().filter(|l| l.starts_with(prefix)).count();
+            assert_eq!(n, 1, "yonk {args:?}: {prefix}\n{out}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn status_compares_a_newline_path_with_head() {
     let r = Repo::new("newline-modified");
     r.write("src/x\ny.ts", TS);

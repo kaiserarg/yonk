@@ -14,6 +14,8 @@
 //! substring of the qualified name. A pattern containing `::` is matched
 //! against `path::name` instead; if it is a glob, also against the whole
 //! name, which can hold a `::` and a `*` itself (`describe('a::b*')`).
+//! A glob also matches a repeated definition (`Foo#2`: an overload, a
+//! property setter) by its name without the number.
 //! Matching ignores case, char by char. Exit codes: 0 at least one match,
 //! 1 none.
 
@@ -292,19 +294,29 @@ impl Matcher {
 
     fn matches(&self, path: &str, name: &str) -> bool {
         let full: Vec<char> = name.chars().map(fold).collect();
+        // ASCII, so as many chars as bytes, and without a `.` or `/`, so
+        // also the end of the last part.
+        let suffix = name.len() - unnumbered(name).len();
         if self.with_path {
             let mut text: Vec<char> = path.chars().chain("::".chars()).map(fold).collect();
             text.extend_from_slice(&full);
-            return self.test(&text) || (self.glob && self.test(&full));
+            return self.test_numbered(&text, suffix)
+                || (self.glob && self.test_numbered(&full, suffix));
         }
-        if self.test(&full) {
+        if self.test_numbered(&full, suffix) {
             return true;
         }
         // Globs also match the last name part: `inc*` finds `Counter.inc`.
         self.glob && {
             let last: Vec<char> = last_part(name).chars().map(fold).collect();
-            last.len() != full.len() && self.test(&last)
+            last.len() != full.len() && self.test_numbered(&last, suffix)
         }
+    }
+
+    /// [`Matcher::test`]; a glob may also match `text` without its last
+    /// `suffix` chars, the `#n` of a repeated definition.
+    fn test_numbered(&self, text: &[char], suffix: usize) -> bool {
+        self.test(text) || (self.glob && suffix > 0 && self.test(&text[..text.len() - suffix]))
     }
 
     fn test(&self, text: &[char]) -> bool {
@@ -330,6 +342,19 @@ fn fold(c: char) -> char {
 fn last_part(name: &str) -> &str {
     let tail = name.rsplit('/').next().unwrap_or(name);
     tail.rsplit('.').next().unwrap_or(tail)
+}
+
+/// `name` without the `#n` the parser numbers a repeated key with:
+/// `A.foo#2` -> `A.foo`. A private TS/JS member (`#x`) keeps its name.
+fn unnumbered(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((base, n))
+            if !base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            base
+        }
+        _ => name,
+    }
 }
 
 /// Whole-string glob match: `*` any run of chars, `?` one char.
@@ -410,6 +435,19 @@ mod tests {
             ("describe('a::b*')", "a.ts", "describe('a::b*')", true),
             ("*::add", "a.ts", "add", true),
             ("b.ts::*", "a.ts", "add", false),
+            // A glob also matches a repeated definition without its number.
+            ("F?o", "a.ts", "Foo#2", true),
+            ("f?o", "A.java", "A.foo#12", true),
+            ("A.f?o", "A.java", "A.foo#2", true),
+            ("*.java::A.f?o", "A.java", "A.foo#2", true),
+            ("describe('a::b*')", "a.ts", "describe('a::b*')#2", true),
+            ("f?o#2", "a.ts", "foo#2", true),
+            ("f?o#2", "a.ts", "foo", false),
+            ("foo#?", "a.ts", "foo#2", true),
+            ("f?o", "a.ts", "fooo#2", false),
+            ("f?o", "a.ts", "foo#x", false),
+            ("?", "a.ts", "C.#x", false),
+            ("foo#2", "a.ts", "foo", false),
         ];
         let wrong: Vec<_> = cases
             .iter()
@@ -456,6 +494,38 @@ mod tests {
         assert_eq!(find(".send(body)').it('a/b").len(), 1);
         assert_eq!(find("%2Esend").len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Overloads and property setters, keyed `name#2`, are found by a glob
+    /// for their name.
+    #[test]
+    fn globs_find_repeated_definitions() {
+        let dir = std::env::temp_dir().join(format!("yonk-find-repeated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let java = "class A {\n  void foo() {}\n  void foo(int x) {}\n}\n";
+        let py = "class C:\n    @property\n    def val(self):\n        return self._v\n\n    @val.setter\n    def val(self, v):\n        self._v = v\n";
+        std::fs::write(dir.join("A.java"), java).unwrap();
+        std::fs::write(dir.join("c.py"), py).unwrap();
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("A.java", "F?o", &["A.foo", "A.foo#2"]),
+            ("A.java", "A.f?o", &["A.foo", "A.foo#2"]),
+            ("A.java", "*.java::A.f?o", &["A.foo", "A.foo#2"]),
+            ("A.java", "f?o#2", &["A.foo#2"]),
+            ("A.java", "f?", &[]),
+            ("c.py", "v?l", &["C.val", "C.val#2"]),
+        ];
+        let got: Vec<Vec<String>> = cases
+            .iter()
+            .map(|(path, pat, _)| {
+                let mut hits = Vec::new();
+                search_file(&dir, path, &Matcher::new(pat), &mut hits);
+                hits.into_iter().map(|h| h.entity).collect()
+            })
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        for ((path, pat, want), got) in cases.iter().zip(&got) {
+            assert_eq!(got, want, "{pat} in {path}");
+        }
     }
 
     #[test]
@@ -554,12 +624,31 @@ mod property {
         name.rfind(['.', '/']).map_or(name, |at| &name[at + 1..])
     }
 
-    fn expected(pattern: &str, path: &str, name: &str) -> bool {
-        if pattern.contains("::") {
-            fits(pattern, &format!("{path}::{name}")) || (is_glob(pattern) && fits(pattern, name))
-        } else {
-            fits(pattern, name) || (is_glob(pattern) && fits(pattern, tail(name)))
+    /// `name` without a `#` and digits at its end, unless that is all of it.
+    fn bare(name: &str) -> &str {
+        let head = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        match head.strip_suffix('#') {
+            Some(base) if head != name && !base.is_empty() => base,
+            _ => name,
         }
+    }
+
+    fn expected(pattern: &str, path: &str, name: &str) -> bool {
+        // A glob may leave out the number of a repeated definition.
+        let names = [name, bare(name)];
+        let names = if is_glob(pattern) {
+            &names[..]
+        } else {
+            &names[..1]
+        };
+        names.iter().any(|name| {
+            if pattern.contains("::") {
+                fits(pattern, &format!("{path}::{name}"))
+                    || (is_glob(pattern) && fits(pattern, name))
+            } else {
+                fits(pattern, name) || (is_glob(pattern) && fits(pattern, tail(name)))
+            }
+        })
     }
 
     fn chars(s: &str) -> Vec<char> {
@@ -809,15 +898,19 @@ mod property {
     fn pattern() -> impl Strategy<Value = String> {
         const PIECES: &[&str] = &[
             "a", "A", "b", "é", "É", "σ", "Σ", "ς", "İ", "_", ".", "*", "*", "*", "?", "?", "::",
+            "#2",
         ];
         text_of(PIECES, 8)
     }
 
     fn name() -> impl Strategy<Value = String> {
         const PIECES: &[&str] = &[
-            "a", "A", "b", "B", "é", "É", "σ", "Σ", "ς", "İ", "_", ".", "/", "*", "?", "::",
+            "a", "A", "b", "B", "é", "É", "σ", "Σ", "ς", "İ", "_", ".", "/", "*", "?", "::", "#",
+            "2", "#2",
         ];
-        text_of(PIECES, 10)
+        // Half of them numbered, as a repeated definition is.
+        (text_of(PIECES, 10), any::<bool>())
+            .prop_map(|(name, again)| if again { name + "#2" } else { name })
     }
 
     /// A change to a real name that makes it a pattern.
@@ -1077,6 +1170,7 @@ mod property {
                         count(&format!("{ext} damaged, {what}"), 1);
                     }
                     let (path, w) = pick.get(&want);
+                    count("numbered name", usize::from(bare(&text) != text));
                     count("non-ASCII name", usize::from(!w.entity.is_ascii()));
                     for (p, path, name) in [
                         (&changes.apply(path, &w.entity), *path, &w.entity),
@@ -1088,7 +1182,8 @@ mod property {
                         if is_glob(p) {
                             let hit = Matcher::new(p).matches(path, name);
                             count(if hit { "glob hits" } else { "glob misses" }, 1);
-                            let last_only = hit && !p.contains("::") && !fits(p, name);
+                            let whole = fits(p, name) || fits(p, bare(name));
+                            let last_only = hit && !p.contains("::") && !whole;
                             count("last part only", usize::from(last_only));
                         }
                     }
@@ -1105,6 +1200,7 @@ mod property {
             ("last part only".to_string(), 10),
             ("path pattern".to_string(), 55),
             ("non-ASCII name".to_string(), 110),
+            ("numbered name".to_string(), 60),
             ("py nested member".to_string(), 300),
             ("java nested member".to_string(), 470),
         ];

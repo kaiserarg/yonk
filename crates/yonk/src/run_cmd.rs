@@ -14,7 +14,7 @@
 //!    runner), so a failure is never hidden.
 //!
 //! Runners are recognized from their output, not the command line
-//! ([`recognize`]): cargo test, pytest, go test, jest, vitest and
+//! ([`yonk_core::test_output`]): cargo test, pytest, go test, jest, vitest and
 //! `node --test` (TAP). An unknown runner prints its last `--tail` lines.
 //!
 //! The exit code is the command's own (128 + the signal if it was killed),
@@ -22,8 +22,6 @@
 //! `--json` prints one `yonk/run` document (`schemas/run.schema.json`)
 //! instead. The global `--budget`/`--cursor` page this output like any
 //! command's (each page re-runs the command).
-
-mod recognize;
 
 use std::fs::File;
 use std::io::Read;
@@ -34,10 +32,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
+use yonk_core::test_output::{self, Report};
 
 use crate::agent_out;
 use crate::json_out;
-use recognize::Report;
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
@@ -68,7 +66,7 @@ pub fn run(args: RunArgs) -> Result<ExitCode> {
     let code = exit_code(status);
     let text = agent_out::strip_ansi(&output);
     let lines: Vec<&str> = text.lines().collect();
-    let report = recognize::recognize(&lines, args.lines);
+    let report = test_output::recognize(&lines, args.lines);
     let summary = Summary::new(code, report, &lines, args.tail);
     if args.json {
         json_out::print(&json_out::stamp(
@@ -265,7 +263,7 @@ mod tests {
         let lines = ["ok  \tm/a\t0.1s", "ok  \tm/b\t0.1s"];
         let report = || Report {
             runner: "go",
-            packages: Some(recognize::Packages { ok: 2, failed: 0 }),
+            packages: Some(test_output::Packages { ok: 2, failed: 0 }),
             ..Report::default()
         };
         let s = Summary::new(0, Some(report()), &lines, 40);
@@ -285,7 +283,7 @@ mod tests {
         // A failed package with no failing test named (a build failure) keeps
         // the tail, even if the exit code were 0.
         let build = Report {
-            packages: Some(recognize::Packages { ok: 1, failed: 1 }),
+            packages: Some(test_output::Packages { ok: 1, failed: 1 }),
             ..report()
         };
         assert_eq!(Summary::new(0, Some(build), &lines, 40).tail.len(), 2);
