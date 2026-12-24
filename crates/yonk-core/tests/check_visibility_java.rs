@@ -200,6 +200,25 @@ fn a_static_call_is_reported() {
     assert_bead("K.run()", &[k, b("    void b() { K.run(); }")]);
 }
 
+/// Java reads `K` in `K.run()` as a field before it reads it as a class.
+#[test]
+fn a_static_import_that_may_bind_a_field_of_that_name_is_quiet() {
+    let text = K.replace("public void", "public static void");
+    let statics = narrowed("p/K.java", &text, "public static", "private static");
+    let importing = |import: &str, text: &str| {
+        let head = format!("package p;\n\nimport static {import};");
+        new("p/B.java", &text.replace("package p;", &head))
+    };
+    let call = B.replace("b(K k)", "b()").replace("k.run", "K.run");
+    no_finding(vec![
+        ("glob", vec![statics.clone(), importing("q.C.*", &call)]),
+        ("single", vec![statics.clone(), importing("q.C.K", &call)]),
+    ]);
+    assert_bead("another name", &[statics, importing("q.C.X", &call)]);
+    // A variable of the file hides any imported field.
+    assert_bead("variable", &[k(), importing("q.C.*", B)]);
+}
+
 #[test]
 fn package_private_is_reported_from_another_package() {
     let k = narrowed("p/K.java", K, PUBLIC, "void run()");

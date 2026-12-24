@@ -31,7 +31,8 @@
 //! constructors, chained receivers (`a.b().run()`), methods and fields of types
 //! with supertypes (which may inherit a visible one), types imported with `.*`,
 //! uses in a type that extends or implements anything the merge doesn't show,
-//! the JDK included, a member whose parameter types changed too, and a
+//! the JDK included, static calls (`K.run()`) in a file with an
+//! `import static a.B.*`, a member whose parameter types changed too, and a
 //! declaration whose line the narrowing side also changed before its name.
 //!
 //! # Cost
@@ -445,6 +446,9 @@ struct JavaFile<'a> {
     package: Option<&'a str>,
     /// Single imports: the simple name, the full path, whether it is static.
     imports: Vec<(&'a str, &'a str, bool)>,
+    /// Whether it has an `import static a.B.*`, which may bind a field of any
+    /// name.
+    static_glob: bool,
     type_params: HashSet<&'a str>,
     types: Vec<Type<'a>>,
     bindings: HashMap<&'a str, Vec<Binding<'a>>>,
@@ -535,8 +539,10 @@ impl<'a> JavaFile<'a> {
             "package_declaration" => self.package = Some(text(path(node)?, src)?),
             "import_declaration" => {
                 let is_static = children(node).iter().any(|c| c.kind() == "static");
-                let single = import(node, src).map(|(name, path)| (name, path, is_static));
-                self.imports.extend(single);
+                let single = import(node, src);
+                self.static_glob |= is_static && single.is_none();
+                self.imports
+                    .extend(single.map(|(name, path)| (name, path, is_static)));
             }
             "type_parameter" => {
                 let name = children(node)
@@ -1086,7 +1092,11 @@ impl<'a> Version<'a> {
             Receiver::This(x) => here.variable(x, u, true)?,
             Receiver::Name(x) if here.bindings.contains_key(x) => here.variable(x, u, false)?,
             // A static import may bind a field of that name.
-            Receiver::Name(x) if here.imports.iter().any(|i| i.0 == x && i.2) => return None,
+            Receiver::Name(x)
+                if here.static_glob || here.imports.iter().any(|i| i.0 == x && i.2) =>
+            {
+                return None
+            }
             Receiver::Name(x) => (x, u.at),
         };
         self.resolve(file, name, at, u.within)
