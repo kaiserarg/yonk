@@ -248,7 +248,7 @@ pub struct TreeFiles<'a> {
 }
 
 /// The `git` arguments that list every path of `rev`'s tree, NUL-terminated.
-pub fn list_tree_args(rev: &str) -> [&str; 7] {
+fn list_tree_args(rev: &str) -> [&str; 7] {
     [
         "ls-tree",
         "-r",
@@ -261,7 +261,7 @@ pub fn list_tree_args(rev: &str) -> [&str; 7] {
 }
 
 /// The paths in the output of [`list_tree_args`] whose file name is in `names`.
-pub fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
+fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
     tree.split_terminator('\0')
         .filter(|p| {
             let file = p.rsplit('/').next().unwrap_or(p);
