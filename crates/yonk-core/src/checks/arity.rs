@@ -56,11 +56,12 @@
 //!
 //! A finding needs all of these, so the name heuristic stays quiet on
 //! unrelated code: the signature is known in base, ours, theirs and the
-//! merged result; exactly one side changed it, and the merged result kept
-//! that side's version; every call to the name in base and in the unchanged
-//! side fits the old signature, and every call in the changing side fits the
-//! new one; and the merged file has more calls that fit the old signature
-//! but not the new one than the changing side had.
+//! merged result; exactly one side changed it (for Python functions that
+//! both changed, see below), and the merged result kept that side's version;
+//! every call to the name in base and in the unchanged side fits the old
+//! signature, and every call in the changing side fits the new one; and the
+//! merged file has more calls that fit the old signature but not the new one
+//! than the changing side had.
 //!
 //! Only TypeScript, JavaScript, Python, Go, Java and Rust are checked; other
 //! languages yield no findings. Definitions and calls in files outside the
@@ -184,6 +185,20 @@
 //! Each version of a file with such a call, or with a class of a chain, is
 //! read once ([`py_module_facts`]) and each class resolved once, so the cost
 //! is linear in the size of the files.
+//!
+//! # Python required parameters
+//!
+//! When both sides changed the parameters of a top-level Python function,
+//! neither signature is the merged one. [`python_required_mismatches`] then
+//! looks for a required parameter only one side added, and for calls the
+//! other side added that would fit the merged parameters without it, but
+//! don't fit them with it. Keyword arguments and keyword-only parameters
+//! count here. The four parameter lists must be known, without `*args` or
+//! `**kwargs`, and every call in base, ours and theirs must fit its own
+//! version. A call counts in the function's own file, or in one that imports
+//! it by `from M import name`, if the name can mean nothing else there
+//! ([`py_calls_to`]). Not judged: a call with `*` or `**`, one in a `try` or
+//! `with`, methods, constructors, and calls through a module (`m.f(..)`).
 //!
 //! # Cost
 //!
@@ -322,6 +337,18 @@ pub(super) fn arity_mismatches(
     java_mismatches(files, out);
     rust_mismatches(files, out);
     python_super_mismatches(files, out);
+    counted_mismatches(files, go_mods, py_repo, out);
+    python_required_mismatches(files, out);
+}
+
+/// [`arity_mismatches`] for the calls and definitions [`collect`] reads:
+/// TypeScript, JavaScript, Python and Go, matched by name.
+fn counted_mismatches(
+    files: &[FileAnalysis],
+    go_mods: &GoModules,
+    py_repo: &[(&str, &str)],
+    out: &mut Vec<Finding>,
+) {
     // Go packages in the merge, per version, so `pkg.F(..)` reaches `F`.
     let packages = [BASE, OURS, THEIRS, MERGED].map(|v| GoPackages {
         dirs: go_packages(files, v),
@@ -3283,6 +3310,447 @@ fn py_forked<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<HashSet<&'a st
         }
     }
     Some(forked)
+}
+
+// ----------------------------------------- Python required parameters
+
+/// One parameter of a Python function, as a call can pass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PyArg<'a> {
+    name: &'a str,
+    required: bool,
+    /// By position: not after `*`.
+    positional: bool,
+    /// By name: not before `/`.
+    keyword: bool,
+}
+
+/// The arguments of one call.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PyArgs<'a> {
+    positional: usize,
+    /// Sorted.
+    keywords: Vec<&'a str>,
+}
+
+/// A top-level `def` whose parameters are known.
+#[derive(Debug)]
+struct PyDef<'t, 'a> {
+    /// The `function_definition`, or the `decorated_definition` around it.
+    outer: Node<'t>,
+    params: Vec<PyArg<'a>>,
+}
+
+/// The calls to one function in one file, per version.
+type PyFileCalls<'f, 'a> = (&'f FileAnalysis<'a>, [Vec<PyArgs<'a>>; 4]);
+
+/// [`arity_mismatches`] for a Python function whose parameters both sides
+/// changed: calls one side added without a required parameter the other did.
+fn python_required_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    let earlier = out.len();
+    // Built only once a call no longer fits.
+    let mut modules: Option<[PyModules; 4]> = None;
+    let versions = [BASE, OURS, THEIRS, MERGED];
+    for home in files.iter().filter(|f| py_readable(f)) {
+        let [base, ours, theirs, _] = home.src;
+        if ours == base || theirs == base {
+            continue;
+        }
+        // Held for this file only: the definitions point into them.
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] = versions.map(|v| home.tree(v))
+        else {
+            continue;
+        };
+        let base = py_defs(&base, home.src[BASE]);
+        let ours = py_defs(&ours, home.src[OURS]);
+        let theirs = py_defs(&theirs, home.src[THEIRS]);
+        let merged = py_defs(&merged, home.src[MERGED]);
+        for (&name, b) in &base {
+            let (Some(o), Some(t), Some(m)) = (ours.get(name), theirs.get(name), merged.get(name))
+            else {
+                continue;
+            };
+            if o.params == b.params || t.params == b.params {
+                continue; // For the checks of one-sided changes.
+            }
+            let added = [
+                (MergeSide::Ours, py_added(b, o, t, m)),
+                (MergeSide::Theirs, py_added(b, t, o, m)),
+            ];
+            if added.iter().all(|(_, names)| names.is_empty()) {
+                continue;
+            }
+            let defs = [b, o, t, m];
+            let Some(calls) = py_calls_that_fit(files, home, name, defs) else {
+                continue;
+            };
+            let modules =
+                modules.get_or_insert_with(|| versions.map(|v| PyModules::new(files, v, &[])));
+            let plain = defs.iter().zip(versions).zip(&*modules).all(|((d, v), m)| {
+                let scope = PyScope {
+                    path: home.path,
+                    modules: Some(m),
+                };
+                let mut c = d.outer.walk();
+                let mut children = d.outer.named_children(&mut c);
+                children
+                    .all(|n| n.kind() != "decorator" || py_keeps_signature(n, home.src[v], scope))
+            });
+            if !plain {
+                continue;
+            }
+            for (side, names) in added.iter().filter(|(_, names)| !names.is_empty()) {
+                // The merged parameters as the calling side could know them.
+                let known: Vec<PyArg> = m
+                    .params
+                    .iter()
+                    .filter(|p| !names.contains(&p.name))
+                    .copied()
+                    .collect();
+                for (f, [base, ours, theirs, merged]) in &calls {
+                    let caller = match side {
+                        MergeSide::Ours => theirs,
+                        MergeSide::Theirs => ours,
+                    };
+                    let broken: BTreeSet<&PyArgs> = merged
+                        .iter()
+                        .filter(|c| py_fits(&known, c) && !py_fits(&m.params, c))
+                        .collect();
+                    let count: usize = broken
+                        .into_iter()
+                        .map(|call| {
+                            let n = |calls: &[PyArgs]| calls.iter().filter(|c| *c == call).count();
+                            n(merged).min(n(caller).saturating_sub(n(base)))
+                        })
+                        .sum();
+                    let repeated = out.iter().take(earlier).any(|x| {
+                        x.kind == FindingKind::ArityMismatch
+                            && x.path.as_deref() == f.path
+                            && x.symbol == name
+                    });
+                    if count > 0 && !repeated {
+                        out.push(Finding {
+                            path: f.path.map(str::to_string),
+                            kind: FindingKind::ArityMismatch,
+                            symbol: name.to_string(),
+                            side: Some(*side),
+                            message: py_required_message(*side, name, names, count),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn py_required_message(side: MergeSide, name: &str, added: &[&str], count: usize) -> String {
+    let quoted: Vec<String> = added.iter().map(|p| format!("`{p}`")).collect();
+    let list = match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    };
+    let them = if added.len() == 1 { "it" } else { "them" };
+    let calls = if count == 1 {
+        "a call".to_string()
+    } else {
+        format!("{count} calls")
+    };
+    format!(
+        "{} added the required parameter{} {list} to `{name}`, but {} added {calls} without {them}",
+        side.name(),
+        plural(added.len()),
+        side.other().name(),
+    )
+}
+
+/// Whether `f` is a Python file whose four versions all parse.
+fn py_readable(f: &FileAnalysis) -> bool {
+    f.lang == Language::Python && (0..4).all(|v| f.tree_ok(v))
+}
+
+/// The required parameters of `side` that the merge kept and that neither
+/// `base` nor the `other` side has.
+fn py_added<'a>(base: &PyDef, side: &PyDef<'_, 'a>, other: &PyDef, merged: &PyDef) -> Vec<&'a str> {
+    let has = |def: &PyDef, name: &str| def.params.iter().any(|p| p.name == name);
+    side.params
+        .iter()
+        .filter(|p| p.required && !has(base, p.name) && !has(other, p.name))
+        .filter(|p| merged.params.iter().any(|m| m.required && m.name == p.name))
+        .map(|p| p.name)
+        .collect()
+}
+
+/// The top-level functions with known parameters. One defined twice is told
+/// by [`py_calls_to`].
+fn py_defs<'t, 'a>(tree: &'t Tree, src: &'a str) -> BTreeMap<&'a str, PyDef<'t, 'a>> {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    root.named_children(&mut c)
+        .filter_map(|outer| {
+            let def = match outer.kind() {
+                "decorated_definition" => outer.child_by_field_name("definition")?,
+                _ => outer,
+            };
+            if def.kind() != "function_definition" {
+                return None;
+            }
+            let name = text(def.child_by_field_name("name")?, src)?;
+            let params = py_args(def.child_by_field_name("parameters")?, src)?;
+            Some((name, PyDef { outer, params }))
+        })
+        .collect()
+}
+
+/// The parameters of a `parameters` node; `None` with `*args`, `**kwargs`, a
+/// form that can't be read, or a list Python rejects.
+fn py_args<'a>(params: Node, src: &'a str) -> Option<Vec<PyArg<'a>>> {
+    let mut out: Vec<PyArg> = Vec::new();
+    for p in py_param_list(params) {
+        let positional = match p.role {
+            ParamRole::Required | ParamRole::Optional => true,
+            ParamRole::KeywordOnly => false,
+            ParamRole::Separator => {
+                if p.node.kind() == "positional_separator" {
+                    out.iter_mut().for_each(|p| p.keyword = false);
+                }
+                continue;
+            }
+            ParamRole::Variadic
+            | ParamRole::KeywordSplat
+            | ParamRole::NotArgument
+            | ParamRole::Unknown => return None,
+        };
+        let (name, required) = match p.node.kind() {
+            "identifier" => (p.node, true),
+            "typed_parameter" => (p.node.named_child(0)?, true),
+            "default_parameter" | "typed_default_parameter" => {
+                (p.node.child_by_field_name("name")?, false)
+            }
+            _ => return None,
+        };
+        if name.kind() != "identifier" {
+            return None;
+        }
+        let name = text(name, src)?;
+        let after_optional = positional && required && out.iter().any(|p| !p.required);
+        if after_optional || out.iter().any(|p| p.name == name) {
+            return None;
+        }
+        out.push(PyArg {
+            name,
+            required,
+            positional,
+            keyword: true,
+        });
+    }
+    Some(out)
+}
+
+/// Whether a function with `params` accepts `call`.
+fn py_fits(params: &[PyArg], call: &PyArgs) -> bool {
+    // Those passed by position come first.
+    let filled = |i: usize, p: &PyArg| p.positional && i < call.positional;
+    let by_name = |p: &PyArg, k: &str| p.keyword && p.name == k;
+    let places = params.iter().filter(|p| p.positional).count();
+    let repeated = call.keywords.windows(2).any(|w| w.first() == w.last());
+    let takes = |k: &str| {
+        let mut open = params.iter().enumerate().filter(|&(i, p)| !filled(i, p));
+        open.any(|(_, p)| by_name(p, k))
+    };
+    call.positional <= places
+        && !repeated
+        && call.keywords.iter().all(|k| takes(k))
+        && params.iter().enumerate().all(|(i, p)| {
+            !p.required || filled(i, p) || call.keywords.iter().any(|k| by_name(p, k))
+        })
+}
+
+/// The calls to the function `name` of `home`, defined as `defs` in the four
+/// versions, for each file where all are known. `None` if there is nothing
+/// to report: `home` is unknown, every merged call fits, or a call in base,
+/// ours or theirs does not fit its own version.
+fn py_calls_that_fit<'f, 'a>(
+    files: &'f [FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    name: &str,
+    defs: [&PyDef; 4],
+) -> Option<Vec<PyFileCalls<'f, 'a>>> {
+    let [base, ours, theirs, new] = defs;
+    let mut merged = Vec::new();
+    for f in files.iter().filter(|f| py_readable(f)) {
+        let calls = py_calls_to(files, f, home, MERGED, name);
+        if calls.is_none() && std::ptr::eq(f, home) {
+            return None;
+        }
+        merged.push((f, calls));
+    }
+    let mut all = merged.iter().flat_map(|(_, calls)| calls.iter().flatten());
+    if all.all(|c| py_fits(&new.params, c)) {
+        return None; // Before the other versions are read.
+    }
+    let mut out = Vec::new();
+    for (f, merged) in merged {
+        let read = [(BASE, base), (OURS, ours), (THEIRS, theirs)]
+            .map(|(v, def)| (py_calls_to(files, f, home, v, name), def));
+        for (calls, def) in &read {
+            match calls {
+                Some(calls) if calls.iter().all(|c| py_fits(&def.params, c)) => {}
+                None if !std::ptr::eq(f, home) => {} // Silences only `f`.
+                _ => return None,
+            }
+        }
+        let [(base, _), (ours, _), (theirs, _)] = read;
+        if let (Some(base), Some(ours), Some(theirs), Some(merged)) = (base, ours, theirs, merged) {
+            out.push((f, [base, ours, theirs, merged]));
+        }
+    }
+    Some(out)
+}
+
+/// The calls in version `v` of `f` to `name`, a top-level function of `home`,
+/// by its bare name, without those whose arguments are unknown or whose
+/// `TypeError` may be caught. `None` when the name may mean something else
+/// there. The rules of `kwargs_python`.
+fn py_calls_to<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<PyArgs<'a>>> {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v)?;
+    let mut unsure = false;
+    let mut defs = 0;
+    let mut imports = Vec::new();
+    let mut found = Vec::new();
+    walk(&tree, |node| {
+        if node.kind() == "wildcard_import" {
+            unsure = true;
+        }
+        if unsure || node.kind() != "identifier" || text(node, src) != Some(name) {
+            return;
+        }
+        let Some(parent) = node.parent() else {
+            unsure = true;
+            return;
+        };
+        match parent.kind() {
+            "call" => found.push(parent),
+            "argument_list" | "keyword_argument" | "attribute" | "decorator"
+            | "return_statement" => {}
+            "function_definition" | "class_definition" if py_is_top_level(parent) => defs += 1,
+            // An annotation, but not a type parameter or `type K = ..`.
+            "type"
+                if parent.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "typed_parameter"
+                            | "typed_default_parameter"
+                            | "assignment"
+                            | "function_definition"
+                    )
+                }) => {}
+            "dotted_name" if parent.named_child_count() == 1 => match py_imported_from(parent) {
+                Some(module) => imports.push(module),
+                None => unsure = true,
+            },
+            _ => unsure = true,
+        }
+    });
+    if unsure {
+        return None;
+    }
+    let reached = match (defs, imports.as_slice()) {
+        (1, []) if std::ptr::eq(f, home) => true,
+        _ if std::ptr::eq(f, home) => return None,
+        (_, []) => false, // A function of its own.
+        (0, [module]) => py_reaches(files, f, home, v, *module),
+        _ => return None,
+    };
+    if !reached {
+        return Some(Vec::new());
+    }
+    Some(
+        found
+            .into_iter()
+            .filter_map(|call| py_call_args(call, src))
+            .collect(),
+    )
+}
+
+/// Whether a `function_definition` or `class_definition` is a statement of
+/// the module itself.
+fn py_is_top_level(def: Node) -> bool {
+    let parent = match def.parent() {
+        Some(p) if p.kind() == "decorated_definition" => p.parent(),
+        p => p,
+    };
+    parent.is_some_and(|p| p.kind() == "module")
+}
+
+/// The module of the `from M import name` that `name`, a `dotted_name`, is
+/// imported by without an alias.
+fn py_imported_from(name: Node) -> Option<Node> {
+    let statement = name.parent()?;
+    if statement.kind() != "import_from_statement" {
+        return None;
+    }
+    let module = statement.child_by_field_name("module_name")?;
+    (module.id() != name.id()).then_some(module)
+}
+
+/// Whether `module`, the name of a module that `f` imports from, is `home` in
+/// version `v` and no other file of the merge.
+fn py_reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// The arguments of a `call`; `None` if their number or names are unknown,
+/// or it is in a `try` or `with`, which may handle the `TypeError`.
+fn py_call_args<'a>(call: Node, src: &'a str) -> Option<PyArgs<'a>> {
+    if ancestor(call, &["try_statement", "with_statement"]).is_some() {
+        return None;
+    }
+    // `f(x for x in xs)` has a `generator_expression` instead.
+    let args = call
+        .child_by_field_name("arguments")
+        .filter(|a| a.kind() == "argument_list")?;
+    let mut out = PyArgs {
+        positional: 0,
+        keywords: Vec::new(),
+    };
+    for arg in args.named_children(&mut args.walk()) {
+        match arg.kind() {
+            "comment" => {}
+            "list_splat" | "dictionary_splat" | "parenthesized_list_splat" => return None,
+            "keyword_argument" => out
+                .keywords
+                .push(text(arg.child_by_field_name("name")?, src)?),
+            _ => out.positional += 1,
+        }
+    }
+    out.keywords.sort_unstable();
+    Some(out)
 }
 
 // ------------------------------------------------------------------- Go
