@@ -105,6 +105,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
+mod async_ecma;
 mod attrs_python;
 mod cases_ecma;
 mod cases_go;
@@ -1201,6 +1202,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     kwargs_python::run(files, opaque, &mut out);
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
+    async_ecma::run(files, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
