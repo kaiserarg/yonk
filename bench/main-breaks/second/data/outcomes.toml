@@ -1,7 +1,9 @@
 # What `yonk check` did with each break of verdicts.toml, written after the runs.
 # flagged: a finding other than both-edited names the actual break; an unrelated one
 # does not count. conflict: yonk leaves the breaking file in conflict. catchable (kept
-# breaks that were missed): a check could find it without new false alarms; bead is its id.
+# breaks that were missed): a check could find it without new false alarms. kind (every
+# catchable miss): the heading of the README section that specifies that check. bead: the
+# id of the bead for it, added once it is filed.
 
 [[break]]
 candidate = "3bc522ec5fdc0a23e548ea760656920e0e893396"
@@ -9,6 +11,7 @@ flagged = false
 conflict = false
 why = "the name FormContext still exists, now as a named export; that a module no longer has a default export is not checked"
 catchable = true
+kind = "An import of a name that the module no longer has (TypeScript, Python)"
 catchable_why = "the module is in the merge without \"export default\", and \"import FormContext from\" it never compiles"
 
 [[break]]
@@ -47,6 +50,7 @@ flagged = false
 conflict = false
 why = "the type still exists but became an interface; that it can no longer have methods is not checked"
 catchable = true
+kind = "A Go method on a type that became an interface"
 catchable_why = "the merged package declares Store as an interface and a method with a *Store receiver: Go always rejects that"
 
 [[break]]
@@ -67,6 +71,7 @@ flagged = false
 conflict = false
 why = "the type moved to another package, so its name still exists; without the new package in the merge it is flagged"
 catchable = true
+kind = "A Go name used through a package that no longer declares it"
 catchable_why = "rulestore.GroupDelta names a package of the merge that no longer declares GroupDelta: it never compiles"
 
 [[break]]
@@ -153,6 +158,7 @@ flagged = false
 conflict = false
 why = "both sides changed the parameters of the function (the first change added an optional one), and then yonk does not check its calls; with a change on one side only it is flagged"
 catchable = true
+kind = "A Python call that no longer fits when both sides changed the parameters"
 catchable_why = "the merged parameter list is known, and a call that leaves out a required parameter always fails, whoever changed the list"
 
 [[break]]
@@ -175,6 +181,7 @@ flagged = false
 conflict = false
 why = "the helper functions moved to another module, so their names still exist; the module path in the import is not looked at"
 catchable = true
+kind = "An import of a name that the module no longer has (TypeScript, Python)"
 catchable_why = "the path in \"from ray.tests.authentication_test_utils import ...\" names a file that the other side moved away: the import always fails"
 
 [[break]]
@@ -267,6 +274,7 @@ flagged = false
 conflict = false
 why = "the function moved to another module, so its name still exists; without the new module in the merge it is flagged"
 catchable = true
+kind = "An import of a name that the module no longer has (TypeScript, Python)"
 catchable_why = "\"from vllm.utils.torch_utils import is_quantized_kv_cache\" names a module that no longer defines the function: the import always fails"
 
 [[break]]
@@ -275,6 +283,7 @@ flagged = false
 conflict = false
 why = "the module still exists; that it became private is not checked"
 catchable = true
+kind = "A path into a Rust module that became private"
 catchable_why = "\"pub mod convert\" became \"mod convert\", and a path through it from outside its parent module never compiles"
 
 [[break]]

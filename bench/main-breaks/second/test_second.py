@@ -46,6 +46,13 @@ def first_tests():
 base = first_tests()
 
 
+def spec_sections(readme):
+    """The text under each `### ` heading, up to the next `## ` or `### `."""
+    parts = re.split(r"^(##|###) (.+)\n", readme, flags=re.M)
+    return {h: text for level, h, text in zip(parts[1::3], parts[2::3], parts[3::3])
+            if level == "###"}
+
+
 def config(root):
     with open(os.path.join(root, "repos.toml"), "rb") as f:
         return tomllib.load(f)
@@ -53,6 +60,31 @@ def config(root):
 
 class SecondSavedData(base.SavedData):
     """Criterion 1: the same tables, made from saved data, with each break linked."""
+
+    def test_every_catchable_miss_has_a_bead(self):
+        """Replaces the first sample's test, which wants a bead id for every miss.
+
+        An id exists only after the bead is filed, and that happens after this change
+        lands. Until then each miss must name the README section that is the bead's spec.
+        """
+        with open(os.path.join(HERE, "README.md"), encoding="utf-8") as f:
+            specs = spec_sections(f.read())
+        used = set()
+        for v, o in base.report.outcomes_of(self.d, base.report.kept(self.d)):
+            note = self.d["outcomes"][v["sha"]]
+            if o != "missed" or not note["catchable"]:
+                continue
+            with self.subTest(v["sha"]):
+                kind = note.get("kind")
+                self.assertIn(kind, specs, "kind must be the heading of a README section")
+                used.add(kind)
+                self.assertIn("**Say:**", specs[kind])
+                self.assertIn("**Do not flag:**", specs[kind])
+                for side in ("first", "second"):
+                    self.assertIn(f"(https://github.com/{v['repo']}/commit/{v[side]})", specs[kind])
+                if "bead" in note:
+                    self.assertRegex(note["bead"], r"^yonk-")
+        self.assertEqual({k for k, text in specs.items() if "**Say:**" in text}, used)
 
 
 class SecondSample(unittest.TestCase):

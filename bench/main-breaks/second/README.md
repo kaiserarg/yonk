@@ -126,6 +126,8 @@ With the 18 clashes that are filed under a lint rule, a dependency list or a gen
 ## Kinds the misses have in common
 
 What a check could catch, one kind per section, with the two changes of each break.
+Each section with a "Say" line is the spec for one bead. Once the bead is filed, its id
+goes into `data/outcomes.toml` as `bead`, next to the `kind` that names the section.
 
 ### An import of a name that the module no longer has (TypeScript, Python)
 
