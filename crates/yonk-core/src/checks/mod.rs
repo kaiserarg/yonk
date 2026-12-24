@@ -140,6 +140,7 @@ mod locals_rust;
 pub mod npm_deps;
 mod npm_lock;
 mod paths_rust;
+mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
@@ -1380,6 +1381,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
+    private_mod_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     out.sort();
