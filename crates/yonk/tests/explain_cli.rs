@@ -191,14 +191,15 @@ fn no_note_without_hooks_or_on_plain_commits() {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
     // Only the merge's cross-file conflict record (`merge-run`, bead
-    // yonk-slg.60) may be there: no provenance file of any kind.
+    // yonk-slg.60) and its saved git answers (`merge-facts`, bead
+    // yonk-lzj8f) may be there: no provenance file of any kind.
     let yonk_dir = Path::new(common.trim()).join("yonk");
     let extra: Vec<_> = std::fs::read_dir(&yonk_dir)
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n != "merge-run")
+        .filter(|n| n != "merge-run" && n != "merge-facts")
         .collect();
     assert!(extra.is_empty(), "{extra:?}");
 

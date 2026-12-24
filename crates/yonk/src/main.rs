@@ -51,6 +51,7 @@ mod mcp_headsup;
 mod mcp_refactor;
 mod mcp_views;
 mod merge_cmd;
+mod merge_facts;
 mod orient;
 mod outline;
 mod plan_cmd;

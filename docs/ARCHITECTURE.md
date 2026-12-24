@@ -193,6 +193,13 @@ texts, so replay can only turn a broken reference into a fixed one. Rebase,
 cherry-pick and forge merges don't replay yet; `yonk check` still flags
 those. `YONK_REPLAY=0` turns replay off.
 
+The merge base and both sides' trailers are the same for every file of a
+merge, so the first driver call saves them in `<git-dir>/yonk/merge-facts`
+and the rest read them (`merge_facts.rs`; the npm check shares the base).
+The key holds both commits, git's pid and the index lock's timestamp, so
+another run never reuses them; a damaged file, or a run without that lock,
+asks git as before.
+
 ### Intent commits (`yonk save`, `Yonk-Intent:` trailers)
 
 `yonk save "<message>" [--bead <id>] [--intent <line>] [--staged]` stages

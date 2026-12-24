@@ -66,6 +66,7 @@ use yonk_core::structured::with_bump_policy;
 use yonk_core::{Language, MergeError, MergeOptions, MergeOutcome};
 
 use crate::bench::replay::REJECTIONS_ENV;
+use crate::merge_facts::MergeFacts;
 use crate::{conflicts_cmd, explain, json_out, stats_cmd};
 
 /// The line diff `git merge` runs: `merge-ort` (git's default strategy)
@@ -124,7 +125,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     let logical = args.path.as_deref().unwrap_or(&args.ours);
     // Replay refactors the other side recorded (`Yonk-Refactor:` trailers)
     // onto this side's code before merging; `None` keeps the originals.
-    let (b, o, t) = match crate::refactor_replay::prepare(logical, &b, &o, &t) {
+    let (b, o, t) = match crate::refactor_replay::prepare(logical, &b, &o, &t, !args.dry_run) {
         Some(p) => (p.base, p.ours, p.theirs),
         None => (b, o, t),
     };
@@ -189,6 +190,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             marker_size,
             style,
             args.theirs_label.as_deref(),
+            !args.dry_run,
         );
     }
     // A git merge: link this file to entities other files of the same merge
@@ -556,12 +558,7 @@ fn merge_run() -> Option<(PathBuf, String)> {
         return None;
     }
     heads.sort();
-    let cwd = std::env::current_dir().ok()?;
-    let git_dir_env = std::env::var_os("GIT_DIR").map(PathBuf::from);
-    let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref())?;
-    let common_env = std::env::var_os("GIT_COMMON_DIR").map(PathBuf::from);
-    let common = yonk_core::stats::find_git_common_dir(&cwd, common_env.as_deref(), Some(&git_dir))
-        .unwrap_or_else(|| git_dir.clone());
+    let (git_dir, common) = run_dirs()?;
     let head = provenance::read_head(&git_dir, &common).unwrap_or_default();
     // The git process running the drivers, where it can be found: tells a
     // re-run of the same merge (after `git merge --abort`) from the first.
@@ -574,6 +571,34 @@ fn merge_run() -> Option<(PathBuf, String)> {
     // Compare as the log stores it.
     let key = key.replace(['\t', '\n', '\r'], " ");
     Some((git_dir.join("yonk").join("merge-run"), key))
+}
+
+/// The work tree's git dir and the repository's common git dir.
+fn run_dirs() -> Option<(PathBuf, PathBuf)> {
+    let cwd = std::env::current_dir().ok()?;
+    let git_dir_env = std::env::var_os("GIT_DIR").map(PathBuf::from);
+    let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref())?;
+    let common_env = std::env::var_os("GIT_COMMON_DIR").map(PathBuf::from);
+    let common = yonk_core::stats::find_git_common_dir(&cwd, common_env.as_deref(), Some(&git_dir))
+        .unwrap_or_else(|| git_dir.clone());
+    Some((git_dir, common))
+}
+
+/// The git dir and key [`MergeFacts`] are saved under: [`merge_run`]'s key
+/// and, always, the index lock's stamp, as a pid can come back. `None`, and
+/// nothing is saved, unless this is a merge of one commit into a known
+/// `HEAD` whose lock is there to tell the run from any other.
+pub(crate) fn facts_run() -> Option<(PathBuf, String)> {
+    let mut heads = git_heads();
+    heads.next()?;
+    if heads.next().is_some() {
+        return None;
+    }
+    let (git_dir, common) = run_dirs()?;
+    provenance::read_head(&git_dir, &common)?;
+    let lock = index_lock_stamp(&git_dir)?;
+    let (_, key) = merge_run()?;
+    Some((git_dir, format!("{key} lock={lock}")))
 }
 
 /// The id of the git process that runs this driver: the parent, or the
@@ -907,7 +932,8 @@ pub(crate) fn kept_link_report(merged: line::LineMerge) -> MergeReport {
 /// picked commit with no single parent, a git failure), or the file
 /// cannot be analyzed, a clean entity merge gives way to git's line
 /// merge: never a crash, and never a clean entity merge that was not
-/// checked.
+/// checked. `write`: the merge base may be saved for the merge's other
+/// files ([`MergeFacts`]).
 fn npm_dependency_breaks(
     path: &Path,
     versions: [&str; 3],
@@ -915,6 +941,7 @@ fn npm_dependency_breaks(
     marker_size: usize,
     style: impl FnOnce() -> ConflictStyle,
     label: Option<&str>,
+    write: bool,
 ) {
     if report.outcome.conflicts() > 0 {
         return;
@@ -927,7 +954,8 @@ fn npm_dependency_breaks(
     let Some(ctx) = npm_context(label) else {
         return;
     };
-    let found = read_manifests(&rel, &ctx).ok().and_then(|manifests| {
+    let manifests = read_manifests(&rel, &ctx, write).ok();
+    let found = manifests.and_then(|manifests| {
         let merged: Vec<String> = manifests
             .iter()
             .map(|(_, [mb, mo, mt])| merged_manifest(mb, mo, mt))
@@ -1160,7 +1188,7 @@ fn pick_entry(line: &str) -> Option<String> {
 }
 
 /// A full commit id, as git writes one in its state files.
-fn full_hex(id: &str) -> bool {
+pub(crate) fn full_hex(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -1203,12 +1231,19 @@ fn pick_commit(repo: &Path, prefix: &str) -> Result<String> {
 /// Read each governing manifest as [base, ours, theirs]. Ordinary merges
 /// use the merge base and HEAD. Picks use the picked commit's only parent
 /// and the pre-merge stage-0 index, which can differ from HEAD with -n.
-/// Missing entries (including staged deletions) count as empty.
-fn read_manifests(rel: &str, ctx: &NpmContext) -> Result<Vec<(String, [String; 3])>> {
+/// Missing entries (including staged deletions) count as empty. Only an
+/// ordinary merge's base comes from [`MergeFacts`]: a pick's is another
+/// commit.
+fn read_manifests(rel: &str, ctx: &NpmContext, write: bool) -> Result<Vec<(String, [String; 3])>> {
     let paths = npm_deps::manifest_paths(rel);
     let repo = Path::new(".");
     let (base, ours, theirs) = match ctx {
-        NpmContext::Merge { theirs } => (merge_base(repo, theirs)?, "HEAD", theirs.clone()),
+        NpmContext::Merge { theirs } => {
+            let base = MergeFacts::open(write)
+                .base(|| merge_base(repo, theirs).ok())
+                .context("no merge base")?;
+            (base, "HEAD", theirs.clone())
+        }
         NpmContext::Pick { picked } => {
             let picked = pick_commit(repo, picked)?;
             (pick_parent(repo, &picked)?, ":0", picked)

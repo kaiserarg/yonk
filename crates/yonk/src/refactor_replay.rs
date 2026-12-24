@@ -6,10 +6,10 @@
 //! in a `GITHEAD_<oid>` variable) replays; a rebase, cherry-pick or forge
 //! merge doesn't, and `yonk check` still flags what's left, which
 //! `yonk check --fix` repairs ([`chain`], [`fix_text`]). The operations
-//! are read with git (three short commands). Git only calls the driver for
-//! files both sides changed, and plain merges of a file one side left alone
-//! never get here, so that's a handful of files per merge; nothing is
-//! written outside the merged file. When either side recorded operations,
+//! are read with git (a `merge-base` and two `log`s, which walk history and
+//! can take most of a driver call in a large repository), once per merge:
+//! the first file's call saves the answers for the others
+//! ([`MergeFacts`]; not in a dry run). When either side recorded operations,
 //! the manifests of the base, ours and theirs (`tsconfig.json`,
 //! `Cargo.toml`, `go.mod`; [`manifests_at`]) are read from their commits too,
 //! so callers that import through a path alias, a crate name or a Go module
@@ -23,6 +23,8 @@ use std::process::{Command, Stdio};
 use yonk_core::refactor::{self, replay, trailer, Manifests, Op, SourceFile};
 use yonk_core::{provenance, stats};
 
+use crate::merge_facts::MergeFacts;
+
 /// Set to `0`, `false`, `off` or `no` to disable replay.
 pub const ENV_DISABLE: &str = "YONK_REPLAY";
 
@@ -34,14 +36,18 @@ pub struct SideOps {
 }
 
 /// The texts to merge for `logical` (repo-relative path), replaying what
-/// the other side recorded; `None` to merge the originals.
-pub fn prepare(logical: &Path, b: &str, o: &str, t: &str) -> Option<replay::Prepared> {
+/// the other side recorded; `None` to merge the originals. `write`: save
+/// what git answered for the merge's other files (not in a dry run).
+pub fn prepare(logical: &Path, b: &str, o: &str, t: &str, write: bool) -> Option<replay::Prepared> {
     let path = logical.to_str()?.replace('\\', "/");
     if b == o || b == t || !refactor::is_supported_path(&path) || disabled() {
         return None;
     }
-    let (dir, revs) = merge_in_progress()?;
-    let ops = collect_from(&dir, &revs)?;
+    let (dir, ours, theirs) = merge_in_progress()?;
+    let mut facts = MergeFacts::open(write);
+    let base = facts.base(|| merge_base(&dir, &ours, &theirs))?;
+    let revs = Revs { base, ours, theirs };
+    let ops = facts.ops(|| collect_from(&dir, &revs))?;
     if ops.ours.is_empty() && ops.theirs.is_empty() {
         return None;
     }
@@ -76,8 +82,9 @@ struct Revs {
     theirs: String,
 }
 
-/// The repository directory and commits of the `git merge` in progress.
-fn merge_in_progress() -> Option<(PathBuf, Revs)> {
+/// The repository directory of the `git merge` in progress, and the commits
+/// of ours and theirs.
+fn merge_in_progress() -> Option<(PathBuf, String, String)> {
     let theirs = merging_from_env()?;
     let cwd = std::env::current_dir().ok()?;
     let env = |k| std::env::var_os(k).map(PathBuf::from);
@@ -89,10 +96,12 @@ fn merge_in_progress() -> Option<(PathBuf, Revs)> {
     )?;
     let ours = provenance::find_git_dir(&cwd, git_dir_env.as_deref())
         .and_then(|gd| provenance::read_head(&gd, &common))?;
-    let base = git(&cwd, &["merge-base", &ours, &theirs])?
-        .trim()
-        .to_string();
-    Some((cwd, Revs { base, ours, theirs }))
+    Some((cwd, ours, theirs))
+}
+
+fn merge_base(dir: &Path, ours: &str, theirs: &str) -> Option<String> {
+    let base = git(dir, &["merge-base", ours, theirs])?;
+    Some(base.trim().to_string())
 }
 
 /// Ask git for both sides' recorded operations since their merge base.
