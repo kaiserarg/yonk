@@ -152,6 +152,7 @@ mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod py_pins;
+mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
@@ -1409,6 +1410,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
+    shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
