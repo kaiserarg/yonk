@@ -155,8 +155,8 @@ mod py_pins;
 mod shape_python;
 #[cfg(test)]
 mod tests;
-mod unused_local_go;
 mod unsafe_rust;
+mod unused_local_go;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
