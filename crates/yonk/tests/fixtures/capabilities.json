@@ -1098,13 +1098,14 @@
       "writes": null
     },
     {
-      "about": "Build, test and land batches until the queue is empty",
+      "about": "Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests",
       "changes_files": true,
       "dry_run": "refused",
       "dry_run_note": "refused: `yonk queue status` shows the next batch without landing it",
       "exit_codes": {
         "0": "success",
-        "2": "error (a `yonk/error` document with --json)"
+        "2": "error (a `yonk/error` document with --json)",
+        "3": "PRs are held because main fails its own tests"
       },
       "flags": [
         "--test-cmd <TEST_CMD>",

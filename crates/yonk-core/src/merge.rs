@@ -622,13 +622,17 @@ fn entity_merge(
         }
     };
     // The units git must not merge clean: versions both sides bumped in part,
-    // and Go maps both sides added one key to under two names.
+    // Go maps both sides added one key to under two names, and members of a
+    // container the other side replaced.
     let mixed_units = |changes: &[EntityChange]| {
         let units: [&[Entity]; 3] = [&b, &o, &t];
         let mut mixed = mixed_version(changes, units, src, &cores);
         mixed.extend(go_map_keys::clashing(
             lang, changes, units, src, parses, &opts.line,
         ));
+        if nested {
+            mixed.extend(replaced_members(changes, units, base));
+        }
         mixed
     };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
@@ -905,6 +909,17 @@ fn entity_merge(
     }
     if merged.misplaced {
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
+    // The matcher's guess that theirs renamed a container placed its new
+    // members: only a valid clean result, where git has none, rests on that.
+    if merged.settled {
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        if lm.is_clean() || !matches!(valid, Some(Ok(_))) {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+        }
+        git = Some(lm);
     }
     if merged.passed {
         // A delete against a unit swapped with one other: git merge-file's
@@ -1348,6 +1363,108 @@ fn renamed_containers<'a>(
         }
     }
     renamed
+}
+
+/// The members one side added that can't merge clean because a side renamed
+/// or replaced their container (the matcher pairs both alike):
+/// - an edited copy of a member the other side deleted, in a new container, or
+///   any member when the other side deleted the container it was renamed from;
+/// - a member added to a container the other side replaced: nothing of base's
+///   is left in the new one, so the member has no place there.
+fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str) -> Vec<usize> {
+    let at = |c: &EntityChange, side: usize| match side {
+        0 => c.base,
+        1 => c.ours.index,
+        _ => c.theirs.index,
+    };
+    let entity = |c: &EntityChange, side: usize| units[side].get(at(c, side)?);
+    let has = |side: usize, name: &str| units[side].iter().any(|e| family(&e.name) == name);
+    // A member's container and its own name there.
+    let member = |e: &Entity| -> Option<(String, String)> {
+        let (scope, name) = family(&e.name).rsplit_once('.')?;
+        (e.kind == EntityKind::Method).then(|| (scope.to_owned(), name.to_owned()))
+    };
+    // The side that renamed the container; base's, that side's and the other
+    // side's name for it; whether it was replaced; and the other containers
+    // of base that side no longer has and the renamed one holds members of
+    // (what it really was, if the matcher paired it wrong).
+    let mut renamed = Vec::new();
+    for c in changes.iter().filter(|c| is_container(c.kind)) {
+        let [Some(b), Some(o), Some(t)] = [0, 1, 2].map(|side| entity(c, side)) else {
+            continue;
+        };
+        for (side, now, other) in [(1, o, t), (2, t, o)] {
+            let [was, now, other] = [b, now, other].map(|e| family(&e.name));
+            if was == now || has(side, was) || has(0, now) {
+                continue;
+            }
+            // Only a header, so fields can't show it is the same container.
+            let bare = base.get(b.span.clone()).is_some_and(|text| {
+                let code = |l: &&str| {
+                    !l.is_empty() && !l.starts_with(['}', '/', '*']) && !l.starts_with("#[")
+                };
+                text.lines().map(str::trim).filter(code).count() <= 1
+            });
+            // A member still there, in this or another new container (the
+            // one it was really renamed to, if the matcher paired it wrong).
+            let kept = || {
+                changes.iter().any(|d| {
+                    let of_was = entity(d, 0).and_then(member);
+                    of_was.is_some_and(|(scope, name)| {
+                        scope == was
+                            && (at(d, side).is_some()
+                                || units[side]
+                                    .iter()
+                                    .filter_map(member)
+                                    .any(|(scope, n)| n == name && !has(0, &scope)))
+                    })
+                })
+            };
+            let mut sources: Vec<String> = units[0]
+                .iter()
+                .filter_map(member)
+                .filter(|(scope, name)| {
+                    scope != was && has(side, &format!("{now}.{name}")) && !has(side, scope)
+                })
+                .map(|(scope, _)| scope)
+                .collect();
+            sources.dedup();
+            renamed.push((side, was, now, other, bare && !kept(), sources));
+        }
+    }
+    if renamed.is_empty() {
+        return Vec::new();
+    }
+    let blocked = |c: &EntityChange| {
+        let side = match (c.base, c.ours.index, c.theirs.index) {
+            (None, Some(_), None) => 1,
+            (None, None, Some(_)) => 2,
+            _ => return false,
+        };
+        let Some((scope, name)) = entity(c, side).and_then(member) else {
+            return false;
+        };
+        renamed
+            .iter()
+            .any(|(by, was, now, other, replaced, sources)| {
+                if *by == side {
+                    let lost = |was: &str, other: &str| {
+                        has(0, &format!("{was}.{name}"))
+                            && !has(3 - side, &format!("{other}.{name}"))
+                    };
+                    (lost(was, other) && !has(0, &scope))
+                        || (scope == *now
+                            && sources
+                                .iter()
+                                .any(|from| !has(3 - side, from) || lost(from, from)))
+                } else {
+                    *replaced && scope == *other
+                }
+            })
+    };
+    (0..changes.len())
+        .filter(|&i| blocked(&changes[i]))
+        .collect()
 }
 
 /// [`entity_caught`] for one reading of an empty container's unit: with
@@ -2150,6 +2267,7 @@ fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeO
         conflicted: 0,
         conflicted_at: Vec::new(),
         misplaced: false,
+        settled: false,
         import_sets: 0,
         relocated: false,
         rescoped: false,
@@ -3353,6 +3471,9 @@ struct Merged {
     conflicted_at: Vec<usize>,
     /// A class member was emitted outside its class.
     misplaced: bool,
+    /// A container only theirs renamed took theirs' name for its members
+    /// (see `renamed_open` in [`merge_units`]).
+    settled: bool,
     /// Import blocks merged as a set (see [`crate::imports`]).
     import_sets: usize,
     /// A unit carrying code that one side moved and the other deleted got a
@@ -3643,6 +3764,7 @@ fn merge_units(
         conflicted: 0,
         conflicted_at: Vec::new(),
         misplaced: false,
+        settled: false,
         import_sets: 0,
         relocated: false,
         rescoped: false,
@@ -3729,7 +3851,12 @@ fn merge_units(
     // The scopes whose members may come next, innermost last: the class
     // (or other container) of the last named unit, and, for a Rust method
     // split into its match's arms, that method (`C.f` for arm `C.f.E::A`).
+    // A container only theirs renamed is open under ours' name until a member
+    // one side added settles which name's additions belong in it: never both,
+    // as the matcher may have paired two unrelated containers.
     let mut open: Vec<&str> = Vec::new();
+    // That container's names (ours', theirs') while it is unsettled.
+    let mut renamed_open: Option<(&str, &str)> = None;
     // The top-level units the merge deleted so far, by name.
     let mut deleted: Vec<&str> = Vec::new();
     // The last member emitted: a member scoped to it opens it.
@@ -3784,6 +3911,7 @@ fn merge_units(
             };
             if let Some(mut name) = enclosing {
                 open.clear();
+                renamed_open = None;
                 // Dots in labels need not delimit scopes. Only restore
                 // ancestors backed by actual headers in the base.
                 for header in base.get(..c.base?)?.iter().rev() {
@@ -4035,7 +4163,14 @@ fn merge_units(
             let (emitted, rest) = split_blank_prefix(piece);
             let closer = rest.trim_start().starts_with(['}', ')', ']']);
             if !closer {
-                let first = opens_scope(prev_out, &c.name, c.kind, nested);
+                // Theirs' first member of a container only theirs renamed.
+                let opens_renamed = renamed_open.is_some_and(|(old, new)| {
+                    unit_scope(&c.name, c.kind, nested) == new
+                        && prev_out.is_some_and(|(p, kind)| {
+                            kind != EntityKind::Interstitial && family(p) == old
+                        })
+                });
+                let first = opens_renamed || opens_scope(prev_out, &c.name, c.kind, nested);
                 let versions = [
                     (src.ours, ours, c.ours.index),
                     (src.theirs, theirs, c.theirs.index),
@@ -4132,10 +4267,27 @@ fn merge_units(
                 kind if is_container(kind) => {
                     open.clear();
                     open.push(family(&c.name));
+                    let theirs_only = matches!(c.theirs.change, Change::Renamed { .. })
+                        && c.ours.index.is_some()
+                        && !matches!(c.ours.change, Change::Renamed { .. });
+                    renamed_open = theirs_add
+                        .filter(|_| theirs_only)
+                        .map(|e| (family(&c.name), family(&e.name)));
                     last_member = None;
                 }
                 EntityKind::Method => {
                     let s = scope(c, nested);
+                    if let Some((old, new)) = renamed_open.filter(|&(old, _)| open == [old]) {
+                        match (b, o, t) {
+                            (None, None, Some(_)) if s == new => {
+                                open[0] = new;
+                                out.settled = true;
+                                renamed_open = None;
+                            }
+                            (None, Some(_), None) if s == old => renamed_open = None,
+                            _ => {}
+                        }
+                    }
                     if last_member == Some(s) {
                         // The first member of a member (an arm of `C.f`).
                         open.push(s);
