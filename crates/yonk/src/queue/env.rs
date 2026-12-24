@@ -6,7 +6,7 @@ use anyhow::{ensure, Context, Result};
 use std::{
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use yonk_core::queue::{
     self,
@@ -51,7 +51,18 @@ impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
         self.inner.land(tip, candidate)
     }
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> queue::Result<Verdict> {
-        if let fail @ Verdict::Fail(_) = self.inner.test(tip, candidate, batch)? {
+        self.test_within(tip, candidate, batch, None)
+    }
+    /// `timeout` limits the inner backend's tests, not the environment.
+    fn test_within(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> queue::Result<Verdict> {
+        let tested = self.inner.test_within(tip, candidate, batch, timeout)?;
+        if let fail @ Verdict::Fail(_) = tested {
             return Ok(fail);
         }
         let prs: Vec<_> = batch.iter().map(|e| e.pr).collect();
@@ -168,6 +179,7 @@ mod tests {
     struct Fake {
         main: String,
         fail: bool,
+        timeout: Option<Duration>,
     }
     impl Backend for Fake {
         fn tip(&mut self) -> queue::Result<String> {
@@ -186,6 +198,16 @@ mod tests {
             } else {
                 Verdict::Pass
             })
+        }
+        fn test_within(
+            &mut self,
+            tip: &str,
+            candidate: &str,
+            batch: &[&Entry],
+            timeout: Option<Duration>,
+        ) -> queue::Result<Verdict> {
+            self.timeout = timeout;
+            self.test(tip, candidate, batch)
         }
         fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
             assert_eq!(tip, self.main);
@@ -260,6 +282,21 @@ mod tests {
         assert_eq!(rejected, [2]);
         assert_eq!(backend.inner.main, "13");
         assert_eq!(backend.env.calls, ["up", "smoke", "down"].repeat(5));
+        Ok(())
+    }
+
+    #[test]
+    fn timeout_reaches_the_inner_backend() -> Result<()> {
+        let mut backend = EnvChecked {
+            inner: Fake::default(),
+            env: FakeEnv::default(),
+        };
+        let limit = Some(Duration::from_secs(7));
+        assert_eq!(backend.test_within("", "1", &[], limit)?, Verdict::Pass);
+        assert_eq!(backend.inner.timeout, limit);
+        assert_eq!(backend.env.calls, ["up", "smoke", "down"]);
+        assert_eq!(backend.test("", "1", &[])?, Verdict::Pass);
+        assert_eq!(backend.inner.timeout, None);
         Ok(())
     }
 

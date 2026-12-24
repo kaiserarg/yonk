@@ -7,7 +7,8 @@
 //!   worktree), runs the test command (default `yonk verify`) on that exact
 //!   merge in a throwaway worktree, and moves main to it by compare-and-swap
 //!   only if the tests passed and main has not moved. A failing batch is
-//!   bisected; a PR that fails alone is ejected.
+//!   bisected; a PR that fails alone is tested once more (`--retries`) and
+//!   ejected if it fails again. `--test-timeout` stops tests that hang.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`.
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
@@ -17,11 +18,12 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
-use yonk_core::queue::engine::{self, apply, Entry, Event, Step};
+use yonk_core::queue::engine::{self, apply, Entry, Event, Options, Outcome, Step};
 use yonk_core::queue::git::{self, Check, Git, GitBackend};
 use yonk_core::queue::{state, Error};
 
@@ -72,6 +74,15 @@ pub enum QueueCmd {
         /// and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"].
         #[arg(long)]
         test_cmd: Option<String>,
+        /// Test a PR that failed on its own up to this many more times before
+        /// ejecting it; if a run passes, it lands and is reported as flaky.
+        #[arg(long, value_name = "N", default_value_t = 1)]
+        retries: u32,
+        /// Stop the test command and everything it started after this many
+        /// seconds; the run counts as failed [default: no limit]. With a limit,
+        /// Ctrl-C stops the queue but not a test command that is running.
+        #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
+        test_timeout: Option<u64>,
         /// Most PRs in one batch.
         #[arg(long, default_value_t = 8)]
         max_batch: usize,
@@ -162,35 +173,59 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         .collect();
                     println!("  #{} {} {}", e.pr, short(&e.head), touches.join(" "));
                 }
+                // Only a note: never fail `status` over it.
+                let flaky = stored
+                    .commit
+                    .as_deref()
+                    .and_then(|at| state::flaky_landings(&git, at).ok())
+                    .unwrap_or_default();
                 for ev in stored.state.log.iter().rev().take(10) {
-                    println!("  {}", describe(ev));
+                    let note = match ev {
+                        Event::Landed { commit, .. } => flaky
+                            .iter()
+                            .find(|(landed, _)| landed == commit)
+                            .map(|(_, reason)| flaky_note(reason)),
+                        Event::Ejected { .. } => None,
+                    };
+                    println!("  {}{}", describe(ev), note.unwrap_or_default());
                 }
             }
             Ok(ExitCode::SUCCESS)
         }
         QueueCmd::Run {
             ref test_cmd,
+            retries,
+            test_timeout,
             max_batch,
             max_steps,
             once,
             strict_check,
         } => {
             let mut backend = backend(test_cmd.clone(), strict_check)?;
+            let options = Options {
+                retries,
+                test_timeout: test_timeout.map(Duration::from_secs),
+            };
             let steps = if once { 1 } else { max_steps };
             for _ in 0..steps {
                 let stored = state::load(&git, remote)?;
                 let mut state = stored.state.clone();
-                let outcome = engine::step(&mut state, &mut backend, max_batch)?;
-                println!("{}", describe_step(&outcome));
-                match outcome {
-                    Step::Idle => break,
-                    Step::MainMoved => continue,
-                    _ => {}
-                }
+                let Outcome { step, flaky } =
+                    engine::step_with(&mut state, &mut backend, max_batch, &options)?;
+                let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
+                println!("{}{}", describe_step(&step), note.unwrap_or_default());
+                let why = match (&step, &flaky) {
+                    (Step::Idle, _) => break,
+                    (Step::MainMoved, _) => continue,
+                    (Step::Landed { commit, .. }, Some(f)) => {
+                        state::flaky_message(commit, &f.reason)
+                    }
+                    _ => "run".into(),
+                };
                 // Save; if the queue changed meanwhile (an enqueue during the
                 // test run), apply the same outcome to the new state.
-                if state::save(&git, remote, stored.commit.as_deref(), &state, "run").is_err() {
-                    update(&git, remote, "run", |s| apply(s, &outcome))?;
+                if state::save(&git, remote, stored.commit.as_deref(), &state, &why).is_err() {
+                    update(&git, remote, &why, |s| apply(s, &step))?;
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -235,6 +270,10 @@ fn update(
 
 fn short(id: &str) -> &str {
     &id[..id.len().min(10)]
+}
+
+fn flaky_note(reason: &str) -> String {
+    format!(" (flaky: passed on retry after {reason})")
 }
 
 fn describe(ev: &Event) -> String {
