@@ -83,8 +83,15 @@
 //!   version ([`gha_pins`]).
 //! - **Docker Compose files** ([`yaml::merge_config`]:
 //!   `docker-compose.yml`, `compose.yaml` and their `.<variant>` forms):
-//!   key by key, without the `uses:` pin rule. Like JSON config files, a
-//!   key-level conflict is reported only where git's line merge conflicts.
+//!   key by key, without the `uses:` pin rule. A key-level conflict is
+//!   reported where git's line merge conflicts or would lose an edit.
+//! - **Any other `*.yaml` or `*.yml`**: git's line merge, but a clean one
+//!   that repeats a key in a mapping more often than base and both sides do
+//!   (both added it in different places) is not kept: the key merge
+//!   ([`yaml::merge`]) where it is clean (both added the same value), else a
+//!   whole-file conflict whose opening marker names the key. Workflows and
+//!   Compose files conflict on such a key too, and so does
+//!   `.pre-commit-config.yaml` where its own merge can't read the file.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -131,7 +138,8 @@
 //! array instead, with the rest merged by key. For [`Format::JsonConfig`] and
 //! [`Format::Toml`], a clean line merge is kept with a warning ([`MergeReport::config_clash`])
 //! unless it introduces a duplicate TOML definition, restores a deleted TOML
-//! key, or moves a TOML key into another table.
+//! key, or moves a TOML key into another table. A YAML file's clean line
+//! merge is refused when it leaves a key both sides added in it twice.
 
 mod blocks;
 pub mod bump;
@@ -481,6 +489,8 @@ pub fn with_bump_policy<R>(
 /// in [`MergeReport::config_clash`]. Invalid TOML and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
+/// YAML files without a format of their own are line-merged here too, to
+/// refuse a clean result that holds a key twice (`plain_yaml_report`).
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -488,11 +498,17 @@ pub(crate) fn merge_report(
     theirs: &str,
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
-    let format = format_for(path)?;
+    let format = format_for(path);
+    if format.is_none() && !is_yaml_name(path) {
+        return None;
+    }
     let limit = opts.max_file_bytes.saturating_mul(8);
     if [base, ours, theirs].iter().any(|s| s.len() > limit) {
         return None;
     }
+    let Some(format) = format else {
+        return plain_yaml_report(path, base, ours, theirs, opts);
+    };
     // Bumps count only when this merge is clean: a conflict writes the line
     // merge's text, where nothing was resolved.
     let before = bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
@@ -546,6 +562,9 @@ pub(crate) fn merge_report(
                 },
                 Some(0),
             )
+        }
+        Structured::Unsupported if format == Format::PreCommit => {
+            return plain_yaml_report(path, base, ours, theirs, opts);
         }
         Structured::Unsupported => return None,
         Structured::Clean(text) => (MergeOutcome::Clean(text), None),
@@ -608,6 +627,57 @@ pub(crate) fn merge_report(
     })
 }
 
+/// Whether the file name ends in `.yaml` or `.yml`.
+fn is_yaml_name(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "yaml" || e == "yml")
+}
+
+/// The merge of a YAML file no structured merge handles: git's line merge,
+/// unless it is clean and holds a key twice that both sides added
+/// ([`yaml::added_twice`]). Then the key merge when that is clean (the same
+/// value on both sides, kept once), else one whole-file conflict whose
+/// opening marker names the key.
+fn plain_yaml_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let sides = [base, ours, theirs];
+    let mut labels = line::Labels::default();
+    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let twice = lm
+        .is_clean()
+        .then(|| yaml::added_twice(sides, &lm.text))
+        .flatten();
+    let Some(key) = twice else {
+        return line_kept(path, lm, None);
+    };
+    let (outcome, refused_clean) = match yaml::merge(base, ours, theirs) {
+        Structured::Clean(text) if yaml::added_twice(sides, &text).is_none() => {
+            (MergeOutcome::Clean(text), false)
+        }
+        _ => {
+            labels.ours = yaml_twice_label(&labels.ours, &key);
+            let merged = whole_file_conflict(base, ours, theirs, &labels, &opts.line);
+            let conflicts = 1;
+            (MergeOutcome::Conflict { merged, conflicts }, true)
+        }
+    };
+    Some(MergeReport {
+        outcome,
+        strategy: MergeStrategy::Entity,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(0),
+        breaks: 0,
+        refused_clean,
+        config_clash: None,
+        config_break: None,
+    })
+}
+
 /// The report of `lm`, git's line merge of a config file that
 /// [`merge_report`] already ran and leaves the result to: exactly what the
 /// caller's line fallback for a file no language claims reports, so the
@@ -650,6 +720,12 @@ fn line_kept(
 /// ``ours (yonk: git's line merge defines TOML key `a.z` twice)``.
 fn toml_break_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge defines TOML key `{key}` twice)")
+}
+
+/// [`toml_break_label`] for a YAML key, cut like a clash key.
+fn yaml_twice_label(ours: &str, key: &str) -> String {
+    let key: String = key.chars().take(MAX_CLASH_KEY_CHARS).collect();
+    format!("{ours} (yonk: git's line merge defines YAML key `{key}` twice)")
 }
 
 fn toml_moved_label(ours: &str, key: &str) -> String {
