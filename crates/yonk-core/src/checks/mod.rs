@@ -128,6 +128,7 @@ mod dups_go;
 mod dups_jsx;
 mod dups_python;
 mod exhaustive_rust;
+mod field_dups_rust;
 pub(crate) mod fields;
 mod go_deps;
 mod impls_ecma;
@@ -1456,6 +1457,7 @@ fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
+    field_dups_rust::run(files, opaque, out);
 }
 
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name
