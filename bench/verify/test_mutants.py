@@ -21,6 +21,7 @@ import mutants  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 HAS_PYTEST = importlib.util.find_spec("pytest") is not None
+mutants.STABILITY_RUNS = 2  # enough here; the benchmark's 20 would be slow
 OPTS = {"seed": 0, "bugs": 2, "max_tries": 50, "astgraph": "0"}
 
 
@@ -171,12 +172,28 @@ class EndToEnd(Local):
         count = self.tmp / "count"
         flaky = f"def test_flaky():\n    with open({str(count)!r}, 'a+') as f:\n        f.write('x'); f.seek(0)\n        assert len(f.read()) <= 3\n"
         files = {**DEMO, "tests/test_flaky.py": flaky}
-        r = mutants.run_repo(self.cfg(files), {**OPTS, "bugs": 3}, {"yonk": only_files("tests/test_one.py", "tests/test_two.py")}, self.tmp / "work", "yonk")
+        with mock.patch.object(mutants, "STABILITY_RUNS", 0):
+            r = mutants.run_repo(self.cfg(files), {**OPTS, "bugs": 3}, {"yonk": only_files("tests/test_one.py", "tests/test_two.py")}, self.tmp / "work", "yonk")
         self.assertNotIn("error", r)
         self.assertEqual(r["outcomes"], {"detected": 2, "flaky": 1})
         for b in r["bugs"]:
             self.assertEqual(b["flaky"], ["tests/test_flaky.py::test_flaky"])
             self.assertEqual((b["failing"], b["tools"]["yonk"]["missed"]), (1, []))
+
+    def test_intermittent_test_is_left_out_of_the_repo(self):
+        # Passes the first three clean runs, then fails every other run, so a
+        # rerun after a failure passes: only the stability runs show it.
+        count = self.tmp / "count"
+        flaky = f"def test_race():\n    with open({str(count)!r}, 'a+') as f:\n        f.write('x'); f.seek(0)\n        n = len(f.read())\n    assert n <= 3 or n % 2\n"
+        filler = "".join(f"def test_{i}(): pass\n" for i in range(20))  # under the 5% limit
+        files = {**DEMO, "tests/test_race.py": flaky, "tests/test_filler.py": filler}
+        with mock.patch.object(mutants, "STABILITY_RUNS", 4):
+            r = mutants.run_repo(self.cfg(files), {**OPTS, "bugs": 3}, {"yonk": only_files()}, self.tmp / "work", "yonk")
+        self.assertNotIn("error", r)
+        race = "tests/test_race.py::test_race"
+        self.assertEqual((r["clean"]["excluded"], r["clean"]["stability_failures"]), ([race], {race: 2}))
+        self.assertEqual(r["outcomes"], {"detected": 2, "survived": 1})
+        self.assertTrue(all(b["failing"] == 1 and b["flaky"] == [] for b in r["bugs"]))
 
     def test_failing_clean_tests_are_an_error(self):
         r = self.run_repo({**DEMO, "tests/test_bad.py": "def test_bad():\n    assert False\n"}, {})
@@ -276,6 +293,7 @@ class Report(unittest.TestCase):
         text = mutants.table(self.result)
         for name in ("boltons", "rich", "starlette", "click", "werkzeug"):
             self.assertRegex(text, rf"(?m)^\| {name} ")
+        self.assertNotIn("not run", text)  # the placeholder for a missing entry
 
     def test_every_miss_has_a_cause(self):
         causes = self.md.split("## Every miss and its cause")[1]

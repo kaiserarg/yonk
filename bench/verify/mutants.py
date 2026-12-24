@@ -53,6 +53,10 @@ import run  # noqa: E402
 HERE = Path(__file__).resolve().parent
 MIN_TIMEOUT = 120
 CLEAN_RUNS = 3
+# More clean runs, as many at once as bugs are tried: a test that fails in any
+# is left out of the whole repo. One rerun per failure is not enough. A race in
+# rich fails 30% of the time, so it often failed with a bug and then passed.
+STABILITY_RUNS = 20
 MAX_CLEAN_FAILURES = 0.05
 # Per process, so that three runaway bugs at once still fit in 16 GB.
 MEMORY_KB = 4 * 1024 * 1024
@@ -395,6 +399,26 @@ def clean_baseline(repo: Clone) -> dict:
     return {"seconds": seconds, "excluded": sorted(bad), "suite_seconds": slowest}
 
 
+def unstable_tests(clones: list[Clone], pool: ThreadPoolExecutor, baseline: dict) -> dict[str, int]:
+    """Tests that fail in STABILITY_RUNS clean runs under the load bugs are
+    tried at, with how often. Knows nothing of bugs or tools."""
+
+    def runs(i: int) -> Counter:
+        counts: Counter = Counter()
+        for _ in range(i, STABILITY_RUNS, len(clones)):
+            clones[i].clean()
+            r = pytest_run(clones[i])
+            if r["status"] != "ok":
+                raise RuntimeError(f"clean run: {r['status']}")
+            counts.update(failing_units(r["report"]))
+        return counts
+
+    counts = sum(pool.map(runs, range(len(clones))), Counter())
+    if len(counts) > MAX_CLEAN_FAILURES * len(baseline["seconds"]):
+        raise RuntimeError(f"clean run: {len(counts)} tests fail in {STABILITY_RUNS} runs")
+    return dict(sorted(counts.items()))
+
+
 def try_site(repo: Clone, site: dict, baseline: dict, selectors: dict) -> dict:
     """Seed one bug. `result` is `detected` (with the comparison),
     `survived`, `flaky`, `invalid` or `discarded` (with a `reason`)."""
@@ -471,10 +495,14 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
         baseline = clean_baseline(first)
         for c in clones:
             c.timeout = max(MIN_TIMEOUT, 5 * baseline["suite_seconds"])
+        unstable = unstable_tests(clones, pool, baseline)
+        baseline["excluded"] = sorted({*baseline["excluded"], *unstable})
         out["clean"] = {
             "tests": len(baseline["seconds"]),
             "seconds": round(sum(baseline["seconds"].values()), 4),
             "excluded": baseline["excluded"],
+            "stability_runs": STABILITY_RUNS,
+            "stability_failures": unstable,
         }
         todo = ordered_sites(first.clone, cfg["package"], opts["seed"], name)
         out["sites"] = len(todo)
@@ -587,7 +615,7 @@ def load(path: Path) -> dict:
 
 def finished(r: dict, cfg: dict, opts: dict) -> bool:
     same = (r.get("head"), r.get("seed"), r.get("wanted")) == (cfg.get("head"), opts["seed"], opts["bugs"])
-    return same and not r.get("error")
+    return same and not r.get("error") and r["clean"].get("stability_runs") == STABILITY_RUNS
 
 
 def main(argv=None) -> int:
