@@ -333,11 +333,17 @@ impl<'a> Tokens<'a> {
         Token::Mark(b'\'')
     }
 
-    fn word(&mut self) -> Token<'a> {
+    /// Go past the word bytes that come next.
+    fn word_bytes(&mut self) -> &'a str {
         let rest = self.rest();
         let len = rest.bytes().position(|b| !in_word(b));
         let word = rest.get(..len.unwrap_or(rest.len())).unwrap_or_default();
         self.at += word.len();
+        word
+    }
+
+    fn word(&mut self) -> Token<'a> {
+        let word = self.word_bytes();
         if !matches!(word, "r" | "br" | "cr") {
             return Token::Word(word);
         }
@@ -349,8 +355,10 @@ impl<'a> Tokens<'a> {
                 Token::Literal
             }
             Some(b) if hashes == 1 && in_word(b) => {
+                // Not `word()`: in `r#r#x` the name is `r`, and a long chain of
+                // `r#` would overflow the stack.
                 self.at += 1;
-                self.word()
+                Token::Word(self.word_bytes())
             }
             _ => Token::Word(word),
         }
@@ -804,6 +812,17 @@ mod tests {
             "é'é",
         ] {
             assert!(written_kinds(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_long_chain_of_raw_prefixes_does_not_overflow_the_stack() {
+        for prefix in ["r#", "br#", "cr#"] {
+            let chain = prefix.repeat(200_000);
+            let base = format!("m!({chain}x);\nenum E {{ A, }}");
+            let side = format!("m!({chain}x);\nenum E {{ A(u8), }}");
+            assert_eq!(written_kinds(&base)[&("E", "A")], [Kind::Unit].into());
+            assert_eq!(suspects(&[&base, &side, &base, &side]), ["E"]);
         }
     }
 
