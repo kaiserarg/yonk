@@ -46,6 +46,14 @@ const JAVA: Lang = Lang {
     end: "        return 4;\n    }\n",
 };
 
+/// [`JAVA`] with `r` in a class `In` nested in `K`; the other side adds its
+/// method to `In`.
+const JAVA_IN: Lang = Lang {
+    base: "class K {\n    int k() {\n        return 1;\n    }\n\n    int m() {\n        int a = 2;\n        int b = 3;\n        return a + b;\n    }\n\n    class In {\n        int r() {\n            return 4;\n        }\n    }\n}\n\nclass Last {}\n",
+    end: "            return 4;\n        }\n",
+    ..JAVA
+};
+
 struct Case {
     what: &'static str,
     lang: Lang,
@@ -367,6 +375,119 @@ fn a_call_on_another_receiver_stays_clean() {
             JAVA,
             "    J p() {\n        return new J() {\n            int q() { return k(); }\n        };\n    }\n",
         ),
+    ] {
+        judge(&case, false);
+    }
+}
+
+const JAVA_IN_P: &str = "        int p() {\n            return k();\n        }\n";
+
+/// A bare call reaches the methods of the classes around its own (bead
+/// yonk-tcw0s).
+#[test]
+fn a_bare_java_call_from_a_nested_class_conflicts() {
+    for case in [
+        case("in a nested class", JAVA_IN, JAVA_IN_P),
+        with(
+            "in a static nested class",
+            JAVA_IN,
+            &[("    class In {", "    static class In {")],
+            JAVA_IN_P,
+        ),
+        case(
+            "in a lambda",
+            JAVA_IN,
+            "        F p() {\n            return () -> k();\n        }\n",
+        ),
+        case(
+            "in a new nested class",
+            JAVA,
+            "    class In {\n        int p() {\n            return k();\n        }\n    }\n",
+        ),
+        case(
+            "two levels down",
+            JAVA_IN,
+            "        class Deep {\n            int p() {\n                return k();\n            }\n        }\n",
+        ),
+        case(
+            "in a local class",
+            JAVA,
+            "    int p() {\n        class In {\n            int q() {\n                return k();\n            }\n        }\n        return new In().q();\n    }\n",
+        ),
+        case(
+            "in a nested enum",
+            JAVA,
+            "    enum In {\n        A, B;\n\n        int p() {\n            return k();\n        }\n    }\n",
+        ),
+    ] {
+        judge(&case, true);
+    }
+}
+
+#[test]
+fn a_nested_java_class_with_its_own_method_stays_clean() {
+    for case in [
+        with(
+            "a nested class with a base",
+            JAVA_IN,
+            &[("class In {", "class In extends B {")],
+            JAVA_IN_P,
+        ),
+        with(
+            "a nested class with an interface",
+            JAVA_IN,
+            &[("class In {", "class In implements B {")],
+            JAVA_IN_P,
+        ),
+        case(
+            "a nested record's accessor",
+            JAVA,
+            "    record In(int k) {\n        int p() {\n            return k();\n        }\n    }\n",
+        ),
+        case(
+            "a method two levels down",
+            JAVA_IN,
+            "        class Deep {\n            int k(int x) {\n                return x;\n            }\n\n            int p() {\n                return k(1);\n            }\n        }\n",
+        ),
+        case(
+            "a nested enum's method",
+            JAVA,
+            "    enum In {\n        A, B;\n\n        int k(int x) {\n            return x;\n        }\n\n        int p() {\n            return k(1);\n        }\n    }\n",
+        ),
+        case(
+            "this",
+            JAVA_IN,
+            "        int p() {\n            return this.k();\n        }\n",
+        ),
+        case(
+            "a method reference",
+            JAVA_IN,
+            "        F p() {\n            return this::k;\n        }\n",
+        ),
+        case(
+            "an anonymous class",
+            JAVA_IN,
+            "        J p() {\n            return new J() {\n                int q() { return k(); }\n            };\n        }\n",
+        ),
+        with(
+            "an outer class with a base",
+            JAVA_IN,
+            &[("class K {", "class K extends B {")],
+            JAVA_IN_P,
+        ),
+        with(
+            "a static import",
+            JAVA_IN,
+            &[("class K {", "import static a.B.k;\n\nclass K {")],
+            JAVA_IN_P,
+        ),
+        Case {
+            removed: &[(
+                "        return a + b;\n    }\n\n",
+                "        return a + b;\n    }\n\n    int k() {\n        return 1;\n    }\n\n",
+            )],
+            ..case("a moved method", JAVA_IN, JAVA_IN_P)
+        },
     ] {
         judge(&case, false);
     }

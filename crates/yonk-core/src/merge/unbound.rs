@@ -424,7 +424,8 @@ fn definitions(
 
 /// The method units of [`units`] (bead yonk-6xidi): a method one side
 /// deleted or renamed and the other side kept, where git's clean result uses
-/// it on the class's own receiver ([`self_use`]) and nothing in the file
+/// it on the class's own receiver ([`self_use`]; in Java also by a bare call
+/// from a nested type, bead yonk-tcw0s) and nothing in the file
 /// suggests the class still has it ([`may_have`]); both are judged in
 /// [`unresolved`], which has the merged tree. A removing side that still
 /// uses the method that way gets it from elsewhere, and in Java a static
@@ -578,7 +579,8 @@ fn above<'t>(node: Node<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
 
 /// Whether the code under `root` uses the member `name` of the class `owner`
 /// on that class's own receiver: `self.n`, `cls.n`, `this.n`, `Self::n`, or
-/// in Java the bare call `n()`. In Rust and Java `self.n` may be a field, so
+/// in Java the bare call `n()`, also from a type nested in the class that has
+/// no `n` of its own ([`java_use`]). In Rust and Java `self.n` may be a field, so
 /// only calls and method references count.
 fn self_use(oo: Oo, root: Node, src: &str, owner: &str, name: &str) -> bool {
     let named = |n: Node| n.is_named() && n.child_count() == 0 && node_text(n, src) == name;
@@ -704,6 +706,10 @@ fn ecma_use(node: Node, src: &str, owner: &str) -> bool {
     false
 }
 
+/// Whether `node` names a method called on the class `owner`: `this.k()` and
+/// `this::k` on the innermost type around it, the bare call `k()` on the
+/// innermost one that has a `k` (bead yonk-tcw0s). A nested type that declares
+/// the name, with any parameters, or may inherit it hides the outer method.
 fn java_use(node: Node, src: &str, owner: &str) -> bool {
     let Some(p) = node.parent() else {
         return false;
@@ -717,16 +723,54 @@ fn java_use(node: Node, src: &str, owner: &str) -> bool {
         "method_reference" => p.child(0).is_some_and(|o| o.kind() == "this"),
         _ => false,
     };
-    // An anonymous class or an enum constant's body is another class.
-    used && above(node)
-        .find(|(_, p)| {
-            Oo::Java.declares(*p)
-                || p.kind() == "enum_constant"
-                || p.kind() == "object_creation_expression"
-                    && p.named_children(&mut p.walk())
-                        .any(|b| b.kind() == "class_body" && encloses(b, node))
-        })
-        .is_some_and(|(_, c)| Oo::Java.declares(c) && is(c, src, owner))
+    if !used {
+        return false;
+    }
+    let bare = p.kind() == "method_invocation" && p.child_by_field_name("object").is_none();
+    let name = node_text(node, src);
+    for (_, c) in above(node) {
+        // An anonymous class or an enum constant's body is another class,
+        // which may inherit the method.
+        let unnamed = c.kind() == "enum_constant"
+            || c.kind() == "object_creation_expression"
+                && c.named_children(&mut c.walk())
+                    .any(|b| b.kind() == "class_body" && encloses(b, node));
+        if unnamed {
+            return false;
+        }
+        if !Oo::Java.declares(c) {
+            continue;
+        }
+        if is(c, src, owner) {
+            return true;
+        }
+        if !bare || java_declares(c, src, name) || java_inherits(c, src, name) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the body of the Java type `class` itself declares a method `name`,
+/// not a type nested in it.
+fn java_declares(class: Node, src: &str, name: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let method = |m: Node| {
+        matches!(
+            m.kind(),
+            "method_declaration" | "annotation_type_element_declaration"
+        ) && m
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, src) == name)
+    };
+    body.named_children(&mut body.walk()).any(|m| {
+        method(m)
+            // An enum's methods, after the constants and the `;`.
+            || m.kind() == "enum_body_declarations"
+                && m.named_children(&mut m.walk()).any(method)
+    })
 }
 
 fn encloses(outer: Node, inner: Node) -> bool {
@@ -997,6 +1041,29 @@ fn ecma_may_have(root: Node, class: Node, src: &str, owner: &str, name: &str) ->
 }
 
 fn java_may_have(class: Node, src: &str, name: &str) -> bool {
+    java_inherits(class, src, name)
+        // A bare call reaches the enclosing classes' methods too.
+        || above(class).any(|(_, p)| match p.kind() {
+            "object_creation_expression" | "enum_constant" => true,
+            _ => Oo::Java.declares(p) && java_based(p),
+        })
+}
+
+/// Whether the Java type `class` has a base type, or is a record, which has an
+/// accessor for each component.
+fn java_based(class: Node) -> bool {
+    class.kind() == "record_declaration"
+        || class.named_children(&mut class.walk()).any(|h| {
+            matches!(
+                h.kind(),
+                "superclass" | "super_interfaces" | "extends_interfaces"
+            )
+        })
+}
+
+/// Whether the Java type `class` may have a method `name` that its body
+/// doesn't declare.
+fn java_inherits(class: Node, src: &str, name: &str) -> bool {
     const OBJECT: &[&str] = &[
         "clone",
         "equals",
@@ -1017,25 +1084,10 @@ fn java_may_have(class: Node, src: &str, name: &str) -> bool {
         "valueOf",
         "values",
     ];
-    // A record has an accessor for each component.
-    let based = |c: Node| {
-        c.kind() == "record_declaration"
-            || c.named_children(&mut c.walk()).any(|h| {
-                matches!(
-                    h.kind(),
-                    "superclass" | "super_interfaces" | "extends_interfaces"
-                )
-            })
-    };
     OBJECT.contains(&name)
         || class.kind() == "enum_declaration" && ENUM.contains(&name)
         || src.contains("lombok")
-        || based(class)
-        // A bare call reaches the enclosing classes' methods too.
-        || above(class).any(|(_, p)| match p.kind() {
-            "object_creation_expression" | "enum_constant" => true,
-            _ => Oo::Java.declares(p) && based(p),
-        })
+        || java_based(class)
 }
 
 fn rust_may_have(root: Node, src: &str, owner: &str, name: &str) -> bool {
