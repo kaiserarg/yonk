@@ -34,7 +34,7 @@ gh secret list --repo kaiserarg/yonk
 | Secret | Where to get it | Used for |
 | --- | --- | --- |
 | `CARGO_REGISTRY_TOKEN` | <https://crates.io/settings/tokens>, scopes `publish-new` and `publish-update`, crates `yonk` and `yonk-core` | `cargo publish` of `yonk-core`, then `yonk` |
-| `NPM_TOKEN` | <https://www.npmjs.com/settings/~/tokens>, an Automation (or granular publish) token for `yonk-cli` and `yonk-node`, and the `@yonk-cli` scope (a granular token must be allowed to publish new packages in it: `@yonk-cli/node-*` does not exist until the first release) | the `npm` and `node-npm` jobs (see below) |
+| `NPM_TOKEN` | <https://www.npmjs.com/settings/~/tokens>, an Automation (or granular publish) token for `yonk-cli` and `yonk-node`, and the `@yonk` scope (a granular token must be allowed to publish new packages in it: `@yonk/node-*` does not exist until the first release) | the `npm` and `node-npm` jobs (see below) |
 | `HOMEBREW_TAP_TOKEN` | <https://github.com/settings/personal-access-tokens>, a fine-grained token with access to `kaiserarg/homebrew-yonk` only, permission Contents: Read and write | the `homebrew` job: pushing `Formula/yonk.rb` to the tap (section 6) |
 | `PYPI_API_TOKEN` | <https://pypi.org/manage/account/token/>, an API token (scoped to project `yonk-cli` once it exists) | the `pypi` job in `release.yml`: wheels and sdist of `packaging/pypi`; skipped with a warning when unset |
 | `GITHUB_TOKEN` | provided by Actions; nothing to add | creating the GitHub Release and uploading assets |
@@ -126,17 +126,20 @@ after the GitHub Release already exists.
    `yonk-core`, then `yonk`, with `CARGO_REGISTRY_TOKEN` (skipped with a
    warning when the secret is missing). If the GitHub Release step fails,
    nothing reaches crates.io and the tag can still be moved (section 7).
-   Pre-release tags (`v1.2.3-rc.1`, anything with a `-`) never publish: the
-   job runs `cargo package --workspace --locked` and stops there.
+   A release candidate (`v1.2.3-rc.1`) never publishes: the job runs
+   `cargo package --workspace --locked` and stops there. Any other pre-release
+   (`v1.2.3-beta.1`) is published; cargo installs one only when asked for it
+   by version. A version already on crates.io is skipped, so a re-run finishes
+   what a failed run left out.
 4. **Homebrew** (stable tags only): `brew-audit` calls
    `.github/workflows/brew-audit.yml` with the release version, then
-   `homebrew` pushes the formula to the tap with `HOMEBREW_TAP_TOKEN` (skipped
-   with a warning when the secret is missing). A failed audit skips the push.
+   `homebrew` pushes the formula to the tap with `HOMEBREW_TAP_TOKEN` (both
+   skipped with a warning when the secret is missing). A failed audit skips the push.
    See section 6.
 5. **npm**: once the GitHub Release step succeeded, the `npm` job stages
    the `yonk-cli` packages from the release archives (each checked against
    its `.sha256` sidecar) with `npm/scripts/stage.mjs`, and publishes the
-   six `@yonk-cli/<os>-<arch>` platform packages first and `yonk-cli` last,
+   six `@yonk/<os>-<arch>` platform packages first and `yonk-cli` last,
    with `NPM_TOKEN` and npm provenance. The version comes from the tag
    (`v1.2.3` -> `1.2.3`). What it does depends on the tag and the secret:
 
@@ -161,7 +164,7 @@ after the GitHub Release already exists.
    `ubuntu-24.04-arm` runner) and smoke-tests each one the runner can load.
    Once the GitHub Release step and every leg succeeded, `node-npm` stages the
    packages with `npm/scripts/stage-node.mjs` and publishes the seven
-   `@yonk-cli/node-<platform>` packages first and `yonk-node` last, with the
+   `@yonk/node-<platform>` packages first and `yonk-node` last, with the
    same `NPM_TOKEN`, provenance and modes as the table above. A missing addon
    fails the job before anything is published.
 6. **setup-yonk action tag** (stable tags only): once the GitHub Release
@@ -262,8 +265,10 @@ On a stable tag (no `-` in it), after the GitHub Release exists:
 2. `homebrew` needs `brew-audit`, so it runs only when the audit passed. It
    downloads `SHA256SUMS`, clones the public tap and runs
    `packaging/homebrew/publish-tap.sh`, which commits `Formula/yonk.rb` and
-   pushes it with `HOMEBREW_TAP_TOKEN` (section 1). Without the secret it
-   ends green with a `::warning::` and pushes nothing.
+   pushes it with `HOMEBREW_TAP_TOKEN` (section 1).
+
+Without the secret the `homebrew-token` job prints a `::warning::` and both
+jobs are skipped.
 
 Pre-release tags (`v1.2.3-rc.1`) skip both jobs: the tap only tracks stable
 releases. When the audit fails, the run fails and the tap is untouched: fix
@@ -370,16 +375,17 @@ VERSION=0.0.1-rc.1
 ### 8.1 crates.io is not published
 
 crates.io versions are permanent (they can only be yanked), so the `crates`
-job never publishes a pre-release tag, whether or not `CARGO_REGISTRY_TOKEN`
+job never publishes a release candidate, whether or not `CARGO_REGISTRY_TOKEN`
 is set. For `v0.0.1-rc.1` it runs `cargo package --workspace --locked`, which
 packages and builds `yonk-core`, then `yonk` against it, and ends green with a
-`::notice::`. The first real crates.io upload, and the first use of the token,
-happens at v0.1.0.
+`::notice::`. A `-beta` tag does publish, to npm (dist-tag `next`) and
+crates.io only.
 
 The `npm` job never publishes a release candidate either: for `v0.0.1-rc.1`
 it stages every package and runs `npm publish --dry-run` on each, with the
 dist-tag `next`, and ends green with a `::notice::`. Without `NPM_TOKEN` it
-ends green with a `::warning::` and does nothing else.
+ends green with a `::warning::` and does nothing else. The run also reports
+whether npm accepts the token, not whether the token may publish.
 
 PyPI, Homebrew, the AUR files, the `v0` action tag and both container images
 follow the same rule: the `pypi` job checks the wheels without uploading them,

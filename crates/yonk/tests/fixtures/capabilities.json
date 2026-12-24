@@ -1055,6 +1055,7 @@
         "2": "error (a `yonk/error` document with --json)"
       },
       "flags": [
+        "--pr <N>",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",
@@ -1109,6 +1110,7 @@
       },
       "flags": [
         "--test-cmd <TEST_CMD>",
+        "--quick-cmd <CMD>",
         "--retries <N>",
         "--test-timeout <SECS>",
         "--max-batch <MAX_BATCH>",

@@ -28,7 +28,9 @@
 //! gofmt pads the values of neighbouring entries to one column, so a new key
 //! can re-pad the entries around it: padding after a key's colon is not a
 //! change (`same_code`), and the merge is padded anew if both sides were
-//! padded that way (`go_realign`).
+//! padded that way (`go_realign`). If one side spreads an inline literal over
+//! lines, the entries the inline side adds get lines of their own too
+//! (`go_spread`).
 //! Unkeyed elements, slices and arrays never qualify, since position carries
 //! meaning there. Map keys that aren't literals may hold one value under two
 //! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
@@ -514,11 +516,57 @@ fn is_pad(gap: &str, n: usize) -> bool {
     gap.len() == n && gap.bytes().all(|b| b == b' ')
 }
 
+/// Puts every merged entry on a line of its own if one side spread an inline
+/// literal that way and the other kept it inline. Entries keep the leads they
+/// have on the spread side (its blank lines); the others get the indentation of
+/// its first entry. Only leads change, never an entry's text. Returns whether
+/// it set them; does nothing if an entry conflicts.
+fn go_spread<'a>([b, o, t]: [&Literal<'a>; 3], out: &mut [Out<'a>]) -> bool {
+    // A newline inside an entry's own text doesn't count.
+    let inline = |l: &Literal| {
+        !l.head.contains('\n')
+            && !l.tail.contains('\n')
+            && l.items.iter().all(|i| !i.lead.contains('\n'))
+    };
+    let spread = |l: &Literal| !l.items.is_empty() && l.items.iter().all(|i| i.lead.contains('\n'));
+    let multi = if spread(o) && inline(t) {
+        o
+    } else if spread(t) && inline(o) {
+        t
+    } else {
+        return false;
+    };
+    if !inline(b) || out.iter().any(|e| matches!(e, Out::Conflict(..))) {
+        return false;
+    }
+    // The first entry's line break and indentation, without blank lines.
+    let Some(own_line) = multi.head.rfind('\n').and_then(|at| {
+        let crlf = multi.head.get(..at)?.ends_with('\r');
+        multi.head.get(at - usize::from(crlf)..)
+    }) else {
+        return false;
+    };
+    let leads: HashMap<&str, &'a str> = multi
+        .items
+        .iter()
+        .skip(1)
+        .filter_map(|i| Some((go_split(i.text)?.0, i.lead)))
+        .collect();
+    for e in out {
+        if let Out::Clean(p) = e {
+            let lead = go_split(&p.text).and_then(|(key, ..)| leads.get(key));
+            p.lead = Some(lead.copied().unwrap_or(own_line));
+        }
+    }
+    true
+}
+
 /// Pads the merged entries `out` the way gofmt would, if both sides were
 /// padded that way. `head` and `default` are the leads [`render`] uses. Does
 /// nothing if an entry no side touched would change: `untouched_lines_kept`
-/// rejects such a merge.
-fn go_realign([b, o, t]: [&Literal; 3], head: &str, default: &str, out: &mut [Out]) {
+/// rejects such a merge. That can't happen if [`go_spread`] has `relaid` the
+/// entries, since no line of an inline base holds just one of them.
+fn go_realign([b, o, t]: [&Literal; 3], head: &str, default: &str, relaid: bool, out: &mut [Out]) {
     if !go_aligned(o) || !go_aligned(t) {
         return;
     }
@@ -549,11 +597,12 @@ fn go_realign([b, o, t]: [&Literal; 3], head: &str, default: &str, out: &mut [Ou
         return;
     }
     let texts = [b, o, t].map(|l| -> HashSet<&str> { l.items.iter().map(|i| i.text).collect() });
-    if padded.iter().any(|(i, _)| {
+    let untouched = |i: usize| {
         entries
-            .get(*i)
+            .get(i)
             .is_some_and(|(_, text)| texts.iter().all(|side| side.contains(text)))
-    }) {
+    };
+    if !relaid && padded.iter().any(|&(i, _)| untouched(i)) {
         return;
     }
     for (i, text) in padded {
@@ -864,7 +913,8 @@ fn merge_plain<'a>(
         .find_map(|l| l.items.get(1).map(|it| it.lead))
         .unwrap_or(if head.contains('\n') { head } else { " " });
     if lang == Language::Go {
-        go_realign([&b, &o, &t], head, default, &mut out);
+        let relaid = go_spread([&b, &o, &t], &mut out);
+        go_realign([&b, &o, &t], head, default, relaid, &mut out);
     }
     let text = render(pre, head, tail, post, default, &out, opts)?;
     let conflicts = out
