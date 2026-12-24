@@ -150,6 +150,7 @@ pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
+mod workflow_needs;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -498,6 +499,7 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    workflow_needs::removed_needs(files, &mut out);
     out.sort();
     out.dedup();
     out
