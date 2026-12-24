@@ -14,10 +14,17 @@
 //! already has, or one item twice: the copy is meant, and matching items by
 //! text would drop it. A result is parsed again and must hold exactly the
 //! items meant.
+//!
+//! With one item per line, a line merge can also be clean and wrong: when one
+//! side moves an item and the other removes it or moves it elsewhere, the
+//! item comes back or is there twice. [`misplaced`] finds that in a merged
+//! unit and [`clashes`] in the line merges git may make; both make the unit
+//! a conflict (bead yonk-f9izb).
 
 use super::object_keys::{literal, merge3, Literal, Shape};
+use crate::line::{self, DiffAlgorithm};
 use crate::Language;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Merge the list literal in units `base`, `ours` and `theirs` when both
 /// sides only appended to it. Returns the merged unit (always clean), or
@@ -101,10 +108,71 @@ pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Opt
     (got == items && again.pre == pre && again.post == post).then_some(s)
 }
 
+/// Whether `merged`, a clean merge of the list literal in units `[base,
+/// ours, theirs]`, lost, revived or doubled a base item, or is no plain list
+/// any more. `false` when a version isn't a plain list (see [`literal`]).
+pub(super) fn misplaced(lang: Language, versions: [&str; 3], merged: &str) -> bool {
+    expected(lang, versions).is_some_and(|want| breaks(lang, &want, merged))
+}
+
+/// Whether a line merge of the list literal in units `base`, `ours` and
+/// `theirs` is clean but [`misplaced`], with either diff git may use.
+pub(super) fn clashes(lang: Language, base: &str, ours: &str, theirs: &str) -> bool {
+    let Some(want) = expected(lang, [base, ours, theirs]) else {
+        return false;
+    };
+    [DiffAlgorithm::Myers, DiffAlgorithm::Histogram]
+        .into_iter()
+        .any(|diff_algorithm| {
+            let opts = line::MergeOptions {
+                diff_algorithm,
+                ..Default::default()
+            };
+            let m = super::line_merge(base, ours, theirs, &opts);
+            m.is_clean() && breaks(lang, &want, &m.text)
+        })
+}
+
+/// How often a right merge holds each base item: once if both sides kept it,
+/// else never. Only items that are once in base and at most once in each side
+/// are judged; copies can't be told apart. `None` when a version isn't a
+/// plain list.
+fn expected(lang: Language, [base, ours, theirs]: [&str; 3]) -> Option<HashMap<String, usize>> {
+    let mut want = counts(lang, base)?;
+    let (o, t) = (counts(lang, ours)?, counts(lang, theirs)?);
+    want.retain(|item, n| {
+        let [in_o, in_t] = [&o, &t].map(|side| side.get(item).copied().unwrap_or(0));
+        let judged = *n == 1 && in_o <= 1 && in_t <= 1;
+        *n = in_o.min(in_t);
+        judged
+    });
+    Some(want)
+}
+
+/// Whether the list in `merged` differs from `want` (see [`expected`]).
+fn breaks(lang: Language, want: &HashMap<String, usize>, merged: &str) -> bool {
+    counts(lang, merged).map_or(true, |got| {
+        want.iter()
+            .any(|(item, n)| got.get(item).copied().unwrap_or(0) != *n)
+    })
+}
+
+/// How often each item is in the list literal in `unit`. Items are compared
+/// without whitespace, so one that was only re-spaced is still the same.
+fn counts(lang: Language, unit: &str) -> Option<HashMap<String, usize>> {
+    let mut out = HashMap::new();
+    for item in literal(lang, unit, Shape::List)?.items {
+        let key = item.text.split_ascii_whitespace().collect();
+        *out.entry(key).or_default() += 1;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::merge;
-    use crate::Language;
+    use super::{merge, misplaced};
+    use crate::{merge_files, Language, MergeOptions, MergeOutcome};
+    use std::path::Path;
 
     fn both(
         render: impl Fn(&str) -> String,
@@ -130,5 +198,119 @@ mod tests {
         let want = |s: String| [Some(s.clone()), Some(s)];
         assert_eq!(both(ts, Language::TypeScript, lists), want(ts("1, 2, 3")));
         assert_eq!(both(py, Language::Python, lists), want(py("1, 2, 3")));
+    }
+
+    const LANGS: [(Language, &str); 2] =
+        [(Language::TypeScript, "x.ts"), (Language::Python, "x.py")];
+
+    /// The list alone, one item (split at spaces) a line.
+    fn unit(lang: Language, items: &str) -> String {
+        let rows: String = items
+            .split(' ')
+            .map(|item| format!("    {item},\n"))
+            .collect();
+        match lang {
+            Language::Python => format!("X = [\n{rows}]\n"),
+            _ => format!("export const X = [\n{rows}];\n"),
+        }
+    }
+
+    fn file(lang: Language, items: &str) -> String {
+        let after = match lang {
+            Language::Python => "\n\ndef after():\n    return 1\n",
+            _ => "\nexport function after() {\n  return 1;\n}\n",
+        };
+        unit(lang, items) + after
+    }
+
+    /// Merge whole files with one item a line, in both side orders.
+    fn merge_both(lang: Language, path: &str, lists: [&str; 3]) -> [MergeOutcome; 2] {
+        let [b, o, t] = lists.map(|l| file(lang, l));
+        [(&o, &t), (&t, &o)].map(|(o, t)| {
+            merge_files(Path::new(path), &b, o, t, &MergeOptions::default()).expect("merges")
+        })
+    }
+
+    #[test]
+    fn a_moved_item_the_other_side_removed_or_moved_conflicts() {
+        for (lang, path) in LANGS {
+            for lists in [["a b", "b", "b a"], ["a b c", "b a c", "b c a"]] {
+                for m in merge_both(lang, path, lists) {
+                    assert!(m.conflicts() > 0, "{path} {lists:?}:\n{}", m.text());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moves_that_agree_or_are_far_from_an_edit_stay_clean() {
+        for (lang, path) in LANGS {
+            for (lists, want) in [
+                (["a b c", "b a c", "b a c"], "b a c"),
+                (["a b c d e", "b a c d e", "a b c d e2"], "b a c d e2"),
+                // Both made the move, and the units still differ.
+                (["a b c d e", "b a c d e", "b a c d e2"], "b a c d e2"),
+            ] {
+                for m in merge_both(lang, path, lists) {
+                    assert_eq!(m.conflicts(), 0, "{path} {lists:?}:\n{}", m.text());
+                    assert_eq!(m.text(), file(lang, want), "{path} {lists:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn misplaced_judges_the_merged_list() {
+        for (lang, _) in LANGS {
+            let spread = if lang == Language::Python {
+                "*s"
+            } else {
+                "...s"
+            };
+            let spread = format!("a b {spread}");
+            for (versions, merged, want) in [
+                // A removed item is back, an item is doubled, one is lost.
+                (["a b", "b", "b a"], "b a", true),
+                (["a b c", "b a c", "b c a"], "b a c a", true),
+                (["a b c", "b a c", "a b c d"], "b c d", true),
+                (["a b c", "b a c", "a b"], "b a", false),
+                // Copies in base or a side are not judged.
+                (["a a b", "a b", "a a b c"], "a a b c", false),
+                (["a b", "a b a", "b a"], "b a a", false),
+                // Only re-spaced.
+                (
+                    ["f(1,2) b", "f(1,\t2) b", "f(1,2) b c"],
+                    "f(1,\t2) b c",
+                    false,
+                ),
+                // A spread is not a plain list.
+                ([spread.as_str(), "b", "b a"], "b a", false),
+            ] {
+                let units = versions.map(|v| unit(lang, v));
+                let got = misplaced(
+                    lang,
+                    units.each_ref().map(String::as_str),
+                    &unit(lang, merged),
+                );
+                assert_eq!(got, want, "{lang:?} {versions:?} -> {merged}");
+            }
+
+            let [b, o, t] = ["a b", "b", "b a"].map(|v| unit(lang, v));
+            assert!(misplaced(lang, [&b, &o, &t], "x = 1\n"), "not a list");
+            let note = if lang == Language::Python {
+                "# n"
+            } else {
+                "// n"
+            };
+            let noted = b.replace("    b", &format!("    {note}\n    b"));
+            assert!(!misplaced(lang, [&noted, &o, &t], &t), "a comment");
+            let [b, o, t] = ["{\"a\": 1, \"b\": 2}", "{\"b\": 2}", "{\"b\": 2, \"a\": 1}"].map(
+                |v| match lang {
+                    Language::Python => format!("X = {v}\n"),
+                    _ => format!("export const X = {v};\n"),
+                },
+            );
+            assert!(!misplaced(lang, [&b, &o, &t], &t), "an object");
+        }
     }
 }
