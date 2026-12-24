@@ -119,7 +119,7 @@ Options:
 - [`yonk queue dequeue`](#yonk-queue-dequeue): Take a PR out of the queue
 - [`yonk queue status`](#yonk-queue-status): Show the queue, the next batch and recent events
 - [`yonk queue wait`](#yonk-queue-wait): Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
-- [`yonk queue run`](#yonk-queue-run): Build, test and land batches until the queue is empty
+- [`yonk queue run`](#yonk-queue-run): Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests
 - [`yonk sync`](#yonk-sync): Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks
 - [`yonk sync-pr`](#yonk-sync-pr): For CI: merge the base into a PR branch with the yonk driver in a temp worktree, run `yonk check`, push only a clean merge (never forced). Exits 1 on conflicts (files listed) or breaks
 - [`yonk land`](#yonk-land): Ship the branch: sync, run the `[land] check`, push (never forced), open or update the PR via gh. `--dry-run` prints the plan
@@ -1382,7 +1382,7 @@ Commands:
   dequeue  Take a PR out of the queue
   status   Show the queue, the next batch and recent events
   wait     Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
-  run      Build, test and land batches until the queue is empty
+  run      Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1462,6 +1462,7 @@ Usage: yonk queue status [OPTIONS]
 
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --pr <N>                     Show only this PR, and why it failed if it was ejected: the stage, the failing tests, the end of the log and what it clashed with. The queue keeps this for the last 50 ejected PRs in `refs/yonk/queue`, where anyone who can read the repository can read it. What looks like a secret is removed from the log first, but that can miss some: don't print secrets in tests
       --json                       Print JSON
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
@@ -1507,7 +1508,7 @@ yonk queue wait --help
 
 ## `yonk queue run`
 
-Build, test and land batches until the queue is empty
+Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests
 
 ```text
 Usage: yonk queue run [OPTIONS]

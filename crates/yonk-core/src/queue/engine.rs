@@ -36,11 +36,23 @@
 //! that is fine on main but clashes with the PRs ahead of it. Only the PRs in
 //! the candidate are tested, landed or split; the others stay queued and are
 //! built again on the then-current main.
+//!
+//! # A broken main
+//!
+//! When main fails its own tests, every PR built on it fails too, and none of
+//! them is to blame. [`step_holding`] tests main before it ejects a PR whose
+//! tests failed, and holds the PR in the queue if main fails as well. A held
+//! PR is skipped rather than waited for, so a PR behind it that repairs main
+//! still lands. While main is known to be broken, PRs are tested one at a time
+//! and no halves are kept: a batch fails because of main, and halves left over
+//! from it would run ahead of the held PRs once main is good again.
+//! [`step`] and [`step_with`] never test main.
 
 use std::time::Duration;
 
 use super::error::bail;
 use super::Result;
+use crate::failure::Report;
 
 /// The most events [`State::log`] keeps.
 pub const LOG_LIMIT: usize = 100;
@@ -248,6 +260,31 @@ pub trait Backend {
         }
         self.test(tip, candidate, batch)
     }
+    /// Test main itself at `tip`, with no PR, the way a candidate is tested.
+    /// `None` (the default) means this backend cannot tell; [`step_holding`]
+    /// then blames the PR, as [`step`] does. A backend that wraps another
+    /// should pass this on.
+    fn test_main(&mut self, _tip: &str, _timeout: Option<Duration>) -> Result<Option<Verdict>> {
+        Ok(None)
+    }
+    /// Like [`Backend::test_within`], and say more about a failure if the
+    /// backend can. The report is only a note: the verdict alone decides. The
+    /// default has none.
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        Ok((self.test_within(tip, candidate, batch, timeout)?, None))
+    }
+    /// Say more about why `entry` can't be built on `tip`: `build` is the
+    /// conflict or rejection it is being ejected for. Called once that is
+    /// decided, so it can't change the outcome. The default says nothing.
+    fn explain_build(&mut self, _tip: &str, _entry: &Entry, _build: &Build) -> Option<Report> {
+        None
+    }
     /// Move main from `tip` to `candidate` if main is still at `tip`.
     /// Returns false (and changes nothing) if main moved.
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool>;
@@ -327,30 +364,231 @@ pub fn step_with(
     max_batch: usize,
     options: &Options,
 ) -> Result<Outcome> {
-    let outcome = decide(state, backend, max_batch, options)?;
+    let prs = state.next_batch(max_batch);
+    if prs.is_empty() {
+        apply(state, &Step::Idle);
+        return Ok(Step::Idle.into());
+    }
+    let tip = backend.tip()?;
+    let (outcome, ..) = attempt(state, backend, &prs, tip, options)?;
     apply(state, &outcome.step);
     Ok(outcome)
 }
 
-fn decide(
-    state: &State,
+/// Main fails its own tests at `commit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenMain {
+    pub commit: String,
+    pub reason: String,
+}
+
+/// What [`step_holding`] knows about main between steps. Use one per run of
+/// the queue and test command: it remembers main's result, so a row of failing
+/// PRs tests main once.
+#[derive(Debug, Clone, Default)]
+pub struct MainWatch {
+    /// The commit of main tested last, and its result.
+    tested: Option<(String, Verdict)>,
+    /// PRs, at these heads, that failed on that commit while it was broken.
+    held: Vec<(u64, String)>,
+}
+
+impl MainWatch {
+    /// Carry on from an earlier run of the same test command that found `main`
+    /// broken and `held` these PRs, so that short runs get past them. If that
+    /// leaves nothing in `state` to try, start over instead: the PRs and main
+    /// are tested again, in case the machine was at fault and not main.
+    pub fn resume(main: BrokenMain, held: Vec<(u64, String)>, state: &State) -> MainWatch {
+        let is_held = |e: &Entry| held.iter().any(|(pr, head)| *pr == e.pr && *head == e.head);
+        if state.entries.iter().all(is_held) {
+            return MainWatch::default();
+        }
+        MainWatch {
+            tested: Some((main.commit, Verdict::Fail(main.reason))),
+            held,
+        }
+    }
+
+    /// The PRs held for the broken main, at these heads.
+    pub fn held(&self) -> &[(u64, String)] {
+        &self.held
+    }
+
+    /// The broken main that PRs are held for, if any.
+    pub fn broken(&self) -> Option<BrokenMain> {
+        match &self.tested {
+            Some((commit, Verdict::Fail(reason))) if !self.held.is_empty() => Some(BrokenMain {
+                commit: commit.clone(),
+                reason: reason.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The commit of main that was tested and passed, if any.
+    pub fn passed(&self) -> Option<&str> {
+        match &self.tested {
+            Some((commit, Verdict::Pass)) => Some(commit),
+            _ => None,
+        }
+    }
+
+    /// Whether main fails its tests at `tip`: remembered, or tested now up to
+    /// `1 + retries` times until it passes.
+    fn main_fails(
+        &mut self,
+        backend: &mut dyn Backend,
+        tip: &str,
+        options: &Options,
+    ) -> Result<Option<BrokenMain>> {
+        if self.tested.is_none() {
+            // Remembered only once settled: an error on a retry leaves nothing.
+            let mut result = None;
+            for _ in 0..=options.retries {
+                let Some(verdict) = backend.test_main(tip, options.test_timeout)? else {
+                    return Ok(None);
+                };
+                let passed = verdict == Verdict::Pass;
+                result = Some((tip.to_string(), verdict));
+                if passed {
+                    break;
+                }
+            }
+            self.tested = result;
+        }
+        Ok(match &self.tested {
+            Some((commit, Verdict::Fail(reason))) => Some(BrokenMain {
+                commit: commit.clone(),
+                reason: reason.clone(),
+            }),
+            _ => None,
+        })
+    }
+}
+
+/// What one [`step_holding`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    /// The same as [`step_with`].
+    Done(Outcome),
+    /// PR `pr` failed, but so does main: it stays queued.
+    Held { pr: u64, main: BrokenMain },
+    /// Every queued PR is held: nothing to do until main moves or a PR is
+    /// enqueued.
+    Stopped(BrokenMain),
+}
+
+/// [`step_with`], but a PR is blamed for failing tests only if main passes
+/// them without it. While main is broken, a PR that fails stays queued, in its
+/// place, and later steps skip it; a PR that passes on the broken main repairs
+/// it and lands as usual. The hold ends when main moves. A hold drops
+/// [`State::splits`] and changes nothing else in `state`. On error, `state` is
+/// unchanged and nothing landed.
+pub fn step_holding(
+    state: &mut State,
     backend: &mut dyn Backend,
     max_batch: usize,
     options: &Options,
-) -> Result<Outcome> {
-    let prs = state.next_batch(max_batch);
-    if prs.is_empty() {
-        return Ok(Step::Idle.into());
+    watch: &mut MainWatch,
+) -> Result<Progress> {
+    Ok(step_reported(state, backend, max_batch, options, watch)?.0)
+}
+
+/// [`step_holding`], and why the PR failed if it was ejected
+/// ([`Step::Ejected`]) and the backend can tell. Store it with
+/// [`super::state::save_step`]. A held PR was not ejected, so it has none.
+pub fn step_reported(
+    state: &mut State,
+    backend: &mut dyn Backend,
+    max_batch: usize,
+    options: &Options,
+    watch: &mut MainWatch,
+) -> Result<(Progress, Option<Report>)> {
+    if state.entries.is_empty() {
+        watch.held.clear();
+        apply(state, &Step::Idle);
+        return Ok((Progress::Done(Step::Idle.into()), None));
     }
-    let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
     let tip = backend.tip()?;
-    let (build, built) = backend.build_prefix(&tip, &entries)?;
-    let failure = match build {
-        Build::Reject { pr, reason } => {
-            let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
-            return Ok(Step::Ejected { pr, head, reason }.into());
+    if watch.tested.as_ref().is_some_and(|(at, _)| *at != tip) {
+        *watch = MainWatch::default();
+    }
+    // A PR with a new head, or no longer queued, isn't held any more.
+    watch
+        .held
+        .retain(|(pr, head)| state.entry(*pr).is_some_and(|e| e.head == *head));
+    let known_broken = matches!(watch.tested, Some((_, Verdict::Fail(_))));
+    let mut view = state.clone();
+    for (pr, _) in &watch.held {
+        view.remove(*pr);
+    }
+    if known_broken {
+        view.splits.clear();
+    }
+    let prs = view.next_batch(if known_broken { 1 } else { max_batch });
+    if prs.is_empty() {
+        let Some(main) = watch.broken() else {
+            return Ok((Progress::Done(Step::Idle.into()), None));
+        };
+        state.splits.clear();
+        return Ok((Progress::Stopped(main), None));
+    }
+    let (outcome, report, tests_failed) = attempt(&view, backend, &prs, tip.clone(), options)?;
+    if let (true, Step::Ejected { pr, head, .. }) = (tests_failed, &outcome.step) {
+        if let Some(main) = watch.main_fails(backend, &tip, options)? {
+            watch.held.push((*pr, head.clone()));
+            state.splits.clear();
+            return Ok((Progress::Held { pr: *pr, main }, None));
         }
-        Build::Conflict(reason) => reason,
+    }
+    if known_broken {
+        state.splits.clear();
+    }
+    apply(state, &outcome.step);
+    if matches!(outcome.step, Step::Landed { .. } | Step::MainMoved) {
+        *watch = MainWatch::default();
+    }
+    Ok((Progress::Done(outcome), report))
+}
+
+/// Build and test `prs` on `tip`, and land them if green. The report is there
+/// only if the outcome ejects a PR and the backend can say why; the flag is
+/// true only if it ejects a lone PR because its tests failed.
+fn attempt(
+    state: &State,
+    backend: &mut dyn Backend,
+    prs: &[u64],
+    tip: String,
+    options: &Options,
+) -> Result<(Outcome, Option<Report>, bool)> {
+    let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
+    let mut tests_failed = false;
+    let (build, built) = backend.build_prefix(&tip, &entries)?;
+    let about = |report: Option<Report>, entry: &Entry| {
+        report.map(|mut report| {
+            report.set_main(&tip);
+            report.set_head(&entry.head);
+            report
+        })
+    };
+    let (failure, report) = match build {
+        Build::Reject { pr, ref reason } => {
+            let entry = state.entry(pr);
+            let report = entry.and_then(|e| about(backend.explain_build(&tip, e, &build), e));
+            let step = Step::Ejected {
+                pr,
+                head: entry.map(|e| e.head.clone()).unwrap_or_default(),
+                reason: reason.clone(),
+            };
+            return Ok((step.into(), report, false));
+        }
+        Build::Conflict(ref reason) => {
+            let report = match entries[..] {
+                [one] => backend.explain_build(&tip, one, &build),
+                _ => None,
+            };
+            (reason.clone(), report)
+        }
         Build::Merged(candidate) => {
             if built == 0 || built > entries.len() {
                 bail!(
@@ -360,8 +598,8 @@ fn decide(
             }
             // From here on, only the PRs in the candidate count.
             entries.truncate(built);
-            let mut test = || backend.test_within(&tip, &candidate, &entries, options.test_timeout);
-            let mut verdict = test()?;
+            let mut test = || backend.test_report(&tip, &candidate, &entries, options.test_timeout);
+            let (mut verdict, mut report) = test()?;
             let mut flaky = None;
             // Only a PR about to be ejected is worth another run: a larger
             // batch is split, and its halves are tested again anyway.
@@ -371,41 +609,44 @@ fn decide(
                         break;
                     };
                     flaky.get_or_insert(Flaky { pr: one.pr, reason });
-                    verdict = test()?;
+                    (verdict, report) = test()?;
                 }
             }
             match verdict {
-                Verdict::Fail(reason) => reason,
+                Verdict::Fail(reason) => {
+                    tests_failed = true;
+                    (reason, report)
+                }
                 Verdict::Pass => {
                     if !backend.land(&tip, &candidate)? {
-                        return Ok(Step::MainMoved.into());
+                        return Ok((Step::MainMoved.into(), None, false));
                     }
                     let step = Step::Landed {
                         prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
                         commit: candidate,
                         base: tip,
                     };
-                    return Ok(Outcome { step, flaky });
+                    return Ok((Outcome { step, flaky }, None, false));
                 }
             }
         }
     };
     if let [one] = entries[..] {
-        return Ok(Step::Ejected {
+        let step = Step::Ejected {
             pr: one.pr,
             head: one.head.clone(),
             reason: failure,
-        }
-        .into());
+        };
+        return Ok((step.into(), about(report, one), tests_failed));
     }
     let prs: Vec<u64> = entries.iter().map(|e| e.pr).collect();
     let (left, right) = prs.split_at(prs.len() / 2);
-    Ok(Step::Split {
+    let step = Step::Split {
         left: left.to_vec(),
         right: right.to_vec(),
         reason: failure,
-    }
-    .into())
+    };
+    Ok((step.into(), None, false))
 }
 
 /// Record `outcome` in `state`. Works on a state reloaded after another

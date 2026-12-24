@@ -31,8 +31,10 @@ const DATE_B: &str = "2026-01-01T00:00:01Z";
 
 /// Logs the commit it runs on, waits at gate `$RUNNER.<n>`, then passes unless
 /// the gate says `fail` or the tree holds a file `BROKEN`. A gate whose
-/// directory is gone (the test panicked) fails.
+/// directory is gone (the test panicked) fails. A run on main itself, which
+/// names no PRs, has no gate and is not logged: only `BROKEN` fails it.
 const TEST_CMD: &str = r#"
+[ -n "$YONK_QUEUE_PRS" ] || { [ ! -e BROKEN ]; exit; }
 n=1; while [ -e "$CTL/$RUNNER.$n.at" ]; do n=$((n+1)); done
 gate="$CTL/$RUNNER.$n"
 commit=$(git rev-parse HEAD)
