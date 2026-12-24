@@ -293,6 +293,88 @@ fn a_class_in_another_file_is_reported_there() {
     assert_found("new file", &files, &["T.java"]);
 }
 
+/// `two_files` at these paths.
+fn in_trees(interface: &'static str, class: &'static str, head: &str) -> Vec<File> {
+    let mut files = two_files(head, NEW_CLASS);
+    files[0].path = interface;
+    files[1].path = class;
+    files
+}
+
+const IN_P: &str = "package p;\n";
+const IN_Q: &str = "package q;\n\nimport p.I;\n";
+
+#[test]
+fn a_class_in_the_same_source_tree_is_reported() {
+    for (interface, class, head) in [
+        ("a/src/p/X.java", "a/src/p/T.java", IN_P),
+        ("a/src/p/X.java", "a/src/q/T.java", IN_Q),
+        (
+            "a/src/p/X.java",
+            "a/src/p/q/T.java",
+            "package p.q;\n\nimport p.I;\n",
+        ),
+        ("p/X.java", "q/T.java", IN_Q),
+        // No directories for the package.
+        ("a/X.java", "a/T.java", IN_P),
+        // Tests see the main tree of their module.
+        ("src/main/java/p/X.java", "src/test/java/p/T.java", IN_P),
+        (
+            "m/src/main/java/p/X.java",
+            "m/src/integrationTest/java/p/T.java",
+            IN_P,
+        ),
+    ] {
+        assert_found(class, &in_trees(interface, class, head), &[class]);
+    }
+}
+
+/// The other tree may have its own `p.I`, which the merge doesn't show.
+#[test]
+fn a_class_in_another_source_tree_is_not_reported() {
+    for (interface, class, head) in [
+        ("a/src/p/X.java", "b/src/p/T.java", IN_P),
+        ("a/src/p/X.java", "b/src/q/T.java", IN_Q),
+        ("guava/src/p/X.java", "android/guava/src/p/T.java", IN_P),
+        ("m/src/test/java/p/X.java", "m/src/main/java/p/T.java", IN_P),
+        ("a/src/main/java/p/X.java", "b/src/test/java/p/T.java", IN_P),
+        (
+            "m/src/main/java/p/X.java",
+            "m/src/main/java9/p/T.java",
+            IN_P,
+        ),
+        // `ap` is not the directory of package `p` in `a`.
+        ("ap/X.java", "a/p/T.java", IN_P),
+    ] {
+        assert_found(class, &in_trees(interface, class, head), &[]);
+    }
+
+    // The superclass that `T` sees may have the method.
+    let extends = NEW_CLASS.replace("class T", "class T extends S");
+    let superclass = |path| {
+        let mut files = two_files(IN_P, &extends);
+        files[0].path = "a/src/p/X.java";
+        files[1].path = "a/src/p/T.java";
+        files.push(same(path, "package p;\n\nclass S {}\n"));
+        files
+    };
+    assert_found(
+        "superclass in the tree",
+        &superclass("a/src/p/S.java"),
+        &["a/src/p/T.java"],
+    );
+    assert_found("superclass elsewhere", &superclass("b/src/p/S.java"), &[]);
+}
+
+/// `U` implements the `I` of its own tree, so it says nothing about this one.
+#[test]
+fn a_class_in_another_source_tree_does_not_hide_a_finding() {
+    let mut files = in_trees("a/src/p/X.java", "a/src/p/T.java", IN_P);
+    let other = NEW_CLASS.replace("class T", "class U");
+    files.push(same("b/src/p/U.java", &format!("{IN_P}{other}")));
+    assert_found("other tree", &files, &["a/src/p/T.java"]);
+}
+
 #[test]
 fn an_interface_of_another_package_is_not_reported() {
     no_finding(vec![
