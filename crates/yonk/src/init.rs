@@ -24,7 +24,11 @@
 //! the `SessionStart` hook that runs `yonk orient` (from
 //! `integrations/{claude-code,codex}/hooks/orient.json`) for Claude Code and
 //! Codex; the other harnesses report that step as skipped. Undo removes it
-//! with or without the flag. It prints a JSON receipt of
+//! with or without the flag. `--sync-claims` (opt-in, implies `--agent`) makes
+//! Claude Code's auto-claim hook `yonk claim --auto --from-hook --sync`, which
+//! also shares the claims with other machines through `origin`; a default hook
+//! already there is changed in place, one the user wrote is left alone and
+//! reported. `yonk init` prints a JSON receipt of
 //! every change, with the command that undoes them.
 //!
 //! Rules:
@@ -104,6 +108,13 @@ pub struct InitArgs {
     /// every session; --undo removes it either way.
     #[arg(long)]
     pub orient_hook: bool,
+    /// Make the auto-claim hook share its claims with other machines: after an
+    /// edit it pushes them to `origin` (refs/yonk/claims), at most about once a
+    /// minute for the same code. Claude Code only; implies --agent. Opt-in
+    /// because it writes to the remote and adds network time to edits; --undo
+    /// removes the hook either way.
+    #[arg(long)]
+    pub sync_claims: bool,
 }
 
 /// A coding-agent harness `yonk init --agent` knows about.
@@ -227,6 +238,8 @@ struct Run<'a> {
     undo: bool,
     /// Install the `yonk orient` session-start hook (`--orient-hook`).
     orient: bool,
+    /// Make the auto-claim hook share its claims (`--sync-claims`).
+    sync_claims: bool,
     harness: Option<Harness>,
     changes: Vec<Value>,
     skipped: Vec<Value>,
@@ -418,13 +431,18 @@ fn detect(root: &Path) -> Vec<(Harness, Vec<&'static str>)> {
         .collect()
 }
 
+/// `--agent`, or a flag that implies it.
+fn wants_agent(args: &InitArgs) -> bool {
+    args.agent || !args.harnesses.is_empty() || args.orient_hook || args.sync_claims
+}
+
 fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
     let (code, top) = ctx.git(&["rev-parse", "--show-toplevel"])?;
     if code != 0 || top.is_empty() {
         bail!("not inside a git repository");
     }
     let root = PathBuf::from(top);
-    let agent = args.agent || !args.harnesses.is_empty() || args.orient_hook;
+    let agent = wants_agent(args);
     let detected = detect(&root);
 
     // Which harnesses to process, and why.
@@ -445,6 +463,7 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
         dry_run: args.dry_run,
         undo: args.undo,
         orient: args.orient_hook && !args.undo,
+        sync_claims: args.sync_claims && !args.undo,
         harness: None,
         changes: Vec::new(),
         skipped: Vec::new(),
@@ -474,6 +493,9 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
         }
         if run.orient && !matches!(h, Harness::ClaudeCode | Harness::Codex) {
             run.skip("orient-hook", ORIENT_HOOK_UNSUPPORTED);
+        }
+        if run.sync_claims && h != Harness::ClaudeCode {
+            run.skip("sync-claims", SYNC_CLAIMS_UNSUPPORTED);
         }
     }
 
@@ -516,6 +538,7 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
     });
     if !args.undo {
         receipt["orient_hook"] = Value::Bool(args.orient_hook);
+        receipt["sync_claims"] = Value::Bool(args.sync_claims);
         receipt["merge_driver_preexisting"] = Value::Bool(preexisting);
         receipt["merge_driver_installed_by"] = installed_by.map_or(Value::Null, Value::from);
     }
@@ -526,13 +549,16 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
 /// driver that was there before this install (`keep_driver`) is kept on undo.
 fn undo_command(args: &InitArgs, chosen: &[Harness], keep_driver: bool) -> String {
     let mut cmd = String::from("yonk init");
-    if args.agent || !args.harnesses.is_empty() || args.orient_hook {
+    if wants_agent(args) {
         cmd.push_str(" --agent");
     }
-    // Undo removes the orient hook without the flag; the reinstall command
-    // printed after an undo keeps it.
+    // Undo removes the opt-in hooks without their flags; the reinstall
+    // command printed after an undo keeps them.
     if args.undo && args.orient_hook {
         cmd.push_str(" --orient-hook");
+    }
+    if args.undo && args.sync_claims {
+        cmd.push_str(" --sync-claims");
     }
     if !args.undo {
         cmd.push_str(" --undo");
@@ -742,6 +768,22 @@ fn codex_conflict_hook_group() -> Value {
 const HOOK_MARK: &str = "yonk-radar.py";
 /// Identifies Yonk's auto-claim hook entry in a settings file.
 const AUTOCLAIM_MARK: &str = "yonk claim --auto";
+/// The command of the auto-claim hook, as in
+/// `integrations/claude-code/hooks/autoclaim.json`.
+const AUTOCLAIM_COMMAND: &str = "yonk claim --auto --from-hook";
+/// The same with `--sync-claims`: also shares the claims through `origin`.
+const AUTOCLAIM_SYNC_COMMAND: &str = "yonk claim --auto --from-hook --sync";
+/// Why `--sync-claims` skips the harnesses other than Claude Code.
+const SYNC_CLAIMS_UNSUPPORTED: &str = "no auto-claim hook is shipped for this harness; \
+     its agents share claims with `yonk claim --sync <path>::<symbol>`";
+/// Why `--sync-claims` left a hook as it was.
+const SYNC_CLAIMS_BY_HAND: &str = "the auto-claim hook already in .claude/settings.json or \
+     .claude/settings.local.json was left as it is and does not share claims; add `--sync` \
+     to its `yonk claim --auto` command";
+/// Receipt note when the auto-claim hook shares claims.
+const SYNC_CLAIMS_NOTE: &str = "the auto-claim hook shares claims through `origin`: set a \
+     different YONK_AGENT_ID on each machine. The default id is the worktree path, so two \
+     machines with the same path look like one agent and their collisions are hidden.";
 /// Identifies Yonk's drift radar hook entry in a settings file.
 const DUPES_MARK: &str = "yonk dupes --from-hook";
 /// Identifies Yonk's `yonk orient` session-start hook entry in a settings file.
@@ -775,12 +817,21 @@ fn claude_hook_group() -> Value {
 /// after each edit, `yonk claim --auto --from-hook` claims the entities the
 /// agent just changed (silent, always exits 0).
 fn autoclaim_hook_group() -> Value {
+    autoclaim_group(AUTOCLAIM_COMMAND)
+}
+
+/// [`autoclaim_hook_group`] that also shares the claims (`--sync-claims`).
+fn autoclaim_sync_hook_group() -> Value {
+    autoclaim_group(AUTOCLAIM_SYNC_COMMAND)
+}
+
+fn autoclaim_group(command: &str) -> Value {
     json!({
         "matcher": "Edit|MultiEdit|Write",
         "hooks": [
             {
                 "type": "command",
-                "command": "yonk claim --auto --from-hook",
+                "command": command,
                 "timeout": 30
             }
         ]
@@ -871,9 +922,21 @@ fn claude_code(run: &mut Run) -> Result<()> {
     // A hook already registered in the personal settings file counts. All
     // hooks go into the shared settings file in one edit, so a dry run
     // reports the same steps as the real run.
-    let local = local_settings(run.root);
+    let local = settings_file(run.root, CLAUDE_LOCAL_SETTINGS);
     let want_radar = !local.as_ref().is_some_and(has_claude_hook);
-    let want_autoclaim = !local.as_ref().is_some_and(has_autoclaim_hook);
+    let sync_claims = run.sync_claims;
+    let local_autoclaim = local.as_ref().is_some_and(has_autoclaim_hook);
+    let local_synced = local.as_ref().is_some_and(has_synced_autoclaim_hook);
+    // With `--sync-claims`, a default hook in the shared file is changed even
+    // when the personal file has one too; a second hook is never added.
+    let want_autoclaim = !local_autoclaim
+        || (sync_claims
+            && !local_synced
+            && settings_file(run.root, CLAUDE_SETTINGS)
+                .as_ref()
+                .is_some_and(has_autoclaim_hook));
+    let mut synced = local_synced;
+    let mut left_unsynced = local_autoclaim && !local_synced;
     let want_dupes = !local.as_ref().is_some_and(has_dupes_hook);
     let want_conflicts = !local
         .as_ref()
@@ -885,7 +948,14 @@ fn claude_code(run: &mut Run) -> Result<()> {
     if want_conflicts || want_headsup || want_radar || want_autoclaim || want_dupes || want_orient {
         run.edit_json("hook", CLAUDE_SETTINGS, Map::new(), |m| {
             let radar = want_radar && add_claude_hook(m)?;
-            let autoclaim = want_autoclaim && add_autoclaim_hook(m)?;
+            let autoclaim = want_autoclaim
+                && if sync_claims {
+                    add_autoclaim_sync_hook(m)?
+                } else {
+                    add_autoclaim_hook(m)?
+                };
+            synced |= has_synced_autoclaim_hook(m);
+            left_unsynced = !synced;
             let conflicts = want_conflicts
                 && add_hook(m, "PostToolUse", CONFLICT_HOOK_MARK, conflict_hook_group())?;
             let dupes = want_dupes && add_dupes_hook(m)?;
@@ -896,6 +966,11 @@ fn claude_code(run: &mut Run) -> Result<()> {
         })?;
     } else {
         run.record("hook", CLAUDE_LOCAL_SETTINGS, Action::Unchanged);
+    }
+    if sync_claims && left_unsynced {
+        run.skip("sync-claims", SYNC_CLAIMS_BY_HAND);
+    } else if sync_claims && synced {
+        run.notes.push(SYNC_CLAIMS_NOTE.to_owned());
     }
     run.put(
         "skill",
@@ -914,9 +989,9 @@ fn claude_code(run: &mut Run) -> Result<()> {
     })
 }
 
-/// The personal settings file, when it exists and is a JSON object.
-fn local_settings(root: &Path) -> Option<Map<String, Value>> {
-    let bytes = std::fs::read(root.join(CLAUDE_LOCAL_SETTINGS)).ok()?;
+/// A settings file, when it exists and is a JSON object.
+fn settings_file(root: &Path, rel: &str) -> Option<Map<String, Value>> {
+    let bytes = std::fs::read(root.join(rel)).ok()?;
     match serde_json::from_slice::<Value>(&bytes).ok()? {
         Value::Object(map) => Some(map),
         _ => None,
@@ -925,6 +1000,10 @@ fn local_settings(root: &Path) -> Option<Map<String, Value>> {
 
 /// Whether a command in `hooks.<event>[*].hooks[*]` contains `mark`.
 fn has_hook(settings: &Map<String, Value>, event: &str, mark: &str) -> bool {
+    any_hook(settings, event, |hook| is_hook(hook, mark))
+}
+
+fn any_hook(settings: &Map<String, Value>, event: &str, test: impl Fn(&Value) -> bool) -> bool {
     settings
         .get("hooks")
         .and_then(|h| h.get(event))
@@ -933,7 +1012,7 @@ fn has_hook(settings: &Map<String, Value>, event: &str, mark: &str) -> bool {
         .flatten()
         .filter_map(|group| group.get("hooks").and_then(Value::as_array))
         .flatten()
-        .any(|hook| is_hook(hook, mark))
+        .any(test)
 }
 
 fn is_hook(hook: &Value, mark: &str) -> bool {
@@ -952,6 +1031,24 @@ fn has_autoclaim_hook(settings: &Map<String, Value>) -> bool {
     has_hook(settings, "PostToolUse", AUTOCLAIM_MARK)
 }
 
+/// An auto-claim hook that shares its claims (`--sync` or `--remote`).
+fn has_synced_autoclaim_hook(settings: &Map<String, Value>) -> bool {
+    any_hook(settings, "PostToolUse", |hook| {
+        is_hook(hook, AUTOCLAIM_MARK)
+            && hook
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(shares_claims)
+    })
+}
+
+/// Whether a `yonk claim` shell command passes `--sync` or `--remote`.
+fn shares_claims(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || ";&|()'\"=".contains(c))
+        .any(|word| word == "--sync" || word == "--remote")
+}
+
 /// Yonk's drift radar hook in `hooks.PreToolUse`.
 fn has_dupes_hook(settings: &Map<String, Value>) -> bool {
     has_hook(settings, "PreToolUse", DUPES_MARK)
@@ -967,6 +1064,34 @@ fn add_autoclaim_hook(settings: &mut Map<String, Value>) -> std::result::Result<
         "PostToolUse",
         AUTOCLAIM_MARK,
         autoclaim_hook_group(),
+    )
+}
+
+/// Makes the auto-claim hook share its claims: a default hook is changed in
+/// place, one the user wrote is left alone, and a missing one is added.
+fn add_autoclaim_sync_hook(settings: &mut Map<String, Value>) -> std::result::Result<bool, String> {
+    if has_synced_autoclaim_hook(settings) {
+        return Ok(false);
+    }
+    let default = settings
+        .get_mut("hooks")
+        .and_then(|h| h.get_mut("PostToolUse"))
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|group| group.get_mut("hooks").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|hook| hook.get_mut("command"))
+        .find(|command| command.as_str() == Some(AUTOCLAIM_COMMAND));
+    if let Some(command) = default {
+        *command = json!(AUTOCLAIM_SYNC_COMMAND);
+        return Ok(true);
+    }
+    add_hook(
+        settings,
+        "PostToolUse",
+        AUTOCLAIM_MARK,
+        autoclaim_sync_hook_group(),
     )
 }
 
@@ -3960,6 +4085,223 @@ mod tests {
         assert_eq!(cli.init.harnesses, [Harness::Codex]);
     }
 
+    fn sync_args(harnesses: &[Harness]) -> InitArgs {
+        InitArgs {
+            sync_claims: true,
+            harnesses: harnesses.to_vec(),
+            ..InitArgs::default()
+        }
+    }
+
+    fn autoclaim_commands(ctx: &Ctx, rel: &str) -> Vec<String> {
+        let settings = json_of(ctx, rel);
+        let groups = settings["hooks"]["PostToolUse"].as_array().unwrap();
+        groups
+            .iter()
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+            .filter(|h| is_hook(h, AUTOCLAIM_MARK))
+            .map(|h| h["command"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn hook_settings(command: &str) -> Value {
+        json!({ "hooks": { "PostToolUse": [
+            { "matcher": "Edit", "hooks": [{ "type": "command", "command": command }] }
+        ] } })
+    }
+
+    /// Bead yonk-hnspz: sharing claims pushes to the remote, so it is opt-in.
+    /// The flag alone implies `--agent`.
+    #[test]
+    fn sync_claims_is_opt_in_and_implies_agent() {
+        for (args, command) in [
+            (agent(), AUTOCLAIM_COMMAND),
+            (sync_args(&[]), AUTOCLAIM_SYNC_COMMAND),
+        ] {
+            let (_tmp, ctx) = sandbox();
+            write(&ctx, "CLAUDE.md", "# notes\n");
+            let r = init(&ctx, &args);
+            assert_eq!(r["sync_claims"], args.sync_claims);
+            assert_eq!(autoclaim_commands(&ctx, CLAUDE_SETTINGS), [command]);
+            assert_eq!(r["undo"], "yonk init --agent --undo --harness claude-code");
+            let notes = r["notes"].to_string();
+            assert_eq!(notes.contains("YONK_AGENT_ID"), args.sync_claims);
+            assert!(!skipped_whats(&r, "claude-code").contains(&"sync-claims".to_owned()));
+            assert_idempotent(&ctx, &args);
+        }
+    }
+
+    /// A later run with the flag changes the default hook in place, and a
+    /// rerun without it keeps the hook the user opted into.
+    #[test]
+    fn sync_claims_upgrades_the_default_hook_in_place() {
+        let (_tmp, ctx) = sandbox();
+        write(&ctx, "CLAUDE.md", "# notes\n");
+        init(&ctx, &agent());
+        let mut want = json_of(&ctx, CLAUDE_SETTINGS);
+        assert_eq!(
+            want["hooks"]["PostToolUse"][0],
+            autoclaim_hook_group(),
+            "default install"
+        );
+        want["hooks"]["PostToolUse"][0] = autoclaim_sync_hook_group();
+        init(&ctx, &sync_args(&[]));
+        assert_eq!(json_of(&ctx, CLAUDE_SETTINGS), want);
+        assert_idempotent(&ctx, &sync_args(&[]));
+        assert_idempotent(&ctx, &agent());
+    }
+
+    /// (personal file's hook, shared file's hook, shared file's after,
+    /// whether the step is reported as skipped)
+    #[test]
+    fn sync_claims_leaves_other_hooks_alone_and_says_so() {
+        const MINE: &str = "YONK_AGENT=a yonk claim --auto --from-hook";
+        const MINE_SYNCED: &str = "yonk claim --auto --from-hook --remote=team; true";
+        type Case = (
+            Option<&'static str>,
+            Option<&'static str>,
+            &'static [&'static str],
+            bool,
+        );
+        let cases: &[Case] = &[
+            (None, Some(MINE), &[MINE], true),
+            (None, Some(MINE_SYNCED), &[MINE_SYNCED], false),
+            (Some(AUTOCLAIM_COMMAND), None, &[], true),
+            (Some(MINE), None, &[], true),
+            (Some(MINE_SYNCED), None, &[], false),
+            (
+                Some(MINE_SYNCED),
+                Some(AUTOCLAIM_COMMAND),
+                &[AUTOCLAIM_COMMAND],
+                false,
+            ),
+            (
+                Some(MINE),
+                Some(AUTOCLAIM_COMMAND),
+                &[AUTOCLAIM_SYNC_COMMAND],
+                false,
+            ),
+        ];
+        for (local, shared, want, skipped) in cases {
+            let (_tmp, ctx) = sandbox();
+            let files = [(CLAUDE_LOCAL_SETTINGS, local), (CLAUDE_SETTINGS, shared)];
+            for (rel, command) in files {
+                if let Some(c) = command {
+                    write(&ctx, rel, &hook_settings(c).to_string());
+                }
+            }
+            let personal = read(&ctx, CLAUDE_LOCAL_SETTINGS);
+            let args = sync_args(&[Harness::ClaudeCode]);
+            let r = init(&ctx, &args);
+            let case = format!("{local:?} {shared:?}: {r:#}");
+            assert_eq!(read(&ctx, CLAUDE_LOCAL_SETTINGS), personal, "{case}");
+            assert_eq!(autoclaim_commands(&ctx, CLAUDE_SETTINGS), *want, "{case}");
+            let reported = skipped_whats(&r, "claude-code").contains(&"sync-claims".to_owned());
+            assert_eq!(reported, *skipped, "{case}");
+            let noted = r["notes"].to_string().contains("YONK_AGENT_ID");
+            assert_eq!(noted, !*skipped, "{case}");
+            assert_idempotent(&ctx, &args);
+        }
+
+        // Every hook in the personal file: no shared file, still reported.
+        let (_tmp, ctx) = sandbox();
+        let headsup = claude_headsup();
+        let local = json!({ "hooks": {
+            "PreToolUse": [claude_hook_group(), dupes_hook_group(), headsup["hooks"]["PreToolUse"][0]],
+            "PostToolUse": [autoclaim_hook_group(), conflict_hook_group(), headsup["hooks"]["PostToolUse"][0]],
+            "UserPromptSubmit": headsup["hooks"]["UserPromptSubmit"],
+        } });
+        write(&ctx, CLAUDE_LOCAL_SETTINGS, &local.to_string());
+        let r = init(&ctx, &sync_args(&[Harness::ClaudeCode]));
+        assert!(!ctx.cwd.join(CLAUDE_SETTINGS).exists());
+        assert!(skipped_whats(&r, "claude-code").contains(&"sync-claims".to_owned()));
+    }
+
+    #[test]
+    fn sync_claims_undo_dry_run_and_other_harnesses() {
+        let (_tmp, ctx) = sandbox();
+        let theirs = hook_settings("fmt");
+        write(&ctx, CLAUDE_SETTINGS, &theirs.to_string());
+        let args = sync_args(&Harness::ALL);
+        let before = snapshot(&ctx);
+        let dry = init(
+            &ctx,
+            &InitArgs {
+                dry_run: true,
+                ..sync_args(&Harness::ALL)
+            },
+        );
+        assert_eq!(snapshot(&ctx), before, "dry run wrote files");
+        let real = init(&ctx, &args);
+        assert_eq!(actions(&dry), actions(&real));
+        for key in ["skipped", "notes", "sync_claims"] {
+            assert_eq!(dry[key], real[key], "{key}");
+        }
+        for h in Harness::ALL {
+            let skipped = skipped_whats(&real, h.name()).contains(&"sync-claims".to_owned());
+            assert_eq!(skipped, h != Harness::ClaudeCode, "{h}");
+        }
+
+        // Undo without the flag removes the hook too.
+        init(&ctx, &undo_all());
+        assert_eq!(json_of(&ctx, CLAUDE_SETTINGS), theirs);
+        let r = init(
+            &ctx,
+            &InitArgs {
+                undo: true,
+                ..sync_args(&[Harness::ClaudeCode])
+            },
+        );
+        assert!(r.get("sync_claims").is_none(), "{r:#}");
+        assert_eq!(
+            r["undo"],
+            "yonk init --agent --sync-claims --harness claude-code"
+        );
+    }
+
+    /// Settings of the wrong shape are skipped and left as they were.
+    #[test]
+    fn sync_claims_skips_malformed_hooks() {
+        for bad in [
+            json!({ "hooks": { "PostToolUse": {} } }),
+            json!({ "hooks": { "PostToolUse": "x" } }),
+            json!({ "hooks": [] }),
+        ] {
+            let (_tmp, ctx) = sandbox();
+            write(&ctx, CLAUDE_SETTINGS, &bad.to_string());
+            let r = init(&ctx, &sync_args(&[Harness::ClaudeCode]));
+            assert_eq!(json_of(&ctx, CLAUDE_SETTINGS), bad);
+            assert_eq!(skipped_whats(&r, "claude-code"), ["hook"], "{r:#}");
+            assert!(!r["notes"].to_string().contains("YONK_AGENT_ID"));
+        }
+        // Odd entries inside a well-formed list are kept.
+        let mut odd = json!({ "hooks": { "PostToolUse": [
+            7, { "hooks": 1 }, { "hooks": [null, { "command": 3 }] }
+        ] } })
+        .as_object()
+        .unwrap()
+        .clone();
+        let orig = odd.clone();
+        assert_eq!(add_autoclaim_sync_hook(&mut odd), Ok(true));
+        assert_eq!(remove_claude_hooks(&mut odd), Ok(true));
+        assert_eq!(odd, orig);
+    }
+
+    #[test]
+    fn shares_claims_table() {
+        for (command, want) in [
+            (AUTOCLAIM_COMMAND, false),
+            (AUTOCLAIM_SYNC_COMMAND, true),
+            ("yonk claim --auto --sync; true", true),
+            ("yonk claim --auto --remote team", true),
+            ("yonk claim --auto --remote=team", true),
+            ("sh -c 'yonk claim --auto --sync'", true),
+            ("yonk claim --auto --synced", false),
+        ] {
+            assert_eq!(shares_claims(command), want, "{command}");
+        }
+    }
+
     /// Undo restores what install found, on generated files.
     ///
     /// Left out of the generators, because nothing in the file records them:
@@ -4421,6 +4763,7 @@ mod tests {
                 dry_run: false,
                 undo,
                 orient: true,
+                sync_claims: false,
                 harness: None,
                 changes: Vec::new(),
                 skipped: Vec::new(),
