@@ -327,8 +327,9 @@ impl<'a> Target<'_, 'a> {
             let tree = &*f.tree(v)?;
             let src = f.src[v];
             let (node, by_name) = top_level_class(tree, src, class)?;
-            exported = by_name; // The last one is the merged file.
-                                // Its type counts where the member is no method.
+            // The last one is the merged file.
+            exported = by_name;
+            // Its type counts where the member is no method.
             let typed = (now == Kind::Getter) == (v == x || v == MERGED);
             if typed && !has_plain_member(node, src, member, now == Kind::Getter) {
                 return None;

@@ -257,6 +257,21 @@ fn other_forms_of_the_member_are_reported() {
     }
 }
 
+#[test]
+fn a_use_in_a_tsx_file_is_reported() {
+    let tsx = |jsx: &str| {
+        let text = format!("{IMPORT}\nexport const F = (u: U) => {jsx};\n");
+        file("b.tsx", "", "", &text)
+    };
+    let files = [home(METHOD, GETTER), tsx("<p>{u.size()}</p>")];
+    assert_broken(&files, "b.tsx", "getter", "a call `u.size()`");
+    let files = [home(FIELD, METHOD), tsx("<p>{u.size + 1}</p>")];
+    let added = "a use of it as a property, `u.size`";
+    assert_broken(&files, "b.tsx", "method", added);
+    // The component may want the method itself.
+    assert_silent(&[home(FIELD, METHOD), tsx("<P size={u.size} />")]);
+}
+
 /// `u.ts` with the class, where the using side appends `added`.
 fn home_adds(before: &str, after: &str, added: &str) -> File {
     file(
