@@ -16,6 +16,9 @@
 //! which config applies depends on how the tests are run. An import that
 //! stays *unknown* ([`Packages::unknown`]) is taken to reach any code that
 //! some test reaches ([`add_net`]).
+//!
+//! Known limit: where tsconfig or `imports` resolves an import, that is
+//! trusted, even if a runner alias we can't read sends it to another file.
 
 use super::ecma::{self, candidates, join, normalize};
 use super::ecma_config::{self, Alias};
@@ -178,8 +181,6 @@ pub(super) struct Packages {
     /// ([`Packages::mark_stubs`]).
     stubs: HashSet<String>,
     aliases: AliasIndex,
-    /// The graph nodes some test reaches, if [`add_net`] added its links.
-    reached: OnceLock<Vec<bool>>,
 }
 
 impl Packages {
@@ -214,16 +215,6 @@ impl Packages {
             tracked: OnceLock::new(),
             stubs: HashSet::new(),
             aliases: AliasIndex::default(),
-            reached: OnceLock::new(),
-        }
-    }
-
-    /// Drop the `seeds` of a change that no test reaches. Only the links of
-    /// [`add_net`] make a difference: through them, the tests behind an
-    /// unknown import reach everything.
-    pub(super) fn keep_reached(&self, seeds: &mut Vec<u32>) {
-        if let Some(reached) = self.reached.get() {
-            seeds.retain(|&node| reached.get(node as usize).copied().unwrap_or(true));
         }
     }
 
@@ -627,9 +618,11 @@ fn in_node_modules(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
-/// Node's built-in modules, which need no `node:`. Sorted.
+/// Node's built-in modules that need no `node:`, with the subpaths it has: any
+/// other path under such a name (`util/x`) is not Node's. Sorted.
 const BUILTINS: &[&str] = &[
     "assert",
+    "assert/strict",
     "async_hooks",
     "buffer",
     "child_process",
@@ -640,32 +633,43 @@ const BUILTINS: &[&str] = &[
     "dgram",
     "diagnostics_channel",
     "dns",
+    "dns/promises",
     "domain",
     "events",
     "fs",
+    "fs/promises",
     "http",
     "http2",
     "https",
     "inspector",
+    "inspector/promises",
     "module",
     "net",
     "os",
     "path",
+    "path/posix",
+    "path/win32",
     "perf_hooks",
     "process",
     "punycode",
     "querystring",
     "readline",
+    "readline/promises",
     "repl",
     "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
     "string_decoder",
     "sys",
     "timers",
+    "timers/promises",
     "tls",
     "trace_events",
     "tty",
     "url",
     "util",
+    "util/types",
     "v8",
     "vm",
     "wasi",
@@ -675,9 +679,7 @@ const BUILTINS: &[&str] = &[
 
 /// Whether the runtime provides `spec` (`fs`, `fs/promises`, `node:test`).
 fn is_builtin(spec: &str) -> bool {
-    spec.starts_with("node:")
-        || spec.starts_with("bun:")
-        || split_spec(spec).is_some_and(|(name, _)| BUILTINS.binary_search(&name).is_ok())
+    spec.starts_with("node:") || spec.starts_with("bun:") || BUILTINS.binary_search(&spec).is_ok()
 }
 
 /// The aliases and dependencies that the configs of one directory set.
@@ -953,68 +955,85 @@ const NET: &str = "unresolved imports";
 /// start with this.
 const UNRESOLVED: &str = "unresolved import ";
 
-/// Link each file of `unknown` (index, reasons) to all code, so that a test
-/// reaching the import is selected whenever any test is. A change to code no
-/// test reaches must still select nothing, which makes `yonk verify` run
-/// every test, not just these: [`Packages::keep_reached`] sees to that.
+/// Whether `path` is that of a synthetic file of [`add_net`].
+pub(super) fn is_net(path: &str) -> bool {
+    path == NET
+        || path
+            .strip_prefix(UNRESOLVED)
+            .is_some_and(|rest| rest.starts_with('"'))
+}
+
+/// Link each file of `unknown` (index, reasons) to all code some test
+/// reaches, so that a test reaching the import is selected whenever any test
+/// is. Code no test reaches gets no link: a change to it must still select
+/// nothing, which makes `yonk verify` run every test, not just these. (One
+/// exception: a class member that one test names while only another reaches
+/// its class counts as reached, since the net joins the two.)
 ///
 /// The links go through synthetic files, one per reason, whose paths are what
 /// `yonk verify --why` prints.
 fn add_net(files: &mut Vec<FileRec>, repo: &Repo, unknown: &[(usize, BTreeSet<String>)]) {
     let graph = Graph::build(files, repo);
     let live = live_nodes(files, &graph);
-    let is_live = |file: usize| live[graph.module(file as u32) as usize];
-    let reached: Vec<_> = unknown.iter().filter(|(i, _)| is_live(*i)).collect();
+    let is_live = |node: u32| live[node as usize];
+    let reached: Vec<_> = unknown
+        .iter()
+        .filter(|(i, _)| is_live(graph.module(*i as u32)))
+        .collect();
     if reached.is_empty() {
         return;
     }
+    let reserved = |path: &str| format!("{RESERVED}{path}");
     let link = |path: &str| Import::Opaque {
-        spec: format!("{RESERVED}{path}"),
+        spec: reserved(path),
     };
-    let scan = |imports| FileScan {
-        imports,
-        ..FileScan::default()
-    };
-    let all = files.iter().enumerate().filter(|(i, _)| is_live(*i));
-    let all = scan(all.map(|(_, f)| link(&f.path)).collect());
+    let mut all = FileScan::default();
+    for (i, f) in files.iter().enumerate() {
+        let file = i as u32;
+        // A file used as a whole, or one we can't look into.
+        if is_live(graph.names(file)) || f.scan.is_none() && is_live(graph.module(file)) {
+            all.imports.push(link(&f.path));
+            continue;
+        }
+        if is_live(graph.module(file)) {
+            all.imports.push(Import::SideEffect {
+                spec: reserved(&f.path),
+            });
+        }
+        for symbol in f.scan.iter().flat_map(|scan| &scan.symbols) {
+            if graph.node(file, &symbol.name).is_some_and(is_live) {
+                // No code can spell this local name.
+                let local = format!("{RESERVED}{}", all.module_refs.len());
+                all.module_refs.push(local.clone());
+                all.imports.push(Import::Named {
+                    local,
+                    spec: reserved(&f.path),
+                    name: symbol.name.clone(),
+                });
+            }
+        }
+    }
+    // The graph expects references sorted.
+    all.module_refs.sort_unstable();
     let mut made: BTreeMap<&str, FileScan> = BTreeMap::from([(NET, all)]);
     for (i, reasons) in reached {
         for reason in reasons {
-            made.entry(reason).or_insert_with(|| scan(vec![link(NET)]));
+            made.entry(reason).or_insert_with(|| FileScan {
+                imports: vec![link(NET)],
+                ..FileScan::default()
+            });
             if let Some(scan) = &mut files[*i].scan {
                 scan.imports.push(link(reason));
             }
         }
     }
-    // Each file with its part of `live`: a file's nodes are numbered in a
-    // row, and one without symbols has two.
-    let ends = (1..files.len()).map(|i| graph.module(i as u32) as usize);
-    let mut start = 0;
-    let mut parts: Vec<(FileRec, Vec<bool>)> = Vec::with_capacity(files.len() + made.len());
-    for (f, end) in std::mem::take(files)
-        .into_iter()
-        .zip(ends.chain([graph.len()]))
-    {
-        parts.push((f, live[start..end].to_vec()));
-        start = end;
-    }
-    parts.extend(made.into_iter().map(|(path, scan)| {
-        let file = FileRec {
-            path: path.to_string(),
-            lang: Language::JavaScript,
-            scan: Some(scan),
-            test: None,
-        };
-        (file, vec![false; 2])
+    files.extend(made.into_iter().map(|(path, scan)| FileRec {
+        path: path.to_string(),
+        lang: Language::JavaScript,
+        scan: Some(scan),
+        test: None,
     }));
-    // The graph numbers its nodes in this order.
-    parts.sort_by(|a, b| a.0.path.cmp(&b.0.path));
-    let mut live = Vec::with_capacity(live.len());
-    for (file, part) in parts {
-        files.push(file);
-        live.extend(part);
-    }
-    let _ = repo.ecma_packages.reached.set(live);
+    files.sort_by(|a, b| a.path.cmp(&b.path));
 }
 
 /// The graph nodes that some test of `files` reaches.
@@ -1771,6 +1790,20 @@ mod tests {
             "tsconfig.json",
             r#"{"extends": "@tsconfig/node20/tsconfig.json"}"#,
         )];
+        const FUNCTION: Files = &[
+            PACKAGE,
+            (
+                "vitest.config.ts",
+                "export default defineConfig(() => ({ resolve: { alias: { util: \"/src\" } } }));\n",
+            ),
+        ];
+        const MODULE_PATHS: Files = &[
+            PACKAGE,
+            (
+                "jest.config.js",
+                "module.exports = { modulePaths: [\"<rootDir>/src\"] };\n",
+            ),
+        ];
         const BAD_TS: Files = &[("tsconfig.json", "{")];
         const BAD_PACKAGE: Files = &[("package.json", "{\"dependencies\": ")];
         const MAPPER: Files = &[
@@ -1787,6 +1820,17 @@ mod tests {
             ("node:made-up", PC, None),
             ("bun:test", PC, None),
             ("fs/promises", PC, None),
+            ("path/posix", PC, None),
+            ("util", PC, None),
+            // Node has no such subpaths.
+            ("util/x", P, Some("")),
+            ("util/x", PC, Some("")),
+            ("util/x", MISSING_BASE, Some(" (can't read tsconfig.json)")),
+            ("util/x", FUNCTION, Some(" (can't read vitest.config.ts)")),
+            ("constants/x", P, Some("")),
+            ("constants/x", PC, Some("")),
+            ("constants/x", MODULE_PATHS, Some("")),
+            ("fs/promises/x", P, Some("")),
             ("lodash/get", PC, None),
             ("vitest/config", PC, None),
             ("peer", PC, None),
@@ -1974,10 +2018,42 @@ mod tests {
             }
         }
         // `broken.ts` may call any method, but no test reaching it reaches
-        // `C`: nothing runs `idle`.
+        // `C`. Only the net joins the two.
         let idle = ChangedEntity::entity("c.ts", "C.idle");
-        assert!(affected(&map, idle.clone()).is_empty());
-        assert!(map.explain_all(&idle).is_empty());
+        assert_eq!(affected(&map, idle), ["t.test.ts"]);
+    }
+
+    /// `ts_targets` and `ts_resolve` pick the same pattern.
+    #[test]
+    fn ts_targets_agree_with_ts_resolve() {
+        let config = r#"{"compilerOptions": {"baseUrl": "b", "paths": {
+            "@/*": ["one/*", "two/*"], "@/deep/*": ["deep/*"], "@/deep/x": ["exact"],
+            "*.css": ["css/*"], "a*a": ["aa/*"], "é*": ["e/*"]}}}"#;
+        for (spec, want) in [
+            ("@/x", &["b/one/x", "b/two/x"][..]),
+            ("@/deep/y", &["b/deep/y"]),
+            ("@/deep/x", &["b/exact"]),
+            ("x.css", &["b/css/x"]),
+            ("a", &["b/a"]),
+            ("aba", &["b/aa/b"]),
+            ("éü", &["b/e/ü"]),
+            ("plain", &["b/plain"]),
+            ("@/../../../x", &[]),
+        ] {
+            let modules: Vec<String> = want.iter().map(|w| format!("{w}.ts")).collect();
+            // With each target alone in the repo, it is the one found.
+            for i in 0..=modules.len() {
+                let mut files = vec![SourceFile {
+                    path: "tsconfig.json",
+                    text: config,
+                }];
+                files.extend(modules.get(i).map(|path| SourceFile { path, text: "" }));
+                let project = Project::from_files(&files);
+                assert_eq!(project.ts_targets("a.ts", spec), want, "{spec}");
+                let found = project.ts_resolve("a.ts", spec);
+                assert_eq!(found.as_deref(), want.get(i).copied(), "{spec}");
+            }
+        }
     }
 
     #[test]

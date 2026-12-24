@@ -3,7 +3,7 @@
 //! the names of workspace packages, and aliases).
 
 use super::ecma_config::{self, ConfigRef, Rules};
-use super::ecma_resolve::Packages;
+use super::ecma_resolve::{is_net, Packages};
 use super::scan::{unquote, Import, ImportScan, ANY_MEMBER};
 use super::{Framework, LangSupport, Repo, TestMap, MAX_FILE_BYTES};
 use crate::parse::{field_text, named_children, text};
@@ -227,7 +227,8 @@ impl TestMap {
         let mut barrels: HashMap<u32, Vec<u32>> = HashMap::new();
         let names: HashSet<_> = removed.iter().map(|&(_, name)| name).collect();
         for (i, f) in self.files.iter().enumerate() {
-            if !supports(f.lang) {
+            // The safety net's files are on no disk and name nothing.
+            if !supports(f.lang) || is_net(&f.path) {
                 continue;
             }
             let id = i as u32;
