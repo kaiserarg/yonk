@@ -1,7 +1,9 @@
 //! A key that both sides added to one object literal inside a function, a
 //! method or a class field, at different places (bead yonk-a1pyn), or to one
 //! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
-//! or to one Go map or struct literal (bead yonk-7c8so).
+//! or to one Go map or struct literal (bead yonk-7c8so), or a field that both
+//! added to one Go struct type (bead yonk-6l8tz), which is read as a literal
+//! whose keys are its fields.
 //!
 //! ```ts
 //! export function f() {
@@ -15,7 +17,8 @@
 //!
 //! The line merge keeps both entries: JavaScript silently uses the last one,
 //! TypeScript doesn't compile. Python also uses the last entry of a dict, and
-//! can't load a file that repeats a keyword argument. Go doesn't compile.
+//! can't load a file that repeats a keyword argument. Go doesn't compile
+//! either repeat.
 //!
 //! `object_keys` compares the entries of top-level literals only, as those can
 //! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more

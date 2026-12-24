@@ -17,6 +17,9 @@
 //! already has is left alone. The bodies don't matter: the same case is
 //! refused with the same body too.
 //!
+//! A `default:` that both sides add is refused the same way (bead yonk-abn6q):
+//! two in one `switch` are a syntax error, but tree-sitter accepts them.
+//!
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
@@ -37,7 +40,8 @@ pub(super) struct Rules {
     /// the language is not checked yet.
     pub(super) wraps: &'static [(&'static str, &'static str)],
     /// The cases of one switch whose value is certain, spelled so that equal
-    /// values are equal text, or `None` for a node that is no switch.
+    /// values are equal text, and its `default` if the language's rules read
+    /// it. `None` for a node that is no switch.
     pub(super) cases: fn(Node, &str) -> Option<Vec<String>>,
 }
 
@@ -133,13 +137,19 @@ mod ecma {
         cases,
     };
 
-    /// Only the direct cases: a nested `switch` is one of its own.
+    /// Only the direct cases and `default`s: a nested `switch` is one of its
+    /// own.
     fn cases(node: Node, src: &str) -> Option<Vec<String>> {
         (node.kind() == "switch_body").then(|| {
             named_children(node)
                 .into_iter()
-                .filter(|n| n.kind() == "switch_case")
-                .filter_map(|n| key(n, src))
+                .filter_map(|n| match n.kind() {
+                    "switch_case" => key(n, src),
+                    // The colon keeps it apart from every key of a case: names
+                    // and numbers have none, and strings start with a quote.
+                    "switch_default" => Some("default:".to_owned()),
+                    _ => None,
+                })
                 .collect()
         })
     }
@@ -210,6 +220,9 @@ mod ecma {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line::DiffAlgorithm;
+    use crate::merge::{merge_files, MergeOptions, MergeOutcome};
+    use std::path::Path;
 
     const TS: Language = Language::TypeScript;
 
@@ -315,5 +328,165 @@ mod tests {
         assert!(!doubled(TS, [one, one, one], one));
         assert!(!doubled(TS, [none, one, none], one));
         assert!(doubled(TS, [one, one, one], two));
+    }
+
+    #[test]
+    fn keys_of_default() {
+        for (cases, want) in [
+            ("default: a(); default: b();", true),
+            ("default: a(); default: a();", true),
+            ("default: default:", true),
+            ("default /* c */ : a(); case 1: default: b();", true),
+            ("default: a(); case 'default:': b();", false),
+            ("default: a(); case A.default: b();", false),
+            ("case 1: a(); default: b();", false),
+        ] {
+            let merged = format!("switch (x) {{ {cases} }}");
+            for lang in [TS, Language::Tsx, Language::JavaScript] {
+                let got = doubled(lang, ["switch (x) {}"; 3], &merged);
+                assert_eq!(got, want, "{cases} ({lang:?})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_nested_default_counts_by_itself() {
+        let merged = "switch (x) { default: switch (y) { default: } }";
+        assert!(!doubled(TS, [""; 3], merged));
+    }
+
+    #[test]
+    fn repeated_defaults_of_the_inputs_are_explained() {
+        let none = "switch (x) {} switch (y) {}";
+        let one = "switch (x) { default: default: } switch (y) {}";
+        let two = "switch (x) { default: default: } switch (y) { default: default: }";
+        assert!(!doubled(TS, [one, one, one], one));
+        assert!(!doubled(TS, [none, one, none], one));
+        assert!(doubled(TS, [one, one, one], two));
+    }
+
+    const D1: &str = "default: return 10;";
+    const D9: &str = "default: return 90;";
+    const FUNCTION: &str = "export function f(x) {\n  switch (x) {\n$  }\n}\n";
+    const SHELLS: [(&str, &str); 3] = [
+        ("function", FUNCTION),
+        (
+            "method",
+            "class C {\n  m(x) {\n    switch (x) {\n$    }\n  }\n}\n",
+        ),
+        (
+            "nested switch",
+            "function f(x, y) {\n  switch (y) {\n    case 'z':\n      switch (x) {\n$      }\n    default: return 0;\n  }\n}\n",
+        ),
+    ];
+
+    /// `shell` with `$` replaced by four cases, `first` before and `last`
+    /// after them.
+    fn fill(shell: &str, first: &str, last: &str) -> String {
+        let cases: String = [
+            first,
+            "case 'b': return 1;",
+            "case 'c': return 2;",
+            "case 'd': return 3;",
+            "case 'e': return 4;",
+            last,
+        ]
+        .iter()
+        .filter(|case| !case.is_empty())
+        .map(|case| format!("    {case}\n"))
+        .collect();
+        shell.replace('$', &cases)
+    }
+
+    /// Merge as TypeScript and JavaScript, in both side orders, with the
+    /// default diff and with the merge driver's (histogram).
+    fn each_way([base, ours, theirs]: [&str; 3], mut check: impl FnMut(&str, MergeOutcome)) {
+        for path in ["a.ts", "a.js"] {
+            for diff in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+                for (order, a, b) in [("as is", ours, theirs), ("swapped", theirs, ours)] {
+                    let mut opts = MergeOptions::default();
+                    opts.line.diff_algorithm = diff;
+                    let got = merge_files(Path::new(path), base, a, b, &opts)
+                        .expect("merge never errors");
+                    check(&format!("{path}, {order}, {diff:?}"), got);
+                }
+            }
+        }
+    }
+
+    fn assert_clean(name: &str, texts: [&str; 3], want: &str) {
+        each_way(texts, |how, got| match got {
+            MergeOutcome::Clean(text) => assert_eq!(text, want, "{name} ({how})"),
+            MergeOutcome::Conflict { merged, .. } => panic!("{name} ({how}) conflicts:\n{merged}"),
+        });
+    }
+
+    fn assert_conflict(name: &str, texts: [&str; 3], holds: [&str; 2]) {
+        each_way(texts, |how, got| match got {
+            MergeOutcome::Clean(text) => panic!("{name} ({how}) merges clean:\n{text}"),
+            MergeOutcome::Conflict { merged, conflicts } => {
+                assert!(conflicts > 0, "{name} ({how})");
+                for part in holds {
+                    assert!(merged.contains(part), "{name} ({how}): no {part}\n{merged}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_default_of_both_sides_conflicts() {
+        for (name, shell) in SHELLS {
+            let base = fill(shell, "", "");
+            let first = fill(shell, D1, "");
+            assert_conflict(name, [&base, &first, &fill(shell, "", D9)], [D1, D9]);
+            // At one place.
+            assert_conflict(name, [&base, &first, &fill(shell, D9, "")], [D1, D9]);
+        }
+    }
+
+    #[test]
+    fn a_default_with_one_body_is_never_there_twice() {
+        for (name, shell) in SHELLS {
+            let base = fill(shell, "", "");
+            let texts = [&base, &fill(shell, D1, ""), &fill(shell, "", D1)];
+            each_way(texts.map(String::as_str), |how, got| {
+                if let MergeOutcome::Clean(text) = got {
+                    assert_eq!(text.matches(D1).count(), 1, "{name} ({how})\n{text}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_default_of_one_side_merges_clean() {
+        let new = "case 'n': return 90;";
+        for (name, shell) in SHELLS {
+            let base = fill(shell, "", "");
+            let texts = [&base, &fill(shell, D1, ""), &fill(shell, "", new)];
+            assert_clean(name, texts.map(String::as_str), &fill(shell, D1, new));
+        }
+    }
+
+    #[test]
+    fn a_default_in_each_of_two_switches_merges_clean() {
+        let text = |first: &str, last: &str| {
+            let one = fill("  switch (x) {\n$  }\n", first, "");
+            let two = fill("  switch (y) {\n$  }\n", "", last);
+            format!("function f(x, y) {{\n{one}  g();\n{two}}}\n")
+        };
+        assert_clean(
+            "two switches",
+            [&text("", ""), &text(D1, ""), &text("", D9)],
+            &text(D1, D9),
+        );
+    }
+
+    #[test]
+    fn two_defaults_of_base_are_left_alone() {
+        let base = fill(FUNCTION, D1, D9);
+        let ours = base.replace("return 1;", "return 11;");
+        let theirs = base.replace("return 4;", "return 44;");
+        let want = ours.replace("return 4;", "return 44;");
+        assert_clean("base has two", [&base, &ours, &theirs], &want);
     }
 }

@@ -768,6 +768,8 @@
         "--json",
         "--history <N>",
         "--junit <FILE>",
+        "--learn",
+        "--report <FILE>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",
@@ -1059,6 +1061,7 @@
       },
       "flags": [
         "--pr <N>",
+        "--mine",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",
