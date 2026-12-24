@@ -1,6 +1,849 @@
 //! A Rust enum variant used in its old form after the other side gave it data
-//! or took it away. Not built yet: it reports nothing.
+//! or took it away: one side turns `A` into `A(u32)`, the other adds a plain
+//! `E::A`. The lines differ, so the texts merge clean, but the result does not
+//! compile, or `E::A` is now a function (bead yonk-wr6ag).
+//!
+//! # What counts
+//!
+//! A variant is a unit (`A`), a tuple (`A(u32)`) or a struct (`A { x: u32 }`),
+//! and a use is written for one of the three, in an expression or a pattern. A
+//! variant is looked at when exactly one side changed its kind and the merge
+//! took that. A use of the old kind is reported when the merged file and the
+//! other side's have it, and the side that changed the variant has none left
+//! in any file: else that side was broken before the merge, or this check
+//! misreads its uses.
+//!
+//! # What is left out
+//!
+//! The finding can reject a clean merge, so anything unclear is left out:
+//!
+//! - an enum that a version does not define exactly once, in the same file,
+//!   or that has an attribute, also on a module around it, that is not known
+//!   to leave it alone (`#[enum_dispatch]` rewrites unit variants); a variant
+//!   under `#[cfg]`;
+//! - a plain `E::A` as a call's argument when the variant is now a tuple: it
+//!   may be meant as a function (`map(E::A)`). Only `Some`, `Ok` and `Err` are
+//!   known to take a value;
+//! - what fits several kinds: `E::A(..)`, `E::A { x, .. }`, `E::A {}` and
+//!   `E::A { 0: x }`.
+//!
+//! These breaks are missed: a variant without its enum (`use E::*; A`), one in
+//! a macro's arguments (`matches!(e, E::A)`), and an enum reached through a
+//! type alias, a re-export, a glob import or generics (`E::<u8>::A`).
+//!
+//! # Cost
+//!
+//! One text scan of the Rust files with the word `enum` that a side changed.
+//! Only when a variant's kind differs there: one walk of each version that
+//! names its enum, and then of the files the other side changed that name the
+//! variant.
 
-use super::{FileAnalysis, Finding};
+use super::paths_rust::{
+    children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
+    RustFile, Target, Versions,
+};
+use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// Attributes that neither remove an enum nor change its variants.
+const HARMLESS: &[&str] = &[
+    "allow",
+    "clap",
+    "deny",
+    "deprecated",
+    "derive",
+    "diesel",
+    "doc",
+    "expect",
+    "forbid",
+    "must_use",
+    "non_exhaustive",
+    "num_enum",
+    "repr",
+    "serde",
+    "sqlx",
+    "strum",
+    "warn",
+];
+
+/// What a variant is, or what a use of one is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    /// `A`
+    Unit,
+    /// `A(u32)`
+    Tuple,
+    /// `A { x: u32 }`
+    Struct,
+}
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let rust = || files.iter().filter(|f| f.lang.name() == "rust");
+    let suspects: BTreeSet<&str> = rust().flat_map(|f| suspects(&f.src)).collect();
+    if suspects.is_empty() {
+        return;
+    }
+    let Some(files) = rust().map(RustFile::new).collect::<Option<Vec<_>>>() else {
+        return;
+    };
+    // `None`: a version can't be parsed again.
+    out.extend(findings(&files, &suspects, opaque).unwrap_or_default());
+}
+
+fn findings(
+    files: &[RustFile],
+    suspects: &BTreeSet<&str>,
+    opaque: &[&str],
+) -> Option<Vec<Finding>> {
+    let enums = changed_enums(files, suspects, opaque)?;
+    let mut out = Vec::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (s, o) = (side.version(), side.other().version());
+        // By name, the variants whose kind `side` changed.
+        let wanted: BTreeSet<&str> = enums
+            .values()
+            .flat_map(|e| &e.changed)
+            .filter(|(_, c)| c.side == side)
+            .map(|(variant, _)| *variant)
+            .collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        let resolver = Resolver::new(files, &enums);
+        let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, v, file);
+
+        // By variant and file: how many old uses the other side has more than
+        // base has there.
+        let mut broken = BTreeMap::new();
+        for (file, f) in files.iter().enumerate() {
+            // Without a change by the other side, the text is `side`'s own.
+            if f.src[o] == f.src[BASE] || !names_any(f.src[MERGED], &wanted) {
+                continue;
+            }
+            let merged = read(MERGED, file)?;
+            if merged.is_empty() {
+                continue;
+            }
+            let (other, base) = (read(o, file)?, read(BASE, file)?);
+            for key in merged.into_keys() {
+                if let Some(&n) = other.get(&key) {
+                    let added = n > base.get(&key).copied().unwrap_or(0);
+                    broken.insert((key, file), added);
+                }
+            }
+        }
+        for file in 0..files.len() {
+            if broken.is_empty() {
+                break;
+            }
+            // Broken before the merge.
+            let stale = read(s, file)?;
+            broken.retain(|(key, _), _| !stale.contains_key(key));
+        }
+
+        for (((name, variant), file), added) in broken {
+            let Some(c) = enums.get(name).and_then(|e| e.changed.get(variant)) else {
+                continue;
+            };
+            let symbol = format!("{name}::{variant}");
+            out.push(Finding {
+                path: files[file].path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                message: message(&symbol, side, c, added),
+                symbol,
+                side: Some(side),
+            });
+        }
+    }
+    Some(out)
+}
+
+fn message(symbol: &str, side: MergeSide, c: &Changed, added: bool) -> String {
+    let change = match c.new {
+        Kind::Unit => format!("took the data away from `{symbol}`"),
+        Kind::Tuple => format!("made `{symbol}` hold a value"),
+        Kind::Struct => format!("gave `{symbol}` named fields"),
+    };
+    let verb = if added { "added" } else { "kept" };
+    let old = match c.old {
+        Kind::Unit => format!("a plain `{symbol}`"),
+        Kind::Tuple => format!("an `{symbol}(..)`"),
+        Kind::Struct => format!("an `{symbol} {{ .. }}`"),
+    };
+    format!(
+        "{} {change}, but {} {verb} {old}",
+        side.name(),
+        side.other().name()
+    )
+}
+
+/// Whether `src` has one of `names` in it.
+fn names_any(src: &str, names: &BTreeSet<&str>) -> bool {
+    names.iter().any(|n| src.contains(n))
+}
+
+// ---------------------------------------------------------------- Text scan
+
+/// The enums of a file's texts with a variant whose kind a side may have
+/// changed. A guess that saves the walks: the trees decide.
+fn suspects<'a>(src: &[&'a str; 4]) -> Vec<&'a str> {
+    let base = src[BASE];
+    let changed = |v: &usize| src[*v] != base && src[*v].contains("enum");
+    let sides: Vec<usize> = [OURS, THEIRS].into_iter().filter(changed).collect();
+    if sides.is_empty() || !base.contains("enum") {
+        return Vec::new();
+    }
+    let before = written_kinds(base);
+    let mut out = Vec::new();
+    for v in sides {
+        for (key, kinds) in written_kinds(src[v]) {
+            if before.get(&key).is_some_and(|b| *b != kinds) {
+                out.push(key.0);
+            }
+        }
+    }
+    out
+}
+
+/// The kinds that `src` gives each variant, by enum and variant name.
+fn written_kinds(src: &str) -> BTreeMap<(&str, &str), BTreeSet<Kind>> {
+    let mut out: BTreeMap<_, BTreeSet<Kind>> = BTreeMap::new();
+    let mut tokens = Tokens { src, at: 0 };
+    while let Some(token) = tokens.next() {
+        if token != Token::Word("enum") {
+            continue;
+        }
+        let Some(Token::Word(name)) = tokens.next() else {
+            continue;
+        };
+        // Past the generics.
+        let open = tokens.find(|t| matches!(t, Token::Mark(b'{' | b';')));
+        if open != Some(Token::Mark(b'{')) {
+            continue;
+        }
+        let mut depth = 1usize;
+        // The variant whose kind the next token shows.
+        let mut variant = None;
+        // At the start of a variant.
+        let mut start = true;
+        for token in tokens.by_ref() {
+            if let Some(variant) = variant.take() {
+                let kind = match token {
+                    Token::Mark(b'(') => Kind::Tuple,
+                    Token::Mark(b'{') => Kind::Struct,
+                    _ => Kind::Unit,
+                };
+                out.entry((name, variant)).or_default().insert(kind);
+            }
+            match token {
+                Token::Word(word) if start => {
+                    variant = Some(word);
+                    start = false;
+                }
+                Token::Mark(b'(' | b'[' | b'{') => depth += 1,
+                Token::Mark(b')' | b']' | b'}') => depth -= 1,
+                Token::Mark(b',') if depth == 1 => start = true,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Token<'a> {
+    /// A name, keyword or number, without a raw identifier's `r#`.
+    Word(&'a str),
+    Mark(u8),
+    /// A string or character.
+    Literal,
+}
+
+/// The tokens of a Rust text without its comments and attributes.
+struct Tokens<'a> {
+    src: &'a str,
+    at: usize,
+}
+
+impl<'a> Tokens<'a> {
+    fn rest(&self) -> &'a str {
+        self.src.get(self.at..).unwrap_or_default()
+    }
+
+    fn byte(&self, ahead: usize) -> Option<u8> {
+        self.src.as_bytes().get(self.at + ahead).copied()
+    }
+
+    /// Go past the next `end`, or to the end of the text.
+    fn skip_past(&mut self, end: &str) {
+        self.at = match self.rest().find(end) {
+            Some(i) => self.at + i + end.len(),
+            None => self.src.len(),
+        };
+    }
+
+    /// Go past a block comment; they nest.
+    fn skip_block_comment(&mut self) {
+        let mut depth = 0usize;
+        while let Some(b) = self.byte(0) {
+            match (b, self.byte(1)) {
+                (b'/', Some(b'*')) => {
+                    depth += 1;
+                    self.at += 2;
+                }
+                (b'*', Some(b'/')) => {
+                    depth -= 1;
+                    self.at += 2;
+                    if depth == 0 {
+                        return;
+                    }
+                }
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    /// Go past the rest of a string with escapes.
+    fn skip_string(&mut self) {
+        while let Some(b) = self.byte(0) {
+            self.at += if b == b'\\' { 2 } else { 1 };
+            if b == b'"' {
+                return;
+            }
+        }
+    }
+
+    /// Go past the rest of a character, or only the `'` of a lifetime.
+    fn quote(&mut self) -> Token<'a> {
+        if self.byte(0) == Some(b'\\') {
+            self.at += 2;
+            self.skip_past("'");
+            return Token::Literal;
+        }
+        let len = self.rest().chars().next().map_or(0, char::len_utf8);
+        if self.byte(len) == Some(b'\'') {
+            self.at += len + 1;
+            return Token::Literal;
+        }
+        Token::Mark(b'\'')
+    }
+
+    /// Go past the word bytes that come next.
+    fn word_bytes(&mut self) -> &'a str {
+        let rest = self.rest();
+        let len = rest.bytes().position(|b| !in_word(b));
+        let word = rest.get(..len.unwrap_or(rest.len())).unwrap_or_default();
+        self.at += word.len();
+        word
+    }
+
+    fn word(&mut self) -> Token<'a> {
+        let word = self.word_bytes();
+        if !matches!(word, "r" | "br" | "cr") {
+            return Token::Word(word);
+        }
+        let hashes = self.rest().bytes().take_while(|b| *b == b'#').count();
+        match self.byte(hashes) {
+            Some(b'"') => {
+                self.at += hashes + 1;
+                self.skip_past(&format!("\"{}", "#".repeat(hashes)));
+                Token::Literal
+            }
+            Some(b) if hashes == 1 && in_word(b) => {
+                // Not `word()`: in `r#r#x` the name is `r`, and a long chain of
+                // `r#` would overflow the stack.
+                self.at += 1;
+                Token::Word(self.word_bytes())
+            }
+            _ => Token::Word(word),
+        }
+    }
+
+    /// The next token; an attribute's are not left out.
+    fn raw(&mut self) -> Option<Token<'a>> {
+        loop {
+            let b = self.byte(0)?;
+            match (b, self.byte(1)) {
+                (b'/', Some(b'/')) => self.skip_past("\n"),
+                (b'/', Some(b'*')) => self.skip_block_comment(),
+                _ if b.is_ascii_whitespace() => self.at += 1,
+                _ if in_word(b) => return Some(self.word()),
+                _ => {
+                    self.at += 1;
+                    return Some(match b {
+                        b'"' => {
+                            self.skip_string();
+                            Token::Literal
+                        }
+                        b'\'' => self.quote(),
+                        _ => Token::Mark(b),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn in_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii()
+}
+
+impl<'a> Iterator for Tokens<'a> {
+    type Item = Token<'a>;
+
+    fn next(&mut self) -> Option<Token<'a>> {
+        loop {
+            let token = self.raw()?;
+            let attribute = token == Token::Mark(b'#')
+                && (self.byte(0) == Some(b'[') || self.rest().starts_with("!["));
+            if !attribute {
+                return Some(token);
+            }
+            let mut depth = 0usize;
+            loop {
+                match self.raw()? {
+                    Token::Mark(b'[') => depth += 1,
+                    Token::Mark(b']') if depth <= 1 => break,
+                    Token::Mark(b']') => depth -= 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Enums
+
+/// An enum in one version.
+struct Def<'a> {
+    home: Home<'a>,
+    /// Each variant's kind; `None` if it is unclear.
+    variants: BTreeMap<&'a str, Option<Kind>>,
+}
+
+/// A variant whose kind only `side` changed.
+struct Changed {
+    side: MergeSide,
+    old: Kind,
+    new: Kind,
+}
+
+/// An enum with such a variant.
+struct Enum<'a> {
+    homes: [Home<'a>; 4],
+    changed: BTreeMap<&'a str, Changed>,
+}
+
+impl<'a> Versions<'a> for Enum<'a> {
+    fn home(&self, v: usize) -> &Home<'a> {
+        &self.homes[v]
+    }
+}
+
+/// The enums of `suspects` that every version defines once, in the same file,
+/// with a variant whose kind one side changed. `None` when a file can't be
+/// parsed again: it may define anything.
+fn changed_enums<'a>(
+    files: &[RustFile<'_, 'a>],
+    suspects: &BTreeSet<&str>,
+    opaque: &[&str],
+) -> Option<BTreeMap<&'a str, Enum<'a>>> {
+    // Every definition by name and version; `None` for one we can't use.
+    let mut found: BTreeMap<&str, [Vec<Option<Def>>; 4]> = BTreeMap::new();
+    for (file, f) in files.iter().enumerate() {
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let src = f.src[v];
+            if !src.contains("enum") || !names_any(src, suspects) {
+                continue;
+            }
+            walk(&*f.trees[v].get()?, |node| {
+                if node.kind() != "enum_item" {
+                    return;
+                }
+                if let Some(name) = name(node, "name", src).filter(|n| suspects.contains(n)) {
+                    found.entry(name).or_default()[v].push(definition(node, src, file));
+                }
+            });
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (name, defs) in found {
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] = defs.map(only) else {
+            continue;
+        };
+        let moved = |d: &&Def| d.home.file != base.home.file;
+        if [&ours, &theirs, &merged].iter().any(moved) || may_define(opaque, "enum", name) {
+            continue;
+        }
+        let mut changed = BTreeMap::new();
+        for (variant, old) in &base.variants {
+            let kind = |d: &Def| d.variants.get(variant).copied().flatten();
+            let (Some(old), Some(o), Some(t), Some(new)) =
+                (*old, kind(&ours), kind(&theirs), kind(&merged))
+            else {
+                continue;
+            };
+            let side = match (o != old, t != old) {
+                (true, false) if new == o => MergeSide::Ours,
+                (false, true) if new == t => MergeSide::Theirs,
+                _ => continue,
+            };
+            changed.insert(*variant, Changed { side, old, new });
+        }
+        if !changed.is_empty() {
+            let homes = [base.home, ours.home, theirs.home, merged.home];
+            out.insert(name, Enum { homes, changed });
+        }
+    }
+    Some(out)
+}
+
+/// The one usable definition of a version.
+fn only(mut defs: Vec<Option<Def>>) -> Option<Def> {
+    match defs.len() {
+        1 => defs.pop()?,
+        _ => None,
+    }
+}
+
+/// Read an `enum_item`; `None` when it is inside a function, can't be read or
+/// may be compiled out or rewritten.
+fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
+    let (scope, nested) = scope(node, src)?;
+    if nested || node.has_error() || !harmless_attributes(node, src) {
+        return None;
+    }
+    let mut variants = BTreeMap::new();
+    let mut cfg = false;
+    for child in children(node.child_by_field_name("body")?) {
+        match child.kind() {
+            "attribute_item" => {
+                cfg |= !matches!(attribute(child, src), Some(a) if a != "cfg" && a != "cfg_attr");
+            }
+            "enum_variant" => {
+                let kind = match child.child_by_field_name("body").map(|b| b.kind()) {
+                    _ if cfg => None,
+                    None => Some(Kind::Unit),
+                    Some("ordered_field_declaration_list") => Some(Kind::Tuple),
+                    Some("field_declaration_list") => Some(Kind::Struct),
+                    Some(_) => None,
+                };
+                variants
+                    .entry(name(child, "name", src)?)
+                    // Two of one name: which one is built is unclear.
+                    .and_modify(|k| *k = None)
+                    .or_insert(kind);
+                cfg = false;
+            }
+            _ => {}
+        }
+    }
+    let home = Home { file, scope };
+    Some(Def { home, variants })
+}
+
+/// The path of an `attribute_item` (`serde`, `cxx::bridge`).
+fn attribute<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    text(n.named_child(0)?.named_child(0)?, src)
+}
+
+/// Whether the enum `item` and the modules around it only have [`HARMLESS`]
+/// attributes: no `#[cfg]`, and no macro that may rewrite it.
+fn harmless_attributes(item: Node, src: &str) -> bool {
+    let mut next = Some(item);
+    while let Some(n) = next {
+        let mut above = n.prev_sibling();
+        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+            if a.kind() == "attribute_item"
+                && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
+            {
+                return false;
+            }
+            above = a.prev_sibling();
+        }
+        next = n.parent();
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Uses
+
+/// How often one version of a file uses each variant, by enum and variant.
+type Uses<'a> = BTreeMap<(&'a str, &'a str), usize>;
+
+/// A use of a variant, without its syntax tree.
+struct Use<'a> {
+    /// The enum as written (`E`, `crate::m::E`), or what `Self` stands for.
+    path: &'a str,
+    variant: &'a str,
+    kind: Kind,
+    /// It may be meant as a function ([`may_be_function`]).
+    argument: bool,
+    /// The inline modules around it, and whether it is in a function there.
+    scope: Vec<&'a str>,
+    nested: bool,
+}
+
+/// The uses in version `v` of `file` of the variants `side` changed, in the
+/// form they had before. `None` when the file can't be parsed again.
+fn old_uses<'a>(
+    resolver: &Resolver<'_, '_, 'a, Enum<'a>>,
+    side: MergeSide,
+    wanted: &BTreeSet<&str>,
+    v: usize,
+    file: usize,
+) -> Option<Uses<'a>> {
+    let f = &resolver.files[file];
+    let src = f.src[v];
+    let mut out = Uses::new();
+    if !names_any(src, wanted) {
+        return Some(out);
+    }
+    let mut names = Names::new(Target::Enum);
+    let mut uses = Vec::new();
+    walk(&*f.trees[v].get()?, |node| {
+        names.add(node, src);
+        uses.extend(read_use(node, src, wanted));
+    });
+    for u in uses {
+        let at = At {
+            v,
+            file,
+            names: &names,
+            scope: u.scope,
+            nested: u.nested,
+        };
+        let Some(name) = resolver.resolve(&segments(u.path), &at) else {
+            continue;
+        };
+        let changed = resolver
+            .items
+            .get(name)
+            .and_then(|e| e.changed.get(u.variant));
+        if changed.is_some_and(|c| {
+            c.side == side && c.old == u.kind && !(u.argument && c.new == Kind::Tuple)
+        }) {
+            *out.entry((name, u.variant)).or_default() += 1;
+        }
+    }
+    Some(out)
+}
+
+/// Read `node` as a use of a variant in `wanted`; `None` if it is none, or one
+/// that fits several kinds.
+fn read_use<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option<Use<'a>> {
+    if !matches!(node.kind(), "scoped_identifier" | "scoped_type_identifier") {
+        return None;
+    }
+    let variant = name(node, "name", src).filter(|n| wanted.contains(n))?;
+    let kind = kind_of_use(node)?;
+    let path = match field_text(node, "path", src)? {
+        "Self" => self_type(node, src)?,
+        path => path,
+    };
+    let (scope, nested) = scope(node, src)?;
+    Some(Use {
+        path,
+        variant,
+        kind,
+        argument: kind == Kind::Unit && may_be_function(node, src),
+        scope,
+        nested,
+    })
+}
+
+/// The kind of variant that the path `node` is written for.
+fn kind_of_use(node: Node) -> Option<Kind> {
+    let parent = node.parent()?;
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    if node.kind() == "scoped_type_identifier" {
+        let fields = match parent.kind() {
+            "struct_expression" if is("name") => children(parent.child_by_field_name("body")?),
+            "struct_pattern" if is("type") => children(parent),
+            _ => return None,
+        };
+        let mut named = false;
+        for f in fields {
+            match f.kind() {
+                "remaining_field_pattern" | "base_field_initializer" => return None,
+                "shorthand_field_initializer" => named = true,
+                "field_initializer" | "field_pattern" => {
+                    let field = f
+                        .child_by_field_name("field")
+                        .or_else(|| f.child_by_field_name("name"));
+                    named |= field.is_some_and(|n| n.kind() != "integer_literal");
+                }
+                _ => {}
+            }
+        }
+        return named.then_some(Kind::Struct);
+    }
+    match parent.kind() {
+        "call_expression" if is("function") => Some(Kind::Tuple),
+        "tuple_struct_pattern" if is("type") => {
+            let rest = |n: &Node| n.kind() == "remaining_field_pattern";
+            (!children(parent).iter().any(rest)).then_some(Kind::Tuple)
+        }
+        "scoped_identifier"
+        | "scoped_type_identifier"
+        | "scoped_use_list"
+        | "visibility_modifier"
+        | "attribute"
+        | "macro_invocation"
+        | "range_pattern" => None,
+        k if k.starts_with("use_") || k.starts_with("generic_") => None,
+        _ => Some(Kind::Unit),
+    }
+}
+
+/// Whether the plain path `node` is an argument, also behind `&` or in
+/// parentheses, of a call that may take a function.
+fn may_be_function(node: Node, src: &str) -> bool {
+    let mut parent = node.parent();
+    while let Some(n) = parent {
+        match n.kind() {
+            "reference_expression" | "parenthesized_expression" => parent = n.parent(),
+            "arguments" => {
+                let callee = n
+                    .parent()
+                    .and_then(|call| field_text(call, "function", src));
+                return !matches!(callee, Some("Some" | "Ok" | "Err"));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The type of the `impl` around `node`, as written, without its generics.
+fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let mut parent = node.parent();
+    while let Some(n) = parent {
+        match n.kind() {
+            "impl_item" => {
+                let ty = n.child_by_field_name("type")?;
+                let ty = match ty.kind() {
+                    "generic_type" => ty.child_by_field_name("type")?,
+                    _ => ty,
+                };
+                return text(ty, src);
+            }
+            // `Self` is something else there.
+            "trait_item" | "enum_item" | "struct_item" | "union_item" => return None,
+            _ => parent = n.parent(),
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_changed_kind_opens_the_gate() {
+        let base = "pub enum E<'a, T: Fn() -> u8> {\n    /// Doc, A(u8).\n    #[x(a, b = \"]\")]\n    A,\n    B(u32),\n    C { x: u32 },\n    D = b'}' as isize,\n}\nfn f() {}\n";
+        assert!(base.contains("    A,"));
+        for (what, old, new, want) in [
+            ("nothing", "", "", false),
+            ("a new variant", "    A,", "    A,\n    N(u8),", false),
+            ("a removed variant", "    A,\n", "", false),
+            ("another type", "B(u32)", "B(Vec<(u8, u8)>)", false),
+            (
+                "another field",
+                "{ x: u32 }",
+                "{ x: u32, y: [u8; 2] }",
+                false,
+            ),
+            ("a number", "    A,", "    A = 1,", false),
+            ("a doc comment", "A(u8)", "A { x: u8 }", false),
+            (
+                "a block comment",
+                "    A,",
+                "    A /* (u8) /* */ { */,",
+                false,
+            ),
+            ("an attribute", "#[x(a, b", "#[x(A(u8), B, b", false),
+            ("other code", "fn f() {}", "fn f() { let a = 'a'; }", false),
+            ("other enum", "fn f() {}", "enum F { A(u8), B }", false),
+            ("a raw name", "    A,", "    r#A,", false),
+            ("unit to tuple", "    A,", "    A(u8),", true),
+            ("unit to struct", "    A,", "    A { x: u8 },", true),
+            ("tuple to unit", "B(u32)", "B", true),
+            ("tuple to struct", "B(u32)", "B { x: u32 }", true),
+            ("struct to unit", "C { x: u32 }", "C", true),
+            ("struct to tuple", "C { x: u32 }", "C(u32)", true),
+            ("after a literal", "D = b'}' as isize", "D(u8)", true),
+        ] {
+            let side = base.replacen(old, new, 1);
+            assert!(old == new || side != base, "{what}");
+            for src in [[base, &side, base, &side], [base, base, &side, &side]] {
+                assert_eq!(!suspects(&src).is_empty(), want, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_that_is_no_enum_is_skipped() {
+        for src in [
+            "",
+            "enum",
+            "enum E",
+            "enum E {",
+            "enum E;",
+            "// enum E { A, }",
+            "/* enum E { A, } */",
+            "/* /* */ enum E { A, }",
+            "\"enum E { A, }\"",
+            "\"\\\" enum E { A, }\"",
+            "r#\"\" enum E { A, }\"#",
+            "br\"\\\" ; b\"enum E { A, }\"",
+            "\"\\",
+            "'\\",
+            "'",
+            "#[",
+            "#[enum E { A, }]",
+            "r#",
+            "é'é",
+        ] {
+            assert!(written_kinds(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_long_chain_of_raw_prefixes_does_not_overflow_the_stack() {
+        for prefix in ["r#", "br#", "cr#"] {
+            let chain = prefix.repeat(200_000);
+            let base = format!("m!({chain}x);\nenum E {{ A, }}");
+            let side = format!("m!({chain}x);\nenum E {{ A(u8), }}");
+            assert_eq!(written_kinds(&base)[&("E", "A")], [Kind::Unit].into());
+            assert_eq!(suspects(&[&base, &side, &base, &side]), ["E"]);
+        }
+    }
+
+    #[test]
+    fn literals_and_lifetimes_end_where_they_should() {
+        for before in [
+            "'\"'",
+            "'\\''",
+            "'\\u{41}'",
+            "&'a",
+            "'é'",
+            "b'\"'",
+            "r\"\\\"",
+            "r##\"\"#\"##",
+            "#![x]",
+            "é",
+        ] {
+            let src = format!("{before} enum E {{ A, }}");
+            let kinds = written_kinds(&src);
+            assert_eq!(kinds.len(), 1, "{src}");
+            assert_eq!(kinds[&("E", "A")], [Kind::Unit].into(), "{src}");
+        }
+    }
+}

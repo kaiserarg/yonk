@@ -2,9 +2,10 @@
 //!
 //! Two arms are the same when their patterns match the same values and their
 //! guards are the same text, whatever the layout, the comments, the quotes of a
-//! plain string, needless parentheses and the kind of brackets around a
-//! sequence. Names that a pattern binds don't count (`case x` is `case _`)
-//! unless there is a guard, which can read them.
+//! plain string, needless parentheses, the kind of brackets around a sequence
+//! and a comma after the last item of a class or mapping pattern. Names that a
+//! pattern binds don't count (`case x` is `case _`) unless there is a guard,
+//! which can read them.
 //!
 //! Not seen: arms that only overlap (`1 | 2` and `1`), and two spellings of one
 //! number (`1` and `0x1`).
@@ -89,9 +90,14 @@ fn key(case: Node, src: &str) -> Option<String> {
             _ if node.child_count() == 0 => push(&mut out, src.get(node.byte_range())?),
             _ => {
                 let mut cursor = node.walk();
-                let start = work.len();
-                work.extend(node.children(&mut cursor).map(|n| Part::Node(n, kind)));
-                work[start..].reverse();
+                let mut children: Vec<_> = node
+                    .children(&mut cursor)
+                    .filter(|n| !is_trivia(*n))
+                    .collect();
+                if matches!(kind, "class_pattern" | "dict_pattern") {
+                    drop_last_comma(&mut children);
+                }
+                work.extend(children.into_iter().rev().map(|n| Part::Node(n, kind)));
             }
         }
     }
@@ -103,6 +109,16 @@ fn push(out: &mut String, token: &str) {
         out.push(' ');
     }
     out.push_str(token);
+}
+
+/// Drop the comma just before the closing bracket: `P(1,)` is `P(1)`. Only for
+/// class and mapping patterns, as `(1,)` is not `(1)`.
+fn drop_last_comma(children: &mut Vec<Node>) {
+    if let Some(at) = children.len().checked_sub(2) {
+        if children.get(at).is_some_and(|n| n.kind() == ",") {
+            children.remove(at);
+        }
+    }
 }
 
 /// Put the items of a sequence pattern on `work`: `1, 2`, `(1, 2)` and `[1, 2]`
@@ -231,6 +247,29 @@ mod tests {
             ("{'a': x}", "{\"a\": y}", true),
             ("{'a': x}", "{'b': x}", false),
             ("{'a': 1, **rest}", "{'a': 1, **more}", true),
+            // A comma after the last item of a class or a mapping.
+            ("P(1,)", "P(1)", true),
+            ("P(x=1,)", "P(x=1)", true),
+            ("P(1, x=2,)", "P(1, x=2)", true),
+            ("P(a,)", "P(b)", true),
+            ("A.B(1,)", "A.B(1)", true),
+            ("P(1,  # c\n  )", "P(1)", true),
+            ("P(1  # c\n  ,)", "P(1)", true),
+            ("{'a': 1,}", "{'a': 1}", true),
+            ("{'a': 1, **r,}", "{'a': 1, **s}", true),
+            ("[P(1,), 2]", "[P(1), 2]", true),
+            ("P({'a': 1,},)", "P({'a': 1})", true),
+            ("P(1,) | 2", "P(1) | 2", true),
+            ("P(1,) if y", "P(1) if y", true),
+            ("P(1,)", "P(2)", false),
+            ("P(1,)", "P()", false),
+            ("P(1,)", "P(1, 2)", false),
+            ("P((1,),)", "P(1,)", false),
+            ("P((1,))", "P((1))", false),
+            ("P(1,)", "P(1),", false),
+            ("{'a': 1,}", "{'a': 2}", false),
+            ("{'a': 1,}", "{'a': 1, 'b': 2}", false),
+            ("1 if f(y,)", "1 if f(y)", false),
             // Names.
             ("x", "_", true),
             ("1 as y", "1", true),

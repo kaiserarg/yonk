@@ -1,7 +1,7 @@
 {
  "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
  "repo": "ray-project/ray",
- "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "0391745e23281b6ce27d6621cfb0fd0577a88cfe",
@@ -77,9 +77,18 @@
    "merge_base": "f2a7a94a75b007a801ee5a2cf6a6e24b93e9cb9a",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 11,
-   "findings": [],
+   "findings": [
+    {
+     "path": "python/ray/tests/test_grpc_authentication_server_interceptor.py",
+     "kind": "broken-reference",
+     "symbol": "authentication_test_utils",
+     "side": "theirs",
+     "message": "theirs moved `authentication_test_utils` out of `ray.tests`, but ours added an import of it from there",
+     "line": 15
+    }
+   ],
    "conflicts": []
   },
   {

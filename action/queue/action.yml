@@ -99,6 +99,14 @@ inputs:
     description: Shell command for a quick check (e.g. `npm run typecheck`), run on each PR alone before it joins a batch and on the batch before its tests; a PR that fails it costs no full test run. Default is no quick check.
     required: false
     default: ""
+  test-timeout:
+    description: Stop the test command, or the quick check, after this many seconds (`run`). A run over the limit counts as a failure. Default is no limit.
+    required: false
+    default: ""
+  retries:
+    description: How many more times to test a PR that failed on its own before it is sent back (`run`). Default is that of `yonk queue run`.
+    required: false
+    default: ""
   max-batch:
     description: Most PRs in one batch.
     required: false
@@ -164,6 +172,8 @@ runs:
         REMOTE: ${{ inputs.remote }}
         TEST_COMMAND: ${{ inputs.test-command }}
         QUICK_COMMAND: ${{ inputs.quick-command }}
+        TEST_TIMEOUT: ${{ inputs.test-timeout }}
+        RETRIES: ${{ inputs.retries }}
         MAX_BATCH: ${{ inputs.max-batch }}
         STRICT: ${{ inputs.strict-check }}
       run: |
@@ -191,6 +201,8 @@ runs:
             args=(run --max-batch "$MAX_BATCH")
             if [ -n "$TEST_COMMAND" ]; then args+=(--test-cmd "$TEST_COMMAND"); fi
             if [ -n "$QUICK_COMMAND" ]; then args+=(--quick-cmd "$QUICK_COMMAND"); fi
+            if [ -n "$TEST_TIMEOUT" ]; then args+=(--test-timeout "$TEST_TIMEOUT"); fi
+            if [ -n "$RETRIES" ]; then args+=(--retries "$RETRIES"); fi
             if [ "$STRICT" = true ]; then args+=(--strict-check); fi
             "$YONK" "${common[@]}" "${args[@]}" ;;
           *)

@@ -311,6 +311,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 None => why,
             };
             let mut watch = MainWatch::default();
+            let mut out_of_steps = true;
             for n in 0..steps {
                 let stored = state::load(&git, remote)?;
                 if n == 0 {
@@ -357,6 +358,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                             update(&git, remote, &why, |s| s.splits.clear())?;
                         }
                         if matches!(progress, Progress::Stopped(_)) {
+                            out_of_steps = false;
                             break;
                         }
                         continue;
@@ -368,7 +370,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
                 println!("{}{}", describe_step(&step), note.unwrap_or_default());
                 let why = match (&step, &flaky) {
-                    (Step::Idle, _) => break,
+                    (Step::Idle, _) => {
+                        out_of_steps = false;
+                        break;
+                    }
                     (Step::MainMoved, _) => continue,
                     (Step::Landed { commit, .. }, Some(f)) => {
                         state::flaky_message(commit, &f.reason)
@@ -390,6 +395,17 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let (old, report) = (stored.commit.as_deref(), report.as_ref());
                 if state::save_step(&git, remote, old, &state, &why, &step, report).is_err() {
                     save_again(&git, remote, &why, &step, report)?;
+                }
+            }
+            if out_of_steps {
+                // Loaded again: a PR may have been queued during the last step.
+                // Only a note: the steps are done, so never fail the run over it.
+                match state::load(&git, remote) {
+                    Ok(stored) => println!("{}", describe_stop(steps, &stored.state.entries)),
+                    Err(e) => {
+                        let e = anyhow::Error::from(e);
+                        eprintln!("yonk: warning: can't tell which PRs are still queued: {e:#}");
+                    }
                 }
             }
             Ok(match watch.broken() {
@@ -655,4 +671,18 @@ fn describe_step(step: &Step) -> String {
         } => format!("batch failed ({reason}); bisecting {left:?} | {right:?}"),
         Step::MainMoved => "main moved before landing; rebuilding".into(),
     }
+}
+
+/// The last line of a run that used up its `steps` with `left` in the queue.
+fn describe_stop(steps: usize, left: &[Entry]) -> String {
+    if left.is_empty() {
+        return describe_step(&Step::Idle);
+    }
+    let s = if steps == 1 { "" } else { "s" };
+    let prs: Vec<String> = left.iter().map(|e| format!("#{}", e.pr)).collect();
+    format!(
+        "stopped after {steps} step{s}; {} still queued: {}",
+        prs.len(),
+        prs.join(" ")
+    )
 }

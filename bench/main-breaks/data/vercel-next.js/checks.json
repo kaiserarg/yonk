@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "vercel/next.js",
- "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7",
@@ -13,9 +13,18 @@
    "merge_base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 85,
-   "findings": [],
+   "findings": [
+    {
+     "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+     "kind": "missing-field",
+     "symbol": "TraceRow::MemorySample",
+     "side": "ours",
+     "message": "ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+     "line": 67
+    }
+   ],
    "conflicts": []
   },
   {
@@ -116,9 +125,18 @@
    "merge_base": "058de2792e5538873f7a2fb2e9cef01b3e0d80fc",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 70,
-   "findings": [],
+   "findings": [
+    {
+     "path": "test/e2e/app-dir/cache-components/cache-components.test.ts",
+     "kind": "arity-mismatch",
+     "symbol": "computeCacheBustingSearchParam",
+     "side": "ours",
+     "message": "`computeCacheBustingSearchParam` was made async by ours, but theirs added 1 call that uses its result without `await`",
+     "line": 4
+    }
+   ],
    "conflicts": []
   },
   {

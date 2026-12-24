@@ -38,15 +38,6 @@ verdict = "wrong"
 reason = "both sides added the same field; the other edits are apart from it"
 
 [[finding]]
-repo = "microsoft/vscode"
-merge = "7d32bacb97889f20a3c1b3887341e8ffeea4595f"
-index = 0
-kind = "broken-reference"
-symbol = "saved"
-verdict = "wrong"
-reason = "saved is a local constant declared a line above its uses; what was deleted is a field in a build script"
-
-[[finding]]
 repo = "kubernetes/kubernetes"
 merge = "b9e0f9d10ae94665d6fc1817f7310672a905ffd0"
 index = 0
@@ -63,15 +54,6 @@ kind = "both-edited"
 symbol = "TestGarbageCollectorSync"
 verdict = "wrong"
 reason = "one side wrapped the client, the other waits for goroutines"
-
-[[finding]]
-repo = "kubernetes/kubernetes"
-merge = "aad87f2ee9761326850347f29c034c451117737d"
-index = 0
-kind = "broken-reference"
-symbol = "Logf"
-verdict = "wrong"
-reason = "t.Logf is a method of testing.T; what was deleted is a struct field of that name in another package"
 
 [[finding]]
 repo = "kubernetes/kubernetes"
@@ -135,12 +117,3 @@ kind = "both-edited"
 symbol = "config"
 verdict = "wrong"
 reason = "each side edited its own redirect entries"
-
-[[finding]]
-repo = "open-telemetry/opentelemetry-collector-contrib"
-merge = "ab8022a4ba6bfa32e4ed0681c15b86dd5a86e3ad"
-index = 0
-kind = "broken-reference"
-symbol = "Errorf"
-verdict = "wrong"
-reason = "the file still imports fmt and calls fmt.Errorf; what was deleted is a test double's own method of that name"

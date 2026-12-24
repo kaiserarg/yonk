@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "kubernetes/kubernetes",
- "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [],
  "sample": [
   {
@@ -161,18 +161,9 @@
   {
    "merge": "aad87f2ee9761326850347f29c034c451117737d",
    "status": "ok",
-   "exit": 2,
+   "exit": 0,
    "files": 228,
-   "findings": [
-    {
-     "path": "staging/src/k8s.io/apimachinery/pkg/util/validation/field/testing/match.go",
-     "kind": "broken-reference",
-     "symbol": "Logf",
-     "side": "ours",
-     "message": "`Logf` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
-     "line": 53
-    }
-   ],
+   "findings": [],
    "conflicts": []
   },
   {
