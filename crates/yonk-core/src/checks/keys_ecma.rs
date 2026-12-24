@@ -574,7 +574,11 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
 /// Whether the relative import `source` in the file at `importer` names the
 /// file at `home`: itself, with or without its extension, or the `index` of a
 /// directory. `None` for an unknown path, a package or a path alias.
-fn resolves_to(importer: Option<&str>, source: &str, home: Option<&str>) -> Option<bool> {
+pub(super) fn resolves_to(
+    importer: Option<&str>,
+    source: &str,
+    home: Option<&str>,
+) -> Option<bool> {
     let (importer, home) = (importer?, home?);
     if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
         return None;
