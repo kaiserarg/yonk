@@ -27,6 +27,10 @@
 //!   the library, and then the import works as intended;
 //! - a home that may pass the name on: it mentions the name at all, or has a
 //!   star import, `__getattr__`, `globals()` and the like;
+//! - a home, or an `__init__.py` above it, that may hand the name to a helper
+//!   that installs it (`add_deprecated_classes({..}, package=__name__)`): it
+//!   uses its own `__name__` for more than a logger or `== "__main__"`, or has
+//!   the name in a string. The helper itself is rarely in the merge;
 //! - a name of an `__init__.py` that may be a submodule, and a module that
 //!   became a package;
 //! - an import in a `try` with an `except`, in a `with` that expects an
@@ -39,7 +43,7 @@
 //! # Limits
 //!
 //! Only the files of the merge are known. An unchanged `a/__init__.py` that
-//! binds `b` itself, or an unchanged submodule with the name of a moved
+//! binds `b` itself or has a helper do it, or an unchanged submodule with the name of a moved
 //! definition, is not seen. A missing file and an empty one look the same, so a
 //! module that was emptied but not deleted counts as gone. A module that became
 //! an extension (`a/b.pyx`) is not seen either.
@@ -448,7 +452,8 @@ impl<'a> Merge<'_, 'a> {
     }
 
     /// Whether nothing takes the place of the deleted module `home`: a package
-    /// with its name, or an entry in `sys.modules`.
+    /// with its name, an entry in `sys.modules`, or a helper that a package
+    /// above it calls.
     fn surely_gone(&self, home: usize) -> bool {
         let path = self.files.get(home).and_then(|f| f.path);
         let Some(module) = path.and_then(module_path) else {
@@ -461,12 +466,39 @@ impl<'a> Merge<'_, 'a> {
                     .is_some_and(|rest| rest.starts_with('/'))
             });
         !package
+            && !self.packages_may_forward(home)
             && !*self.replaces_modules.get_or_init(|| {
                 let merged = self.files.iter().map(|f| f.src[MERGED]);
                 merged
                     .chain(self.opaque.iter().copied())
                     .any(|text| text.contains("sys.modules"))
             })
+    }
+
+    /// Whether an `__init__.py` above the module `home` may have a helper put
+    /// another module in its place, or in that of a package between them.
+    fn packages_may_forward(&self, home: usize) -> bool {
+        let path = self.files.get(home).and_then(|f| f.path);
+        let Some(module) = path.and_then(module_path) else {
+            return true;
+        };
+        self.files.iter().any(|f| {
+            let Some(package) = f.path.filter(|p| is_init(p)).and_then(module_path) else {
+                return false;
+            };
+            let inner = match package {
+                "" => Some(module),
+                _ => module
+                    .strip_prefix(package)
+                    .and_then(|m| m.strip_prefix('/')),
+            };
+            inner.is_some_and(|inner| {
+                !inner.is_empty()
+                    && (!readable(f)
+                        || hands_over_itself(f, MERGED)
+                        || inner.split('/').any(|part| hands_over(f, MERGED, part)))
+            })
+        })
     }
 
     /// Whether the package of the module `home` surely has no name of its own
@@ -520,7 +552,11 @@ impl<'a> Merge<'_, 'a> {
         gone_in_side(f, x, name)?;
         let was = binding(f, BASE, name)?;
         binding(f, y, name)?;
-        if f.src[MERGED].is_empty() && !self.surely_gone(home) {
+        if f.src[MERGED].is_empty() {
+            if !self.surely_gone(home) {
+                return None;
+            }
+        } else if self.packages_may_forward(home) {
             return None;
         }
         if f.path.is_some_and(is_init) && self.may_be_submodule(home, name, y) {
@@ -674,9 +710,117 @@ fn is_dynamic(f: &FileAnalysis, v: usize) -> bool {
     star
 }
 
+/// Whether version `v` of `f` may let a helper change the module: it uses its
+/// own name, as `__name__` or in a string, for more than a logger or a
+/// comparison (`__name__ == "__main__"`).
+fn hands_over_itself(f: &FileAnalysis, v: usize) -> bool {
+    let src = f.src[v];
+    let Some(tree) = f.tree(v) else { return true };
+    let own = f
+        .path
+        .and_then(module_path)
+        .map_or(String::new(), |module| module.replace('/', "."));
+    let is_own = |written: &str| {
+        !written.is_empty()
+            && own
+                .strip_suffix(written)
+                .is_some_and(|root| root.is_empty() || root.ends_with('.'))
+    };
+    let mut found = false;
+    walk(&tree, |n| {
+        let itself = match n.kind() {
+            "identifier" => {
+                matches!(text(n, src), Some("__name__" | "__package__" | "__spec__")) && bare_use(n)
+            }
+            "string" => {
+                is_value(n)
+                    && text(n, src).is_some_and(|t| {
+                        is_own(
+                            t.trim_start_matches(char::is_alphabetic)
+                                .trim_matches(['"', '\'']),
+                        )
+                    })
+            }
+            _ => false,
+        };
+        found |= itself && !is_harmless(n, src);
+    });
+    found
+}
+
+/// Whether `node`, the name of its module, is compared or the only argument of
+/// a call that makes a logger (`logging.getLogger(__name__)`).
+fn is_harmless(node: Node, src: &str) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "comparison_operator" => true,
+        "argument_list" => {
+            parent.named_child_count() == 1
+                && parent
+                    .parent()
+                    .and_then(|call| call.child_by_field_name("function"))
+                    .and_then(|function| text(function, src))
+                    .is_some_and(|t| t.to_ascii_lowercase().ends_with("logger"))
+        }
+        _ => false,
+    }
+}
+
+/// Whether version `v` of `f` has `name` as a word of a string or as the name
+/// of a keyword argument, with which a helper could bind it.
+fn hands_over(f: &FileAnalysis, v: usize, name: &str) -> bool {
+    let src = f.src[v];
+    if !src.contains(name) {
+        return false;
+    }
+    let Some(tree) = f.tree(v) else { return true };
+    let mut found = false;
+    walk(&tree, |n| {
+        found |= match n.kind() {
+            "string" => {
+                is_value(n)
+                    && text(n, src).is_some_and(|t| {
+                        t.split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| word == name)
+                    })
+            }
+            "keyword_argument" => {
+                n.child_by_field_name("name").and_then(|k| text(k, src)) == Some(name)
+            }
+            _ => false,
+        };
+    });
+    found
+}
+
+/// Whether the code can use the string `node`: it is not a docstring or a
+/// quoted type annotation.
+fn is_value(node: Node) -> bool {
+    let mut above = node.parent();
+    while let Some(n) = above {
+        match n.kind() {
+            "concatenated_string" => {}
+            "expression_statement" | "type" => return false,
+            _ => break,
+        }
+        above = n.parent();
+    }
+    // Deeper in an annotation: `list["T"]`.
+    while let Some(n) = above {
+        match n.kind() {
+            "type" => return false,
+            kind if kind.ends_with("_statement") || kind == "call" => return true,
+            _ => above = n.parent(),
+        }
+    }
+    true
+}
+
 /// How version `v` of `f` lacks `name`; `None` if it may have it.
 fn gone(f: &FileAnalysis, v: usize, name: &str) -> Option<Gone> {
-    if is_dynamic(f, v) {
+    if is_dynamic(f, v) || hands_over_itself(f, v) || hands_over(f, v, name) {
         return None;
     }
     if f.bare_refs(v, name)? == 0 {

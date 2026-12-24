@@ -168,6 +168,23 @@ fn positives() -> Vec<Positive> {
             ],
         ),
         name(
+            "the home uses __name__ and has the name in a docstring",
+            vllm(
+                "\"\"\"Once had is_quantized_kv_cache.\"\"\"\nimport logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef pad():\n    return pad.__name__\n\n\nif __name__ == \"__main__\":\n    pad()\n",
+                IMPORT,
+            ),
+        ),
+        Positive {
+            name: "the package has a logger and a docstring",
+            files: with(
+                module(FROM_A),
+                moving("a/__init__.py", "X = 1\n", "\"\"\"Not b.\"\"\"\nimport logging\n\nlog = logging.getLogger(__name__)\n"),
+            ),
+            path: "a/user.py",
+            symbol: "b",
+            message: B,
+        },
+        name(
             "an import inside a function",
             vllm(
                 HOME_NEW,
@@ -318,6 +335,77 @@ fn silent_when_the_old_place_passes_the_name_on() {
         ("the module became a package", with(module(FROM_A), moving("a/b/__init__.py", "", "from .f import f\n"))),
         ("the module became a namespace package", with(module(FROM_A), moving("a/b/impl.py", "", "def f():\n    return 1\n"))),
         ("the module is put in sys.modules", with(module(FROM_A), moving("a/compat.py", "", "import sys\n\nsys.modules['a.b'] = load()\n"))),
+    ]);
+}
+
+/// Airflow's way to move things: a helper, which the merge doesn't change and
+/// so doesn't show, installs a `__getattr__` or a module.
+#[test]
+fn silent_when_a_helper_may_pass_the_name_on() {
+    const NOTIFIER: &str = "class BaseNotifier:\n    pass\n";
+    const GET_FS: &str = "def get_fs(s):\n    return s\n";
+    let home = |new| vllm(new, IMPORT);
+    // `airflow/notifications/basenotifier.py` moved away.
+    let notifier = |path, init, import| {
+        vec![
+            moving("airflow/notifications/basenotifier.py", NOTIFIER, ""),
+            moving("airflow/sdk/notifier.py", "", NOTIFIER),
+            moving(path, "X = 1\n", init),
+            importing("airflow/user.py", RUN, import),
+        ]
+    };
+    const INIT: &str = "airflow/notifications/__init__.py";
+    const FROM_MODULE: &str = "from airflow.notifications.basenotifier import BaseNotifier\n";
+    const CLASSES: &str = "from airflow.utils.deprecation_tools import add_deprecated_classes\n\nadd_deprecated_classes({\"basenotifier\": {\"BaseNotifier\": \"airflow.sdk.notifier.BaseNotifier\"}}, package=__name__)\n";
+    // Without the helper, each of these is reported.
+    let get_fs = |init| {
+        vec![
+            moving("airflow/io/__init__.py", GET_FS, init),
+            moving("airflow/sdk/fs.py", "", GET_FS),
+            importing("airflow/user.py", RUN, "from airflow.io import get_fs\n"),
+        ]
+    };
+    for files in [
+        get_fs("X = 1\n"),
+        notifier(INIT, "X = 2\n", FROM_MODULE),
+        notifier(INIT, "X = 2\n", "import airflow.notifications.basenotifier\n"),
+        notifier(INIT, "X = 2\n", "from airflow.notifications import basenotifier\n"),
+        notifier("airflow/__init__.py", "X = 2\n", FROM_MODULE),
+    ] {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let found = check(&files, side);
+            assert_eq!(found.iter().filter(|f| is_ours(f)).count(), 1, "{found:?}");
+        }
+    }
+    const ELSEWHERE: &str = "from airflow.compat import MOVED, install\n\ninstall(MOVED, __name__)\n";
+    assert_silent(vec![
+        ("airflow: a moved name", get_fs("from airflow.utils.deprecation_tools import add_deprecated_classes\n\nadd_deprecated_classes({__name__: {\"get_fs\": \"airflow.sdk.fs.get_fs\"}}, package=__name__)\n")),
+        ("airflow: a moved module", notifier(INIT, CLASSES, FROM_MODULE)),
+        ("import a.b", notifier(INIT, CLASSES, "import airflow.notifications.basenotifier\n")),
+        ("import a.b as c", notifier(INIT, CLASSES, "import airflow.notifications.basenotifier as c\n")),
+        ("from a import b", notifier(INIT, CLASSES, "from airflow.notifications import basenotifier\n")),
+        ("from .a import b", notifier(INIT, CLASSES, "from .notifications import basenotifier\n")),
+        ("the names are elsewhere", notifier(INIT, ELSEWHERE, FROM_MODULE)),
+        ("the top package names the module", notifier(
+            "airflow/__init__.py",
+            "from airflow.compat import install\n\ninstall('airflow.notifications.basenotifier')\n",
+            FROM_MODULE,
+        )),
+        ("the top package names the package", notifier(
+            "airflow/__init__.py",
+            "from airflow.compat import install\n\ninstall(notifications='airflow.sdk')\n",
+            FROM_MODULE,
+        )),
+        ("a name, with __name__ only", home("from vllm.compat import MOVED, install\n\ninstall(__name__, MOVED)\n")),
+        ("a name, with __name__ in a variable", home("from vllm.compat import MOVED, install\n\nme = __name__\ninstall(me, MOVED)\n")),
+        ("a name, with the module in a string", home("from vllm.compat import MOVED, install\n\ninstall('vllm.utils.torch_utils', MOVED)\n")),
+        ("a name in a string", home("from vllm.compat import install\n\ninstall('is_quantized_kv_cache')\n")),
+        ("a name as a keyword", home("from vllm.compat import install\n\ninstall(is_quantized_kv_cache='vllm.kv.quant')\n")),
+        ("the package replaces the home of a name", with(home(HOME_NEW), moving(
+            "vllm/utils/__init__.py",
+            "X = 1\n",
+            "from vllm.compat import install\n\ninstall({'torch_utils': 'vllm.kv.quant'})\n",
+        ))),
     ]);
 }
 
