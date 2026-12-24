@@ -876,10 +876,20 @@ fn every_call_of_a_method_through_self_that_breaks_is_reported() {
         "return [i for i in self.load(3)]",
         "self.load(3)",
         "r = self.load(3)\n        return r[0]",
+        "type(self).x = self.load(3)[0]",
+        "type(self).x = 1\n        return self.load(3)[0]",
+        "g(type(self).load)\n        return self.load(3)[0]",
         "self.x = 1\n        for i in self.load(self.x):\n            g(self, i)",
     ] {
         assert_method_broken(body, &[method(body)]);
     }
+    // Whether `self` is bound again is looked up for each method.
+    let two = format!(
+        "{}{}",
+        last("self = g\n        return self.load(3)[0]"),
+        last("return self.load(3)[0]").replace("last", "third")
+    );
+    assert_method_broken("one of two", &[class_with("class S:", LOAD, "", &two, "")]);
     let added = last("return self.load(3)[0]");
     for head in ["class S():", "class S(object):", "# Loads.\nclass S:\n    'Doc.'"] {
         assert_method_broken(head, &[class_with(head, LOAD, "", &added, "")]);
@@ -897,6 +907,10 @@ fn a_method_that_may_be_another_one_is_silent() {
     let added = last("return self.load(3)[0]");
     let plain = |tail: &str| class_with("class S:", LOAD, "", &added, tail);
     let own = "    def load(self, x):\n        return [x]\n";
+    let on_type = |body: &str| {
+        let fake = format!("\n    def fake(self, f):\n        {body}\n");
+        class_with("class S:", LOAD, &fake, &added, "")
+    };
     for (what, f) in [
         ("subclass", plain(&format!("\n\nclass T(S):\n{own}"))),
         (
@@ -946,6 +960,21 @@ fn a_method_that_may_be_another_one_is_silent() {
             ),
         ),
         ("replaced on the class", plain("\n\nS.load = fake\n")),
+        ("replaced on a type", plain("\n\ntype(s).load = fake\n")),
+        (
+            "replaced on a type, annotated",
+            plain("\n\ntype(s).load: int = fake\n"),
+        ),
+        ("replaced on `type(self)`", on_type("type(self).load = f")),
+        (
+            "replaced on `type(self)`, annotated",
+            on_type("type(self).load: int = f"),
+        ),
+        (
+            "replaced on `type(self)` under an `if`",
+            on_type("if f:\n            type(self).load = lambda self, x: [x]"),
+        ),
+        ("type alias of the class name", plain("\n\ntype S = int\n")),
         ("setattr", plain("\n\nsetattr(S, NAME, fake)\n")),
         ("class bound again", plain("\n\nS = wrap(S)\n")),
         ("class imported", plain("\n\nfrom c import S\n")),
@@ -986,6 +1015,14 @@ fn a_method_that_may_be_another_one_is_silent() {
     for (what, text) in [
         ("subclass elsewhere", format!("from a import S\n\n\nclass T(S):\n{own}")),
         ("replaced elsewhere", "from a import S\n\nS.load = fake\n".into()),
+        (
+            "replaced on a type elsewhere",
+            "from a import s\n\ntype(s).load = fake\n".into(),
+        ),
+        (
+            "replaced on a type elsewhere, annotated",
+            "from a import s\n\ntype(s).load: int = fake\n".into(),
+        ),
         (
             "patched elsewhere",
             "from unittest.mock import patch\n\npatch('a.S.load')\n".into(),
@@ -1052,6 +1089,9 @@ fn a_value_that_was_already_awaitable_is_silent() {
         ("r = fetch()\n    return r", "r = fetch()\n    return await r"),
         ("t = c.task\n    return t", "return await c.task"),
         ("return c.task or fetch()", "return await fetch()"),
+        ("return asyncio.create_task(go(c))", "return await go(c)"),
+        ("return ensure_future(go(c))", "return await go(c)"),
+        ("t = c.loop.create_task(go(c))\n    return t", "return await go(c)"),
         ("return fetch() if c else None", "return (await fetch()) if c else None"),
     ] {
         let function = format!("def load(c):\n    {before}\n");

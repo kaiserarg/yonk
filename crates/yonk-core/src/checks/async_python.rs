@@ -62,6 +62,20 @@ const REPLACES: [&str; 7] = [
 /// Words of a return type that may be awaited.
 const AWAITABLE: [&str; 5] = ["Awaitable", "Coroutine", "Future", "Task", "Any"];
 
+/// Functions of `asyncio` and its loops whose result is awaited, whatever they
+/// are given.
+const GIVES_AWAITABLE: [&str; 9] = [
+    "Future",
+    "create_future",
+    "create_task",
+    "ensure_future",
+    "gather",
+    "run_in_executor",
+    "shield",
+    "to_thread",
+    "wait_for",
+];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     for home in 0..files.len() {
@@ -171,8 +185,8 @@ fn is_async(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
 /// Whether the sync function `name` of version `y` may already return an
 /// awaitable, so that a call without `await` was broken before version `x`
 /// made it async. Its return type tells; without one, it does if it returns
-/// something that `x` awaits there, unless that is the result of a function
-/// `x` made async too. True if a definition can't be found.
+/// the result of one of [`GIVES_AWAITABLE`], or something that `x` awaits
+/// there, unless that is the result of a function `x` made async too. True if a definition can't be found.
 fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> bool {
     let class = name.split_once('.').map(|(class, _)| class);
     // The function, then those made async with it whose result it returns.
@@ -204,6 +218,7 @@ fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> boo
                         Value::Of(_) => None,
                     };
                     match made_async {
+                        None if gives_awaitable(value) => return true,
                         None => returned.push((at, value)),
                         Some(name) if !names.contains(&name) => names.push(name),
                         Some(_) => {}
@@ -248,6 +263,15 @@ enum Value<'s> {
     ResultOf(&'s str),
     /// This name, attribute or element.
     Of(&'s str),
+}
+
+/// Whether `value` is the result of one of [`GIVES_AWAITABLE`].
+fn gives_awaitable(value: Value) -> bool {
+    let Value::ResultOf(callee) = value else {
+        return false;
+    };
+    let name = callee.rsplit('.').next().unwrap_or(callee).trim();
+    GIVES_AWAITABLE.contains(&name)
 }
 
 /// What the nodes of `kind` in `def` return or await. A variable also stands
@@ -521,9 +545,11 @@ impl Target<'_, '_> {
             } else {
                 None
             };
+            let mut rebinds = None;
             walk(&tree, |node| {
                 if is_method_call(node, src, self.name) {
-                    let certain = class.is_some_and(|class| is_on_self(node, class, src));
+                    let certain =
+                        class.is_some_and(|class| is_on_self(node, class, src, &mut rebinds));
                     count.add(node, src, certain, guards);
                 }
             });
@@ -636,7 +662,9 @@ fn is_method_call(node: Node, src: &str, name: &str) -> bool {
 
 /// Whether the method call `call` is certainly on an instance of `class`: on
 /// the `self` of an undecorated method, which never binds that name again.
-fn is_on_self(call: Node, class: Node, src: &str) -> bool {
+/// `rebinds` keeps the last method searched for that, and the answer, so that
+/// a method with many calls is searched once.
+fn is_on_self(call: Node, class: Node, src: &str, rebinds: &mut Option<(usize, bool)>) -> bool {
     let receiver = call
         .child_by_field_name("function")
         .and_then(|callee| callee.child_by_field_name("object"));
@@ -658,12 +686,19 @@ fn is_on_self(call: Node, class: Node, src: &str) -> bool {
     let Some(param) = param else {
         return false;
     };
-    is_named(receiver, src, "self")
-        && in_class
-        && in_body
-        && !any_under(method, |n| {
-            is_variable(n, src, "self") && n.id() != param.id() && !is_read(n, src)
-        })
+    if !is_named(receiver, src, "self") || !in_class || !in_body {
+        return false;
+    }
+    match *rebinds {
+        Some((id, rebound)) if id == method.id() => !rebound,
+        _ => {
+            let rebound = any_under(method, |n| {
+                is_variable(n, src, "self") && n.id() != param.id() && !is_read(n, src)
+            });
+            *rebinds = Some((method.id(), rebound));
+            !rebound
+        }
+    }
 }
 
 /// The use that breaks if `call` gives a coroutine and a statement of a
@@ -933,8 +968,18 @@ fn is_target(node: Node) -> bool {
             | "expression_list"
             | "tuple"
             | "list"
-            | "parenthesized_expression" => at = parent,
-            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+            | "parenthesized_expression"
+            | "type" => at = parent,
+            // `type(x).name = f` is read as a type alias, for the soft keyword
+            // `type`, and `type(x).name: T = f` as one with a constraint.
+            "constrained_type" if parent.named_child(0).is_some_and(|n| n.id() == at.id()) => {
+                at = parent;
+            }
+            "assignment"
+            | "augmented_assignment"
+            | "for_statement"
+            | "for_in_clause"
+            | "type_alias_statement" => {
                 return is_field(parent, "left", at);
             }
             "delete_statement" | "as_pattern_target" => return true,
