@@ -639,6 +639,10 @@ fn entity_merge(
             ..r
         }
     };
+    // Whether git's line merge is clean, for the rare rule that asks.
+    let line_clean = std::cell::OnceCell::new();
+    let line_clean =
+        || *line_clean.get_or_init(|| line_merge(base, ours, theirs, &opts.line).is_clean());
     // The units git must not merge clean: versions both sides bumped in part,
     // Go maps both sides added one key to under two names, and members of a
     // container the other side replaced.
@@ -649,7 +653,7 @@ fn entity_merge(
             lang, changes, units, src, parses, &opts.line,
         ));
         if nested {
-            mixed.extend(replaced_members(changes, units, src));
+            mixed.extend(replaced_members(changes, units, src, &line_clean));
         }
         mixed
     };
@@ -1392,9 +1396,16 @@ fn renamed_containers<'a>(
 ///
 /// A container shares member names with unrelated ones (every mocha suite may
 /// have an `it('works')`), so a name alone doesn't make a lost container the
-/// origin of a new one: one of the members must be a possible copy
-/// ([`may_be_copy`]).
-fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Sources) -> Vec<usize> {
+/// origin of a new one where git's line merge is clean (`git_clean`): there one
+/// of the members must be a possible copy ([`may_be_copy`]). Where git
+/// conflicts, the name is enough: a short member with every line edited shares
+/// none with its original, and a clean result would drop the deletion.
+fn replaced_members(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    git_clean: &dyn Fn() -> bool,
+) -> Vec<usize> {
     let at = |c: &EntityChange, side: usize| match side {
         0 => c.base,
         1 => c.ours.index,
@@ -1411,7 +1422,8 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
     // side's name for it; whether it was replaced; and the other containers
     // of base that side no longer has and the renamed one may hold copies of
     // members of (what it really was, if the matcher paired it wrong). One
-    // copy is enough: the container's rewritten members then count too.
+    // copy is enough: the container's rewritten members then count too. So
+    // does any member of the same name when git conflicts.
     let mut renamed = Vec::new();
     for c in changes.iter().filter(|c| is_container(c.kind)) {
         let [Some(b), Some(o), Some(t)] = [0, 1, 2].map(|side| entity(c, side)) else {
@@ -1450,7 +1462,7 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
                 units[side]
                     .iter()
                     .filter(|e| family(&e.name) == new)
-                    .any(|e| may_be_copy((old, src.base), (e, text)))
+                    .any(|e| may_be_copy((old, src.base), (e, text)) || !git_clean())
             };
             let mut sources: Vec<String> = units[0]
                 .iter()

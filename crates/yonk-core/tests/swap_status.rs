@@ -396,7 +396,7 @@ fn a_new_suite_beside_one_both_sides_deleted_stays_clean() {
 #[test]
 fn a_new_suite_holding_a_deleted_case_edited_conflicts() {
     for added in [
-&["v3x0", "e1", "e2"][..], &["e0", "e1", "e2", "v3x2"], &["v3x0_edited"], &[]] {
+        &["v3x0", "e1", "e2"][..], &["e0", "e1", "e2", "v3x2"], &["v3x0_edited"], &[]] {
         let [base, a, b] = suites_beside_a_deleted_one(added);
         assert_conflict("x.js", [&base, &a, &b]);
     }
@@ -414,4 +414,51 @@ fn a_deleted_block_renamed_with_its_one_line_member_edited_conflicts() {
             assert_conflict(lang.path, [&base, &c("K1", &[]), &b]);
         }
     }
+}
+
+/// The same with every line of a longer member edited: no line shows the copy,
+/// but git conflicts, so the deletion must not be dropped (bead yonk-kmqh6).
+#[test]
+fn a_deleted_block_renamed_with_every_line_of_a_member_edited_conflicts() {
+    // `n` lines, none of them the same for another `tag`.
+    let body = |tag: &str, n: usize| -> String {
+        (0..n).map(|i| format!("    run({tag}{i});\n")).collect()
+    };
+    for lang in &LANGS {
+        for sep in SEPS {
+            for n in [2, 3, 5] {
+                for members in [&["m1"][..], &["m1", "m2"]] {
+                    let block = |name: &str, tag: &str| {
+                        members
+                            .iter()
+                            .fold((lang.container)(name, members), |text, m| {
+                                let line = format!("    run({m}_b);\n");
+                                assert!(text.contains(&line), "{text}");
+                                text.replace(&line, &body(&format!("{m}_{tag}"), n))
+                            })
+                    };
+                    let empty = (lang.container)("K1", &[]);
+                    let old = block("K2", "old");
+                    let new = block("b1", "new");
+                    for base in [[&*empty, &*old], [&*old, &*empty]] {
+                        assert_conflict(lang.path, [&base.join(sep), &empty, &new]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same as real code: a local renamed and an `await` added.
+#[test]
+fn a_deleted_class_renamed_with_its_local_renamed_conflicts() {
+    let empty = "class Empty {\n}\n";
+    let class = |name: &str, var: &str, call: &str| {
+        format!(
+            "class {name} {{\n  load(req) {{\n    const {var} = {call}db.get(req.id);\n    \
+             return {var}.value;\n  }}\n}}\n"
+        )
+    };
+    let base = format!("{empty}\n{}", class("Cache", "row", ""));
+    assert_conflict("x.ts", [&base, empty, &class("Store", "item", "await ")]);
 }
