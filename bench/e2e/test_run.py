@@ -303,7 +303,7 @@ class Config(unittest.TestCase):
         self.assertEqual(repos["nestjs/swagger"].cases, 8)
 
     def test_shipped_typescript_results_cover_eight_cases_per_repo(self):
-        for f in ("results-ts.json", "results-ts-release.json", "results-ts-nest.json"):
+        for f in ("results-ts.json", "results-ts-release.json", "results-ts-nest.json", "results-ts-relock.json"):
             doc = json.loads((e2e.HERE / f).read_text())
             self.assertEqual(doc["schema"], "yonk-e2e-bench/1", f)
             # The summary is what the cases add up to, and the table renders.
@@ -322,6 +322,31 @@ class Config(unittest.TestCase):
         self.assertEqual(nest["head"], heads["nestjs/nest"])
         self.assertTrue(doc["yonk_commit"])
         self.assertFalse(doc["yonk_commit"].endswith("-dirty"), doc["yonk_commit"])
+
+    def test_shipped_relock_results_are_a_clean_rerun(self):
+        # yonk-aeumu: the repos of results-ts-release.json, run again with
+        # `deps.relock` and each repo's own attributes.
+        old = json.loads((e2e.HERE / "results-ts-release.json").read_text())
+        doc = json.loads((e2e.HERE / "results-ts-relock.json").read_text())
+        self.assertEqual([r["name"] for r in doc["repos"]], [r["name"] for r in old["repos"]])
+        self.assertTrue(doc["yonk_commit"])
+        self.assertFalse(doc["yonk_commit"].endswith("-dirty"), doc["yonk_commit"])
+        heads = {r.name: r.head for r in e2e.load_config(e2e.HERE / "repos.toml")}
+        cases = {}
+        for r in doc["repos"]:
+            self.assertNotIn("error", r, r["name"])
+            self.assertEqual(r["head"], heads[r["name"]], r["name"])
+            self.assertEqual(len(r["cases"]), 8, r["name"])
+            for c in r["cases"]:
+                cases[c["commit"]] = c
+                for m in e2e.MODES:
+                    for k in ("relocked", "relock_failed", "relock_s"):
+                        self.assertIn(k, c[m], f"{c['commit']} {m}")
+        # nestjs/typeorm: Yonk merges package.json, so its lockfile is
+        # regenerated; with the human's lockfile, `npm ci` failed.
+        c = cases["6444bb995ac0"]
+        self.assertEqual(c["yonk"]["relocked"], ["package-lock.json"])
+        self.assertFalse(c["yonk_break"])
 
     def test_bad_deps_are_an_error(self):
         good = 'install = "npm ci", key = ["package-lock.json"], dirs = ["node_modules"]'

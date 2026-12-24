@@ -224,8 +224,9 @@ pub fn execute(args: &JjArgs, env: &JjEnv, out: &mut dyn Write) -> Result<()> {
     let updated = if args.uninstall {
         remove_block(&existing)
     } else {
-        install_block(&existing).with_context(|| format!("updating {}", path.display()))?
-    };
+        install_block(&existing)
+    }
+    .with_context(|| format!("updating {}", path.display()))?;
 
     if updated == existing {
         writeln!(out, "{} already up to date", path.display())?;
@@ -379,10 +380,22 @@ fn install_block(text: &str) -> Result<String> {
 /// except what `install_block` added before the block: a blank separator line,
 /// or the note and the final newline the file did not have. That newline stays
 /// if lines were added after the block: they would be glued to the line before.
-fn remove_block(text: &str) -> String {
+///
+/// Refuses when keys follow the block and the block has a table header: they
+/// belong to that table, and without it they would silently join the table
+/// before the block, or repeat a key there and make the file invalid.
+fn remove_block(text: &str) -> Result<String> {
     let Some((before, after)) = split_toml_block(text) else {
-        return text.to_owned();
+        return Ok(text.to_owned());
     };
+    let block = &text[before.len()..text.len() - after.len()];
+    if starts_with_key(after) && definitions(block).iter().any(|(k, _)| *k != Kind::Key) {
+        bail!(
+            "keys right after yonk's block belong to its table; \
+             delete them or move them under their own table header, \
+             then uninstall again"
+        );
+    }
     let before = match before.strip_suffix(NO_NEWLINE_NOTE) {
         Some("") => "",
         Some(rest) if rest.ends_with('\n') => match after {
@@ -393,7 +406,13 @@ fn remove_block(text: &str) -> String {
         _ if before.ends_with("\n\n") => &before[..before.len() - 1],
         _ => before,
     };
-    format!("{before}{after}")
+    Ok(format!("{before}{after}"))
+}
+
+/// Whether a key comes before any table header in TOML `after`, so that it
+/// belongs to whichever table is open where `after` starts.
+fn starts_with_key(after: &str) -> bool {
+    matches!(definitions(after).first(), Some((Kind::Key, _)))
 }
 
 /// [`crate::setup::split_block`] for TOML: marker lines inside a multi-line
@@ -846,12 +865,95 @@ mod tests {
             assert_eq!(&install_block(input).unwrap(), want, "install: {name}");
             assert_eq!(&install_block(want).unwrap(), want, "idempotent: {name}");
         }
-        assert_eq!(remove_block(&format!("a = 1\n\n{b}")), "a = 1\n");
-        assert_eq!(remove_block(&b), "");
+        assert_eq!(remove_block(&format!("a = 1\n\n{b}")).unwrap(), "a = 1\n");
+        assert_eq!(remove_block(&b).unwrap(), "");
         assert_eq!(
-            remove_block("a\n# >>> yonk\nno end\n"),
+            remove_block("a\n# >>> yonk\nno end\n").unwrap(),
             "a\n# >>> yonk\nno end\n"
         );
+    }
+
+    #[test]
+    fn uninstall_refuses_loose_keys() {
+        let b = block();
+        let in_ui = format!("[ui]\na = 1\n\n{b}extra = 1\n");
+        let cases = [
+            ("after a table", in_ui.clone()),
+            ("nothing before", format!("{b}extra = 1\n")),
+            (
+                "blank line and comment between",
+                format!("{b}\n# note\nextra = 1\n"),
+            ),
+            ("CRLF", in_ui.replace('\n', "\r\n")),
+            (
+                "stale block",
+                format!("{BLOCK_START}\n[merge-tools.yonk]\nprogram = \"old\"\n{BLOCK_END}\nextra = 1\n"),
+            ),
+            (
+                "header look-alike inside the value",
+                format!("{b}s = '''\n[foo]\n'''\n"),
+            ),
+            (
+                "no-newline note",
+                format!("a = 1\n{NO_NEWLINE_NOTE}{b}extra = 1\n"),
+            ),
+        ];
+        for (name, text) in cases {
+            assert!(remove_block(&text).is_err(), "should refuse: {name}");
+        }
+    }
+
+    #[test]
+    fn uninstall_allows_what_stays_put() {
+        let b = block();
+        let cases = [
+            (
+                format!("[ui]\na = 1\n\n{b}[z]\nk = 1\n"),
+                "[ui]\na = 1\n[z]\nk = 1\n",
+            ),
+            (format!("{b}[[z]]\nk = 1\n"), "[[z]]\nk = 1\n"),
+            (format!("{b}# note\n"), "# note\n"),
+            // No header in the block: the key is already in `[ui]`.
+            (
+                format!("[ui]\n{BLOCK_START}\n{BLOCK_END}\nk = 1\n"),
+                "[ui]\nk = 1\n",
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(remove_block(&text).unwrap(), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn refused_uninstall_leaves_the_file_alone() {
+        let (tmp, env) = sandbox();
+        let cfg = tmp.0.join("repo/.jj/repo/config.toml");
+        let b = block();
+        let text = format!("[ui]\na = 1\n\n{b}extra = 1\n");
+        std::fs::write(&cfg, &text).unwrap();
+        for dry_run in [true, false] {
+            let args = JjArgs {
+                uninstall: true,
+                dry_run,
+                ..JjArgs::default()
+            };
+            let err = execute(&args, &env, &mut Vec::new()).unwrap_err();
+            let err = format!("{err:#}");
+            assert!(err.contains(&cfg.display().to_string()), "{err}");
+            assert!(err.contains("keys right after yonk's block"), "{err}");
+            assert_eq!(read(&cfg), text, "dry_run: {dry_run}");
+        }
+
+        // Following the advice in the message makes it work.
+        std::fs::write(&cfg, format!("[ui]\na = 1\n\n{b}[mine]\nextra = 1\n")).unwrap();
+        run_jj(
+            &env,
+            JjArgs {
+                uninstall: true,
+                ..JjArgs::default()
+            },
+        );
+        assert_eq!(read(&cfg), "[ui]\na = 1\n[mine]\nextra = 1\n");
     }
 }
 
@@ -1377,14 +1479,14 @@ mod properties {
 
     /// Install, when it succeeds, is undone by remove and is idempotent.
     fn check_install(text: &str) -> std::result::Result<bool, TestCaseError> {
-        let removed = remove_block(text);
+        let removed = remove_block(text).ok();
         if split_toml_block(text).is_none() {
-            prop_assert_eq!(&removed, text);
+            prop_assert_eq!(removed.as_deref(), Some(text));
         }
         let Ok(once) = install_block(text) else {
             return Ok(false);
         };
-        prop_assert_eq!(remove_block(&once), removed);
+        prop_assert_eq!(remove_block(&once).ok(), removed);
         prop_assert_eq!(install_block(&once).ok(), Some(once));
         Ok(true)
     }
@@ -1396,8 +1498,8 @@ mod properties {
         fn round_trip(m in model(None)) {
             let text = m.render();
             let once = install_block(&text).unwrap();
-            let back = remove_block(&once);
-            prop_assert_eq!(&back, &remove_block(&text));
+            let back = remove_block(&once).unwrap();
+            prop_assert_eq!(&back, &remove_block(&text).unwrap());
             prop_assert!(defines_yonk_tool(&once));
             prop_assert!(!defines_yonk_tool(&back));
             if m.block.is_none() {
@@ -1430,6 +1532,25 @@ mod properties {
             prop_assert!(install_block(&text).is_err());
             if clash < TOOL_CLASHES {
                 prop_assert!(defines_yonk_tool(&text));
+            }
+        }
+
+        /// A key right after the block keeps its table, or nothing is removed.
+        #[test]
+        fn uninstall_never_moves_keys(m in model(None)) {
+            let text = m.render();
+            let Some((before, after)) = split_toml_block(&text) else {
+                return Ok(());
+            };
+            let (head, _) = text.split_at(text.len() - after.len());
+            let newline = if head.ends_with('\n') { "" } else { "\n" };
+            let with_loose = format!("{head}{newline}loose = 1\n{after}");
+            let back = remove_block(&with_loose);
+            if head[before.len()..].contains("[merge-tools.yonk]") {
+                prop_assert!(back.is_err());
+            } else {
+                let kept = read_split(&back.unwrap()).unwrap().1;
+                prop_assert_eq!(kept, read_split(&with_loose).unwrap().1);
             }
         }
 
@@ -1510,8 +1631,8 @@ mod properties {
             let once = install_block(text).unwrap();
             assert!(once.starts_with(text) && once.ends_with(&b), "{once}");
             assert_eq!(install_block(&once).unwrap(), once, "{text:?}");
-            assert_eq!(remove_block(&once), text, "{text:?}");
-            assert_eq!(remove_block(text), text, "{text:?}");
+            assert_eq!(remove_block(&once).unwrap(), text, "{text:?}");
+            assert_eq!(remove_block(text).unwrap(), text, "{text:?}");
         }
         for text in [
             // A `[foo]` line inside a string hid the tool below it.
@@ -1533,6 +1654,6 @@ mod properties {
         assert_eq!(install_block(&loose).unwrap(), loose);
         // A table added after the block is not glued to the line before it.
         let added = format!("{}[z]\n", install_block("a = 1").unwrap());
-        assert_eq!(remove_block(&added), "a = 1\n[z]\n");
+        assert_eq!(remove_block(&added).unwrap(), "a = 1\n[z]\n");
     }
 }

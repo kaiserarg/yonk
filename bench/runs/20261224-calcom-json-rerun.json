@@ -1,0 +1,445 @@
+{
+ "schema": "yonk-bench/calcom-json-rerun",
+ "bead": "yonk-e6txn",
+ "yonk_commit": "16146b979c3784091983b00239d431c72ec84347",
+ "repo": "calcom/cal.com+pairs",
+ "file": "apps/web/public/static/locales/en/common.json",
+ "compared_with": "20261223T132600Z-agent-prs-pairs",
+ "prepare": {
+  "repo": "calcom/cal.com+pairs",
+  "entries": 3,
+  "missing": [],
+  "base_differs": []
+ },
+ "extract_mismatches": [],
+ "bench": {
+  "schema": "yonk/bench",
+  "schema_version": 1,
+  "version": 1,
+  "summary": {
+   "merges": 3,
+   "skipped": 0,
+   "git_conflicted_merges": 3,
+   "yonk_conflicted_merges": 3,
+   "git_conflicts": 9,
+   "yonk_conflicts": 9,
+   "conflicts_removed": 0,
+   "conflicts_removed_percent": 0.0,
+   "conflicts_added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "clean_diffs": 0,
+   "clean_diffs_git_matches_human": 0,
+   "clean_diffs_yonk_matches_human": 0,
+   "matches_human": 0,
+   "differs_from_human": 0,
+   "validation_rejected": 0,
+   "removed_match_human": 0,
+   "removed_differ_human": 0,
+   "by_kind": {
+    "code": {
+     "git_conflicts": 6,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "lockfile": {
+     "git_conflicts": 0,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "changelog": {
+     "git_conflicts": 0,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "config": {
+     "git_conflicts": 3,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "docs": {
+     "git_conflicts": 0,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "generated": {
+     "git_conflicts": 0,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    },
+    "other": {
+     "git_conflicts": 0,
+     "removed": 0,
+     "added": 0,
+     "removed_by_bump": 0
+    }
+   },
+   "by_file": {
+    "code": [
+     {
+      "file": "billing-email-service.ts",
+      "git_conflicts": 2,
+      "removed": 0,
+      "added": 0
+     },
+     {
+      "file": "proration-invoice-email.ts",
+      "git_conflicts": 2,
+      "removed": 0,
+      "added": 0
+     },
+     {
+      "file": "proration-reminder-email.ts",
+      "git_conflicts": 2,
+      "removed": 0,
+      "added": 0
+     }
+    ],
+    "lockfile": [],
+    "changelog": [],
+    "config": [
+     {
+      "file": "common.json",
+      "git_conflicts": 3,
+      "removed": 0,
+      "added": 0
+     }
+    ],
+    "docs": [],
+    "generated": [],
+    "other": []
+   },
+   "git_hunks": 11,
+   "yonk_hunks": 11,
+   "git_conflict_lines": 82,
+   "yonk_conflict_lines": 82,
+   "yonk_hunks_git_markerless": 0,
+   "yonk_conflict_lines_git_markerless": 0,
+   "removed_flagged": 0,
+   "removed_by_bump": 0,
+   "crossfile_caught": 0,
+   "crossfile_flagged": 0,
+   "crossfile_findings": 0
+  },
+  "merges": [
+   {
+    "commit": "55ee17465b6cae5c84540120c4645076ca7c3438",
+    "git_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json"
+    ],
+    "yonk_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json"
+    ],
+    "conflicts_removed": 0,
+    "conflicts_added": 0,
+    "caught_breaks": 0,
+    "caught_break_files": [],
+    "clean_merges_refused": 0,
+    "refused_clean_files": [],
+    "yonk_matches_human": null,
+    "validation_rejected": 0,
+    "clean_diffs": [],
+    "git_hunks": 1,
+    "yonk_hunks": 1,
+    "git_conflict_lines": 32,
+    "yonk_conflict_lines": 32,
+    "yonk_hunks_git_markerless": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "removed_flagged": 0,
+    "removed_by_bump": 0,
+    "removed_by_bump_files": [],
+    "crossfile_caught": 0,
+    "crossfile_caught_files": [],
+    "crossfile_flagged": 0,
+    "crossfile_flagged_files": [],
+    "crossfile_findings": 0,
+    "crossfile_links": [],
+    "why": [
+     {
+      "path": "apps/web/public/static/locales/en/common.json",
+      "reason": "structured_clash",
+      "detail": "json_config:line_merge"
+     }
+    ]
+   },
+   {
+    "commit": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+    "git_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json",
+     "packages/emails/billing-email-service.ts",
+     "packages/emails/templates/proration-invoice-email.ts",
+     "packages/emails/templates/proration-reminder-email.ts"
+    ],
+    "yonk_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json",
+     "packages/emails/billing-email-service.ts",
+     "packages/emails/templates/proration-invoice-email.ts",
+     "packages/emails/templates/proration-reminder-email.ts"
+    ],
+    "conflicts_removed": 0,
+    "conflicts_added": 0,
+    "caught_breaks": 0,
+    "caught_break_files": [],
+    "clean_merges_refused": 0,
+    "refused_clean_files": [],
+    "yonk_matches_human": null,
+    "validation_rejected": 0,
+    "clean_diffs": [],
+    "git_hunks": 5,
+    "yonk_hunks": 5,
+    "git_conflict_lines": 25,
+    "yonk_conflict_lines": 25,
+    "yonk_hunks_git_markerless": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "removed_flagged": 0,
+    "removed_by_bump": 0,
+    "removed_by_bump_files": [],
+    "crossfile_caught": 0,
+    "crossfile_caught_files": [],
+    "crossfile_flagged": 0,
+    "crossfile_flagged_files": [],
+    "crossfile_findings": 0,
+    "crossfile_links": [],
+    "why": [
+     {
+      "path": "apps/web/public/static/locales/en/common.json",
+      "reason": "structured_clash",
+      "detail": "json_config:line_merge"
+     },
+     {
+      "path": "packages/emails/billing-email-service.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     },
+     {
+      "path": "packages/emails/templates/proration-invoice-email.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     },
+     {
+      "path": "packages/emails/templates/proration-reminder-email.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     }
+    ]
+   },
+   {
+    "commit": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+    "git_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json",
+     "packages/emails/billing-email-service.ts",
+     "packages/emails/templates/proration-invoice-email.ts",
+     "packages/emails/templates/proration-reminder-email.ts"
+    ],
+    "yonk_conflicted_files": [
+     "apps/web/public/static/locales/en/common.json",
+     "packages/emails/billing-email-service.ts",
+     "packages/emails/templates/proration-invoice-email.ts",
+     "packages/emails/templates/proration-reminder-email.ts"
+    ],
+    "conflicts_removed": 0,
+    "conflicts_added": 0,
+    "caught_breaks": 0,
+    "caught_break_files": [],
+    "clean_merges_refused": 0,
+    "refused_clean_files": [],
+    "yonk_matches_human": null,
+    "validation_rejected": 0,
+    "clean_diffs": [],
+    "git_hunks": 5,
+    "yonk_hunks": 5,
+    "git_conflict_lines": 25,
+    "yonk_conflict_lines": 25,
+    "yonk_hunks_git_markerless": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "removed_flagged": 0,
+    "removed_by_bump": 0,
+    "removed_by_bump_files": [],
+    "crossfile_caught": 0,
+    "crossfile_caught_files": [],
+    "crossfile_flagged": 0,
+    "crossfile_flagged_files": [],
+    "crossfile_findings": 0,
+    "crossfile_links": [],
+    "why": [
+     {
+      "path": "apps/web/public/static/locales/en/common.json",
+      "reason": "structured_clash",
+      "detail": "json_config:line_merge"
+     },
+     {
+      "path": "packages/emails/billing-email-service.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     },
+     {
+      "path": "packages/emails/templates/proration-invoice-email.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     },
+     {
+      "path": "packages/emails/templates/proration-reminder-email.ts",
+      "reason": "same_entity_both_sides",
+      "detail": null
+     }
+    ]
+   }
+  ],
+  "false_clean_suspects": [],
+  "why": {
+   "files": 9,
+   "counts": {
+    "unsupported_file": 0,
+    "repo_attribute": 0,
+    "overridden_attribute": 0,
+    "parse_error": 0,
+    "same_entity_both_sides": 6,
+    "delete_vs_edit": 0,
+    "toplevel_region": 0,
+    "delete_vs_change": 0,
+    "structured_clash": 3,
+    "crossfile_kept": 0,
+    "caught_break": 0,
+    "other": 0
+   },
+   "unsupported_files": {},
+   "structured_clashes": {
+    "json_config:line_merge": 3
+   },
+   "package_json": {
+    "classes": {},
+    "keys": {}
+   },
+   "examples": {
+    "unsupported_file": [],
+    "repo_attribute": [],
+    "overridden_attribute": [],
+    "parse_error": [],
+    "same_entity_both_sides": [
+     {
+      "commit": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+      "path": "packages/emails/billing-email-service.ts"
+     },
+     {
+      "commit": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+      "path": "packages/emails/templates/proration-invoice-email.ts"
+     },
+     {
+      "commit": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+      "path": "packages/emails/templates/proration-reminder-email.ts"
+     },
+     {
+      "commit": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+      "path": "packages/emails/billing-email-service.ts"
+     },
+     {
+      "commit": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+      "path": "packages/emails/templates/proration-invoice-email.ts"
+     },
+     {
+      "commit": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+      "path": "packages/emails/templates/proration-reminder-email.ts"
+     }
+    ],
+    "delete_vs_edit": [],
+    "toplevel_region": [],
+    "delete_vs_change": [],
+    "structured_clash": [
+     {
+      "commit": "55ee17465b6cae5c84540120c4645076ca7c3438",
+      "path": "apps/web/public/static/locales/en/common.json"
+     },
+     {
+      "commit": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+      "path": "apps/web/public/static/locales/en/common.json"
+     },
+     {
+      "commit": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+      "path": "apps/web/public/static/locales/en/common.json"
+     }
+    ],
+    "crossfile_kept": [],
+    "caught_break": [],
+    "other": []
+   }
+  }
+ },
+ "variants": [
+  {
+   "merge": "55ee17465b6c",
+   "variant": "unchanged",
+   "result": "conflict"
+  },
+  {
+   "merge": "55ee17465b6c",
+   "variant": "layout_tidied",
+   "result": "conflict"
+  },
+  {
+   "merge": "55ee17465b6c",
+   "variant": "new_duplicates_dropped",
+   "result": "conflict"
+  },
+  {
+   "merge": "55ee17465b6c",
+   "variant": "layout_tidied_and_new_duplicates_dropped",
+   "result": "clean",
+   "checks": {
+    "added_by_ours": 29,
+    "added_by_theirs": 3,
+    "edited_by_ours": 0,
+    "edited_by_theirs": 0,
+    "removed_by_ours": 0,
+    "removed_by_theirs": 0,
+    "old_duplicate_keys": 19,
+    "wrong_keys": 0
+   }
+  },
+  {
+   "merge": "e08aa861ba54",
+   "variant": "unchanged",
+   "result": "conflict"
+  },
+  {
+   "merge": "e08aa861ba54",
+   "variant": "layout_tidied",
+   "result": "clean",
+   "checks": {
+    "added_by_ours": 39,
+    "added_by_theirs": 14,
+    "edited_by_ours": 3,
+    "edited_by_theirs": 0,
+    "removed_by_ours": 0,
+    "removed_by_theirs": 0,
+    "old_duplicate_keys": 2,
+    "wrong_keys": 0
+   }
+  },
+  {
+   "merge": "3ac4342a75d6",
+   "variant": "unchanged",
+   "result": "conflict"
+  },
+  {
+   "merge": "3ac4342a75d6",
+   "variant": "layout_tidied",
+   "result": "clean",
+   "checks": {
+    "added_by_ours": 39,
+    "added_by_theirs": 14,
+    "edited_by_ours": 1,
+    "edited_by_theirs": 0,
+    "removed_by_ours": 0,
+    "removed_by_theirs": 0,
+    "old_duplicate_keys": 2,
+    "wrong_keys": 0
+   }
+  }
+ ]
+}
