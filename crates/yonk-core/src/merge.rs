@@ -809,9 +809,20 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         git = Some(lm);
     }
-    let merge = |force: &HashSet<usize>| {
+    let merge = |force: &HashSet<usize>, theirs_first: bool| {
         merge_units(
-            &changes, &b, &o, &t, src, nested, layout, lang, &opts.line, force, &joined,
+            &changes,
+            &b,
+            &o,
+            &t,
+            src,
+            nested,
+            layout,
+            lang,
+            &opts.line,
+            force,
+            &joined,
+            theirs_first,
         )
     };
     // A version split over constants, one part bumped by each side: those
@@ -819,7 +830,7 @@ fn entity_merge(
     let mut split_version = version_parts::split(&changes);
     // Folded comments can make a singly edited part appear edited by both.
     split_version.extend(&mixed);
-    let Some(merged) = merge(&split_version) else {
+    let Some(mut merged) = merge(&split_version, false) else {
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
@@ -835,6 +846,44 @@ fn entity_merge(
             return checked(git_fallback(FallbackReason::Ambiguous), &changes);
         }
         git = Some(lm);
+    }
+    // Never trust a clean entity merge unchecked.
+    let validated = |m: &Merged| {
+        let trusted = m.conflicts == 0 && !m.misplaced && !m.passed && !m.relocated;
+        trusted.then(|| {
+            let inputs = Inputs {
+                lang,
+                src,
+                loose: [&loose.0, &loose.1, &loose.2],
+                ours: &o,
+                theirs: &t,
+                changes: &changes,
+                parsed: parses,
+            };
+            let members = m.deep.then_some(m.members.as_slice());
+            validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)
+        })
+    };
+    let mut valid = validated(&merged);
+    // Both sides added members at the end of one block, ours' last one a
+    // nested block: its closer is in the block's own closer unit, so theirs'
+    // members landed inside it. With theirs' first they don't. Only a result
+    // that passes every check replaces the first one (bead yonk-jjwp).
+    let wrong_scope = match &valid {
+        Some(Err(why)) => matches!(why, Rejection::MisplacedCode | Rejection::ParseError),
+        Some(Ok(_)) => false,
+        None => merged.misplaced && merged.conflicts == 0 && !merged.passed && !merged.relocated,
+    };
+    if wrong_scope && layout == Layout::Unmoved && rival_units.is_empty() && !rehosted {
+        if let Some(other) = merge(&split_version, true) {
+            let other_valid = validated(&other);
+            if matches!(other_valid, Some(Ok(_)))
+                && !(kept && breaks_parsed(lang, src, parses, &other.text) > 0)
+            {
+                merged = other;
+                valid = other_valid;
+            }
+        }
     }
     // With rival units, only a merge that is clean and valid without
     // forcing them is trusted outside them (checked below): on any other
@@ -884,25 +933,11 @@ fn entity_merge(
     };
 
     if merged.conflicts == 0 {
-        // Never trust a clean entity merge unchecked: on any doubt, git's
-        // line merge (conflicted if it conflicts) is the answer.
-        let inputs = Inputs {
-            lang,
-            src,
-            loose: [&loose.0, &loose.1, &loose.2],
-            ours: &o,
-            theirs: &t,
-            changes: &changes,
-            parsed: parses,
+        // On any doubt, git's line merge (conflicted if it conflicts) is the
+        // answer.
+        let Some(valid) = valid else {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
         };
-        let members = merged.deep.then_some(merged.members.as_slice());
-        let valid = validate::validate(
-            &inputs,
-            &merged.text,
-            &merged.nested,
-            &merged.top_level,
-            members,
-        );
         // With groups kept, any doubt (a rejected result, or a statement
         // merged on its own that calls a definition the other side deleted,
         // which folded into a neighbour conflicted with that delete) means
@@ -930,7 +965,7 @@ fn entity_merge(
                 return rivals_fall_back();
             }
             line_conflicts = Some(lm.conflicts);
-            return match (&valid, merge(&rival_units)) {
+            return match (&valid, merge(&rival_units, false)) {
                 // The same merge with the rival units in conflict, and
                 // nothing else changed: never clean.
                 (Ok(_), Some(forced)) if forced.conflicts > 0 => {
@@ -995,7 +1030,7 @@ fn entity_merge(
                     false,
                 ));
             }
-            let forced = match merge(&force).filter(|m| m.conflicts > 0) {
+            let forced = match merge(&force, false).filter(|m| m.conflicts > 0) {
                 Some(m) => {
                     if let Some(tr) = trace.as_deref_mut() {
                         tr.record(lang, &changes, [&b, &o, &t], src, &m.conflicted_at);
@@ -3261,7 +3296,8 @@ struct Merged {
     /// One side deleted a definition that the other kept in another scope
     /// (moved into or out of a block) and changed: that conflict
     /// stands even where git's line merge is clean, which keeps the moved
-    /// code the delete meant to remove.
+    /// code the delete meant to remove. So does the conflict of a unit whose
+    /// line merge holds one definition twice (see [`refuse_doubled`]).
     rescoped: bool,
     /// One side deleted a unit that the other side kept but swapped with
     /// one other unit: the line merge decides.
@@ -3533,6 +3569,7 @@ fn merge_units(
     opts: &line::MergeOptions,
     force: &HashSet<usize>,
     joined: &HashSet<usize>,
+    theirs_first: bool,
 ) -> Option<Merged> {
     let mut out = Merged {
         text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
@@ -3641,7 +3678,13 @@ fn merge_units(
     let mut prev_out: Option<(&str, EntityKind)> = None;
     // The last forced one-sided add's block (see `join_forced_add`).
     let mut forced_add: Option<ForcedAdd> = None;
-    for &i in &insertion_order(changes, nested) {
+    // The matcher's own layout has theirs' additions first.
+    let order = if theirs_first {
+        (0..changes.len()).collect()
+    } else {
+        insertion_order(changes, nested)
+    };
+    for &i in &order {
         let c = &changes[i];
         if let Some(&g) = parent_of.get(&i) {
             if parent_open.is_some_and(|open| open != g) {
@@ -3827,6 +3870,7 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
                 } else {
                     let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang);
+                    let (m, side) = refuse_doubled(&mut out, [bb, ob, tb], (m, side), opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     out.text.push_str(&m.text);
@@ -3843,6 +3887,7 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
                     let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
+                    let (m, side) = refuse_doubled(&mut out, [b, o, t], (m, side), opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     push(&mut out, &m.text);
@@ -4160,6 +4205,27 @@ fn unit_merge(
         return (m, None);
     }
     (m, side)
+}
+
+/// A clean [`unit_merge`] result that holds a definition both sides added
+/// twice (a function in a nested Rust `mod`, which is one unit) becomes a
+/// conflict, one that stands where git's clean line merge doubles it too.
+fn refuse_doubled(
+    out: &mut Merged,
+    [b, o, t]: [&str; 3],
+    (m, side): (line::LineMerge, Option<usize>),
+    opts: &line::MergeOptions,
+    lang: Language,
+) -> (line::LineMerge, Option<usize>) {
+    if !m.is_clean() || !split_end::doubled(lang, [o, t], &m.text) {
+        return (m, side);
+    }
+    out.rescoped = true;
+    let m = narrow::narrow(opts, b, o, t).unwrap_or_else(|| line::LineMerge {
+        text: object_keys::whole_conflict(b, o, t, opts),
+        conflicts: 1,
+    });
+    (m, None)
 }
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
