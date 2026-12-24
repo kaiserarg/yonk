@@ -14,6 +14,13 @@
 //! silent: it prints nothing and exits 0 on any error, so it never gets in an
 //! agent's way. The hook entry is `integrations/claude-code/hooks/autoclaim.json`.
 //!
+//! `--sync`/`--remote` also publish the claims to the edited file's own
+//! repository's remote (`yonk_core::claims_sync`), after the local claim is
+//! written, so a slow or missing remote never costs the claim. The hook syncs
+//! only when a claim is missing from the last synced board or was last shared
+//! [`SYNC_EVERY`] seconds ago or more, so a run of edits to one function does
+//! not reach the network each time. `yonk init --sync-claims` installs it so.
+//!
 //! Without `--from-hook`, the targets are file paths (default: every file
 //! changed since `HEAD`, untracked ones included) and errors are reported.
 //!
@@ -27,14 +34,20 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
-use yonk_core::claims::{self, Board, Target};
+use yonk_core::claims::{self, Board, Claim, Target};
+use yonk_core::claims_sync::{self, SyncOptions};
 use yonk_core::radar::{entity_changes, EntityChange};
 use yonk_core::{EntityKind, Language};
 
+use crate::claim_board;
 use crate::claims_cmd::ClaimArgs;
 
 /// Hook payloads are a few KB; anything past this is not a payload.
 const MAX_PAYLOAD: u64 = 16 * 1024 * 1024;
+
+/// Seconds before the hook shares a claim the remote already has again. Far
+/// below the default `--ttl`, so a shared claim stays live while its agent works.
+const SYNC_EVERY: u64 = 60;
 
 #[derive(Args, Debug)]
 pub struct AutoArgs {
@@ -95,9 +108,8 @@ pub fn run(args: &ClaimArgs) -> Result<ExitCode> {
         println!("nothing to claim: no changed entities since HEAD");
     }
     if !out.claimed.is_empty() {
-        let sync = args.sync.sync || args.sync.remote.is_some();
-        if let Some(opts) = crate::claim_board::sync_options(sync, args.sync.remote.as_deref())? {
-            match crate::claim_board::publish(&repo.board(), &opts, claims::now_secs()) {
+        if let Some(opts) = sync_options(&repo, args)? {
+            match claim_board::publish(&repo.board(), &opts, claims::now_secs()) {
                 None => println!("synced claims with {}", opts.remote),
                 Some(w) => eprintln!("warning: {w}"),
             }
@@ -106,7 +118,34 @@ pub fn run(args: &ClaimArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The hook path: parse the payload and claim the edited file's entities.
+/// Sync options when `--sync` or `--remote` was given, for `repo`'s remote:
+/// the hook may run in another repository than the edited file's, and one
+/// repository's claims must never reach another's remote.
+fn sync_options(repo: &Repo, args: &ClaimArgs) -> Result<Option<SyncOptions>> {
+    let enabled = args.sync.sync || args.sync.remote.is_some();
+    let opts = claim_board::sync_options(enabled, args.sync.remote.as_deref())?;
+    Ok(opts.map(|mut opts| {
+        opts.repo = repo.top.clone();
+        opts
+    }))
+}
+
+/// Whether `agent`'s claims on all of `claimed` were shared less than
+/// [`SYNC_EVERY`] seconds ago, going by the last synced board `remote`. A
+/// failed sync leaves that board as it was, so the next edit tries again.
+fn recently_shared(remote: &[Claim], agent: &str, claimed: &[Target], now: u64) -> bool {
+    claimed.iter().all(|t| {
+        remote.iter().any(|c| {
+            c.agent == agent
+                && c.path == t.path
+                && c.symbol == t.symbol
+                && now.abs_diff(c.created_at) < SYNC_EVERY
+        })
+    })
+}
+
+/// The hook path: parse the payload, claim the edited file's entities, then
+/// share the claims when asked to.
 fn from_hook(input: &[u8], args: &ClaimArgs) -> Result<Outcome> {
     let file = hook_file(input).context("no file in the hook payload")?;
     let dir = file
@@ -114,7 +153,19 @@ fn from_hook(input: &[u8], args: &ClaimArgs) -> Result<Outcome> {
         .filter(|p| p.is_dir())
         .context("the edited file's directory does not exist")?;
     let repo = Repo::open(dir)?;
-    claim_files(&repo, &[file], args)
+    let out = claim_files(&repo, &[file], args)?;
+    if !out.claimed.is_empty() {
+        if let Some(opts) = sync_options(&repo, args)? {
+            let (board, now) = (repo.board(), claims::now_secs());
+            let remote = claims_sync::cached_remote(&board, now);
+            if !recently_shared(&remote, &out.agent, &out.claimed, now) {
+                // The warning is dropped: the hook is silent, and the claims
+                // are on the local board for the next sync.
+                let _ = claim_board::publish(&board, &opts, now);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The absolute path of the file named by a `PostToolUse` payload's
@@ -445,6 +496,50 @@ mod tests {
     }
 
     #[test]
+    fn recently_shared_table() {
+        let now = 10_000;
+        let target = |symbol: &str| Target {
+            path: "a.ts".into(),
+            symbol: Some(symbol.into()),
+        };
+        let shared = |agent: &str, symbol: &str, created_at| Claim {
+            agent: agent.into(),
+            branch: "main".into(),
+            path: "a.ts".into(),
+            symbol: Some(symbol.into()),
+            intent: claims::Intent::Replace,
+            created_at,
+            ttl_secs: 7200,
+        };
+        let f = [target("f")];
+        let both = [target("f"), target("g")];
+        // (case, last synced board, claimed, want)
+        let cases: &[(&str, Vec<Claim>, &[Target], bool)] = &[
+            ("fresh", vec![shared("me", "f", now - 59)], &f, true),
+            ("60s old", vec![shared("me", "f", now - 60)], &f, false),
+            ("other agent", vec![shared("bob", "f", now)], &f, false),
+            ("other symbol", vec![shared("me", "g", now)], &f, false),
+            ("one missing", vec![shared("me", "f", now)], &both, false),
+            (
+                "one stale",
+                vec![shared("me", "f", now), shared("me", "g", now - 60)],
+                &both,
+                false,
+            ),
+            (
+                "far in the future",
+                vec![shared("me", "f", now + 60)],
+                &f,
+                false,
+            ),
+            ("never synced", vec![], &f, false),
+        ];
+        for (case, remote, claimed, want) in cases {
+            assert_eq!(recently_shared(remote, "me", claimed, now), *want, "{case}");
+        }
+    }
+
+    #[test]
     fn agent_precedence_and_empty_means_unset() {
         let s = |v: &str| Some(v.to_string());
         assert_eq!(pick_agent([s("f"), s("id"), s("a")]), s("f"));
@@ -470,7 +565,7 @@ mod props {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::io::Write;
-    use yonk_core::claims::{Claim, Intent};
+    use yonk_core::claims::Intent;
 
     fn config() -> Config {
         let env = Config::default();
@@ -1636,6 +1731,7 @@ mod props {
 
     // --- The hook as a process ---
 
+    /// Set for the child; holds extra `claim` arguments, space-separated.
     const CHILD: &str = "YONK_AUTOCLAIM_CHILD";
     const BEGIN: &str = "<<begin>>\n";
     const END: &str = "<<end>>";
@@ -1643,12 +1739,14 @@ mod props {
     /// The child of `from_hook_is_silent`; does nothing in a normal run.
     #[test]
     fn hook_child() {
-        if std::env::var_os(CHILD).is_none() {
+        let Ok(extra) = std::env::var(CHILD) else {
             return;
-        }
+        };
+        let mut flags = vec!["--from-hook"];
+        flags.extend(extra.split_whitespace());
         print!("{BEGIN}");
         eprint!("{BEGIN}");
-        let code = run(&args(&["--from-hook"]));
+        let code = run(&args(&flags));
         println!("{END}{code:?}");
         eprintln!("{END}");
     }
@@ -1656,7 +1754,7 @@ mod props {
     /// Run `claim --auto --from-hook` in `dir`, in a process of its own (this
     /// test binary: a unit test has no `CARGO_BIN_EXE_yonk`). Returns what it
     /// printed on stdout and stderr, and its result.
-    fn hook_process(dir: &Path, input: &[u8]) -> (String, String, String) {
+    fn hook_process(dir: &Path, input: &[u8], extra: &str) -> (String, String, String) {
         let (_, module) = module_path!().split_once("::").unwrap();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         for var in GIT_VARS {
@@ -1665,7 +1763,7 @@ mod props {
         let mut child = cmd
             .args(["--exact", &format!("{module}::hook_child")])
             .args(["--nocapture", "--test-threads=1"])
-            .env(CHILD, "1")
+            .env(CHILD, extra)
             .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap())
             .current_dir(dir)
             .stdin(Stdio::piped())
@@ -1707,7 +1805,7 @@ mod props {
                         std::fs::create_dir_all(board.path().parent().unwrap()).unwrap();
                         std::fs::write(board.path(), "{not json").unwrap();
                     }
-                    let (stdout, stderr, code) = hook_process(&root, &p.bytes(&root, &outside));
+                    let (stdout, stderr, code) = hook_process(&root, &p.bytes(&root, &outside), "");
                     prop_assert_eq!((stdout.as_str(), stderr.as_str()), ("", ""), "{:?}", p);
                     prop_assert_eq!(&code, &success, "{:?}", p);
                     counts.hit_if(true, &p.name());
@@ -1735,5 +1833,145 @@ mod props {
             .unwrap();
         counts.at_least(3, &PAYLOADS);
         counts.at_least(5, &["claims", "corrupt board"]);
+    }
+
+    // --- Sharing claims with a remote ---
+
+    /// A repo whose `a.ts` changed (`f` deleted, `g` added), with a bare
+    /// `origin`. Both live in temp directories.
+    struct Shared {
+        repo: Scratch,
+        remote: TempDir,
+    }
+
+    impl Shared {
+        fn new() -> Shared {
+            let remote = TempDir::new("autoclaim-remote");
+            setup_git(&remote, &["init", "-q", "--bare"]);
+            let repo = Self::clone_of(&remote);
+            Shared { repo, remote }
+        }
+
+        fn clone_of(remote: &TempDir) -> Scratch {
+            let s = Scratch::new();
+            s.write("a.ts", F);
+            s.commit();
+            s.write("a.ts", G);
+            s.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+            s
+        }
+
+        /// The claims on the remote as (agent, symbol), or `None` without a ref.
+        fn claims(&self) -> Option<BTreeSet<(String, String)>> {
+            let spec = format!("{}:claims.json", claims_sync::CLAIMS_REF);
+            let blob = git(&self.remote, &["cat-file", "blob", &spec]).ok()?;
+            let v: serde_json::Value = serde_json::from_slice(&blob).unwrap();
+            let text = |c: &serde_json::Value, k: &str| c[k].as_str().unwrap().to_string();
+            let all = v["claims"].as_array().unwrap().iter();
+            Some(all.map(|c| (text(c, "agent"), text(c, "symbol"))).collect())
+        }
+    }
+
+    fn payload_for(s: &Scratch) -> Vec<u8> {
+        let input = json!({"tool_input": {"file_path": s.0.join("a.ts")}});
+        input.to_string().into_bytes()
+    }
+
+    fn pairs(all: &[(&str, &str)]) -> Option<BTreeSet<(String, String)>> {
+        let own = |(a, s): &(&str, &str)| (a.to_string(), s.to_string());
+        Some(all.iter().map(own).collect())
+    }
+
+    #[test]
+    fn the_hook_shares_claims_only_with_sync() {
+        for (flags, shared) in [
+            (&[][..], false),
+            (&["--sync"][..], true),
+            (&["--remote", "origin"][..], true),
+        ] {
+            let w = Shared::new();
+            w.repo.open();
+            let out = from_hook(&payload_for(&w.repo), &args(flags)).unwrap();
+            assert_eq!(out.claimed.len(), 2, "{flags:?}");
+            let want = if shared {
+                pairs(&[("me", "f"), ("me", "g")])
+            } else {
+                None
+            };
+            assert_eq!(w.claims(), want, "{flags:?}");
+        }
+    }
+
+    /// The hook runs in the session's directory, which may be another
+    /// repository than the edited file's.
+    #[test]
+    fn claims_go_to_the_edited_files_own_remote() {
+        let (here, there) = (Shared::new(), Shared::new());
+        let cwd = here.repo.0.canonicalize().unwrap();
+        hook_process(&cwd, &payload_for(&there.repo), "--sync");
+        assert_eq!(there.claims(), pairs(&[("me", "f"), ("me", "g")]));
+        assert_eq!(here.claims(), None);
+    }
+
+    #[test]
+    fn a_failed_sync_is_silent_and_keeps_the_local_claim() {
+        let success = format!("{:?}", anyhow::Ok(ExitCode::SUCCESS));
+        for missing in ["no origin", "remote deleted"] {
+            let w = Shared::new();
+            if missing == "no origin" {
+                w.repo.git(&["remote", "remove", "origin"]);
+            } else {
+                std::fs::remove_dir_all(w.remote.path()).unwrap();
+            }
+            let cwd = w.repo.0.canonicalize().unwrap();
+            let got = hook_process(&cwd, &payload_for(&w.repo), "--sync");
+            assert_eq!(got, (String::new(), String::new(), success.clone()));
+            let board = w.repo.open().board();
+            let local = board.who(None, claims::now_secs()).unwrap();
+            assert_eq!(local.len(), 2, "{missing}");
+        }
+    }
+
+    /// A second edit right away stays off the network; a new entity does not
+    /// wait, and neither does an edit after a failed sync.
+    #[test]
+    fn the_hook_syncs_again_only_when_there_is_news() {
+        let w = Shared::new();
+        let input = payload_for(&w.repo);
+        let sync = args(&["--sync"]);
+        let url = w.remote.path().to_str().unwrap();
+        w.repo
+            .git(&["remote", "set-url", "origin", "/nonexistent/yonk"]);
+        from_hook(&input, &sync).unwrap();
+        assert_eq!(w.claims(), None);
+        w.repo.git(&["remote", "set-url", "origin", url]);
+        from_hook(&input, &sync).unwrap();
+        assert_eq!(w.claims(), pairs(&[("me", "f"), ("me", "g")]));
+
+        // Drop the ref: only a run that syncs brings it back.
+        setup_git(&w.remote, &["update-ref", "-d", claims_sync::CLAIMS_REF]);
+        from_hook(&input, &sync).unwrap();
+        assert_eq!(w.claims(), None, "synced again within SYNC_EVERY");
+        w.repo.write("a.ts", format!("{G}\nfunction h() {{}}\n"));
+        from_hook(&input, &sync).unwrap();
+        assert_eq!(w.claims(), pairs(&[("me", "f"), ("me", "g"), ("me", "h")]));
+    }
+
+    /// Two machines editing one function both show on the remote, which is
+    /// what lets each see the collision.
+    #[test]
+    fn two_clones_share_both_claims_on_one_function() {
+        let w = Shared::new();
+        let other = Shared::clone_of(&w.remote);
+        from_hook(&payload_for(&w.repo), &args(&["--sync"])).unwrap();
+        let mut bob = args(&["--sync"]);
+        bob.agent = Some("bob".into());
+        from_hook(&payload_for(&other), &bob).unwrap();
+        let want = pairs(&[("bob", "f"), ("bob", "g"), ("me", "f"), ("me", "g")]);
+        assert_eq!(w.claims(), want);
+        // The later clone has the earlier one's claims at hand.
+        let board = other.open().board();
+        let seen = claims_sync::cached_remote(&board, claims::now_secs());
+        assert_eq!(seen.iter().filter(|c| c.agent == "me").count(), 2);
     }
 }

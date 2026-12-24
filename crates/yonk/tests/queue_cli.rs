@@ -1222,3 +1222,201 @@ fn a_held_pr_stores_no_failure_and_keeps_the_others() {
     assert_eq!(raw_failures(&dir), stored);
     assert_eq!(pr_status(&dir, 1)["failure"]["log"], "mine");
 }
+
+/// A quick command that logs like [`test_cmd`] and fails if `BAD` is in the
+/// tree, or `f1.txt` together with `CLASH`.
+fn quick_cmd(log: &Path) -> String {
+    format!(
+        "echo \"$YONK_QUEUE_PRS\" >> '{}'; test ! -e BAD && ! test -e f1.txt -a -e CLASH",
+        log.display()
+    )
+}
+
+/// PRs `1..=n`, queued: each adds `f<n>.txt`, and PR `extra.0` the file
+/// `extra.1` too. Returns the repository and the logs of the quick command and
+/// of the tests, which are outside every worktree.
+fn quick_queued(name: &str, n: u64, extra: (u64, &str)) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = repo(name);
+    let add = |_: &str| "x\n".to_string();
+    for n in 1..=n {
+        let file = format!("f{n}.txt");
+        let mut edits: Vec<Edit> = vec![(&file, &add)];
+        if n == extra.0 {
+            edits.push((extra.1, &add));
+        }
+        let head = pr(&dir, n, &edits);
+        ok(yonk(
+            &dir,
+            &["enqueue", "--pr", &n.to_string(), "--head", &head],
+        ));
+    }
+    let outside = dir.parent().unwrap();
+    let logs = (outside.join("quick.log"), outside.join("tests.log"));
+    (dir, logs.0, logs.1)
+}
+
+/// What was logged since the last call.
+fn take(log: &Path) -> String {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let _ = std::fs::remove_file(log);
+    text
+}
+
+/// The messages of all saved states, newest first.
+fn queue_history(dir: &Path) -> String {
+    git(dir, &["log", "--format=%B", "refs/yonk/queue"])
+}
+
+#[test]
+fn a_pr_that_fails_the_quick_command_costs_no_full_test_run() {
+    let (dir, quick, tests) = quick_queued("quick-four", 4, (3, "BAD"));
+    let (q, t) = (quick_cmd(&quick), test_cmd(&tests));
+    let out = ok(yonk(&dir, &["run", "--quick-cmd", &q, "--test-cmd", &t]));
+    assert!(
+        out.starts_with("ejected #3: quick check failed (exit status: 1)\n"),
+        "{out}"
+    );
+    assert!(out.contains("landed #1 #2 #4 as "), "{out}");
+    assert_eq!(take(&tests), "1 2 4\n");
+    // 3 is retried, and main (the empty line) checked before 3 is blamed.
+    assert_eq!(take(&quick), "1\n2\n3\n3\n\n4\n1 2 4\n");
+    let failure = &pr_status(&dir, 3)["failure"];
+    assert_eq!(failure["stage"], "quick");
+    assert!(status(&dir, &[])["main_broken"].is_null());
+    let files = git(&dir, &["ls-tree", "--name-only", "main"]);
+    assert!(!files.contains("BAD"), "{files}");
+}
+
+#[test]
+fn a_pair_that_fails_the_quick_command_together_never_lands_together() {
+    let (dir, quick, tests) = quick_queued("quick-pair", 2, (2, "CLASH"));
+    let (q, t) = (quick_cmd(&quick), test_cmd(&tests));
+    let out = ok(yonk(&dir, &["run", "--quick-cmd", &q, "--test-cmd", &t]));
+    let split = "batch failed (quick check failed (exit status: 1)); bisecting [1] | [2]\n";
+    assert!(out.starts_with(split), "{out}");
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert!(out.contains("ejected #2: quick check failed"), "{out}");
+    assert_eq!(take(&tests), "1\n");
+    assert_eq!(take(&quick), "1\n2\n1 2\n2\n2\n\n");
+    let files = git(&dir, &["ls-tree", "--name-only", "main"]);
+    assert!(files.contains("f1.txt") && !files.contains("CLASH"), "{files}");
+}
+
+#[test]
+fn a_quick_pass_is_remembered_for_the_same_main_head_and_command() {
+    let (dir, quick, _) = quick_queued("quick-again", 2, (0, ""));
+    let q = quick_cmd(&quick);
+    // Fails for any PR, but not on main: nothing lands and main stays put.
+    let once = |q: &str| {
+        let t = "! ls | grep -q '^f'";
+        ok(yonk(
+            &dir,
+            &["run", "--once", "--quick-cmd", q, "--test-cmd", t],
+        ))
+    };
+    let enqueue = |n: &str, rev: &str| ok(yonk(&dir, &["enqueue", "--pr", n, "--head", rev]));
+    let out = once(&q);
+    assert!(out.contains("bisecting [1] | [2]"), "{out}");
+    assert_eq!(take(&quick), "1\n2\n1 2\n");
+    // The next process: 1 is ejected by the tests, with no check of its own.
+    let out = once(&q);
+    assert!(out.contains("ejected #1: tests failed"), "{out}");
+    assert_eq!(take(&quick), "");
+
+    // Queued again: 1 has a new head and is checked, 2 is not.
+    pr(&dir, 1, &[("f1.txt", &|_: &str| "new\n".into())]);
+    enqueue("1", "pr1");
+    pr(&dir, 3, &[("f3.txt", &|_: &str| "x\n".into())]);
+    enqueue("3", "pr3");
+    let out = once(&q); // what is left of the split
+    assert!(out.contains("ejected #2: tests failed"), "{out}");
+    assert_eq!(take(&quick), "");
+    enqueue("2", "pr2");
+    once(&q);
+    assert_eq!(take(&quick), "1\n3\n1 3 2\n");
+
+    // The first half, [1], is known. Another command knows nothing.
+    let other = format!("{q} && true");
+    once(&other);
+    assert_eq!(take(&quick), "1\n");
+
+    // Main moved: [3, 2] is checked again, alone and together.
+    push_main(&dir, &[("GOOD", &|_: &str| "x\n".into())]);
+    once(&q);
+    assert_eq!(take(&quick), "3\n2\n3 2\n");
+}
+
+#[test]
+fn a_main_that_fails_the_quick_command_holds_the_prs() {
+    let (dir, quick, tests) = quick_queued("quick-main", 2, (0, ""));
+    let main = push_main(&dir, &[("BAD", &|_: &str| "x\n".into())]);
+    let (q, t) = (quick_cmd(&quick), test_cmd(&tests));
+    let run = ["run", "--quick-cmd", &q, "--test-cmd", &t];
+    let once = [&run[..], &["--once"]].concat();
+    let reason = "quick check failed (exit status: 1)";
+    let out = held(&dir, &once);
+    assert!(out.starts_with("held #1: main is broken at "), "{out}");
+    assert_eq!(take(&quick), "1\n1\n\n\n");
+    // The next process skips 1 and knows about main.
+    let out = held(&dir, &once);
+    assert!(out.starts_with("held #2: main is broken at "), "{out}");
+    assert_eq!(take(&quick), "2\n2\n");
+    let want = serde_json::json!({"commit": main, "reason": reason});
+    assert_eq!(status(&dir, &[])["main_broken"], want);
+    assert_eq!(take(&tests), "");
+
+    // Say the machine was at fault: the same main passes, and 1 is to blame.
+    let only_one = "test ! -e f1.txt";
+    let args = ["run", "--once", "--quick-cmd", only_one, "--test-cmd", &t];
+    let out = ok(yonk(&dir, &args));
+    assert!(out.starts_with("ejected #1: quick check failed"), "{out}");
+    assert!(status(&dir, &[])["main_broken"].is_null());
+}
+
+#[test]
+fn without_a_quick_command_nothing_is_added() {
+    let (dir, _, tests) = quick_queued("quick-off", 4, (3, "BROKEN"));
+    let out = ok(yonk(&dir, &["run", "--test-cmd", &test_cmd(&tests)]));
+    assert_eq!(take(&tests), "1 2 3 4\n1 2\n3 4\n3\n3\n\n4\n");
+    let did: Vec<&str> = out
+        .lines()
+        .map(|l| l.split_once(" as ").map_or(l, |(did, _)| did))
+        .collect();
+    let failed = "tests failed (exit status: 1)";
+    assert_eq!(
+        did,
+        [
+            &format!("batch failed ({failed}); bisecting [1, 2] | [3, 4]"),
+            "landed #1 #2",
+            &format!("batch failed ({failed}); bisecting [3] | [4]"),
+            &format!("ejected #3: {failed}"),
+            "landed #4",
+            "queue empty",
+        ]
+    );
+    let history = queue_history(&dir);
+    assert!(!history.contains("Yonk-Quick"), "{history}");
+}
+
+#[test]
+fn a_blank_quick_command_is_an_error() {
+    let (dir, _) = one_queued("quick-blank");
+    let out = yonk(&dir, &["run", "--quick-cmd", " ", "--test-cmd", "true"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(queued_prs(&status(&dir, &[])), [1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hanging_quick_command_is_stopped() {
+    let (dir, _) = one_queued("quick-hang");
+    let quick = format!("{ONLY_WITH_PR}echo started; sleep 60");
+    let mut run = vec!["run", "--retries", "0", "--test-timeout", "1"];
+    run.extend(["--quick-cmd", &quick, "--test-cmd", "true"]);
+    let out = ok(yonk(&dir, &run));
+    let want = "ejected #1: quick check failed: timed out after 1 s\n";
+    assert!(out.starts_with(want), "{out}");
+    let failure = &pr_status(&dir, 1)["failure"];
+    assert_eq!(failure["stage"], "timeout");
+    assert_eq!(failure["log"], "started");
+}
