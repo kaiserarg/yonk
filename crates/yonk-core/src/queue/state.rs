@@ -81,11 +81,14 @@ pub fn save(
         &["mktree"],
         format!("100644 blob {}\t{FILE}\n", blob.trim()).as_bytes(),
     )?;
-    let mut args = vec!["commit-tree", tree.trim(), "-m", why];
+    // The message goes through stdin: one that lists held PRs can be long.
+    let mut args = vec!["commit-tree", tree.trim(), "-F", "-"];
     if let Some(old) = old {
         args.extend(["-p", old]);
     }
-    let commit = git.run(&args)?.trim().to_string();
+    let message = format!("{why}\n");
+    let commit = git.run_stdin(&args, message.as_bytes())?;
+    let commit = commit.trim().to_string();
     match remote {
         None => {
             let ok = git.update_ref(QUEUE_REF, &commit, old)?;
@@ -159,10 +162,34 @@ pub fn main_message(commit: &str, broken: Option<&str>) -> String {
     format!("run\n\n{MAIN}{commit} {result}")
 }
 
-/// The broken main recorded last, up to the state commit `at`; `None` if main
-/// was never found broken, or passed since. Main may have moved meanwhile:
-/// compare the commit with its tip.
-pub fn broken_main(git: &Git, at: &str) -> Result<Option<BrokenMain>> {
+/// Follows the [`MAIN`] line of a broken main: the PRs held for it.
+const HELD: &str = "Yonk-Held: ";
+
+/// PRs held because main fails its own tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    pub main: BrokenMain,
+    /// Names the test command that main failed, as one word: the hold means
+    /// nothing to another command.
+    pub tests: String,
+    /// The held PRs, at these heads.
+    pub held: Vec<(u64, String)>,
+}
+
+/// The message to [`save`] a hold with.
+pub fn hold_message(hold: &Hold) -> String {
+    let mut message = main_message(&hold.main.commit, Some(&hold.main.reason));
+    message.push_str(&format!("\n{HELD}{}", hold.tests));
+    for (pr, head) in &hold.held {
+        message.push_str(&format!(" {pr}:{head}"));
+    }
+    message
+}
+
+/// The hold recorded last, up to the state commit `at`; `None` if main was
+/// never found broken, or passed since. Main may have moved meanwhile: compare
+/// the commit with its tip.
+pub fn last_hold(git: &Git, at: &str) -> Result<Option<Hold>> {
     let grep = format!("--grep={MAIN}");
     let messages = git.run(&[
         "log",
@@ -174,7 +201,23 @@ pub fn broken_main(git: &Git, at: &str) -> Result<Option<BrokenMain>> {
         at,
         "--",
     ])?;
-    Ok(messages.lines().find_map(parse_main).flatten())
+    let mut lines = messages.lines();
+    let Some(Some(main)) = lines.find_map(parse_main) else {
+        return Ok(None);
+    };
+    let mut words = lines
+        .next()
+        .and_then(|line| line.strip_prefix(HELD))
+        .unwrap_or_default()
+        .split(' ');
+    Ok(Some(Hold {
+        main,
+        tests: words.next().unwrap_or_default().to_string(),
+        held: words
+            .filter_map(|word| word.split_once(':'))
+            .filter_map(|(pr, head)| Some((pr.parse().ok()?, head.to_string())))
+            .collect(),
+    }))
 }
 
 /// The result in one line of a [`main_message`]; `None` for any other line.
@@ -507,10 +550,32 @@ mod tests {
             ),
         ] {
             let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
-            assert_eq!(broken_main(&git, &commit).unwrap(), want, "{why:?}");
+            let hold = last_hold(&git, &commit).unwrap();
+            assert_eq!(hold.map(|h| h.main), want, "{why:?}");
             at = Some(commit);
         }
-        assert!(broken_main(&git, "no-such-commit").is_err());
+        assert!(last_hold(&git, "no-such-commit").is_err());
+    }
+
+    #[test]
+    fn a_hold_round_trips_whatever_its_size() {
+        let (_dir, git) = init("queue-hold", false);
+        let mut at: Option<String> = None;
+        // The last one is more than one command-line argument can hold.
+        for n in [1, 2, 5000] {
+            let hold = Hold {
+                main: BrokenMain {
+                    commit: format!("c{n}"),
+                    reason: "tests failed (exit status: 1)".into(),
+                },
+                tests: "abc".into(),
+                held: (1..=n).map(|pr| (pr, format!("{pr:040x}"))).collect(),
+            };
+            let why = hold_message(&hold);
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            assert_eq!(last_hold(&git, &commit).unwrap(), Some(hold), "{n}");
+            at = Some(commit);
+        }
     }
 
     #[test]

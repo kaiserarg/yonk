@@ -36,7 +36,10 @@
 //! them is to blame. [`step_holding`] tests main before it ejects a PR whose
 //! tests failed, and holds the PR in the queue if main fails as well. A held
 //! PR is skipped rather than waited for, so a PR behind it that repairs main
-//! still lands. [`step`] and [`step_with`] never test main.
+//! still lands. While main is known to be broken, PRs are tested one at a time
+//! and no halves are kept: a batch fails because of main, and halves left over
+//! from it would run ahead of the held PRs once main is good again.
+//! [`step`] and [`step_with`] never test main.
 
 use std::time::Duration;
 
@@ -350,6 +353,26 @@ pub struct MainWatch {
 }
 
 impl MainWatch {
+    /// Carry on from an earlier run of the same test command that found `main`
+    /// broken and `held` these PRs, so that short runs get past them. If that
+    /// leaves nothing in `state` to try, start over instead: the PRs and main
+    /// are tested again, in case the machine was at fault and not main.
+    pub fn resume(main: BrokenMain, held: Vec<(u64, String)>, state: &State) -> MainWatch {
+        let is_held = |e: &Entry| held.iter().any(|(pr, head)| *pr == e.pr && *head == e.head);
+        if state.entries.iter().all(is_held) {
+            return MainWatch::default();
+        }
+        MainWatch {
+            tested: Some((main.commit, Verdict::Fail(main.reason))),
+            held,
+        }
+    }
+
+    /// The PRs held for the broken main, at these heads.
+    pub fn held(&self) -> &[(u64, String)] {
+        &self.held
+    }
+
     /// The broken main that PRs are held for, if any.
     pub fn broken(&self) -> Option<BrokenMain> {
         match &self.tested {
@@ -414,7 +437,8 @@ pub enum Progress {
 /// [`step_with`], but a PR is blamed for failing tests only if main passes
 /// them without it. While main is broken, a PR that fails stays queued, in its
 /// place, and later steps skip it; a PR that passes on the broken main repairs
-/// it and lands as usual. The hold ends when main moves. On error, `state` is
+/// it and lands as usual. The hold ends when main moves. A hold drops
+/// [`State::splits`] and changes nothing else in `state`. On error, `state` is
 /// unchanged and nothing landed.
 pub fn step_holding(
     state: &mut State,
@@ -436,14 +460,17 @@ pub fn step_holding(
     watch
         .held
         .retain(|(pr, head)| state.entry(*pr).is_some_and(|e| e.head == *head));
+    let known_broken = matches!(watch.tested, Some((_, Verdict::Fail(_))));
     let mut view = state.clone();
     for (pr, _) in &watch.held {
         view.remove(*pr);
     }
-    let prs = view.next_batch(max_batch);
+    if known_broken {
+        view.splits.clear();
+    }
+    let prs = view.next_batch(if known_broken { 1 } else { max_batch });
     if prs.is_empty() {
         if let Some(main) = watch.broken() {
-            // Those batches failed because of main: a good main gets fresh ones.
             state.splits.clear();
             return Ok(Progress::Stopped(main));
         }
@@ -452,8 +479,12 @@ pub fn step_holding(
     if let (true, Step::Ejected { pr, head, .. }) = (tests_failed, &outcome.step) {
         if let Some(main) = watch.main_fails(backend, &tip, options)? {
             watch.held.push((*pr, head.clone()));
+            state.splits.clear();
             return Ok(Progress::Held { pr: *pr, main });
         }
+    }
+    if known_broken {
+        state.splits.clear();
     }
     apply(state, &outcome.step);
     if matches!(outcome.step, Step::Landed { .. } | Step::MainMoved) {

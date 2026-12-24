@@ -715,7 +715,9 @@ fn drain(state: &mut State, fake: &mut Fake, watch: &mut MainWatch) -> Vec<Strin
         let progress = step_holding(state, fake, 8, &Options::default(), watch).unwrap();
         seen.push(match progress {
             Progress::Held { pr, .. } => {
-                assert_eq!(*state, before);
+                assert_eq!(state.entries, before.entries);
+                assert_eq!(state.log, before.log);
+                assert!(state.splits.is_empty());
                 format!("hold {pr}")
             }
             Progress::Stopped(main) => {
@@ -757,7 +759,6 @@ fn a_broken_main_ejects_nobody_and_a_good_one_resumes_in_order() {
         [
             "split [1] [2, 3]",
             "hold 1",
-            "split [2] [3]",
             "hold 2",
             "hold 3",
             "stop at c0: main fails",
@@ -780,6 +781,73 @@ fn a_broken_main_ejects_nobody_and_a_good_one_resumes_in_order() {
     assert_eq!(seen, ["land [1, 2, 3]"]);
     assert_eq!(watch.broken(), None);
     assert_eq!(fake.main_tests, 1);
+}
+
+/// Main is repaired after any number of steps, in the same run or before the
+/// next one: no half of a batch that failed because of main jumps the queue.
+#[test]
+fn main_repaired_partway_through_the_holds_keeps_the_order() {
+    // Two splits, five holds and the stop take 8 steps.
+    for (steps, restart) in (0..=8).flat_map(|n| [(n, false), (n, true)]) {
+        let mut fake = broken_until("fix");
+        let mut state = queued(5);
+        let mut watch = MainWatch::default();
+        for _ in 0..steps {
+            step_holding(&mut state, &mut fake, 8, &Options::default(), &mut watch).unwrap();
+        }
+        if restart {
+            watch = match watch.broken() {
+                Some(main) => MainWatch::resume(main, watch.held().to_vec(), &state),
+                None => MainWatch::default(),
+            };
+        }
+        fake.main = fake.new_commit(BTreeSet::from(["fix".to_string()]));
+        drain(&mut state, &mut fake, &mut watch);
+        let landed: Vec<u64> = state
+            .log
+            .iter()
+            .flat_map(|ev| match ev {
+                Event::Landed { prs, .. } => prs.clone(),
+                Event::Ejected { pr, .. } => panic!("{steps} {restart}: #{pr} ejected"),
+            })
+            .collect();
+        assert_eq!(landed, [1, 2, 3, 4, 5], "{steps} {restart}");
+    }
+}
+
+#[test]
+fn a_resumed_hold_skips_held_prs_and_starts_over_when_all_are_held() {
+    let mut fake = broken_until("fix");
+    let mut state = queued(2);
+    let main = BrokenMain {
+        commit: "c0".into(),
+        reason: "main fails".into(),
+    };
+    let one = vec![(1, "h1".to_string())];
+    let mut watch = MainWatch::resume(main.clone(), one.clone(), &state);
+    assert_eq!(watch.broken(), Some(main.clone()));
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["hold 2", "stop at c0: main fails"]);
+    assert_eq!(fake.main_tests, 0);
+
+    let both = watch.held().to_vec();
+    let mut watch = MainWatch::resume(main.clone(), both.clone(), &state);
+    assert_eq!(watch.broken(), None);
+    drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(fake.main_tests, 1);
+
+    // A new head is worth trying; a hold on another commit is over.
+    state.entries[0].head = "h1b".into();
+    let mut watch = MainWatch::resume(main, both, &state);
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["hold 1", "stop at c0: main fails"]);
+    let old = BrokenMain {
+        commit: "gone".into(),
+        reason: "old".into(),
+    };
+    let mut watch = MainWatch::resume(old, one, &queued(2));
+    let seen = drain(&mut queued(2), &mut fake, &mut watch);
+    assert_eq!(seen[0], "split [1] [2]");
 }
 
 #[test]

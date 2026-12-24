@@ -533,9 +533,10 @@ fn a_hold_is_cleared_when_the_same_main_passes_later() {
     assert!(status(&dir, &[]).get("main_broken").is_none());
 }
 
-#[test]
-fn a_pr_that_repairs_main_lands_and_the_held_ones_follow() {
-    let dir = repo("main-repair");
+/// A main broken by the file `BROKEN`, #1 that doesn't touch it, and #2 that
+/// overlaps #1 and removes it.
+fn repair_queued(name: &str) -> PathBuf {
+    let dir = repo(name);
     push_main(&dir, &[("BROKEN", &|_: &str| "x\n".into())]);
     let h1 = pr(&dir, 1, &[("notes.txt", &|s: &str| format!("{s}x\n"))]);
     git(&dir, &["checkout", "-q", "-B", "pr2", "main"]);
@@ -546,7 +547,12 @@ fn a_pr_that_repairs_main_lands_and_the_held_ones_follow() {
     git(&dir, &["checkout", "-q", "scratch"]);
     ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &h1]));
     ok(yonk(&dir, &["enqueue", "--pr", "2", "--head", &h2]));
+    dir
+}
 
+#[test]
+fn a_pr_that_repairs_main_lands_and_the_held_ones_follow() {
+    let dir = repair_queued("main-repair");
     let out = ok(yonk(&dir, &["run", "--test-cmd", "test ! -e BROKEN"]));
     let did: Vec<&str> = out
         .lines()
@@ -557,6 +563,53 @@ fn a_pr_that_repairs_main_lands_and_the_held_ones_follow() {
     let st = status(&dir, &[]);
     assert!(st.get("main_broken").is_none());
     assert_eq!(queued_prs(&st), [0u64; 0]);
+}
+
+/// Each run is its own process, and must get past the PR held by the last one.
+#[test]
+fn single_steps_reach_the_pr_that_repairs_main() {
+    let dir = repair_queued("main-repair-once");
+    let once = ["run", "--once", "--test-cmd", "test ! -e BROKEN"];
+    let out = held(&dir, &once);
+    assert!(out.starts_with("held #1: main is broken"), "{out}");
+    // Another test command knows nothing about main yet.
+    let out = held(&dir, &["run", "--once", "--test-cmd", "exit 1"]);
+    assert!(out.starts_with("held #1: main is broken"), "{out}");
+    let out = held(&dir, &once);
+    assert!(out.starts_with("held #1: main is broken"), "{out}");
+    for want in ["landed #2 ", "landed #1 "] {
+        let out = ok(yonk(&dir, &once));
+        assert!(out.starts_with(want), "{want:?} not in {out}");
+    }
+    assert!(status(&dir, &[]).get("main_broken").is_none());
+}
+
+#[test]
+fn main_repaired_between_short_runs_keeps_the_order() {
+    for steps in 1..=5 {
+        let dir = repo(&format!("main-order-{steps}"));
+        for n in 1..=3u64 {
+            let file = format!("f{n}.txt");
+            let h = pr(&dir, n, &[(&file, &|_: &str| "x\n".into())]);
+            ok(yonk(
+                &dir,
+                &["enqueue", "--pr", &n.to_string(), "--head", &h],
+            ));
+        }
+        let max = steps.to_string();
+        yonk(&dir, &["run", "--max-steps", &max, "--test-cmd", "exit 1"]);
+        push_main(&dir, &[("GOOD", &|_: &str| "x\n".into())]);
+        ok(yonk(&dir, &["run", "--test-cmd", "test -e GOOD"]));
+        let st = status(&dir, &[]);
+        let landed: Vec<u64> = st["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|ev| ev["prs"].as_array().expect("only landings"))
+            .map(|n| n.as_u64().unwrap())
+            .collect();
+        assert_eq!(landed, [1, 2, 3], "after {steps} steps: {st}");
+    }
 }
 
 #[test]
