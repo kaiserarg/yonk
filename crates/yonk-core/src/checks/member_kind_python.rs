@@ -1,0 +1,1128 @@
+//! Python members that change kind: one side turns the method `K.size` into a
+//! property while the other side adds a call `k.size()`, or turns the property
+//! into a method while the other side adds a plain read `k.size`. The edits
+//! don't touch, so the merge is clean, and the call raises a `TypeError` (the
+//! read gets a bound method instead of the value) at runtime. It is reported
+//! as a [`FindingKind::ArityMismatch`], the kind for a use that no longer fits
+//! how its callee must be called.
+//!
+//! # What counts
+//!
+//! `K` is a top-level class, `size` its only binding of that name, a `def`
+//! without decorators or with one of `@property` and functools'
+//! `@cached_property`. The kind is known in all four versions, changed on
+//! exactly one side, and merged as that side wrote it.
+//!
+//! A use counts if its receiver surely is a `K`: a name with one binding in
+//! its function, which is a parameter annotated `K`, an assignment `k = K(..)`
+//! or the first parameter of a method of `K`.
+//!
+//! It must also be new. Misuses of `.size` on any receiver are counted in all
+//! four versions, because a type hint, a removed guard or another import can
+//! make the receiver of an old use readable without adding one. The merge must
+//! have more of them than the side that changed the kind, and the other side
+//! more than base, by more than the new ones with an unsure receiver explain:
+//! per file, and over all files, so that moved code stays quiet.
+//!
+//! The rest is unknown, and reports nothing:
+//!
+//! - a property that may return something callable: only a return annotation
+//!   made of builtin value types, or without one only literals, containers,
+//!   comparisons and arithmetic on them, prove that it doesn't. So
+//!   `return self._size` and `return len(self.x)` without an annotation are
+//!   missed;
+//! - an abstract member or one that only raises: a subclass outside the merge
+//!   may still define the old kind;
+//! - a class with a metaclass or an unknown decorator, a `Protocol`, and a
+//!   file that mentions `setattr`, `__getattribute__` or `__new__`;
+//! - a member that a subclass may override, or that any file assigns to;
+//! - a use in a file with a star import, or that mentions `setattr` or
+//!   `patch`;
+//! - a use in a `try` with an `except`, in a `with` for an expected error, in a
+//!   lambda (`assertRaises(TypeError, lambda: k.size())`), in a test that is
+//!   expected to fail (`xfail`, `expectedFailure`), or in a function that tests
+//!   what it got (`callable`, `isinstance`, ...).
+//!
+//! # Cost
+//!
+//! The entities say whether a side changed the decorators of a method to or
+//! from a property. Without that no tree is read, let alone parsed again, nor
+//! when no file that the other side changed mentions the member once merged.
+
+use super::arity::py_module_paths;
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
+use crate::{EntityKind, Language};
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use tree_sitter::{Node, Tree};
+
+/// What one version of a file says about a member of a class.
+struct Member {
+    property: bool,
+    /// A property whose value surely can't be called.
+    plain: bool,
+    /// `K(..)` surely makes a `K`: it has no base that may decide otherwise.
+    constructs: bool,
+    /// Where the class is.
+    class: Range<usize>,
+}
+
+/// The member that changed its kind.
+struct Changed<'f, 'a> {
+    home: &'f FileAnalysis<'a>,
+    class: &'a str,
+    name: &'a str,
+    /// What it became.
+    property: bool,
+    /// [`Member::constructs`], per version.
+    constructs: [bool; 4],
+}
+
+/// A misuse of the member's name on some receiver.
+struct Use<'a> {
+    /// The functions and classes around it, outermost last.
+    place: String,
+    receiver: &'a str,
+    /// The receiver surely is an instance of the class, and nothing around
+    /// the use expects it to fail.
+    sure: bool,
+}
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for home in files.iter().filter(|f| readable(f)) {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            for (class, name) in candidates(home, side.version()) {
+                check_member(files, opaque, home, side, class, name, out);
+            }
+        }
+    }
+}
+
+/// The (class, member) pairs of `home` whose decorators version `x` changed
+/// to or from something like a property. Reads no tree.
+fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> {
+    if home.src[x] == home.src[BASE] {
+        return Vec::new();
+    }
+    let base = member_kinds(home, BASE);
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let new = member_kinds(home, x);
+    base.into_iter()
+        .filter(|(member, property)| new.get(member).is_some_and(|p| p != property))
+        .filter_map(|(member, _)| {
+            // The names as slices of the source, which outlives the entities.
+            let src = home.src[BASE];
+            let find = |word: &str| src.find(word).and_then(|i| src.get(i..i + word.len()));
+            let (class, name) = member.split_once('.')?;
+            find(class).zip(find(name))
+        })
+        .collect()
+}
+
+/// Each `Class.member` method of version `v`, and whether a decorator looks
+/// like a property.
+fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, bool> {
+    let src = home.src[v];
+    let mut out = BTreeMap::new();
+    for e in home.entities[v].iter() {
+        if e.kind != EntityKind::Method {
+            continue;
+        }
+        let Some((_, name)) = e.name.split_once('.') else {
+            continue;
+        };
+        if name.contains('.') || e.name.contains(['/', '#']) {
+            continue;
+        }
+        let Some(span) = src.get(e.span.clone()) else {
+            continue;
+        };
+        let property = span
+            .lines()
+            .map(str::trim)
+            .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "))
+            .any(|l| l.starts_with('@') && l.contains("property"));
+        out.insert(e.name.as_str(), property);
+    }
+    out
+}
+
+/// Report the uses of `class.name` of `home` that broke because `side`
+/// changed its kind.
+fn check_member<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    side: MergeSide,
+    class: &'a str,
+    name: &'a str,
+    out: &mut Vec<Finding>,
+) {
+    let (x, y) = (side.version(), side.other().version());
+    // The other side can only have added a use to a file it changed.
+    let may_add =
+        |f: &FileAnalysis| f.src[y] != f.src[BASE] && mentions(f.src[MERGED], name) && readable(f);
+    if !files.iter().any(may_add) {
+        return;
+    }
+    let read = |v: usize| member(&*home.tree(v)?, home.src[v], class, name);
+    let (Some(new), Some(base)) = (read(x), read(BASE)) else {
+        return;
+    };
+    if new.property == base.property {
+        return;
+    }
+    let (Some(other), Some(merged)) = (read(y), read(MERGED)) else {
+        return;
+    };
+    if other.property != base.property || merged.property != new.property {
+        return;
+    }
+    let plain = if new.property {
+        new.plain && merged.plain
+    } else {
+        base.plain && other.plain
+    };
+    if !plain {
+        return;
+    }
+    let mut constructs = [false; 4];
+    for (v, m) in [(BASE, &base), (x, &new), (y, &other), (MERGED, &merged)] {
+        constructs[v] = m.constructs;
+    }
+    let changed = Changed {
+        home,
+        class,
+        name,
+        property: new.property,
+        constructs,
+    };
+
+    // The merged uses first: mostly there are none.
+    let files_uses = |v: usize| -> Option<Vec<Vec<Use<'a>>>> {
+        let python = files.iter().filter(|f| readable(f));
+        python.map(|f| uses(files, f, v, &changed)).collect()
+    };
+    let Some(after) = files_uses(MERGED) else {
+        return;
+    };
+    if !after.iter().flatten().any(|u| u.sure) {
+        return;
+    }
+    let (Some(in_x), Some(in_y), Some(in_base)) = (files_uses(x), files_uses(y), files_uses(BASE))
+    else {
+        return;
+    };
+    let total = added(in_x.iter().flatten(), after.iter().flatten());
+    if total == 0 || added(in_base.iter().flatten(), in_y.iter().flatten()) == 0 {
+        return;
+    }
+    let mut broken = Vec::new();
+    let sides = after.iter().zip(&in_x).zip(in_y.iter().zip(&in_base));
+    for (f, ((m, x), (y, b))) in files.iter().filter(|f| readable(f)).zip(sides) {
+        let new = added(x, m).min(total);
+        if new == 0 || added(b, y) == 0 {
+            continue;
+        }
+        // Name one that is new here, and not moved here from another file.
+        let named = m.iter().find(|u| {
+            u.sure
+                && count(m, u) > count(x, u)
+                && count(after.iter().flatten(), u) > count(in_x.iter().flatten(), u)
+        });
+        if let Some(named) = named {
+            broken.push((f, named.receiver, new));
+        }
+    }
+    if broken.is_empty()
+        || opaque
+            .iter()
+            .any(|t| mentions(t, class) && mentions(t, name))
+        || files.iter().any(|f| may_store(f, name))
+        || overridden(files, home, &merged.class, class, name)
+    {
+        return;
+    }
+    for (f, receiver, new) in broken {
+        let (kind, what) = if changed.property {
+            ("property", format!("`{receiver}.{name}()`"))
+        } else {
+            (
+                "method",
+                format!("a read of `{receiver}.{name}` without calling it"),
+            )
+        };
+        let times = match new {
+            1 => String::new(),
+            n => format!(" ({n} such uses)"),
+        };
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::ArityMismatch,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} made `{class}.{name}` a {kind}, but {} added {what}{times}",
+                side.name(),
+                side.other().name(),
+            ),
+        });
+    }
+}
+
+/// How many of `uses` are in the same place, on the same receiver, as `like`.
+fn count<'u, 'a: 'u>(uses: impl IntoIterator<Item = &'u Use<'a>>, like: &Use) -> usize {
+    uses.into_iter()
+        .filter(|u| u.receiver == like.receiver && u.place == like.place)
+        .count()
+}
+
+/// How many sure uses `after` surely has that `before` doesn't: by how many
+/// uses it grew, whatever their receivers, less those that may be new ones
+/// with an unsure receiver.
+fn added<'u, 'a: 'u>(
+    before: impl IntoIterator<Item = &'u Use<'a>>,
+    after: impl IntoIterator<Item = &'u Use<'a>>,
+) -> usize {
+    let (mut old, mut unsure) = (0usize, 0usize);
+    let mut left: HashMap<_, usize> = HashMap::new();
+    for u in before {
+        old += 1;
+        *left.entry((u.place.as_str(), u.receiver)).or_default() += 1;
+    }
+    let mut new = 0usize;
+    for u in after {
+        new += 1;
+        if u.sure {
+            continue;
+        }
+        match left.get_mut(&(u.place.as_str(), u.receiver)) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => unsure += 1,
+        }
+    }
+    new.saturating_sub(old + unsure)
+}
+
+/// Whether `f` is a Python file whose four versions all parse.
+fn readable(f: &FileAnalysis) -> bool {
+    f.lang == Language::Python && [BASE, OURS, THEIRS, MERGED].iter().all(|&v| f.tree_ok(v))
+}
+
+fn text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    src.get(node.byte_range())
+}
+
+/// The named children of `node` without comments.
+fn children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    node.named_children(&mut node.walk())
+        .filter(|c| c.kind() != "comment")
+        .collect()
+}
+
+/// The nodes around `node`, inside out.
+fn ancestors(node: Node) -> impl Iterator<Item = Node> {
+    std::iter::successors(node.parent(), |n| n.parent())
+}
+
+/// The statement `outer`, or the definition a `decorated_definition` wraps.
+fn undecorated(outer: Node) -> Node {
+    match outer.kind() {
+        "decorated_definition" => outer.child_by_field_name("definition").unwrap_or(outer),
+        _ => outer,
+    }
+}
+
+fn def_name<'a>(def: Node, src: &'a str) -> Option<&'a str> {
+    text(def.child_by_field_name("name")?, src)
+}
+
+/// The expressions of the decorators of `outer`, without the `@`.
+fn decorators<'a>(outer: Node, src: &'a str) -> Vec<&'a str> {
+    if outer.kind() != "decorated_definition" {
+        return Vec::new();
+    }
+    children(outer)
+        .into_iter()
+        .filter(|d| d.kind() == "decorator")
+        .map(|d| d.named_child(0).and_then(|e| text(e, src)).unwrap_or(""))
+        .collect()
+}
+
+/// The only top-level class called `class`, as (statement, definition), if
+/// nothing else in the file binds its name.
+fn find_class<'t>(root: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Node<'t>)> {
+    let (outer, def) = children(root)
+        .into_iter()
+        .map(|outer| (outer, undecorated(outer)))
+        .find(|(_, def)| def.kind() == "class_definition" && def_name(*def, src) == Some(class))?;
+    (bindings(root, class, src) == 1).then_some((outer, def))
+}
+
+/// The member `name` of `class` in the version with this `tree` and `src`;
+/// `None` when its kind is unsure.
+fn member(tree: &Tree, src: &str, class: &str, name: &str) -> Option<Member> {
+    if ["setattr", "__getattribute__", "__new__"]
+        .iter()
+        .any(|word| mentions(src, word))
+    {
+        return None;
+    }
+    let root = tree.root_node();
+    let (outer, def) = find_class(root, src, class)?;
+    if any_under(root, |n| n.kind() == "wildcard_import") {
+        return None;
+    }
+    let harmless = decorators(outer, src).iter().all(|d| {
+        let d = d.split('(').next().unwrap_or(d).trim();
+        matches!(d, "dataclass" | "dataclasses.dataclass")
+    });
+    let bases = def
+        .child_by_field_name("superclasses")
+        .map(children)
+        .unwrap_or_default();
+    let unsure_base = |b: &Node| {
+        matches!(
+            b.kind(),
+            "keyword_argument" | "list_splat" | "dictionary_splat"
+        ) || text(*b, src).map_or(true, |t| mentions(t, "Protocol"))
+    };
+    if !harmless || bases.iter().any(unsure_base) {
+        return None;
+    }
+
+    let mut found = None;
+    for stmt in children(def.child_by_field_name("body")?) {
+        let inner = undecorated(stmt);
+        if inner.kind() != "function_definition" {
+            if !is_string(stmt) && mentions(text(stmt, src)?, name) {
+                return None; // It may bind the name too.
+            }
+        } else if def_name(inner, src)? == name {
+            if found.replace((stmt, inner)).is_some() {
+                return None; // A `@size.setter`, or an overload.
+            }
+        } else if decorators(stmt, src).iter().any(|d| mentions(d, name)) {
+            return None;
+        }
+    }
+    let (stmt, function) = found?;
+    if is_stub(function) {
+        return None;
+    }
+    let mut property = false;
+    for d in decorators(stmt, src) {
+        let known = match d {
+            "override" | "typing.override" => continue,
+            "property" => bindings(root, "property", src) == 0,
+            "cached_property" => {
+                imports_from_functools(root, src) && bindings(root, "cached_property", src) == 1
+            }
+            "functools.cached_property" => {
+                imports_functools(root, src) && bindings(root, "functools", src) == 1
+            }
+            _ => false,
+        };
+        if !known || property {
+            return None;
+        }
+        property = true;
+    }
+    Some(Member {
+        property,
+        plain: property && returns_plain(root, function, src),
+        constructs: bases.iter().all(|b| text(*b, src) == Some("object")),
+        class: def.byte_range(),
+    })
+}
+
+/// Whether `stmt` is only a string, as a docstring is.
+fn is_string(stmt: Node) -> bool {
+    stmt.kind() == "expression_statement" && children(stmt).iter().all(|e| e.kind() == "string")
+}
+
+/// Whether `function` does nothing but raise, so that a subclass must
+/// define the real one.
+fn is_stub(function: Node) -> bool {
+    function.child_by_field_name("body").map_or(true, |body| {
+        children(body).into_iter().all(|s| {
+            matches!(s.kind(), "raise_statement" | "pass_statement")
+                || is_string(s)
+                || s.kind() == "expression_statement"
+                    && children(s).iter().all(|e| e.kind() == "ellipsis")
+        })
+    })
+}
+
+/// Whether a top-level `from functools import cached_property` binds that
+/// name.
+fn imports_from_functools(root: Node, src: &str) -> bool {
+    children(root).into_iter().any(|s| {
+        s.kind() == "import_from_statement"
+            && s.child_by_field_name("module_name")
+                .and_then(|m| text(m, src))
+                == Some("functools")
+            && s.children_by_field_name("name", &mut s.walk())
+                .any(|n| text(n, src) == Some("cached_property"))
+    })
+}
+
+/// Whether a top-level `import functools` binds that name.
+fn imports_functools(root: Node, src: &str) -> bool {
+    children(root).into_iter().any(|s| {
+        s.kind() == "import_statement"
+            && s.children_by_field_name("name", &mut s.walk())
+                .any(|n| text(n, src) == Some("functools"))
+    })
+}
+
+/// Whether what `function` returns surely can't be called.
+fn returns_plain(root: Node, function: Node, src: &str) -> bool {
+    // `async def`: the property gives a coroutine.
+    if function.child(0).is_some_and(|c| c.kind() == "async") {
+        return false;
+    }
+    if let Some(annotation) = function.child_by_field_name("return_type") {
+        return plain_type(root, annotation, src);
+    }
+    let Some(body) = function.child_by_field_name("body") else {
+        return false;
+    };
+    let mut returns = 0;
+    let mut todo = vec![body];
+    while let Some(n) = todo.pop() {
+        match n.kind() {
+            "function_definition" | "class_definition" | "lambda" => {}
+            "return_statement" => {
+                returns += 1;
+                if !children(n).into_iter().all(plain_value) {
+                    return false;
+                }
+            }
+            _ => todo.extend(children(n)),
+        }
+    }
+    returns > 0
+}
+
+/// Whether the annotation `node` only names builtin types whose values can't
+/// be called.
+fn plain_type(root: Node, node: Node, src: &str) -> bool {
+    let mut todo = vec![node];
+    while let Some(n) = todo.pop() {
+        match n.kind() {
+            "none" => {}
+            "identifier" => {
+                let Some(name) = text(n, src) else {
+                    return false;
+                };
+                let builtin = matches!(
+                    name,
+                    "int" | "str" | "bool" | "float" | "bytes" | "list" | "dict" | "set" | "tuple"
+                );
+                if !builtin || bindings(root, name, src) > 0 {
+                    return false;
+                }
+            }
+            "type" | "union_type" => todo.extend(children(n)),
+            // `list[T]`: whatever `T` is, a list can't be called.
+            "generic_type" => match children(n).first() {
+                Some(outer) => todo.push(*outer),
+                None => return false,
+            },
+            "subscript" => match n.child_by_field_name("value") {
+                Some(outer) => todo.push(outer),
+                None => return false,
+            },
+            "binary_operator" if operator(n) == Some("|") => todo.extend(children(n)),
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn operator(node: Node<'_>) -> Option<&'static str> {
+    node.child_by_field_name("operator").map(|o| o.kind())
+}
+
+/// Whether the expression `node` surely gives a value that can't be called.
+fn plain_value(node: Node) -> bool {
+    let mut todo = vec![node];
+    while let Some(n) = todo.pop() {
+        match n.kind() {
+            "integer"
+            | "float"
+            | "string"
+            | "concatenated_string"
+            | "true"
+            | "false"
+            | "none"
+            | "list"
+            | "dictionary"
+            | "set"
+            | "tuple"
+            | "expression_list"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+            | "generator_expression"
+            | "comparison_operator"
+            | "not_operator" => {}
+            "parenthesized_expression"
+            | "binary_operator"
+            | "unary_operator"
+            | "boolean_operator" => todo.extend(children(n)),
+            "conditional_expression" => match children(n).as_slice() {
+                [then, _, other] => todo.extend([*then, *other]),
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The uses in version `v` of `f` that don't fit what the member became, on
+/// any receiver, in order. `None` when the version can't be read.
+fn uses<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    changed: &Changed<'_, 'a>,
+) -> Option<Vec<Use<'a>>> {
+    let src = f.src[v];
+    if !mentions(src, changed.name) {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v)?;
+    let root = tree.root_node();
+    let mut star = false;
+    let mut found = Vec::new();
+    walk(&tree, |n| {
+        star |= n.kind() == "wildcard_import";
+        if n.kind() == "attribute"
+            && n.child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+                == Some(changed.name)
+            && misused(n, changed.property)
+        {
+            found.push(n);
+        }
+    });
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    // Without a scope no receiver is sure.
+    let expected_to_fail = mentions(src, "pytestmark") && mentions(src, "xfail");
+    let mut scope =
+        if star || expected_to_fail || mentions(src, "setattr") || mentions(src, "patch") {
+            None
+        } else {
+            Scope::new(files, f, v, root, changed)
+        };
+    let mut out = Vec::new();
+    for n in found {
+        let object = n.child_by_field_name("object")?;
+        let sure = scope.as_mut().is_some_and(|s| s.is_instance(object)) && !guarded(n, src);
+        out.push(Use {
+            place: place(n, src),
+            receiver: text(object, src)?,
+            sure,
+        });
+    }
+    Some(out)
+}
+
+/// The names of the functions and classes around `node`.
+fn place(node: Node, src: &str) -> String {
+    let mut out = String::new();
+    for n in ancestors(node) {
+        if matches!(n.kind(), "function_definition" | "class_definition") {
+            out.push_str(def_name(n, src).unwrap_or(""));
+            out.push('.');
+        }
+    }
+    out
+}
+
+/// Whether the `attribute` node calls a property, or (if the member is not
+/// one now) reads a method as if it was one.
+fn misused(attribute: Node, property: bool) -> bool {
+    let Some(parent) = attribute.parent() else {
+        return false;
+    };
+    let called = parent.kind() == "call"
+        && parent
+            .child_by_field_name("function")
+            .is_some_and(|c| c.id() == attribute.id());
+    if property {
+        return called;
+    }
+    // A bare `k.size` statement does nothing either way.
+    !called && !is_target(attribute) && parent.kind() != "expression_statement"
+}
+
+/// What `f` calls the class of `changed`: `None` if it doesn't import it, or
+/// when that name may mean something else.
+fn imported_as<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    root: Node,
+    changed: &Changed<'_, 'a>,
+) -> Option<&'a str> {
+    let src = f.src[v];
+    if !mentions(src, changed.class) {
+        return None;
+    }
+    let mut locals = Vec::new();
+    for stmt in children(root) {
+        if stmt.kind() != "import_from_statement" {
+            continue;
+        }
+        let Some(module) = stmt.child_by_field_name("module_name") else {
+            continue;
+        };
+        for name in stmt.children_by_field_name("name", &mut stmt.walk()) {
+            let (original, local) = match name.kind() {
+                "aliased_import" => (
+                    name.child_by_field_name("name")?,
+                    name.child_by_field_name("alias")?,
+                ),
+                _ => (name, name),
+            };
+            if text(original, src) == Some(changed.class)
+                && reaches(files, f, changed.home, v, module)
+            {
+                locals.push(text(local, src)?);
+            }
+        }
+    }
+    match locals.as_slice() {
+        [local] if bindings(root, local, src) == 1 => Some(local),
+        _ => None,
+    }
+}
+
+/// Whether `module`, the name of a module that `f` imports, is `home` in
+/// version `v` and no other file of the merge.
+fn reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// What the names in one version of a file mean.
+struct Scope<'t, 'a> {
+    src: &'a str,
+    /// What the file calls the class.
+    local: &'a str,
+    /// The class itself, in its own file.
+    class: Option<Node<'t>>,
+    constructs: bool,
+    /// [`holds_instance`](Self::holds_instance) by function and name.
+    known: HashMap<(usize, &'a str), bool>,
+}
+
+impl<'t, 'a> Scope<'t, 'a> {
+    /// The scope of version `v` of `f`; `None` when it can't name the class.
+    fn new(
+        files: &[FileAnalysis<'a>],
+        f: &FileAnalysis<'a>,
+        v: usize,
+        root: Node<'t>,
+        changed: &Changed<'_, 'a>,
+    ) -> Option<Self> {
+        let src = f.src[v];
+        let (local, class) = if std::ptr::eq(f, changed.home) {
+            let (_, class) = find_class(root, src, changed.class)?;
+            (changed.class, Some(class))
+        } else {
+            (imported_as(files, f, v, root, changed)?, None)
+        };
+        Some(Scope {
+            src,
+            local,
+            class,
+            constructs: changed.constructs[v],
+            known: HashMap::new(),
+        })
+    }
+
+    /// Whether the expression `object` surely is an instance of the class.
+    fn is_instance(&mut self, object: Node<'t>) -> bool {
+        if object.kind() != "identifier" {
+            return false;
+        }
+        let Some(name) = text(object, self.src) else {
+            return false;
+        };
+        let Some(function) = nearest_function(object) else {
+            return false;
+        };
+        // Not in a default value or an annotation, which run outside.
+        let inside = function.child_by_field_name("body").is_some_and(|b| {
+            b.start_byte() <= object.start_byte() && object.end_byte() <= b.end_byte()
+        });
+        if !inside {
+            return false;
+        }
+        if let Some(&known) = self.known.get(&(function.id(), name)) {
+            return known;
+        }
+        let holds = self.holds_instance(function, name);
+        self.known.insert((function.id(), name), holds);
+        holds
+    }
+
+    /// Whether the one binding of `name` in `function` makes it an instance.
+    fn holds_instance(&self, function: Node, name: &str) -> bool {
+        let src = self.src;
+        let mut binding = None;
+        let several = any_under(function, |n| {
+            n.kind() == "identifier"
+                && text(n, src) == Some(name)
+                && binds(n)
+                && binding.replace(n).is_some()
+        });
+        let (false, Some(binding)) = (several, binding) else {
+            return false;
+        };
+        let Some(parent) = binding.parent() else {
+            return false;
+        };
+        let own_parameter = |p: Node| {
+            p.parent().map(|n| n.id()) == function.child_by_field_name("parameters").map(|n| n.id())
+        };
+        match parent.kind() {
+            "typed_parameter" | "typed_default_parameter" if own_parameter(parent) => {
+                parent.child_by_field_name("type").is_some_and(|t| {
+                    matches!(children(t).as_slice(), [only] if only.kind() == "identifier")
+                        && text(t, src) == Some(self.local)
+                })
+            }
+            "parameters" if own_parameter(binding) => {
+                children(parent).first().map(|p| p.id()) == Some(binding.id())
+                    && self.is_method(function)
+            }
+            "assignment" => {
+                self.constructs
+                    && parent
+                        .parent()
+                        .is_some_and(|s| s.kind() == "expression_statement")
+                    && ancestors(parent)
+                        .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+                        .is_some_and(|n| n.id() == function.id())
+                    && parent.child_by_field_name("right").is_some_and(|r| {
+                        r.kind() == "call"
+                            && r.child_by_field_name("function")
+                                .is_some_and(|c| text(c, src) == Some(self.local))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `function` is a method of the class that gets the instance.
+    fn is_method(&self, function: Node) -> bool {
+        let Some(class) = self.class else {
+            return false;
+        };
+        let outer = match function.parent() {
+            Some(p) if p.kind() == "decorated_definition" => p,
+            _ => function,
+        };
+        outer.parent().map(|b| b.id()) == class.child_by_field_name("body").map(|b| b.id())
+            && decorators(outer, self.src)
+                .iter()
+                .all(|d| matches!(*d, "property"))
+            // Class methods without a decorator.
+            && !matches!(
+                def_name(function, self.src),
+                None | Some("__init_subclass__" | "__class_getitem__")
+            )
+    }
+}
+
+fn nearest_function(node: Node) -> Option<Node> {
+    // `Node::parent` ties the result to the tree, not to `node`.
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        if parent.kind() == "function_definition" {
+            return Some(parent);
+        }
+        at = parent;
+    }
+    None
+}
+
+/// Whether the code around `node` expects that the use may fail, or tests
+/// what it got.
+fn guarded(node: Node, src: &str) -> bool {
+    let names = |n: Node, words: &[&str]| {
+        text(n, src).map_or(true, |t| words.iter().any(|w| mentions(t, w)))
+    };
+    ancestors(node).any(|n| match n.kind() {
+        "try_statement" => children(n)
+            .iter()
+            .any(|c| matches!(c.kind(), "except_clause" | "except_group_clause")),
+        // Also `assertRaises` and `assertRaisesRegex`.
+        "with_statement" => text(n, src).map_or(true, |t| {
+            ["raises", "Raises", "suppress"]
+                .iter()
+                .any(|w| t.contains(w))
+        }),
+        // It may be what `assertRaises` calls, or never run.
+        "lambda" => true,
+        "decorated_definition" => children(n)
+            .into_iter()
+            .filter(|d| d.kind() == "decorator")
+            .any(|d| {
+                text(d, src).map_or(true, |t| {
+                    ["xfail", "aises", "expectedFailure"]
+                        .iter()
+                        .any(|w| t.contains(w))
+                })
+            }),
+        "function_definition" => {
+            names(
+                n,
+                &["callable", "hasattr", "getattr", "isinstance", "issubclass"],
+            ) || text(n, src).map_or(true, |t| t.contains("type("))
+        }
+        _ => false,
+    })
+}
+
+/// Whether the merged text of `f` may assign to an attribute called `name`.
+fn may_store(f: &FileAnalysis, name: &str) -> bool {
+    let src = f.src[MERGED];
+    if f.lang != Language::Python || !mentions(src, name) {
+        return false;
+    }
+    if ["setattr", "patch", "__dict__"]
+        .iter()
+        .any(|word| mentions(src, word))
+    {
+        return true;
+    }
+    let Some(tree) = f.tree(MERGED).filter(|_| f.tree_ok(MERGED)) else {
+        return true;
+    };
+    any_under(tree.root_node(), |n| {
+        n.kind() == "attribute"
+            && n.child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+                == Some(name)
+            && is_target(n)
+    })
+}
+
+/// Whether a subclass of `owner` (the class at `class` of `home`) in the
+/// merged files may override its member `name`: some class lists `owner` as a
+/// base, and some other class binds `name`, not necessarily the same one
+/// (`class E(Mixin, D)`).
+fn overridden<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    class: &Range<usize>,
+    owner: &str,
+    name: &str,
+) -> bool {
+    let mut subclassed = false;
+    let mut bound = false;
+    for f in files.iter().filter(|f| f.lang == Language::Python) {
+        let src = f.src[MERGED];
+        if !mentions(src, owner) && !mentions(src, name) {
+            continue;
+        }
+        let Some(tree) = f.tree(MERGED).filter(|_| f.tree_ok(MERGED)) else {
+            return true;
+        };
+        walk(&tree, |n| match n.kind() {
+            "class_definition" => {
+                subclassed |= n
+                    .child_by_field_name("superclasses")
+                    .and_then(|b| text(b, src))
+                    .is_some_and(|b| mentions(b, owner));
+                let itself = std::ptr::eq(f, home) && n.byte_range() == *class;
+                bound |= !itself && may_define(n, src, name);
+            }
+            // A subclass may list it under the other name.
+            "aliased_import" => {
+                subclassed |= text(n, src).is_some_and(|t| mentions(t, owner));
+            }
+            _ => {}
+        });
+    }
+    subclassed && bound
+}
+
+/// Whether a statement in the body of `class` may bind `name`.
+fn may_define(class: Node, src: &str, name: &str) -> bool {
+    class.child_by_field_name("body").map_or(true, |body| {
+        children(body).into_iter().any(|stmt| {
+            let def = undecorated(stmt);
+            if def.kind() == "function_definition" {
+                def_name(def, src) == Some(name)
+            } else {
+                !is_string(stmt) && text(stmt, src).map_or(true, |t| mentions(t, name))
+            }
+        })
+    })
+}
+
+/// How often `name` is bound under `root`, in any scope.
+fn bindings(root: Node, name: &str, src: &str) -> usize {
+    let mut count = 0;
+    any_under(root, |n| {
+        if n.kind() == "identifier" && text(n, src) == Some(name) && binds(n) {
+            count += 1;
+        }
+        false
+    });
+    count
+}
+
+/// Whether `found` holds for `node` or a node under it.
+fn any_under<'t>(node: Node<'t>, mut found: impl FnMut(Node<'t>) -> bool) -> bool {
+    let mut c = node.walk();
+    loop {
+        if found(c.node()) {
+            return true;
+        }
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether a statement assigns to `node` or deletes it.
+fn is_target(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "expression_list"
+            | "tuple"
+            | "list"
+            | "parenthesized_expression" => at = parent,
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                return parent
+                    .child_by_field_name("left")
+                    .is_some_and(|left| left.id() == at.id());
+            }
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the `identifier` node `name` is bound there: by a statement, as a
+/// parameter, by a pattern or as a type parameter. In doubt, it is.
+fn binds(name: Node) -> bool {
+    let Some(parent) = name.parent() else {
+        return true;
+    };
+    let is = |n: Option<Node>| n.is_some_and(|n| n.id() == name.id());
+    match parent.kind() {
+        // Imports and `case` patterns.
+        "dotted_name" | "aliased_import" | "splat_pattern" => true,
+        "global_statement" | "nonlocal_statement" => true,
+        "parameters" | "lambda_parameters" | "typed_parameter" => true,
+        "list_splat_pattern" | "dictionary_splat_pattern" => true,
+        "tuple_pattern" | "list_pattern" | "pattern_list" => true,
+        "default_parameter"
+        | "typed_default_parameter"
+        | "named_expression"
+        | "function_definition"
+        | "class_definition" => is(parent.child_by_field_name("name")),
+        // `case .. as k`; for `with k as x`, `x` is an `as_pattern_target`.
+        "as_pattern" => !is(parent.named_child(0)),
+        "splat_type" | "constrained_type" => true,
+        "type" => parent.parent().is_some_and(|p| match p.kind() {
+            "constrained_type" => true,
+            "type_alias_statement" => p
+                .child_by_field_name("left")
+                .is_some_and(|l| l.id() == parent.id()),
+            // Also the `[K]` of `list[K]`, which binds nothing.
+            "type_parameter" => p
+                .parent()
+                .is_some_and(|d| matches!(d.kind(), "function_definition" | "class_definition")),
+            _ => false,
+        }),
+        _ => is_target(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    const USER: &str = "from a import K\n\n\ndef use(k: K):\n    return k.size()\n";
+
+    /// The most source bytes re-parsed at once by [`run`] when `a.py` went
+    /// from `old` to `new`, `b.py` from `before` to [`USER`] on the other side
+    /// and every tree was dropped, and its findings.
+    fn cost(old: &str, new: &str, before: &str) -> (usize, usize) {
+        let a = ("a.py", old, new, old, new);
+        let b = ("b.py", before, before, USER, USER);
+        let files: Vec<_> = [a, b]
+            .into_iter()
+            .map(|(path, base, ours, theirs, merged)| {
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).expect("it parses")
+            })
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (peak, out.len())
+    }
+
+    #[test]
+    fn reads_no_tree_without_a_change_of_kind() {
+        let method = "class K:\n    def size(self):\n        return 1\n";
+        let property = "class K:\n    @property\n    def size(self):\n        return 1\n";
+        assert_eq!(cost(method, &method.replace('1', "2"), ""), (0, 0));
+        assert_eq!(cost(property, &property.replace('1', "2"), ""), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost(method, property, USER), (0, 0));
+        // One tree at a time when there is one.
+        assert_eq!(cost(method, property, ""), (property.len(), 1));
+    }
+}
