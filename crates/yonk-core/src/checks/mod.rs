@@ -176,6 +176,7 @@ mod tests;
 mod unsafe_rust;
 mod unused_import_go;
 mod visibility_rust;
+mod workflow_needs;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -526,6 +527,7 @@ fn check_merge_budget(
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
+    workflow_needs::removed_needs(files, &mut out);
     out.sort();
     out.dedup();
     out
