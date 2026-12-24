@@ -84,7 +84,7 @@ fn positives() -> Vec<(&'static str, Vec<File<'static>>, &'static str, &'static 
     let abstract_ = "`K` abstract";
     let private = "the constructor of `K` private";
     let one = "`new K()`";
-    vec![
+    let mut out = vec![
         (
             "class became abstract",
             vec![MADE_ABSTRACT, used("b.ts", "", USE)],
@@ -190,7 +190,9 @@ fn positives() -> Vec<(&'static str, Vec<File<'static>>, &'static str, &'static 
             abstract_,
             one,
         ),
-    ]
+    ];
+    out.extend(default_positives());
+    out
 }
 
 #[test]
@@ -410,5 +412,259 @@ fn a_private_constructor_with_new_parameters_is_reported_once() {
         let files = [broke("k.ts", PUBLIC, private), used("b.ts", "", USE)];
         let found = findings("new parameters", &files, side);
         assert_eq!(found.len(), 1, "{found:#?}");
+    }
+}
+
+const DEFAULT_OPEN: &str = "export default class K {\n  constructor() {}\n}\n";
+const DEFAULT_ABSTRACT: &str = "export default abstract class K {\n  constructor() {}\n}\n";
+const DEFAULT_PRIVATE: &str = "export default class K {\n  private constructor() {}\n}\n";
+const DEFAULT_USE: &str = "import K from \"./k\";\n\nexport const k = new K();\n";
+/// The default class of `k.ts` made abstract.
+const DEFAULT_MADE_ABSTRACT: File = broke("k.ts", DEFAULT_OPEN, DEFAULT_ABSTRACT);
+/// The default class of `k.ts` given a private constructor.
+const DEFAULT_MADE_PRIVATE: File = broke("k.ts", DEFAULT_OPEN, DEFAULT_PRIVATE);
+
+/// The merges of bead yonk-1lp83.63: `new K()` through a default import.
+fn default_positives(
+) -> Vec<(&'static str, Vec<File<'static>>, &'static str, &'static str, &'static str)> {
+    let abstract_ = "`K` abstract";
+    let private = "the constructor of `K` private";
+    let mut out = Vec::new();
+    for (name, home, change) in [
+        ("default class made abstract", DEFAULT_MADE_ABSTRACT, abstract_),
+        ("default class made private", DEFAULT_MADE_PRIVATE, private),
+        (
+            "default export statement",
+            broke(
+                "k.ts",
+                "class K {}\n\nexport default K;\n",
+                "abstract class K {}\n\nexport default K;\n",
+            ),
+            abstract_,
+        ),
+        (
+            "default in an export clause",
+            broke(
+                "k.ts",
+                "class K {}\n\nexport { K as default };\n",
+                "abstract class K {}\n\nexport { K as default };\n",
+            ),
+            abstract_,
+        ),
+    ] {
+        out.push((name, vec![home, used("b.ts", "", DEFAULT_USE)], "b.ts", change, "`new K()`"));
+    }
+    for (name, user) in [
+        (
+            "default import under another name",
+            "import L from \"./k\";\n\nexport const k = new L();\n",
+        ),
+        (
+            "default as a specifier",
+            "import { default as L } from \"./k\";\n\nexport const k = new L();\n",
+        ),
+        (
+            "default import beside a named one",
+            "import K, { other } from \"./k\";\n\nexport const k = new K();\n",
+        ),
+    ] {
+        out.push((
+            name,
+            vec![DEFAULT_MADE_ABSTRACT, used("b.ts", "", user)],
+            "b.ts",
+            abstract_,
+            "`new K()`",
+        ));
+    }
+    out
+}
+
+/// The smallest case of bead yonk-1lp83.63, as it is written there.
+#[test]
+fn reports_the_bead_s_default_import() {
+    let base = "export default class S {\n  constructor() {}\n  static make() {\n    return new S();\n  }\n}\n";
+    let private = base.replace("constructor", "private constructor");
+    let user = "import S from './a';\nexport const u = new S();\n";
+    let files = [
+        broke("a.ts", base, &private),
+        used("u.ts", "export const u = 0;\n", user),
+    ];
+    for (side, by, other) in SIDES {
+        let want = Finding {
+            path: Some("u.ts".to_string()),
+            kind: FindingKind::MissingField, // `yonk check` exits 2 on it.
+            symbol: "S".to_string(),
+            side: Some(side),
+            message: format!("{by} made the constructor of `S` private, but {other} added `new S()`"),
+        };
+        assert_eq!(findings("bead", &files, side), [want], "{side:?}");
+    }
+}
+
+#[test]
+fn a_default_import_that_may_be_another_class_is_silent() {
+    let with = |rest: &str| format!("{DEFAULT_USE}\n{rest}");
+    for (name, user) in [
+        ("other module", DEFAULT_USE.replace("./k", "./other")),
+        ("package", DEFAULT_USE.replace("./k", "k")),
+        ("parameter", with("export function f(K: any) {\n  return new K();\n}\n")),
+        ("arrow parameter", with("export const f = (K) => new K();\n")),
+        (
+            "variable",
+            with("export function f(o: any) {\n  const K = o;\n  return new K();\n}\n"),
+        ),
+        (
+            "destructured",
+            with("export function f(o: any) {\n  const { K } = o;\n  return new K();\n}\n"),
+        ),
+        (
+            "local class",
+            with("export function f() {\n  class K {}\n  return new K();\n}\n"),
+        ),
+        ("bound by a named import", format!("import {{ K }} from \"./other\";\n{DEFAULT_USE}")),
+        (
+            "bound by an aliased import",
+            format!("import {{ M as K }} from \"./other\";\n{DEFAULT_USE}"),
+        ),
+        ("bound by a default import", format!("import K from \"./other\";\n{DEFAULT_USE}")),
+        ("import type", DEFAULT_USE.replace("import K", "import type K")),
+        ("ts-ignore", DEFAULT_USE.replace("export", "// @ts-ignore\nexport")),
+        (
+            "ts-ignore, under another name",
+            "import L from \"./k\";\n\n// @ts-ignore\nexport const k = new L();\n".to_string(),
+        ),
+        ("namespace import", DEFAULT_USE.replace("import K", "import * as K")),
+        ("named import of a default", DEFAULT_USE.replace("import K", "import { K }")),
+    ] {
+        for home in [DEFAULT_MADE_ABSTRACT, DEFAULT_MADE_PRIVATE] {
+            assert_silent(name, &[home, used("b.ts", "", &user)]);
+        }
+    }
+    for home in [DEFAULT_MADE_ABSTRACT, DEFAULT_MADE_PRIVATE] {
+        assert_silent("JavaScript", &[home, used("b.js", "", DEFAULT_USE)]);
+        assert_silent(
+            "two files the import may name",
+            &[
+                home,
+                used("k/index.ts", "", "export default class K {}\n"),
+                used("b.ts", "", DEFAULT_USE),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_default_private_class_in_itself_is_silent() {
+    let class = |modifier: &str, make: &str| {
+        format!("export default class K {{\n  {modifier}constructor() {{}}\n  a = 1;\n{make}}}\n")
+    };
+    let make = "  static make() {\n    return new K();\n  }\n";
+    assert_silent(
+        "static method",
+        &[[
+            "k.ts",
+            &class("", ""),
+            &class("private ", ""),
+            &class("", make),
+            &class("private ", make),
+        ]],
+    );
+}
+
+#[test]
+fn a_default_that_is_another_class_is_silent() {
+    let t = "export default class T {}\n";
+    let (open, closed) = (format!("{t}{OPEN}"), format!("{t}{ABSTRACT}"));
+    let user = "import T from \"./k\";\n\nexport const k = new T();\n";
+    for user in [user, DEFAULT_USE] {
+        assert_silent(
+            "the default is `T`",
+            &[broke("k.ts", &open, &closed), used("b.ts", "", user)],
+        );
+        // The other side's `new` was of `T`.
+        assert_silent(
+            "the default moves from `T` to `K`",
+            &[
+                broke(
+                    "k.ts",
+                    "class T {}\nclass K {}\n\nexport default T;\n",
+                    "class T {}\nabstract class K {}\n\nexport default K;\n",
+                ),
+                used("b.ts", "", user),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_default_import_that_was_already_broken_is_silent() {
+    assert_silent(
+        "abstract in base",
+        &[
+            broke("k.ts", DEFAULT_ABSTRACT, &DEFAULT_ABSTRACT.replace("{}", "{ go(); }")),
+            used("b.ts", "", DEFAULT_USE),
+        ],
+    );
+    assert_silent(
+        "abstract on both sides",
+        &[
+            ["k.ts", DEFAULT_OPEN, DEFAULT_ABSTRACT, DEFAULT_ABSTRACT, DEFAULT_ABSTRACT],
+            used("b.ts", "", DEFAULT_USE),
+        ],
+    );
+    let more = format!("{DEFAULT_USE}export const more = 1;\n");
+    assert_silent(
+        "the `new` is in base",
+        &[DEFAULT_MADE_ABSTRACT, used("b.ts", DEFAULT_USE, &more)],
+    );
+    let renamed = "import L from \"./k\";\n\nexport const k = new L();\n";
+    assert_silent(
+        "the `new` only moved",
+        &[
+            DEFAULT_MADE_ABSTRACT,
+            used("b.ts", DEFAULT_USE, "export const b = 1;\n"),
+            used("c.ts", "", renamed),
+        ],
+    );
+    assert_silent(
+        "only the import changed",
+        &[
+            broke(
+                "k.ts",
+                &format!("{OPEN}\nexport default K;\n"),
+                &format!("{ABSTRACT}\nexport default K;\n"),
+            ),
+            used("b.ts", DEFAULT_USE, USE),
+        ],
+    );
+}
+
+/// A file that turns off type errors but has nothing to do with the class.
+#[test]
+fn an_unrelated_silenced_file_hides_nothing() {
+    let x = "import X from \"./x\";\n\n// @ts-ignore\nexport const x = new X();\n";
+    let more = format!("{x}export const y = 1;\n");
+    let files = [
+        DEFAULT_MADE_ABSTRACT,
+        used("a.ts", x, &more),
+        used("b.ts", "", DEFAULT_USE),
+    ];
+    for (side, _, _) in SIDES {
+        let found = findings("unrelated", &files, side);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].path.as_deref(), Some("b.ts"));
+    }
+}
+
+/// As for a named import, whatever the default is called there.
+#[test]
+fn a_default_private_constructor_with_new_parameters_is_reported_once() {
+    let private = "export default class K {\n  private constructor(a: number) {}\n}\n";
+    for user in [DEFAULT_USE, "import L from \"./k\";\n\nexport const k = new L();\n"] {
+        for (side, _, _) in SIDES {
+            let files = [broke("k.ts", DEFAULT_OPEN, private), used("b.ts", "", user)];
+            let found = findings("new parameters", &files, side);
+            assert_eq!(found.len(), 1, "{found:#?}");
+        }
     }
 }
