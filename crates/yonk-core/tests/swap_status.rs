@@ -395,3 +395,63 @@ fn an_edited_copy_of_a_deleted_blocks_member_conflicts() {
         }
     }
 }
+
+/// The same when the edit leaves the bodies no word in common, right beside
+/// an empty block: git conflicts, and the delete must not be dropped.
+#[test]
+fn a_rewritten_copy_of_a_deleted_blocks_member_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            for new in ["newApi();", "newApi();\n    log(done);"] {
+                let c = lang.container;
+                let with = |k: &str, call: &str| {
+                    let file = c(k, &["m1"]);
+                    assert!(file.contains("run(m1_b);"), "{file}");
+                    file.replace("run(m1_b);", call)
+                };
+                let empty = c("K1", &[]);
+                let base = [&*empty, &with("K2", "oldApi();")].join(sep);
+                assert_conflict(lang.path, [&base, &empty, &with("b1", new)]);
+            }
+        }
+    }
+}
+
+/// The same with the shared code on the member's header line only.
+#[test]
+fn a_rewritten_copy_with_its_code_on_the_header_line_conflicts() {
+    // A container's opener, and the member's header line and closer.
+    for (path, open, header, close) in [
+        ("x.ts", "class", "total = (rows) => sum(rows,", ");"),
+        ("x.ts", "class", "flush(queue: Job[]): void { start(queue,", "); }"),
+        ("X.java", "class", "int total(int rows) { return sum(rows,", "); }"),
+        ("x.rs", "impl", "fn total(rows: u8) -> u8 { sum(rows,", ") }"),
+    ] {
+        for sep in SEPS {
+            let with = |k: &str, arg: &str| {
+                format!("{open} {k} {{\n  {header}\n    {arg}\n  {close}\n}}\n")
+            };
+            let empty = format!("{open} K1 {{\n}}\n");
+            let base = [&*empty, &with("K2", "0")].join(sep);
+            assert_conflict(path, [&base, &empty, &with("b1", "1")]);
+        }
+    }
+}
+
+/// Both sides replace one block, each with a new one: git conflicts, so the
+/// members of neither are taken as unrelated additions.
+#[test]
+fn a_block_both_sides_replaced_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let empty = c("K1", &[]);
+            for old in [&[][..], &["m1"]] {
+                let base = [&*empty, &c("K2", old)].join(sep);
+                let a = [&*empty, &c("a1", &["a2"])].join(sep);
+                let b = [&*empty, &c("b1", &["b2"])].join(sep);
+                assert_conflict(lang.path, [&base, &a, &b]);
+            }
+        }
+    }
+}

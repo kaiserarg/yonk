@@ -89,6 +89,7 @@ use crate::validate::blocks_kept;
 use crate::validate::loose_lines_conserved;
 use crate::validate::{self, loose_lines, Inputs};
 use crate::{Entity, EntityKind, Language};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -649,7 +650,7 @@ fn entity_merge(
             lang, changes, units, src, parses, &opts.line,
         ));
         if nested {
-            mixed.extend(replaced_members(changes, units, src));
+            mixed.extend(replaced_members(changes, units, src, &opts.line));
         }
         mixed
     };
@@ -1387,11 +1388,17 @@ fn renamed_containers<'a>(
 /// or replaced their container (the matcher pairs both alike):
 /// - an edited copy of a member the other side deleted, in a new container, or
 ///   any member when the other side deleted the container it was renamed from
-///   (a member of the same name is only evidence of that rename if it
-///   [`may_be_copy`]);
+///   (a member of the same name is evidence of that rename, unless it can't be
+///   a copy, see [`may_be_copy`], and git merges the file clean);
 /// - a member added to a container the other side replaced: nothing of base's
-///   is left in the new one, so the member has no place there.
-fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Sources) -> Vec<usize> {
+///   is left in the new one, so the member has no place there (unless both
+///   sides replaced it, each with a new one, and git merges the file clean).
+fn replaced_members(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    opts: &line::MergeOptions,
+) -> Vec<usize> {
     let texts = [src.base, src.ours, src.theirs];
     let at = |c: &EntityChange, side: usize| match side {
         0 => c.base,
@@ -1404,6 +1411,16 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
     let member = |e: &Entity| -> Option<(String, String)> {
         let (scope, name) = family(&e.name).rsplit_once('.')?;
         (e.kind == EntityKind::Method).then(|| (scope.to_owned(), name.to_owned()))
+    };
+    // An edit can also replace every word of a body, so unlike bodies only
+    // count where git has no conflict to lose. Run at most once, if needed.
+    let git = OnceCell::new();
+    let git_is_clean = || {
+        *git.get_or_init(|| {
+            let Sources { base, ours, theirs } = src;
+            let lm = line_merge(base, ours, theirs, opts);
+            git_clean(lm, base, ours, theirs, opts).is_some()
+        })
     };
     // The side that renamed the container; base's, that side's and the other
     // side's name for it; whether it was replaced; and the other containers
@@ -1450,6 +1467,7 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
                     .any(|e| {
                         was.zip(texts[side].get(e.span.clone()))
                             .map_or(true, |(was, now)| may_be_copy(was, now))
+                            || !git_is_clean()
                     })
             };
             let mut sources: Vec<String> = units[0]
@@ -1459,7 +1477,12 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
                 .map(|(_, (scope, _))| scope)
                 .collect();
             sources.dedup();
-            renamed.push((side, was, now, other, bare && !kept(), sources));
+            // The other side dropped the container too, for a new one of its
+            // own: its members there were never added to base's, so they only
+            // clash where git conflicts as well.
+            let both_new = || !has(3 - side, was) && !has(0, other) && git_is_clean();
+            let replaced = bare && !kept() && !both_new();
+            renamed.push((side, was, now, other, replaced, sources));
         }
     }
     if renamed.is_empty() {
@@ -1500,7 +1523,8 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Source
 /// Whether the member `now` may be an edited copy of the same-named `was`:
 /// their bodies (all code after the first line, the header) share a word.
 /// An edit can leave no whole line alike, so one word is enough, and a body
-/// without any words can't rule a copy out.
+/// without any words can't rule a copy out. False is no proof: an edit can
+/// change the only word of a short body, so the caller needs more evidence.
 fn may_be_copy(was: &str, now: &str) -> bool {
     fn words(text: &str) -> HashSet<&str> {
         text.lines()
@@ -10852,6 +10876,38 @@ function defineGetter(obj, name, getter) {
                             let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
                             assert_eq!(check(&case).unwrap(), (false, false), "{case:?}");
                         }
+                    }
+                }
+            }
+
+            /// Both sides delete a container and add an unrelated one: neither
+            /// is the other's replacement, so its members stay clean. Found
+            /// by random seeds of `empty_containers_merge_like_git`.
+            #[test]
+            fn new_containers_beside_one_both_deleted_merge_like_git() {
+                const KEEP: (u8, u8) = (0, 0);
+                const DELETE: (u8, u8) = (4, 0);
+                let (func, empty, full) = ((0, false), (1, false), (3, false));
+                let cases: [Case; 2] = [
+                    (
+                        Lang::Ts,
+                        false,
+                        vec![func, func, func, full],
+                        vec![KEEP, (7, 1), KEEP, DELETE],
+                        vec![(7, 176), KEEP, (9, 0), DELETE],
+                    ),
+                    (
+                        Lang::Java,
+                        false,
+                        vec![func, empty, full, func, func],
+                        vec![KEEP, KEEP, DELETE, KEEP, (6, 0)],
+                        vec![KEEP, KEEP, DELETE, (9, 0), (7, 98)],
+                    ),
+                ];
+                for (lang, blank, kinds, a, b) in cases {
+                    for (o, t) in [(&a, &b), (&b, &a)] {
+                        let case = (lang, blank, kinds.clone(), o.clone(), t.clone());
+                        assert_eq!(check(&case).unwrap(), (true, true), "{case:?}");
                     }
                 }
             }
