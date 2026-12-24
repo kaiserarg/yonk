@@ -23,14 +23,17 @@
 //! laid out as above, a member that shares its line with another, a key
 //! with a backslash escape, duplicate keys) is [`Structured::Unsupported`],
 //! and the line merge runs instead. The merged text is parsed again; if it
-//! no longer parses, its top-level keys are not the merged ones, or a
-//! comment shows up more often than on either side, the merge is a
+//! no longer parses, its top-level keys are not the merged ones, a comment
+//! shows up more often than on either side, or an object in it repeats a key
+//! that the inputs do not ([`introduced_repeat`]), the merge is a
 //! [`Structured::Conflict`] (which the caller leaves to the line merge when
-//! that is clean).
+//! that is clean and introduces no such repeat).
 
+use super::json::decode_key;
 use super::keyed::{self, Body, Entry};
-use super::Structured;
-use std::collections::HashMap;
+use super::{Structured, MAX_CLASH_KEY_CHARS};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
 const MAX_DEPTH: usize = 128;
@@ -62,11 +65,87 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         (canonical(&text, &root) && no_duplicates(&root)).then_some(keys)
     });
     match reparsed {
-        Some(k) if k == keys && !comments_multiplied(base, &text, ours, theirs) => {
+        Some(k)
+            if k == keys
+                && !comments_multiplied(base, &text, ours, theirs)
+                && introduced_repeat(base, ours, theirs, &text).is_none() =>
+        {
             Structured::Clean(text)
         }
         _ => Structured::unnamed_conflict(),
     }
+}
+
+/// Where a key sits: the keys of the objects around it, `None` for an array
+/// (its items have no stable name), and the key itself.
+type KeyPlace = (Vec<Option<String>>, String);
+
+/// The key that an object in `merged` (a clean merge of the three versions)
+/// holds more often than the inputs explain, as a dotted path (`x.n`,
+/// `list[].n`) fit for a conflict marker line; the first one in path order.
+/// Every parser keeps one copy and silently drops the other side's value
+/// (yonk-b5aq3).
+///
+/// Copies merge as a value does: a count only one side changed is that
+/// side's, so a repeat base already had, or one side wrote itself, is not
+/// new. `None` when there is no new repeat, or `merged` or a side is beyond
+/// this scan (not JSON or JSONC): it never guesses.
+pub fn introduced_repeat(base: &str, ours: &str, theirs: &str, merged: &str) -> Option<String> {
+    let merged = repeats(merged)?;
+    if merged.is_empty() {
+        return None;
+    }
+    let (ours, theirs) = (repeats(ours)?, repeats(theirs)?);
+    let base = repeats(base).unwrap_or_default();
+    let ((path, key), _) = merged.iter().find(|(place, &n)| {
+        let get = |m: &BTreeMap<KeyPlace, usize>| m.get(*place).copied().unwrap_or(0);
+        let (b, o, t) = (get(&base), get(&ours), get(&theirs));
+        let allowed = if o == b {
+            t
+        } else if t == b {
+            o
+        } else {
+            o.max(t)
+        };
+        n > allowed
+    })?;
+    let mut dotted = String::new();
+    for part in path.iter().map(Option::as_deref).chain([Some(&**key)]) {
+        match part {
+            Some(k) => {
+                if !dotted.is_empty() {
+                    dotted.push('.');
+                }
+                dotted.push_str(k);
+            }
+            None => dotted.push_str("[]"),
+        }
+    }
+    let printable = |c: char| if c.is_control() { '?' } else { c };
+    Some(
+        dotted
+            .chars()
+            .take(MAX_CLASH_KEY_CHARS)
+            .map(printable)
+            .collect(),
+    )
+}
+
+/// The keys that objects in `text` (JSON or JSONC, any root value, any
+/// layout) hold more than once, with the number of extra copies; `None` when
+/// it does not parse.
+fn repeats(text: &str) -> Option<BTreeMap<KeyPlace, usize>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut p = Parser {
+        s: text,
+        b: text.as_bytes(),
+        i: 0,
+    };
+    let mut out = BTreeMap::new();
+    p.trivia()?;
+    p.count_repeats(&mut Vec::new(), &mut out)?;
+    p.trivia()?;
+    (p.i == p.b.len()).then_some(out)
 }
 
 /// A version with a comma after the last member of every keyed object, and
@@ -402,6 +481,65 @@ impl<'a> Parser<'a> {
                 Some((self.i, None))
             }
         }
+    }
+
+    /// Walk the value at the cursor (no leading trivia), adding the extra
+    /// copies of each repeated key to `out`. Unlike [`Self::value`] it looks
+    /// inside arrays and reads escaped keys, comparing what they stand for.
+    fn count_repeats(
+        &mut self,
+        path: &mut Vec<Option<Cow<'a, str>>>,
+        out: &mut BTreeMap<KeyPlace, usize>,
+    ) -> Option<()> {
+        if path.len() > MAX_DEPTH {
+            return None;
+        }
+        let close = match *self.b.get(self.i)? {
+            b'{' => b'}',
+            b'[' => b']',
+            b'"' => return self.string().map(drop),
+            _ => return self.literal().map(drop),
+        };
+        self.i += 1;
+        let mut keys = Vec::new();
+        loop {
+            self.trivia()?;
+            if self.eat(close) {
+                break;
+            }
+            if close == b'}' {
+                let raw = self.string()?;
+                // An invalid escape stands for itself.
+                let key = decode_key(raw).unwrap_or(Cow::Borrowed(raw));
+                self.trivia()?;
+                if !self.eat(b':') {
+                    return None;
+                }
+                self.trivia()?;
+                keys.push(key.clone());
+                path.push(Some(key));
+            } else {
+                path.push(None);
+            }
+            self.count_repeats(path, out)?;
+            path.pop();
+            self.trivia()?;
+            if !self.eat(b',') {
+                if !self.eat(close) {
+                    return None;
+                }
+                break;
+            }
+        }
+        keys.sort_unstable();
+        for w in keys.windows(2).filter(|w| w[0] == w[1]) {
+            let at = path
+                .iter()
+                .map(|k| k.as_ref().map(|k| k.to_string()))
+                .collect();
+            *out.entry((at, w[0].to_string())).or_default() += 1;
+        }
+        Some(())
     }
 
     /// A string token, quotes included.
