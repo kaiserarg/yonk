@@ -649,7 +649,7 @@ fn entity_merge(
             lang, changes, units, src, parses, &opts.line,
         ));
         if nested {
-            mixed.extend(replaced_members(changes, units, base));
+            mixed.extend(replaced_members(changes, units, src));
         }
         mixed
     };
@@ -1389,7 +1389,12 @@ fn renamed_containers<'a>(
 ///   any member when the other side deleted the container it was renamed from;
 /// - a member added to a container the other side replaced: nothing of base's
 ///   is left in the new one, so the member has no place there.
-fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str) -> Vec<usize> {
+///
+/// A container shares member names with unrelated ones (every mocha suite may
+/// have an `it('works')`), so a name alone doesn't make a lost container the
+/// origin of a new one: one of the members must be a possible copy
+/// ([`may_be_copy`]).
+fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], src: Sources) -> Vec<usize> {
     let at = |c: &EntityChange, side: usize| match side {
         0 => c.base,
         1 => c.ours.index,
@@ -1404,8 +1409,9 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str)
     };
     // The side that renamed the container; base's, that side's and the other
     // side's name for it; whether it was replaced; and the other containers
-    // of base that side no longer has and the renamed one holds members of
-    // (what it really was, if the matcher paired it wrong).
+    // of base that side no longer has and the renamed one may hold copies of
+    // members of (what it really was, if the matcher paired it wrong). One
+    // copy is enough: the container's rewritten members then count too.
     let mut renamed = Vec::new();
     for c in changes.iter().filter(|c| is_container(c.kind)) {
         let [Some(b), Some(o), Some(t)] = [0, 1, 2].map(|side| entity(c, side)) else {
@@ -1417,7 +1423,7 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str)
                 continue;
             }
             // Only a header, so fields can't show it is the same container.
-            let bare = base.get(b.span.clone()).is_some_and(|text| {
+            let bare = src.base.get(b.span.clone()).is_some_and(|text| {
                 let code = |l: &&str| {
                     !l.is_empty() && !l.starts_with(['}', '/', '*']) && !l.starts_with("#[")
                 };
@@ -1438,13 +1444,19 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str)
                     })
                 })
             };
+            let text = [src.base, src.ours, src.theirs][side];
+            let copied = |old: &Entity, name: &str| {
+                let new = format!("{now}.{name}");
+                units[side]
+                    .iter()
+                    .filter(|e| family(&e.name) == new)
+                    .any(|e| may_be_copy((old, src.base), (e, text)))
+            };
             let mut sources: Vec<String> = units[0]
                 .iter()
-                .filter_map(member)
-                .filter(|(scope, name)| {
-                    scope != was && has(side, &format!("{now}.{name}")) && !has(side, scope)
-                })
-                .map(|(scope, _)| scope)
+                .filter_map(|e| Some((e, member(e)?)))
+                .filter(|(e, (scope, name))| scope != was && !has(side, scope) && copied(e, name))
+                .map(|(_, (scope, _))| scope)
                 .collect();
             sources.dedup();
             renamed.push((side, was, now, other, bare && !kept(), sources));
@@ -1483,6 +1495,25 @@ fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str)
     (0..changes.len())
         .filter(|&i| blocked(&changes[i]))
         .collect()
+}
+
+/// Whether the member `now` may be an edited copy of the member `was` of the
+/// same name (each with the text its span indexes): their bodies share a line
+/// of code. When in doubt it may: an edit of a body of one line leaves nothing
+/// to compare.
+fn may_be_copy(was: (&Entity, &str), now: (&Entity, &str)) -> bool {
+    fn body<'a>((e, text): (&Entity, &'a str)) -> Option<Vec<&'a str>> {
+        let name = short_name(&e.name);
+        let code = from_header(text.get(e.span.clone())?, name);
+        // The header line is the same for any member of that name.
+        let header = code.lines().next().is_some_and(|l| mentions(l, name));
+        let lines = code.lines().skip(usize::from(header));
+        Some(lines.filter_map(code_line).collect())
+    }
+    let (Some(was), Some(now)) = (body(was), body(now)) else {
+        return true;
+    };
+    was.len() < 2 || now.len() < 2 || was.iter().any(|l| now.contains(l))
 }
 
 /// [`entity_caught`] for one reading of an empty container's unit: with
@@ -11074,6 +11105,46 @@ function defineGetter(obj, name, getter) {
                     vec![f, t, f, t, f],
                     vec![(8, 49), K, K, DEL, DEL],
                     vec![K, (8, 5), K, DEL, DEL],
+                ),
+                // Both delete the last suite, one side renames a suite and
+                // adds an unrelated one: every suite has an `it('t')`, so
+                // the deleted one looked like the origin of the new one
+                // (yonk-kmqh6).
+                (
+                    Js,
+                    vec![f; 6],
+                    vec![K, K, K, K, K, DEL],
+                    vec![K, K, (8, 71), K, (7, 0), DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 6],
+                    vec![K, K, (8, 71), K, (7, 0), DEL],
+                    vec![K, K, K, K, K, DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 4],
+                    vec![K, K, K, DEL],
+                    vec![(8, 7), K, (7, 0), DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 4],
+                    vec![(8, 7), K, (7, 0), DEL],
+                    vec![K, K, K, DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![(8, 109), DEL, K, K, DEL],
+                    vec![K, K, K, K, DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![K, K, K, K, DEL],
+                    vec![(8, 109), DEL, K, K, DEL],
                 ),
             ];
             // Each shape in every language, not only the one it failed in.

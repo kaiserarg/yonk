@@ -355,3 +355,63 @@ fn a_deleted_member_edited_in_a_second_new_block_conflicts() {
         assert_conflict("x.rs", [&base, &a, &b]);
     }
 }
+
+/// A mocha suite `describe(name)` with one case `it('t')`.
+fn suite(name: &str, body: &[&str]) -> String {
+    let body: String = body.iter().map(|l| format!("    {l};\n")).collect();
+    format!("describe('{name}', function(){{\n  it('t', function(){{\n{body}  }})\n}})\n")
+}
+
+/// Both sides delete suite `u3`; one also adds a suite with the body `added`
+/// after `u0` and renames `u2`.
+fn suites_beside_a_deleted_one(added: &[&str]) -> [String; 3] {
+    let u = |i: usize, name: &str| {
+        let body = [0, 1, 2].map(|j| format!("v{i}x{j}"));
+        suite(name, &body.each_ref().map(|l| &**l))
+    };
+    let base = [u(0, "u0"), u(1, "u1"), u(2, "u2"), u(3, "u3")].join("\n");
+    let a = [u(0, "u0"), u(1, "u1"), u(2, "u2")].join("\n");
+    let b = [u(0, "u0"), suite("new", added), u(1, "u1"), u(2, "u2_b")].join("\n");
+    [base, a, b]
+}
+
+/// A new suite whose `it('t')` only shares its title with the deleted
+/// suite's is no copy of it (bead yonk-kmqh6).
+#[test]
+fn a_new_suite_beside_one_both_sides_deleted_stays_clean() {
+    let [base, a, b] = suites_beside_a_deleted_one(&["n0", "n1"]);
+    let want = defs("x.js", &b);
+    assert_eq!(want.values().sum::<usize>(), 8, "{want:?}");
+    let names: Vec<&str> = want.keys().map(|n| &**n).collect();
+    for got in assert_defs("x.js", [&base, &a, &b], &names) {
+        for (text, n) in [("'new'", 1), ("'u2_b'", 1), ("'u2'", 0), ("'u3'", 0)] {
+            assert_eq!(got.matches(text).count(), n, "{text}\n{got}");
+        }
+    }
+}
+
+/// An edited copy of the deleted suite's case is the deleted code coming
+/// back: one line kept is enough to tell, and so is a body of one line,
+/// where an edit leaves nothing to compare.
+#[test]
+fn a_new_suite_holding_a_deleted_case_edited_conflicts() {
+    for added in [
+&["v3x0", "e1", "e2"][..], &["e0", "e1", "e2", "v3x2"], &["v3x0_edited"], &[]] {
+        let [base, a, b] = suites_beside_a_deleted_one(added);
+        assert_conflict("x.js", [&base, &a, &b]);
+    }
+}
+
+/// The same for a renamed block whose only member was edited, when the
+/// matcher pairs the new block with an empty one.
+#[test]
+fn a_deleted_block_renamed_with_its_one_line_member_edited_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let base = [c("K1", &[]), c("K2", &["m1"])].join(sep);
+            let b = edited(&c("b1", &["m1"]), "m1");
+            assert_conflict(lang.path, [&base, &c("K1", &[]), &b]);
+        }
+    }
+}
