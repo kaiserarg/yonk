@@ -292,6 +292,20 @@ fn in_mod(head: &str) -> String {
     format!("\nmod t {{\n    {head}\n{NEW_MATCH}}}\n")
 }
 
+/// The enum in an inline module.
+const IN_MOD_A: &str = "mod a {
+    pub enum E {
+        A,
+        B,
+    }
+}
+
+fn pad1() {
+    one();
+    two();
+}
+";
+
 #[test]
 fn a_match_through_a_re_export_is_reported() {
     let lib = "src/lib.rs";
@@ -393,9 +407,8 @@ fn a_match_through_a_re_export_is_reported() {
     assert_found("a cycle through the enum's module", &files, &["src/n.rs"]);
 
     // A crate root of its own: only its inline modules are known.
-    let base = "mod a {\n    pub enum E {\n        A,\n        B,\n    }\n}\n\nfn pad1() {\n    one();\n    two();\n}\n";
     let mut x = grown(
-        base,
+        IN_MOD_A,
         "        B,\n",
         "        B,\n        C,\n",
         &in_mod("use super::a::*;"),
@@ -846,6 +859,80 @@ fn a_path_that_may_lead_to_another_item_is_not_reported() {
             )],
         ),
     ]);
+}
+
+/// How many findings the check has on `f` alone, without a path, as the merge
+/// driver checks it.
+fn found_without_path(name: &str, f: &File, side: MergeSide) -> usize {
+    let (ours, theirs) = sides(f, side);
+    let lang = Language::from_path(Path::new("x.rs")).unwrap();
+    check(lang, &f.base, ours, theirs, &merged(name, f))
+        .iter()
+        .filter(|f| f.kind == FindingKind::MissingField)
+        .count()
+}
+
+/// Elsewhere the file may be any module of its crate, so `crate::E` may be
+/// another enum.
+#[test]
+fn a_crate_path_is_followed_only_from_a_file_under_src() {
+    let cases = [
+        (
+            "written path",
+            file(BASE, &NEW_MATCH.replace("E::", "crate::E::")),
+        ),
+        ("use in a child module", file(BASE, &in_mod("use crate::E;"))),
+        (
+            "glob in a child module",
+            file(BASE, &in_mod("use crate::*;")),
+        ),
+        (
+            "inline module",
+            grown(
+                IN_MOD_A,
+                "        B,\n",
+                "        B,\n        C,\n",
+                &NEW_MATCH.replace("E::", "crate::a::E::"),
+            ),
+        ),
+    ];
+    for (name, mut f) in cases {
+        for path in [
+            "x.rs",
+            "./x.rs",
+            "tests/common/x.rs",
+            "benches/x.rs",
+            "src/bin/x/y.rs",
+        ] {
+            f.path = path;
+            assert_found(&format!("{name} in {path}"), std::slice::from_ref(&f), &[]);
+        }
+        // The same files where `crate` is known to be the file itself.
+        for path in ["src/lib.rs", "src/main.rs", "crates/k/src/lib.rs"] {
+            f.path = path;
+            assert_found(
+                &format!("{name} in {path}"),
+                std::slice::from_ref(&f),
+                &[path],
+            );
+        }
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let count = found_without_path(name, &f, side);
+            assert_eq!(count, 0, "{name} without a path ({side:?})");
+        }
+    }
+
+    // A relative path stays in the file, wherever that is.
+    for (name, f) in [
+        ("self", file(BASE, &NEW_MATCH.replace("E::", "self::E::"))),
+        ("super", file(BASE, &in_mod("use super::E;"))),
+    ] {
+        assert_found(name, std::slice::from_ref(&f), &["x.rs"]);
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let count = found_without_path(name, &f, side);
+            assert_eq!(count, 1, "{name} without a path ({side:?})");
+        }
+    }
 }
 
 /// A second file that can't be parsed may define the enum again.
