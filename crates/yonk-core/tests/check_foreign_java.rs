@@ -15,6 +15,11 @@ const TYPE: (&str, &str) = (
     "package p;\n\nclass slug {}\n\nclass Def {}\n",
     "package p;\n\nclass Def {}\n",
 );
+/// A field `slug`, and `Def.java` without it.
+const FIELD: (&str, &str) = (
+    "class Def {\n  int slug = 1;\n\n  int other = 2;\n}\n",
+    "class Def {\n  int other = 2;\n}\n",
+);
 const USE: &str = "class Use {\n  int keep() { return 1; }\n}\n";
 
 /// A file of the merge: its path, and its text in base, on the side that
@@ -154,7 +159,6 @@ fn uses_of_a_deleted_type_are_reported() {
 }
 
 #[test]
-#[ignore = "needs Java in MemberFilter::other_uses (checks/mod.rs)"]
 fn variables_and_keys_are_no_use_of_a_deleted_method() {
     for code in FOREIGN {
         assert_added(METHOD, "slug", &with_members(code), false);
@@ -177,12 +181,18 @@ fn a_deleted_enum_constant_or_field_is_reported() {
     let constant = ("enum E { SLUG, OTHER }\n", "enum E { OTHER }\n");
     let label = "int g(E e, int SLUG) { switch (e) { case SLUG: return 1; default: return 2; } }";
     assert_added(constant, "SLUG", &with_members(label), true);
-    let field = (
-        "class Def {\n  int slug = 1;\n\n  int other = 2;\n}\n",
-        "class Def {\n  int other = 2;\n}\n",
-    );
     let read = with_members("int g(Def d) { return d.slug; }");
-    assert_added(field, "slug", &read, true);
+    assert_added(FIELD, "slug", &read, true);
+}
+
+#[test]
+fn a_variable_is_no_use_of_a_deleted_field() {
+    for (code, reported) in [
+        ("int g(int slug) { return slug; }", false),
+        ("int g(int slug) { return this.slug; }", true),
+    ] {
+        assert_added(FIELD, "slug", &with_members(code), reported);
+    }
 }
 
 /// The key is the element, not a name that happens to be the same.
@@ -206,10 +216,7 @@ fn assert_one_use(def: (&str, &str), code: &str) {
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let found = findings(&files, side);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(
-            found[0].message.contains("added 1 use of it"),
-            "{found:?}"
-        );
+        assert!(found[0].message.contains("added 1 use of it"), "{found:?}");
     }
 }
 
@@ -219,7 +226,6 @@ fn only_the_real_uses_of_a_type_are_counted() {
 }
 
 #[test]
-#[ignore = "needs Java in MemberFilter::other_uses (checks/mod.rs)"]
 fn only_the_real_uses_of_a_method_are_counted() {
     assert_one_use(METHOD, "int g(int slug) { return Def.slug() + slug; }");
 }
@@ -255,7 +261,10 @@ fn assert_not_hidden(def: (&str, &str), real: &str) {
         found.retain(|f| f.kind == FindingKind::BrokenReference);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].path.as_deref(), Some("Use.java"));
-        assert_eq!((found[0].symbol.as_str(), found[0].side), ("slug", Some(side)));
+        assert_eq!(
+            (found[0].symbol.as_str(), found[0].side),
+            ("slug", Some(side))
+        );
     }
 }
 
@@ -265,7 +274,6 @@ fn a_foreign_use_of_the_side_that_deletes_a_type_hides_nothing() {
 }
 
 #[test]
-#[ignore = "needs Java in MemberFilter::other_uses (checks/mod.rs)"]
 fn a_foreign_use_of_the_side_that_deletes_a_method_hides_nothing() {
     assert_not_hidden(METHOD, "return Def.slug()");
 }
