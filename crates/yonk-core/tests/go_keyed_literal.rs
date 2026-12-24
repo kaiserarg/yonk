@@ -1,6 +1,7 @@
 //! Key-by-key merge of Go keyed composite literals (bead yonk-ccmsd.8).
 
 use std::path::Path;
+use yonk_core::line::ConflictStyle;
 use yonk_core::{merge_files, MergeOptions, MergeOutcome};
 
 fn merge(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
@@ -1035,5 +1036,256 @@ fn realigned_entries_that_really_differ_stay_conflicts() {
     for (o, t) in [(&o, &t), (&t, &o)] {
         let m = merge(&b, o, t);
         assert!(m.conflicts() > 0, "changed type: {}", m.text());
+    }
+}
+
+/// One conflict block over whole lines, with git's markers.
+fn block(ours: &str, theirs: &str) -> String {
+    format!("<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n")
+}
+
+/// Conflicts in exactly `n` blocks, giving `want`.
+fn conflicted(name: &str, [base, ours, theirs]: [&str; 3], n: usize, want: &str) {
+    let m = merge(base, ours, theirs);
+    assert_eq!(m.text(), format!("package p\n\n{want}"), "{name}");
+    assert_eq!(m.conflicts(), n, "{name}");
+}
+
+/// The text with every conflict block replaced by ours' or theirs' lines.
+fn take(text: &str, ours: bool) -> String {
+    let mut keep = true;
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        match line.get(..7) {
+            Some("<<<<<<<") => keep = ours,
+            Some("=======") => keep = !ours,
+            Some(">>>>>>>") => keep = true,
+            _ if keep => out.push_str(line),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Both sides add one key in different places with different values: only that
+/// entry conflicts, where ours has it (bead yonk-lrl1e).
+#[test]
+fn one_key_added_in_two_places_conflicts_on_its_entry_only() {
+    let map = |ty: &'static str| -> (String, &'static str, &'static str) {
+        (format!("var x = {ty}{{\n"), "\t", "}\n")
+    };
+    let strings = ["\"a\": 1", "\"m\": 2", "\"n\": 3", "\"z\": 4"];
+    let fields = ["A: 1", "M: 2", "N: 3", "Z: 4"];
+    let mut cases = vec![
+        (map("map[string]int"), strings, ["\"b\": 7", "\"b\": 8"]),
+        (
+            map("map[int]int"),
+            ["1: 1", "2: 2", "3: 3", "4: 4"],
+            ["9: 7", "9: 8"],
+        ),
+        (map("Options"), fields, ["B: 7", "B: 8"]),
+        (
+            map("map[string][]string"),
+            [
+                "\"a\": {\"x\"}",
+                "\"m\": {\"y\"}",
+                "\"n\": {\"z\"}",
+                "\"z\": {\"w\"}",
+            ],
+            ["\"b\": {\n\t\t\"p\",\n\t}", "\"b\": {\n\t\t\"q\",\n\t}"],
+        ),
+    ];
+    for &(open, indent, close) in PLACES {
+        let place = (open.to_owned(), indent, close);
+        cases.push((place, fields, ["B: 7", "B: 8"]));
+    }
+    for ((open, indent, close), base, [v, w]) in &cases {
+        let unit = |body: String| format!("{open}{body}{close}");
+        let line = |e: &str| format!("{indent}{e},\n");
+        let [a, m, n, z] = base.map(line);
+        let (v, w) = (line(v), line(w));
+        let b = unit(format!("{a}{m}{n}{z}"));
+        let early = unit(format!("{a}{v}{m}{n}{z}"));
+        let late = unit(format!("{a}{m}{n}{z}{w}"));
+
+        let want = unit(format!("{a}{}{m}{n}{z}", block(&v, &w)));
+        conflicted(open, [&b, &early, &late], 1, &want);
+        // Either side's lines leave the key once, with that side's value.
+        assert_eq!(take(&want, true), early, "{open}");
+        let theirs = unit(format!("{a}{w}{m}{n}{z}"));
+        assert_eq!(take(&want, false), theirs, "{open}");
+
+        let want = unit(format!("{a}{m}{n}{z}{}", block(&w, &v)));
+        conflicted(open, [&b, &late, &early], 1, &want);
+        assert_eq!(take(&want, true), late, "{open}");
+        let theirs = unit(format!("{a}{m}{n}{z}{v}"));
+        assert_eq!(take(&want, false), theirs, "{open}");
+    }
+}
+
+#[test]
+fn other_changes_merge_beside_a_clashing_entry() {
+    let ty = "map[string]int";
+    let unit = |body: &str| format!("var x = {ty}{{\n{body}}}\n");
+    let b = unit("\t\"a\": 1,\n\t\"c\": 2,\n\t\"d\": 3,\n\t\"e\": 4,\n\t\"f\": 5,\n\t\"g\": 6,\n\t\"h\": 7,\n\t\"i\": 8,\n");
+    // Adds b after a and edits e.
+    let o = unit("\t\"a\": 1,\n\t\"b\": 70,\n\t\"c\": 2,\n\t\"d\": 3,\n\t\"e\": 40,\n\t\"f\": 5,\n\t\"g\": 6,\n\t\"h\": 7,\n\t\"i\": 8,\n");
+    // Adds y after g and b at the end.
+    let t = unit("\t\"a\": 1,\n\t\"c\": 2,\n\t\"d\": 3,\n\t\"e\": 4,\n\t\"f\": 5,\n\t\"g\": 6,\n\t\"y\": 9,\n\t\"h\": 7,\n\t\"i\": 8,\n\t\"b\": 80,\n");
+    let (v, w) = ("\t\"b\": 70,\n", "\t\"b\": 80,\n");
+    let middle = "\t\"c\": 2,\n\t\"d\": 3,\n\t\"e\": 40,\n\t\"f\": 5,\n\t\"g\": 6,\n\t\"y\": 9,\n\t\"h\": 7,\n\t\"i\": 8,\n";
+    let want = unit(&format!("\t\"a\": 1,\n{}{middle}", block(v, w)));
+    conflicted("ours first", [&b, &o, &t], 1, &want);
+    let want = unit(&format!("\t\"a\": 1,\n{middle}{}", block(w, v)));
+    conflicted("swapped", [&b, &t, &o], 1, &want);
+}
+
+#[test]
+fn two_clashing_keys_are_two_conflicts() {
+    let unit = |body: String| format!("var x = Options{{\n{body}}}\n");
+    let b = lit("Options", &["A: 1", "M: 2", "N: 3", "Z: 4"]);
+    let o = lit(
+        "Options",
+        &["A: 1", "B: 7", "M: 2", "C: 5", "N: 3", "Z: 4"],
+    );
+    let t = lit(
+        "Options",
+        &["C: 6", "A: 1", "M: 2", "N: 3", "Z: 4", "B: 8"],
+    );
+    let want = unit(format!(
+        "\tA: 1,\n{}\tM: 2,\n{}\tN: 3,\n\tZ: 4,\n",
+        block("\tB: 7,\n", "\tB: 8,\n"),
+        block("\tC: 5,\n", "\tC: 6,\n"),
+    ));
+    conflicted("two keys", [&b, &o, &t], 2, &want);
+    let want = unit(format!(
+        "{}\tA: 1,\n\tM: 2,\n\tN: 3,\n\tZ: 4,\n{}",
+        block("\tC: 6,\n", "\tC: 5,\n"),
+        block("\tB: 8,\n", "\tB: 7,\n"),
+    ));
+    conflicted("two keys, swapped", [&b, &t, &o], 2, &want);
+}
+
+#[test]
+fn a_clashing_entry_follows_the_conflict_options() {
+    let file = |entries: &[&str]| format!("package p\n\n{}", lit("Options", entries));
+    let b = file(&["A: 1", "M: 2", "N: 3", "Z: 4"]);
+    let early = file(&["A: 1", "B: 7", "M: 2", "N: 3", "Z: 4"]);
+    let late = file(&["A: 1", "M: 2", "N: 3", "Z: 4", "B: 8"]);
+    for (style, size, base) in [
+        (ConflictStyle::Diff3, 7, "||||||| base\n"),
+        (ConflictStyle::Merge, 11, ""),
+        (ConflictStyle::Diff3, 3, "||| base\n"),
+    ] {
+        let mut opts = MergeOptions::default();
+        opts.line.style = style;
+        opts.line.marker_size = size;
+        let [open, mid, close] = ["<", "=", ">"].map(|c| c.repeat(size));
+        let block =
+            |v: u8, w: u8| format!("{open} ours\n\tB: {v},\n{base}{mid}\n\tB: {w},\n{close} theirs\n");
+        let head = "package p\n\nvar x = Options{\n\tA: 1,\n";
+        let rest = "\tM: 2,\n\tN: 3,\n\tZ: 4,\n";
+        for (o, t, want) in [
+            (&early, &late, format!("{head}{}{rest}}}\n", block(7, 8))),
+            (&late, &early, format!("{head}{rest}{}}}\n", block(8, 7))),
+        ] {
+            let m = merge_files(Path::new("x.go"), &b, o, t, &opts).expect("merge never errors");
+            assert_eq!(m.text(), want, "{style:?} {size}");
+            assert_eq!(m.conflicts(), 1, "{style:?} {size}");
+        }
+    }
+}
+
+/// What can't be proven entry by entry is still one conflict over the unit.
+#[test]
+fn a_clash_that_is_not_provable_conflicts_on_the_whole_literal() {
+    type Entries = &'static [&'static str];
+    let cases: &[(&str, &str, [Entries; 3])] = &[
+        (
+            "imported names",
+            "map[Kind]int",
+            [
+                &["ast.A: 1", "ast.M: 2", "ast.N: 3", "ast.Z: 4"],
+                &["ast.A: 1", "ast.B: 7", "ast.M: 2", "ast.N: 3", "ast.Z: 4"],
+                &["ast.A: 1", "ast.M: 2", "ast.N: 3", "ast.Z: 4", "ast.B: 8"],
+            ],
+        ),
+        (
+            "names in a map",
+            "map[Kind]int",
+            [
+                &["A: 1", "M: 2", "N: 3", "Z: 4"],
+                &["A: 1", "B: 7", "M: 2", "N: 3", "Z: 4"],
+                &["A: 1", "M: 2", "N: 3", "Z: 4", "B: 8"],
+            ],
+        ),
+        (
+            "comment between entries",
+            "Options",
+            [
+                &["A: 1", "// note\n\tM: 2", "N: 3", "Z: 4"],
+                &["A: 1", "B: 7", "// note\n\tM: 2", "N: 3", "Z: 4"],
+                &["A: 1", "// note\n\tM: 2", "N: 3", "Z: 4", "B: 8"],
+            ],
+        ),
+        (
+            "array",
+            "[...]int",
+            [
+                &["0: 1", "1: 2", "2: 3", "3: 4"],
+                &["0: 1", "9: 7", "1: 2", "2: 3", "3: 4"],
+                &["0: 1", "1: 2", "2: 3", "3: 4", "9: 8"],
+            ],
+        ),
+        (
+            "nested literal",
+            "map[string]T",
+            [
+                &["\"k\": {\n\t\tA: 1,\n\t\tM: 2,\n\t\tN: 3,\n\t}"],
+                &["\"k\": {\n\t\tA: 1,\n\t\tB: 7,\n\t\tM: 2,\n\t\tN: 3,\n\t}"],
+                &["\"k\": {\n\t\tA: 1,\n\t\tM: 2,\n\t\tN: 3,\n\t\tB: 8,\n\t}"],
+            ],
+        ),
+        (
+            "one side also deletes a base entry",
+            "Options",
+            [
+                &["A: 1", "M: 2", "N: 3", "P: 5", "Q: 6", "Z: 4"],
+                &["A: 1", "B: 7", "M: 2", "N: 3", "Q: 6", "Z: 4"],
+                &["A: 1", "M: 2", "N: 3", "P: 5", "Q: 6", "Z: 4", "B: 8"],
+            ],
+        ),
+    ];
+    for (name, ty, sides) in cases {
+        let [b, o, t] = sides.map(|e| lit(ty, e));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            // The unit starts with the blank line before it.
+            let want = block(&format!("\n{o}"), &format!("\n{t}"));
+            let m = merge(&b, o, t);
+            assert_eq!(m.text(), format!("package p\n{want}"), "{name}");
+            assert_eq!(m.conflicts(), 1, "{name}");
+        }
+    }
+}
+
+/// Where git's line merge conflicts too, keys that may be equal must not slip
+/// out of the conflict beside the clashing entry.
+#[test]
+fn names_that_may_be_equal_stay_in_conflict_beside_a_clash() {
+    let decls = "type M map[K]int\n\nvar KindB = f()\n\nvar KindC = g()\n\n";
+    let unit = |entries: &[&str]| with_decls(decls, "M", entries);
+    let b = unit(&["A: 1", "N: 2", "P: 3", "Q: 4", "Z: 5"]);
+    let o = unit(&["A: 1", "KindB: 7", "N: 2", "S: 8", "P: 3", "Q: 4", "Z: 5"]);
+    let t = unit(&["A: 1", "KindC: 6", "N: 2", "P: 3", "Q: 4", "Z: 5", "S: 9"]);
+    for (o, t) in [(&o, &t), (&t, &o)] {
+        let m = merge(&b, o, t);
+        assert!(m.conflicts() > 0, "{}", m.text());
+        // Each side of the conflicts has its own name and not the other's.
+        for (ours, side) in [(true, o), (false, t)] {
+            let text = take(m.text(), ours);
+            for name in ["KindB: 7", "KindC: 6"] {
+                assert_eq!(text.contains(name), side.contains(name), "{}", m.text());
+            }
+        }
     }
 }

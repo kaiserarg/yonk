@@ -22,9 +22,9 @@
 //! Go keyed composite literals (`map[string]T{"a": x}`, `Options{Name: x}`,
 //! `&Options{Name: x}`), in a `var` of their own or as one spec of a
 //! `var (...)` group (its own unit, see `go_parse`), merge the same
-//! way but never entry by entry with conflicts: unless every base key survives
-//! on both sides, no entry changed two ways and the type is the same in all
-//! versions (`go_provable`), [`merge`] returns `None`.
+//! way but only without conflicts, except for the clash below: unless every
+//! base key survives on both sides, no entry changed two ways and the type is
+//! the same in all versions (`go_provable`), [`merge`] returns `None`.
 //! gofmt pads the values of neighbouring entries to one column, so a new key
 //! can re-pad the entries around it: padding after a key's colon is not a
 //! change (`same_code`), and the merge is padded anew if both sides were
@@ -36,8 +36,11 @@
 //!
 //! A key both sides added in different places merges clean by lines but is
 //! then there twice: [`clashes`] catches that for any Go literal, and it is
-//! kept once if both entries are alike, else a conflict. One unit
-//! can't show whether `T{A: 1}` is a struct or a named map type, whose
+//! kept once if both entries are alike. If they differ, only that entry
+//! conflicts, where ours has it, provided that the rest merges as above and
+//! taking either side of every conflict gives a literal that parses and holds
+//! exactly the entries meant; else the whole unit conflicts. One unit can't
+//! show whether `T{A: 1}` is a struct or a named map type, whose
 //! variable keys may hold one value: `go_map_keys` reads the file's
 //! declarations for that, and lists what it can't see.
 //!
@@ -395,6 +398,8 @@ fn plain_int(text: &str) -> bool {
 /// type everywhere (a new type may not fit the other side's new entry), every
 /// base key kept on both sides (else a rename reads as a delete and an add),
 /// no base entry changed two ways, and a key both sides added added alike.
+/// With `clash` the last rule is off: the caller knows that git's clean line
+/// merge holds such a key twice, and makes it a conflict on that entry.
 /// The padding gofmt puts after a key's colon is not a change.
 ///
 /// Keys that may be equal under two names need more, as the order of their
@@ -403,7 +408,7 @@ fn plain_int(text: &str) -> bool {
 /// safe whatever the keys hold. `go_map_keys::clashing` can't stand in for
 /// this rule: it compares the units with their leading blank lines, which the
 /// merge of a moved unit leaves out, so it may miss what is merged here.
-fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
+fn go_provable(b: &Literal, o: &Literal, t: &Literal, clash: bool) -> bool {
     let [bt, ot, tt] = [b, o, t].map(|l| -> HashMap<&str, &str> {
         l.items.iter().map(|i| (i.key.as_str(), i.text)).collect()
     });
@@ -431,10 +436,11 @@ fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
             matches!((ot.get(k), tt.get(k)), (Some(x), Some(y))
                 if same(x, y) || same(base, x) || same(base, y))
         })
-        && ot
-            .iter()
-            .filter(|(k, _)| !bt.contains_key(*k))
-            .all(|(k, x)| tt.get(k).map_or(true, |y| same(x, y)))
+        && (clash
+            || ot
+                .iter()
+                .filter(|(k, _)| !bt.contains_key(*k))
+                .all(|(k, x)| tt.get(k).map_or(true, |y| same(x, y))))
 }
 
 /// The key, the padding after its colon and the value of a Go entry with a
@@ -638,13 +644,13 @@ pub(super) fn merge<'a>(
     theirs: &'a str,
     opts: &line::MergeOptions,
 ) -> Option<(String, usize)> {
-    let result = merge_plain(lang, base, ours, theirs, opts);
+    let result = merge_plain(lang, base, ours, theirs, opts, false);
     if let Some((text, 0)) = &result {
         // A comma after a nested closing brace can remove a line common
         // to all inputs. Try the other addition order before validation.
         let src = crate::matching::Sources { base, ours, theirs };
         if !crate::validate::untouched_lines_kept(src, text) {
-            if let Some((other, 0)) = merge_plain(lang, base, theirs, ours, opts) {
+            if let Some((other, 0)) = merge_plain(lang, base, theirs, ours, opts, false) {
                 if crate::validate::untouched_lines_kept(src, &other) {
                     return Some((other, 0));
                 }
@@ -658,6 +664,15 @@ pub(super) fn merge<'a>(
         let m = line::merge_lines_with_options(base, ours, theirs, &Labels::default(), opts);
         if !m.is_clean() && clashes_enclosed(lang, [base, ours, theirs], &m.text) {
             return Some((m.text, m.conflicts));
+        }
+        // Only where git merges clean: `go_map_keys::clashing` flags keys
+        // that may be equal beside a line conflict only if this merge is clean.
+        if lang == Language::Go && m.is_clean() {
+            if let Some((text, n)) = merge_plain(lang, base, ours, theirs, opts, true) {
+                if n > 0 {
+                    return Some((text, n));
+                }
+            }
         }
         return Some((whole_conflict(base, ours, theirs, opts), 1));
     }
@@ -731,12 +746,15 @@ fn same_code(lang: Language, a: &str, b: &str) -> bool {
     )
 }
 
+/// [`merge`] by the plain keys of the entries. `clash` allows a Go literal to
+/// conflict on keys both sides added with different entries ([`go_provable`]).
 fn merge_plain<'a>(
     lang: Language,
     base: &'a str,
     ours: &'a str,
     theirs: &'a str,
     opts: &line::MergeOptions,
+    clash: bool,
 ) -> Option<(String, usize)> {
     let b = literal(lang, base, Shape::Object)?;
     let o = literal(lang, ours, Shape::Object)?;
@@ -765,7 +783,7 @@ fn merge_plain<'a>(
     if !kept_in_order(&o) || !kept_in_order(&t) {
         return None;
     }
-    if lang == Language::Go && !go_provable(&b, &o, &t) {
+    if lang == Language::Go && !go_provable(&b, &o, &t, clash) {
         return None;
     }
     // Each side's additions, by the base key they follow (`None`: start).
@@ -853,25 +871,58 @@ fn merge_plain<'a>(
         .iter()
         .filter(|e| matches!(e, Out::Conflict(..)))
         .count();
-    if lang == Language::Go && conflicts > 0 {
-        return None;
-    }
     if conflicts == 0 {
-        // Parse it again: it must hold exactly the entries meant.
-        let again = literal(lang, &text, Shape::Object)?;
-        let want: Vec<&str> = out
-            .iter()
-            .filter_map(|e| match e {
-                Out::Clean(p) => Some(p.text.as_ref()),
-                Out::Conflict(..) => None,
-            })
-            .collect();
-        let got: Vec<&str> = again.items.iter().map(|it| it.text).collect();
-        if got != want || again.pre != pre || again.post != post {
+        if !holds_entries(lang, &text, &out, pre, post) {
             return None;
+        }
+    } else if lang == Language::Go {
+        if !clash {
+            return None;
+        }
+        // Taking either side of the conflicts must give a sound literal too.
+        for side in added_sides(&out)? {
+            let text = render(pre, head, tail, post, default, &side, opts)?;
+            if !holds_entries(lang, &text, &side, pre, post) {
+                return None;
+            }
         }
     }
     Some((text, conflicts))
+}
+
+/// Whether the merged literal `text`, parsed again, holds exactly the entries
+/// `out`, all clean, between `pre` and `post`.
+fn holds_entries(lang: Language, text: &str, out: &[Out], pre: &str, post: &str) -> bool {
+    let want = out.iter().map(|e| match e {
+        Out::Clean(p) => Some(p.text.as_ref()),
+        Out::Conflict(..) => None,
+    });
+    literal(lang, text, Shape::Object).is_some_and(|again| {
+        again.pre == pre
+            && again.post == post
+            && again.items.iter().map(|it| Some(it.text)).eq(want)
+    })
+}
+
+/// `out` with ours' entry in place of every conflict, and with theirs'.
+/// `None` if a conflict is on anything but a key both sides added.
+fn added_sides<'a>(out: &[Out<'a>]) -> Option<[Vec<Out<'a>>; 2]> {
+    let mut sides = [out.to_vec(), out.to_vec()];
+    for (i, e) in out.iter().enumerate() {
+        let Out::Conflict(entries, at) = e else {
+            continue;
+        };
+        let [None, Some(ours), Some(theirs)] = *entries else {
+            return None;
+        };
+        for (side, text) in sides.iter_mut().zip([ours, theirs]) {
+            *side.get_mut(i)? = Out::Clean(Placed {
+                text: Cow::Borrowed(text),
+                lead: at.lead,
+            });
+        }
+    }
+    Some(sides)
 }
 
 /// An entry, equal to another that differs from it only in layout.
