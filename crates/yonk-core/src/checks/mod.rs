@@ -212,6 +212,7 @@ mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
 mod variant_kind_rust;
+mod visibility_ecma;
 mod visibility_java;
 mod visibility_rust;
 mod workflow_needs;
@@ -1530,6 +1531,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     new_ecma::run(files, out);
     props_jsx::run(files, out);
     type_only_ecma::run(files, out);
+    visibility_ecma::run(files, out);
 }
 
 /// The checks of Go.
