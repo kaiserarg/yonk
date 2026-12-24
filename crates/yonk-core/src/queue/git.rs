@@ -388,8 +388,11 @@ impl GitBackend<'_> {
             let tree = match self.merge_tree(&cur, &e.head)? {
                 Ok(tree) => tree,
                 Err(files) => {
-                    let reason =
-                        format!("PR #{} conflicts with main + {}: {files}", e.pr, ids(batch));
+                    let mut with = "main".to_string();
+                    if i > 0 {
+                        with = format!("main + {}", ids(&batch[..i]));
+                    }
+                    let reason = format!("PR #{} conflicts with {with}: {files}", e.pr);
                     return Ok((Build::Conflict(reason), all, None));
                 }
             };
