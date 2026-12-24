@@ -82,6 +82,28 @@ class PairsTest(unittest.TestCase):
         self.assertEqual((r["entries"], r["missing"], r["base_differs"]), (1, [], []))
         self.assertEqual(git(os.path.join(work, "repos", "o-r"), "cat-file", "-t", entries[0]["merge"]), "commit")
 
+    def test_trees_lists_a_pair_two_builds_merge_differently(self):
+        work = os.path.join(self.tmp.name, "w4")
+        os.makedirs(work)
+        entry = pairs.load(self.config, "o/r+pairs")[0]
+        pairs.prepare([entry], work, url="file://" + self.remote)
+
+        def build(name, body):
+            path = os.path.join(self.tmp.name, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n# merge --marker-size L BASE OURS THEIRS PATH\n" + body)
+            os.chmod(path, 0o755)
+            return path
+
+        conflict, ours = build("conflict", "exit 1\n"), build("ours", "exit 0\n")
+        theirs = build("theirs", 'cat "$6" > "$5"\n')
+        self.assertEqual(pairs.trees([entry], work, ours, ours)["changed"], [])
+        for off, on, left in ((conflict, ours, ["a.py"]), (ours, theirs, [])):
+            r = pairs.trees([entry], work, off, on)
+            self.assertEqual((r["repo"], r["pairs"]), ("o/r+pairs", 1))
+            self.assertEqual(r["changed"], [{"merge": entry["merge"], "paths": ["a.py"],
+                                            "conflicted_off": left, "conflicted_on": []}])
+
     def test_strip_leaves_no_human_comparison_in_pairs_only(self):
         doc = {
             "summary": {"merges": 1, "matches_human": 2, "differs_from_human": 3, "removed_differ_human": 3},
@@ -132,6 +154,66 @@ class PairsTest(unittest.TestCase):
         self.assertEqual(pairs.losses(files, checks), [(("delete_vs_edit", None), {
             "files": [("o/r+pairs", merge, "a.py")], "weave": 1, "mergiraf": 0,
             "right": 1, "false_clean": 0, "unsure": 0})])
+
+
+class CompareTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def run_dir(self, name, merges, status="ok", skipped=0, slug="o-r-pairs"):
+        """A run directory with one repo; `merges` is {id: changes to a record}."""
+        d = os.path.join(self.tmp.name, name)
+        os.makedirs(d, exist_ok=True)
+        records = [{"commit": c, "git_conflicted_files": ["a.ts", "b.ts"], "yonk_conflicted_files": ["a.ts"],
+                    "conflicts_added": 0, "yonk_hunks": 2, "clean_diffs": [], **m} for c, m in merges.items()]
+        with open(os.path.join(d, slug + ".bench.json"), "w") as f:
+            json.dump({"summary": {"skipped": skipped}, "merges": records}, f)
+        with open(os.path.join(d, slug + ".meta.json"), "w") as f:
+            json.dump({"status": status, "error": None if status == "ok" else "boom"}, f)
+        return d
+
+    def test_every_kind_of_change_is_listed_and_counted(self):
+        diff = [{"path": "c.ts", "git_matches_human": None, "yonk_matches_human": None}]
+        cases = [
+            # (off, on, the changes, the total row after its name)
+            ({}, {}, [], (2, 1, 1, 0, 0, 2, 2)),
+            ({}, {"yonk_conflicted_files": [], "yonk_hunks": 0},
+             [("a.ts", "conflict to clean"), (None, "hunks 2 to 0")], (2, 1, 2, 0, 0, 2, 0)),
+            ({}, {"yonk_conflicted_files": ["a.ts", "b.ts"], "yonk_hunks": 3},
+             [("b.ts", "clean to conflict"), (None, "hunks 2 to 3")], (2, 1, 0, 0, 0, 2, 3)),
+            # Git merges z.ts cleanly: an added conflict, not a lost removal.
+            ({}, {"yonk_conflicted_files": ["a.ts", "z.ts"], "conflicts_added": 1},
+             [("z.ts", "clean to conflict")], (2, 1, 1, 0, 1, 2, 2)),
+            ({}, {"yonk_hunks": 1}, [(None, "hunks 2 to 1")], (2, 1, 1, 0, 0, 2, 1)),
+            ({}, {"clean_diffs": diff}, [("c.ts", "clean text")], (2, 1, 1, 0, 0, 2, 2)),
+            ({"clean_diffs": diff}, {}, [("c.ts", "clean text")], (2, 1, 1, 0, 0, 2, 2)),
+        ]
+        for off, on, want, total in cases:
+            with self.subTest(on=on):
+                a, b = self.run_dir("off", {"m1": off}), self.run_dir("on", {"m1": on})
+                rows, changes = pairs.compare(a, b)
+                self.assertEqual(changes, [("o-r-pairs", "m1", p, what) for p, what in want])
+                self.assertEqual(rows, [("o-r-pairs", *total), ("total", *total)])
+                text = pairs.compare_report(a, b)
+                self.assertIn("| total | " + " | ".join(map(str, total)) + " |", text)
+                self.assertEqual("| none |" in text, not want)
+
+    def test_runs_that_cannot_be_compared_are_an_error(self):
+        off = self.run_dir("off", {"m1": {}})
+        for name, on in (
+            ("merges", self.run_dir("on1", {"m2": {}})),
+            ("one merge more", self.run_dir("on2", {"m1": {}, "m2": {}})),
+            ("git conflicts", self.run_dir("on3", {"m1": {"git_conflicted_files": ["a.ts"]}})),
+            ("failed", self.run_dir("on4", {"m1": {}}, status="error")),
+            ("skipped", self.run_dir("on5", {"m1": {}}, skipped=1)),
+            ("repos", self.run_dir("on6", {"m1": {}}, slug="o-s-pairs")),
+        ):
+            with self.subTest(name), self.assertRaises(SystemExit):
+                pairs.compare(off, on)
+        os.remove(os.path.join(off, "o-r-pairs.bench.json"))
+        with self.assertRaises(SystemExit):
+            pairs.compare(off, off)
 
 
 if __name__ == "__main__":

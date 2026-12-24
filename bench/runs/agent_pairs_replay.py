@@ -39,12 +39,26 @@ of bench/agent-prs/corpus.toml; most conflicts are in its `[[pair]]` entries.
         DIR/checks.json, and the files a rival merges and Yonk leaves, by the
         reason `--why` gave.
 
+    python3 -I bench/runs/agent_pairs_replay.py compare OFF ON
+        Compare Yonk's own results (`*-pairs.bench.json`) in two directories,
+        two builds over the same merges: a table per repo and in total, then
+        every file whose conflict status changed and every merge whose hunks
+        or clean text changed. Fails if the two did not replay the same merges
+        with the same git conflicts.
+
+    python3 -I bench/runs/agent_pairs_replay.py trees --config FILE --work WORK --only REPO
+        --off PATH --on PATH [--jobs N]
+        Merge every pair of REPO with two Yonk builds through `git merge-tree`
+        and print, as JSON, each pair whose result tree differs and the paths
+        that do. `compare` can't see a file both builds merge cleanly to
+        different texts when neither is git's text; this can.
+
 The synthetic commit of a pair has the two heads as parents, git's empty tree
 (there is no recorded result), a fixed author and date, and the repo and both
 PR numbers in its message, so its sha is known without a clone, is the same on
 every machine, and differs for two pairs with the same heads.
 
-Only `prepare`, and git's lazy blob fetch in `extract`, touch the network.
+Only `prepare`, and git's lazy blob fetch in `extract` and `trees`, touch the network.
 Tests: python3 -m unittest discover -s bench/runs
 """
 
@@ -54,6 +68,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -479,6 +494,101 @@ def report(d):
     return "\n".join(lines)
 
 
+def load_pair_runs(d):
+    """{slug: {merge: record}} of the Yonk runs over pairs in `d`."""
+    runs = {}
+    for f in sorted(os.listdir(d)):
+        if not f.endswith("-pairs.bench.json"):
+            continue
+        name = f[: -len(".bench.json")]
+        with open(os.path.join(d, name + ".meta.json")) as fh:
+            meta = json.load(fh)
+        if meta["status"] != "ok":
+            raise SystemExit(f"{d}: {name}: {meta['error']}")
+        with open(os.path.join(d, f)) as fh:
+            doc = json.load(fh)
+        if doc["summary"].get("skipped"):
+            raise SystemExit(f"{d}: {name}: {doc['summary']['skipped']} merges skipped")
+        runs[name] = {m["commit"]: m for m in doc["merges"]}
+    # A failed repo may have left only its meta file.
+    metas = {f[: -len(".meta.json")] for f in os.listdir(d) if f.endswith("-pairs.meta.json")}
+    if not runs or metas != set(runs):
+        raise SystemExit(f"{d}: no result for {sorted(metas - set(runs)) or 'any repo'}")
+    return runs
+
+
+def compare(off, on):
+    """`(rows, changes)`. A row is `(slug, git, removed off, removed on, added
+    off, added on, hunks off, hunks on)`, the last one the total. A change is
+    `(slug, merge, path or None, what)`; the path is None where the bench only
+    has a number for the whole merge."""
+    a, b = load_pair_runs(off), load_pair_runs(on)
+    if set(a) != set(b):
+        raise SystemExit(f"different repos: {sorted(set(a) ^ set(b))}")
+    rows, changes = [], []
+    for name in sorted(a):
+        if set(a[name]) != set(b[name]):
+            raise SystemExit(f"{name}: different merges: {sorted(set(a[name]) ^ set(b[name]))}")
+        row = [0] * 7
+        for merge, x in a[name].items():
+            y = b[name][merge]
+            gits = set(x["git_conflicted_files"])
+            if gits != set(y["git_conflicted_files"]):
+                raise SystemExit(f"{name} {merge}: git's conflicts differ")
+            left = [set(r["yonk_conflicted_files"]) for r in (x, y)]
+            for i, n in enumerate((len(gits), len(gits - left[0]), len(gits - left[1]),
+                                   x["conflicts_added"], y["conflicts_added"], x["yonk_hunks"], y["yonk_hunks"])):
+                row[i] += n
+            changes += [(name, merge, p, "conflict to clean") for p in sorted(left[0] - left[1])]
+            changes += [(name, merge, p, "clean to conflict") for p in sorted(left[1] - left[0])]
+            if x["yonk_hunks"] != y["yonk_hunks"]:
+                changes.append((name, merge, None, f"hunks {x['yonk_hunks']} to {y['yonk_hunks']}"))
+            diffs = [{d["path"]: d for d in r.get("clean_diffs") or []} for r in (x, y)]
+            changes += [(name, merge, p, "clean text") for p in sorted(set(diffs[0]) | set(diffs[1]))
+                        if diffs[0].get(p) != diffs[1].get(p)]
+        rows.append((name, *row))
+    rows.append(("total", *(sum(r[i] for r in rows) for i in range(1, 8))))
+    return rows, changes
+
+
+def compare_report(off, on):
+    rows, changes = compare(off, on)
+    lines = ["| Repo | Git conflicts | Removed, off | Removed, on | Added, off | Added, on | Hunks left, off | Hunks left, on |",
+             "|---|--:|--:|--:|--:|--:|--:|--:|"]
+    lines += ["| " + " | ".join(map(str, r)) + " |" for r in rows]
+    lines += ["", "| Repo | Merge | File | Off to on |", "|---|---|---|---|"]
+    lines += [f"| {name} | `{merge[:12]}` | {f'`{path}`' if path else '(whole merge)'} | {what} |"
+              for name, merge, path, what in changes] or ["| none | | | |"]
+    return "\n".join(lines)
+
+
+def merge_tree(clone, yonk, parents):
+    """`(tree, conflicted paths)` of merging `parents` with one Yonk build."""
+    driver = f"{shlex.quote(os.path.abspath(yonk))} merge --marker-size %L %O %A %B %P"
+    r = git(clone, "-c", "merge.default=yonk", "-c", f"merge.yonk.driver={driver}", "merge-tree", "--write-tree",
+            "--name-only", "--no-messages", "-z", *parents, check=False, env={"YONK_STATS": "0"})
+    if r.returncode not in (0, 1):
+        raise RuntimeError(f"git merge-tree: {r.stderr.decode(errors='replace').strip()}")
+    tree, *paths = r.stdout.decode().split("\0")
+    return tree, sorted(p for p in paths if p)
+
+
+def trees(entries, work, off, on, jobs=1):
+    clone = os.path.join(work, "repos", slug(entries[0]["repo"]))
+
+    def one(e):
+        (a, left_off), (b, left_on) = (merge_tree(clone, y, e["parents"]) for y in (off, on))
+        if (a, left_off) == (b, left_on):
+            return None
+        paths = set(out(clone, "diff-tree", "-r", "--name-only", a, b).splitlines())
+        return {"merge": e["merge"], "paths": sorted(paths | (set(left_off) ^ set(left_on))),
+                "conflicted_off": left_off, "conflicted_on": left_on}
+
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        changed = [r for r in pool.map(one, entries) if r]
+    return {"repo": entries[0]["repo"], "pairs": len(entries), "changed": changed}
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -499,6 +609,13 @@ def main(argv):
     p.add_argument("work")
     for c in ("sample", "report"):
         sub.add_parser(c).add_argument("dir")
+    p = sub.add_parser("trees")
+    for o in ("--config", "--work", "--only", "--off", "--on"):
+        p.add_argument(o, required=True)
+    p.add_argument("--jobs", type=int, default=1)
+    p = sub.add_parser("compare")
+    p.add_argument("off")
+    p.add_argument("on")
     a = ap.parse_args(argv)
     if a.cmd == "corpus":
         print(f"wrote {a.out}: {len(write_corpus(a.corpus, a.out))} merges")
@@ -509,6 +626,10 @@ def main(argv):
         print(f"stripped {strip(a.work)} files")
     elif a.cmd == "report":
         print(report(a.dir))
+    elif a.cmd == "trees":
+        print(json.dumps(trees(load(a.config, a.only), a.work, a.off, a.on, a.jobs)))
+    elif a.cmd == "compare":
+        print(compare_report(a.off, a.on))
     elif a.cmd == "sample":
         files = load_run(a.dir)
         for t in TOOLS:
