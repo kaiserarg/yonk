@@ -180,7 +180,8 @@ pub enum FallbackReason {
     /// moved code into another unit (wrapped a function in a block) or moved
     /// a unit that the other side deleted, and git's line merge conflicts
     /// there, or one side deleted a unit the other swapped with a neighbour,
-    /// or units sharing a line (`x = 1; y = 2`) cannot safely be joined.
+    /// or units sharing a line (`x = 1; y = 2`) cannot safely be joined, or a
+    /// clean merge put a change on the wrong side of a look-alike comment.
     Ambiguous,
     /// The entity merge left conflicts, but git's whole-file line merge
     /// (`git merge-file`'s, or the histogram one `git merge` runs) was clean
@@ -232,7 +233,8 @@ pub struct MergeReport {
     /// moved, a keyed statement both sides added differently, overlapping
     /// edits git's whole-file merge lined up differently), or a clean Myers
     /// merge between look-alike comments where histogram, as `git merge`
-    /// runs it, conflicts. Not counted as
+    /// runs it, conflicts, or a clean merge that puts a change on the wrong
+    /// side of a look-alike comment. Not counted as
     /// breaks, since nothing shows git's result is wrong, only that it hides
     /// a conflict. Recorded in `stats.jsonl` as `refused_clean`.
     pub refused_clean: bool,
@@ -355,7 +357,7 @@ pub fn merge_files_traced(
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
-    trace: Option<&mut crate::provenance::Trace>,
+    mut trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
     if ours == theirs || theirs == base {
         return Ok(report(
@@ -377,19 +379,14 @@ pub fn merge_files_traced(
     let Some(lang) = Language::from_path(path) else {
         return fallback(FallbackReason::UnsupportedLanguage);
     };
+    let src = Sources { base, ours, theirs };
     if [base, ours, theirs]
         .iter()
         .any(|s| s.len() > opts.max_file_bytes)
     {
-        return fallback(FallbackReason::TooLarge);
+        let r = line_report(base, ours, theirs, &opts.line, FallbackReason::TooLarge);
+        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     }
-    // Parse errors and ambiguous matches take git's whole-file line merge:
-    // `git merge-file`'s, or `git merge`'s when only that one is clean.
-    let git_fallback = |reason| {
-        Ok(git_line_report(
-            lang, base, ours, theirs, &opts.line, reason,
-        ))
-    };
     // Parsing is most of a merge's cost: the three versions parse at once,
     // once each: the entities as the plain parse has them, the tree (both
     // for the semantic checks, which then parse only the merged text, bead
@@ -397,12 +394,17 @@ pub fn merge_files_traced(
     // (see `groups`).
     let parsed = parse_for_merge_many(lang, [base, ours, theirs]);
     let [Ok((pb, gb)), Ok((po, go)), Ok((pt, gt))] = parsed else {
-        return git_fallback(parse_failure_reason(&parsed));
+        // Git's whole-file line merge: `git merge-file`'s, or `git merge`'s
+        // when only that one is clean.
+        let reason = parse_failure_reason(&parsed);
+        let r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
+        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     };
-    let src = Sources { base, ours, theirs };
     let grouped = Some([gb, go, gt]);
     let calls = Default::default();
-    entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, trace)
+    let traced = trace.as_deref_mut();
+    let r = entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, traced)?;
+    Ok(refuse_misplaced(lang, src, &opts.line, r, trace))
 }
 
 /// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
@@ -580,8 +582,9 @@ fn entity_merge(
             renamed,
         )
     };
-    // Whether a clean result has a key or case both sides added twice in one
-    // object literal or `switch`, wherever that is (see `doubled_entry`).
+    // Whether a clean result has a key, case or method both sides added twice
+    // in one object literal, `switch` or Go interface, wherever that is (see
+    // `doubled_entry`).
     let doubles = |text: &str| doubled_entry(lang, [base, ours, theirs], text);
     // Whether a definition both sides changed gets such a key or case when
     // merged by itself. Git's line merge of the file can hide that: it may put
@@ -839,8 +842,7 @@ fn entity_merge(
         };
         // Both sides changed one definition's code: git may have applied one
         // side's edit to a near-copy of code the other side moved out of it
-        // (bead yonk-okhc1). Only then is git's text checked further, except
-        // for a name doubled across two units (see `doubled_name`).
+        // (bead yonk-okhc1). Only then is git's text checked further.
         let both_changed = changes
             .iter()
             .any(|c| c.ours.change == Change::Modified && c.theirs.change == Change::Modified);
@@ -849,8 +851,8 @@ fn entity_merge(
             && !(validate::may_lose_names(lang, src, parses, &changes)
                 && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
-            && !(if both_changed {
-                doubles(&lm.text)
+            && !(both_changed
+                && (doubles(&lm.text)
                     || unit_doubles(&changes)
                     || entity_caught(
                         lang,
@@ -862,10 +864,7 @@ fn entity_merge(
                         &loose_kept,
                         &placed,
                         &lm.text,
-                    )
-            } else {
-                doubled_name(lang, [base, ours, theirs], &lm.text)
-            })
+                    )))
         {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.record(lang, &changes, [&b, &o, &t], src, &[]);
@@ -1039,9 +1038,14 @@ fn entity_merge(
                 if kept {
                     return retry!();
                 }
+                // Not `checked`: its other checks could conflict where this
+                // path never did.
                 let r = line_report(base, ours, theirs, &opts.line, FallbackReason::Ambiguous);
+                // Both sides can add one method to an interface, or one field
+                // to a struct one side renamed.
                 let doubled = matches!(&r.outcome, MergeOutcome::Clean(text)
-                    if doubled_name(lang, [base, ours, theirs], text));
+                    if go_interface_methods::doubled(lang, [base, ours, theirs], text)
+                        || go_struct_fields::doubled(lang, [base, ours, theirs], text));
                 return Ok(if doubled {
                     check_parents(r, &changes, true)
                 } else {
@@ -1156,12 +1160,7 @@ fn entity_merge(
         let both_changed = changes
             .iter()
             .any(|c| c.ours.change.is_changed() && c.theirs.change.is_changed());
-        let doubled = if both_changed {
-            doubles(&merged.text)
-        } else {
-            doubled_name(lang, [base, ours, theirs], &merged.text)
-        };
-        if doubled {
+        if both_changed && doubles(&merged.text) {
             let lm = git
                 .take()
                 .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
@@ -1430,51 +1429,6 @@ fn entity_caught(
 thread_local! {
     /// Whether [`entity_caught`] trusted a result for its `clip` reading.
     static TRUSTED_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-
-    /// The module [`stand_in`] answers for and the name it looks for.
-    static STAND_IN: std::cell::Cell<Option<(&'static str, &'static str)>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// Stands in for the check of `module`, one that [`doubled_name`] asks: yes
-/// when a test chose that module and `merged` holds its name more than once.
-#[cfg(test)]
-fn stand_in(module: &str, merged: &str) -> bool {
-    STAND_IN
-        .get()
-        .is_some_and(|(m, name)| m == module && merged.matches(name).count() > 1)
-}
-
-/// Merges `[base, ours, theirs]` without and then with the [`stand_in`] for
-/// `module`, looking for `name`.
-#[cfg(test)]
-fn with_stand_in(
-    module: &'static str,
-    name: &'static str,
-    path: &str,
-    [b, o, t]: [&str; 3],
-) -> [MergeReport; 2] {
-    [None, Some((module, name))].map(|set| {
-        STAND_IN.set(set);
-        let r = merge_files_report(Path::new(path), b, o, t, &MergeOptions::default());
-        STAND_IN.set(None);
-        r.unwrap()
-    })
-}
-
-/// Asserts that the merge is clean with `name` in it twice, and that it asks
-/// `module` about that: with the [`stand_in`], it conflicts.
-#[cfg(test)]
-fn assert_asked(module: &'static str, name: &'static str, path: &str, texts: [&str; 3]) {
-    let [off, on] = with_stand_in(module, name, path, texts);
-    assert!(
-        matches!(&off.outcome, MergeOutcome::Clean(m) if m.matches(name).count() == 2),
-        "{off:?}"
-    );
-    assert!(
-        matches!(on.outcome, MergeOutcome::Conflict { .. }),
-        "{on:?}"
-    );
 }
 
 /// The containers a side renamed: their new name to their name in base. The
@@ -2450,6 +2404,55 @@ fn unbound_fallback(
         // Git's line merge was clean: the conflict is Yonk's.
         line_conflicts: Some(0),
         breaks: dangling,
+        ..r
+    }
+}
+
+/// `r`, or a whole-file conflict when its clean text has a change on the
+/// wrong side of a look-alike comment ([`comments::misplaced`], bead
+/// yonk-nrtxs). Every path that can give a clean text ends here, git's line
+/// merge included: it makes the same mistake, so its agreement proves
+/// nothing. A fallback that never matched entities keeps its reason.
+fn refuse_misplaced(
+    lang: Language,
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
+    let (MergeOutcome::Clean(text), Some(openers)) = (&r.outcome, comments::openers(lang)) else {
+        return r;
+    };
+    if !comments::misplaced([base, ours, theirs], text, openers) {
+        return r;
+    }
+    if let Some(trace) = trace {
+        trace.entities.clear();
+    }
+    let strategy = match r.strategy {
+        MergeStrategy::Line(
+            reason @ (FallbackReason::ParseError
+            | FallbackReason::ParseCancelled
+            | FallbackReason::TooLarge),
+        ) => MergeStrategy::Line(reason),
+        _ => MergeStrategy::Line(FallbackReason::Ambiguous),
+    };
+    // Left unknown, stats would take this conflict's count for git's.
+    let line_conflicts = r
+        .line_conflicts
+        .unwrap_or_else(|| line_merge(base, ours, theirs, opts).conflicts);
+    let whole = whole_file_conflict(base, ours, theirs, opts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: whole.text,
+            conflicts: whole.conflicts,
+        },
+        strategy,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(line_conflicts),
+        refused_clean: line_conflicts == 0 && r.breaks == 0,
         ..r
     }
 }
@@ -4661,26 +4664,14 @@ fn refuse_doubled(
 }
 
 /// Whether the clean merge `merged` of `texts` has a key twice in one object
-/// literal (`local_literal`), a case twice in one `switch` (`local_cases`) or
-/// a name twice in one list ([`doubled_name`]) where no input does.
+/// literal (`local_literal`), a case twice in one `switch` (`local_cases`),
+/// a method twice in one Go interface (`go_interface_methods`) or a field
+/// twice in one Go struct (`go_struct_fields`) where no input does.
 fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     local_literal::doubled(lang, texts, merged)
         || local_cases::doubled(lang, texts, merged)
-        || doubled_name(lang, texts, merged)
-}
-
-/// Whether the clean merge `merged` of `texts` declares a name twice in one
-/// list (the members of a type, the bindings of a pattern, a declaration
-/// group) where no input does. Unlike the rest of [`doubled_entry`], also
-/// asked of a whole file in which no unit changed on both sides: a type's
-/// first and last members can belong to different units.
-fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
-    doubled_members_rust::doubled(lang, texts, merged)
-        || doubled_members_ecma::doubled(lang, texts, merged)
-        || doubled_bindings_ecma::doubled(lang, texts, merged)
-        || doubled_members_java::doubled(lang, texts, merged)
-        || doubled_members_python::doubled(lang, texts, merged)
-        || doubled_decls_go::doubled(lang, texts, merged)
+        || go_interface_methods::doubled(lang, texts, merged)
+        || go_struct_fields::doubled(lang, texts, merged)
 }
 
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
@@ -5384,13 +5375,9 @@ mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
-mod doubled_bindings_ecma; // bead yonk-t1d6n
-mod doubled_decls_go; // bead yonk-t1d6n
-mod doubled_members_ecma; // bead yonk-t1d6n
-mod doubled_members_java; // bead yonk-t1d6n
-mod doubled_members_python; // bead yonk-t1d6n
-mod doubled_members_rust; // bead yonk-t1d6n
+mod go_interface_methods; // bead yonk-iwa9h
 mod go_map_keys; // bead yonk-ww9aa
+mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod list_append; // bead yonk-slg.24
 mod local_cases; // bead yonk-dmeoz
@@ -12047,34 +12034,6 @@ function defineGetter(obj, name, getter) {
                 continue;
             };
             check(lang, &src, &path.display().to_string());
-        }
-    }
-
-    /// A name each side adds to one class, in different units: no unit
-    /// changed on both sides. Where ours adds a unit for it the entity merge
-    /// gives the clean result; where it edits one, git's line merge does.
-    #[test]
-    fn doubled_name_across_units() {
-        let base = "class C:\n    a = 1\n    b = 2\n    c = 3\n\n    def m(self):\n        \
-                    x = 1\n        y = 2\n        return x + y\n\n    d = 4\n    e = 5\n    f = 6\n";
-        let theirs = base.replace("f = 6\n", "f = twice = 6\n");
-        let module = "doubled_members_python";
-        for (added, strategy) in [
-            ("a = 1\n    twice = 1\n", MergeStrategy::Entity),
-            ("a = twice = 1\n", MergeStrategy::GitIdentical),
-        ] {
-            let ours = base.replace("a = 1\n", added);
-            let [off, on] = with_stand_in(module, "twice", "f.py", [base, &ours, &theirs]);
-            assert!(
-                matches!(&off.outcome, MergeOutcome::Clean(m) if m.matches("twice").count() == 2),
-                "{off:?}"
-            );
-            assert_eq!(off.strategy, strategy, "{off:?}");
-            assert!(on.outcome.conflicts() > 0, "{on:?}");
-
-            let renamed = ours.replace("class C:", "class Renamed:");
-            let [_, on] = with_stand_in(module, "twice", "f.py", [base, &renamed, &theirs]);
-            assert!(on.outcome.conflicts() > 0, "{on:?}");
         }
     }
 }

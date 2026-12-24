@@ -1,7 +1,10 @@
 //! A key that both sides added to one object literal inside a function, a
 //! method or a class field, at different places (bead yonk-a1pyn), or to one
 //! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
-//! or to one Go map or struct literal (bead yonk-7c8so).
+//! or to one Go map or struct literal (bead yonk-7c8so), or to the attributes
+//! of one JSX element (bead yonk-6eepw), or a field that both added to one Go
+//! struct type (bead yonk-6l8tz), which is read as a literal whose keys are
+//! its fields.
 //!
 //! ```ts
 //! export function f() {
@@ -15,7 +18,8 @@
 //!
 //! The line merge keeps both entries: JavaScript silently uses the last one,
 //! TypeScript doesn't compile. Python also uses the last entry of a dict, and
-//! can't load a file that repeats a keyword argument. Go doesn't compile.
+//! can't load a file that repeats a keyword argument. Go doesn't compile
+//! either repeat. A repeated JSX attribute behaves like a repeated object key.
 //!
 //! `object_keys` compares the entries of top-level literals only, as those can
 //! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more
@@ -26,8 +30,8 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
-//! A language needs [`Rules`]: a module like [`ecma`], [`python`] or [`go`] and
-//! an arm in [`rules`].
+//! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`] or
+//! [`go`] and an arm in [`rules`].
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -37,6 +41,8 @@ use tree_sitter::Node;
 // Declared by path: next to this file, not in a directory of its own.
 #[path = "local_literal_go.rs"]
 mod go;
+#[path = "local_literal_jsx.rs"]
+mod jsx;
 #[path = "local_literal_python.rs"]
 mod python;
 
@@ -73,7 +79,9 @@ struct Rules {
 /// The rules for `lang`, if its literals are checked.
 fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
-        Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::RULES),
+        Language::TypeScript => Some(&ecma::RULES),
+        // `.jsx` files are `JavaScript`; plain `.ts` has no JSX.
+        Language::Tsx | Language::JavaScript => Some(&jsx::RULES),
         Language::Python => Some(&python::RULES),
         Language::Go => Some(&go::RULES),
         _ => None,
@@ -161,7 +169,7 @@ mod ecma {
     };
 
     /// Not of an `object_pattern`, which binds and may read a key twice.
-    fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
+    pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
         (node.kind() == "object").then(|| {
             named_children(node)
                 .into_iter()
