@@ -68,7 +68,11 @@
 //!   fields), a use proven to be of something else does not count: in Go one
 //!   qualified by an imported package (`fmt.Errorf`) or by a local whose
 //!   type is from a package outside the merge (`t.Logf` of a `*testing.T`),
-//!   in TypeScript and JavaScript a bare name the file binds itself.
+//!   in TypeScript and JavaScript a bare name the file binds itself. For a
+//!   name that only top-level definitions had, it is the other way round: in
+//!   TypeScript and JavaScript a member (`a.slug`, a key, a type's member, a
+//!   JSX attribute) and a name the file binds itself do not count, unless
+//!   they may be read off a module (see the `foreign_ecma` module).
 //! - **False negatives.** Uses through strings, reflection, `getattr`,
 //!   computed properties or files outside the merge are invisible. Symbols
 //!   defined only in a file that fails to parse (or is in an unsupported
@@ -115,18 +119,28 @@ use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
 mod async_ecma;
+mod async_python;
 mod attrs_python;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
+mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
+mod dataclass_python;
+mod dict_dups_python;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
 mod dups_python;
 mod exhaustive_rust;
 pub(crate) mod fields;
+mod foreign_ecma;
+mod foreign_go;
+mod foreign_java;
+mod foreign_python;
+mod foreign_rust;
+mod go_deps;
 mod impls_ecma;
 mod impls_go;
 mod impls_java;
@@ -143,7 +157,10 @@ mod locals_python;
 mod locals_rust;
 mod member_kind_ecma;
 mod moved_import_ecma;
+mod moved_import_go;
 mod moved_import_python;
+mod mut_rust;
+mod new_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod override_java;
@@ -152,11 +169,13 @@ mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod py_pins;
+mod record_ecma;
 mod shape_python;
 #[cfg(test)]
 mod tests;
-mod workflow_needs;
 mod unsafe_rust;
+mod unused_import_go;
+mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -505,7 +524,8 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
-    workflow_needs::removed_needs(files, &mut out);
+    go_deps::removed_modules(&known, &analyses, repo, &mut out);
+    config_dups::repeated_keys(files, &mut out);
     out.sort();
     out.dedup();
     out
@@ -1389,31 +1409,33 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
+    mut_rust::run(files, opaque, &mut out);
     cases_ecma::run(files, opaque, &mut out);
-    cases_go::run(files, opaque, &mut out);
-    cases_rust::run(files, opaque, &mut out);
-    dups_go::run(files, opaque, &mut out);
-    dups_ecma::run(files, opaque, &mut out);
-    dups_python::run(files, opaque, &mut out);
-    dups_jsx::run(files, opaque, &mut out);
-    props_jsx::run(files, &mut out);
-    exhaustive_rust::run(files, opaque, &mut out);
+    run_ecma(files, opaque, &mut out);
+    run_go(files, opaque, &mut out);
+    run_python(files, opaque, &mut out);
+    run_rust(files, opaque, &mut out);
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
+    dataclass_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
+    async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, &mut out);
+    record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
+    visibility_rust::run(files, opaque, &mut out);
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
+    moved_import_go::run(files, opaque, &context.go_modules, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
     out.sort();
@@ -1421,13 +1443,45 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     out
 }
 
+// One function per language: add a new check to its language's function, in
+// alphabetical order, so that two pull requests that each add one rarely
+// touch the same line. Break the order only for a check that skips what
+// another one reported, and say so.
+
+/// The checks of TypeScript, JavaScript and JSX.
+fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dups_ecma::run(files, opaque, out);
+    dups_jsx::run(files, opaque, out);
+    new_ecma::run(files, out);
+    props_jsx::run(files, out);
+}
+
+/// The checks of Go.
+fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    cases_go::run(files, opaque, out);
+    dups_go::run(files, opaque, out);
+    unused_import_go::run(files, opaque, out);
+}
+
+/// The checks of Python.
+fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dict_dups_python::run(files, opaque, out);
+    dups_python::run(files, opaque, out);
+}
+
+/// The checks of Rust.
+fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    cases_rust::run(files, opaque, out);
+    exhaustive_rust::run(files, opaque, out);
+}
+
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name
 /// whose base definitions are all TypeScript enum members, only the uses that
 /// may be of the member count ([`LostMember`]), and a file
 /// [`broken_enum_members`] (which runs first) reported is not repeated.
 ///
-/// Uses proven to be of something else than a deleted member don't count
-/// ([`MemberFilter`]).
+/// Uses proven to be of something else than the deleted member or top-level
+/// definition don't count ([`MemberFilter`]).
 fn broken_references(
     files: &[FileAnalysis],
     opaque: &[&str],
@@ -1513,16 +1567,20 @@ fn broken_references(
     }
 }
 
-/// Tells the uses of a deleted member `name` (a method or field) from uses
-/// of other things with that name, which the counts of [`broken_references`]
-/// and [`dropped_definitions`] mix (bead yonk-z9wn5.22). It only ever lowers
-/// a count, and only for uses it can prove to be of something else.
+/// Tells the uses of a deleted `name` from uses of other things with that
+/// name, which the counts of [`broken_references`] and
+/// [`dropped_definitions`] mix: for a member (a method or field) bead
+/// yonk-z9wn5.22, for a top-level definition bead yonk-1lp83.36. A name that
+/// was both is not filtered. It only ever lowers a count, and only for uses it
+/// can prove to be of something else.
 struct MemberFilter<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     go_modules: &'f arity::GoModules<'f>,
     name: &'f str,
     /// [`only_members`], when first needed.
     only_members: OnceCell<bool>,
+    /// [`only_top_level`], when first needed.
+    only_top_level: OnceCell<bool>,
 }
 
 impl<'f, 'a> MemberFilter<'f, 'a> {
@@ -1536,24 +1594,35 @@ impl<'f, 'a> MemberFilter<'f, 'a> {
             go_modules,
             name,
             only_members: OnceCell::new(),
+            only_top_level: OnceCell::new(),
         }
     }
 
     /// How many of the `raw` uses that the merged `f` has more than each of
-    /// the versions `lacking` the definition may be of the member. 0 if that
-    /// is unknown (no tree).
+    /// the versions `lacking` the definition may be of it. 0 if that is
+    /// unknown (no tree).
     fn member_extra(&self, f: &FileAnalysis, raw: usize, lacking: &[usize]) -> usize {
-        let may_filter = || {
+        if raw == 0 {
+            return raw;
+        }
+        let members = *self
+            .only_members
+            .get_or_init(|| only_members(self.files, self.name));
+        let top_level = || {
             *self
-                .only_members
-                .get_or_init(|| only_members(self.files, self.name))
+                .only_top_level
+                .get_or_init(|| only_top_level(self.files, self.name))
         };
-        if raw == 0 || !may_filter() {
+        if !members && !top_level() {
             return raw;
         }
         let own = |v: usize| {
-            let all = f.refs(v, self.name)?;
-            Some(all.saturating_sub(self.other_uses(f, v)?))
+            let other = if members {
+                self.other_uses(f, v)?
+            } else {
+                foreign_uses(self.files, f, v, self.name)?
+            };
+            Some(f.refs(v, self.name)?.saturating_sub(other))
         };
         let mut before = Some(0);
         for &v in lacking {
@@ -1646,6 +1715,53 @@ fn only_members(files: &[FileAnalysis], name: &str) -> bool {
                         .is_some_and(|t| !declared_in_group(&t, f.src[v], name)))
         })
     })
+}
+
+/// Whether the inputs define `name`, and only at the top level (or in a block
+/// there), so no use of a member can be of it. False when unsure.
+fn only_top_level(files: &[FileAnalysis], name: &str) -> bool {
+    let mut defined = false;
+    for f in files {
+        for v in [BASE, OURS, THEIRS] {
+            if f.simple[v].contains(name) {
+                defined = true;
+                let member = f.entities[v]
+                    .iter()
+                    .filter(|e| is_definition(e))
+                    .map(|e| strip_dup_suffix(&e.name))
+                    .filter(|n| simple_name(n) == Some(name))
+                    .any(|n| {
+                        n.rfind(['.', '/'])
+                            .is_some_and(|i| n.as_bytes().get(i) == Some(&b'.'))
+                    });
+                if member {
+                    return false;
+                }
+            }
+            // Go's fields and interface methods are no entities.
+            if f.lang == Language::Go
+                && f.src[v].contains(name)
+                && f.members(v).map_or(true, |m| m.contains(name))
+            {
+                return false;
+            }
+        }
+    }
+    defined
+}
+
+/// How many uses of `name`, which only top-level definitions had, are proven
+/// in version `v` of `f` to be of something else; `None` without a tree. Each
+/// language has its own module; what one doesn't know is a use.
+fn foreign_uses(files: &[FileAnalysis], f: &FileAnalysis, v: usize, name: &str) -> Option<usize> {
+    match f.lang.name() {
+        "typescript" | "tsx" | "javascript" => foreign_ecma::foreign_uses(files, f, v, name),
+        "python" => foreign_python::foreign_uses(files, f, v, name),
+        "go" => foreign_go::foreign_uses(files, f, v, name),
+        "rust" => foreign_rust::foreign_uses(files, f, v, name),
+        "java" => foreign_java::foreign_uses(files, f, v, name),
+        _ => Some(0),
+    }
 }
 
 /// Whether a top-level Go, TypeScript or JavaScript declaration of several

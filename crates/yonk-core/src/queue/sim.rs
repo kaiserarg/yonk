@@ -9,10 +9,11 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::Duration;
 
 use super::engine::{
-    apply, batch, step, step_holding, step_with, Backend, BrokenMain, Build, Entry, Event, Flaky,
-    MainWatch, Options, Outcome, Progress, State, Step, Touch, Verdict,
+    apply, batch, step, step_holding, step_reported, step_with, Backend, BrokenMain, Build, Entry,
+    Event, Flaky, MainWatch, Options, Outcome, Progress, State, Step, Touch, Verdict, QUICK_FAILED,
 };
 use super::error::{bail, Result};
+use crate::failure::{Report, Stage};
 
 /// Deterministic xorshift, so failures replay from the seed.
 struct Rng(u64);
@@ -66,6 +67,8 @@ impl World {
 /// A fake Git + CI. A commit is the set of PR heads it contains.
 struct Fake {
     world: World,
+    /// What the quick check knows; `None` for a backend without one.
+    quick: Option<World>,
     commits: HashMap<String, BTreeSet<String>>,
     main: String,
     /// Candidate -> (the tip it was built on, the batch's touches).
@@ -79,6 +82,8 @@ struct Fake {
     main_moves: usize,
     tests_run: usize,
     main_tests: usize,
+    /// The PRs of each quick check; empty for main itself.
+    quick_runs: Vec<Vec<u64>>,
 }
 
 impl Fake {
@@ -87,6 +92,7 @@ impl Fake {
         commits.insert("c0".to_string(), BTreeSet::new());
         Fake {
             world,
+            quick: None,
             commits,
             main: "c0".into(),
             built: HashMap::new(),
@@ -97,6 +103,16 @@ impl Fake {
             main_moves: 0,
             tests_run: 0,
             main_tests: 0,
+            quick_runs: Vec::new(),
+        }
+    }
+
+    fn quick_verdict(&mut self, commit: &str, batch: &[&Entry]) -> Verdict {
+        self.quick_runs.push(batch.iter().map(|e| e.pr).collect());
+        let quick = self.quick.as_ref().expect("no quick check is enabled");
+        match quick.passes(&self.commits[commit]) {
+            true => Verdict::Pass,
+            false => Verdict::Fail(QUICK_FAILED.into()),
         }
     }
 
@@ -154,6 +170,24 @@ impl Backend for Fake {
         }))
     }
 
+    fn quick_enabled(&self) -> bool {
+        self.quick.is_some()
+    }
+
+    fn quick_test(
+        &mut self,
+        _: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        _: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        Ok((self.quick_verdict(candidate, batch), None))
+    }
+
+    fn quick_test_main(&mut self, tip: &str, _: Option<Duration>) -> Result<Option<Verdict>> {
+        Ok(Some(self.quick_verdict(tip, &[])))
+    }
+
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
         if self.rng.chance(self.interference) {
             // Someone else pushed a harmless commit to main.
@@ -173,6 +207,10 @@ impl Backend for Fake {
         {
             bail!("untested combination {candidate} landing on {tip}");
         }
+        let quick = self.quick.as_ref();
+        if quick.is_some_and(|quick| !quick.passes(&self.commits[candidate])) {
+            bail!("{candidate} lands on {tip} but fails the quick check");
+        }
         self.main = candidate.to_string();
         self.landings += 1;
         Ok(true)
@@ -189,6 +227,16 @@ fn simulate(seed: u64) -> (Fake, State, Vec<Entry>) {
 fn simulate_with(
     seed: u64,
     interference: Option<u64>,
+    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
+) -> (Fake, State, Vec<Entry>) {
+    simulate_quick(seed, interference, |_| None, step)
+}
+
+/// [`simulate_with`] a quick check that knows `quick` about the PRs.
+fn simulate_quick(
+    seed: u64,
+    interference: Option<u64>,
+    quick: impl FnOnce(&[Entry]) -> Option<World>,
     mut step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
 ) -> (Fake, State, Vec<Entry>) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -233,6 +281,7 @@ fn simulate_with(
     let random = rng.below(30);
     let interference = interference.unwrap_or(random);
     let mut fake = Fake::new(world, seed, interference);
+    fake.quick = quick(&prs);
     let mut state = State::default();
     let max_batch = 1 + rng.below(8) as usize;
 
@@ -1249,5 +1298,526 @@ fn only_the_prs_in_a_short_batch_are_held_ejected_or_split() {
         let prs: Vec<u64> = state.entries.iter().map(|e| e.pr).collect();
         assert_eq!(prs, left);
         assert_eq!(state.splits, splits);
+    }
+}
+
+/// Reports every failure: the log says which test run or build it was.
+struct Reporting(Scripted);
+
+fn report(log: &str) -> Report {
+    let mut report = Report::new(Stage::Tests);
+    report.set_log(log);
+    report
+}
+
+impl Backend for Reporting {
+    fn tip(&mut self) -> Result<String> {
+        self.0.tip()
+    }
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+        self.0.build(tip, batch)
+    }
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.0.test(tip, candidate, batch)
+    }
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        _: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        let verdict = self.test(tip, candidate, batch)?;
+        // Even for a pass, which the engine must then ignore.
+        Ok((verdict, Some(report(&format!("run {}", self.0.runs.len())))))
+    }
+    fn test_main(&mut self, tip: &str, timeout: Option<Duration>) -> Result<Option<Verdict>> {
+        self.0.test_main(tip, timeout)
+    }
+    fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
+        Some(report(&format!("{build:?} of #{} on {tip}", entry.pr)))
+    }
+    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+        self.0.land(tip, candidate)
+    }
+}
+
+/// One step over `prs` queued PRs, with one retry.
+fn progressed(fake: Scripted, prs: u64) -> (Progress, Option<Report>) {
+    let mut watch = MainWatch::default();
+    step_reported(
+        &mut queued(prs),
+        &mut Reporting(fake),
+        8,
+        &retries(1),
+        &mut watch,
+    )
+    .unwrap()
+}
+
+/// [`progressed`], for a step that holds nothing.
+fn reported(fake: Scripted, prs: u64) -> (Step, Option<Report>) {
+    match progressed(fake, prs) {
+        (Progress::Done(outcome), report) => (outcome.step, report),
+        (other, _) => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_ejection_carries_the_report_of_the_last_run() {
+    let (step, report) = reported(Scripted::new([fail("a"), fail("b")]), 1);
+    assert!(matches!(step, Step::Ejected { .. }));
+    let report = report.unwrap();
+    assert_eq!(report.log(), "run 2");
+    assert_eq!((report.main(), report.head()), (Some("tip"), Some("h1")));
+}
+
+#[test]
+fn a_conflict_carries_the_backends_explanation() {
+    let mut fake = Scripted::new([]);
+    fake.conflict = true;
+    let (step, report) = reported(fake, 1);
+    assert!(matches!(step, Step::Ejected { .. }));
+    let report = report.unwrap();
+    assert_eq!(report.log(), "Conflict(\"conflict\") of #1 on tip");
+    assert_eq!((report.main(), report.head()), (Some("tip"), Some("h1")));
+}
+
+#[test]
+fn only_an_ejection_carries_a_report() {
+    let moved = |verdicts: Vec<Result<Verdict>>| {
+        let mut fake = Scripted::new(verdicts);
+        fake.main_moved = true;
+        fake
+    };
+    let mut conflict = Scripted::new([]);
+    conflict.conflict = true;
+    let pass = || Ok(Verdict::Pass);
+    for (what, fake, prs) in [
+        ("landed", Scripted::new([pass()]), 1),
+        ("flaky", Scripted::new([fail("a"), pass()]), 1),
+        ("main moved", moved(vec![fail("a"), pass()]), 1),
+        ("split", Scripted::new([fail("a")]), 2),
+        ("conflict split", conflict, 2),
+        ("idle", Scripted::new([]), 0),
+    ] {
+        let (step, report) = reported(fake, prs);
+        assert!(!matches!(step, Step::Ejected { .. }), "{what}: {step:?}");
+        assert_eq!(report, None, "{what}");
+    }
+}
+
+#[test]
+fn a_held_pr_carries_no_report() {
+    let failing = || Scripted::new([fail("a"), fail("b")]);
+    let mut fake = failing();
+    fake.main = [fail("main"), fail("main")].into();
+    let (progress, report) = progressed(fake, 1);
+    assert!(
+        matches!(progress, Progress::Held { pr: 1, .. }),
+        "{progress:?}"
+    );
+    assert_eq!(report, None);
+
+    let mut fake = failing();
+    fake.main = [Ok(Verdict::Pass)].into();
+    let (step, report) = reported(fake, 1);
+    assert!(matches!(step, Step::Ejected { pr: 1, .. }), "{step:?}");
+    assert_eq!(report.unwrap().log(), "run 2");
+}
+
+#[test]
+fn a_backend_without_reports_gives_none() {
+    let mut conflict = Scripted::new([]);
+    conflict.conflict = true;
+    for mut fake in [Scripted::new([fail("a")]), conflict] {
+        let mut watch = MainWatch::default();
+        let (progress, report) =
+            step_reported(&mut queued(1), &mut fake, 8, &retries(0), &mut watch).unwrap();
+        assert!(
+            matches!(&progress, Progress::Done(o) if matches!(o.step, Step::Ejected { .. })),
+            "{progress:?}"
+        );
+        assert_eq!(report, None);
+    }
+}
+
+/// A good main, `n` PRs, and a quick check that fails these heads and pairs.
+fn quick_fake(bad: &[&str], clash: &[(&str, &str)]) -> Fake {
+    let mut fake = Fake::new(World::default(), 3, 0);
+    fake.quick = Some(World {
+        bad: bad.iter().map(|h| h.to_string()).collect(),
+        clash: clash
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect(),
+        ..World::default()
+    });
+    fake
+}
+
+#[test]
+fn a_pr_that_fails_the_quick_check_costs_no_full_run() {
+    let mut fake = quick_fake(&["h3"], &[]);
+    let mut state = queued(4);
+    let mut watch = MainWatch::default();
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["eject 3", "land [1, 2, 4]"]);
+    assert_eq!((fake.tests_run, fake.main_tests), (1, 0));
+    // Each PR alone once, main before 3 is blamed, then the batch.
+    let want: [&[u64]; 6] = [&[1], &[2], &[3], &[], &[4], &[1, 2, 4]];
+    assert_eq!(fake.quick_runs, want);
+    assert!(matches!(
+        &state.log[0],
+        Event::Ejected { pr: 3, reason } if reason == QUICK_FAILED
+    ));
+
+    // `step_with` too, which has no memory and never tests main.
+    let mut fake = quick_fake(&["h3"], &[]);
+    let mut state = queued(4);
+    while step(&mut state, &mut fake, 8).unwrap() != Step::Idle {}
+    assert_eq!((fake.tests_run, fake.landings), (1, 1));
+    assert!(!fake.quick_runs.contains(&vec![]));
+}
+
+#[test]
+fn a_pair_that_fails_the_quick_check_together_never_lands_together() {
+    let mut fake = quick_fake(&[], &[("h1", "h2")]);
+    let mut state = queued(2);
+    let mut watch = MainWatch::default();
+    let options = Options::default();
+    let progress = step_holding(&mut state, &mut fake, 8, &options, &mut watch).unwrap();
+    assert!(
+        matches!(&progress, Progress::Done(o) if matches!(o.step, Step::Split { .. })),
+        "{progress:?}"
+    );
+    assert_eq!(fake.tests_run, 0);
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["land [1]", "eject 2"]);
+    // Only for the landing; and 1 is not checked alone again after the split.
+    assert_eq!((fake.tests_run, fake.main_tests), (1, 0));
+    let want: [&[u64]; 5] = [&[1], &[2], &[1, 2], &[2], &[]];
+    assert_eq!(fake.quick_runs, want);
+}
+
+#[test]
+fn a_main_that_fails_the_quick_check_holds_the_prs() {
+    let mut fake = quick_fake(&[], &[]);
+    fake.quick.as_mut().unwrap().repair = Some("h3".into());
+    let mut state = queued(3);
+    let mut watch = MainWatch::default();
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["hold 1", "hold 2", "land [3]", "land [1, 2]"]);
+    assert_eq!((fake.tests_run, fake.main_tests), (2, 0));
+
+    // Nothing repairs it: all are held, main was checked once, and the hold
+    // ends when main moves.
+    let mut fake = quick_fake(&[], &[]);
+    fake.quick.as_mut().unwrap().repair = Some("fix".into());
+    let mut state = queued(2);
+    let mut watch = MainWatch::default();
+    let stop = format!("stop at c0: {QUICK_FAILED}");
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen, ["hold 1", "hold 2", stop.as_str()]);
+    assert_eq!(state, queued(2));
+    assert_eq!(fake.quick_runs.iter().filter(|r| r.is_empty()).count(), 1);
+    assert_eq!(fake.tests_run, 0);
+
+    // A later run carries on from the hold, as a result of the quick check.
+    let main = watch.broken().unwrap();
+    let one = vec![(1, "h1".to_string())];
+    let mut resumed = MainWatch::resume(main, one, &state);
+    assert!(resumed.broken().is_some());
+    // Passes on another commit of main than the broken one are not kept.
+    resumed.remember_quick("other", &["h2".to_string()]);
+    assert_eq!(resumed.quick_passes(), None);
+    let runs = fake.quick_runs.len();
+    let seen = drain(&mut state, &mut fake, &mut resumed);
+    assert_eq!(seen, ["hold 2", stop.as_str()]);
+    assert_eq!(fake.quick_runs[runs..], [vec![2]]);
+
+    fake.main = fake.new_commit(BTreeSet::from(["fix".to_string()]));
+    for mut watch in [watch, resumed] {
+        let mut state = state.clone();
+        let mut fake = Fake {
+            commits: fake.commits.clone(),
+            main: fake.main.clone(),
+            ..quick_fake(&[], &[])
+        };
+        let seen = drain(&mut state, &mut fake, &mut watch);
+        assert_eq!(seen, ["land [1, 2]"]);
+        assert_eq!(watch.broken(), None);
+    }
+}
+
+#[test]
+fn each_failure_is_judged_by_its_own_command() {
+    // Main passes the quick check and fails the full tests.
+    let mut fake = quick_fake(&["h1"], &[]);
+    fake.world.repair = Some("fix".into());
+    let mut watch = MainWatch::default();
+    let seen = drain(&mut queued(2), &mut fake, &mut watch);
+    assert_eq!(seen, ["eject 1", "hold 2", "stop at c0: main fails"]);
+    assert_eq!(watch.quick_main_passed(), Some("c0"));
+
+    // The reverse: 1 repairs the quick check but fails the full tests.
+    let mut fake = quick_fake(&[], &[]);
+    fake.quick.as_mut().unwrap().repair = Some("h1".into());
+    fake.world.bad.insert("h1".into());
+    let mut watch = MainWatch::default();
+    let seen = drain(&mut queued(2), &mut fake, &mut watch);
+    let stop = format!("stop at c0: {QUICK_FAILED}");
+    // 2 fails alone, before the batch; then 1 is tried.
+    assert_eq!(seen, ["hold 2", "eject 1", stop.as_str()]);
+    assert_eq!(
+        (watch.passed(), watch.quick_main_passed()),
+        (Some("c0"), None)
+    );
+}
+
+#[test]
+fn quick_passes_last_until_main_moves_or_the_head_changes() {
+    let mut fake = quick_fake(&[], &[]);
+    let mut state = queued(3);
+    let mut watch = MainWatch::default();
+    watch.remember_quick("c0", &["h1".into(), "h2".into(), "gone".into()]);
+    assert_eq!(watch.quick_passes().unwrap().1.len(), 3);
+    state.entries[1].head = "h2b".into();
+    // The full tests fail, so that the passes stay.
+    fake.world.repair = Some("fix".into());
+    let options = Options::default();
+    step_holding(&mut state, &mut fake, 8, &options, &mut watch).unwrap();
+    let want: [&[u64]; 3] = [&[2], &[3], &[1, 2, 3]];
+    assert_eq!(fake.quick_runs, want);
+    let heads = ["h1", "h2b", "h3"].map(String::from);
+    assert_eq!(watch.quick_passes(), Some(("c0", &heads[..])));
+
+    fake.main = fake.new_commit(BTreeSet::new());
+    fake.quick_runs.clear();
+    step_holding(&mut state, &mut fake, 8, &options, &mut watch).unwrap();
+    // The first half of the split: checked again on the new main.
+    assert_eq!(fake.quick_runs, [vec![1]]);
+}
+
+/// Adds a quick check with a script of results to another fake.
+struct Quicked<B> {
+    inner: B,
+    verdicts: VecDeque<Result<Verdict>>,
+    runs: Vec<Vec<u64>>,
+}
+
+impl<B> Quicked<B> {
+    fn new(inner: B, verdicts: impl IntoIterator<Item = Result<Verdict>>) -> Quicked<B> {
+        Quicked {
+            inner,
+            verdicts: verdicts.into_iter().collect(),
+            runs: Vec::new(),
+        }
+    }
+}
+
+impl<B: Backend> Backend for Quicked<B> {
+    fn tip(&mut self) -> Result<String> {
+        self.inner.tip()
+    }
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+        self.inner.build(tip, batch)
+    }
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
+        self.inner.build_prefix(tip, batch)
+    }
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.inner.test(tip, candidate, batch)
+    }
+    fn quick_enabled(&self) -> bool {
+        true
+    }
+    fn quick_test(
+        &mut self,
+        _: &str,
+        _: &str,
+        batch: &[&Entry],
+        _: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        self.runs.push(batch.iter().map(|e| e.pr).collect());
+        let verdict = self.verdicts.pop_front().expect("an unexpected check")?;
+        let log = format!("quick {}", self.runs.len());
+        Ok((verdict, Some(report(&log))))
+    }
+    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+        self.inner.land(tip, candidate)
+    }
+}
+
+#[test]
+fn a_quick_check_is_retried_only_for_a_lone_pr() {
+    let pass = || Ok(Verdict::Pass);
+    // 1 passes on its retry; that is no flaky landing.
+    let mut fake = Quicked::new(Scripted::new([pass()]), [fail("q"), pass()]);
+    let outcome = step_with(&mut queued(1), &mut fake, 8, &retries(1)).unwrap();
+    assert!(matches!(outcome.step, Step::Landed { .. }), "{outcome:?}");
+    assert_eq!(outcome.flaky, None);
+
+    // Alone before the batch: the same. The batch itself is split at once.
+    let script = [fail("q"), pass(), pass(), fail("together")];
+    let mut fake = Quicked::new(Scripted::new([]), script);
+    let outcome = step_with(&mut queued(2), &mut fake, 8, &retries(1)).unwrap();
+    assert!(matches!(outcome.step, Step::Split { .. }), "{outcome:?}");
+    assert_eq!(fake.runs, [vec![1], vec![1], vec![2], vec![1, 2]]);
+
+    // Out of retries: ejected, with the report of the last run.
+    for prs in [1, 2] {
+        let mut fake = Quicked::new(Scripted::new([]), [fail("a"), fail("b")]);
+        let mut watch = MainWatch::default();
+        let mut state = queued(prs);
+        let (progress, report) =
+            step_reported(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
+        let ejected = Step::Ejected {
+            pr: 1,
+            head: "h1".into(),
+            reason: "b".into(),
+        };
+        assert_eq!(progress, Progress::Done(ejected.into()));
+        let report = report.unwrap();
+        assert_eq!(report.log(), "quick 2");
+        assert_eq!((report.main(), report.head()), (Some("tip"), Some("h1")));
+    }
+}
+
+#[test]
+fn an_error_in_the_quick_check_leaves_the_state_alone() {
+    let crash = || Err(super::Error::other("crashed"));
+    let pass = || Ok(Verdict::Pass);
+    let scripts = [
+        vec![crash()],
+        vec![fail("q"), crash()],
+        vec![pass(), pass(), crash()],
+    ];
+    for script in scripts {
+        let mut fake = Quicked::new(Scripted::new([]), script);
+        let mut state = queued(2);
+        assert!(step_with(&mut state, &mut fake, 8, &retries(1)).is_err());
+        assert_eq!(state, queued(2));
+        assert_eq!(fake.inner.landed, None);
+    }
+}
+
+#[test]
+fn a_pr_that_cannot_be_built_is_left_to_the_batch() {
+    // 1 conflicts with main, where h0 is: the batch is bisected as without a
+    // quick check, and 1 is ejected for the conflict.
+    let mut seen = Vec::new();
+    for quick in [None, Some(World::default())] {
+        let mut fake = Fake::new(World::default(), 3, 0);
+        fake.world.conflict.push(("h0".into(), "h1".into()));
+        fake.main = fake.new_commit(BTreeSet::from(["h0".to_string()]));
+        fake.quick = quick;
+        let mut state = queued(2);
+        seen.push(drain(&mut state, &mut fake, &mut MainWatch::default()));
+        assert!(matches!(
+            &state.log[0],
+            Event::Ejected { pr: 1, reason } if reason == "conflict"
+        ));
+    }
+    assert_eq!(seen[0], ["split [1] [2]", "eject 1", "land [2]"]);
+    assert_eq!(seen[1], seen[0]);
+}
+
+#[test]
+fn a_short_batch_with_a_quick_check() {
+    let short = |built| Short {
+        built,
+        pass: true,
+        main_passes: true,
+        main_tests: 0,
+        runs: vec![],
+        landed: 0,
+    };
+    // Only 1 is in the candidate, and it has passed alone.
+    let mut fake = Quicked::new(short(1), [Ok(Verdict::Pass), Ok(Verdict::Pass)]);
+    let mut state = queued(2);
+    let landed = step(&mut state, &mut fake, 8).unwrap();
+    assert!(matches!(landed, Step::Landed { ref prs, .. } if prs.len() == 1));
+    assert_eq!(fake.runs, [vec![1], vec![2]]);
+    assert_eq!(fake.inner.runs, [vec![1]]);
+    assert_eq!(state.entries.len(), 1);
+
+    // A lone PR can't be built as two.
+    let mut fake = Quicked::new(short(2), []);
+    assert!(step(&mut queued(2), &mut fake, 8).is_err());
+}
+
+/// Steps with `watch`, on a main that is never broken.
+fn hold_none(
+    watch: &mut MainWatch,
+) -> impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step> + '_ {
+    |state, backend, max_batch| match step_holding(
+        state,
+        backend,
+        max_batch,
+        &Options::default(),
+        watch,
+    )? {
+        Progress::Done(outcome) => Ok(outcome.step),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn without_a_quick_check_nothing_changes() {
+    // (landings, commits, test runs, runs on main) of all seeds: these are the
+    // numbers from before there was a quick check.
+    let mut total = (0, 0, 0, 0);
+    for seed in 1..=400 {
+        let mut watch = MainWatch::default();
+        let (fake, ..) = simulate_with(seed, None, hold_none(&mut watch));
+        assert!(fake.quick_runs.is_empty(), "seed {seed}");
+        assert_eq!(watch.quick_passes(), None);
+        total.0 += fake.landings;
+        total.1 += fake.commits.len();
+        total.2 += fake.tests_run;
+        total.3 += fake.main_tests;
+    }
+    assert_eq!(total, (4872, 9189, 7938, 1179));
+}
+
+#[test]
+fn with_a_quick_check_main_always_passes_both() {
+    for seed in 1..=400u64 {
+        let quick = |prs: &[Entry]| {
+            let mut rng = Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+            let mut world = World::default();
+            for e in prs {
+                if rng.chance(15) {
+                    world.bad.insert(e.head.clone());
+                }
+            }
+            for _ in 0..rng.below(4) {
+                let a = rng.below(prs.len() as u64) as usize;
+                let b = rng.below(prs.len() as u64) as usize;
+                if a != b {
+                    let pair = (prs[a].head.clone(), prs[b].head.clone());
+                    world.clash.push(pair);
+                }
+            }
+            Some(world)
+        };
+        let mut watch = MainWatch::default();
+        let (fake, state, prs) = simulate_quick(seed, None, quick, hold_none(&mut watch));
+        let main = fake.main_heads();
+        let quick = fake.quick.as_ref().unwrap();
+        assert!(fake.world.passes(main), "seed {seed}");
+        assert!(quick.passes(main), "seed {seed}");
+        assert!(!fake.world.conflicts(main), "seed {seed}");
+        assert!(state.entries.is_empty(), "seed {seed}");
+        for e in &prs {
+            let paired = |pairs: &[(String, String)]| {
+                pairs.iter().any(|(a, b)| *a == e.head || *b == e.head)
+            };
+            let clean = [&fake.world, quick]
+                .iter()
+                .all(|w| !w.bad.contains(&e.head) && !paired(&w.clash) && !paired(&w.conflict));
+            assert!(!clean || main.contains(&e.head), "seed {seed}: #{}", e.pr);
+        }
     }
 }
