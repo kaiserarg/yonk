@@ -37,6 +37,13 @@
 //! path to the first, comparing each path as if it ended in `/`. A file merged
 //! before the conflict it uses stays clean, as it does in the driver.
 //!
+//! Before that, a cleanly merged JavaScript or TypeScript file is checked as
+//! the driver checks it (bead yonk-vqqui, rule in
+//! `yonk_core::checks::npm_deps`): one side's new import of an npm package the
+//! other side removed from `package.json` is a conflict. The `package.json`
+//! files come from the three commits; when they can't be read, the file gets
+//! git's line merge, as in the driver.
+//!
 //! Renames are followed the way `git merge` follows them (exact and
 //! similar-content file renames, 50% similarity, rename limit 7000): a file
 //! renamed on one side and edited on the other is merged at its new path and
@@ -100,8 +107,9 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::crossfile_conflicts::{self, RunLog};
+use yonk_core::checks::{npm_deps, FileVersions};
 use yonk_core::line::{self, ConflictStyle, DiffAlgorithm};
-use yonk_core::merge::{MergeReport, MergeStrategy};
+use yonk_core::merge::{FallbackReason, MergeReport, MergeStrategy};
 use yonk_core::packet::{self, PacketInput};
 use yonk_core::parse::parse_entities;
 use yonk_core::provenance::Trace;
@@ -427,7 +435,7 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
 
     // The files whose contents both sides changed, merged in git's order: a
     // conflict is linked only to files merged after it.
-    let mut links = Links::default();
+    let mut links = Links::new([&base, &ours, &theirs]);
     let mut last: Vec<(&str, &str, &Slot)> = Vec::new(); // path, key, slot
     let type_conflict = |key: &str, slot: &Slot| type_conflict(slot, modes.get(key)?);
     // Git gives the driver no base when a symlink became a file on both sides.
@@ -1041,20 +1049,105 @@ fn merge_order(a: &str, b: &str) -> std::cmp::Ordering {
     b.bytes().chain(*b"/").cmp(a.bytes().chain(*b"/"))
 }
 
-/// What the files merged so far leave for the files merged after them: the
-/// driver's cross-file record (`merge_cmd::cross_file_links`), in memory.
-#[derive(Default)]
+/// A `package.json`: its path, and its text in the base, ours, theirs and
+/// the merge (empty where it is absent).
+type Manifest = (String, [String; 4]);
+
+/// What the driver knows of the merge beyond the file it merges: what the
+/// files merged so far leave for the files merged after them (its cross-file
+/// record, `merge_cmd::cross_file_links`, in memory), and the merge's
+/// `package.json` files.
 struct Links {
+    /// The merge base, ours and theirs.
+    commits: [String; 3],
+    /// The manifests that govern the scripts of a directory, once read;
+    /// `None` when they can't be read.
+    manifests: BTreeMap<String, Option<Vec<Manifest>>>,
     log: RunLog,
     /// `merge.conflictStyle`, once read.
     style: Option<ConflictStyle>,
 }
 
 impl Links {
+    fn new(commits: [&str; 3]) -> Links {
+        Links {
+            commits: commits.map(str::to_owned),
+            manifests: BTreeMap::new(),
+            log: RunLog::default(),
+            style: None,
+        }
+    }
+
+    /// Apply the driver's npm dependency check
+    /// (`merge_cmd::npm_dependency_breaks`) to the merge of `path`
+    /// (`versions`: base, ours, theirs): a clean merge that keeps a side's new
+    /// import of a package the merged `package.json` files no longer declare
+    /// gets the import put in a conflict. True when it did. What can't be
+    /// checked gets git's line merge in place of a clean entity merge.
+    fn npm_breaks(
+        &mut self,
+        repo: &Path,
+        path: &str,
+        versions: [&str; 3],
+        report: &mut MergeReport,
+        opts: &MergeOptions,
+    ) -> bool {
+        let [base, ours, theirs] = versions;
+        if report.outcome.conflicts() > 0
+            || !npm_deps::may_add_package_import(path, base, ours, theirs)
+        {
+            return false;
+        }
+        let commits = &self.commits;
+        let manifests = self
+            .manifests
+            .entry(parent(path).to_owned())
+            .or_insert_with(|| read_manifests(repo, path, commits).ok());
+        let found = manifests.as_ref().and_then(|manifests| {
+            let files: Vec<FileVersions> = manifests
+                .iter()
+                .map(|(path, [base, ours, theirs, merged])| FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                })
+                .collect();
+            let script = FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged: report.outcome.text(),
+            };
+            npm_deps::script_missing_imports(&script, &files)
+        });
+        let Some(found) = found else {
+            if matches!(report.strategy, MergeStrategy::Entity) {
+                *report = git_line_report(versions, opts);
+            }
+            return false;
+        };
+        if found.is_empty() {
+            return false;
+        }
+        let style = *self.style.get_or_insert_with(|| conflict_style(repo));
+        let (merged, blocks) =
+            npm_deps::conflict_imports(report.outcome.text(), &found, style, opts.line.marker_size);
+        report.outcome = MergeOutcome::Conflict {
+            merged,
+            conflicts: blocks.max(1),
+        };
+        true
+    }
+
     /// Apply the driver's cross-file rule to the merge of `path` (`versions`:
     /// base, ours, theirs). A conflicted file records its conflicted entities.
     /// A clean one whose new code uses a recorded entity gets git's conflict,
-    /// if git has one, and records nothing.
+    /// if git has one, and records nothing. `npm`: [`Links::npm_breaks`] made
+    /// the conflict.
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
         repo: &Path,
@@ -1063,12 +1156,13 @@ impl Links {
         report: &mut MergeReport,
         trace: &Trace,
         opts: &MergeOptions,
+        npm: bool,
     ) {
         if !crossfile_conflicts::is_code_path(path) {
             return;
         }
         if report.outcome.conflicts() > 0 {
-            let names = self.conflicted_names(repo, path, versions, report, trace, opts);
+            let names = self.conflicted_names(repo, path, versions, report, trace, opts, npm);
             let names = names.into_iter().map(|name| (path.to_owned(), name));
             self.log.conflicts.extend(names);
             return;
@@ -1089,7 +1183,9 @@ impl Links {
 
     /// The entities a conflicted merge names for later files, as the driver
     /// names them (`merge_cmd::conflicted_names`). After a line merge they
-    /// come from the conflict blocks, whose extent depends on the style.
+    /// come from the conflict blocks, whose extent depends on the style. The
+    /// blocks of an `npm` conflict are in the report only, already styled.
+    #[allow(clippy::too_many_arguments)]
     fn conflicted_names(
         &mut self,
         repo: &Path,
@@ -1098,12 +1194,13 @@ impl Links {
         report: &MergeReport,
         trace: &Trace,
         opts: &MergeOptions,
+        npm: bool,
     ) -> Vec<String> {
         if !matches!(report.strategy, MergeStrategy::Line(_)) {
             return merge_cmd::conflicted_names(report, trace, None);
         }
         let style = *self.style.get_or_insert_with(|| conflict_style(repo));
-        let styled = (style != ConflictStyle::Merge).then(|| {
+        let styled = (style != ConflictStyle::Merge && !npm).then(|| {
             let line = line::MergeOptions { style, ..opts.line };
             line::merge_lines_with_options(base, ours, theirs, &Default::default(), &line).text
         });
@@ -1120,6 +1217,114 @@ impl Links {
     }
 }
 
+/// git's line merge, for a file the npm check can't decide
+/// (`merge_cmd::git_line_report`).
+fn git_line_report([base, ours, theirs]: [&str; 3], opts: &MergeOptions) -> MergeReport {
+    let line::LineMerge { text, conflicts } =
+        line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line);
+    MergeReport {
+        outcome: if conflicts == 0 {
+            MergeOutcome::Clean(text)
+        } else {
+            MergeOutcome::Conflict {
+                merged: text,
+                conflicts,
+            }
+        },
+        strategy: MergeStrategy::Line(FallbackReason::Ambiguous),
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(conflicts),
+        breaks: 0,
+        refused_clean: false,
+        config_clash: None,
+        config_break: None,
+    }
+}
+
+/// The `package.json` files that govern the script at `path`: those above it
+/// and the members of their workspaces, read from `commits` as the driver
+/// reads them for a `git merge` (`merge_cmd::read_manifests`).
+fn read_manifests(repo: &Path, path: &str, commits: &[String; 3]) -> Result<Vec<Manifest>> {
+    let mut out = manifest_batch(repo, npm_deps::manifest_paths(path), commits)?;
+    let roots: Vec<(&str, npm_deps::Workspace)> = out
+        .iter()
+        .flat_map(|(path, [base, ours, theirs, _])| {
+            [base, ours, theirs]
+                .into_iter()
+                .filter_map(|text| npm_deps::Workspace::from_manifest(text))
+                .map(|workspace| (path.as_str(), workspace))
+        })
+        .collect();
+    if roots.is_empty() {
+        return Ok(out);
+    }
+    let mut members = BTreeSet::new();
+    for commit in commits {
+        for path in crate::gitread::package_manifests(repo, commit)? {
+            if !out.iter().any(|(p, _)| *p == path)
+                && roots.iter().any(|(root, w)| w.includes(root, &path))
+            {
+                members.insert(path);
+            }
+        }
+    }
+    if !members.is_empty() {
+        out.extend(manifest_batch(
+            repo,
+            members.into_iter().collect(),
+            commits,
+        )?);
+    }
+    Ok(out)
+}
+
+/// The manifests at `paths` in one `git cat-file --batch`; one absent from
+/// all three commits is left out.
+fn manifest_batch(repo: &Path, paths: Vec<String>, commits: &[String; 3]) -> Result<Vec<Manifest>> {
+    // The driver gives up on such a path, so its answer is the one to match.
+    if paths.iter().any(|p| p.contains(char::is_whitespace)) {
+        bail!("a path git cat-file cannot name");
+    }
+    let specs: Vec<String> = paths
+        .iter()
+        .flat_map(|p| commits.each_ref().map(|commit| format!("{commit}:{p}")))
+        .collect();
+    let ids: Vec<&str> = specs.iter().map(String::as_str).collect();
+    let blobs = cat_blobs(repo, &ids)?;
+    let mut out = Vec::new();
+    for (path, specs) in paths.into_iter().zip(specs.chunks_exact(3)) {
+        let text = |i: usize| blobs.get(specs[i].as_str()).cloned().flatten();
+        let versions = [text(0), text(1), text(2)];
+        if versions.iter().all(Option::is_none) {
+            continue;
+        }
+        let [base, ours, theirs] = versions.map(Option::unwrap_or_default);
+        let merged = merged_manifest(&base, &ours, &theirs);
+        out.push((path, [base, ours, theirs, merged]));
+    }
+    Ok(out)
+}
+
+/// A `package.json` as the driver's npm check merges it
+/// (`merge_cmd::merged_manifest`, default options included); markers when it
+/// conflicts, and `npm_deps` then takes its packages as unknown.
+fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
+    if ours == theirs || base == theirs {
+        return ours.to_owned();
+    }
+    if base == ours {
+        return theirs.to_owned();
+    }
+    let opts = MergeOptions::default();
+    match yonk_core::merge_files(Path::new("package.json"), base, ours, theirs, &opts) {
+        Ok(outcome) => outcome.text().to_owned(),
+        Err(_) => {
+            line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line).text
+        }
+    }
+}
+
 /// `merge.conflictStyle` in `repo`; unset or unknown means git's default.
 fn conflict_style(repo: &Path) -> ConflictStyle {
     git_config(repo, "merge.conflictStyle")
@@ -1130,7 +1335,7 @@ fn conflict_style(repo: &Path) -> ConflictStyle {
 /// One file changed on both sides; blob ids `None` = absent on that side.
 /// `into` is the commit merged into, whose past merges set a changelog's
 /// side order as they would for the driver there. `links` holds the conflicts
-/// of the files merged before this one.
+/// of the files merged before this one, and the merge's commits.
 #[allow(clippy::too_many_arguments)]
 fn preview_file(
     repo: &Path,
@@ -1188,7 +1393,9 @@ fn preview_file(
     let file = Path::new(path);
     let opts = merge_options();
     let (mut report, trace) = merge_driver(repo, into, file, bt, ot, tt, &opts);
-    links.apply(repo, path, [bt, ot, tt], &mut report, &trace, &opts);
+    let versions = [bt, ot, tt];
+    let npm = links.npm_breaks(repo, path, versions, &mut report, &opts);
+    links.apply(repo, path, versions, &mut report, &trace, &opts, npm);
     let git_conflicts = line_conflicts(&report, bt, ot, tt, &opts);
     let strategy = match report.strategy {
         MergeStrategy::Trivial => "trivial",
@@ -1746,18 +1953,28 @@ mod property {
         exec: bool,
         /// A symlink (mode 120000), whatever the damage and `exec` say.
         link: bool,
+        /// Imports `left-pad` (TypeScript only).
+        imports: bool,
+        /// These exact contents instead, whatever the rest says.
+        raw: Option<String>,
     }
 
     /// On one line, so that a shrunk case is readable.
     impl std::fmt::Debug for File {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             write!(f, "{}:", self.tag)?;
+            if let Some(raw) = &self.raw {
+                return write!(f, " {raw:?}");
+            }
             for e in &self.entities {
                 let [a, b] = e.values;
                 write!(f, " {}={a},{b}", e.id)?;
                 if let Some(n) = e.calls {
                     write!(f, " calls {}", tag(n))?;
                 }
+            }
+            if self.imports {
+                write!(f, " imports")?;
             }
             if self.exec {
                 write!(f, " exec")?;
@@ -1783,6 +2000,16 @@ mod property {
                 damage: None,
                 exec: false,
                 link: false,
+                imports: false,
+                raw: None,
+            }
+        }
+
+        /// A file with these contents, its path as its tag.
+        fn raw(path: &str, text: &str) -> File {
+            File {
+                raw: Some(text.to_string()),
+                ..File::new(path.to_string(), 0, 0, 0)
             }
         }
 
@@ -1796,6 +2023,9 @@ mod property {
 
         /// The file's bytes, for a symlink its target: never empty.
         fn render(&self) -> Vec<u8> {
+            if let Some(raw) = &self.raw {
+                return raw.clone().into_bytes();
+            }
             let t = &self.tag;
             if self.link {
                 let v = self.entities.first().map_or(0, |e| e.values[0]);
@@ -1840,6 +2070,12 @@ mod property {
                 "json" => format!("{{\n{}\n}}\n", parts.join(",\n")),
                 // A file whose entities are all deleted still has this line.
                 "py" => format!("# {t}\n{}", parts.join("\n")),
+                _ if self.imports => {
+                    format!(
+                        "// {t}\nimport {t}_p from 'left-pad';\n{}",
+                        parts.join("\n")
+                    )
+                }
                 _ => format!("// {t}\n{}", parts.join("\n")),
             };
             match self.damage {
@@ -1914,6 +2150,10 @@ mod property {
         Damage {
             f: usize,
             damage: Damage,
+        },
+        /// Import `left-pad`.
+        Import {
+            f: usize,
         },
     }
 
@@ -2032,6 +2272,7 @@ mod property {
                     }
                 }
             }
+            Op::Import { f } => edit(tree, f, &|file| file.imports = true),
             Op::Damage { f, damage } => edit(tree, f, &|file| file.damage = Some(damage)),
         }
     }
@@ -2043,7 +2284,15 @@ mod property {
         sides: [Tree; 2],
         /// `merge.directoryRenames`.
         mode: &'static str,
+        /// `merge.conflictStyle`.
+        style: &'static str,
     }
+
+    /// The root `package.json`, with and without `left-pad`.
+    const PACKAGE: &str = "package.json";
+    const WITH_PAD: &str = "{\n  \"dependencies\": {\n    \"left-pad\": \"1.0.0\",\n    \
+                            \"zod\": \"3.0.0\"\n  }\n}\n";
+    const WITHOUT_PAD: &str = "{\n  \"dependencies\": {\n    \"zod\": \"3.0.0\"\n  }\n}\n";
 
     /// A file, and one that needs a directory at the same path.
     const CLASH: &str = "clash.ts";
@@ -2069,6 +2318,10 @@ mod property {
         // One side first turns `f` into a symlink, the other changes its mode:
         // (f, whether ours has the symlink).
         let types = (0..4usize, any::<bool>());
+        // One side first imports `left-pad` in `f`; the other removes it from
+        // `package.json` and edits another function of `f`: (f, whether ours
+        // imports it).
+        let npm = (0..4usize, any::<bool>());
         (
             prop::collection::vec(file, 4..=MAX_FILES),
             prop::option::weighted(0.15, meet),
@@ -2078,9 +2331,13 @@ mod property {
             prop::sample::select(&["conflict", "true", "false"][..]),
             prop::option::weighted(0.15, clash),
             prop::option::weighted(0.1, types),
+            prop::option::weighted(0.2, npm),
         )
             .prop_map(
-                |(files, meet, link, mut ours, mut theirs, mode, clash, types)| {
+                |(mut files, meet, link, mut ours, mut theirs, mode, clash, types, npm)| {
+                    if let Some((f, _)) = npm {
+                        files[f].1 = 0;
+                    }
                     if let Some((f, next)) = link {
                         for (n, ops) in (1..).zip([&mut ours, &mut theirs]) {
                             let edit = Op::Edit {
@@ -2125,6 +2382,21 @@ mod property {
                         ours.insert(0, o);
                         theirs.insert(0, t);
                     }
+                    if let Some((f, ours_imports)) = npm {
+                        let edit = Op::Edit {
+                            f,
+                            e: 1,
+                            slot: 0,
+                            v: 1,
+                        };
+                        let mut ops = [Op::Import { f }, edit];
+                        if !ours_imports {
+                            ops.reverse();
+                        }
+                        let [o, t] = ops;
+                        ours.insert(0, o);
+                        theirs.insert(0, t);
+                    }
                     let mut base = Tree::new();
                     for (n, (dir, ext, len, damage, exec)) in files.into_iter().enumerate() {
                         let mut file = File::new(tag(n), ext, len, 0);
@@ -2151,7 +2423,23 @@ mod property {
                         };
                         tree.insert(path.to_string(), File::new(tag.to_string(), 0, 3, v));
                     }
-                    let mut case = Case { base, sides, mode };
+                    if let Some((_, ours_imports)) = npm {
+                        let [ours, theirs] = &mut sides;
+                        for (tree, with) in [
+                            (&mut base, true),
+                            (ours, ours_imports),
+                            (theirs, !ours_imports),
+                        ] {
+                            let text = if with { WITH_PAD } else { WITHOUT_PAD };
+                            tree.insert(PACKAGE.to_string(), File::raw(PACKAGE, text));
+                        }
+                    }
+                    let mut case = Case {
+                        base,
+                        sides,
+                        mode,
+                        style: "merge",
+                    };
                     case.unlink_collisions();
                     case.clash_collisions();
                     if case.moves_back() {
@@ -2316,11 +2604,12 @@ mod property {
         let config = format!(
             "[user]\n\tname = T\n\temail = t@example.com\n\
              [core]\n\tautocrlf = false\n\
-             [merge]\n\tdirectoryRenames = {}\n\
+             [merge]\n\tdirectoryRenames = {}\n\tconflictStyle = {}\n\
              [merge \"yonk\"]\n\tname = Yonk\n\tdriver = \"YONK_SHIM_L=%L YONK_SHIM_O=%O \
              YONK_SHIM_A=%A YONK_SHIM_B=%B YONK_SHIM_P=%P '{}' --exact \
              preview::property::driver_shim --nocapture\"\n",
             case.mode,
+            case.style,
             exe.display()
         );
         let git_dir = dir.join(".git");
@@ -2503,7 +2792,7 @@ mod property {
     }
 
     /// The names and counters of what [`predicts_git_merge`] must reach.
-    const REACH: [&str; 19] = [
+    const REACH: [&str; 20] = [
         "clean entity merge",
         "clean line or structured merge",
         "content conflict",
@@ -2523,12 +2812,13 @@ mod property {
         "kept for a cross-file link",
         "file against directory",
         "distinct types",
+        "npm dependency break",
     ];
 
     /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
     /// seed gives.
     const LEAST: [u32; REACH.len()] = [
-        35, 33, 38, 39, 66, 15, 3, 5, 80, 26, 18, 12, 15, 78, 3, 7, 1, 6, 27,
+        39, 29, 55, 45, 52, 12, 4, 4, 89, 31, 19, 10, 17, 94, 5, 7, 2, 3, 20, 12,
     ];
 
     /// The same for [`never_panics_on_garbage`], in 256 cases.
@@ -2630,6 +2920,7 @@ mod property {
             stderr.contains(": kept git's conflict: its new code uses"),
             stdout.contains("CONFLICT (file/directory)"),
             stdout.contains("CONFLICT (distinct types)"),
+            stderr.contains("the import is left in conflict"),
         ];
         for (count, yes) in seen.iter().zip(reached) {
             count.set(count.get() + u32::from(yes));
@@ -2988,7 +3279,12 @@ mod property {
         for (name, mode, base, ours, theirs, want) in cases {
             let sides = [tree(ours), tree(theirs)];
             let base = tree(base);
-            let case = Case { base, sides, mode };
+            let case = Case {
+                base,
+                sides,
+                mode,
+                style: "merge",
+            };
             let report =
                 check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let got: Vec<_> = report
@@ -3000,6 +3296,283 @@ mod property {
                 })
                 .collect();
             assert_eq!(got, want, "{name}: {report:#?}");
+        }
+    }
+
+    /// The driver's npm dependency check (bead yonk-vqqui): a dependency
+    /// removed from `package.json` on one side and imported on the other.
+    #[test]
+    fn npm_breaks_match_git() {
+        /// `a.ts`: an optional first line, and the value in its last function.
+        fn script(import: &str, v: u8) -> String {
+            let mut text = format!("import z from 'zod';\n{import}\n");
+            for name in ["one", "two", "three"] {
+                let v = if name == "three" { v } else { 0 };
+                text.push_str(&format!(
+                    "export function {name}(x: number): number {{\n  const y = x + 1;\n  \
+                     const w = y * 2;\n  return w + {v};\n}}\n\n"
+                ));
+            }
+            text
+        }
+        const PAD: &str = "import pad from 'left-pad';\n";
+        /// Two units on one line and a name defined twice: once a side adds a
+        /// unit, Yonk merges the file line by line.
+        const TWICE: &str = "let p1 = 1; let p2 = 2;\nexport function dup() {\n  return 1;\n}\n\
+                             export function dup() {\n  return 2;\n}\n\n";
+        type Texts = Vec<(&'static str, String)>;
+        /// Path, clean, strategy.
+        type Want = &'static [(&'static str, bool, &'static str)];
+        let with = || WITH_PAD.to_string();
+        let without = || WITHOUT_PAD.to_string();
+        const PLAIN: &str = "{\n  \"name\": \"web\"\n}\n";
+        const ROOT: &str = "{\n  \"workspaces\": [\"packages/*\"]\n}\n";
+        let lib = |name: &str| format!("{{\n  \"name\": \"{name}\"\n}}\n");
+        let bumped = || WITH_PAD.replace("3.0.0", "3.1.0");
+        let named = |name: &str, text: String| {
+            text.replacen("{\n", &format!("{{\n  \"name\": \"{name}\",\n"), 1)
+        };
+        let pad_bumped = || WITH_PAD.replace("1.0.0", "1.1.0");
+        // `load` requires `left-pad`; the value is in another function.
+        let loader = |require: bool, v: u8| {
+            let body = if require {
+                "require('left-pad')"
+            } else {
+                "null"
+            };
+            let load =
+                format!("export function load() {{\n  const p = {body};\n  return p;\n}}\n\n");
+            load + &script("", v)
+        };
+        // Each side adds a function at the end, so git conflicts; ours calls `load`.
+        let caller = |added: &str| script("", 0) + added;
+        let cases: Vec<(&str, Texts, Texts, Texts, Want)> = vec![
+            (
+                "ours imports it, theirs removes it and edits another function",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "the same with the sides swapped",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "nobody removes it",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", with())],
+                &[("a.ts", true, "entity")],
+            ),
+            (
+                "theirs doesn't touch the script, so git runs no driver",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 0)), ("package.json", without())],
+                &[],
+            ),
+            (
+                "a package.json further up still declares it",
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script("", 0)),
+                    ("web/package.json", with()),
+                ],
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script(PAD, 0)),
+                    ("web/package.json", with()),
+                ],
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script("", 1)),
+                    ("web/package.json", PLAIN.to_string()),
+                ],
+                &[("web/a.ts", true, "entity")],
+            ),
+            (
+                "the import is not new",
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 2)), ("package.json", with())],
+                vec![
+                    ("a.ts", script(PAD, 0) + "// end\n"),
+                    ("package.json", without()),
+                ],
+                &[("a.ts", true, "entity")],
+            ),
+            (
+                "both sides edit package.json, theirs removing it",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", bumped())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[
+                    ("a.ts", false, "entity"),
+                    ("package.json", true, "structured"),
+                ],
+            ),
+            (
+                "ours also bumps it, and the removal wins",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", pad_bumped())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[
+                    ("a.ts", false, "entity"),
+                    ("package.json", true, "structured"),
+                ],
+            ),
+            (
+                "package.json conflicts, so its packages are unknown",
+                vec![
+                    ("a.ts", script("", 0)),
+                    ("package.json", named("app", with())),
+                ],
+                vec![
+                    ("a.ts", script(PAD, 0)),
+                    ("package.json", named("mine", with())),
+                ],
+                vec![
+                    ("a.ts", script("", 1)),
+                    ("package.json", named("yours", without())),
+                ],
+                &[
+                    ("a.ts", true, "entity"),
+                    ("package.json", false, "structured"),
+                ],
+            ),
+            (
+                "theirs deletes package.json",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1))],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "theirs also renames the script",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("lib/b.ts", script("", 1)), ("package.json", without())],
+                &[("lib/b.ts", false, "entity")],
+            ),
+            (
+                "a directory whose manifest the driver can't name",
+                vec![("my app/a.ts", script("", 0)), ("package.json", with())],
+                vec![("my app/a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("my app/a.ts", script("", 1)), ("package.json", without())],
+                &[("my app/a.ts", true, "entity")],
+            ),
+            (
+                "the same where git conflicts, so git's line merge is kept",
+                vec![("my app/a.ts", script("", 0)), ("package.json", with())],
+                vec![("my app/a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![
+                    ("my app/a.ts", script("import q from 'zod/q';\n", 0)),
+                    ("package.json", without()),
+                ],
+                &[("my app/a.ts", false, "line")],
+            ),
+            (
+                "a workspace member is gone",
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script("", 0)),
+                    ("packages/app/package.json", lib("app")),
+                    ("packages/pad/package.json", lib("left-pad")),
+                ],
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script(PAD, 0)),
+                    ("packages/app/package.json", lib("app")),
+                    ("packages/pad/package.json", lib("left-pad")),
+                ],
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script("", 1)),
+                    ("packages/app/package.json", lib("app")),
+                ],
+                &[("packages/app/a.ts", false, "entity")],
+            ),
+            (
+                "a function that requires it is called by another file's new code",
+                vec![
+                    ("a.ts", caller("")),
+                    ("package.json", with()),
+                    ("z.ts", loader(false, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function mine() {\n  return load();\n}\n"),
+                    ),
+                    ("package.json", with()),
+                    ("z.ts", loader(true, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function yours() {\n  return 2;\n}\n"),
+                    ),
+                    ("package.json", without()),
+                    ("z.ts", loader(false, 1)),
+                ],
+                &[("a.ts", true, "entity"), ("z.ts", false, "entity")],
+            ),
+            (
+                "the same after a line merge, which names the function",
+                vec![
+                    ("a.ts", caller("")),
+                    ("package.json", with()),
+                    ("z.ts", TWICE.to_string() + &loader(false, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function mine() {\n  return load();\n}\n"),
+                    ),
+                    ("package.json", with()),
+                    ("z.ts", TWICE.to_string() + &loader(true, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function yours() {\n  return 2;\n}\n"),
+                    ),
+                    ("package.json", without()),
+                    (
+                        "z.ts",
+                        TWICE.to_string()
+                            + &loader(false, 1)
+                            + "export function dup() {\n  return 3;\n}\n",
+                    ),
+                ],
+                &[("a.ts", false, "line"), ("z.ts", false, "line")],
+            ),
+        ];
+        let tree = |files: Texts| -> Tree {
+            let file = |(p, text): (&str, String)| (p.to_string(), File::raw(p, &text));
+            files.into_iter().map(file).collect()
+        };
+        for (name, base, ours, theirs, want) in cases {
+            let (base, sides) = (tree(base), [tree(ours), tree(theirs)]);
+            for style in ["merge", "diff3"] {
+                let case = Case {
+                    base: base.clone(),
+                    sides: sides.clone(),
+                    mode: "conflict",
+                    style,
+                };
+                let report = check(&case, &Default::default())
+                    .unwrap_or_else(|e| panic!("{name} ({style}): {e}"));
+                let got: Vec<_> = report
+                    .files
+                    .iter()
+                    .map(|f| (f.path.as_str(), f.outcome == "clean", f.strategy))
+                    .collect();
+                assert_eq!(got, want, "{name} ({style}): {report:#?}");
+            }
         }
     }
 
@@ -3072,7 +3645,8 @@ mod property {
                 let path = format!("x.{}", EXTS[ext]);
                 let dir = Path::new(".");
                 let [b, o, t] = &ids;
-                let f = preview_file(dir, "HEAD", &path, b, o, t, &blobs, &mut Links::default());
+                let mut links = Links::new(["HEAD"; 3]);
+                let f = preview_file(dir, "HEAD", &path, b, o, t, &blobs, &mut links);
                 prop_assert_eq!(f.outcome == "clean", f.conflicts == 0, "{:#?}", f);
                 prop_assert!(["clean", "conflict"].contains(&f.outcome), "{f:#?}");
                 let gone = b.is_some() && (o.is_none() || t.is_none());
