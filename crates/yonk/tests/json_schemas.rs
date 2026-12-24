@@ -1204,7 +1204,12 @@ fn json_outputs_match_schemas() {
         "enqueue: {}",
         String::from_utf8_lossy(&o.stderr)
     );
-    run(&case("queue-status", &["queue", "status", "--json"], &[0]));
+    let status = case("queue-status", &["queue", "status", "--json"], &[0]);
+    run(&status);
+    // Main fails its own tests: `main_broken` is an object, not null.
+    let o = repo.yonk(&["queue", "run", "--test-cmd", "false"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    run(&status);
     run(&case(
         "queue-wait",
         &["queue", "wait", "--pr", "7", "--timeout", "1", "--json"],

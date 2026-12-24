@@ -515,7 +515,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         writes: "the main branch, the queue ref and throwaway worktrees",
         dry_run: DryRun::Refused,
         dry_run_note: "refused: `yonk queue status` shows the next batch without landing it",
-        exit_codes: &[OK, ERR],
+        exit_codes: &[
+            OK,
+            ERR,
+            (3, "PRs are held because main fails its own tests"),
+        ],
         example: &["queue", "run"],
     },
     CommandSpec {
