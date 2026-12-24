@@ -1,7 +1,10 @@
 //! A Java class one side moved to another package, and an import of it from
 //! the old package the other side adds (bead yonk-g4j6f).
+use std::cell::Cell;
 use std::path::Path;
-use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
 
@@ -89,8 +92,50 @@ fn merged(name: &str, files: &[File]) -> Vec<String> {
     files.iter().map(text).collect()
 }
 
-/// The broken references when `side` moves the class.
+/// The files of a repository, a text `None` if it can't be read.
+#[derive(Default)]
+struct Repo {
+    files: Vec<(&'static str, Option<String>)>,
+    /// Its files can't be listed.
+    unlisted: bool,
+    /// `read` leaves out the last text.
+    short: bool,
+    listings: Cell<usize>,
+    reads: Cell<usize>,
+}
+
+impl RepoFiles for Repo {
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        self.listings.set(self.listings.get() + 1);
+        let named = |path: &str| names.iter().any(|n| path.rsplit('/').next() == Some(n));
+        let paths = self.files.iter().map(|(path, _)| path.to_string());
+        (!self.unlisted).then(|| paths.filter(|p| named(p)).collect())
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p)?.1.clone();
+        let mut texts: Vec<_> = paths.iter().map(text).collect();
+        if self.short {
+            texts.pop();
+        }
+        texts
+    }
+}
+
+/// The broken references when `side` moves the class, in a repository without
+/// other files of its name.
 fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
+    findings_in(name, files, side, Some(&Repo::default()))
+}
+
+/// [`findings`], with the files the merge did not change in `repo`.
+fn findings_in(
+    name: &str,
+    files: &[File],
+    side: MergeSide,
+    repo: Option<&dyn RepoFiles>,
+) -> Vec<Finding> {
     let merged = merged(name, files);
     let versions: Vec<FileVersions> = files
         .iter()
@@ -109,7 +154,10 @@ fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
             }
         })
         .collect();
-    let mut found = check_merge(&versions);
+    let mut found = match repo {
+        Some(repo) => check_merge_in(&versions, repo),
+        None => check_merge(&versions),
+    };
     found.retain(|f| f.kind == FindingKind::BrokenReference);
     found
 }
@@ -258,9 +306,6 @@ fn an_import_of_the_whole_package_is_silent() {
     assert_silent("p.*", &files);
 }
 
-/// Only when the second `p.K` is one of the files given to the check. The CLI
-/// gives it the files the merge changed, so there an unchanged one is not seen
-/// and the import is reported: a false alarm this test does not cover.
 #[test]
 fn a_class_in_the_package_elsewhere_in_the_given_files_is_silent() {
     let (path, text) = ("other/src/p/K.java", in_package("p", K));
@@ -271,6 +316,89 @@ fn a_class_in_the_package_elsewhere_in_the_given_files_is_silent() {
         let files = bead_and([twin]);
         assert_parses(name, &files);
         assert_silent(name, &files);
+    }
+}
+
+/// As the CLI runs it: the merge's files don't include the unchanged one.
+#[test]
+fn an_unchanged_class_in_the_old_package_is_silent() {
+    let old = in_package("p", K);
+    let files = [
+        file("a/src/main/java/p/K.java", &old, "", &old),
+        file("a/src/main/java/q/K.java", "", &in_package("q", K), ""),
+        file("a/src/main/java/r/B.java", "", "", &user("import p.K;")),
+    ];
+    let twin = "b/src/main/java/p/K.java";
+    let kotlin = "b/src/main/kotlin/p/K.kt";
+    let broken = format!("{old}class {{{{ (");
+    let unclear = in_package("p/* c */", K);
+    let other_class = in_package("p", "class L {\n}\n");
+    let cases = [
+        ("the class", twin, Some(old.clone()), true),
+        ("another directory", "gen/K.java", Some(old.clone()), true),
+        ("can't be read", twin, None, true),
+        ("a syntax error", twin, Some(broken), true),
+        ("package unclear", twin, Some(unclear), true),
+        ("Kotlin", kotlin, Some("package p\n\nclass K\n".into()), true),
+        ("another package", "b/s/K.java", Some(in_package("s", K)), false),
+        ("another class", "b/p/K.java", Some(other_class), false),
+        ("another file name", "b/p/XK.java", Some(old.clone()), false),
+        // Ours' tree still has the file that theirs moved.
+        ("the moved file", "a/src/main/java/p/K.java", Some(old.clone()), false),
+    ];
+    for side in SIDES {
+        for (name, path, text, silent) in &cases {
+            let repo = Repo {
+                files: vec![(path, text.clone())],
+                ..Repo::default()
+            };
+            let found = findings_in(name, &files, side, Some(&repo));
+            assert_eq!(found.len(), usize::from(!silent), "{name} ({side:?})");
+        }
+    }
+}
+
+#[test]
+fn a_repository_that_cannot_answer_is_silent() {
+    let files = bead_and([]);
+    let elsewhere = || vec![("b/s/K.java", Some(in_package("s", K)))];
+    for side in SIDES {
+        let full = Repo {
+            files: elsewhere(),
+            ..Repo::default()
+        };
+        assert_eq!(findings_in("full", &files, side, Some(&full)).len(), 1);
+        let unlisted = Repo {
+            unlisted: true,
+            ..Repo::default()
+        };
+        assert_eq!(findings_in("unlisted", &files, side, Some(&unlisted)), []);
+        let short = Repo {
+            files: elsewhere(),
+            short: true,
+            ..Repo::default()
+        };
+        assert_eq!(findings_in("short", &files, side, Some(&short)), []);
+        assert_eq!(findings_in("none", &files, side, None), []);
+    }
+}
+
+#[test]
+fn the_repository_is_not_read_without_an_import_to_report() {
+    let cases = [
+        ("only the move", moves(K), 0),
+        ("import p.*", case(K, "import p.*;"), 0),
+        ("only the import", case(K, "import p.K;").split_off(2), 0),
+        ("the bead's case", bead_and([]), 1),
+    ];
+    for (name, files, listings) in cases {
+        for side in SIDES {
+            let repo = Repo::default();
+            let found = findings_in(name, &files, side, Some(&repo));
+            assert_eq!(found.len(), listings, "{name} ({side:?})");
+            assert_eq!(repo.listings.get(), listings, "{name} ({side:?})");
+            assert_eq!(repo.reads.get(), 0, "{name} ({side:?})");
+        }
     }
 }
 
