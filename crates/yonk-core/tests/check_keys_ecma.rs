@@ -561,6 +561,12 @@ fn a_key_another_spread_or_key_may_supply_is_silent() {
     }
 }
 
+/// [`ICONS`] with `D` imported from `d.ts` instead of declared.
+fn icons_importing_d() -> String {
+    let rest = swap(ICONS, OWN_D, "");
+    format!("import {{ D }} from './d.js';\n{rest}")
+}
+
 #[test]
 fn a_side_that_supplies_the_key_again_is_silent() {
     for (from, to) in [
@@ -579,16 +585,42 @@ fn a_side_that_supplies_the_key_again_is_silent() {
         assert_silent("using side", &[lib(), adding, using()]);
     }
     // `D` is in another file of the merge, and only silences it by gaining `b`.
-    let text = format!(
-        "import {{ D }} from './d.js';\n{}",
-        swap(ICONS, OWN_D, "")
-    );
+    let text = icons_importing_d();
     let (before, after) = (swap(A, "K", "D"), swap(AB, "K", "D"));
     let gains = object("d.ts", &before, &after, "two();");
     assert_silent("D gains b", &[lib(), icons(&text), gains, using()]);
     let keeps = object("d.ts", &before, &before, "two();");
     let files = [lib(), icons(&text), keeps, using()];
     assert_broken("D without b", &files, "u.ts");
+}
+
+#[test]
+fn a_key_one_side_removes_from_two_spread_objects_is_reported_once() {
+    let d = object("d.ts", &swap(AB, "K", "D"), &swap(A, "K", "D"), "");
+    let files = [lib(), icons(&icons_importing_d()), d, using()];
+    assert_broken("L and D", &files, "u.ts");
+}
+
+/// Each side's own `K` still has `b`, from the object the other side changed.
+#[test]
+fn a_key_each_side_removes_from_another_spread_object_is_silent() {
+    let (with, without) = (swap(AB, "K", "D"), swap(A, "K", "D"));
+    let d = File {
+        path: "d.ts",
+        base: with.clone(),
+        removing: with,
+        using: without,
+    };
+    let files = [lib(), icons(&icons_importing_d()), d, using()];
+    assert_silent("L by one side, D by the other", &files);
+}
+
+#[test]
+fn a_key_lost_through_two_spreads_is_silent() {
+    let text = format!("{ICONS}\nexport const M = {{ ...K }};\n");
+    let head = "import { M } from './icons.js';\n";
+    let files = [lib(), icons(&text), user("u.ts", head, "one(M.b);")];
+    assert_silent("M spreads K, K spreads L", &files);
 }
 
 #[test]
