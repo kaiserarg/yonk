@@ -621,7 +621,9 @@ impl<'a> Moves<'a> {
 /// something: git's line merges can both be wrong there, so no clean text is
 /// left to take. The refusal is reported as a line fallback, and `trace` is
 /// emptied: what it says of each entity is about the refused text.
-#[cfg_attr(not(test), expect(dead_code, reason = "merge.rs does not call it yet"))]
+// merge.rs does not call it yet (bead yonk-nrtxs). Not `expect`: it needs a
+// newer Rust than the workspace's minimum.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn refuse_misplaced(
     lang: Language,
     src: Sources,
@@ -1869,6 +1871,24 @@ mod merge_tests {
                         assert_eq!(r.entities, None, "{path}");
                         assert!(trace.entities.is_empty(), "{path}: {trace:?}");
                     }
+                    // A conflict stays exactly as it was, trace included.
+                    let conflict = MergeReport {
+                        outcome: MergeOutcome::Conflict {
+                            merged: wrong.clone(),
+                            conflicts: 1,
+                        },
+                        ..report(path, &b, &b, t)
+                    };
+                    let mut trace = traced(path);
+                    let kept = super::refuse_misplaced(
+                        lang,
+                        src,
+                        &opts,
+                        Some(&mut trace),
+                        conflict.clone(),
+                    );
+                    assert_eq!(kept, conflict, "{path}");
+                    assert_eq!(trace, traced(path), "{path}: the trace stays");
                 }
             }
             // A right clean merge is left alone.
