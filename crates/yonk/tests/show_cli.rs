@@ -306,6 +306,35 @@ fn show_bare_member_name_finds_field_and_accessor() {
     assert_eq!(yonk(&dir.0, &["show", "a.rs::S.z"]).status.code(), Some(1));
 }
 
+/// The last part of an overload set's name is refused with every overload
+/// listed, and each listed target shows its own (bead yonk-0qlup).
+#[test]
+fn show_bare_name_of_overloads_is_refused() {
+    let dir = Temp::new("overloads");
+    dir.write(
+        "a.ts",
+        "class C {\n  f(a: string): void;\n  f(a: any) {}\n}\n",
+    );
+    for args in [&["show", "a.ts::f"][..], &["show", "a.ts::f", "--json"]] {
+        let out = yonk(&dir.0, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        for line in ["a.ts::C.f  (method 2-2)", "a.ts::C.f#2  (method 3-3)"] {
+            assert!(err.contains(line), "{args:?}: {err}");
+        }
+    }
+    for (target, want) in [
+        (
+            "a.ts::C.f",
+            "# a.ts:2-2 method C.f\n  f(a: string): void;\n",
+        ),
+        ("a.ts::C.f#2", "# a.ts:3-3 method C.f#2\n  f(a: any) {}\n"),
+    ] {
+        assert_eq!(stdout_ok(&yonk(&dir.0, &["show", target])), want);
+    }
+}
+
 /// Agent output mode drops the `hint:` line but keeps the error and the
 /// closest names; `--output-mode human` brings the hint back.
 #[test]

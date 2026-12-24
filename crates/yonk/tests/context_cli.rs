@@ -114,6 +114,23 @@ fn context_budget_truncates_and_cursor_resumes() {
     assert!(!out.status.success());
 }
 
+/// The last part of an overload set's name is refused, as in `yonk show`.
+#[test]
+fn context_bare_name_of_overloads_is_refused() {
+    let dir = repo("overloads");
+    dir.write(
+        "src/c.ts",
+        "class C {\n  f(a: string): void;\n  f(a: any) {}\n}\n",
+    );
+    let out = yonk(&dir.0, &["context", "src/c.ts::f"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    for line in ["src/c.ts::C.f  (method)", "src/c.ts::C.f#2  (method)"] {
+        assert!(err.contains(line), "{err}");
+    }
+}
+
 #[test]
 fn context_json_shape() {
     let dir = repo("json");
