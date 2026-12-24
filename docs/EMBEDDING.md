@@ -440,6 +440,7 @@ file under `schemas/`:
 | `yonk bench compare --json` | `yonk/bench-compare` |
 | `yonk policy check --json` | `yonk/policy-check` |
 | `yonk queue status --json` | `yonk/queue-status` |
+| `yonk queue wait --json` | `yonk/queue-wait` |
 | `yonk dupes --json` | `yonk/dupes` |
 | `yonk context --json` | `yonk/context` |
 | `yonk edit <op> --json` | `yonk/edit-<op>` (`edit-replace`, `edit-insert-after`, `edit-insert-before`, `edit-rename`, `edit-delete`) |

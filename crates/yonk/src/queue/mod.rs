@@ -10,6 +10,7 @@
 //!   bisected; a PR that fails alone is tested once more (`--retries`) and
 //!   ejected if it fails again. `--test-timeout` stops tests that hang.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`.
+//! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
 //! and pushed to the remote (what the GitHub Action in `action/queue` does);
@@ -28,6 +29,7 @@ use yonk_core::queue::git::{self, Check, Git, GitBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
+pub mod wait;
 
 #[derive(Args, Debug)]
 pub struct QueueArgs {
@@ -67,6 +69,10 @@ pub enum QueueCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Wait until a PR has landed, or print why it was ejected. Exits 0 when it
+    /// landed, 1 when it left the queue without landing, 2 on an error (such as
+    /// a PR that was never queued) and 3 on `--timeout`.
+    Wait(wait::WaitArgs),
     /// Build, test and land batches until the queue is empty.
     Run {
         /// Shell command that tests a candidate, run in a worktree of it with
@@ -192,6 +198,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        QueueCmd::Wait(ref args) => wait::run(&git, remote, args),
         QueueCmd::Run {
             ref test_cmd,
             retries,
