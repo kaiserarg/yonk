@@ -150,8 +150,8 @@ mod override_java;
 mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
-mod py_deps;
 mod props_jsx;
+mod py_deps;
 mod py_pins;
 mod shape_python;
 #[cfg(test)]

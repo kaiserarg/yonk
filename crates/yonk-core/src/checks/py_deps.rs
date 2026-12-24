@@ -926,22 +926,19 @@ pub(super) fn removed_requirements(
     if lost.is_empty() {
         return;
     }
-    let mut seen = HashSet::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     for f in analyses {
-        for l in &lost {
-            if let Some(c) = new_import(f, l) {
-                if seen.insert((c.file, l.dist.as_str())) {
-                    candidates.push(c);
-                }
-            }
-        }
+        candidates.extend(lost.iter().filter_map(|l| new_import(f, l)));
     }
     candidates.retain(|c| {
         !files.iter().any(|f| is_module_path(f.path, &c.import))
             && stopped_importing(analyses, c.lost, &c.import)
             && !still_imports(files, analyses, c.lost.remover, &c.import)
     });
+    // One finding when several manifests lost the package. Only now: the
+    // dropped import may be in the directory of just one of them.
+    let mut seen = HashSet::new();
+    candidates.retain(|c| seen.insert((c.file, c.lost.dist.as_str())));
     if candidates.is_empty() {
         return;
     }

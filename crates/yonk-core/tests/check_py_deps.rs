@@ -161,6 +161,16 @@ fn one_finding_when_two_manifests_lost_it() {
     assert_finds("two", &files, "b.py", "requests", removal, "import requests");
 }
 
+/// The dropped import is evidence for the root manifest only, which comes
+/// second.
+#[test]
+fn reports_the_manifest_the_dropped_import_is_under() {
+    let app = removed("app/requirements.txt", REQS, REQS_LEFT);
+    let files = [app, LOST, DROP, added("app/b.py", "", USE)];
+    let removal = "`requests` from requirements.txt";
+    assert_finds("nested", &files, "app/b.py", "requests", removal, "import requests");
+}
+
 #[test]
 fn knows_import_names() {
     for (listed, dist, module) in [
@@ -349,6 +359,8 @@ fn silent_when_the_merge_did_not_cause_it() {
     assert_silent("the merge dropped it", &[LOST, DROP, ["b.py", "", "", USE, ""]]);
     let absent = ["requirements.txt", REQS_LEFT, REQS_LEFT, REQS, REQS_LEFT];
     assert_silent("not required in base", &[absent, DROP, NEW]);
+    // Also in a file only the other side edited.
+    assert_silent("still imported", &[LOST, DROP, NEW, added("c.py", USE, more)]);
     // The removing side still imports it, so it was broken before, or gets
     // the package another way.
     for source in [USE, "def f():\n    from requests import get\n", "import requests\ndef f(:\n"] {
