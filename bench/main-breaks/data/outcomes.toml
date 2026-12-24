@@ -1,0 +1,286 @@
+# What `yonk check` did with each break of verdicts.toml, written after the runs.
+# flagged: a finding other than both-edited names the actual break; an unrelated one
+# does not count. conflict: yonk leaves the breaking file in conflict. catchable (kept
+# breaks that were missed): a check could find it without new false alarms; bead is its id.
+
+[[break]]
+candidate = "a1d8c7249e8d4097d8903129fbb1f7432eb6773e"
+flagged = false
+conflict = false
+why = "New still exists; only its return type changed, with the package it comes from"
+catchable = false
+catchable_why = "needs the types of two outside packages"
+
+[[break]]
+candidate = "3e01afd894bf1aa75c9d8ce2d8102364a0ea5158"
+flagged = false
+conflict = false
+why = "only the number of saved nodes changed at run time"
+catchable = false
+catchable_why = "a change in behaviour, not in names or shapes"
+
+[[break]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+flagged = false
+conflict = false
+why = "no check looks for a := that declares nothing new"
+catchable = true
+catchable_why = "in the merged function every name left of := is already declared in the same scope, and that is so in neither side: Go always rejects it"
+
+[[break]]
+candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
+flagged = true
+conflict = false
+why = "names the call and the new parameter count"
+
+[[break]]
+candidate = "280a0349228c432c892824069c9ddbb33b6086da"
+flagged = false
+conflict = false
+why = "the methods still exist on the old base type; the suite no longer embeds it"
+catchable = false
+catchable_why = "the name is still defined, and which type s has depends on embedding across packages"
+
+[[break]]
+candidate = "bf316704124b58c5986ac2149fd28973fc1d4560"
+flagged = true
+conflict = false
+why = "names both files that import the deleted hook"
+
+[[break]]
+candidate = "5104754018966296247a85cd4116e35dbe02aec9"
+flagged = false
+conflict = false
+why = "the type is looked up by a string, ['AnalyticsResponse'], and strings are not read as uses"
+catchable = true
+catchable_why = "a string in a TypeScript indexed access type can only name a member; report it when the member is gone from every file and the other side added the lookup"
+
+[[break]]
+candidate = "f233b5d7c869faf0b89b6af334e28b04fd9a47f5"
+flagged = false
+conflict = false
+why = "a version list that is out of date but consistent in itself"
+
+[[break]]
+candidate = "e251e86a6e2a8a003ec2a1680255c052b26dfe91"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "488a12f31790920f8d8974dbbbff98a103450b02"
+flagged = false
+conflict = false
+why = "the type still exists; the value now has another type"
+catchable = false
+catchable_why = "needs the type a factory returns"
+
+[[break]]
+candidate = "1bee9343debacd7c08d96ea03534ae6b5b780c6c"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "d25e2ed872d46cd5821502e688195f88fe2cf6aa"
+flagged = false
+conflict = false
+why = "a lint rule; yonk's one finding, about MeterProvider, is unrelated and wrong"
+
+[[break]]
+candidate = "dbb4bd456583047ce754156ba3ee277e956c5544"
+flagged = false
+conflict = false
+why = "a changelog file (.yaml) in the same merge mentions the old name, so yonk treats the name as possibly still defined; without that file it is flagged"
+catchable = true
+catchable_why = "a YAML file can't define a Go function; .md and .txt are already left out for this reason"
+
+[[break]]
+candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+flagged = false
+conflict = false
+why = "Lock came from a mutex embedded in the struct; the lost embedding is not tracked"
+catchable = true
+catchable_why = "the variable is a parameter with the struct's name as its type, the struct lost its embedded sync.Mutex, and the other side added the call"
+
+[[break]]
+candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
+flagged = false
+conflict = false
+why = "the field was renamed in a dependency, whose code is not in the merge"
+catchable = false
+catchable_why = "only the dependency's source shows that the field is gone"
+
+[[break]]
+candidate = "62fa02ae00529049c623b90d807c818b9b5acc59"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5"
+flagged = false
+conflict = false
+why = "the field's type changed in a dependency, whose code is not in the merge"
+catchable = false
+catchable_why = "needs the dependency's types"
+
+[[break]]
+candidate = "394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb"
+flagged = false
+conflict = false
+why = "not run: the second change is a cherry-pick from a private fork, with no pull request to take a base and head from"
+
+[[break]]
+candidate = "5f0254515f6c64fdc2438c2eaa9673b0a849e570"
+flagged = false
+conflict = false
+why = "a generated report is not checked"
+
+[[break]]
+candidate = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+flagged = false
+conflict = false
+why = "required fields are checked for Rust structs, not for the variants of an enum"
+catchable = true
+catchable_why = "a variant literal without .. must name every field, as a struct literal must; the same rule applies"
+
+[[break]]
+candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+flagged = true
+conflict = false
+why = "names the removed variable at the added call"
+
+[[break]]
+candidate = "2293d650f544881c36907a1f92881439096acff9"
+flagged = false
+conflict = false
+why = "no check follows a function that became async"
+catchable = true
+catchable_why = "report only a new call whose result goes into a variable that is never awaited, returned or chained, when the other side made that function async"
+
+[[break]]
+candidate = "ec81c0e8f45e059ab27fea47ed9470bc250890f4"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "f92b159e57845db7a269817e04fc51dacf3e7689"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "00161ce1a3bc7d609afa30236d643d6fb98994ec"
+flagged = false
+conflict = false
+why = "get_index is a method of an outside type; the field's type changed"
+catchable = false
+catchable_why = "needs to know which methods Vec and FxIndexSet have"
+
+[[break]]
+candidate = "596443802d3f8616b46dca2007a8c5393110f6fb"
+flagged = false
+conflict = false
+why = "only the names the compiler emits changed"
+catchable = false
+catchable_why = "a change in behaviour, not in names or shapes"
+
+[[break]]
+candidate = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "4866c775cec1d02fbd487eb6dd0547bd97b7155b"
+flagged = false
+conflict = false
+why = "a snapshot is not checked"
+
+[[break]]
+candidate = "39c73cbbbd38b0d82ea30dfeef9395f874c45b75"
+flagged = false
+conflict = false
+why = "key order is a lint rule"
+
+[[break]]
+candidate = "bf9788b9c4724b46a0289342d6122477df2d883e"
+flagged = false
+conflict = false
+why = "strict typing is a setting; needs a type checker"
+
+[[break]]
+candidate = "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
+flagged = true
+conflict = false
+why = "names another clash that the same repair fixed: via_device, removed by c369f973abfc (#178465), still used by the second change. The constructor call itself is not reported"
+
+[[break]]
+candidate = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+flagged = false
+conflict = false
+why = "the reference is a string in a JSON file, in this project's own format"
+catchable = false
+catchable_why = "the format belongs to one project"
+
+[[break]]
+candidate = "845572927c0ec960caca32476b807f8072de6fe6"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "ac5d4f4a81f56a2d924a8ad8fe24666cd164128b"
+flagged = false
+conflict = false
+why = "a snapshot is not checked"
+
+[[break]]
+candidate = "5b8527f1e91a12e539e3532522830a8e31c27c60"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "52da429fb6cab96b6e7e8de697b304dd970516ac"
+flagged = false
+conflict = false
+why = "both names exist; the returned type is now wider than the parameter's"
+catchable = false
+catchable_why = "needs a type checker"
+
+[[break]]
+candidate = "4f2a7ce6d53cc80be493e3c5259510d2e9f1d8a3"
+flagged = false
+conflict = false
+why = "a snapshot is not checked"
+
+[[break]]
+candidate = "490adb69a02d06615804ef53e67bf42985bb941e"
+flagged = true
+conflict = false
+why = "names the renamed enum member at the added use"
+
+[[break]]
+candidate = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+flagged = true
+conflict = false
+why = "names the removed field at the added use"
+
+[[break]]
+candidate = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+flagged = false
+conflict = false
+why = "the icon is a key of one object that another, unchanged file spreads into Codicon; that link is not followed"
+catchable = true
+catchable_why = "the file that spreads the object can be read from the base's tree; report the key only when no other spread or key supplies it"
+
+[[break]]
+candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+flagged = false
+conflict = false
+why = "duplicate keys that both sides added to one object literal are not looked for; the function is only listed as both-edited"
+catchable = true
+catchable_why = "the merged literal has a key twice, each side has it once and the base not at all: TypeScript always rejects it"

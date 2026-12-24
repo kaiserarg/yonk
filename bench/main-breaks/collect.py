@@ -14,7 +14,9 @@ One repo at a time, each step written atomically to data/<slug>/:
         Print how a merge resolves to a pull request's base and head.
     python3 -I collect.py check   --work WORK --only REPO --yonk PATH --yonk-commit SHA
         Run `yonk check` on every kept break of verdicts.toml and every sample
-        merge of REPO, and write checks.json.
+        merge of REPO, and write checks.json. A check of a branch far behind
+        main can take minutes and several GB: run few repos at once. --retry
+        runs only what ended in an error before.
 
 Nothing from the cloned repos is checked out, built or run.
 Only `scan`, `sample`, `resolve` and `check` touch the network; report.py and
@@ -422,6 +424,20 @@ def cmd_resolve(cfg, a):
         print(json.dumps(r))
 
 
+RESULT = ("status", "exit", "files", "findings", "conflicts")
+
+
+def good_results(path, yonk):
+    """The finished runs of a saved checks.json by merge, if it was made with
+    these rules and this yonk. An error is not among them: it runs again."""
+    if not os.path.exists(path):
+        return {}
+    doc = read_json(path)
+    if (doc["config"], doc["yonk"]) != (config_hash(), yonk):
+        return {}
+    return {x["merge"]: {k: x[k] for k in RESULT} for x in doc["breaks"] + doc["sample"] if x["status"] == "ok"}
+
+
 def cmd_check(cfg, a):
     clone = ensure_clone(a.work, a.only, repo_entry(cfg, a.only)["head"])
     path = os.path.join(DATA, slug(a.only), "sample.json")
@@ -430,15 +446,20 @@ def cmd_check(cfg, a):
     # One fetch for the whole repo; run_check still insists that nothing is missing.
     replay.prefetch(clone, sorted({r[k] for r in [r for _, r in pairs] + merges if "base" in r
                                    for k in ("base", "head", "merge_base")}))
+    done = good_results(os.path.join(DATA, slug(a.only), "checks.json"), a.yonk_commit) if a.retry else {}
+
+    def check(r):
+        return done.get(r["merge"]) or run_check(clone, a.yonk, r)
+
     breaks = []
     for v, r in pairs:
         if "unresolved" in r:
             res = {"status": "error", "error": r["unresolved"]}
         else:
             r["same_tree"] = tree_matches(clone, r)
-            res = run_check(clone, a.yonk, r)
+            res = check(r)
         breaks.append({"candidate": v["sha"], **r, **res})
-    sample = [{"merge": r["merge"], **run_check(clone, a.yonk, r)} for r in merges]
+    sample = [{"merge": r["merge"], **check(r)} for r in merges]
     write_json(os.path.join(DATA, slug(a.only), "checks.json"),
                {"config": config_hash(), "repo": a.only, "yonk": a.yonk_commit,
                 "breaks": breaks, "sample": sample})
@@ -459,6 +480,7 @@ def main(argv):
         if name == "check":
             p.add_argument("--yonk", required=True)
             p.add_argument("--yonk-commit", required=True)
+            p.add_argument("--retry", action="store_true", help="keep saved results, run only what failed")
     a = ap.parse_args(argv)
     {"scan": cmd_scan, "sample": cmd_sample, "resolve": cmd_resolve, "check": cmd_check}[a.cmd](load_config(), a)
     return 0

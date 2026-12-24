@@ -1,0 +1,221 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "microsoft/vscode",
+ "pool": 28323,
+ "merges": [
+  {
+   "merge": "7d32bacb97889f20a3c1b3887341e8ffeea4595f",
+   "pr": 346063,
+   "kind": "merge",
+   "base": "becf53f49cda147c27b89fd98a3cd6c6ab1cfa3a",
+   "head": "9168752d40a9669529b9e69e4000d3b284d3444a",
+   "merge_base": "80dd1e7171781332d7eaa11456fdce2595673120",
+   "title": "sessions: avoid backfilling historical Inbox completions (#346063)",
+   "same_tree": true
+  },
+  {
+   "merge": "3d96e621ef837b6e9afabddb7ebda232367b8810",
+   "pr": 296491,
+   "kind": "squash",
+   "base": "efa65806368190b48cb672fa41537b34c9e681dd",
+   "head": "19699c6e04d63de5969dc0929148759f3e6eea35",
+   "merge_base": "59489fa85aac07906e7473c9cdc89908f0214b6c",
+   "title": "sessions - tweak customization sidebar styling (#296491)",
+   "same_tree": true
+  },
+  {
+   "merge": "2ac46efee4bdc9914fcc9fb7ddf23bb34054a4e3",
+   "pr": 311304,
+   "kind": "squash",
+   "base": "8c98219ee80f653e667bf2e689c28185f03574c6",
+   "head": "034a5cbb0004b74fe8e922b9765485e8af1e4326",
+   "merge_base": "173f07e5fc9aeeb33a6a7ea1c62a7456dc1d5108",
+   "title": "Bump version to 1.118.0 (#311304)",
+   "same_tree": true
+  },
+  {
+   "merge": "08b811e3ab01d1a9d2f11bbbdd7db9634fb9aa39",
+   "pr": 341322,
+   "kind": "squash",
+   "base": "76cf4ac8bd6ec2c9e97b83e16cfe115782a0773b",
+   "head": "af7a5b4cd6c56c914d453d532f403c969ea49699",
+   "merge_base": "9f1dcc9dc22a88d4a9afa813685332d967f71cf8",
+   "title": "sessions: make opening large Agent Host chats non-blocking (#341322)",
+   "same_tree": true
+  },
+  {
+   "merge": "094fdac406ad7c8a4c45ab64a8b5f353dbea3129",
+   "pr": 304919,
+   "kind": "squash",
+   "base": "c707b6a4c573911e8433435bd0767b8e29c9204b",
+   "head": "490bfc10441f6411586a2d6a7dfad954dc87e2ab",
+   "merge_base": "63e3432c6278a1272ace551ffdee057a5a6e11f1",
+   "title": "Bump picomatch in /test/automation (#304919)",
+   "same_tree": true
+  },
+  {
+   "merge": "deb2d4a16739f8ce189461db819efa2ec69911ac",
+   "pr": 297130,
+   "kind": "squash",
+   "base": "13650709db1a5712e778a2a0e7758f5d0eedce52",
+   "head": "ddf3143a459d1a153e1c5d46179f7394e5a37e84",
+   "merge_base": "e63e21f7c7e2a04abad3e5a157b21e7d79c29a71",
+   "title": "chat: mark streaming tool calls as skipped when request completes (#297130)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b5765fe58bc8f2f4338283acd76961768b9184a",
+   "pr": 309952,
+   "kind": "squash",
+   "base": "8379a047a31a9ab6dc0256ad6435ed5725a5772a",
+   "head": "cd6b51874a02db113a35af213d61caacd6db0897",
+   "merge_base": "9af6a69924605fa319bb9defc7aa6d709935a231",
+   "title": "Include terminal output in sendToTerminal result and improve notification labels (#309952)",
+   "same_tree": true
+  },
+  {
+   "merge": "d7a92788179bddf9c8d73f33ce37051b04dad445",
+   "pr": 301983,
+   "kind": "squash",
+   "base": "bc80e42af6b0914c618f2d4e0cfcdea6b16cdb35",
+   "head": "bf346998c6c71d13eea5d49efb6086268d6c9b9e",
+   "merge_base": "19daf4d536f7b055c58adf7eeb439e6c74f01deb",
+   "title": "build(deps): bump undici from 7.19.0 to 7.24.4 in /remote (#301983)",
+   "same_tree": true
+  },
+  {
+   "merge": "31f77872f24d5170df6a4497470cd365068f96bb",
+   "pr": 349505,
+   "kind": "squash",
+   "base": "3410a8e74d9eb1751aaf29522f81ace566f296dc",
+   "head": "16937037008267caafa9b39229cd9dfaae57f277",
+   "merge_base": "6cc59b0d0e2a5343667733ba01d4b5146393ddce",
+   "title": "sessions: align Inbox ages with session sorting timestamps (#349505)",
+   "same_tree": true
+  },
+  {
+   "merge": "a41bb4c479c2acfed9bb6c966bee49f119918450",
+   "pr": 280129,
+   "kind": "squash",
+   "base": "5886936cd0c23a5599a8d3b3aea5b48618e27ab3",
+   "head": "182b29fd487cebda2231cdce1d78306513ce8fd9",
+   "merge_base": "8ccd1dae54571a5e8e9ca33aa2ec7509dc39ba03",
+   "title": "chat - update view related setting keys (#280129)",
+   "same_tree": true
+  },
+  {
+   "merge": "28b55a766cab3d655efa84d8a894796256fa08b3",
+   "pr": 249808,
+   "kind": "squash",
+   "base": "fd23e62ff99a245698209aabdd94c8bcc43f1245",
+   "head": "89fdbe9eb1bd1b813f7d4795dc1d15d41c3c0a94",
+   "merge_base": "e806b1ba019c196e7c410cb9d4964f1e0419423b",
+   "title": "SCM - add cancellation token to history provider (#249808)",
+   "same_tree": true
+  },
+  {
+   "merge": "13e0fc32d68bc358a739dd53324e88ee4b4fe500",
+   "pr": 346578,
+   "kind": "squash",
+   "base": "169a1c16568f31ad6cc5255e0f02875d40767b9b",
+   "head": "86e335405257308ba75e5bc6282f14c7eb3800e7",
+   "merge_base": "6a8ff556d177ad1d9421a3a28058bc1dcbe04856",
+   "title": "ci: run the Windows WSL smoke tests in their own job (#346578)",
+   "same_tree": true
+  },
+  {
+   "merge": "0054d6f0fa8757f9f3036318a5d0185772138400",
+   "pr": 243075,
+   "kind": "merge",
+   "base": "6306af46f01e3cb758f6ec2fab949d452cadb79d",
+   "head": "4c1fe96dde7479362529880e9f2fcc1f7ada3665",
+   "merge_base": "50a7fe57441c3c68aabc91a84735c18067a6c019",
+   "title": "Fix git aliases not completing",
+   "same_tree": true
+  },
+  {
+   "merge": "831b600cfe5925f40b3a1567cb0178992c860272",
+   "pr": 281001,
+   "kind": "merge",
+   "base": "ca3f2212d1665d5f6c57ffd96306e5f44037feeb",
+   "head": "3ec0709707b772b2d7015f9d9094cb0932f64ed1",
+   "merge_base": "4fadab961faeadaa8fcf500aaef37690707dae31",
+   "title": "The release/build date of VS Code (UTC) in the format yyyymmddHH.",
+   "same_tree": true
+  },
+  {
+   "merge": "66639f8c5821c84be2b5e9e69c8411a3504b15ea",
+   "pr": 307678,
+   "kind": "squash",
+   "base": "20b24833bc088c84b778ee89be4c17f15660441a",
+   "head": "851ae81ff56b7181c57aebeaa14adc833eb991aa",
+   "merge_base": "ffa49fc36519ec536e24efd81b06597724b93594",
+   "title": "chat: add startup telemetry for live chat model counts (#307678)",
+   "same_tree": true
+  },
+  {
+   "merge": "0f668d6664ed44e60cf6f4e643d79d5fa0b5cf78",
+   "pr": 341393,
+   "kind": "squash",
+   "base": "7a9d08e2417461355b7b441c641bb693598e1e8d",
+   "head": "a5902c67b90b0b2d5699b6ac10728c54983e92b0",
+   "merge_base": "76cf4ac8bd6ec2c9e97b83e16cfe115782a0773b",
+   "title": "test: remove flaky terminal hover wait (#341393)",
+   "same_tree": true
+  },
+  {
+   "merge": "2ed1e9b48c8f55e1b92322a992c6c12b1e86e444",
+   "pr": 234949,
+   "kind": "squash",
+   "base": "30b132d6960d0fed3453f01fafdd9b255095a70b",
+   "head": "aad029bbb1c97a7bb301652c4c58854629a5df6b",
+   "merge_base": "df74071da5ba92662305adf50ed926370f150d7b",
+   "title": "chat - welcome tweaks (#234949)",
+   "same_tree": true
+  },
+  {
+   "merge": "cae186c9f85686383baa272b379c14e725c35576",
+   "pr": 305205,
+   "kind": "squash",
+   "base": "abdf722266f3d65b8d50c2cbd77421c7db5e95ec",
+   "head": "ccf9aacdc6047a6f4e4cdad7270bf723768165aa",
+   "merge_base": "8de7f238b12cb2d5334eb9819e7adb66a5b42aca",
+   "title": "fixes to sessions (#305205)",
+   "same_tree": true
+  },
+  {
+   "merge": "12a7c522737b0db738b50c2677d9d4fed0409972",
+   "pr": 317307,
+   "kind": "squash",
+   "base": "0f4869fc453095e263de386fb0dd265ece98f946",
+   "head": "1e0a2913423f3c1a4cfd5338f45c661485b67a57",
+   "merge_base": "b34312d1f81a9d54fec17740691b4c73b08d64c7",
+   "title": "Fix Copilot CLI sessions hanging on patch apply after stream close (#317307)",
+   "same_tree": true
+  },
+  {
+   "merge": "b3af291aac85a658da0d1309a3e8b7e8bd19c105",
+   "pr": 313365,
+   "kind": "merge",
+   "base": "b9acc7f21912378244752c76de5e3f09e05830b8",
+   "head": "d7f81372c19ca2d28536e5aa1af1e1b4afe37b62",
+   "merge_base": "fbce3ede577c6378adf6b5cd3107c230826622a1",
+   "title": "Add groups for md extension configuration",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "e9daa2e0f3dd86459eea57aac3f5f181d065c06d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2539ea18ae1a734f61e5f79a235c8e664ceef2ca",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1bfe70a7b2bcb118359b9b7a92c365e5242ce7f0",
+   "reason": "main had not moved"
+  }
+ ]
+}

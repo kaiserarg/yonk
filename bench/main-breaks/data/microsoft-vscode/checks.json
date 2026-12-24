@@ -1,0 +1,291 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "microsoft/vscode",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "490adb69a02d06615804ef53e67bf42985bb941e",
+   "merge": "b756565b44f1a885b103e00207eeed82c46b54f2",
+   "pr": 320931,
+   "kind": "squash",
+   "base": "cf703a9290c638faa6b0bb570694717e466ab3af",
+   "head": "13413b3656585d5311a4f35e0833bec331de33aa",
+   "merge_base": "1717758dcb733edd018ae3a43dfef3cd93fa1c81",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 102,
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+     "kind": "broken-reference",
+     "symbol": "SessionResponsePart",
+     "side": "theirs",
+     "message": "`ActionType.SessionResponsePart` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 2110
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+     "kind": "both-edited",
+     "symbol": "CopilotAgentSession._subscribeToEvents",
+     "side": null,
+     "message": "both sides edited `CopilotAgentSession._subscribeToEvents`; the combined change was never seen by either side, review it",
+     "line": 874
+    }
+   ],
+   "conflicts": [
+    "src/vs/platform/agentHost/test/node/copilotAgentSession.test.ts"
+   ]
+  },
+  {
+   "candidate": "b0008540dd7776da5ecfa5f0709af5b98b8a3d93",
+   "merge": "6101c499fea6cbd6c7b1c08ffedc3eb7d3cb1430",
+   "pr": 311724,
+   "kind": "squash",
+   "base": "ba6a4b1af8a320da0d20c8291a174edf521e37f0",
+   "head": "0320b3352f48c9f527351d47471cb1bd357c329c",
+   "merge_base": "b70766c3cdf2f9eaad1a7878c59dd4909b0b8634",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 103,
+   "findings": [
+    {
+     "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+     "kind": "broken-reference",
+     "symbol": "_groupModel",
+     "side": "theirs",
+     "message": "`_groupModel` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 1795
+    },
+    {
+     "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+     "kind": "both-edited",
+     "symbol": "CopilotChatSessionsProvider._sendExistingChat",
+     "side": null,
+     "message": "both sides edited `CopilotChatSessionsProvider._sendExistingChat`; the combined change was never seen by either side, review it",
+     "line": 1581
+    },
+    {
+     "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+     "kind": "both-edited",
+     "symbol": "CopilotChatSessionsProvider._sendFirstChat",
+     "side": null,
+     "message": "both sides edited `CopilotChatSessionsProvider._sendFirstChat`; the combined change was never seen by either side, review it",
+     "line": 1537
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf",
+   "merge": "49fd0a2d0d276d6d9a90c195a5c6d1aabe7a1813",
+   "pr": 249977,
+   "kind": "squash",
+   "base": "194bb1f17d45dbaae7083d1a4c10485155dbdff4",
+   "head": "3038c40a39bdb8c466f6c66b7df1750bb8feb3e7",
+   "merge_base": "a614751953c4e882395f955531d7ba0bc4ad018b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "2f157094cb495a990fcfe9043c37db2c1526cbd6",
+   "merge": "320585af4f452d804f9fe106e113aac96e67148a",
+   "pr": 319810,
+   "kind": "squash",
+   "base": "ebb335fad028ca0f3582e822d14a1bb9109725e7",
+   "head": "bd480f4b5f9e9b2f27fca7875219f81c807cb1d2",
+   "merge_base": "1887386903ea2f748bd61d61f67b1704e6c92f43",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 43,
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/node/copilot/copilotAgent.ts",
+     "kind": "both-edited",
+     "symbol": "CopilotAgent._buildSessionConfig",
+     "side": null,
+     "message": "both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it",
+     "line": 967
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "7d32bacb97889f20a3c1b3887341e8ffeea4595f",
+   "status": "ok",
+   "exit": 2,
+   "files": 65,
+   "findings": [
+    {
+     "path": "src/vs/sessions/contrib/inboxOne/browser/inboxNotificationsService.ts",
+     "kind": "broken-reference",
+     "symbol": "saved",
+     "side": "ours",
+     "message": "`saved` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+     "line": 689
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "3d96e621ef837b6e9afabddb7ebda232367b8810",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2ac46efee4bdc9914fcc9fb7ddf23bb34054a4e3",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "08b811e3ab01d1a9d2f11bbbdd7db9634fb9aa39",
+   "status": "ok",
+   "exit": 0,
+   "files": 252,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "094fdac406ad7c8a4c45ab64a8b5f353dbea3129",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "deb2d4a16739f8ce189461db819efa2ec69911ac",
+   "status": "ok",
+   "exit": 0,
+   "files": 35,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4b5765fe58bc8f2f4338283acd76961768b9184a",
+   "status": "ok",
+   "exit": 0,
+   "files": 214,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d7a92788179bddf9c8d73f33ce37051b04dad445",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "31f77872f24d5170df6a4497470cd365068f96bb",
+   "status": "ok",
+   "exit": 0,
+   "files": 139,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a41bb4c479c2acfed9bb6c966bee49f119918450",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "28b55a766cab3d655efa84d8a894796256fa08b3",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "13e0fc32d68bc358a739dd53324e88ee4b4fe500",
+   "status": "ok",
+   "exit": 0,
+   "files": 339,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0054d6f0fa8757f9f3036318a5d0185772138400",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "831b600cfe5925f40b3a1567cb0178992c860272",
+   "status": "ok",
+   "exit": 0,
+   "files": 119,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "66639f8c5821c84be2b5e9e69c8411a3504b15ea",
+   "status": "ok",
+   "exit": 0,
+   "files": 31,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0f668d6664ed44e60cf6f4e643d79d5fa0b5cf78",
+   "status": "ok",
+   "exit": 0,
+   "files": 84,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2ed1e9b48c8f55e1b92322a992c6c12b1e86e444",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cae186c9f85686383baa272b379c14e725c35576",
+   "status": "ok",
+   "exit": 0,
+   "files": 26,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "12a7c522737b0db738b50c2677d9d4fed0409972",
+   "status": "ok",
+   "exit": 0,
+   "files": 714,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b3af291aac85a658da0d1309a3e8b7e8bd19c105",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}
