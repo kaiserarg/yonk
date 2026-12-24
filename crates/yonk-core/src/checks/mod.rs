@@ -200,6 +200,7 @@ mod static_ecma;
 #[cfg(test)]
 mod tests;
 mod throws_java;
+mod type_only_ecma;
 mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
@@ -1511,6 +1512,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_jsx::run(files, opaque, out);
     new_ecma::run(files, out);
     props_jsx::run(files, out);
+    type_only_ecma::run(files, out);
 }
 
 /// The checks of Go.
