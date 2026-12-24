@@ -122,9 +122,22 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         _ => return merge_bytes(&args, bytes.each_ref().map(Vec::as_slice)),
     };
     let logical = args.path.as_deref().unwrap_or(&args.ours);
+    // What every driver run of this `git merge` would otherwise ask git
+    // again (bead yonk-lzj8f): only where replay would ask.
+    let facts = if args.output.is_none() && b != o && b != t && may_replay(logical) {
+        run_facts(args.dry_run)
+    } else {
+        None
+    };
     // Replay refactors the other side recorded (`Yonk-Refactor:` trailers)
     // onto this side's code before merging; `None` keeps the originals.
-    let (b, o, t) = match crate::refactor_replay::prepare(logical, &b, &o, &t) {
+    // Skipped only when git is known to have answered that neither side
+    // recorded any.
+    let prepared = match &facts {
+        Some(f) if !f.replay => None,
+        _ => crate::refactor_replay::prepare(logical, &b, &o, &t),
+    };
+    let (b, o, t) = match prepared {
         Some(p) => (p.base, p.ours, p.theirs),
         None => (b, o, t),
     };
@@ -189,6 +202,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             marker_size,
             style,
             args.theirs_label.as_deref(),
+            facts.as_ref().map(|f| f.base.as_str()),
         );
     }
     // A git merge: link this file to entities other files of the same merge
@@ -691,6 +705,107 @@ fn save_run_log(file: &Path, log: &RunLog) {
     }
 }
 
+/// What git answers the same for every file of one `git merge`: looked up by
+/// the first driver run that needs it and kept for the others (bead
+/// yonk-lzj8f), as each lookup walks the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunFacts {
+    /// The merge base of HEAD and the merged commit.
+    base: String,
+    /// Whether either side recorded a `Yonk-Refactor:` operation since.
+    replay: bool,
+}
+
+/// `facts` as the file for the run keyed `key` holds them.
+fn render_facts(key: &str, facts: &RunFacts) -> String {
+    let replay = u8::from(facts.replay);
+    format!("key\t{key}\nbase\t{}\nreplay\t{replay}\n", facts.base)
+}
+
+/// The facts `text` holds for the run keyed `key`. `None` for another run's
+/// facts and for anything [`render_facts`] would not have written: a wrong
+/// base could hide a removed npm package, a wrong `replay` skip a replay.
+fn parse_facts(text: &str, key: &str) -> Option<RunFacts> {
+    let mut lines = text.strip_suffix('\n')?.split('\n');
+    if lines.next()?.strip_prefix("key\t")? != key {
+        return None;
+    }
+    let base = lines.next()?.strip_prefix("base\t")?;
+    let replay = match lines.next()?.strip_prefix("replay\t")? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    (lines.next().is_none() && full_hex(base)).then(|| RunFacts {
+        base: base.to_owned(),
+        replay,
+    })
+}
+
+/// The facts for the run keyed `key`: from `file` when it holds them, else
+/// from `compute`, whose answer is then kept there (not when `dry_run`).
+/// Best effort: a failed write only means the next file looks them up again,
+/// and a failed lookup (`None`) is never kept.
+fn facts_at(
+    file: &Path,
+    key: &str,
+    dry_run: bool,
+    compute: impl FnOnce() -> Option<RunFacts>,
+) -> Option<RunFacts> {
+    let kept = std::fs::read_to_string(file).ok();
+    if let Some(facts) = kept.and_then(|text| parse_facts(&text, key)) {
+        return Some(facts);
+    }
+    let facts = compute()?;
+    if !dry_run {
+        // Renamed into place, so no reader sees half a file.
+        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+        let written = std::fs::write(&tmp, render_facts(key, &facts))
+            .and_then(|()| std::fs::rename(&tmp, file));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    Some(facts)
+}
+
+/// The [`RunFacts`] of the `git merge` this driver run is part of, kept in
+/// `yonk-merge-facts` in the work tree's git dir. `None` means unknown, never
+/// "nothing recorded": outside a `git merge` of one commit, when the run
+/// cannot be told from a re-run (neither git's pid nor its index lock is in
+/// the key), or when git fails. The caller then asks git itself.
+fn run_facts(dry_run: bool) -> Option<RunFacts> {
+    let mut heads = git_heads();
+    let theirs = heads.next()?;
+    if heads.next().is_some() {
+        return None;
+    }
+    let (run_log, key) = merge_run()?;
+    let ours = key.split(' ').next().filter(|id| full_hex(id))?;
+    // The last word: a branch or revision name in the key may hold these too.
+    let run = key.rsplit(' ').next()?;
+    if !run.starts_with("pid=") && !run.starts_with("lock=") {
+        return None;
+    }
+    let file = run_log.parent()?.parent()?.join("yonk-merge-facts");
+    facts_at(&file, &key, dry_run, || {
+        let repo = Path::new(".");
+        let base = merge_base(repo, &theirs).ok().filter(|b| full_hex(b))?;
+        let recorded = |side| crate::refactor_replay::recorded(repo, &base, side);
+        let replay = !recorded(ours)?.is_empty() || !recorded(&theirs)?.is_empty();
+        Some(RunFacts { base, replay })
+    })
+}
+
+/// Whether `refactor_replay::prepare` could replay onto the file at repo path
+/// `logical`: a supported language, and `YONK_REPLAY` not set at all.
+fn may_replay(logical: &Path) -> bool {
+    std::env::var_os(yonk_core::driver::ENV_DISABLE).is_none()
+        && logical
+            .to_str()
+            .is_some_and(|p| yonk_core::refactor::is_supported_path(&p.replace('\\', "/")))
+}
+
 /// The names of the entities a conflicted merge leaves in conflict, for the
 /// cross-file record: the entity merge's conflicted entities (its trace),
 /// and, for a file that fell back to the line merge, the entities its
@@ -1002,6 +1117,7 @@ fn npm_dependency_breaks(
     marker_size: usize,
     style: impl FnOnce() -> ConflictStyle,
     label: Option<&str>,
+    known_base: Option<&str>,
 ) {
     if report.outcome.conflicts() > 0 {
         return;
@@ -1014,31 +1130,33 @@ fn npm_dependency_breaks(
     let Some(ctx) = npm_context(label) else {
         return;
     };
-    let found = read_manifests(&rel, &ctx).ok().and_then(|manifests| {
-        let merged: Vec<String> = manifests
-            .iter()
-            .map(|(_, [mb, mo, mt])| merged_manifest(mb, mo, mt))
-            .collect();
-        let files: Vec<FileVersions> = manifests
-            .iter()
-            .zip(&merged)
-            .map(|((p, [mb, mo, mt]), m)| FileVersions {
-                path: p,
-                base: mb,
-                ours: mo,
-                theirs: mt,
-                merged: m,
-            })
-            .collect();
-        let script = FileVersions {
-            path: &rel,
-            base: b,
-            ours: o,
-            theirs: t,
-            merged: report.outcome.text(),
-        };
-        npm_deps::script_missing_imports(&script, &files)
-    });
+    let found = read_manifests(Path::new("."), &rel, &ctx, known_base)
+        .ok()
+        .and_then(|manifests| {
+            let merged: Vec<String> = manifests
+                .iter()
+                .map(|(_, [mb, mo, mt])| merged_manifest(mb, mo, mt))
+                .collect();
+            let files: Vec<FileVersions> = manifests
+                .iter()
+                .zip(&merged)
+                .map(|((p, [mb, mo, mt]), m)| FileVersions {
+                    path: p,
+                    base: mb,
+                    ours: mo,
+                    theirs: mt,
+                    merged: m,
+                })
+                .collect();
+            let script = FileVersions {
+                path: &rel,
+                base: b,
+                ours: o,
+                theirs: t,
+                merged: report.outcome.text(),
+            };
+            npm_deps::script_missing_imports(&script, &files)
+        });
     let Some(found) = found else {
         if matches!(report.strategy, MergeStrategy::Entity) {
             eprintln!(
@@ -1291,11 +1409,23 @@ fn pick_commit(repo: &Path, prefix: &str) -> Result<String> {
 /// use the merge base and HEAD. Picks use the picked commit's only parent
 /// and the pre-merge stage-0 index, which can differ from HEAD with -n.
 /// Missing entries (including staged deletions) count as empty.
-fn read_manifests(rel: &str, ctx: &NpmContext) -> Result<Vec<(String, [String; 3])>> {
+/// `known_base` is an ordinary merge's base when [`run_facts`] has it; a
+/// pick, whose base is another commit, never uses it.
+fn read_manifests(
+    repo: &Path,
+    rel: &str,
+    ctx: &NpmContext,
+    known_base: Option<&str>,
+) -> Result<Vec<(String, [String; 3])>> {
     let paths = npm_deps::manifest_paths(rel);
-    let repo = Path::new(".");
     let (base, ours, theirs) = match ctx {
-        NpmContext::Merge { theirs } => (merge_base(repo, theirs)?, "HEAD", theirs.clone()),
+        NpmContext::Merge { theirs } => {
+            let base = match known_base {
+                Some(base) => base.to_owned(),
+                None => merge_base(repo, theirs)?,
+            };
+            (base, "HEAD", theirs.clone())
+        }
         NpmContext::Pick { picked } => {
             let picked = pick_commit(repo, picked)?;
             (pick_parent(repo, &picked)?, ":0", picked)
@@ -1941,6 +2071,174 @@ mod tests {
         ] {
             assert_eq!(parse_style(input), want, "{input:?}");
         }
+    }
+
+    fn facts(replay: bool) -> RunFacts {
+        RunFacts {
+            base: "0123456789abcdef0123456789abcdef01234567".into(),
+            replay,
+        }
+    }
+
+    /// Bead yonk-lzj8f: only this run's facts, whole and well formed, count.
+    #[test]
+    fn merge_facts_are_read_only_for_their_own_run() {
+        let key = "aaa GITHEAD_bbb=theirs pid=42";
+        for replay in [false, true] {
+            let text = render_facts(key, &facts(replay));
+            assert_eq!(parse_facts(&text, key), Some(facts(replay)));
+        }
+        let good = render_facts(key, &facts(false));
+        for other in [
+            "aaa GITHEAD_bbb=theirs pid=43",
+            "aaa GITHEAD_bbb=theirs pid=4",
+            "aaa GITHEAD_bbb=theirs",
+            "ccc GITHEAD_bbb=theirs pid=42",
+            "aaa GITHEAD_ccc=theirs pid=42",
+            "",
+        ] {
+            assert_eq!(parse_facts(&good, other), None, "key {other:?}");
+        }
+        // Cut anywhere, even just before the last newline: not used.
+        for end in 0..good.len() {
+            assert_eq!(parse_facts(&good[..end], key), None, "cut at {end}");
+        }
+        for (name, text) in [
+            ("short base", good.replace("base\t0123", "base\t")),
+            ("base not hex", good.replace("base\t0", "base\tg")),
+            ("unknown replay", good.replace("replay\t0", "replay\t2")),
+            ("an extra line", format!("{good}more\n")),
+            ("an empty extra line", format!("{good}\n")),
+            ("CRLF", good.replace('\n', "\r\n")),
+        ] {
+            assert_eq!(parse_facts(&text, key), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn merge_facts_are_looked_up_once_per_run() {
+        let dir = crate::test_support::TempDir::new("merge-facts");
+        let file = dir.path().join("yonk-merge-facts");
+        let calls = std::cell::Cell::new(0);
+        let get = |file: &Path, key: &str, dry_run, answer: Option<RunFacts>| {
+            facts_at(file, key, dry_run, || {
+                calls.set(calls.get() + 1);
+                answer
+            })
+        };
+        // A failed lookup is not kept, and a dry run writes nothing.
+        assert_eq!(get(&file, "k pid=1", false, None), None);
+        assert!(!file.exists());
+        assert_eq!(
+            get(&file, "k pid=1", true, Some(facts(true))),
+            Some(facts(true))
+        );
+        assert!(!file.exists());
+        assert_eq!(calls.get(), 2);
+        // One lookup for two files of a run; the kept answer is returned.
+        for _ in 0..2 {
+            assert_eq!(
+                get(&file, "k pid=1", false, Some(facts(true))),
+                Some(facts(true))
+            );
+        }
+        assert_eq!(get(&file, "k pid=1", true, None), Some(facts(true)));
+        assert_eq!(calls.get(), 3);
+        // Another run looks them up again, and so does a corrupt file.
+        assert_eq!(
+            get(&file, "k pid=2", false, Some(facts(false))),
+            Some(facts(false))
+        );
+        assert_eq!(calls.get(), 4);
+        std::fs::write(&file, b"key\tk pid=2\nbase\t\xff\n").unwrap();
+        assert_eq!(
+            get(&file, "k pid=2", false, Some(facts(true))),
+            Some(facts(true))
+        );
+        assert_eq!(calls.get(), 5);
+        // Nowhere to write: still answered. No temporary file is left.
+        let nowhere = dir.path().join("missing").join("yonk-merge-facts");
+        assert_eq!(
+            get(&nowhere, "k pid=1", false, Some(facts(false))),
+            Some(facts(false))
+        );
+        assert_eq!(calls.get(), 6);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Bead yonk-lzj8f: a file replay cannot touch asks git for nothing.
+    #[test]
+    fn merge_facts_are_only_for_files_replay_supports() {
+        if std::env::var_os(yonk_core::driver::ENV_DISABLE).is_some() {
+            return;
+        }
+        for (path, expected) in [
+            ("src/a.ts", true),
+            ("src\\a.ts", true),
+            ("README.md", false),
+            ("Makefile", false),
+        ] {
+            assert_eq!(may_replay(Path::new(path)), expected, "{path}");
+        }
+    }
+
+    /// Bead yonk-lzj8f: a known merge base stands in for git's answer in a
+    /// merge, and is never used for a pick.
+    #[test]
+    fn manifests_use_a_known_base_for_a_merge_only() {
+        let dir = crate::test_support::TempDir::new("known-base");
+        let repo = dir.path();
+        // Not `gitread::git`: under a git hook, an inherited GIT_DIR would
+        // point these writes at the real repository.
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        let commit = |dep: &str| {
+            let text = format!("{{\"dependencies\": {{\"{dep}\": \"1\"}}}}\n");
+            std::fs::write(repo.join("package.json"), text).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", dep]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let older = commit("older");
+        let base = commit("base");
+        git(&["checkout", "-q", "-b", "side"]);
+        let theirs = commit("theirs");
+        git(&["checkout", "-q", "main"]);
+        commit("ours");
+
+        let read = |ctx: &NpmContext, known| {
+            let found = read_manifests(repo, "src/a.ts", ctx, known).unwrap();
+            assert_eq!(found.len(), 1);
+            found.into_iter().next().unwrap().1
+        };
+        let merge = NpmContext::Merge {
+            theirs: theirs.clone(),
+        };
+        let asked = read(&merge, None);
+        for (text, dep) in asked.iter().zip(["base", "ours", "theirs"]) {
+            assert!(text.contains(dep), "{dep}: {text}");
+        }
+        assert_eq!(read(&merge, Some(&base)), asked);
+        // It is what is read, not looked up again.
+        assert!(read(&merge, Some(&older))[0].contains("older"));
+        let pick = NpmContext::Pick { picked: theirs };
+        assert_eq!(read(&pick, Some(&older)), read(&pick, None));
+        assert!(read(&pick, Some(&older))[0].contains("base"));
     }
 
     /// Bead yonk-wvho: git's label for the other side of a pick names the

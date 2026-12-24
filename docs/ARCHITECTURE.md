@@ -191,7 +191,12 @@ without `via` only reaches direct importers. Any refusal (both sides refactored 
 shadowed or colliding name, a file that doesn't parse) merges the original
 texts, so replay can only turn a broken reference into a fixed one. Rebase,
 cherry-pick and forge merges don't replay yet; `yonk check` still flags
-those. `YONK_REPLAY=0` turns replay off.
+those. `YONK_REPLAY=0` turns replay off. The merge base and whether either
+side recorded an operation are looked up once per git run, by the first
+driver call that needs them, and kept in `yonk-merge-facts` in the work
+tree's git dir (`merge_cmd::run_facts`). The file is keyed by HEAD, every
+`GITHEAD_<commit>` and git's process id (or its index lock's time); any
+mismatch or malformed file looks them up again.
 
 ### Intent commits (`yonk save`, `Yonk-Intent:` trailers)
 
