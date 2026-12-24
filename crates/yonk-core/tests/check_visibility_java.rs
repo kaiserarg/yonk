@@ -451,3 +451,108 @@ fn what_the_merge_did_not_break_is_quiet() {
         ),
     ]);
 }
+
+/// A type inherits the member types of its supertypes, and those hide a type
+/// of the same name in the package.
+#[test]
+fn a_supertype_that_may_have_a_member_of_that_name_is_quiet() {
+    let class = |head: &str, members: &str| {
+        let text = format!("package p;\n\n{head} {{\n{members}\n}}\n");
+        new("p/B.java", &text)
+    };
+    let call = "    void b(K k) { k.run(); }";
+    let a = |text: &str| same("p/A.java", &format!("package p;\n\n{text}\n"));
+    let statics = narrowed(
+        "p/K.java",
+        &K.replace("public void", "public static void"),
+        "public static",
+        "private static",
+    );
+    let constructor = narrowed(
+        "p/K.java",
+        &K.replace("void run", "K"),
+        "public K()",
+        "private K()",
+    );
+    no_finding(vec![
+        // `A` is unchanged, so the merge doesn't show its `static class K`.
+        ("superclass", vec![k(), class("public class B extends A", call)]),
+        (
+            "the merge shows A.K",
+            vec![
+                k(),
+                class("public class B extends A", call),
+                a("class A {\n    static class K { void run() {} }\n}"),
+            ],
+        ),
+        ("interface", vec![k(), class("class B implements A", call)]),
+        ("generic", vec![k(), class("class B extends A<String>", call)]),
+        ("qualified", vec![k(), class("class B extends q.A", call)]),
+        ("extended interface", vec![k(), class("interface B extends A", "    default void b(K k) { k.run(); }")]),
+        ("record", vec![k(), class("record B(K k) implements A", "    void b() { k.run(); }")]),
+        ("enum", vec![k(), class("enum B implements A", "    X;\n    void b(K k) { k.run(); }")]),
+        (
+            "around the use's type",
+            vec![k(), class("class B extends A", "    static class C { void c(K k) { k.run(); } }")],
+        ),
+        (
+            "anonymous class",
+            vec![k(), b("    Object b() { return new A() { void c(K k) { k.run(); } }; }")],
+        ),
+        (
+            "supertype of a supertype",
+            vec![k(), class("class B extends A", call), a("class A extends Unseen {}")],
+        ),
+        (
+            "around a supertype",
+            vec![
+                k(),
+                class("class B extends Unseen", "    static class A {}\n    static class C extends A { void c(K k) { k.run(); } }"),
+            ],
+        ),
+        ("static call", vec![statics.clone(), class("class B extends A", "    void b() { K.run(); }")]),
+        (
+            "a field hides the class",
+            vec![
+                statics,
+                class("class B extends A", "    void b() { K.run(); }"),
+                a("class A {\n    Other K;\n}"),
+            ],
+        ),
+        (
+            "constructor",
+            vec![constructor, class("class B extends A", "    Object b() { return new K(); }")],
+        ),
+    ]);
+}
+
+#[test]
+fn a_use_below_supertypes_the_merge_shows_is_reported() {
+    let class = |text: &str| new("p/B.java", &format!("package p;\n\n{text}\n"));
+    let b = "class B extends A<String> implements I {\n    void b(K k) { k.run(); }\n}";
+    let shown = same(
+        "p/A.java",
+        "package p;\n\nclass A<T> implements I {\n    int a;\n}\n\ninterface I {}\n",
+    );
+    assert_bead("supertypes", &[k(), class(b), shown]);
+    // Only the types around the use matter.
+    let b = "class B {\n    static class C extends Unseen {}\n    void b(K k) { k.run(); }\n}";
+    assert_bead("another type's supertype", &[k(), class(b)]);
+}
+
+#[test]
+fn a_type_of_the_same_file_is_quiet_below_an_unseen_supertype() {
+    let one_file = |head: &str| {
+        let base = format!(
+            "package p;\n\nclass K {{\n    void run() {{\n    }}\n}}\n\nclass P {{\n    int p;\n}}\n\n{head} {{\n    void a() {{\n    }}\n}}\n"
+        );
+        file(
+            "p/B.java",
+            &base,
+            &base.replace("    void run", "    private void run"),
+            &base.replace("    void a() {\n", "    void a(K k) {\n        k.run();\n"),
+        )
+    };
+    assert_bead("no supertype", &[one_file("class B")]);
+    assert_found("supertype", &[one_file("class B extends A")], &[]);
+}

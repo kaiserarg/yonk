@@ -4194,7 +4194,7 @@ pub(crate) fn go_param_list(params: Node) -> Vec<Param> {
 const JAVA_INIT: &str = "<init>";
 
 /// Lombok annotations that generate constructors.
-pub(super) const LOMBOK_CONSTRUCTORS: &[&str] = &[
+const LOMBOK_CONSTRUCTORS: &[&str] = &[
     "Data",
     "Value",
     "Builder",

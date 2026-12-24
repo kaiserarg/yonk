@@ -21,18 +21,18 @@
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: a type name that is declared twice, is a type parameter, or is
 //! imported from elsewhere; a type of another source tree (see
-//! [`sees`]); a variable declared outside the innermost type around the use,
-//! which may inherit another one; a name that a pattern binds anywhere in the
-//! file; the methods of `Object` and of enums; and what Lombok may generate.
+//! [`sees`]); a type name used inside a type with a supertype the merge doesn't
+//! show, from which it may inherit a member type of that name; a variable
+//! declared outside the innermost type around the use, which may inherit another
+//! one; a name that a pattern binds anywhere in the file; the methods of
+//! `Object` and of enums; and what Lombok may generate.
 //!
 //! Known misses: method references, static imports, inherited calls, implicit
 //! constructors, chained receivers (`a.b().run()`), methods and fields of types
 //! with supertypes (which may inherit a visible one), types imported with `.*`,
-//! a member whose parameter types changed too, and a declaration whose line the
-//! narrowing side also changed before its name.
-//!
-//! Accepted risk: a member type that the class around a use inherits from a
-//! class the merge doesn't show hides a type of the same name.
+//! uses in a type that extends or implements anything the merge doesn't show,
+//! the JDK included, a member whose parameter types changed too, and a
+//! declaration whose line the narrowing side also changed before its name.
 //!
 //! # Cost
 //!
@@ -42,15 +42,51 @@
 //! and then, only if one has a use out of reach, of the other versions that
 //! differ from it.
 
-use super::arity::LOMBOK_CONSTRUCTORS;
-use super::impls_java::{
-    children, import, path, sees, source_root, text, ENUM_METHODS, OBJECT_METHODS,
-};
+use super::paths_rust::{children, text};
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use tree_sitter::{Node, Tree};
+
+// The lists and the helpers under "Syntax" have twins in `arity.rs` and
+// `impls_java.rs`, which are private there.
+
+/// Lombok annotations that generate constructors.
+const LOMBOK_CONSTRUCTORS: &[&str] = &[
+    "Data",
+    "Value",
+    "Builder",
+    "SuperBuilder",
+    "AllArgsConstructor",
+    "RequiredArgsConstructor",
+    "NoArgsConstructor",
+    "StandardException",
+];
+
+/// Methods every class has from `Object`.
+const OBJECT_METHODS: &[&str] = &[
+    "equals",
+    "hashCode",
+    "toString",
+    "getClass",
+    "notify",
+    "notifyAll",
+    "wait",
+    "clone",
+    "finalize",
+];
+
+/// Methods every enum has besides those.
+const ENUM_METHODS: &[&str] = &[
+    "name",
+    "ordinal",
+    "compareTo",
+    "valueOf",
+    "values",
+    "getDeclaringClass",
+    "describeConstable",
+];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -361,6 +397,8 @@ struct Type<'a> {
     /// Where its simple name reaches it.
     scope: Range<usize>,
     has_supers: bool,
+    /// The simple names of its supertypes; `None` for a form not read.
+    supers: Vec<Option<&'a str>>,
     /// Lombok adds constructors.
     generates_constructors: bool,
     /// Lombok sets the visibility of fields.
@@ -733,10 +771,42 @@ fn declared<'a>(
                     "superclass" | "super_interfaces" | "extends_interfaces"
                 )
             }),
+        supers: supers(node, parent, src),
         generates_constructors: annotated(LOMBOK_CONSTRUCTORS),
         sets_fields: annotated(&["FieldDefaults", "Value"]),
         members: Vec::new(),
     })
+}
+
+/// The supertypes that `node`, a type below `parent`, names. The body of an
+/// enum constant names none: its supertype is the enum around it.
+fn supers<'a>(node: Node, parent: Node, src: &'a str) -> Vec<Option<&'a str>> {
+    if node.kind() == "class_body" {
+        if parent.kind() == "enum_constant" {
+            return Vec::new();
+        }
+        // `outer.new I() {}` names a member of the type of `outer`.
+        let plain = children(parent).first().is_some_and(|c| c.kind() == "new");
+        let ty = parent.child_by_field_name("type").filter(|_| plain);
+        return vec![ty.and_then(|n| simple_type(n, src))];
+    }
+    let mut out = Vec::new();
+    for child in children(node) {
+        let lists = match child.kind() {
+            "superclass" => vec![child],
+            "super_interfaces" | "extends_interfaces" => children(child)
+                .into_iter()
+                .filter(|c| c.kind() == "type_list")
+                .collect(),
+            _ => continue,
+        };
+        for ty in lists.into_iter().flat_map(children) {
+            if ty.is_named() {
+                out.push(simple_type(ty, src));
+            }
+        }
+    }
+    out
 }
 
 /// The modifiers and annotations of a declaration.
@@ -846,6 +916,55 @@ fn used<'a>(node: Node, src: &'a str) -> Option<(&'a str, Kind, Receiver<'a>)> {
     Some((text(member, src)?, kind, receiver))
 }
 
+// ----------------------------------------------------------------- Syntax
+
+/// The source tree of the file at `path`: its directory without those of its
+/// package, or the whole directory when that doesn't end in them.
+fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let Some(package) = package.map(|p| p.replace('.', "/")) else {
+        return dir;
+    };
+    match dir.strip_suffix(package.as_str()) {
+        Some("") => "",
+        // `ap` does not end in the directory `p`.
+        Some(root) => root.strip_suffix('/').unwrap_or(dir),
+        None => dir,
+    }
+}
+
+/// Whether code in the source tree `from` surely sees the types of the tree
+/// `to`: the same tree, or the main tree of the module `from` tests.
+fn sees(from: &str, to: &str) -> bool {
+    let tests = || {
+        let module = to.strip_suffix("src/main/java")?;
+        let set = from
+            .strip_prefix(module)?
+            .strip_prefix("src/")?
+            .strip_suffix("/java")?;
+        let is_test = set == "test" || (set.ends_with("Test") && !set.contains('/'));
+        Some(is_test && (module.is_empty() || module.ends_with('/')))
+    };
+    from == to || tests() == Some(true)
+}
+
+/// The simple name an import binds and its path; `None` for `a.*`.
+fn import<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+    if children(node).iter().any(|c| c.kind() == "asterisk") {
+        return None;
+    }
+    let path = path(node)?;
+    let name = path.child_by_field_name("name").unwrap_or(path);
+    Some((text(name, src)?, text(path, src)?))
+}
+
+/// The name in a `package` or `import` declaration.
+fn path(node: Node) -> Option<Node> {
+    children(node)
+        .into_iter()
+        .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))
+}
+
 // -------------------------------------------------------------- All files
 
 /// How many uses are out of reach, by file and type.
@@ -887,9 +1006,53 @@ impl<'a> Version<'a> {
         Some(out)
     }
 
+    /// The type of the merge that `name` means at `at` in `file`, inside its
+    /// type `within`, if that is certain.
+    fn resolve(&self, file: usize, name: &str, at: usize, within: usize) -> Option<(usize, usize)> {
+        let found = self.lookup(file, name, at)?;
+        // One declared inside these types would hide an inherited one, but
+        // `private` reaches that from here, so there is nothing to report.
+        let mut around = Some(within);
+        while let Some(t) = around {
+            if !self.shows_supers(file, t, name)? {
+                return None;
+            }
+            around = self.files.get(file)?.types.get(t)?.outer;
+        }
+        Some(found)
+    }
+
+    /// Whether the merge shows every supertype of type `t` of `file`, and none
+    /// has a field called `name`. `None` if a name can't be read.
+    ///
+    /// Any member type called `name` they have is then in `by_name`, where
+    /// [`lookup`](Self::lookup) needs it to be the only one. The types around
+    /// each of them must be shown as well: a member type those inherit would
+    /// hide the supertype `lookup` finds.
+    fn shows_supers(&self, file: usize, t: usize, name: &str) -> Option<bool> {
+        if self.files.get(file)?.types.get(t)?.supers.is_empty() {
+            return Some(true);
+        }
+        let mut todo = vec![(file, t)];
+        let mut seen = HashSet::from([(file, t)]);
+        while let Some((file, t)) = todo.pop() {
+            let ty = self.files.get(file)?.types.get(t)?;
+            let is_name = |m: &Member| m.kind == Kind::Field && m.name == name;
+            if ty.members.iter().any(is_name) {
+                return Some(false);
+            }
+            let mut next: Vec<(usize, usize)> = ty.outer.map(|o| (file, o)).into_iter().collect();
+            for sup in &ty.supers {
+                next.push(self.lookup(file, (*sup)?, ty.range.start)?);
+            }
+            todo.extend(next.into_iter().filter(|n| seen.insert(*n)));
+        }
+        Some(true)
+    }
+
     /// The type of the merge that `name` means at `at` in `file`, if that is
-    /// certain.
-    fn resolve(&self, file: usize, name: &str, at: usize) -> Option<(usize, usize)> {
+    /// certain once no type around `at` inherits another one.
+    fn lookup(&self, file: usize, name: &str, at: usize) -> Option<(usize, usize)> {
         let &[(to, t)] = self.by_name.get(name)?.as_slice() else {
             return None;
         };
@@ -926,7 +1089,7 @@ impl<'a> Version<'a> {
             Receiver::Name(x) if here.imports.iter().any(|i| i.0 == x && i.2) => return None,
             Receiver::Name(x) => (x, u.at),
         };
-        self.resolve(file, name, at)
+        self.resolve(file, name, at, u.within)
     }
 
     /// The uses of `t` that its old visibility allows and its new one doesn't.
