@@ -23,11 +23,17 @@
 //! is not judged.
 //!
 //! A language needs [`Rules`]: a module like [`ecma`] and an arm in [`rules`].
+//! Go's composite literals, whose doubled constant keys and field names don't
+//! compile, are read in [`go`] (bead yonk-7c8so).
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use tree_sitter::Node;
+
+#[path = "local_literal_go.rs"]
+mod go;
 
 /// What an entry of a literal defines for its key.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +44,7 @@ enum Role {
 }
 
 /// The key an entry sets, and what it defines for it.
-type Entry<'a> = (&'a str, Role);
+type Entry<'a> = (Cow<'a, str>, Role);
 
 /// How to read the literals of one language.
 struct Rules {
@@ -54,6 +60,7 @@ struct Rules {
 fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
         Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::RULES),
+        Language::Go => Some(&go::RULES),
         _ => None,
     }
 }
@@ -92,7 +99,7 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<HashMap<String, 
         let mut work = vec![parsed.tree.root_node()];
         while let Some(node) = work.pop() {
             for key in (rules.entries)(node, &wrapped).map_or_else(Vec::new, repeated) {
-                *out.entry(key.to_owned()).or_insert(0) += 1;
+                *out.entry(key.into_owned()).or_insert(0) += 1;
             }
             work.extend(named_children(node));
         }
@@ -102,8 +109,8 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<HashMap<String, 
 
 /// The keys that `entries`, those of one literal, set more than once. A
 /// getter with its setter is one property.
-fn repeated(entries: Vec<Entry<'_>>) -> Vec<&str> {
-    let mut by_key: HashMap<&str, [usize; 3]> = HashMap::new();
+fn repeated(entries: Vec<Entry<'_>>) -> Vec<Cow<'_, str>> {
+    let mut by_key: HashMap<Cow<str>, [usize; 3]> = HashMap::new();
     for (key, role) in entries {
         let [values, getters, setters] = by_key.entry(key).or_default();
         *match role {
@@ -122,6 +129,7 @@ fn repeated(entries: Vec<Entry<'_>>) -> Vec<&str> {
 mod ecma {
     use super::{Entry, Role, Rules};
     use crate::parse::named_children;
+    use std::borrow::Cow;
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
@@ -142,7 +150,7 @@ mod ecma {
         (node.kind() == "object").then(|| {
             named_children(node)
                 .into_iter()
-                .filter_map(|e| Some((key(e, src)?, role(e))))
+                .filter_map(|e| Some((Cow::Borrowed(key(e, src)?), role(e))))
                 .collect()
         })
     }
@@ -238,7 +246,8 @@ mod tests {
             twice
         ));
         assert!(!filled(Language::Python, "x = { $ }\n"));
-        assert!(!filled(Language::Go, "var x = T{ $ }\n"));
+        let rust = Language::from_name("rust").expect("built in");
+        assert!(!filled(rust, "const X: T = T { $ };\n"));
         assert!(!doubled(TS, ["", "", ""], ""));
     }
 
