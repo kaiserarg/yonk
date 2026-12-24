@@ -1806,13 +1806,10 @@ fn only_top_level(files: &[FileAnalysis], name: &str) -> bool {
                     return false;
                 }
             }
-            // Go's fields and interface methods are no entities.
-            if f.lang == Language::Go
-                && f.src[v].contains(name)
-                && f.members(v).map_or(true, |m| m.contains(name))
-            {
-                return false;
-            }
+        }
+        // Go's fields and interface methods are no entities.
+        if f.lang == Language::Go && !foreign_go::members_kept(f, name) {
+            return false;
         }
     }
     defined
