@@ -73,7 +73,10 @@
 //!   language) are treated as possibly still defined, so their uses are not
 //!   reported. Prose files (`.md`, `.markdown`, `.rst`, `.txt`, `.adoc`) are
 //!   the exception: they can't define a code binding, so they are not
-//!   consulted.
+//!   consulted. In a YAML file only a name that is a whole mapping key or a
+//!   whole scalar counts, as an OpenAPI schema or `operationId` names
+//!   generated code; one inside a sentence, a comment or a block scalar, as
+//!   in a changelog entry, does not (bead yonk-z9wn5.16).
 //! - Go's cross-file duplicate check treats a directory as one package. It
 //!   skips `_test.go` files and the repeatable names `init` and `_`, but
 //!   files split by build tags (`x_linux.go` / `x_windows.go`) can still
@@ -328,7 +331,7 @@ fn check_parsed_with(
 /// Check every file a merge changed, including cross-file uses of renamed or
 /// deleted symbols. Files in unsupported languages yield no findings but are
 /// still consulted, by plain text search, before a symbol counts as gone,
-/// except prose files.
+/// except prose files and the prose in YAML files.
 pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
     check_merge_with(files, None)
 }
@@ -401,15 +404,18 @@ fn check_merge_budget(
     tree_budget: usize,
 ) -> Vec<Finding> {
     let mut analyses = Vec::with_capacity(files.len());
+    let mut yaml: Vec<String> = Vec::new();
     let mut opaque = Vec::new();
     let keep = kept_trees(files, tree_budget);
     for (f, analysis) in files.iter().zip(analyze_files(files, &keep, threads)) {
         match analysis {
             Some(a) => analyses.push(a),
             None if is_prose_path(f.path) => {} // can't define a binding
+            None if is_yaml_path(f.path) => yaml.push(yaml_names(f.merged)),
             None => opaque.push(f.merged),
         }
     }
+    opaque.extend(yaml.iter().map(String::as_str));
     // Only when a merged package.json lost a declaration (bead yonk-o8vv).
     let manifests = npm_deps::Manifests::of(files);
     let (wanted, go_mods, py_end, read) = match repo {
@@ -536,16 +542,178 @@ fn analysis_workers(parsed: usize, cores: usize) -> usize {
 /// Whether `path` is prose by its extension. Prose can name a code binding
 /// but never define it, so it must not hide a broken reference (bead
 /// yonk-9wrr, flask daca74d93a0e). `.mdx` and `.ipynb` hold code, so they
-/// stay opaque, as does any unknown or missing extension.
+/// stay opaque, as does any unknown or missing extension. YAML is in between:
+/// see [`yaml_names`].
 fn is_prose_path(path: &str) -> bool {
+    has_extension(path, &["md", "markdown", "rst", "txt", "adoc"])
+}
+
+fn is_yaml_path(path: &str) -> bool {
+    has_extension(path, &["yaml", "yml"])
+}
+
+/// Whether `path` has one of `extensions`, in any case.
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
     Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            ["md", "markdown", "rst", "txt", "adoc"]
-                .iter()
-                .any(|prose| ext.eq_ignore_ascii_case(prose))
-        })
+        .is_some_and(|ext| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+}
+
+/// The names a YAML text may define in code, one per line: every mapping key
+/// and scalar that is a single identifier. Code generators read such names
+/// (`operationId: getPet`, a schema key `Pet:`) and their output may not be in
+/// the merge. A name inside a sentence, a comment or a block scalar defines
+/// nothing, so a changelog entry must not hide a broken reference (bead
+/// yonk-z9wn5.16).
+///
+/// A line scanner, not a YAML parser: where a line can be read two ways it
+/// keeps the name, which keeps the checks silent.
+fn yaml_names(text: &str) -> String {
+    let mut names = Vec::new();
+    // The column a block scalar's lines are indented past, while in one.
+    let mut block: Option<usize> = None;
+    // Open brackets of a flow collection that spans lines.
+    let mut depth = 0;
+    for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
+        let mut rest = line.trim_start();
+        let mut column = line.len() - rest.len();
+        if rest.is_empty() || block.is_some_and(|owner| column > owner) {
+            continue;
+        }
+        block = None;
+        if rest.starts_with('#') {
+            continue;
+        }
+        if depth > 0 {
+            yaml_flow_names(rest, &mut names);
+            depth = yaml_depth(depth, rest);
+            continue;
+        }
+        let mut owner = None;
+        while let Some(after) = rest.strip_prefix(['-', '?']) {
+            let next = after.trim_start();
+            if next.len() == after.len() && !after.is_empty() {
+                break; // `-1` or `--flag`, not a list item
+            }
+            owner = Some(column);
+            column += rest.len() - next.len();
+            rest = next;
+        }
+        let rest = yaml_without_properties(rest);
+        let (key, value) = if rest.starts_with(['[', '{']) {
+            (None, rest)
+        } else {
+            yaml_split_key(rest)
+        };
+        if let Some(key) = key {
+            push_name(key, &mut names);
+            owner = Some(column);
+        }
+        let value = yaml_without_properties(value);
+        if value.starts_with(['[', '{']) {
+            yaml_flow_names(value, &mut names);
+            depth = yaml_depth(0, value);
+        } else if key.is_none() && yaml_uncommented(value).ends_with([',', ']', '}']) {
+            yaml_flow_names(value, &mut names);
+        } else if is_yaml_block_header(value) {
+            block = owner;
+        } else {
+            let scalar = yaml_quoted(value).map_or_else(|| yaml_uncommented(value), |q| q.0);
+            push_name(scalar, &mut names);
+        }
+    }
+    names.join("\n")
+}
+
+/// Keep `text` if it is one identifier.
+fn push_name<'a>(text: &'a str, names: &mut Vec<&'a str>) {
+    let text = text.trim();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if !text.is_empty() && text.chars().all(is_word) {
+        names.push(text);
+    }
+}
+
+/// The names in (a line of) a flow collection, `[A, B]` or `{a: B}`.
+fn yaml_flow_names<'a>(text: &'a str, names: &mut Vec<&'a str>) {
+    for piece in text.split([',', '[', ']', '{', '}', ':']) {
+        let piece = yaml_without_properties(yaml_uncommented(piece).trim_start());
+        push_name(piece.trim_matches([' ', '\t', '"', '\'']), names);
+    }
+}
+
+/// How many flow brackets are open after `text`, given `depth` before it.
+fn yaml_depth(depth: usize, text: &str) -> usize {
+    text.chars().fold(depth, |depth, c| match c {
+        '[' | '{' => depth + 1,
+        ']' | '}' => depth.saturating_sub(1),
+        _ => depth,
+    })
+}
+
+/// `text` without its leading anchors (`&a`) and tags (`!t`).
+fn yaml_without_properties(mut text: &str) -> &str {
+    while text.starts_with(['&', '!']) {
+        text = text
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    text
+}
+
+/// `text` up to a comment: a `#` at its start or after whitespace.
+fn yaml_uncommented(text: &str) -> &str {
+    let comment = text
+        .match_indices('#')
+        .find(|&(i, _)| i == 0 || text[..i].ends_with(char::is_whitespace));
+    comment.map_or(text, |(i, _)| &text[..i]).trim_end()
+}
+
+/// The content of the quoted scalar `text` starts with and what follows it.
+/// Without a closing quote the content is the rest of the line.
+fn yaml_quoted(text: &str) -> Option<(&str, &str)> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let body = text.strip_prefix(quote)?;
+    let mut chars = body.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' && quote == '"' {
+            chars.next();
+        } else if c == quote {
+            if quote == '\'' && chars.next_if(|&(_, c)| c == '\'').is_some() {
+                continue; // `''` is a quote inside a single-quoted scalar
+            }
+            return Some((&body[..i], &body[i + quote.len_utf8()..]));
+        }
+    }
+    Some((body, ""))
+}
+
+/// Split `key: value`; without a key, all of `text` is the value.
+fn yaml_split_key(text: &str) -> (Option<&str>, &str) {
+    if let Some((key, after)) = yaml_quoted(text) {
+        return match after.trim_start().strip_prefix(':') {
+            Some(value) => (Some(key), value.trim_start()),
+            None => (None, text),
+        };
+    }
+    let colon = text
+        .match_indices(':')
+        .map(|(i, _)| (&text[..i], &text[i + 1..]))
+        .find(|(_, value)| value.is_empty() || value.starts_with(char::is_whitespace));
+    match colon {
+        Some((key, value)) if yaml_uncommented(key) == key.trim_end() => {
+            (Some(key), value.trim_start())
+        }
+        _ => (None, text),
+    }
+}
+
+/// Whether `value` starts a block scalar: `|` or `>`, with indicators (`>-`).
+fn is_yaml_block_header(value: &str) -> bool {
+    yaml_uncommented(value)
+        .strip_prefix(['|', '>'])
+        .is_some_and(|rest| rest.chars().all(|c| matches!(c, '+' | '-' | '0'..='9')))
 }
 
 /// Whether each of `files` keeps its syntax trees: in input order, every
@@ -1176,8 +1344,9 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 }
 
 /// Run every check over the analyzed files. `opaque` holds the merged text
-/// of files that could not be analyzed, prose excluded; `context` what the checks may read
-/// beyond the merge (see [`Context`]).
+/// of files that could not be analyzed, prose excluded and YAML reduced to its
+/// [`yaml_names`]; `context` what the checks may read beyond the merge (see
+/// [`Context`]).
 fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
     let mut out = Vec::new();
     broken_enum_members(files, opaque, &mut out);
