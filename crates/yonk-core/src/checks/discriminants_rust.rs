@@ -164,7 +164,7 @@ fn findings(f: &FileAnalysis) -> Option<Vec<Finding>> {
             };
             let gave = |side: &Enum| {
                 let new = |x: &&str| has(side, x, n) && !has(base, x, n);
-                variants.iter().position(|x| new(&x))
+                variants.iter().position(new)
             };
             let message = match (gave(ours), gave(theirs)) {
                 (Some(x), Some(y)) if x != y => {
