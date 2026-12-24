@@ -26,10 +26,13 @@
 //! on both sides, no entry changed two ways and the type is the same in all
 //! versions (`go_provable`), [`merge`] returns `None`.
 //! Unkeyed elements, slices and arrays never qualify, since position carries
-//! meaning there, nor do map keys that aren't literals, since two names may
-//! hold one value. A key both sides added in different places merges clean by
-//! lines but is then there twice: [`clashes`] catches that for any Go literal,
-//! and it is kept once if both entries are alike, else a conflict. One unit
+//! meaning there. Map keys that aren't literals may hold one value under two
+//! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
+//! only when at most one side changes which keys there are ([`GoKey`]).
+//!
+//! A key both sides added in different places merges clean by lines but is
+//! then there twice: [`clashes`] catches that for any Go literal, and it is
+//! kept once if both entries are alike, else a conflict. One unit
 //! can't show whether `T{A: 1}` is a struct or a named map type, whose
 //! variable keys may hold one value: `go_map_keys` reads the file's
 //! declarations for that, and lists what it can't see.
@@ -80,6 +83,23 @@ pub(super) struct Literal<'a> {
     pub post: &'a str,
     /// A Python tuple: one element needs its trailing comma.
     pub tuple: bool,
+    /// What the keys of a Go literal are; `None` without entries and in
+    /// other languages.
+    go_key: Option<GoKey>,
+}
+
+/// What a Go literal's keys are. One literal can't mix them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GoKey {
+    /// A string or integer literal: different text is a different key.
+    Basic,
+    /// An identifier in a literal whose type isn't written as a map: a struct
+    /// field, or a name if the type is a named map (see `go_map_keys`).
+    Field,
+    /// An identifier in a `map[...]` literal: a constant or a variable.
+    Name,
+    /// `pkg.Name`: a constant or a variable of another package.
+    Selector,
 }
 
 /// The literal the first statement of `unit` assigns, if it is a top-level
@@ -171,8 +191,7 @@ fn literal_in<'a>(
     let mut items = Vec::new();
     let mut at = open;
     let mut seen = HashSet::new();
-    // Whether the Go keys are identifiers; one literal can't mix both kinds.
-    let mut go_names = None;
+    let mut go_class = None;
     for child in named_children(value) {
         let r = in_unit(child)?;
         if r.start < at || r.end > close {
@@ -189,8 +208,8 @@ fn literal_in<'a>(
         }
         let key = match shape {
             Shape::Object if go => {
-                let (key, name) = go_key(child, src, go_map)?;
-                if *go_names.get_or_insert(name) != name {
+                let (key, class) = go_key(child, src, go_map)?;
+                if *go_class.get_or_insert(class) != class {
                     return None;
                 }
                 key
@@ -232,6 +251,7 @@ fn literal_in<'a>(
         tail,
         post: unit.get(close..)?,
         tuple,
+        go_key: go_class,
     })
 }
 
@@ -330,9 +350,10 @@ pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     Some((value.child_by_field_name("body")?, map))
 }
 
-/// The key of a Go keyed element, if it is plain, and whether it is an
-/// identifier: a struct field name, never a map key (`map`).
-fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, bool)> {
+/// The key of a Go keyed element and what it is, if it is plain: a literal
+/// written the one plain way, an identifier or `pkg.Name`. `map` says that the
+/// literal's type is written as a map, so an identifier is no struct field.
+fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, GoKey)> {
     if entry.kind() != "keyed_element" {
         return None;
     }
@@ -342,12 +363,19 @@ fn go_key(entry: Node, src: &str, map: bool) -> Option<(String, bool)> {
     };
     let text = src.get(key.byte_range())?;
     match key.kind() {
-        "identifier" if !map => Some((text.to_owned(), true)),
+        "identifier" => {
+            let class = if map { GoKey::Name } else { GoKey::Field };
+            Some((text.to_owned(), class))
+        }
+        // Without layout or comments inside, so one key has one text.
+        "selector_expression" => (key.child_by_field_name("operand")?.kind() == "identifier"
+            && !text.contains(|c: char| c.is_whitespace() || c == '/'))
+        .then(|| (text.to_owned(), GoKey::Selector)),
         "interpreted_string_literal" => {
             let inner = text.strip_prefix('"')?.strip_suffix('"')?;
-            (!inner.contains('\\')).then(|| (inner.to_owned(), false))
+            (!inner.contains('\\')).then(|| (inner.to_owned(), GoKey::Basic))
         }
-        "int_literal" => plain_int(text).then(|| (text.to_owned(), false)),
+        "int_literal" => plain_int(text).then(|| (text.to_owned(), GoKey::Basic)),
         _ => None,
     }
 }
@@ -363,11 +391,35 @@ fn plain_int(text: &str) -> bool {
 /// type everywhere (a new type may not fit the other side's new entry), every
 /// base key kept on both sides (else a rename reads as a delete and an add),
 /// no base entry changed two ways, and a key both sides added added alike.
+///
+/// Keys that may be equal under two names need more, as the order of their
+/// entries decides which one wins: at most one side may have changed the
+/// sequence of keys. The merge then has exactly that side's sequence and is
+/// safe whatever the keys hold. `go_map_keys::clashing` can't stand in for
+/// this rule: it compares the units with their leading blank lines, which the
+/// merge of a moved unit leaves out, so it may miss what is merged here.
 fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
     let [bt, ot, tt] = [b, o, t].map(|l| -> HashMap<&str, &str> {
         l.items.iter().map(|i| (i.key.as_str(), i.text)).collect()
     });
-    b.pre == o.pre
+    // Versions without entries have no class. The others must agree.
+    let mut classes = [b, o, t].into_iter().filter_map(|l| l.go_key);
+    let class = classes.next();
+    if classes.any(|c| Some(c) != class) {
+        return false;
+    }
+    let same_keys = |x: &Literal, y: &Literal| {
+        let [x, y] = [x, y].map(|l| l.items.iter().map(|i| &i.key));
+        x.eq(y)
+    };
+    let order_is_safe = match class {
+        None | Some(GoKey::Basic | GoKey::Field) => true,
+        Some(GoKey::Name | GoKey::Selector) => {
+            same_keys(o, b) || same_keys(t, b) || same_keys(o, t)
+        }
+    };
+    order_is_safe
+        && b.pre == o.pre
         && b.pre == t.pre
         && bt.iter().all(|(k, base)| {
             matches!((ot.get(k), tt.get(k)), (Some(x), Some(y)) if merge3(base, x, y).is_some())
@@ -998,7 +1050,7 @@ fn go_repeats(unit: &str) -> HashMap<String, usize> {
             // A key `go_key` can't normalise counts by its text.
             let key = go_key(entry, &src, false).or_else(|| {
                 let key = entry.child_by_field_name("key")?;
-                Some((src.get(key.byte_range())?.to_owned(), true))
+                Some((src.get(key.byte_range())?.to_owned(), GoKey::Selector))
             });
             let Some(key) = key else { continue };
             if !seen.insert(key.clone()) {

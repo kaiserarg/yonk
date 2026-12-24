@@ -1,7 +1,7 @@
 //! One TS/JS `import { ... } from "m"` (bead `yonk-ccmsd.6`) or Python
-//! `from m import ...` (bead `yonk-qf75c`) that both sides edit, merged name by
-//! name. Every case runs both ways round: swapping the
-//! sides must not change clean into conflict or back.
+//! `from m import ...` (bead `yonk-qf75c`) that both sides edit, or in TS/JS
+//! both add (bead `yonk-9p6su`), merged name by name. Every case runs both ways
+//! round: swapping the sides must not change clean into conflict or back.
 
 use std::path::Path;
 use yonk_core::imports::merge_imports;
@@ -337,6 +337,169 @@ const CONFLICT: &[Conflict] = &[
 #[test]
 fn doubtful_names_stay_a_conflict() {
     assert_conflict(TS, true, CONFLICT);
+}
+
+/// Both sides add the statement; base has none. Each followed by `TAIL`.
+#[rustfmt::skip]
+const ADDED_CLEAN: &[Clean] = &[
+    ("each adds a name",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport { b } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a, b } from \"./m\";\n"),
+    ("a shared name",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a, both } from \"./m\";\n",
+     "import z from \"./z\";\nimport { both, c } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a, both, c } from \"./m\";\n"),
+    ("type and as names",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { type T } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a as b } from \"./m\";\n",
+     "import z from \"./z\";\nimport { type T, a as b } from \"./m\";\n"),
+    ("import type",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport type { A } from \"./m\";\n",
+     "import z from \"./z\";\nimport type { B } from \"./m\";\n",
+     "import z from \"./z\";\nimport type { A, B } from \"./m\";\n"),
+    ("the same default import",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport d, { b } from \"./m\";\n",
+     "import z from \"./z\";\nimport d, { a, b } from \"./m\";\n"),
+    ("one line against one name per line",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport {\n  b,\n} from \"./m\";\n",
+     "import z from \"./z\";\nimport {\n  a,\n  b,\n} from \"./m\";\n"),
+    ("CRLF",
+     "import z from \"./z\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  a,\r\n} from \"./m\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  b,\r\n} from \"./m\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  a,\r\n  b,\r\n} from \"./m\";\r\n"),
+    ("no imports in base",
+     "",
+     "import { a } from \"./m\";\n",
+     "import { b } from \"./m\";\n",
+     "import { a, b } from \"./m\";\n"),
+    ("a default import moved to the added names",
+     "import X from \"./old\";\n",
+     "import { X } from \"./m\";\n",
+     "import X from \"./old\";\nimport { c } from \"./m\";\n",
+     "import { X, c } from \"./m\";\n"),
+];
+
+#[test]
+fn names_of_an_added_statement_merge_as_a_set() {
+    assert_clean(TS, TAIL, ADDED_CLEAN);
+}
+
+#[test]
+fn names_of_an_added_statement_merge_in_js_and_tsx() {
+    let (_, base, ours, theirs, want) = ADDED_CLEAN[0];
+    for lang in [Language::JavaScript, Language::Tsx] {
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            assert_eq!(merge_block(lang, [base, o, t]).as_deref(), Some(want));
+        }
+    }
+}
+
+/// (ours, theirs, merged) after one shared import: the result follows ours'
+/// order, so each direction has its own text.
+#[test]
+fn added_statements_follow_ours_order() {
+    #[rustfmt::skip]
+    let cases = [
+        // The same names in another order.
+        ("import { a, b } from \"./m\";\n",
+         "import { b, a } from \"./m\";\n",
+         "import { a, b } from \"./m\";\n"),
+        ("import { b, a } from \"./m\";\n",
+         "import { a, b } from \"./m\";\n",
+         "import { b, a } from \"./m\";\n"),
+        // Each side also adds a module of its own.
+        ("import { a } from \"./m\";\nimport p from \"./p\";\n",
+         "import { b } from \"./m\";\nimport q from \"./q\";\n",
+         "import { a, b } from \"./m\";\nimport p from \"./p\";\nimport q from \"./q\";\n"),
+        ("import { b } from \"./m\";\nimport q from \"./q\";\n",
+         "import { a } from \"./m\";\nimport p from \"./p\";\n",
+         "import { a, b } from \"./m\";\nimport q from \"./q\";\nimport p from \"./p\";\n"),
+    ];
+    let file = |added: &str| format!("import z from \"./z\";\n{added}{TAIL}");
+    for (ours, theirs, want) in cases {
+        let merged = merge(TS, &file(""), &file(ours), &file(theirs));
+        assert_eq!(merged, Some(file(want)), "{ours}{theirs}");
+    }
+}
+
+/// Both sides add the statement at the same spot; base has none.
+#[rustfmt::skip]
+const ADDED_CONFLICT: &[Conflict] = &[
+    ("one name aliased two ways",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as Y } from \"./m\";\n\nexport const k = 1;\n"),
+    ("two names under one alias",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { B as X } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a type and a value",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { type N } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { N } from \"./m\";\n\nexport const k = 1;\n"),
+    ("one name from two modules",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\nimport { X } from \"./n\";\n\nexport const k = 1;\n"),
+    ("added name declared as a function",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nfunction X() {\n  return 2;\n}\n"),
+    ("added name declared as a constant",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nconst X = 2;\n"),
+    ("a moved name used in the other side's new code",
+     "import X from \"./old\";\n\nexport const k = 1;\n",
+     "import { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import X from \"./old\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nexport const y = X;\n"),
+    ("a default import on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { b } from \"./m\";\n\nexport const k = 1;\n"),
+    ("different default imports",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport e, { b } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a namespace against names",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport * as ns from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a default import against names",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a comment between the braces",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  a, // why\n} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  b,\n} from \"./m\";\n\nexport const k = 1;\n"),
+    ("a semicolon on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { b } from \"./m\"\n\nexport const k = 1;\n"),
+    ("no names on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("several names per line",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  a, b,\n} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  c,\n} from \"./m\";\n\nexport const k = 1;\n"),
+];
+
+#[test]
+fn doubtful_added_statements_stay_a_conflict() {
+    assert_conflict(TS, true, ADDED_CONFLICT);
 }
 
 /// A new code line can read just like a line of the multi-line import: it is
