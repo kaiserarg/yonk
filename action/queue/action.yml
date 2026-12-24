@@ -6,6 +6,11 @@
 # A failing batch is bisected; a PR that fails on its own is ejected. Queue
 # state lives in the ref `refs/yonk/queue`: no server.
 #
+# Each PR gets one comment, updated in place: queued, landed with its commit, or
+# sent back with the reason. A PR sent back also loses the `queue` label: add it
+# again to queue the PR again. `run` comments when it ends, for every PR that
+# landed or was sent back meanwhile.
+#
 #   on:
 #     pull_request_target:
 #       types: [labeled, unlabeled, closed]
@@ -14,6 +19,7 @@
 #     workflow_dispatch:
 #   permissions:
 #     contents: write              # push to main and refs/yonk/queue
+#     pull-requests: write         # comment on PRs and remove the label
 #   jobs:
 #     entry:                       # `queue` label added: enqueue; removed, or PR closed: dequeue
 #       if: github.event.action == 'closed' || github.event.label.name == 'queue'
@@ -52,6 +58,10 @@
 # being tested (saves of the queue ref never overwrite each other). A PR whose
 # own tests have already started still lands if they pass. Dequeuing a PR that
 # isn't queued, such as one that has just landed, does nothing and succeeds.
+#
+# `run` executes the code of the queued PRs in a job that can write to the
+# repository. Label only PRs whose code you trust that far, and never one from a
+# fork that you haven't read.
 #
 # Pushing to a protected main needs a token or app allowed to bypass the
 # protection (pass it to actions/checkout).
@@ -97,6 +107,14 @@ inputs:
     description: Eject PRs that `yonk check` has semantic findings for.
     required: false
     default: "false"
+  label:
+    description: The label that queues a PR; removed from a PR that is sent back.
+    required: false
+    default: queue
+  token:
+    description: Token for the comments and the label, with the permission to write pull requests. The test command doesn't get it.
+    required: false
+    default: ${{ github.token }}
   version:
     description: Yonk release to install (e.g. 0.2.0), or `latest`.
     required: false
@@ -134,6 +152,7 @@ runs:
         echo "$(dirname "$bin")" >> "$GITHUB_PATH"
 
     - name: yonk queue
+      id: queue
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -164,6 +183,11 @@ runs:
           status)
             "$YONK" "${common[@]}" status ;;
           run)
+            # Where the queue is now, for the comments: what leaves it after this.
+            if "$YONK" "${common[@]}" status >/dev/null; then
+              before=$(git show-ref --verify --hash refs/yonk/queue 2>/dev/null) || before=none
+              echo "before=$before" >> "$GITHUB_OUTPUT"
+            fi
             args=(run --max-batch "$MAX_BATCH")
             if [ -n "$TEST_COMMAND" ]; then args+=(--test-cmd "$TEST_COMMAND"); fi
             if [ -n "$QUICK_COMMAND" ]; then args+=(--quick-cmd "$QUICK_COMMAND"); fi
@@ -173,3 +197,96 @@ runs:
             echo "::error title=yonk::unknown command '$COMMAND' (enqueue, dequeue, run, status)"
             exit 1 ;;
         esac
+
+    # A step of its own, so that the PRs' code never runs with the token in its
+    # environment. `always()`: a run that fails or is cancelled can have landed
+    # PRs before that.
+    - name: Comment on the pull requests
+      if: ${{ always() && ((inputs.command == 'enqueue' && steps.queue.outcome == 'success') || (inputs.command == 'run' && steps.queue.outputs.before != '')) }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        COMMENT_SH: ${{ github.action_path }}/comment.sh
+        COMMAND: ${{ inputs.command }}
+        BEFORE: ${{ steps.queue.outputs.before }}
+        PR: ${{ inputs.pr }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        # A problem here is a warning: it must not fail the queue.
+        set +e -uo pipefail
+        warn() { echo "::warning title=yonk queue comment::$1"; }
+        queue() { "$YONK" queue --remote "$REMOTE" --main "$MAIN" "$@"; }
+
+        # The PRs in the queue as saved in commit $1. yonk writes one field per
+        # line, `entries` before `splits`, and no string holds a line break.
+        entries() {
+          git cat-file blob "$1:queue.json" |
+            sed -n '1,/^  "splits"/s/^ *"pr": \([0-9][0-9]*\),*$/\1/p'
+        }
+
+        # The PRs that were queued at any time since $BEFORE and no longer are.
+        left() {
+          local after states commit
+          queue status >/dev/null || return
+          after=$(git show-ref --verify --hash refs/yonk/queue) || return
+          if [ "$BEFORE" = none ]; then
+            states=$(git rev-list --first-parent "$after") || return
+          else
+            states=$(git rev-list --first-parent "$after" "^$BEFORE") || return
+            states="$BEFORE $states"
+          fi
+          for commit in $states; do entries "$commit"; done | sort -nu |
+            grep -vxF -e "$(entries "$after")"
+          return 0
+        }
+
+        # Say on PR $1 what the queue says about it now.
+        tell() {
+          local pr=$1 text code report state
+          text=$(queue wait --pr "$pr" --timeout 1 2>/dev/null)
+          code=$?
+          case "$code:$text" in
+            0:*)
+              state=landed
+              text="Landed on \`$MAIN\` by the merge queue as ${text##* }." ;;
+            1:'## '*)
+              state='sent back'
+              # The report, after a line that repeats the reason. Without one,
+              # `wait` has at least the reason.
+              report=$(queue status --pr "$pr" 2>/dev/null)
+              case "$report" in
+                *$'\n\n**'*) text="**${report#*$'\n\n**'}" ;;
+              esac
+              text="Sent back by the merge queue. Fix this, push, then add the \`$LABEL\` label again."$'\n\n'"$text" ;;
+            1:*)
+              return ;; # dequeued
+            3:*)
+              state=queued
+              text='In the merge queue. This comment changes when the pull request lands or is sent back.' ;;
+            *)
+              # Taken out again, and no event ever named it.
+              case "$(queue wait --pr "$pr" --timeout 1 2>&1)" in
+                *'no recent queue event names it'*) return ;;
+              esac
+              warn "could not read what happened to PR $pr"
+              return ;;
+          esac
+          # Nothing in here may mention anybody: a zero-width space after each @.
+          printf '%s\n' "${text//@/@$'\xe2\x80\x8b'}" > "$body"
+          PR=$pr STATE=$state BODY_FILE=$body bash "$COMMENT_SH"
+        }
+
+        body=$(mktemp) || { warn 'no temporary file'; exit 0; }
+        trap 'rm -f "$body"' EXIT
+        if [ "$COMMAND" = enqueue ]; then
+          tell "$PR"
+        elif prs=$(left); then
+          for pr in $prs; do tell "$pr"; done
+        else
+          warn 'could not read the queue: no comments'
+        fi
+        exit 0
