@@ -351,8 +351,10 @@ pub fn merge(format: Format, base: &str, ours: &str, theirs: &str) -> Structured
     merge_with(format, base, ours, theirs, line::DiffAlgorithm::default())
 }
 
-/// [`merge`] with the caller's line diff, for the formats that line the
-/// versions up by lines (changelogs, Markdown); the others ignore it.
+/// [`merge`] with the caller's line diff, for the formats that line up all or
+/// part of the versions by lines (changelogs, Markdown, XML dependencies,
+/// YAML config, arrays in `package.json` and JSON config); the others ignore
+/// it.
 pub fn merge_with(
     format: Format,
     base: &str,
@@ -361,7 +363,7 @@ pub fn merge_with(
     diff_algorithm: line::DiffAlgorithm,
 ) -> Structured {
     let result = match format {
-        Format::Json => json::merge(base, ours, theirs),
+        Format::Json => json::merge_with(base, ours, theirs, diff_algorithm),
         Format::NpmLock => json::merge_lock(base, ours, theirs),
         Format::JsonConfig => match json::merge_config_with(base, ours, theirs, diff_algorithm) {
             // Comments or trailing commas (`tsconfig.json`): the JSONC merge.
