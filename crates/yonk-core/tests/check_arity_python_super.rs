@@ -245,6 +245,26 @@ fn an_unclear_calling_class_is_no_finding() {
 
 #[rustfmt::skip]
 #[test]
+fn a_constructor_replaced_from_another_file_is_no_finding() {
+    for (name, other) in [
+        ("assigned", "import x\n\nx.B.__init__ = f\n"),
+        ("assigned in a tuple", "import x\n\nx.B.__init__, y = f, 1\n"),
+        ("setattr", "import x\n\nsetattr(x.B, \"__init__\", f)\n"),
+        ("monkeypatch", "def test_b(monkeypatch):\n    monkeypatch.setattr(x.B, '__init__', f)\n"),
+    ] {
+        let mut files = one(BASE, SUB, PARAMS);
+        files.push(("z.py", [(); 4].map(|()| other.to_string())));
+        quiet(name, &files);
+    }
+    // Reading one, or setting another attribute, replaces nothing.
+    let other = "import x\n\ndoc = x.B.__init__.__doc__\nsetattr(x.B, \"n\", 1)\n";
+    let mut files = one(BASE, SUB, PARAMS);
+    files.push(("z.py", [(); 4].map(|()| other.to_string())));
+    reported("only read", &files, "x.py", "B.__init__");
+}
+
+#[rustfmt::skip]
+#[test]
 fn an_unclear_call_is_no_finding() {
     for (name, body) in [
         ("*args", "super().__init__(*a)"),
@@ -333,4 +353,38 @@ fn an_unclear_or_compatible_signature_is_no_finding() {
     let mut files = one(BASE, SUB, PARAMS);
     files[0].1[1].push_str(SUB);
     quiet("a stale call on the changing side", &files);
+}
+
+/// Each class used to be resolved by walking its whole file again, which made
+/// the check quadratic: over a minute on the first file alone.
+#[test]
+fn many_classes_are_resolved_in_linear_time() {
+    let init = "    def __init__(self, a):\n        super().__init__()\n        self.a = a\n";
+    let head = "import torch.nn as nn\n";
+    let mut unrelated = head.to_string();
+    let mut family = String::new();
+    let mut chain = String::from("\n\nclass C0(B):\n    pass\n");
+    for i in 0..600 {
+        unrelated.push_str(&format!("\n\nclass K{i}(nn.Module):\n{init}"));
+        family.push_str(&SUB.replace("class S", &format!("class S{i}")));
+        chain.push_str(&format!("\n\nclass C{}(C{i}):\n    pass\n", i + 1));
+    }
+    let start = std::time::Instant::now();
+
+    let mut files = one(BASE, SUB, PARAMS);
+    files.push(("models.py", [(); 4].map(|()| unrelated.clone())));
+    reported("beside a large file", &files, "x.py", "B.__init__");
+
+    let files = one(BASE, &family, PARAMS);
+    reported("a large family", &files, "x.py", "B.__init__");
+    let message = &findings("a large family", &files, MergeSide::Ours)[0].3;
+    assert!(message.contains("added 600 calls"), "{message}");
+
+    let last = SUB.replace("(B)", "(C600)");
+    let files = one(BASE, &format!("{chain}{last}"), PARAMS);
+    reported("a long chain", &files, "x.py", "B.__init__");
+
+    let took = start.elapsed();
+    // Far above what it takes, even unoptimized on a busy machine.
+    assert!(took.as_secs() < 60, "{took:?}");
 }
