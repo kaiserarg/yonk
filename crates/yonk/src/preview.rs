@@ -37,6 +37,15 @@
 //! path to the first, comparing each path as if it ended in `/`. A file merged
 //! before the conflict it uses stays clean, as it does in the driver.
 //!
+//! Refactors recorded in `Yonk-Refactor:` trailers are replayed as the driver
+//! replays them ([`crate::refactor_replay`], bead yonk-widh1): the merge then
+//! runs on the rewritten versions, so one side's new call of a function the
+//! other side renamed is clean. `git_would_conflict` is still about the
+//! versions as committed. Where the replay can't be modelled (`YONK_REPLAY=0`,
+//! several merge bases, an operation that refuses), the versions are merged as
+//! committed. So they are when only the replayed merge is clean but a side may
+//! import a new npm package, which can make the driver conflict.
+//!
 //! Renames are followed the way `git merge` follows them (exact and
 //! similar-content file renames, 50% similarity, rename limit 7000): a file
 //! renamed on one side and edited on the other is merged at its new path and
@@ -100,16 +109,19 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::crossfile_conflicts::{self, RunLog};
+use yonk_core::checks::npm_deps;
 use yonk_core::line::{self, ConflictStyle, DiffAlgorithm};
 use yonk_core::merge::{MergeReport, MergeStrategy};
 use yonk_core::packet::{self, PacketInput};
 use yonk_core::parse::parse_entities;
 use yonk_core::provenance::Trace;
+use yonk_core::refactor::{self, replay};
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{EntityKind, Language, MergeOptions, MergeOutcome};
 
 use crate::gitread::{cat_blobs, commit, diff_raw, git, RawEntry, Renames};
 use crate::merge_cmd::{self, merge_one};
+use crate::refactor_replay;
 
 /// The mode of a symlink in a git tree.
 const SYMLINK: &str = "120000";
@@ -427,7 +439,16 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
 
     // The files whose contents both sides changed, merged in git's order: a
     // conflict is linked only to files merged after it.
-    let mut links = Links::default();
+    let replayable = slots.iter().any(|(key, s)| {
+        let paths = || slot_paths(key, s).into_iter().chain([key.as_str()]);
+        s.changed[0] && s.changed[1] && paths().any(refactor::is_supported_path)
+    });
+    let mut links = Links {
+        replay: replayable
+            .then(|| Replay::read(repo, &base, &ours, &theirs))
+            .flatten(),
+        ..Links::default()
+    };
     let mut last: Vec<(&str, &str, &Slot)> = Vec::new(); // path, key, slot
     let type_conflict = |key: &str, slot: &Slot| type_conflict(slot, modes.get(key)?);
     // Git gives the driver no base when a symlink became a file on both sides.
@@ -1041,13 +1062,70 @@ fn merge_order(a: &str, b: &str) -> std::cmp::Ordering {
     b.bytes().chain(*b"/").cmp(a.bytes().chain(*b"/"))
 }
 
-/// What the files merged so far leave for the files merged after them: the
-/// driver's cross-file record (`merge_cmd::cross_file_links`), in memory.
+/// The refactors each side recorded since the merge base, which the driver
+/// replays onto the other side's code (`refactor_replay::prepare`).
+struct Replay {
+    ours: Vec<refactor::Op>,
+    theirs: Vec<refactor::Op>,
+    manifests: replay::SideManifests,
+}
+
+impl Replay {
+    /// `None` when there is nothing to replay, replay is turned off, or the
+    /// merge isn't one the preview models: with several merge bases git
+    /// merges a virtual one.
+    fn read(repo: &Path, base: &str, ours: &str, theirs: &str) -> Option<Replay> {
+        if replay_disabled(std::env::var(refactor_replay::ENV_DISABLE).ok().as_deref()) {
+            return None;
+        }
+        let recorded = |side| refactor_replay::recorded(repo, base, side);
+        let (ours_ops, theirs_ops) = (recorded(ours)?, recorded(theirs)?);
+        if ours_ops.is_empty() && theirs_ops.is_empty() {
+            return None;
+        }
+        let bases = git(repo, &["merge-base", "--all", ours, theirs]).ok()?;
+        if bases.lines().count() != 1 {
+            return None;
+        }
+        let manifests = |rev| refactor_replay::manifests_at(repo, rev);
+        Some(Replay {
+            ours: ours_ops,
+            theirs: theirs_ops,
+            manifests: replay::SideManifests {
+                base: manifests(base),
+                ours: manifests(ours),
+                theirs: manifests(theirs),
+            },
+        })
+    }
+
+    /// The versions the driver merges `path` from instead of these, if any.
+    fn prepare(&self, path: &str, b: &str, o: &str, t: &str) -> Option<replay::Prepared> {
+        if b == o || b == t || !refactor::is_supported_path(path) {
+            return None;
+        }
+        replay::prepare_in(path, b, o, t, &self.ours, &self.theirs, &self.manifests)
+    }
+}
+
+/// Whether this value of `YONK_REPLAY` turns replay off, as in the driver.
+fn replay_disabled(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        let v = v.trim().to_ascii_lowercase();
+        ["0", "false", "off", "no"].contains(&v.as_str())
+    })
+}
+
+/// What merging one file needs to know of the whole merge: the driver's
+/// cross-file record of the files merged so far
+/// (`merge_cmd::cross_file_links`), in memory, and the refactors to replay.
 #[derive(Default)]
 struct Links {
     log: RunLog,
     /// `merge.conflictStyle`, once read.
     style: Option<ConflictStyle>,
+    /// The recorded refactors, if the driver would replay any.
+    replay: Option<Replay>,
 }
 
 impl Links {
@@ -1130,7 +1208,7 @@ fn conflict_style(repo: &Path) -> ConflictStyle {
 /// One file changed on both sides; blob ids `None` = absent on that side.
 /// `into` is the commit merged into, whose past merges set a changelog's
 /// side order as they would for the driver there. `links` holds the conflicts
-/// of the files merged before this one.
+/// of the files merged before this one, and the refactors to replay.
 #[allow(clippy::too_many_arguments)]
 fn preview_file(
     repo: &Path,
@@ -1187,10 +1265,41 @@ fn preview_file(
     };
     let file = Path::new(path);
     let opts = merge_options();
-    let (mut report, trace) = merge_driver(repo, into, file, bt, ot, tt, &opts);
-    links.apply(repo, path, [bt, ot, tt], &mut report, &trace, &opts);
-    let git_conflicts = line_conflicts(&report, bt, ot, tt, &opts);
+    let merge = |[b, o, t]: [&str; 3]| merge_driver(repo, into, file, b, o, t, &opts);
+    let original = [bt, ot, tt];
+    let prepared = links
+        .replay
+        .as_ref()
+        .and_then(|r| r.prepare(path, bt, ot, tt));
+    let mut versions = prepared
+        .as_ref()
+        .map_or(original, |p| [&p.base, &p.ours, &p.theirs]);
+    let mut replayed = prepared.is_some();
+    let (mut report, mut trace) = merge(versions);
+    if replayed && report.outcome.conflicts() == 0 {
+        // The driver may still conflict on a new import of an npm package
+        // (`merge_cmd::npm_dependency_breaks`), which isn't modelled here:
+        // don't let the replay turn a conflict into a clean merge then.
+        let [b, o, t] = versions;
+        if npm_deps::may_add_package_import(path, b, o, t) {
+            let plain = merge(original);
+            if plain.0.outcome.conflicts() > 0 {
+                (report, trace) = plain;
+                versions = original;
+                replayed = false;
+            }
+        }
+    }
+    links.apply(repo, path, versions, &mut report, &trace, &opts);
+    let git_conflicts = if replayed {
+        // The report's own count is of the rewritten versions.
+        line::merge_lines_with_options(bt, ot, tt, &Default::default(), &opts.line).conflicts
+    } else {
+        line_conflicts(&report, bt, ot, tt, &opts)
+    };
     let strategy = match report.strategy {
+        // Only the replay made two versions equal; the sides differ.
+        MergeStrategy::Trivial if replayed => "entity",
         MergeStrategy::Trivial => "trivial",
         MergeStrategy::Entity if report.entities.is_none() => "structured",
         MergeStrategy::Entity | MergeStrategy::GitIdentical => "entity",
@@ -1202,7 +1311,7 @@ fn preview_file(
             false,
             strategy,
             (*conflicts).max(1),
-            conflicted_entities(file, bt, ot, tt, &opts),
+            conflicted_entities(file, versions, &opts),
             git_conflicts > 0,
         ),
     }
@@ -1281,7 +1390,7 @@ fn merge_driver(
 /// those that both sides changed differently and whose own three versions
 /// don't merge cleanly. Empty when the language has no entity parser or a
 /// version fails to parse.
-fn conflicted_entities(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> Vec<String> {
+fn conflicted_entities(path: &Path, [b, o, t]: [&str; 3], opts: &MergeOptions) -> Vec<String> {
     let Some(lang) = Language::from_path(path) else {
         return Vec::new();
     };
@@ -1381,9 +1490,7 @@ mod tests {
         let theirs = "function a() {\n  return 11;\n}\n\nfunction b() {\n  return 2;\n}\n";
         let names = conflicted_entities(
             Path::new("x.ts"),
-            base,
-            ours,
-            theirs,
+            [base, ours, theirs],
             &MergeOptions::default(),
         );
         assert_eq!(names, vec!["a".to_string()]);
@@ -1448,8 +1555,11 @@ mod tests {
 
     #[test]
     fn no_names_without_a_parser() {
-        let names =
-            conflicted_entities(Path::new("x.txt"), "a\n", "b\n", "c\n", &Default::default());
+        let names = conflicted_entities(
+            Path::new("x.txt"),
+            ["a\n", "b\n", "c\n"],
+            &Default::default(),
+        );
         assert!(names.is_empty());
     }
 
@@ -1746,6 +1856,8 @@ mod property {
         exec: bool,
         /// A symlink (mode 120000), whatever the damage and `exec` say.
         link: bool,
+        /// The function `<tag>_f0` is called `<tag>_g0` here (not in JSON).
+        renamed: bool,
     }
 
     /// On one line, so that a shrunk case is readable.
@@ -1765,6 +1877,9 @@ mod property {
             if self.link {
                 write!(f, " link")?;
             }
+            if self.renamed {
+                write!(f, " renamed")?;
+            }
             self.damage.map_or(Ok(()), |d| write!(f, " {d:?}"))
         }
     }
@@ -1783,6 +1898,7 @@ mod property {
                 damage: None,
                 exec: false,
                 link: false,
+                renamed: false,
             }
         }
 
@@ -1803,15 +1919,19 @@ mod property {
             }
             let one = |e: &Entity| {
                 let (i, [a, b]) = (e.id, e.values);
+                let first = |here: bool| if here && self.renamed { "g" } else { "f" };
+                let d = first(i == 0);
                 let call = |indent: &str, end: &str| {
                     e.calls.map_or(String::new(), |n| {
-                        format!("{indent}{}_f0({t}_x){end}\n", tag(n))
+                        let callee = tag(n);
+                        let c = first(callee == *t);
+                        format!("{indent}{callee}_{c}0({t}_x){end}\n")
                     })
                 };
                 let (ts, py) = (call("  ", ";"), call("    ", ""));
                 match self.ext {
                     "ts" => format!(
-                        "export function {t}_f{i}({t}_x: number): number {{ // {t}\n  \
+                        "export function {t}_{d}{i}({t}_x: number): number {{ // {t}\n  \
                          const {t}_a{i} = {t}_x + {a};\n  \
                          const {t}_m{i} = {t}_a{i} * 2;\n  \
                          const {t}_n{i} = {t}_m{i} - {t}_x;\n  \
@@ -1819,7 +1939,7 @@ mod property {
                          return {t}_b{i};\n}} // {t}_f{i}\n"
                     ),
                     "py" => format!(
-                        "def {t}_f{i}({t}_x):\n    \
+                        "def {t}_{d}{i}({t}_x):\n    \
                          {t}_a{i} = {t}_x + {a}\n    \
                          {t}_m{i} = {t}_a{i} * 2\n    \
                          {t}_n{i} = {t}_m{i} - {t}_x\n    \
@@ -1914,6 +2034,10 @@ mod property {
         Damage {
             f: usize,
             damage: Damage,
+        },
+        /// Rename the first function, `<tag>_f0`, and its callers in the file.
+        RenameFn {
+            f: usize,
         },
     }
 
@@ -2033,6 +2157,7 @@ mod property {
                 }
             }
             Op::Damage { f, damage } => edit(tree, f, &|file| file.damage = Some(damage)),
+            Op::RenameFn { f } => edit(tree, f, &|file| file.renamed = file.ext != "json"),
         }
     }
 
@@ -2043,6 +2168,18 @@ mod property {
         sides: [Tree; 2],
         /// `merge.directoryRenames`.
         mode: &'static str,
+        /// The `Yonk-Refactor:` lines of each side's commit.
+        trailers: [Vec<String>; 2],
+    }
+
+    /// The trailer for [`Op::RenameFn`] on the base's file `path`.
+    fn rename_trailer(path: &str, tag: &str, to: &str) -> String {
+        refactor::trailer::format(&refactor::Op::Rename {
+            file: path.to_string(),
+            symbol: format!("{tag}_f0"),
+            to: format!("{tag}_{to}0"),
+            via: Vec::new(),
+        })
     }
 
     /// A file, and one that needs a directory at the same path.
@@ -2069,6 +2206,10 @@ mod property {
         // One side first turns `f` into a symlink, the other changes its mode:
         // (f, whether ours has the symlink).
         let types = (0..4usize, any::<bool>());
+        // One side first renames the first function of `f` with a trailer, the
+        // other adds a caller of it or edits it:
+        // (f, whether ours renames, whether the other adds a caller).
+        let refactor = (0..4usize, any::<bool>(), any::<bool>());
         (
             prop::collection::vec(file, 4..=MAX_FILES),
             prop::option::weighted(0.15, meet),
@@ -2078,9 +2219,42 @@ mod property {
             prop::sample::select(&["conflict", "true", "false"][..]),
             prop::option::weighted(0.15, clash),
             prop::option::weighted(0.1, types),
+            prop::option::weighted(0.2, refactor),
         )
             .prop_map(
-                |(files, meet, link, mut ours, mut theirs, mode, clash, types)| {
+                |(files, meet, link, mut ours, mut theirs, mode, clash, types, refactor)| {
+                    let mut trailers: [Vec<String>; 2] = Default::default();
+                    if let Some((f, ours_renames, caller)) = refactor {
+                        let other = if caller {
+                            Op::AddEntity {
+                                f,
+                                id: 30,
+                                v: 1,
+                                at: usize::MAX,
+                                calls: Some(f),
+                            }
+                        } else {
+                            Op::Edit {
+                                f,
+                                e: 0,
+                                slot: 1,
+                                v: 5,
+                            }
+                        };
+                        let mut ops = [Op::RenameFn { f }, other];
+                        if !ours_renames {
+                            ops.reverse();
+                        }
+                        let [o, t] = ops;
+                        ours.insert(0, o);
+                        theirs.insert(0, t);
+                        let (dir, ext) = (files[f].0, EXTS[files[f].1]);
+                        if ext != "json" {
+                            let path = format!("{}/{}.{ext}", DIRS[dir], tag(f));
+                            let line = rename_trailer(&path, &tag(f), "g");
+                            trailers[usize::from(!ours_renames)].push(line);
+                        }
+                    }
                     if let Some((f, next)) = link {
                         for (n, ops) in (1..).zip([&mut ours, &mut theirs]) {
                             let edit = Op::Edit {
@@ -2151,7 +2325,12 @@ mod property {
                         };
                         tree.insert(path.to_string(), File::new(tag.to_string(), 0, 3, v));
                     }
-                    let mut case = Case { base, sides, mode };
+                    let mut case = Case {
+                        base,
+                        sides,
+                        mode,
+                        trailers,
+                    };
                     case.unlink_collisions();
                     case.clash_collisions();
                     if case.moves_back() {
@@ -2305,10 +2484,28 @@ mod property {
         out.stdout
     }
 
-    /// A repository with the case's three commits, `main` checked out, the
-    /// driver installed and one untracked file. The commits come from one
-    /// `git fast-import`, much faster than add and commit.
+    /// A commit's files: path, mode and contents.
+    type Files = Vec<(String, &'static str, Vec<u8>)>;
+
+    /// The case's repository, see [`repository`].
     fn build(case: &Case) -> TempDir {
+        let files = |tree: &Tree| -> Files {
+            let file = |(p, f): (&String, &File)| (p.clone(), f.mode(), f.render());
+            tree.iter().map(file).collect()
+        };
+        let [ours, theirs] = &case.sides;
+        repository(
+            case.mode,
+            [&case.base, ours, theirs].map(files),
+            &case.trailers,
+        )
+    }
+
+    /// A repository with three commits (`base`, and `main` and `feature` on
+    /// top of it), `main` checked out, the driver installed and one untracked
+    /// file. The commits come from one `git fast-import`, much faster than add
+    /// and commit.
+    fn repository(mode: &str, trees: [Files; 3], trailers: &[Vec<String>; 2]) -> TempDir {
         let tmp = TempDir::new();
         let dir = &tmp.0;
         git_ok(dir, &["init", "-q", "-b", "main", "--template="], b"");
@@ -2320,7 +2517,7 @@ mod property {
              [merge \"yonk\"]\n\tname = Yonk\n\tdriver = \"YONK_SHIM_L=%L YONK_SHIM_O=%O \
              YONK_SHIM_A=%A YONK_SHIM_B=%B YONK_SHIM_P=%P '{}' --exact \
              preview::property::driver_shim --nocapture\"\n",
-            case.mode,
+            mode,
             exe.display()
         );
         let git_dir = dir.join(".git");
@@ -2332,22 +2529,23 @@ mod property {
         std::fs::write(git_dir.join("info/attributes"), attributes).unwrap();
 
         let mut stream = Vec::new();
-        let [ours, theirs] = &case.sides;
         let commits = [
-            ("base", "", &case.base),
-            ("main", "from refs/heads/base\n", ours),
-            ("feature", "from refs/heads/base\n", theirs),
+            ("base", "", &[][..]),
+            ("main", "from refs/heads/base\n", &trailers[0][..]),
+            ("feature", "from refs/heads/base\n", &trailers[1][..]),
         ];
-        for (name, from, tree) in commits {
+        for ((name, from, trailers), tree) in commits.into_iter().zip(trees) {
+            let mut message = name.to_string();
+            if !trailers.is_empty() {
+                message = format!("{name}\n\n{}\n", trailers.join("\n"));
+            }
             let head = format!(
                 "commit refs/heads/{name}\ncommitter T <t@example.com> 1700000000 +0000\n\
-                 data {}\n{name}\n{from}deleteall\n",
-                name.len()
+                 data {}\n{message}\n{from}deleteall\n",
+                message.len()
             );
             stream.extend_from_slice(head.as_bytes());
-            for (path, file) in tree {
-                let bytes = file.render();
-                let mode = file.mode();
+            for (path, mode, bytes) in tree {
                 let head = format!("M {mode} inline {path}\ndata {}\n", bytes.len());
                 stream.extend_from_slice(head.as_bytes());
                 stream.extend_from_slice(&bytes);
@@ -2461,7 +2659,12 @@ mod property {
         let [ours, theirs] = &case.sides;
         let [b, o, t] = [&case.base, ours, theirs].map(|tree| case.find(tree, f));
         let bytes = |f: Option<&File>| f.map(File::render);
+        let replay = Replay::read(dir, "base", "main", "feature");
         let merge = |path: &str, b: &str, o: &str, t: &str| {
+            let p = replay.as_ref().and_then(|r| r.prepare(path, b, o, t));
+            let [b, o, t] = p
+                .as_ref()
+                .map_or([b, o, t], |p| [&p.base, &p.ours, &p.theirs]);
             let (r, _) = merge_driver(dir, "main", Path::new(path), b, o, t, &merge_options());
             match r.outcome {
                 MergeOutcome::Clean(text) => text,
@@ -2503,7 +2706,7 @@ mod property {
     }
 
     /// The names and counters of what [`predicts_git_merge`] must reach.
-    const REACH: [&str; 19] = [
+    const REACH: [&str; 20] = [
         "clean entity merge",
         "clean line or structured merge",
         "content conflict",
@@ -2523,12 +2726,13 @@ mod property {
         "kept for a cross-file link",
         "file against directory",
         "distinct types",
+        "replayed a refactor",
     ];
 
     /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
     /// seed gives.
     const LEAST: [u32; REACH.len()] = [
-        35, 33, 38, 39, 66, 15, 3, 5, 80, 26, 18, 12, 15, 78, 3, 7, 1, 6, 27,
+        38, 33, 43, 41, 58, 10, 2, 10, 85, 30, 19, 13, 18, 85, 7, 10, 1, 3, 20, 8,
     ];
 
     /// The same for [`never_panics_on_garbage`], in 256 cases.
@@ -2630,6 +2834,7 @@ mod property {
             stderr.contains(": kept git's conflict: its new code uses"),
             stdout.contains("CONFLICT (file/directory)"),
             stdout.contains("CONFLICT (distinct types)"),
+            stderr.contains("replayed recorded refactor"),
         ];
         for (count, yes) in seen.iter().zip(reached) {
             count.set(count.get() + u32::from(yes));
@@ -2988,7 +3193,12 @@ mod property {
         for (name, mode, base, ours, theirs, want) in cases {
             let sides = [tree(ours), tree(theirs)];
             let base = tree(base);
-            let case = Case { base, sides, mode };
+            let case = Case {
+                base,
+                sides,
+                mode,
+                trailers: Default::default(),
+            };
             let report =
                 check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let got: Vec<_> = report
@@ -3000,6 +3210,253 @@ mod property {
                 })
                 .collect();
             assert_eq!(got, want, "{name}: {report:#?}");
+        }
+    }
+
+    // ---- Refactor replay ------------------------------------------------
+
+    fn merge_feature(dir: &Path) -> Output {
+        run_git(dir, &["merge", "--no-commit", "--no-ff", "feature"], b"")
+    }
+
+    /// One side renames a function and records it (bead yonk-widh1).
+    #[test]
+    fn replay_regressions() {
+        const PATH: &str = "src/base0.ts";
+        let file = |change: &dyn Fn(&mut File)| {
+            let mut file = File::new(tag(0), 0, 3, 0);
+            change(&mut file);
+            file
+        };
+        let caller = |file: &mut File| {
+            file.entities.push(Entity {
+                id: 30,
+                values: [1, 1],
+                calls: Some(0),
+            });
+        };
+        let edited = |file: &mut File| file.entities[0].values[1] = 5;
+        let same = file(&|_| ());
+        let renamed = file(&|f| f.renamed = true);
+        let calls = file(&caller);
+        let edits = file(&edited);
+        // Renamed to `base0_f9`, the name of an entity with that id.
+        let other_name = file(&|f| f.entities[0].id = 9);
+        // Defines the new name already, and calls the old one.
+        let taken = file(&|f| {
+            f.entities[1].id = 9;
+            caller(f);
+        });
+        let calls_renamed = file(&|f| {
+            f.renamed = true;
+            caller(f);
+        });
+        let edits_renamed = file(&|f| {
+            f.renamed = true;
+            edited(f);
+        });
+        let to_g = || vec![rename_trailer(PATH, "base0", "g")];
+        let to_f9 = || {
+            vec![refactor::trailer::format(&refactor::Op::Rename {
+                file: PATH.to_string(),
+                symbol: "base0_f0".to_string(),
+                to: "base0_f9".to_string(),
+                via: Vec::new(),
+            })]
+        };
+        // (name, ours, theirs, their trailers, the merged file if clean)
+        type Row<'a> = (
+            &'a str,
+            &'a File,
+            &'a File,
+            [Vec<String>; 2],
+            Option<&'a File>,
+        );
+        let cases: [Row; 8] = [
+            (
+                "theirs renames, ours adds a caller",
+                &calls,
+                &renamed,
+                [vec![], to_g()],
+                Some(&calls_renamed),
+            ),
+            (
+                "ours renames, theirs adds a caller",
+                &renamed,
+                &calls,
+                [to_g(), vec![]],
+                Some(&calls_renamed),
+            ),
+            (
+                "theirs renames, ours edits the body",
+                &edits,
+                &renamed,
+                [vec![], to_g()],
+                Some(&edits_renamed),
+            ),
+            (
+                "ours renames, theirs edits the body",
+                &renamed,
+                &edits,
+                [to_g(), vec![]],
+                Some(&edits_renamed),
+            ),
+            (
+                "both rename it, differently",
+                &other_name,
+                &renamed,
+                [to_f9(), to_g()],
+                None,
+            ),
+            (
+                "ours already has the new name, so the replay refuses",
+                &taken,
+                &other_name,
+                [vec![], to_f9()],
+                None,
+            ),
+            (
+                "a rename without a trailer, ours adds a caller",
+                &calls,
+                &renamed,
+                Default::default(),
+                None,
+            ),
+            (
+                "a trailer for another file",
+                &calls,
+                &renamed,
+                [vec![], vec![rename_trailer("src/x.ts", "base0", "g")]],
+                None,
+            ),
+        ];
+        for (name, ours, theirs, trailers, want) in cases {
+            let tree = |f: &File| Tree::from([(PATH.to_string(), f.clone())]);
+            let case = Case {
+                base: tree(&same),
+                sides: [tree(ours), tree(theirs)],
+                mode: "conflict",
+                trailers,
+            };
+            let report =
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(report.clean, want.is_some(), "{name}: {report:#?}");
+            let [f] = &report.files[..] else {
+                panic!("{name}: {report:#?}");
+            };
+            if let Some(want) = want {
+                assert_eq!(f.strategy, "entity", "{name}");
+                let tmp = build(&case);
+                assert!(merge_feature(&tmp.0).status.success(), "{name}");
+                let got = String::from_utf8(read_file(&tmp.0.join(PATH)).unwrap()).unwrap();
+                assert_eq!(got, String::from_utf8(want.render()).unwrap(), "{name}");
+            }
+            // Without the driver, git merges the versions as committed.
+            let tmp = build(&case);
+            std::fs::remove_file(tmp.0.join(".git/info/attributes")).unwrap();
+            let clean = merge_feature(&tmp.0).status.success();
+            assert_eq!(f.git_would_conflict, !clean, "{name}: {report:#?}");
+        }
+    }
+
+    /// A repository of plain files; `feature` renames `foo` of `src/lib.ts` to
+    /// `bar` with a trailer.
+    fn renamed_foo(trees: [&[(&str, &str)]; 3]) -> TempDir {
+        let files = |files: &[(&str, &str)]| -> Files {
+            let file = |&(path, text): &(&str, &str)| (path.to_string(), "100644", text.into());
+            files.iter().map(file).collect()
+        };
+        let trailer = refactor::trailer::format(&refactor::Op::Rename {
+            file: "src/lib.ts".to_string(),
+            symbol: "foo".to_string(),
+            to: "bar".to_string(),
+            via: Vec::new(),
+        });
+        repository("conflict", trees.map(files), &[vec![], vec![trailer]])
+    }
+
+    const LIB: &str = "export function foo(x: number) {\n  return x;\n}\n";
+    const LIB_BAR: &str = "export function bar(x: number) {\n  return x;\n}\n";
+
+    #[test]
+    fn replays_onto_an_importer() {
+        let app = "import { foo } from './lib';\n\nexport function a() {\n  return foo(1);\n}\n";
+        let more = format!("{app}\nexport function b() {{\n  return foo(2);\n}}\n");
+        let theirs = app.replace("foo", "bar");
+        let tmp = renamed_foo([
+            &[("src/lib.ts", LIB), ("src/app.ts", app)],
+            &[("src/lib.ts", LIB), ("src/app.ts", &more)],
+            &[("src/lib.ts", LIB_BAR), ("src/app.ts", &theirs)],
+        ]);
+        let report = preview(&tmp.0, "feature", "main").unwrap();
+        assert!(report.clean, "{report:#?}");
+        assert_eq!(report.files.len(), 1, "{report:#?}");
+        assert!(merge_feature(&tmp.0).status.success());
+        let got = std::fs::read_to_string(tmp.0.join("src/app.ts")).unwrap();
+        assert_eq!(got, more.replace("foo", "bar"));
+    }
+
+    /// The driver conflicts on the import of a package theirs dropped, which
+    /// the preview doesn't model: the replay must not make it say clean.
+    #[test]
+    fn replay_keeps_the_conflict_beside_a_new_npm_import() {
+        let with = "{\n  \"dependencies\": {\n    \"left-pad\": \"1.0.0\"\n  }\n}\n";
+        let without = "{\n  \"dependencies\": {}\n}\n";
+        let ours = format!(
+            "import pad from 'left-pad';\n\n{}",
+            LIB.replace("return x", "return pad(x)")
+        );
+        let tmp = renamed_foo([
+            &[("package.json", with), ("src/lib.ts", LIB)],
+            &[("package.json", with), ("src/lib.ts", &ours)],
+            &[("package.json", without), ("src/lib.ts", LIB_BAR)],
+        ]);
+        let report = preview(&tmp.0, "feature", "main").unwrap();
+        assert!(!report.clean, "{report:#?}");
+        let merge = merge_feature(&tmp.0);
+        let stderr = String::from_utf8_lossy(&merge.stderr);
+        assert!(!merge.status.success(), "{stderr}");
+        assert!(stderr.contains("replayed recorded refactor"), "{stderr}");
+    }
+
+    #[test]
+    fn no_replay_with_two_merge_bases() {
+        let ours = LIB.replace("return x", "return x + 1");
+        let tmp = renamed_foo([
+            &[("src/lib.ts", LIB)],
+            &[("src/lib.ts", &ours)],
+            &[("src/lib.ts", LIB_BAR)],
+        ]);
+        let dir = &tmp.0;
+        assert!(Replay::read(dir, "base", "main", "feature").is_some());
+        // Each side merges the other's first commit, and renames again.
+        let trailer = refactor::trailer::format(&refactor::Op::Rename {
+            file: "src/lib.ts".to_string(),
+            symbol: "bar".to_string(),
+            to: "baz".to_string(),
+            via: Vec::new(),
+        });
+        let cross = |tree: &str, parents: [&str; 2]| {
+            let [p, q] = parents;
+            let message = format!("cross\n\n{trailer}\n");
+            let args = ["commit-tree", tree, "-p", p, "-p", q];
+            let id = git_ok(dir, &args, message.as_bytes());
+            String::from_utf8(id).unwrap().trim().to_string()
+        };
+        let a = cross("main^{tree}", ["main", "feature"]);
+        let b = cross("feature^{tree}", ["feature", "main"]);
+        let bases = git_ok(dir, &["merge-base", "--all", &a, &b], b"");
+        assert_eq!(bases.iter().filter(|c| **c == b'\n').count(), 2);
+        assert!(Replay::read(dir, "main", &a, &b).is_none());
+    }
+
+    #[test]
+    fn reads_the_replay_switch() {
+        for off in ["0", "false", "off", "no", " OFF\n", "False"] {
+            assert!(replay_disabled(Some(off)), "{off:?}");
+        }
+        for on in [None, Some(""), Some("1"), Some("true"), Some("00")] {
+            assert!(!replay_disabled(on), "{on:?}");
         }
     }
 
