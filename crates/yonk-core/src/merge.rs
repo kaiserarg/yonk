@@ -578,6 +578,7 @@ fn entity_merge(
             MergeOutcome::Clean(text) => {
                 mixed
                     || entity_caught(
+                        lang,
                         changes,
                         [&b, &o, &t],
                         src,
@@ -753,7 +754,7 @@ fn entity_merge(
         // one side removed, the other side's new use far from it): then
         // the entity merge below decides (see `unbound`).
         let unbound = |text: &str| {
-            let names = unbound::unresolved(lang, src, parses, text);
+            let names = unbound::unresolved(lang, &changes, [&b, &o, &t], src, parses, text);
             let lost = unbound::lost(lang, [&b, &o, &t], src, parses, &names, false);
             unbound::units(
                 lang,
@@ -779,6 +780,7 @@ fn entity_merge(
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
             && !(both_changed
                 && entity_caught(
+                    lang,
                     &changes,
                     [&b, &o, &t],
                     src,
@@ -964,21 +966,22 @@ fn entity_merge(
             // reference in git's clean result), counted for stats. A lost
             // binding no unit is forced for (see `unbound::units`) leaves
             // git's clean result standing, flagged: still counted.
-            let (force, dangling) =
-                match lm.is_clean() && validate::may_lose_names(lang, src, parses, &changes) {
-                    true => {
-                        let names = unbound::unresolved(lang, src, parses, &lm.text);
-                        let units = [&b[..], &o[..], &t[..]];
-                        let imports = unbound::lost(lang, units, src, parses, &names, false);
-                        (
-                            unbound::units(
-                                lang, &changes, units, parses, src, &names, &imports, &lm.text,
-                            ),
-                            unbound::lost(lang, units, src, parses, &names, true).len(),
-                        )
-                    }
-                    false => (HashSet::new(), 0),
-                };
+            let (force, dangling) = match lm.is_clean()
+                && validate::may_lose_names(lang, src, parses, &changes)
+            {
+                true => {
+                    let units = [&b[..], &o[..], &t[..]];
+                    let names = unbound::unresolved(lang, &changes, units, src, parses, &lm.text);
+                    let imports = unbound::lost(lang, units, src, parses, &names, false);
+                    (
+                        unbound::units(
+                            lang, &changes, units, parses, src, &names, &imports, &lm.text,
+                        ),
+                        unbound::lost(lang, units, src, parses, &names, true).len(),
+                    )
+                }
+                false => (HashSet::new(), 0),
+            };
             if force.is_empty() {
                 return Ok(check_parents(
                     MergeReport {
@@ -1047,6 +1050,7 @@ fn entity_merge(
             if caught == 0 {
                 if mixed.is_empty()
                     && !entity_caught(
+                        lang,
                         &changes,
                         [&b, &o, &t],
                         src,
@@ -1225,6 +1229,7 @@ fn mixed_version(
 /// bare closers of two containers, and graft a member onto the wrong one.
 #[allow(clippy::too_many_arguments)]
 fn entity_caught(
+    lang: Language,
     changes: &[EntityChange],
     units: [&[Entity]; 3],
     src: Sources,
@@ -1234,7 +1239,11 @@ fn entity_caught(
     placed: &dyn Fn(&str, &HashMap<&str, &str>) -> bool,
     merged: &str,
 ) -> bool {
-    let caught = |clip| caught_reading(changes, units, src, cores, opts, loose_kept, clip, merged);
+    let caught = |clip| {
+        caught_reading(
+            lang, changes, units, src, cores, opts, loose_kept, clip, merged,
+        )
+    };
     if !caught(false) {
         return false;
     }
@@ -1301,6 +1310,7 @@ fn renamed_containers<'a>(
 /// `clip`, its core is cut at the unit's end; without, it has no core.
 #[allow(clippy::too_many_arguments)]
 fn caught_reading(
+    lang: Language,
     changes: &[EntityChange],
     units: [&[Entity]; 3],
     src: Sources,
@@ -1464,9 +1474,11 @@ fn caught_reading(
                 return oc != core
                     && tc != core
                     && oc != tc
-                    && !line_merge(core, oc, tc, opts).is_clean()
-                    && !moved::moved_edit(core, oc, tc, src.base, src.ours, src.theirs, merged)
-                    && !moved::moved_edit(core, tc, oc, src.base, src.theirs, src.ours, merged);
+                    && ((!line_merge(core, oc, tc, opts).is_clean()
+                        && !moved::moved_edit(core, oc, tc, src.base, src.ours, src.theirs, merged)
+                        && !moved::moved_edit(core, tc, oc, src.base, src.theirs, src.ours, merged))
+                        // Or git put two insertions at one place in some order.
+                        || slid_insert::clashes(lang, unit.kind, [core, oc, tc], opts));
             }
         }
         let (header, body) = core.split_once('\n').unwrap_or((core, ""));
@@ -2059,7 +2071,7 @@ fn unbound_fallback(
     if !validate::may_lose_names(lang, src, parses, changes) {
         return r;
     }
-    let names = unbound::unresolved(lang, src, parses, text);
+    let names = unbound::unresolved(lang, changes, units, src, parses, text);
     if names.is_empty() {
         return r;
     }
@@ -4122,7 +4134,9 @@ fn join_forced_add(
 /// different statements on adjacent lines, the statement-level merge
 /// (`statements`) may take both. A clean result that revives, doubles or
 /// loses an item of a top-level list (see `list_append::misplaced`) becomes
-/// one conflict over the whole unit, whichever merge made it.
+/// one conflict over the whole unit, whichever merge made it. So does one
+/// that puts two different insertions at one place in a guessed order (see
+/// `slid_insert`), narrowed to the lines that differ.
 fn unit_merge(
     texts: [&str; 3],
     names: [&str; 3],
@@ -4137,10 +4151,19 @@ fn unit_merge(
         let text = object_keys::whole_conflict(b, o, t, opts);
         return (line::LineMerge { text, conflicts: 1 }, None);
     }
+    if m.is_clean() && slid_insert::clashes(lang, kind, texts, opts) {
+        let [b, o, t] = texts;
+        let m = narrow::narrow(opts, b, o, t).unwrap_or_else(|| line::LineMerge {
+            text: object_keys::whole_conflict(b, o, t, opts),
+            conflicts: 1,
+        });
+        return (m, None);
+    }
     (m, side)
 }
 
-/// [`unit_merge`] before its result is checked for misplaced list items.
+/// [`unit_merge`] before its result is checked for misplaced list items and
+/// slid insertions.
 fn unit_merge_unchecked(
     texts: [&str; 3],
     names: [&str; 3],
@@ -4192,9 +4215,11 @@ fn unit_merge_unchecked(
             // one statement in different tokens (`same_statement`); not for a
             // top-level literal (`object_keys` and `list_append` own those)
             // nor a type: a struct field or interface method both sides
-            // changed two ways (params and result) is a conflict.
+            // changed two ways (params and result) is a conflict; nor an
+            // import: `import_set` already refused it name by name, and only
+            // it sees new code that uses a rebound name.
             None => match whitespace::merge(texts, opts, lang).or_else(|| {
-                (!constant && kind != EntityKind::Type)
+                (!constant && !matches!(kind, EntityKind::Type | EntityKind::Import))
                     .then(|| same_statement::merge(texts, opts, lang))
                     .flatten()
             }) {
@@ -4840,6 +4865,7 @@ mod object_keys; // bead yonk-slg.23
 mod reindent;
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
+mod slid_insert; // bead yonk-hcqwp
 mod split_end;
 mod statements; // bead yonk-he0h
 mod unbound;

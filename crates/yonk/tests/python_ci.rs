@@ -1,8 +1,7 @@
 //! yonk-ds05: CI must run the yonk-py pytest suite. Guards
 //! `.github/workflows/python.yml` so it keeps building the extension with
 //! `maturin develop`, running `pytest` in crates/yonk-py against the CLI it
-//! builds, and triggering on the bindings, core and swarm branches (which get
-//! no pull_request run).
+//! builds, and triggering on the bindings, and on core changes on main.
 //!
 //! yonk-jxsw: its `wheel` job runs the full crates/yonk-py pytest suite
 //! against the wheel maturin builds. Guards the trigger, that the wheel (not
@@ -35,7 +34,7 @@ fn python_workflow_runs_pytest_after_maturin_develop() {
         "YONK_BIN: ${{ github.workspace }}/target/debug/yonk",
         "\"crates/yonk-py/**\"",
         "\"crates/yonk-core/**\"",
-        "branches: [main, \"agent/**\"]",
+        "branches: [main]",
         // The oldest Python setup-python offers on ubuntu-latest (Ubuntu
         // 26.04 has no 3.9). Quoted, so YAML doesn't read it as 3.1.
         "python: [\"3.10\",",
@@ -91,7 +90,7 @@ fn paths<'a>(head: &'a str, trigger: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn runs_on_prs_and_agent_branches_that_touch_the_bindings() {
+fn runs_on_prs_that_touch_the_bindings_and_on_main() {
     let wf = read(WF);
     let head = header(&wf);
     for trigger in ["  pull_request:", "  push:"] {
@@ -105,10 +104,11 @@ fn runs_on_prs_and_agent_branches_that_touch_the_bindings() {
             "{trigger} must fire when the workflow itself changes: {p:?}"
         );
     }
-    // Swarm PRs are opened with GITHUB_TOKEN and start no pull_request run.
     assert!(
-        head.contains("    branches: [main, \"agent/**\"]\n"),
-        "push must cover agent/** branches:\n{head}"
+        head.contains("    branches: [main]
+"),
+        "push must cover main, where crate changes are checked:
+{head}"
     );
     assert!(head.contains("\n  workflow_dispatch:\n"));
 }

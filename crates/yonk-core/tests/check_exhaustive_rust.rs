@@ -492,3 +492,61 @@ fn variants_from_both_sides_are_one_finding() {
         ]
     );
 }
+
+#[test]
+fn raw_identifiers_are_the_same_names() {
+    let raw_enum = BASE.replace("enum E", "enum r#E");
+    let raw_variant = BASE.replace("    A,", "    r#A,");
+    one_finding(vec![
+        ("raw enum", vec![file(&raw_enum, NEW_MATCH)]),
+        ("raw variant", vec![file(&raw_variant, NEW_MATCH)]),
+        (
+            "raw variant in an arm",
+            with_arms("E::r#A => 1,\n        E::B => 2,"),
+        ),
+        (
+            "raw enum in an arm",
+            with_arms("r#E::A => 1,\n        E::B => 2,"),
+        ),
+    ]);
+}
+
+#[test]
+fn a_path_that_may_lead_to_another_item_is_not_reported() {
+    no_finding(vec![
+        // `x.rs` may not be the crate's root.
+        (
+            "crate path outside src",
+            vec![file(BASE, &NEW_MATCH.replace("E::", "crate::E::"))],
+        ),
+        (
+            "a trait of that name",
+            vec![file(
+                BASE,
+                &format!("\nmod m {{\n    trait E {{}}\n}}\n{NEW_MATCH}"),
+            )],
+        ),
+    ]);
+}
+
+/// A second file that can't be parsed may define the enum again.
+#[test]
+fn an_unparsable_file_with_the_enum_ends_the_check() {
+    let y = |name: &str| File {
+        path: "y.rs",
+        base: "fn y() {}\n".into(),
+        variant: "fn y() {}\n".into(),
+        matching: format!("enum {name} {{}}\nfn broken( {{\n"),
+    };
+    for (name, count) in [("r#E", 0), ("E", 0), ("Other", 1)] {
+        let files = [file(BASE, NEW_MATCH), y(name)];
+        let broken = files[1].matching.clone();
+        let rust = Language::from_path(Path::new("y.rs")).unwrap();
+        assert!(parse_entities(rust, &broken).is_err());
+        let merged = [BEAD_MERGED.to_string(), broken];
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let found = findings(&files, &merged, side);
+            assert_eq!(found.len(), count, "{name}: {found:?}");
+        }
+    }
+}

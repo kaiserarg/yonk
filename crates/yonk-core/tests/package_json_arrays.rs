@@ -8,9 +8,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
-use yonk_core::line::{merge_lines, ConflictStyle, Labels};
+use yonk_core::line::{merge_lines, ConflictStyle, DiffAlgorithm, Labels};
 use yonk_core::merge::merge_files_report;
-use yonk_core::structured::json::{merge_config, merge_lock};
+use yonk_core::structured::json::{self, merge_config, merge_lock};
 use yonk_core::structured::Structured;
 use yonk_core::{MergeOptions, MergeOutcome};
 
@@ -63,16 +63,18 @@ fn doc(list: &[Item]) -> String {
     doc_with(list, "^1.0.0")
 }
 
+const ALGORITHMS: [DiffAlgorithm; 2] = [DiffAlgorithm::Myers, DiffAlgorithm::Histogram];
+
+fn yonk_with(alg: DiffAlgorithm, base: &str, ours: &str, theirs: &str) -> MergeOutcome {
+    let mut opts = MergeOptions::default();
+    opts.line.diff_algorithm = alg;
+    merge_files_report(Path::new("package.json"), base, ours, theirs, &opts)
+        .expect("merges")
+        .outcome
+}
+
 fn yonk(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
-    merge_files_report(
-        Path::new("package.json"),
-        base,
-        ours,
-        theirs,
-        &MergeOptions::default(),
-    )
-    .expect("merges")
-    .outcome
+    yonk_with(DiffAlgorithm::Myers, base, ours, theirs)
 }
 
 /// `git merge-file`'s result, `None` when it conflicts.
@@ -140,7 +142,9 @@ fn two_edits_to_one_element_conflict() {
     let theirs = doc(&edited(ten(), [5], 2));
     for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
         assert!(git(&base, o, t).is_some(), "git mixes the two edits");
-        assert!(is_conflict(&yonk(&base, o, t)));
+        for alg in ALGORITHMS {
+            assert!(is_conflict(&yonk_with(alg, &base, o, t)), "{alg:?}");
+        }
     }
 }
 
@@ -225,40 +229,49 @@ fn clean_results_hold_exactly_the_expected_elements() {
         }
         all
     };
-    let mut clean = 0;
-    for (oi, ours) in changes("ours") {
-        for (ti, theirs) in changes("theirs") {
-            // The same deletion on both sides is not a clash.
-            if ours == theirs {
-                continue;
+    for alg in ALGORITHMS {
+        let mut clean = 0;
+        for (oi, ours) in changes("ours") {
+            for (ti, theirs) in changes("theirs") {
+                // The same deletion on both sides is not a clash.
+                if ours == theirs {
+                    continue;
+                }
+                let MergeOutcome::Clean(text) =
+                    yonk_with(alg, &doc(&base), &doc(&ours), &doc(&theirs))
+                else {
+                    continue;
+                };
+                clean += 1;
+                assert!(
+                    oi.is_none() || oi != ti,
+                    "{alg:?}: both changed {oi:?}: {text}"
+                );
+                // Untouched base elements, then what each side brought.
+                let mut want: Vec<Item> = base
+                    .iter()
+                    .filter(|i| ours.contains(i) && theirs.contains(i))
+                    .cloned()
+                    .collect();
+                for side in [&ours, &theirs] {
+                    want.extend(side.iter().filter(|i| !base.contains(i)).cloned());
+                }
+                want.sort();
+                let json: Value = serde_json::from_str(&text).unwrap();
+                let mut got: Vec<Item> = json["contributes"]["menus"]["view/title"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| {
+                        ["command", "when", "group"].map(|k| v[k].as_str().unwrap().to_owned())
+                    })
+                    .collect();
+                got.sort();
+                assert_eq!(got, want, "{alg:?}: {ours:?} {theirs:?}");
             }
-            let MergeOutcome::Clean(text) = yonk(&doc(&base), &doc(&ours), &doc(&theirs)) else {
-                continue;
-            };
-            clean += 1;
-            assert!(oi.is_none() || oi != ti, "both changed {oi:?}: {text}");
-            // Untouched base elements, then what each side brought.
-            let mut want: Vec<Item> = base
-                .iter()
-                .filter(|i| ours.contains(i) && theirs.contains(i))
-                .cloned()
-                .collect();
-            for side in [&ours, &theirs] {
-                want.extend(side.iter().filter(|i| !base.contains(i)).cloned());
-            }
-            want.sort();
-            let json: Value = serde_json::from_str(&text).unwrap();
-            let mut got: Vec<Item> = json["contributes"]["menus"]["view/title"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| ["command", "when", "group"].map(|k| v[k].as_str().unwrap().to_owned()))
-                .collect();
-            got.sort();
-            assert_eq!(got, want, "{ours:?} {theirs:?}");
         }
+        assert!(clean > 100, "{alg:?}: only {clean} clean merges");
     }
-    assert!(clean > 100, "only {clean} clean merges");
 }
 
 #[test]
@@ -513,4 +526,127 @@ fn a_line_conflict_in_the_array_keeps_gits_markers() {
     let lines = merge_lines(&base, &ours, &theirs, &Labels::default());
     assert!(!lines.is_clean());
     assert_eq!(yonk(&base, &ours, &theirs).text(), lines.text);
+}
+
+/// The member `files`: an object with `id` and a shared `when` line for each
+/// id in `ids` (space separated). The shared line is what makes the diff
+/// algorithms line the elements up differently.
+fn files(ids: &str) -> String {
+    let list: Vec<String> = ids
+        .split(' ')
+        .map(|id| format!("    {{\n      \"id\": \"{id}\",\n      \"when\": \"always\"\n    }}"))
+        .collect();
+    format!("\"files\": [\n{}\n  ]", list.join(",\n"))
+}
+
+fn files_doc(ids: &str) -> String {
+    package(&["\"name\": \"x\"", &files(ids)])
+}
+
+/// Lists of ids the two line diffs merge differently.
+struct Case {
+    name: &'static str,
+    base: &'static str,
+    ours: &'static str,
+    theirs: &'static str,
+    /// The merged ids, `None` for a conflict.
+    myers: Option<&'static str>,
+    histogram: Option<&'static str>,
+}
+
+/// The expected results are git's own: `git merge-file` for Myers and
+/// `git merge-tree` for histogram.
+const CASES: [Case; 3] = [
+    Case {
+        name: "A",
+        base: "g d b e",
+        ours: "c g d e",
+        theirs: "g d e",
+        myers: None,
+        histogram: Some("c g d e"),
+    },
+    Case {
+        name: "B",
+        base: "a f d e",
+        ours: "a f d",
+        theirs: "t1 d a e",
+        myers: Some("t1 d a"),
+        histogram: None,
+    },
+    Case {
+        name: "D",
+        base: "c c e a b",
+        ours: "o1 c c e a",
+        theirs: "c t1 e a b",
+        myers: Some("o1 t1 c e a"),
+        histogram: Some("o1 c t1 e a"),
+    },
+];
+
+#[test]
+fn arrays_merge_with_the_callers_diff_algorithm() {
+    for case in &CASES {
+        let [b, o, t] = [case.base, case.ours, case.theirs].map(files_doc);
+        for (alg, want) in ALGORITHMS.into_iter().zip([case.myers, case.histogram]) {
+            for (o, t) in [(&o, &t), (&t, &o)] {
+                let got = yonk_with(alg, &b, o, t);
+                match want {
+                    Some(ids) => assert_eq!(
+                        got,
+                        MergeOutcome::Clean(files_doc(ids)),
+                        "{} {alg:?}",
+                        case.name
+                    ),
+                    None => assert!(is_conflict(&got), "{} {alg:?}: {got:?}", case.name),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn default_merge_is_myers() {
+    for case in &CASES {
+        let [b, o, t] = [case.base, case.ours, case.theirs].map(files_doc);
+        assert_eq!(
+            json::merge(&b, &o, &t),
+            json::merge_with(&b, &o, &t, DiffAlgorithm::Myers),
+            "{}",
+            case.name
+        );
+    }
+    let [b, o, t] = [CASES[0].base, CASES[0].ours, CASES[0].theirs].map(files_doc);
+    assert!(json::merge(&b, &o, &t).is_conflict());
+    assert_eq!(
+        json::merge_with(&b, &o, &t, DiffAlgorithm::Histogram),
+        Structured::Clean(files_doc("c g d e"))
+    );
+}
+
+/// The markers go around the arrays the caller's diff refuses: `files` merges
+/// only with histogram, so it must not be marked.
+#[test]
+fn markers_use_the_callers_diff_algorithm() {
+    let file = |a: &[Item], ids: &str| package(&[&array("a", a), "\"name\": \"x\"", &files(ids)]);
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let got = yonk_with(
+        DiffAlgorithm::Histogram,
+        &file(&ten(), "g d b e"),
+        &file(&o, "c g d e"),
+        &file(&t, "g d e"),
+    );
+    assert!(is_conflict(&got));
+    assert_eq!(got.conflicts(), 1);
+    let want = format!(
+        "{{\n<<<<<<< ours\n  {},\n=======\n  {},\n>>>>>>> theirs\n  \"name\": \"x\",\n  {}\n}}\n",
+        array("a", &o),
+        array("a", &t),
+        files("c g d e")
+    );
+    assert_eq!(got.text(), want);
+    for (take_ours, list) in [(true, &o), (false, &t)] {
+        let resolved = resolve(got.text(), take_ours);
+        assert_eq!(resolved, file(list, "c g d e"));
+        serde_json::from_str::<Value>(&resolved).expect("valid JSON");
+    }
 }

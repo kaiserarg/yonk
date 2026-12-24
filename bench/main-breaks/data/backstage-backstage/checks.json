@@ -1,0 +1,201 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "backstage/backstage",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb",
+   "merge": "ecbec098837c7e544bcda19ed28a44394a12b7c7",
+   "pr": null,
+   "unresolved": "not a pull request merge",
+   "status": "error",
+   "error": "not a pull request merge"
+  },
+  {
+   "candidate": "5f0254515f6c64fdc2438c2eaa9673b0a849e570",
+   "merge": "d39c2dcce355cb8b362cf4c31b87be2243ca4d19",
+   "pr": 33441,
+   "kind": "merge",
+   "base": "78457904ee1eceec147f106aaefb1b7764044db8",
+   "head": "f5d727ab6025cf450ef2944c6e6a57784f5bad85",
+   "merge_base": "6a3e5f41c0931e74d7628fff32bf3d8fbb1de41f",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 97,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "6cabf7373699ce2923bcd9455e7af95ea449c693",
+   "status": "ok",
+   "exit": 0,
+   "files": 58,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a3f864696053b8d01de563f78539193e40340207",
+   "status": "ok",
+   "exit": 0,
+   "files": 46,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "09152f42fef877610192e86c46e8daf714b3b903",
+   "status": "ok",
+   "exit": 0,
+   "files": 40,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f23343776314232ccc621597f4d66830c030b423",
+   "status": "ok",
+   "exit": 0,
+   "files": 99,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b3bf190942d605899ce41897690a9dd83da3fe76",
+   "status": "ok",
+   "exit": 0,
+   "files": 303,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b304686e035832f87298e4f88d570a260aa98bbb",
+   "status": "ok",
+   "exit": 0,
+   "files": 51,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ddd54c755c93a1d24aa7c988e579faa82c91f3b9",
+   "status": "ok",
+   "exit": 0,
+   "files": 95,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "40d8e94bd8fa94a57f23149f7631f63b51e8150f",
+   "status": "ok",
+   "exit": 0,
+   "files": 78,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e46104b364768f3b3f6926bc17ae94b779f09907",
+   "status": "ok",
+   "exit": 0,
+   "files": 1466,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "20413a071688ac0e124a8bdb33c7404b4d93a525",
+   "status": "ok",
+   "exit": 0,
+   "files": 64,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a71ae901982187668b7d25c9fdd7917dcac0285c",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d32708ef71fa63c2ad4a7c45d83986d4f84b2461",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c03e1b0fd6ff1d42ba24d49ee3f09add555ceb89",
+   "status": "ok",
+   "exit": 0,
+   "files": 28,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4e581a66e58621a7f24dc05e98b93c1df0454da3",
+   "status": "ok",
+   "exit": 0,
+   "files": 2390,
+   "findings": [
+    {
+     "path": "plugins/scaffolder/src/translation.ts",
+     "kind": "both-edited",
+     "symbol": "scaffolderTranslationRef",
+     "side": null,
+     "message": "both sides edited `scaffolderTranslationRef`; the combined change was never seen by either side, review it",
+     "line": 19
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "f7f54fca9df85ac2c1d4f401f09d1a33de743967",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "68bc2567e26faf520bfd4db58280039506f143a6",
+   "status": "ok",
+   "exit": 0,
+   "files": 1,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "dd5cc5be520c23b8066b12f1ab4bc6687aa8a673",
+   "status": "ok",
+   "exit": 0,
+   "files": 2195,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9d3319e89f46099108aaae14defd5a5bee08a816",
+   "status": "ok",
+   "exit": 0,
+   "files": 92,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "11ce6ea81caf40910738dc976270d78e0a50da39",
+   "status": "ok",
+   "exit": 0,
+   "files": 39,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "77625b4a2ac8b93042188484d104a6c44e05e6b1",
+   "status": "ok",
+   "exit": 0,
+   "files": 350,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

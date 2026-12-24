@@ -90,10 +90,10 @@ jobs:
             target: aarch64
             manylinux: auto
           - key: macos-x86_64
-            os: macos-14
+            os: macos-15
             target: x86_64
           - key: macos-aarch64
-            os: macos-14
+            os: macos-15
             target: aarch64
             smoke: true
           - key: windows-x64

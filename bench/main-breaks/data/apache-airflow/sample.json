@@ -1,0 +1,213 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "apache/airflow",
+ "pool": 16478,
+ "merges": [
+  {
+   "merge": "48a5a0aae9782d2df66f91cdc5f8cf46985026c8",
+   "pr": 44697,
+   "kind": "squash",
+   "base": "0d31fac7d17d0f8ea11ddae8f0439d8a2fb0834c",
+   "head": "8f5e62115c7ffd55b4b8ec3159c95d947b86e46c",
+   "merge_base": "d22684cbabb8006440b58fc6aea3bf5a6d49533a",
+   "title": "feat: automatically inject OL info into spark job in DataprocInstantiateInlineWorkflowTemplateOperator (#44697)",
+   "same_tree": true
+  },
+  {
+   "merge": "e5a89f13ba1da0576e5e9cec13d81f73dd4718d8",
+   "pr": 68043,
+   "kind": "squash",
+   "base": "18704832a39f15f4f666e5ab1393dac98864b576",
+   "head": "ab9c63dfc6240fbcd318b78f8b46dccc778cadd1",
+   "merge_base": "6e44476ab0be521f74d63d20379a5c3ded15225a",
+   "title": "Remove deprecated ingress options from chart (#68043)",
+   "same_tree": true
+  },
+  {
+   "merge": "7ccc8d1518a0429689ede65323f8d63f321adf24",
+   "pr": 51647,
+   "kind": "squash",
+   "base": "fa5c1480c97958f1ca152bff7667bbb39b1f6bbf",
+   "head": "4f18d4776b00547d74ffe8ff9a0b21f35d91003b",
+   "merge_base": "b739115fdfa233c2d90498b94ad4324610943a69",
+   "title": "Deprecate Data Catalog operators, hook, links because service will be discontinued on January 30, 2026 in favor of Dataplex Universal Catalog. (#51647)",
+   "same_tree": true
+  },
+  {
+   "merge": "04537dee693809d580b6dc3417cdb0da9aaa590d",
+   "pr": 55450,
+   "kind": "squash",
+   "base": "7c091f3d6ee9a8748837b47771786a66e8bb4e8f",
+   "head": "4791db24f1757a3325752e0149358e0f36243f0f",
+   "merge_base": "5783c4e6e53c98669249eac624503c88e55d2936",
+   "title": "Make /mnt writeable in publish-docs workflow back (#55450)",
+   "same_tree": true
+  },
+  {
+   "merge": "88df89504445f224980c6fa4cb7871aa38ccf413",
+   "pr": 71900,
+   "kind": "squash",
+   "base": "9b9fc0eec643a3dadb4951d64eb6ddbd3f1a57fc",
+   "head": "d6d64bb0edb7e825f31fdfb18abec0151451cecc",
+   "merge_base": "c081c558f1c1edc9771d9d136995764d24251834",
+   "title": "Bump 7nohe/openapi-react-query-codegen from 2.2.0 to 3.0.2 in /airflow-core/src/airflow/api_fastapi/auth/managers/simple/ui (#71900)",
+   "same_tree": true
+  },
+  {
+   "merge": "6b95b266dbd6fb7b97f0f867289463017ad240b6",
+   "pr": 73207,
+   "kind": "squash",
+   "base": "63fc32fd14bbbb20abfa60301abcd2f33d49726f",
+   "head": "a06ffce7e4816e2bdf0e4992940f048144a39d08",
+   "merge_base": "49674b776df40562e47b60693958293b734199ce",
+   "title": "Bump the fab-ui-package-updates group across 1 directory with 2 updates (#73207)",
+   "same_tree": true
+  },
+  {
+   "merge": "8e922e329ab771a06d487c058bfed9202fb68dd9",
+   "pr": 74634,
+   "kind": "squash",
+   "base": "f82542a453a63d1b5f5b3fd73f99b2cf7ca9dae4",
+   "head": "f50d16e1830417a30d4483f1cfe39ce359d97424",
+   "merge_base": "7badc9f42a1d76388f3e119b475d3423e2501247",
+   "title": "Refactor isinstance dispatching with polymorphism (#74634)",
+   "same_tree": true
+  },
+  {
+   "merge": "d09cfa8d3b5bf69cc75167f5fa24c9eb77d08666",
+   "pr": 68190,
+   "kind": "squash",
+   "base": "3e65810718168c9a441ec83ed0d28e71e0b9daab",
+   "head": "8a222bad11604a2b238a234be7998f4ab144da67",
+   "merge_base": "f822744a0a1030d23f8889044b1a3e2ed5f54e88",
+   "title": "Refactor Teradata provider tests to remove legacy unittest imports (#68190)",
+   "same_tree": true
+  },
+  {
+   "merge": "871ff3a010c91de84af291cdc7ae4fa15964a77f",
+   "pr": 56396,
+   "kind": "squash",
+   "base": "c26fc9334cdd378ecf0d3bfb322ff9da80c950ae",
+   "head": "d39bc0b381024300c73e8968120f558f4657d3ea",
+   "merge_base": "463d51c885c010d3650d36be481d3135aed07b15",
+   "title": "fix: Add ``max_retry_delay`` to ``MappedOperator`` model (#56396)",
+   "same_tree": true
+  },
+  {
+   "merge": "fa7184544187794bc3b1de65b5332a03c9ba2598",
+   "pr": 65021,
+   "kind": "squash",
+   "base": "9bbac9d789cc2084c680762be91020ae59df3155",
+   "head": "c90e756f84f910ae97ad60fe5b633586aa1d1434",
+   "merge_base": "0c023531d0cc0c1f25b810a715d9a87cdc157907",
+   "title": "Bump aws-actions/configure-aws-credentials (#65021)",
+   "same_tree": true
+  },
+  {
+   "merge": "902e68e33cf3b01b890af7a82a7916a1c7cd51c7",
+   "pr": 48700,
+   "kind": "squash",
+   "base": "b752f7e9c0f5ab1bb19d8d0d7de4806afa48a7b7",
+   "head": "a682ac0d8e70a74501db29411f1b7eb1ffe4aab0",
+   "merge_base": "a9ab0455aa4f894007c9ac73eaddf3537c737756",
+   "title": "Bump helm version in docs (#48700)",
+   "same_tree": true
+  },
+  {
+   "merge": "62b550a12eb98fcc5dbb05bd17c50fe186426859",
+   "pr": 60916,
+   "kind": "squash",
+   "base": "dcf4267b460488043fb2bb8667aa43dd1d87ea1d",
+   "head": "ad1d6f3cb3d8116d19078289ee7fd7672f784255",
+   "merge_base": "efb27dc9e2f8b128573d130185a8d334f307a02a",
+   "title": "Fix execution API URL config key to use nested format (#60916)",
+   "same_tree": true
+  },
+  {
+   "merge": "34073abbd782ad5fdddf7880bf5e11f73196d0ec",
+   "pr": 49934,
+   "kind": "squash",
+   "base": "cd6bf07cec3f5c0fc6183c1ff0a0033b644e9665",
+   "head": "5f2f1781b9111a1e4cf6f3c5966ac55261df09d8",
+   "merge_base": "af10644256e923a746a6c82ff6b25f58bb67a742",
+   "title": "update airbyte changelog (#49934)",
+   "same_tree": true
+  },
+  {
+   "merge": "6bac899dd1a3cd76f783b06f1484995c1b59f404",
+   "pr": 58666,
+   "kind": "squash",
+   "base": "f13267485d0e6206cb24ef52834fa4761f221980",
+   "head": "27ba063b5c889c8d58c3c953a940d28b73f2a98b",
+   "merge_base": "b7b4385c8b087e408e44109374f632ceacaee4ce",
+   "title": "Implementing Task SDK integration tests for Dag Run operations (#58666)",
+   "same_tree": true
+  },
+  {
+   "merge": "b57ae49000263282812377a2c15d4d5c4123922d",
+   "pr": 63628,
+   "kind": "squash",
+   "base": "be1fb8033291ada18d150e0febc15efade70dfd6",
+   "head": "573a7be9f718c8c84be0de08a6290171bd73363f",
+   "merge_base": "07c3d0790c0c959a194c7074616a23f3180c9b62",
+   "title": "fix: optimize migration 0094 upgrade to use SQL instead of Python deserialization (#63628)",
+   "same_tree": true
+  },
+  {
+   "merge": "cc217f18eea64cbe1747b9bffd5c3cd8150b8a53",
+   "pr": 57169,
+   "kind": "squash",
+   "base": "95a9db7627531bd91863a4d63101de348ae82d17",
+   "head": "c3eb495631c8b2fe990d3cac4270d63a03de939a",
+   "merge_base": "7b232c39200631448d5041d1577e03c5a3e5b140",
+   "title": "Add JSON serialization for kubeconfig in AsyncKubernetesHook (#57169)",
+   "same_tree": true
+  },
+  {
+   "merge": "57793d01d9b43d6642476100b293f801b7c07d00",
+   "pr": 76522,
+   "kind": "squash",
+   "base": "1948af1fedbab529e506ee6864c07be39966462d",
+   "head": "be0d2a4bec8da38b443836c3a51ae6c71c3783f8",
+   "merge_base": "0d5f53297a0a7dc745c66637a4e96edffda887d3",
+   "title": "Import TriggerRule from airflow.sdk in docs examples (#76522)",
+   "same_tree": true
+  },
+  {
+   "merge": "80702895deb1f549147aab6562e46998bc497bd9",
+   "pr": 72604,
+   "kind": "squash",
+   "base": "a571ed0cb60a2fc227ac9cb6199c84ef0cd0e92f",
+   "head": "4095be9271df7d0e131cbec92b75d6be4e757488",
+   "merge_base": "a29f0dadcf35ab2122e6ed18012d8abba5f9463f",
+   "title": "UI: Render Arabic durations with the correct plural form (#72604)",
+   "same_tree": true
+  },
+  {
+   "merge": "e0c961a08c8122adf6ada560a17fa85554a420d1",
+   "pr": 71629,
+   "kind": "squash",
+   "base": "05758b181317c427f93f4ceee22d28676cd08fa2",
+   "head": "4f5fbf638e98c5e6cefbbc9d1cc08fd8e8a279b7",
+   "merge_base": "b278b6227369a37763970aa2eb6b7364d719d0bd",
+   "title": "Bump eslint-plugin-react-refresh (#71629)",
+   "same_tree": true
+  },
+  {
+   "merge": "3e776cc5642d549d2130006844489c284ae771ba",
+   "pr": 55480,
+   "kind": "squash",
+   "base": "598c3d98f481f09e84b4d98b01d481d0b88befb3",
+   "head": "222d117e9616fb1121b3058668563b7c67788061",
+   "merge_base": "6ffcb8d9f8e58d805e56f689981a0eb0ff76328c",
+   "title": "CI: Bump UV and Ruff (#55480)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "7e0c1acb426a6b7900f9206049cbc8bce4c37277",
+   "reason": "main had not moved"
+  }
+ ]
+}
