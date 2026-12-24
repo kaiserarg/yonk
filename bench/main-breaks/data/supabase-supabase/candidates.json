@@ -1,0 +1,1614 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "supabase/supabase",
+ "head": "2bf71395751145a14768f871608816fbf0c554b3",
+ "first_parent_commits": 10598,
+ "matched": {
+  "repair": 49,
+  "revert": 54
+ },
+ "dropped": {
+  "old_target": 11,
+  "nothing_in_window": 25
+ },
+ "repair": [
+  {
+   "sha": "b25ae29d1bd93b1f07d072e28ffa7ff5754621f5",
+   "group": "repair",
+   "pr": 32878,
+   "time": 1737152000,
+   "title": "[bot] fix lint errors (#32878)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2e77d09960b611cc952d617d77b081464740c29e",
+     "pr": 32879,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32879)"
+    },
+    {
+     "sha": "6312618932466b93850e6f56558a58a6505e5d68",
+     "pr": 30936,
+     "hours_before": 0.4,
+     "title": "migrate(docs): troubleshooting 7 (#30936)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "53a8a94a7278b8ff8a47745860946a1e54802078",
+   "group": "repair",
+   "pr": 32872,
+   "time": 1737145613,
+   "title": "[bot] fix lint errors (#32872)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a96b53c64ee2af3371de319cfeabea7bfda1670",
+     "pr": 32873,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32873)"
+    },
+    {
+     "sha": "8deced7dabcead32fbffeed7c812bb97d1905d6c",
+     "pr": 30937,
+     "hours_before": 0.4,
+     "title": "migrate(docs): troubleshooting 9 (#30937)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2e360093d153b6cf0cfe3e3d6fdb56cba1504a30",
+   "group": "repair",
+   "pr": 40612,
+   "time": 1763552126,
+   "title": "chore: Fix failing Vercel builds (#40612)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7e04065e5f9cc95e0dcefa67f87754ef03b77a52",
+     "pr": 40577,
+     "hours_before": 8.8,
+     "title": "feat: update supabase/*-js libraries to v2.83.0 (#40577)"
+    },
+    {
+     "sha": "9bf15f96758711379637e6b50109c0e82c27bd8b",
+     "pr": 40499,
+     "hours_before": 19.6,
+     "title": "fix(mcp): postgres-meta `parameters` binding for `list_tables` (#40499)"
+    },
+    {
+     "sha": "7898abe06c95ecafa1d42ac29b4f40d385fa9345",
+     "pr": 40479,
+     "hours_before": 37.6,
+     "title": "Fix: Make self hosted tests more reliable locally and in CI (#40479)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a9ed0b4a66fe4356c961ea9192317208a1b2a4cb",
+   "group": "repair",
+   "pr": 32890,
+   "time": 1737162754,
+   "title": "[bot] fix lint errors (#32890)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6687baa3e87b6bf37db247f01698e5afc3e79f16",
+     "pr": 32891,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32891)"
+    },
+    {
+     "sha": "c8b9615b343214e67182baa0a093b7b878d1fc11",
+     "pr": 30941,
+     "hours_before": 0.2,
+     "title": "migrate(docs): troubleshooting 13 (#30941)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "283b125369e816bf5c7e67453eed51455c739e6b",
+   "group": "repair",
+   "pr": 38761,
+   "time": 1758088538,
+   "title": "fix: failing type errors in build (#38761)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b4922199cd22f91da3da8d561d3c84484137f3ec",
+     "pr": 38409,
+     "hours_before": 18.9,
+     "title": "unblock cms draft mode (#38409)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bf316704124b58c5986ac2149fd28973fc1d4560",
+   "group": "repair",
+   "pr": 49765,
+   "time": 1788171776,
+   "title": "chore(studio): keep useTrackExperimentExposure across experiment gaps (#49765)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2c76bb371bc7ff3742aa59e35fd1a7b9ae790bd2",
+     "pr": 49721,
+     "hours_before": 6.9,
+     "title": "chore(studio): gate dead code with knip in CI (#49721)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f10f00ae69d95d1b7dafe9c2c3e73237831b563b",
+   "group": "repair",
+   "pr": 48960,
+   "time": 1786490249,
+   "title": "fix(e2e): install e2e-shared when CI filters to a single suite (#48960)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6d3a4bcc48ce03914ce5993b5a4c46956a630c9e",
+     "pr": 48861,
+     "hours_before": 1.2,
+     "title": "feat(www) Add scaffolding for WWW E2E tests and CI check (#48861)"
+    },
+    {
+     "sha": "7798e42435d480ead46cee9f2e39e0ee4bdecd3e",
+     "pr": 48908,
+     "hours_before": 10.6,
+     "title": "feat(studio): notebook read tools (#48908)"
+    },
+    {
+     "sha": "a6a12c40a9d78a94bd97f337cfef1b3d32775623",
+     "pr": 48928,
+     "hours_before": 14.7,
+     "title": "feat: update supabase/*-js libraries to v2.112.3 (#48928)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7587d5048e6599ffa31f20f82990fc2ebf5ceffc",
+   "group": "repair",
+   "pr": 32784,
+   "time": 1737069649,
+   "title": "[bot] fix lint errors (#32784)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "840805672ee29c32c7aaa5b9fc35e1db3730bcc0",
+     "pr": 32785,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32785)"
+    },
+    {
+     "sha": "935c33621d9c8d02759da65330939f36b4df3579",
+     "pr": 30949,
+     "hours_before": 45.6,
+     "title": "migrate(docs): troubleshooting 27 (#30949)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2a17985a1c7950a6e5fa4963b2837a79fb0dd0ca",
+   "group": "repair",
+   "pr": 48303,
+   "time": 1784901876,
+   "title": "fix: Skip to main content link should be visible when focused (#48303)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6c6a721cb73195246afbbd621aa0cfb9f4eb08c5",
+     "pr": 48148,
+     "hours_before": 8.0,
+     "title": "fix(pg-meta): scope remaining O(catalog) introspection queries behind pgMetaScopedIntrospection (#48148)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "65815efb64c91273e441fd5e451df72bb4decf02",
+   "group": "repair",
+   "pr": 32780,
+   "time": 1736899298,
+   "title": "[bot] fix lint errors (#32780)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "000cabd1ddc0f948eed86decb23d468324bfd54b",
+     "pr": 30950,
+     "hours_before": 0.1,
+     "title": "migrate(docs): troubleshooting 29 (#30950)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d3ffbe099954e236ccd0cda70516e0e1885c6599",
+   "group": "repair",
+   "pr": 36872,
+   "time": 1751642296,
+   "title": "[bot] fix lint errors (#36872)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a4bca34a7d8b7751637453e7823f2b01fac88f5",
+     "pr": 36567,
+     "hours_before": 41.4,
+     "title": "feat: add documentation and UI integration for Before User Created hook (#36567)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f2c7e35c2347e263bcc9ae03922b4b7cfbbc844b",
+   "group": "repair",
+   "pr": 32846,
+   "time": 1737136540,
+   "title": "[bot] fix lint errors (#32846)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8c3fd055fa4f1197a25a52a1b99576ee6d01e4f1",
+     "pr": 32847,
+     "hours_before": 17.4,
+     "title": "[bot] sync troubleshooting guides to db (#32847)"
+    },
+    {
+     "sha": "a0e144b1a25294fabea445a0d374c16cb28b1efa",
+     "pr": 30948,
+     "hours_before": 17.6,
+     "title": "migrate(docs): troubleshooting 25 (#30948)"
+    },
+    {
+     "sha": "a0e3ab86b0e805cc5ea8bdfdfdc0c4090dca2b62",
+     "pr": 32843,
+     "hours_before": 18.0,
+     "title": "[bot] fix lint errors (#32843)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3723f7cd8432d7852edd645d22331cc38fa5842a",
+   "group": "repair",
+   "pr": 32883,
+   "time": 1737156662,
+   "title": "[bot] fix lint errors (#32883)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04ff5fe1eb507cdb56425262b0e168a989ca7bfc",
+     "pr": 32884,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32884)"
+    },
+    {
+     "sha": "5ff657a349becd87a2b9e580ea2b9b925ad1e30f",
+     "pr": 30945,
+     "hours_before": 0.2,
+     "title": "migrate(docs): troubleshooting 19 (#30945)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "25e376a8b1aaf3d0f3d6e0b19baaffe931017f33",
+   "group": "repair",
+   "pr": 32894,
+   "time": 1737165213,
+   "title": "[bot] fix lint errors (#32894)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d1281dad916a606e7aff1451422a7b1eb9770585",
+     "pr": 30953,
+     "hours_before": 0.1,
+     "title": "migrate(docs): troubleshooting 16 (#30953)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a950511e04bb99a623e9433503914ecabb122fa0",
+   "group": "repair",
+   "pr": 32880,
+   "time": 1737152595,
+   "title": "[bot] fix lint errors (#32880)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b79f05df902c6d53caebb08b40bdee334b08da35",
+     "pr": 30946,
+     "hours_before": 0.1,
+     "title": "migrate(docs): troubleshooting 23 (#30946)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9742de2ab2a8ca17d20c2e0d820bb4057c2d73bd",
+   "group": "repair",
+   "pr": 32892,
+   "time": 1737164726,
+   "title": "[bot] fix lint errors (#32892)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c2ece15f2293c769f23d4fb3c9cd8d3d29ebfa3f",
+     "pr": 32893,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32893)"
+    },
+    {
+     "sha": "7837deee41fe13ea6588c44049309be8549c79ce",
+     "pr": 30942,
+     "hours_before": 0.3,
+     "title": "migrate(docs): troubleshooting 12 (#30942)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "af42c0eec49eff4643412e22b0eef50e979cb31f",
+   "group": "repair",
+   "pr": 32776,
+   "time": 1736894557,
+   "title": "[bot] fix lint errors (#32776)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5690a61bfd7fb4ffbf4bff3b710c543fdd50e5d5",
+     "pr": 30954,
+     "hours_before": 0.5,
+     "title": "migrate(docs): troubleshooting 4 (#30954)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2773179a5ba9ef147ab0d54e152f8937e712a92e",
+   "group": "repair",
+   "pr": 43713,
+   "time": 1773329047,
+   "title": "fix: studio docker build fails because of package patches (#43713)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4fdab665a8e7c0915c256cbb5d930b61847a7cfb",
+     "pr": 43634,
+     "hours_before": 26.2,
+     "title": "chore: Fix vulnerable packages (#43634)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5104754018966296247a85cd4116e35dbe02aec9",
+   "group": "repair",
+   "pr": 50345,
+   "time": 1789398136,
+   "title": "Fix types master (#50345)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2ed60da2728a0aeffe1351463cab4bf56819541",
+     "pr": 50174,
+     "hours_before": 1.5,
+     "title": "fix(auth): migrate overview errors to clickhouse (#50174)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2fc591887effab9cce82dfe588479fcf9ea4278f",
+   "group": "repair",
+   "pr": 43642,
+   "time": 1773237072,
+   "title": "fix: missing org id lint error (#43642)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "87e3e8aa2a1437350069c10a566e2305a45b5d3c",
+     "pr": 43549,
+     "hours_before": 4.8,
+     "title": "feat(mgmt-api): add ability to choose orgs (#43549)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "929c3c7b4c584bf5f3fc9c524f9ecc746cff2886",
+   "group": "repair",
+   "pr": 32885,
+   "time": 1737158411,
+   "title": "[bot] fix lint errors (#32885)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b90467581e053bbdc7a62f929b1a4cabbcf017e9",
+     "pr": 30944,
+     "hours_before": 0.2,
+     "title": "migrate(docs): troubleshooting 14 (#30944)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3791e39471b98d9b6eacaa188682379828125378",
+   "group": "repair",
+   "pr": 38568,
+   "time": 1757456096,
+   "title": "fix: add 'use client' to fix docs build (#38568)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "920aeb1e1a5988db3885e8bbf1e2013b2ddebd71",
+     "pr": 38389,
+     "hours_before": 4.1,
+     "title": "Improves the filter bar (#38389)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d60410be39cc4640bacbd9d5f6dd07ae851e0422",
+   "group": "repair",
+   "pr": 32888,
+   "time": 1737161497,
+   "title": "[bot] fix lint errors (#32888)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bc67f46cf4680136ea77bedf56c121a863b0a3f9",
+     "pr": 32889,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32889)"
+    },
+    {
+     "sha": "f2c354ef62a48872e3b8244b198e838599411bc8",
+     "pr": 30943,
+     "hours_before": 0.2,
+     "title": "migrate(docs): troubleshooting 5 (#30943)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f2ae79e8876d411cc77e8d863f25ffe011b6a15c",
+   "group": "repair",
+   "pr": 32869,
+   "time": 1737140534,
+   "title": "[bot] fix lint errors (#32869)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4bd7e9e64ffb8e020cadea71f3b833bbe97bab8b",
+     "pr": 32870,
+     "hours_before": 0.1,
+     "title": "[bot] sync troubleshooting guides to db (#32870)"
+    },
+    {
+     "sha": "25306236eafabf9d0211dcfc15df99ad9f72e14a",
+     "pr": 30939,
+     "hours_before": 0.2,
+     "title": "migrate(docs): troubleshooting 8 (#30939)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7e91d7c4a30c00242d729e28909ddb9c03ec1e10",
+   "group": "repair",
+   "pr": 36145,
+   "time": 1754927078,
+   "title": "fix cms types and build (#36145)",
+   "files": 90,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "87292512b9432010267f76288208c35191245f5f",
+     "pr": 37830,
+     "hours_before": 2.0,
+     "title": "upgrade sentry (#37830)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ba132968cdf40a380160b5ed70716f2049c1e81c",
+   "group": "repair",
+   "pr": 30930,
+   "time": 1733413699,
+   "title": "ci(docs): fix linter v2 pipeline (#30930)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4cecae1e09a5c80b5101ad6ef13a423dec1e3863",
+     "pr": 30860,
+     "hours_before": 19.2,
+     "title": "ci(docs): linter bump version + expand scope (#30860)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "df002b40188afd5e42fb19ab7fbd2665254e50da",
+   "group": "repair",
+   "pr": 49612,
+   "time": 1787840090,
+   "title": "fix: Fix a type error in List JIT access API (#49612)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4c37eb4ac0ebc8dfadee6f54d13cd80efde632ba",
+     "pr": 49598,
+     "hours_before": 25.6,
+     "title": "chore: Update API types (#49598)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bfc691268eacec52ec429fb94e05a0e739a3662b",
+   "group": "repair",
+   "pr": 31180,
+   "time": 1734389648,
+   "title": "[bot] fix lint errors (#31180)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a208912e2f1d145516b544d91342dceeb4505f44",
+     "pr": 30144,
+     "hours_before": 0.4,
+     "title": "Add docs for pgmq (#30144)"
+    },
+    {
+     "sha": "bb0542749f661be11f1e2cbe548cf413dcc40862",
+     "pr": 31032,
+     "hours_before": 6.3,
+     "title": "docs: add realtime benchmarks docs (#31032)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "97713923f83842936d5350c401210673e8c234d6",
+   "group": "revert",
+   "pr": 47754,
+   "time": 1783551897,
+   "title": "Revert override (#47754)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b10ed73d660c5df71ea8bfba24aac1355819f7f3",
+     "pr": 47722,
+     "hours_before": 17.1,
+     "title": "Studio light background (#47722)"
+    },
+    {
+     "sha": "484726a45cd0a68a5dfae66fd928e27bfbcf78bd",
+     "pr": 47660,
+     "hours_before": 42.5,
+     "title": "fix(studio): warning colours broken in light mode after colour migration (#47660)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "888b1794c637b0ba7bc7d9c3ce6ee1b12cac3053",
+   "group": "revert",
+   "pr": 40980,
+   "time": 1764729713,
+   "title": "Revert \"feat: support new platform plan\" (#40980)",
+   "files": 31,
+   "target": "ae4fe1b7409d7c3d226dd1e2d50c924c02922d62",
+   "same_files": [
+    {
+     "sha": "7860dad8413c35db3d9140ff294ad542f56af660",
+     "pr": 40956,
+     "hours_before": 13.1,
+     "title": "fix: organization usage page (#40956)"
+    },
+    {
+     "sha": "ae4fe1b7409d7c3d226dd1e2d50c924c02922d62",
+     "pr": 40890,
+     "hours_before": 19.1,
+     "title": "feat: support new platform plan (#40890)"
+    },
+    {
+     "sha": "866185df497b9ae3acba94e7c00cf4397ccb151f",
+     "pr": 40876,
+     "hours_before": 35.8,
+     "title": "fix(studio): observability reports refresh time (#40876)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1818b713b9812b9b2d9ff5c72ccaa4840a029f4a",
+   "group": "revert",
+   "pr": 52140,
+   "time": 1792656787,
+   "title": "Revert \"Port POST project transfer from platform to v2\" (#52140)",
+   "files": 1,
+   "target": "432869f5254c80e9462586b7449452717d7ee15e",
+   "same_files": [
+    {
+     "sha": "432869f5254c80e9462586b7449452717d7ee15e",
+     "pr": 52000,
+     "hours_before": 19.2,
+     "title": "Port POST project transfer from platform to v2 (#52000)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d3d6dd0edad74216774fe91eaf92f0edbe8b6181",
+   "group": "revert",
+   "pr": 45727,
+   "time": 1778261539,
+   "title": "Revert \"studio: debug logging for notice banner 2\" (#45727)",
+   "files": 2,
+   "target": "cce46e15ab75498c734847b78b34401a80855a21",
+   "same_files": [
+    {
+     "sha": "cce46e15ab75498c734847b78b34401a80855a21",
+     "pr": 45724,
+     "hours_before": 0.8,
+     "title": "studio: debug logging for notice banner 2 (#45724)"
+    },
+    {
+     "sha": "cf1e95dcd7217309b18798cfcce34b337ed4e5ce",
+     "pr": 45695,
+     "hours_before": 1.9,
+     "title": "studio: maintenance banner for shared pooler 2026-05-13 (#45695)"
+    },
+    {
+     "sha": "551f33444675a33714a52a935a7763dd8c9adb55",
+     "pr": 45653,
+     "hours_before": 28.6,
+     "title": "fix(studio): suppress stale notice banner on old client bundles (#45653)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "514938f2a64c8cf744d2b161d169dc2fa041f29c",
+   "group": "revert",
+   "pr": 51448,
+   "time": 1791471824,
+   "title": "Revert \"chore(www): update Subprocessor List to October 8, 2026 (#51445)\" (#51448)",
+   "files": 2,
+   "target": "a259302f36d6611578f323614dcf09ad20749bd1",
+   "same_files": [
+    {
+     "sha": "a259302f36d6611578f323614dcf09ad20749bd1",
+     "pr": 51445,
+     "hours_before": 0.4,
+     "title": "chore(www): update Subprocessor List to October 8, 2026 (#51445)"
+    },
+    {
+     "sha": "7776b1f7ee8a42f54f6e2c10850f204a386f806d",
+     "pr": 51318,
+     "hours_before": 16.0,
+     "title": "docs(www): add Data Residency and Transfers FAQ legal page and Privacy Resources hub section (#51318)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0ba30d79e13212d81a13a53477a44c4445bf94cf",
+   "group": "revert",
+   "pr": 48159,
+   "time": 1784658625,
+   "title": "Revert \"fix(docs): guard federated-content schema reads when artifact is absent\" (#48159)",
+   "files": 2,
+   "target": "3a085f985b8454d7c45b29c2477b4c807e2413bf",
+   "same_files": [
+    {
+     "sha": "3a085f985b8454d7c45b29c2477b4c807e2413bf",
+     "pr": 48144,
+     "hours_before": 4.8,
+     "title": "fix(docs): guard federated-content schema reads when artifact is absent (#48144)"
+    },
+    {
+     "sha": "b90c84dce7c4a56e4d603f920615914697ffc98a",
+     "pr": 48045,
+     "hours_before": 8.1,
+     "title": "feat: Add ai-skills federated content and data (#48045)"
+    },
+    {
+     "sha": "77818b814e1a89327e1ab3afdd0afb65ce189d8b",
+     "pr": 48010,
+     "hours_before": 9.6,
+     "title": "feat: Add terraform federated content and data (#48010)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8b2dcaa3525c4c2031b810ecf737c57f8ff0706e",
+   "group": "revert",
+   "pr": 42290,
+   "time": 1769704014,
+   "title": "Revert \"Fix queue operations stale state + refactor to reuse existing… (#42290)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0c1bc80b89d5ae68a8a6489d4164d48060aed9d1",
+     "pr": 42283,
+     "hours_before": 1.8,
+     "title": "Fix queue operations stale state + refactor to reuse existing methods (#42283)"
+    },
+    {
+     "sha": "ea1b95d29b166d22a99eb2406e8bf1292cba97c0",
+     "pr": 42120,
+     "hours_before": 26.5,
+     "title": "feature: batch and save operations for cell content updates (#42120)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7494258b4503a7f7a9a184eaed8ce262b5d72b7c",
+   "group": "revert",
+   "pr": 42523,
+   "time": 1770321634,
+   "title": "Revert \"docs: update js sdk docs (2.95.0)\" (#42523)",
+   "files": 14,
+   "target": "0ff7c8808a02eeefa055c74c323e1bff221b59f6",
+   "same_files": [
+    {
+     "sha": "0ff7c8808a02eeefa055c74c323e1bff221b59f6",
+     "pr": 42509,
+     "hours_before": 4.1,
+     "title": "docs: update js sdk docs (2.95.0) (#42509)"
+    },
+    {
+     "sha": "4b388b7bf71de2d9e6da83e2b9a2123da45907da",
+     "pr": 42454,
+     "hours_before": 27.3,
+     "title": "docs: update js sdk docs (v2.94.1) (#42454)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "767d65e0f56437f0c93257b41b370d1df6f12665",
+   "group": "revert",
+   "pr": 38970,
+   "time": 1758702052,
+   "title": "Revert ignoreBuildErrors (#38970)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "48df98258ea2f8b2b42a36404e6b09d6c6e5d58d",
+     "pr": 38969,
+     "hours_before": 2.7,
+     "title": "Reinstate ignoreBuildErrors as false for studio prod (#38969)"
+    },
+    {
+     "sha": "dc5ab444df7b661c2f2c20ab2f1dba4c725fd642",
+     "pr": 38939,
+     "hours_before": 22.8,
+     "title": "feat: Add typechecking as a required check for the merge queue (#38939)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "28d6e51bef753b48a3c60376c0d9e0c4ceb9bdcc",
+   "group": "revert",
+   "pr": 41063,
+   "time": 1764854339,
+   "title": "Revert \"perf: preconnect to API domain\" (#41063)",
+   "files": 1,
+   "target": "58cd8f17a564b1a7284680776eff2568a5836bd6",
+   "same_files": [
+    {
+     "sha": "58cd8f17a564b1a7284680776eff2568a5836bd6",
+     "pr": 41057,
+     "hours_before": 1.1,
+     "title": "perf: preconnect to API domain (#41057)"
+    },
+    {
+     "sha": "304eaa356029e88afad4e7bcc23f7ce54346eaf6",
+     "pr": 41008,
+     "hours_before": 32.3,
+     "title": "cleanup(studio): remove outdated migration (#41008)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fdc0a7f8977105fdbe4c00cbbe34e28affdb6288",
+   "group": "revert",
+   "pr": 42271,
+   "time": 1769652163,
+   "title": "Revert \"docs: update EBS disk modification limits and remove 6-hour cooldown\" (#42271)",
+   "files": 4,
+   "target": "20307f1afbdd4b069aad9ef095e71b879ee8f8cf",
+   "same_files": [
+    {
+     "sha": "20307f1afbdd4b069aad9ef095e71b879ee8f8cf",
+     "pr": 42184,
+     "hours_before": 35.5,
+     "title": "docs: update EBS disk modification limits and remove 6-hour cooldown (#42184)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8831e15fc35ce0a15d518541426d55493cac20fc",
+   "group": "revert",
+   "pr": 48762,
+   "time": 1785945796,
+   "title": "Revert \"refactor(studio): static tab kind registry and tab id codec (PR 1/9)\" (#48762)",
+   "files": 6,
+   "target": "ffd6d6636ddfcb5956d0c1e4799777cbfaf48980",
+   "same_files": [
+    {
+     "sha": "ffd6d6636ddfcb5956d0c1e4799777cbfaf48980",
+     "pr": 48718,
+     "hours_before": 1.4,
+     "title": "refactor(studio): static tab kind registry and tab id codec (PR 1/9) (#48718)"
+    },
+    {
+     "sha": "b3c5c9fc049051ca656d732872497f41521e7364",
+     "pr": 48457,
+     "hours_before": 27.0,
+     "title": "feat(studio): logs snippets in SQL editor nav, search, and tabs (#48457)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fd5ec9fadec656a9ba53814d0f78ecd801726f68",
+   "group": "revert",
+   "pr": 47945,
+   "time": 1784074879,
+   "title": "Revert \"feat: update supabase/*-js libraries to v2.110.5\" (#47918) (#47945)",
+   "files": 2,
+   "target": "3ed7c8f5220009006efe87c969b6cfe9f8d5af97",
+   "same_files": [
+    {
+     "sha": "3ed7c8f5220009006efe87c969b6cfe9f8d5af97",
+     "pr": 47918,
+     "hours_before": 9.0,
+     "title": "feat: update supabase/*-js libraries to v2.110.5 (#47918)"
+    },
+    {
+     "sha": "1d29b4c5b4af7a9a46ba460d0dfebbb7db528f5c",
+     "pr": 47866,
+     "hours_before": 39.3,
+     "title": "Clean up RLS Tester artifacts (#47866)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9ced729c39ad1f26dfbd3e9008dade42754dbc8e",
+   "group": "revert",
+   "pr": 51625,
+   "time": 1791925383,
+   "title": "Revert \"docs(blog): add blog post for .NET SDK v8.0.0\" (#51625)",
+   "files": 4,
+   "target": "a741837c533432a1c502afc84565472c0a660620",
+   "same_files": [
+    {
+     "sha": "bdb86f4e59b98bd1ebb681620a1a705d0845d7f1",
+     "pr": 51430,
+     "hours_before": 5.1,
+     "title": "chore(www): add blog post: Ship changes to your Supabase backend with Grok Bot (#51430)"
+    },
+    {
+     "sha": "a741837c533432a1c502afc84565472c0a660620",
+     "pr": 50001,
+     "hours_before": 38.5,
+     "title": "docs(blog): add blog post for .NET SDK v8.0.0 (#50001)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d8b4d7bc8ff18c27aff5f60a755b0a8d9eee93be",
+   "group": "revert",
+   "pr": 52137,
+   "time": 1792656702,
+   "title": "Revert \"Joshenlim/fe 4676 port log drains api endpoints from platform to v2\" (#52137)",
+   "files": 20,
+   "target": "3af897e6d61f75d436089fabd5088ab55466a922",
+   "same_files": [
+    {
+     "sha": "3af897e6d61f75d436089fabd5088ab55466a922",
+     "pr": 51995,
+     "hours_before": 23.1,
+     "title": "Joshenlim/fe 4676 port log drains api endpoints from platform to v2 (#51995)"
+    },
+    {
+     "sha": "e2cf5b7adc43db19ee1f77daa5da89d37b66cbdd",
+     "pr": 51870,
+     "hours_before": 43.8,
+     "title": "[bot] Decrease ESLint ratchet baselines (#51870)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f90f3b4d14a2d588d34851d8cf8f7bc40523f0b5",
+   "group": "revert",
+   "pr": 42291,
+   "time": 1769741082,
+   "title": "Revert \"Revert \"Fix queue operations stale state + refactor to reuse existing…\" (#42291)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8b2dcaa3525c4c2031b810ecf737c57f8ff0706e",
+     "pr": 42290,
+     "hours_before": 10.3,
+     "title": "Revert \"Fix queue operations stale state + refactor to reuse existing… (#42290)"
+    },
+    {
+     "sha": "0c1bc80b89d5ae68a8a6489d4164d48060aed9d1",
+     "pr": 42283,
+     "hours_before": 12.1,
+     "title": "Fix queue operations stale state + refactor to reuse existing methods (#42283)"
+    },
+    {
+     "sha": "ea1b95d29b166d22a99eb2406e8bf1292cba97c0",
+     "pr": 42120,
+     "hours_before": 36.8,
+     "title": "feature: batch and save operations for cell content updates (#42120)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1dffb467cf1d576f81ef5da8e80001852f11129e",
+   "group": "revert",
+   "pr": 51624,
+   "time": 1791925349,
+   "title": "Revert \"docs: add introduction blog post for .NET SDK\" (#51624)",
+   "files": 3,
+   "target": "29c6da54eb818aa90927736d792f965030cb4112",
+   "same_files": [
+    {
+     "sha": "29c6da54eb818aa90927736d792f965030cb4112",
+     "pr": 50209,
+     "hours_before": 35.4,
+     "title": "docs: add introduction blog post for .NET SDK (#50209)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "63164fe1652b2280c423d589b6747f60dcf5f465",
+   "group": "revert",
+   "pr": 36687,
+   "time": 1750921369,
+   "title": "Revert \"Revert \"Feature/assistant mcp\"\" (#36687)",
+   "files": 57,
+   "target": "2bff117cde815fa0324c39a3b9a1c5451b4c7149",
+   "same_files": [
+    {
+     "sha": "2bff117cde815fa0324c39a3b9a1c5451b4c7149",
+     "pr": 36684,
+     "hours_before": 1.9,
+     "title": "Revert \"Feature/assistant mcp\" (#36684)"
+    },
+    {
+     "sha": "3a50dd1f727ee028815a9cd3e372dabbbb7f7b27",
+     "pr": 35318,
+     "hours_before": 2.8,
+     "title": "Feature/assistant mcp (#35318)"
+    },
+    {
+     "sha": "55e5d6b95a58357d969a4783f870225782387104",
+     "pr": 36669,
+     "hours_before": 13.7,
+     "title": "feat: revert temp bedrock test api (#36669)"
+    },
+    {
+     "sha": "dd66bbbcdd87a7629117254781f3a0a4dc0419b8",
+     "pr": 36668,
+     "hours_before": 14.1,
+     "title": "feat: temp test api endpoint for bedrock (#36668)"
+    },
+    {
+     "sha": "d122f289df2b5f224e6bff1f37c1f878e0e31528",
+     "pr": 36315,
+     "hours_before": 37.7,
+     "title": "feat(api gateway logs): add error code explanation (#36315)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "41c6c3db16b6cc362b6d6e1c9f5f759b6573678d",
+   "group": "revert",
+   "pr": 46970,
+   "time": 1781597689,
+   "title": "Revert \"docs: Set path on 404 errors\" (#46970)",
+   "files": 11,
+   "target": "954c861b11bdfed940ddeffec830d32997cb2c88",
+   "same_files": [
+    {
+     "sha": "954c861b11bdfed940ddeffec830d32997cb2c88",
+     "pr": 46848,
+     "hours_before": 22.7,
+     "title": "docs: Set path on 404 errors (#46848)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6bdfca6de48689856dd33821784068541e69f219",
+   "group": "revert",
+   "pr": 41441,
+   "time": 1765985798,
+   "title": "Revert \"Revert \"docs: Remove Auth Helpers\"\" (#41441)",
+   "files": 10,
+   "target": "7415e9fdb32048a3cbd97770c877a9601f4cd7a1",
+   "same_files": [
+    {
+     "sha": "641ef037d2b7bdcd3562a6f7237f5997315885ea",
+     "pr": 41440,
+     "hours_before": 0.3,
+     "title": "Reapply \"test(docs): redirect\" (#41439) (#41440)"
+    },
+    {
+     "sha": "c0137e9f4498ea0a24bd6a7fb6c47a1f4fcdf50d",
+     "pr": 41439,
+     "hours_before": 0.4,
+     "title": "Revert \"test(docs): redirect\" (#41439)"
+    },
+    {
+     "sha": "070bb84ebb2e7ff115be3e060be5da278cb728cf",
+     "pr": 41399,
+     "hours_before": 0.6,
+     "title": "test(docs): redirect (#41399)"
+    },
+    {
+     "sha": "2283c38e3da2509f020f21df0d4b72f75ce6d50a",
+     "pr": 40746,
+     "hours_before": 15.2,
+     "title": "docs: Add Flask(Python) quick start guide (#40746)"
+    },
+    {
+     "sha": "be90135d82e032214bdda5f899c1c7064ceff8ee",
+     "pr": 40887,
+     "hours_before": 17.0,
+     "title": "docs: Add Tanstack Start start quickstart guide (#40887)"
+    },
+    {
+     "sha": "e8694e4e0de4a574246592988d009ff8ba6f40f1",
+     "pr": 40744,
+     "hours_before": 17.0,
+     "title": "docs: Add Expo quick start guide (#40744)"
+    },
+    {
+     "sha": "7415e9fdb32048a3cbd97770c877a9601f4cd7a1",
+     "pr": 41383,
+     "hours_before": 30.0,
+     "title": "Revert \"docs: Remove Auth Helpers\" (#41383)"
+    },
+    {
+     "sha": "9274b81bd76a9fa74e51d1c8577185e4db43fb29",
+     "pr": 40986,
+     "hours_before": 30.9,
+     "title": "docs: Remove Auth Helpers (#40986)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "3c848ec4e86f245bba917f60f2a35d194d8ef626",
+   "group": "revert",
+   "pr": 42522,
+   "time": 1770322538,
+   "title": "Revert \"feat: update supabase/*-js libraries to v2.95.0\" (#42522)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e72e532221916af0a8e270b7b475d8d1a4b5549d",
+     "pr": 42508,
+     "hours_before": 4.7,
+     "title": "feat: update supabase/*-js libraries to v2.95.0 (#42508)"
+    },
+    {
+     "sha": "dda0b526ac2a528d2857328b267d2c2eb06f1ee1",
+     "pr": 41566,
+     "hours_before": 19.2,
+     "title": "Feat/learn (#41566)"
+    },
+    {
+     "sha": "980ba1307a33d50973eb49ab85e1d002458f4333",
+     "pr": 42452,
+     "hours_before": 28.2,
+     "title": "feat: update supabase/*-js libraries to v2.94.1 (#42452)"
+    },
+    {
+     "sha": "bebf26ed01fe9a90ac127779c65a2732f09f6e92",
+     "pr": 42433,
+     "hours_before": 31.7,
+     "title": "chore(studio): bump supabase/mcp-server-supabase to 0.6.3 (#42433)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "c49eb8bb7d3e44fadb6b0931d785f0cfa0a97abe",
+   "group": "revert",
+   "pr": 45535,
+   "time": 1777911507,
+   "title": "Revert \"chore(studio + design-system): more flexible Admonition\" (#45535)",
+   "files": 24,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e61853c59cc512d4fe155b245bf177b6bbbd65e8",
+     "pr": 45458,
+     "hours_before": 6.7,
+     "title": "fix(studio): clarify default privileges toggle covers tables (#45458)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c730dc37fd5bcbd2235927fd0e156e2c9dcc385d",
+   "group": "revert",
+   "pr": 42524,
+   "time": 1770321813,
+   "title": "Revert \"docs: update cors documentation to include new method\" (#42524)",
+   "files": 9,
+   "target": "525c0d7e13c8e9661c36de0800b55b98528c785a",
+   "same_files": [
+    {
+     "sha": "525c0d7e13c8e9661c36de0800b55b98528c785a",
+     "pr": 42506,
+     "hours_before": 4.1,
+     "title": "docs: update cors documentation to include new method (#42506)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0f9a915092f2d40f73b47fcf961d0542a4bc209d",
+   "group": "revert",
+   "pr": 34835,
+   "time": 1744129171,
+   "title": "Revert code style in tailwind (#34835)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fb24d913051f0623b04ce3c79ce6d48bf4314430",
+     "pr": 33150,
+     "hours_before": 12.8,
+     "title": "Feat/ Org layout (#33150)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57a6f74407776fdd83584e0b975edd8472e80da1",
+   "group": "revert",
+   "pr": 49635,
+   "time": 1787819650,
+   "title": "Revert \"fix: FormItemLayout does not apply item id correctly\" (#49635)",
+   "files": 1,
+   "target": "df48528443f9be6362497f628dbf03307a8d148d",
+   "same_files": [
+    {
+     "sha": "df48528443f9be6362497f628dbf03307a8d148d",
+     "pr": 49593,
+     "hours_before": 1.6,
+     "title": "fix: FormItemLayout does not apply item id correctly (#49593)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "87bc0d23fbe8e18627c02ea4083cfce092e57810",
+   "group": "revert",
+   "pr": 41067,
+   "time": 1764917097,
+   "title": "Revert \"Revert \"perf: preconnect to API domain\"\" (#41067)",
+   "files": 1,
+   "target": "28d6e51bef753b48a3c60376c0d9e0c4ceb9bdcc",
+   "same_files": [
+    {
+     "sha": "28d6e51bef753b48a3c60376c0d9e0c4ceb9bdcc",
+     "pr": 41063,
+     "hours_before": 17.4,
+     "title": "Revert \"perf: preconnect to API domain\" (#41063)"
+    },
+    {
+     "sha": "58cd8f17a564b1a7284680776eff2568a5836bd6",
+     "pr": 41057,
+     "hours_before": 18.5,
+     "title": "perf: preconnect to API domain (#41057)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c0137e9f4498ea0a24bd6a7fb6c47a1f4fcdf50d",
+   "group": "revert",
+   "pr": 41439,
+   "time": 1765984321,
+   "title": "Revert \"test(docs): redirect\" (#41439)",
+   "files": 1,
+   "target": "070bb84ebb2e7ff115be3e060be5da278cb728cf",
+   "same_files": [
+    {
+     "sha": "070bb84ebb2e7ff115be3e060be5da278cb728cf",
+     "pr": 41399,
+     "hours_before": 0.2,
+     "title": "test(docs): redirect (#41399)"
+    },
+    {
+     "sha": "7415e9fdb32048a3cbd97770c877a9601f4cd7a1",
+     "pr": 41383,
+     "hours_before": 29.6,
+     "title": "Revert \"docs: Remove Auth Helpers\" (#41383)"
+    },
+    {
+     "sha": "9274b81bd76a9fa74e51d1c8577185e4db43fb29",
+     "pr": 40986,
+     "hours_before": 30.5,
+     "title": "docs: Remove Auth Helpers (#40986)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "74101318ce6a28e96468920d96275312e9d6245f",
+   "group": "revert",
+   "pr": 35503,
+   "time": 1746536490,
+   "title": "Revert \"fix: move column create request to query route\" (#35503)",
+   "files": 2,
+   "target": "5e75276e9c369d0bfaea62784de94a620173c2b4",
+   "same_files": [
+    {
+     "sha": "5e75276e9c369d0bfaea62784de94a620173c2b4",
+     "pr": 35491,
+     "hours_before": 4.4,
+     "title": "fix: move column create request to query route (#35491)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dad5f0114069463ca45f183b5aafd1dbd796ee54",
+   "group": "revert",
+   "pr": 40048,
+   "time": 1761931002,
+   "title": "Revert form layout changes (#40048)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d66307f98b6ae9794f6c6bee4717b1f7a9136f34",
+     "pr": 40029,
+     "hours_before": 7.9,
+     "title": "fix responsive issues (#40029)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dd09501bac34c283c85d30ab6e251ea95f231530",
+   "group": "revert",
+   "pr": 52139,
+   "time": 1792656819,
+   "title": "Revert \"Port private link endpoints from platform to v2\" (#52139)",
+   "files": 4,
+   "target": "6e2c59d850ea0af0f262985282503251adc31f54",
+   "same_files": [
+    {
+     "sha": "6e2c59d850ea0af0f262985282503251adc31f54",
+     "pr": 51996,
+     "hours_before": 19.2,
+     "title": "Port private link endpoints from platform to v2 (#51996)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9b51678fcf29133c499b19d3a847870023a91d3a",
+   "group": "revert",
+   "pr": 48545,
+   "time": 1785511158,
+   "title": "Revert \"feat: update mgmt api docs (#48282)\" (#48545)",
+   "files": 5,
+   "target": "4adef69037edb7bbee10823b1695bccfde26a464",
+   "same_files": [
+    {
+     "sha": "4adef69037edb7bbee10823b1695bccfde26a464",
+     "pr": 48282,
+     "hours_before": 1.5,
+     "title": "feat: update mgmt api docs (#48282)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7415e9fdb32048a3cbd97770c877a9601f4cd7a1",
+   "group": "revert",
+   "pr": 41383,
+   "time": 1765877743,
+   "title": "Revert \"docs: Remove Auth Helpers\" (#41383)",
+   "files": 10,
+   "target": "9274b81bd76a9fa74e51d1c8577185e4db43fb29",
+   "same_files": [
+    {
+     "sha": "9274b81bd76a9fa74e51d1c8577185e4db43fb29",
+     "pr": 40986,
+     "hours_before": 0.9,
+     "title": "docs: Remove Auth Helpers (#40986)"
+    },
+    {
+     "sha": "98915473b6b0645d5d8fa4c012cac9a57361636e",
+     "pr": 41342,
+     "hours_before": 18.7,
+     "title": "Docs: Update Development section to Development & Branching  (#41342)"
+    },
+    {
+     "sha": "7ac47a7c8f88f9f20a02da15d265d75f00999171",
+     "pr": 41182,
+     "hours_before": 23.8,
+     "title": "docs: Fix 404 when feature toggled to false (#41182)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3a11d78c6f394b9261202362798956e979a13371",
+   "group": "revert",
+   "pr": 50581,
+   "time": 1789747193,
+   "title": "Revert source-map disable from #50579 (re-enable Sentry source maps for studio) (#50581)",
+   "files": 1,
+   "target": "823d4d09919520c8699b47b78866581a2a757f35",
+   "same_files": [
+    {
+     "sha": "823d4d09919520c8699b47b78866581a2a757f35",
+     "pr": 50579,
+     "hours_before": 1.3,
+     "title": "build: disable sentry source maps for deployment test (#50579)"
+    },
+    {
+     "sha": "ef527f447a4c23447138401237b7f35acf6369a7",
+     "pr": 50474,
+     "hours_before": 6.2,
+     "title": "chore(studio): enable Sentry build diagnostics (#50474)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2bff117cde815fa0324c39a3b9a1c5451b4c7149",
+   "group": "revert",
+   "pr": 36684,
+   "time": 1750914410,
+   "title": "Revert \"Feature/assistant mcp\" (#36684)",
+   "files": 57,
+   "target": "3a50dd1f727ee028815a9cd3e372dabbbb7f7b27",
+   "same_files": [
+    {
+     "sha": "3a50dd1f727ee028815a9cd3e372dabbbb7f7b27",
+     "pr": 35318,
+     "hours_before": 0.9,
+     "title": "Feature/assistant mcp (#35318)"
+    },
+    {
+     "sha": "55e5d6b95a58357d969a4783f870225782387104",
+     "pr": 36669,
+     "hours_before": 11.8,
+     "title": "feat: revert temp bedrock test api (#36669)"
+    },
+    {
+     "sha": "dd66bbbcdd87a7629117254781f3a0a4dc0419b8",
+     "pr": 36668,
+     "hours_before": 12.1,
+     "title": "feat: temp test api endpoint for bedrock (#36668)"
+    },
+    {
+     "sha": "d122f289df2b5f224e6bff1f37c1f878e0e31528",
+     "pr": 36315,
+     "hours_before": 35.8,
+     "title": "feat(api gateway logs): add error code explanation (#36315)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "7b04fc7d09b97ef68357c0bd7f172da05c9af58f",
+   "group": "revert",
+   "pr": 49332,
+   "time": 1787322980,
+   "title": "revert(studio): reinstate database_identifier on the agent notebook schema (#49332)",
+   "files": 5,
+   "target": "717927f4f296421b8529fed3f7eeb1212006bf8f",
+   "same_files": [
+    {
+     "sha": "86105ca5ec379b7e1cbe55aab641f8c323bed146",
+     "pr": 49351,
+     "hours_before": 7.5,
+     "title": "feat(studio): align assistant message parts (#49351)"
+    },
+    {
+     "sha": "717927f4f296421b8529fed3f7eeb1212006bf8f",
+     "pr": 49326,
+     "hours_before": 18.2,
+     "title": "fix(studio): AI assistant notebooks no longer set an invalid database_identifier (#49326)"
+    },
+    {
+     "sha": "81bccd68622c6f0761fc7880e9633fc44a690f67",
+     "pr": 49288,
+     "hours_before": 28.8,
+     "title": "notebook preview refine (#49288)"
+    },
+    {
+     "sha": "8bdfe03fe765e1e6b4019cea0c3b0ba69cb7c980",
+     "pr": 49272,
+     "hours_before": 33.5,
+     "title": "refactor(studio): drop notebook type widening now that the API supports it (#49272)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "58e7747264f8d58cf6a39ceb6ff31123329a0308",
+   "group": "revert",
+   "pr": 38713,
+   "time": 1757952497,
+   "title": "Revert \"Added a new case study and blog post. (#38645)\" (#38713)",
+   "files": 10,
+   "target": "e96c06fe2da74d9351a383c554e79f0f6d6216e5",
+   "same_files": [
+    {
+     "sha": "e96c06fe2da74d9351a383c554e79f0f6d6216e5",
+     "pr": 38645,
+     "hours_before": 1.7,
+     "title": "Added a new case study and blog post. (#38645)"
+    },
+    {
+     "sha": "3d12dfd20c52018b79b374a375e4f36ba42dac74",
+     "pr": 38413,
+     "hours_before": 2.2,
+     "title": "Changed Mendable to Firecrawl (#38413)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0da841321f984a20587aeaeedcefd657fe1ac0de",
+   "group": "revert",
+   "pr": 46581,
+   "time": 1780419758,
+   "title": "revert: Update to use js sdk vs custom provider (#46581)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4429647db761827e5061c6ed72012cd5f18bb375",
+     "pr": 46562,
+     "hours_before": 23.0,
+     "title": "chore: handle encoding due to bug in deleting and adding encodings (#46562)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d11bd4997e6bcec91f66c0111de60d7de13ae83e",
+   "group": "revert",
+   "pr": 46194,
+   "time": 1779348520,
+   "title": "Revert \"Support form Assistant\" (#46194)",
+   "files": 19,
+   "target": "af7d953f523a765cd2d08b538a1228fbf528d59c",
+   "same_files": [
+    {
+     "sha": "af7d953f523a765cd2d08b538a1228fbf528d59c",
+     "pr": 45861,
+     "hours_before": 8.2,
+     "title": "Support form Assistant (#45861)"
+    },
+    {
+     "sha": "243e079a2c44e7bbd4eb24cf0d96ce4aeae438e6",
+     "pr": 46153,
+     "hours_before": 17.7,
+     "title": "chore: remove `_Shadcn_` suffix from `Command` components (#46153)"
+    },
+    {
+     "sha": "1ef80fec2358b9b3c45e819654c1dd738697adc6",
+     "pr": 46144,
+     "hours_before": 20.8,
+     "title": "chore(studio): remove HeaderUpgradeButton experiment code (#46144)"
+    },
+    {
+     "sha": "80da1534508500d4991877d9304ce2fe6c419ab0",
+     "pr": 46052,
+     "hours_before": 32.3,
+     "title": "Fix for AI Assistant query and deploy confirmation  (#46052)"
+    },
+    {
+     "sha": "fdceb292605cc63942366a0d86f3e642af1a9762",
+     "pr": 46085,
+     "hours_before": 35.6,
+     "title": "fix(telemetry): exposure event captures dataApiDefaultPrivileges + drop race-fix hook (#46085)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c9baed829f9790ea17e7b9ffc200f5c6d97b64f6",
+   "group": "revert",
+   "pr": 47027,
+   "time": 1781696985,
+   "title": "Revert \"feat(docs): route docs page feedback comments to Postgres\" (#47027)",
+   "files": 6,
+   "target": "de76c83238d331b8ff3134eb113d4c9306aeb38c",
+   "same_files": [
+    {
+     "sha": "de76c83238d331b8ff3134eb113d4c9306aeb38c",
+     "pr": 46941,
+     "hours_before": 1.3,
+     "title": "feat(docs): route docs page feedback comments to Postgres (#46941)"
+    },
+    {
+     "sha": "96d43099bbefbfd2d291e78d271b87b691b43f27",
+     "pr": 46880,
+     "hours_before": 13.8,
+     "title": "chore: refactor `Button` API so that it can be used a standard `button` (#46880)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}

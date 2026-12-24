@@ -17,11 +17,10 @@ name: Docker
 
 on:
   pull_request:
+    # Not on every crate change: runner-image.yml builds yonk in a container on main.
     paths:
       - "packaging/docker/**"
       - ".github/workflows/docker.yml"
-      - "crates/yonk/**"
-      - "crates/yonk-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
   workflow_run:

@@ -1,0 +1,1170 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "open-telemetry/opentelemetry-collector-contrib",
+ "head": "f74d34fe3057a45a4db66d402f8db6a1d4b50786",
+ "first_parent_commits": 9633,
+ "matched": {
+  "repair": 35,
+  "revert": 35
+ },
+ "dropped": {
+  "old_target": 10,
+  "nothing_in_window": 13
+ },
+ "repair": [
+  {
+   "sha": "f233b5d7c869faf0b89b6af334e28b04fd9a47f5",
+   "group": "repair",
+   "pr": 45951,
+   "time": 1770674898,
+   "title": "[chore] fix mainline CI (#45951)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fe00549135c7b33c0671b256da4459183276ae1e",
+     "pr": 45768,
+     "hours_before": 4.8,
+     "title": "[receiver/vcrreceiver] First PR for new receiver issue#42877 (#45768)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e251e86a6e2a8a003ec2a1680255c052b26dfe91",
+   "group": "repair",
+   "pr": 41495,
+   "time": 1753214315,
+   "title": "[receiver/httpcheck] Fix linter (#41495)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "684357440cc2c7538ac87531fdb50dc33131920b",
+     "pr": 41385,
+     "hours_before": 2.0,
+     "title": "[receiver/httpcheck] Remove unnecessary http.status_code attributes (#41385)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5af8c701ef426e08b30cb976933fe4256ce51233",
+   "group": "repair",
+   "pr": 36908,
+   "time": 1734688584,
+   "title": "[chore] Upgrade golangci and fix lint issues (#36908)",
+   "files": 31,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af34864b3fffac5f406b54eba55ae34a5f962ada",
+     "pr": 36889,
+     "hours_before": 41.3,
+     "title": "[chore] upgrade google.golang.org/grpc to v1.69.0 (#36889)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8021e74f2d5c21b5e4755642425c65baaa96cc9a",
+   "group": "repair",
+   "pr": 49516,
+   "time": 1783431209,
+   "title": "[chore][internal/coreinternal] Fix compile error and skip test in strptime_cgo_test.go when using old glibc (#49516)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bb2522a71e9daec66e61c92e0db06524efae3454",
+     "pr": 49485,
+     "hours_before": 17.2,
+     "title": "[internal/coreinternal] Exclude AIX from CGO strptime validation tests (#49485)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "488a12f31790920f8d8974dbbbff98a103450b02",
+   "group": "repair",
+   "pr": 50237,
+   "time": 1786648624,
+   "title": "[chore] [processor/tailsampling] Fix broken test build from shardedProcessor refactor (#50237)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d69fe50d272b0e053d65179faef08524863e3f71",
+     "pr": 48699,
+     "hours_before": 3.5,
+     "title": "[processor/tailsampling] Add num_shards config for parallel event loops (#48699)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "08a60f58fb107a5b8cc68bb2dfdb17eb3209095b",
+   "group": "repair",
+   "pr": 50991,
+   "time": 1789441764,
+   "title": "[testbed] fix gocritic appendCombine lint error in results.go (#50991)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8cb12c5cc6b41ec7c070a8efefa173788e7f0cd5",
+     "pr": 50944,
+     "hours_before": 4.0,
+     "title": "Load tests arm (#50944)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1bee9343debacd7c08d96ea03534ae6b5b780c6c",
+   "group": "repair",
+   "pr": 39265,
+   "time": 1744139895,
+   "title": "[chore] fix linter (#39265)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9dd32d7dc16831a5868b9b756be86e2d3c4a73f",
+     "pr": 39148,
+     "hours_before": 0.7,
+     "title": "[exporter/datadog] Move serializer metric client to beta (#39148)"
+    },
+    {
+     "sha": "dd441d1b0ac02675ea45be34a4d8838a65a4ac3e",
+     "pr": 39192,
+     "hours_before": 27.9,
+     "title": "[chore]: fix staticcheck rules (exporter) (#39192)"
+    },
+    {
+     "sha": "783e949d00c809cb3d332ca2cd570a965248954a",
+     "pr": 39165,
+     "hours_before": 29.0,
+     "title": "[chore][exporter/datadog] try fix linter (#39165)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "b4428fb2b9abfc650c69687350459243ebfbd6e7",
+   "group": "repair",
+   "pr": 51486,
+   "time": 1790285580,
+   "title": "[chore] fix main (#51486)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "78879da8927fd934924c661373156f97c00a7439",
+     "pr": 51464,
+     "hours_before": 1.5,
+     "title": "[pkg/ottl]: move bogdandrutu to emeritus (#51464)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d25e2ed872d46cd5821502e688195f88fe2cf6aa",
+   "group": "repair",
+   "pr": 42360,
+   "time": 1756492079,
+   "title": "[chore] fix linter (#42360)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8888fbfad0cc0b6496b56670669855a105dfb7f2",
+     "pr": 41617,
+     "hours_before": 1.1,
+     "title": "Fix race condition in tail sampling processor (#41617)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b22c4d6e909f81f3f6afdd2c694bdfceb55e0400",
+   "group": "repair",
+   "pr": 43036,
+   "time": 1759107688,
+   "title": "[chore][ci] Fix `scoped-test` build gostestsum step (#43036)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "01af656384d10e274cb0d6e68d712c9034064a51",
+     "pr": 43020,
+     "hours_before": 19.6,
+     "title": "[chore][ci] improve Build gotestsum for Windows (#43020)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2c89a14cb045780982d27ed8a9ece3e2b04feee0",
+   "group": "repair",
+   "pr": 52779,
+   "time": 1793983892,
+   "title": "[exporter/pulsar] Fix FreeBSD builds by updating AthenZ (#52779)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a080eda2be2734342985878e33bf736b6a287b9",
+     "pr": 52812,
+     "hours_before": 5.0,
+     "title": "[chore] Bump klauspost/compress to v1.20.3 (#52812)"
+    },
+    {
+     "sha": "068b1f0b52dc91f53ea71076e1bb771ffdd88518",
+     "pr": 52801,
+     "hours_before": 6.4,
+     "title": "[chore] Update core dependencies (#52801)"
+    },
+    {
+     "sha": "dbcc52ad24548e6bb8eb62e5b37662d9399b9f54",
+     "pr": 52792,
+     "hours_before": 18.8,
+     "title": "[chore] Update core dependencies (#52792)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e2f012de6d31f36a95927bf49de8c2e249fd8ee5",
+   "group": "repair",
+   "pr": 37177,
+   "time": 1736872364,
+   "title": "[chore] fix CI (#37177)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "667e81e28b7da3e50b1338a3becf4aef7aa231e4",
+     "pr": 36912,
+     "hours_before": 21.7,
+     "title": "[exporter/doris] Send json lines to doris rather than json array (#36912)"
+    },
+    {
+     "sha": "2c141764880201532ae4293884e7acb9fb89e54d",
+     "pr": 37173,
+     "hours_before": 22.7,
+     "title": "Revert \"[chore] Use `crosslink tidylist` in `make gotidy` (#37142)\" (#37173)"
+    },
+    {
+     "sha": "bc20ac974f49bd6ef0cb39c69e60dc96dea7f101",
+     "pr": 37142,
+     "hours_before": 25.4,
+     "title": "[chore] Use `crosslink tidylist` in `make gotidy` (#37142)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e56538c1107f18db90c4243f849dbe3bf1a7376c",
+   "group": "repair",
+   "pr": 50447,
+   "time": 1787411533,
+   "title": "[chore] Regenerate `tidylist.txt` to fix go-mod-hygiene on main (#50447)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "963b0508ab9b76052077b9c0b9406de0e0c4aa8c",
+     "pr": 50443,
+     "hours_before": 16.3,
+     "title": "[receiver/simpleprometheus] remove examples package (#50443)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "326f9c56c075e6e9c655dc2ec587bb20ba93177b",
+   "group": "repair",
+   "pr": 50438,
+   "time": 1789681158,
+   "title": "[chore][ci] Fix actionlint CI and enable actionlint on Windows workflows (#50438)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e7beb34a31d206a1aead25401b4ffac39fc3f7d9",
+     "pr": 51165,
+     "hours_before": 1.8,
+     "title": "[chore]: try increasing CI resource utilization (#51165)"
+    },
+    {
+     "sha": "15c0a24b05a6a99f2f9a075cc794e93d85ce6ce8",
+     "pr": 51095,
+     "hours_before": 23.6,
+     "title": "[chore] ensure title of release includes the stable version (#51095)"
+    },
+    {
+     "sha": "0483008dfcb1119165597abd365fd2e017cf0b28",
+     "pr": 51093,
+     "hours_before": 23.8,
+     "title": "[chore] Update core dependencies (#51093)"
+    },
+    {
+     "sha": "aa79517c69693f690b73c0b66bc410e7676ff47a",
+     "pr": 41780,
+     "hours_before": 27.3,
+     "title": "Update module github.com/golangci/golangci-lint/v2 to v2.13.2 (#41780)"
+    },
+    {
+     "sha": "581f85d4a119fc2f52f1cd546dd5c8ea314b36df",
+     "pr": 51005,
+     "hours_before": 35.3,
+     "title": "[chore] Add step to check stability on CI (#51005)"
+    },
+    {
+     "sha": "75c6ba5d9d5a699c487cc6859319e55e9bfa8dcd",
+     "pr": 51011,
+     "hours_before": 42.6,
+     "title": "Update All golang.org/x packages (#51011)"
+    },
+    {
+     "sha": "ed2d8e9adf6c6236de5c51626d9b09bb33f57073",
+     "pr": 51036,
+     "hours_before": 43.8,
+     "title": "Update module mvdan.cc/gofumpt to v0.12.0 (#51036)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "bfb02aa04b2e433bcbb82cfd1384f21ae2d2aa83",
+   "group": "repair",
+   "pr": 38569,
+   "time": 1741750206,
+   "title": "[chore] Fix CI (#38569)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1498c5606ce0559fe9b5bf656e18b513c84d09f8",
+     "pr": 38477,
+     "hours_before": 3.2,
+     "title": "[opampsupervisor] Enable emitting logs via the OTel sdk (#38477)"
+    },
+    {
+     "sha": "1e6931048d2b23e1f422100a34e088f16073f69e",
+     "pr": 38521,
+     "hours_before": 12.4,
+     "title": "Update All golang.org/x packages (#38521)"
+    },
+    {
+     "sha": "a9d8412cbd248a2397bd33a34e1b5d5fdeee2201",
+     "pr": 38497,
+     "hours_before": 33.9,
+     "title": "[chore] bump go version to 1.23.7 (#38497)"
+    },
+    {
+     "sha": "20f36007efd6847ad5c9f6c1c864f79408681186",
+     "pr": 38467,
+     "hours_before": 35.8,
+     "title": "[chore] cache docker images (#38467)"
+    },
+    {
+     "sha": "8522e31660fe9d3093fac71932381525e17315ba",
+     "pr": 38490,
+     "hours_before": 40.5,
+     "title": "[chore] Update core dependencies (#38490)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "dbb4bd456583047ce754156ba3ee277e956c5544",
+   "group": "repair",
+   "pr": 50146,
+   "time": 1786384452,
+   "title": "[chore]: fix main (#50146)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "489a35a76d8825bf018892f6be11856cf7925d6a",
+     "pr": 50094,
+     "hours_before": 0.9,
+     "title": "[pkg/ottl]: test every func's factory (#50094)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2ea82d958cf06b196e80d5513f4a17adb1a36ee2",
+   "group": "repair",
+   "pr": 44417,
+   "time": 1763624846,
+   "title": "[chore] fix compilation (#44417)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6a0b9159b7f0e952903bd5cb9c427b2b4a56ef07",
+     "pr": 42509,
+     "hours_before": 2.9,
+     "title": "[processor/tailsampling] Added bytes_limiting policy type (#42509)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "07a9611f4b814f5f267d33f76f71758f559c1365",
+   "group": "repair",
+   "pr": 40479,
+   "time": 1749033908,
+   "title": "[chore] Fix CI lint issues due to TLSSetting -> TLS field in test (#40479)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0087046281afca6f7607703841fd8cecbc778dae",
+     "pr": 40457,
+     "hours_before": 2.6,
+     "title": "[chore] Add some tests to ensure we send data fast enough (#40457)"
+    },
+    {
+     "sha": "c9e3f1ab8cc431ca4c2970e188d8575706e43df9",
+     "pr": 40452,
+     "hours_before": 11.9,
+     "title": "[chore] Update core dependencies (#40452)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2cd956a8b9f8f6c07c22e6b59cf6fa6c47e4049b",
+   "group": "repair",
+   "pr": 48482,
+   "time": 1779202354,
+   "title": "[chore]: fix build-and-test-experimental running on any label change (#48482)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c19d1c06198d3730f22fa128fa8107a407a835ff",
+     "pr": 48495,
+     "hours_before": 8.8,
+     "title": "Update github-actions deps (#48495)"
+    },
+    {
+     "sha": "bd48afe32bf352ac8009d938d5546e8afd4fc408",
+     "pr": 48426,
+     "hours_before": 24.7,
+     "title": "[chore] more speedups for build-and-test-experimental (#48426)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c413eeb8f0e9b29d1dcf72957d6871e8e92eb147",
+   "group": "repair",
+   "pr": 36913,
+   "time": 1734717342,
+   "title": "[chore] Upgrade golangci and fix lint issues (#36913)",
+   "files": 57,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5af8c701ef426e08b30cb976933fe4256ce51233",
+     "pr": 36908,
+     "hours_before": 8.0,
+     "title": "[chore] Upgrade golangci and fix lint issues (#36908)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "62fa02ae00529049c623b90d807c818b9b5acc59",
+   "group": "repair",
+   "pr": 39300,
+   "time": 1744290751,
+   "title": "[chore] fix lint errors (#39300)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6f8b3ce4a888baeacd01b7cbc1202bb4ea4249e2",
+     "pr": 37508,
+     "hours_before": 7.1,
+     "title": "[receiver/splunkenterprise] 36330 add build info as attribute (#37508)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d1ad7a4ad6343dda1d37421c3a5bb2c8e5b9765f",
+   "group": "repair",
+   "pr": 48830,
+   "time": 1780416057,
+   "title": "[chore][exporter/sentryexporter] fix lint: use t.Context() and strings.SplitSeq (#48830)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3113638f216143f523b57f447728464337ae4903",
+     "pr": null,
+     "hours_before": 1.9,
+     "title": "Merge commit from fork"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "6636fdecd5ff494c49c655b339549d0127492bdd",
+   "group": "revert",
+   "pr": 49942,
+   "time": 1785327058,
+   "title": "Revert \"Update module github.com/sijms/go-ora/v2 to v3\" (#49942)",
+   "files": 8,
+   "target": "4e9c27f8c07b51567e8dc5589e7634a63aa75c01",
+   "same_files": [
+    {
+     "sha": "4e9c27f8c07b51567e8dc5589e7634a63aa75c01",
+     "pr": 49931,
+     "hours_before": 13.8,
+     "title": "Update module github.com/sijms/go-ora/v2 to v3 (#49931)"
+    },
+    {
+     "sha": "0cc708c469545908ad7bb9934c071a627dc3e140",
+     "pr": 49880,
+     "hours_before": 45.3,
+     "title": "chore: update prometheus from v0.312.0 to v0.313.1 (#49880)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f432d531441a2631e46533feec8ede52e96e7e39",
+   "group": "revert",
+   "pr": 39970,
+   "time": 1746793162,
+   "title": "Revert \"Fail workflow when conclusion is failure\" (#39970)",
+   "files": 1,
+   "target": "2dbd38edbaec246385ac417b1dfa95451aea83e1",
+   "same_files": [
+    {
+     "sha": "2dbd38edbaec246385ac417b1dfa95451aea83e1",
+     "pr": 39805,
+     "hours_before": 1.8,
+     "title": "Fail workflow when conclusion is failure (#39805)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "71421d3f289c46c6d106576e5ae891daaad00a8a",
+   "group": "revert",
+   "pr": 46451,
+   "time": 1772067698,
+   "title": "Revert \"[receiver/elasticsearchreceiver] Fix IPv6 endpoint formatting\" (#46451)",
+   "files": 1,
+   "target": "4a9535ff895b113ea99f8dd823091143f46783a9",
+   "same_files": [
+    {
+     "sha": "4a9535ff895b113ea99f8dd823091143f46783a9",
+     "pr": 46090,
+     "hours_before": 14.3,
+     "title": "[receiver/elasticsearchreceiver] Fix IPv6 endpoint formatting (#46090)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2c141764880201532ae4293884e7acb9fb89e54d",
+   "group": "revert",
+   "pr": 37173,
+   "time": 1736790473,
+   "title": "Revert \"[chore] Use `crosslink tidylist` in `make gotidy` (#37142)\" (#37173)",
+   "files": 6,
+   "target": "bc20ac974f49bd6ef0cb39c69e60dc96dea7f101",
+   "same_files": [
+    {
+     "sha": "bc20ac974f49bd6ef0cb39c69e60dc96dea7f101",
+     "pr": 37142,
+     "hours_before": 2.6,
+     "title": "[chore] Use `crosslink tidylist` in `make gotidy` (#37142)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e98fcfef4c01e41e4d5ef2fa119a8a76ce879827",
+   "group": "revert",
+   "pr": 52956,
+   "time": 1794326804,
+   "title": "[chore] Revert \"Update module github.com/snowflakedb/gosnowflake/v2 to v2.4.0\" (#52956)",
+   "files": 4,
+   "target": "9c7ca01c9113d0f650af885ef725973c417cf7db",
+   "same_files": [
+    {
+     "sha": "4f95f7ed1caad18369d44840aa006e07b887244b",
+     "pr": 52933,
+     "hours_before": 0.9,
+     "title": "Update All golang.org/x packages (#52933)"
+    },
+    {
+     "sha": "9c7ca01c9113d0f650af885ef725973c417cf7db",
+     "pr": 52950,
+     "hours_before": 1.4,
+     "title": "Update module github.com/snowflakedb/gosnowflake/v2 to v2.4.0 (#52950)"
+    },
+    {
+     "sha": "2361d259acf54d21927fe2ea425c65f9e0139efd",
+     "pr": 52949,
+     "hours_before": 1.4,
+     "title": "Update module github.com/SAP/go-hdb to v1.21.0 (#52949)"
+    },
+    {
+     "sha": "44782c4d3f5ff743f6809728af2e7ba031fe331b",
+     "pr": 52893,
+     "hours_before": 20.6,
+     "title": "[chore] Merge v1.4.1/v0.165.1 patch into main (#52893)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a778be9a1d775aef5cf8074df3546d7f7e156b04",
+   "group": "revert",
+   "pr": 38230,
+   "time": 1740596147,
+   "title": "Revert \"Add issue generation from fkaly tests for all archs (#38191)\" (#38230)",
+   "files": 3,
+   "target": "d5fdf8154c71b3c8b043ccf2ccbd9ee368e5f94a",
+   "same_files": [
+    {
+     "sha": "d5fdf8154c71b3c8b043ccf2ccbd9ee368e5f94a",
+     "pr": 38191,
+     "hours_before": 9.3,
+     "title": "Add issue generation from fkaly tests for all archs (#38191)"
+    },
+    {
+     "sha": "78602dcfd39410b51d8493ddc7c4b50cf2a5ca4f",
+     "pr": 37498,
+     "hours_before": 30.0,
+     "title": "[chore][githubgen] remove deprecated code (#37498)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6b9b4ad05d8457ffdf9b1b418c0217c3858ab049",
+   "group": "revert",
+   "pr": 51477,
+   "time": 1790269605,
+   "title": "[chore] revert runner to macos-latest (#51477)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7e897a89a512b5e87a555449195fcbb01c9d3a8b",
+     "pr": 51472,
+     "hours_before": 0.7,
+     "title": "[chore] try to fix codeql workflow (#51472)"
+    },
+    {
+     "sha": "3300611ba6c03cd95aad34c6280a99832f24a2b3",
+     "pr": 51455,
+     "hours_before": 19.4,
+     "title": "[chore] set max ram for codeql (#51455)"
+    },
+    {
+     "sha": "f757febf7f3b6da0b1c65911511865458ea2588d",
+     "pr": 51447,
+     "hours_before": 20.9,
+     "title": "[chore] dont use ubuntu-latest just yet (#51447)"
+    },
+    {
+     "sha": "8b5ce9795ea89072eb51703505f7e7b4577ac7ba",
+     "pr": 51440,
+     "hours_before": 23.0,
+     "title": "[chore] update runners for codeql (#51440)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5",
+   "group": "revert",
+   "pr": 38254,
+   "time": 1740687928,
+   "title": "Revert \"[exporter/elasticsearch] use validation for batcher\" (#38254)",
+   "files": 4,
+   "target": "20a49b7d9a3771ddce731f375d5f6d60690cb722",
+   "same_files": [
+    {
+     "sha": "20a49b7d9a3771ddce731f375d5f6d60690cb722",
+     "pr": 38072,
+     "hours_before": 3.5,
+     "title": "[exporter/elasticsearch] use validation for batcher (#38072)"
+    },
+    {
+     "sha": "b4ee7bee77c8fcbf36f6a92bd430ada982262fca",
+     "pr": 38214,
+     "hours_before": 25.5,
+     "title": "[chore] Update otelcol core dependency (#38214)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8ef1f0a5435b01bb91f9e19237838f5d62b6d0c1",
+   "group": "revert",
+   "pr": 38758,
+   "time": 1742326730,
+   "title": "Revert \"fix(deps): update module github.com/elastic/go-docappender/v2 to v2.7.0\" (#38758)",
+   "files": 4,
+   "target": "db0376be8c894f71de44cec33fd7b16ce865a6a9",
+   "same_files": [
+    {
+     "sha": "db0376be8c894f71de44cec33fd7b16ce865a6a9",
+     "pr": 38743,
+     "hours_before": 2.1,
+     "title": "fix(deps): update module github.com/elastic/go-docappender/v2 to v2.7.0 (#38743)"
+    },
+    {
+     "sha": "6952957ae44b267152e9d1d77d89c489751ebb4f",
+     "pr": 38734,
+     "hours_before": 5.1,
+     "title": "fix(deps): update module github.com/expr-lang/expr to v1.17.1 (#38734)"
+    },
+    {
+     "sha": "1c0b7c2f4528a612c4ecfde7017b6b891037f101",
+     "pr": 38701,
+     "hours_before": 13.2,
+     "title": "fix(deps): update module github.com/alecthomas/participle/v2 to v2.1.2 (#38701)"
+    },
+    {
+     "sha": "4b29766cfde3a0eea46439707167084bfc48bad1",
+     "pr": 38699,
+     "hours_before": 17.8,
+     "title": "[chore] upgrade github.com/expr-lang/expr in all modules (#38699)"
+    },
+    {
+     "sha": "0864c8a17b0a9f4d3f2db3ad397795e24342b9a3",
+     "pr": 38696,
+     "hours_before": 18.8,
+     "title": "[chore] Prepare release 0.122.0 (#38696)"
+    },
+    {
+     "sha": "a698e5a4deb5be66ee803effb1621efc81b32f47",
+     "pr": 38685,
+     "hours_before": 23.5,
+     "title": "[chore] Update core dependencies (#38685)"
+    },
+    {
+     "sha": "854101c1416b39e88fa14dba39200816eb977e9d",
+     "pr": 38655,
+     "hours_before": 43.6,
+     "title": "[receiver/jaeger] Remove dependency on jaeger/cmd/agent (#38655)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "a151d166411c4e6e83324fff117d6fd49db751e8",
+   "group": "revert",
+   "pr": 37409,
+   "time": 1737547010,
+   "title": "[chore] Revert the switch over githubgen to the one built with our tools (#37409)",
+   "files": 5,
+   "target": "fafdfddc7e08eef3a514b0ae99337160c187fd62",
+   "same_files": [
+    {
+     "sha": "fafdfddc7e08eef3a514b0ae99337160c187fd62",
+     "pr": 37397,
+     "hours_before": 11.6,
+     "title": "[chore] switch over githubgen to the one built with our tools (#37397)"
+    },
+    {
+     "sha": "241fa790e1fb2b6287ea4091d0494b4f1d7c286a",
+     "pr": 37394,
+     "hours_before": 13.1,
+     "title": "[chore] Update otel core dep (#37394)"
+    },
+    {
+     "sha": "f0c5bb5bac63056954a5387222a776a85696c9c0",
+     "pr": 37381,
+     "hours_before": 17.7,
+     "title": "[chore] update core dep to latest (#37381)"
+    },
+    {
+     "sha": "69d555d35be8191588f515167b04874a329b4d0c",
+     "pr": 37344,
+     "hours_before": 41.9,
+     "title": "Update to latest core (#37344)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "453ac81ca3dff9c82a2d52d335546b95b28bb99d",
+   "group": "revert",
+   "pr": 41403,
+   "time": 1752840443,
+   "title": "Revert \"Add minimum token permissions for all github workflow files\" (#41403)",
+   "files": 16,
+   "target": "25e06c3fbe918c50c95b10fccbc9afe7b3d174cc",
+   "same_files": [
+    {
+     "sha": "cfd3cee921cae5b7bca97329f1c4f7df8d0c56cc",
+     "pr": 41360,
+     "hours_before": 23.4,
+     "title": "[chore] Only label issues and ping code owners for PRs that are ready to review (#41360)"
+    },
+    {
+     "sha": "25e06c3fbe918c50c95b10fccbc9afe7b3d174cc",
+     "pr": 41011,
+     "hours_before": 37.1,
+     "title": "Add minimum token permissions for all github workflow files (#41011)"
+    },
+    {
+     "sha": "dbbefbb53f9b2de8eb67feec0c668690278961d6",
+     "pr": 41337,
+     "hours_before": 46.7,
+     "title": "[chore] Set more reasonable update-otel retry parameters (#41337)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "af8fc66c74ddd10f30b56bed025a01f79e3768a3",
+   "group": "revert",
+   "pr": 49560,
+   "time": 1783536735,
+   "title": "[chore][govuln] revert to oldstable (#49560)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "95421a5d9db8481a59786e216e0f876ad9a1c522",
+     "pr": 49526,
+     "hours_before": 11.3,
+     "title": "[chore] Disable git auto maintenance on CI to avoid race conditions (#49526)"
+    },
+    {
+     "sha": "a9a6b06b0564fb0d3e1aff2cb26b6d7d5b57ef10",
+     "pr": 49488,
+     "hours_before": 40.6,
+     "title": "Update github-actions deps (#49488)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bf85ce170c83240bf6dfdfd54689afcc2d59221a",
+   "group": "revert",
+   "pr": 51321,
+   "time": 1790003902,
+   "title": "[chore] Revert \"[receiver/active_directory_ds] Update the units of the active_directory_ds receiver to singular form\" (#51321)",
+   "files": 5,
+   "target": "9918f9e296b23d131168777d4b57cac836e5dd12",
+   "same_files": [
+    {
+     "sha": "9918f9e296b23d131168777d4b57cac836e5dd12",
+     "pr": 51264,
+     "hours_before": 16.7,
+     "title": "[receiver/active_directory_ds] Update the units of the active_directory_ds receiver to singular form (#51264)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b355c1b032885244dde1875927493faed48bfdb0",
+   "group": "revert",
+   "pr": 43021,
+   "time": 1758931255,
+   "title": "[chore ]Revert \"[chore] Fix `make generate` on Windows (#42918)\" (#43021)",
+   "files": 1,
+   "target": "3651cff09653d78f72d31380afac73728712d26c",
+   "same_files": [
+    {
+     "sha": "3651cff09653d78f72d31380afac73728712d26c",
+     "pr": 42918,
+     "hours_before": 4.5,
+     "title": "[chore] Fix `make generate` on Windows (#42918)"
+    },
+    {
+     "sha": "0556c42251398f7018ebfab52a90962ed1267569",
+     "pr": 42920,
+     "hours_before": 11.2,
+     "title": "[chore] Prepare `Makefile.Common` to be used in Windows ARM (#42920)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9f84a6c92c0e28c7f2be4e925d2ef05e800076fc",
+   "group": "revert",
+   "pr": 43529,
+   "time": 1760443593,
+   "title": "Revert \"[chore] add pull-request write permission to issuegenerator workflow\" (#43529)",
+   "files": 3,
+   "target": "2ffb68291b4c6618347a9ae1de0f61c9ef3d9625",
+   "same_files": [
+    {
+     "sha": "2ffb68291b4c6618347a9ae1de0f61c9ef3d9625",
+     "pr": 43500,
+     "hours_before": 3.8,
+     "title": "[chore] add pull-request write permission to issuegenerator workflow (#43500)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9788775639ac1ac541bf37ecdfab39e759cedcfb",
+   "group": "revert",
+   "pr": 42592,
+   "time": 1757420382,
+   "title": "Revert \"fix(deps): update module github.com/prometheus/client_golang to v1.23.2\" (#42592)",
+   "files": 24,
+   "target": "b9fb4f12fc8a22c8349033b6cea49a987e521c7f",
+   "same_files": [
+    {
+     "sha": "b9fb4f12fc8a22c8349033b6cea49a987e521c7f",
+     "pr": 42579,
+     "hours_before": 0.5,
+     "title": "fix(deps): update module github.com/prometheus/client_golang to v1.23.2 (#42579)"
+    },
+    {
+     "sha": "05252e1dd68c1adbe3cfcf343a1c444a433a162a",
+     "pr": 42564,
+     "hours_before": 16.5,
+     "title": "[chore] Prepare release 0.135.0 (#42564)"
+    },
+    {
+     "sha": "9901cf852a3416c1a073d1e3c2042528269560b4",
+     "pr": 42559,
+     "hours_before": 21.7,
+     "title": "[chore] Update core dependencies (#42559)"
+    },
+    {
+     "sha": "527dec92d3f07cddcfde6d942c2ef0097906718c",
+     "pr": 42553,
+     "hours_before": 23.5,
+     "title": "Fix datadogexporter integration test (#42553)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "67d9485fbc832f5fc2afcc299e60a6bf876538d1",
+   "group": "revert",
+   "pr": 52897,
+   "time": 1794258933,
+   "title": "Revert \"[chore] update go-systemd dep to go-systemd/v22\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "817fe19a61cf04b27fc7d1e9128fc1b3bea7d047",
+     "pr": 52849,
+     "hours_before": 46.1,
+     "title": "[chore] update go-systemd dep to go-systemd/v22 (#52849)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b7307b97abdd4814a9f0afc5ab4e742ac634a99",
+   "group": "revert",
+   "pr": 44512,
+   "time": 1765446809,
+   "title": "[receiver/k8sobjects] revert standby mode behavior on leader election loss  (#44512)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7b200dcf956f40b761d94449dd5d54b5470ef0b1",
+     "pr": 44876,
+     "hours_before": 1.4,
+     "title": "[chore] refactor to use new k8sleaderelectortest  package (#44876)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bdf034a13dea978fb907e8d569d5dc90c36c4946",
+   "group": "revert",
+   "pr": 38231,
+   "time": 1740596132,
+   "title": "Revert \"Introduce issuegenerator to open issues when tests fail on main (#38177)\" (#38231)",
+   "files": 1,
+   "target": "b072b17b4871d7403f746f621eb1ae6f1537d901",
+   "same_files": [
+    {
+     "sha": "201c8db91defe696650252928427d2e29c003185",
+     "pr": 38189,
+     "hours_before": 23.9,
+     "title": "[chore] Remove parallelism to fix race condition (#38189)"
+    },
+    {
+     "sha": "b072b17b4871d7403f746f621eb1ae6f1537d901",
+     "pr": 38177,
+     "hours_before": 28.1,
+     "title": "Introduce issuegenerator to open issues when tests fail on main (#38177)"
+    },
+    {
+     "sha": "78602dcfd39410b51d8493ddc7c4b50cf2a5ca4f",
+     "pr": 37498,
+     "hours_before": 30.0,
+     "title": "[chore][githubgen] remove deprecated code (#37498)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7ae7e0159823b630b406ab635473394f5676cdf6",
+   "group": "revert",
+   "pr": 48184,
+   "time": 1778115141,
+   "title": "[chore] Revert \"Bump github.com/apache/thrift from 0.22.0 to 0.23.0 in /receiver/zipkinreceiver (#48177) (#48184)",
+   "files": 2,
+   "target": "f04e453288c3a08d81995e3b74386947ad63fcb3",
+   "same_files": [
+    {
+     "sha": "f04e453288c3a08d81995e3b74386947ad63fcb3",
+     "pr": 48177,
+     "hours_before": 1.6,
+     "title": "Bump github.com/apache/thrift from 0.22.0 to 0.23.0 in /receiver/zipkinreceiver (#48177)"
+    },
+    {
+     "sha": "c20e91e77c7672c7fff69915afc761e288e854ec",
+     "pr": 48142,
+     "hours_before": 36.2,
+     "title": "Update module google.golang.org/grpc to v1.81.0 (#48142)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "89c963b4b39c06720d90c9704ea8e4ae1e292ca8",
+   "group": "revert",
+   "pr": 41868,
+   "time": 1754662968,
+   "title": "Revert \"[chore] checkout depth depending if the PR is a chore\" (#41868)",
+   "files": 1,
+   "target": "86fafeed5610519ae45b280d39025fb4fc22ddeb",
+   "same_files": [
+    {
+     "sha": "86fafeed5610519ae45b280d39025fb4fc22ddeb",
+     "pr": 41849,
+     "hours_before": 16.2,
+     "title": "[chore] checkout depth depending if the PR is a chore (#41849)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ab8eafd2df685a03497d69af0512d92b8b4f2dc2",
+   "group": "revert",
+   "pr": 39554,
+   "time": 1745343812,
+   "title": "Revert \"[chore] do not fetch the whole repository when running CI\" (#39554)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bb25a7747bcdb1c9de88402e8639c0311cc4e3f1",
+     "pr": 38756,
+     "hours_before": 18.4,
+     "title": "[chore] do not fetch the whole repository when running CI (#38756)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a4fc560e731c2d1dfee37dea75d8d480b66c2605",
+   "group": "revert",
+   "pr": 47880,
+   "time": 1777014068,
+   "title": "Revert \"[exporter/sumologic] Make batching as default for sumologic exporter (#47824)\" (#47880)",
+   "files": 4,
+   "target": "769f3406f371f7274f163668fc3b0d0b32fd7744",
+   "same_files": [
+    {
+     "sha": "769f3406f371f7274f163668fc3b0d0b32fd7744",
+     "pr": 47824,
+     "hours_before": 30.2,
+     "title": "[exporter/sumologic] Make batching as default for sumologic exporter (#47824)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7361ada90dc1a8767537db1707fc9f9a4c0071b3",
+   "group": "revert",
+   "pr": 43193,
+   "time": 1759856471,
+   "title": "Revert \"Standardize changelog component list\" (#43193)",
+   "files": 9,
+   "target": "3f1be7c2ba99a01e500a32097da1cfef5154ff18",
+   "same_files": [
+    {
+     "sha": "3f1be7c2ba99a01e500a32097da1cfef5154ff18",
+     "pr": 43179,
+     "hours_before": 1.9,
+     "title": "Standardize changelog component list (#43179)"
+    },
+    {
+     "sha": "3c7140f33c332d153a2135daffbc6709b05b07cf",
+     "pr": 43150,
+     "hours_before": 4.8,
+     "title": "[connector/signaltometrics]Drop collector service name and namespace from metrics (#43150)"
+    },
+    {
+     "sha": "d05e40f7071586e7d72530b28a84f0375862667a",
+     "pr": 42631,
+     "hours_before": 10.7,
+     "title": "Add splunk.license.expiration.seconds_remaining Metric for splunkenterprisereceiver (#42631)"
+    },
+    {
+     "sha": "2479f240b109995ebb028cc75dacf508d441b2b6",
+     "pr": 41973,
+     "hours_before": 10.9,
+     "title": "[processor/resourcedetection] support openstack nova into resourcedetection processor (#41973)"
+    },
+    {
+     "sha": "1196e833994ec17d126eadf2ff941d8754032378",
+     "pr": 43162,
+     "hours_before": 11.3,
+     "title": "Update github-actions deps (#43162)"
+    },
+    {
+     "sha": "218cf2346c7e8938b696af130ccb74a8299dd5af",
+     "pr": 42059,
+     "hours_before": 11.4,
+     "title": "[processor/resourcedetection] support azure availability zone (#42059)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "c2f509a0bd08702f7f8467e950d67c7e9f3399e6",
+   "group": "revert",
+   "pr": 47915,
+   "time": 1777059914,
+   "title": "Revert \"[chore] add aarvee11 to allowlist\" (#47915)",
+   "files": 1,
+   "target": "a039d38c2e053817bbde4217c68fbb9e621631e8",
+   "same_files": [
+    {
+     "sha": "a039d38c2e053817bbde4217c68fbb9e621631e8",
+     "pr": 47897,
+     "hours_before": 4.4,
+     "title": "[chore] add aarvee11 to allowlist (#47897)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}
