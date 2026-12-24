@@ -26,8 +26,11 @@
 //! file ([`tail`]), which is never split off. [`unsafe_to_fold`] finds those
 //! places, and the line merge decides the file.
 
-use super::{MergeOutcome, MergeReport, Sources, CLASS_END, HEADER, TRAILER};
+use super::{
+    FallbackReason, MergeOutcome, MergeReport, MergeStrategy, Sources, CLASS_END, HEADER, TRAILER,
+};
 use crate::line::{diff_hunks, DiffAlgorithm, MergeOptions};
+use crate::provenance::Trace;
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -616,12 +619,14 @@ impl<'a> Moves<'a> {
 
 /// `r`, or the whole file as a conflict when `r` is clean but [`misplaced`]
 /// something: git's line merges can both be wrong there, so no clean text is
-/// left to take.
+/// left to take. The refusal is reported as a line fallback, and `trace` is
+/// emptied: what it says of each entity is about the refused text.
 #[cfg_attr(not(test), expect(dead_code, reason = "merge.rs does not call it yet"))]
 pub(super) fn refuse_misplaced(
     lang: Language,
     src: Sources,
     opts: &MergeOptions,
+    trace: Option<&mut Trace>,
     r: MergeReport,
 ) -> MergeReport {
     let Sources { base, ours, theirs } = src;
@@ -634,13 +639,27 @@ pub(super) fn refuse_misplaced(
     if !wrong {
         return r;
     }
+    if let Some(trace) = trace {
+        trace.entities.clear();
+    }
+    let strategy = match r.strategy {
+        MergeStrategy::Line(_) => r.strategy,
+        _ => MergeStrategy::Line(FallbackReason::Ambiguous),
+    };
+    let lm = super::line_merge(base, ours, theirs, opts);
+    let line_conflicts = Some(lm.conflicts);
+    let git_clean = super::git_clean(lm, base, ours, theirs, opts).is_some();
     let whole = super::whole_file_conflict(base, ours, theirs, opts);
     MergeReport {
         outcome: MergeOutcome::Conflict {
             merged: whole.text,
             conflicts: whole.conflicts,
         },
-        refused_clean: true,
+        strategy,
+        entities: None,
+        import_sets: 0,
+        line_conflicts,
+        refused_clean: git_clean && r.breaks == 0,
         ..r
     }
 }
@@ -1309,6 +1328,7 @@ mod tests {
 mod merge_tests {
     use crate::line::{merge_lines_with_options, DiffAlgorithm};
     use crate::merge::{merge_files_report, FallbackReason, MergeReport, MergeStrategy};
+    use crate::provenance::Trace;
     use crate::{MergeOptions, MergeOutcome};
     use std::path::Path;
 
@@ -1800,6 +1820,17 @@ mod merge_tests {
         assert!(!super::misplaced([&b, "", ""], "", openers));
     }
 
+    /// The trace of a clean entity merge.
+    fn traced(path: &str) -> Trace {
+        let [b, o, t] = ["a b", "a o b", "a b t"].map(|v| file(path, v));
+        let mut trace = Trace::default();
+        let opts = crate::MergeOptions::default();
+        crate::merge::merge_files_traced(Path::new(path), &b, &o, &t, &opts, Some(&mut trace))
+            .expect("merges");
+        assert!(!trace.entities.is_empty(), "{path}");
+        trace
+    }
+
     #[test]
     fn refuse_misplaced_turns_a_wrong_clean_merge_into_a_conflict() {
         let opts = crate::line::MergeOptions::default();
@@ -1807,16 +1838,37 @@ mod merge_tests {
             let lang = crate::Language::from_path(Path::new(path)).expect("known");
             for case in MISPLACED {
                 let [b, o, t, wrong] = case.map(|v| look_alike_file(path, v));
-                assert_eq!(git(DiffAlgorithm::Histogram, [&b, &o, &t]), Some(wrong));
+                assert_eq!(
+                    git(DiffAlgorithm::Histogram, [&b, &o, &t]),
+                    Some(wrong.clone())
+                );
                 for (o, t) in [(&o, &t), (&t, &o)] {
                     let src = super::Sources {
                         base: &b,
                         ours: o,
                         theirs: t,
                     };
-                    let r = super::refuse_misplaced(lang, src, &opts, report(path, &b, o, t));
-                    assert!(r.outcome.conflicts() > 0, "{path}: {r:?}");
-                    assert!(r.refused_clean, "{path}: {r:?}");
+                    // Whichever path gave the text, the report and the trace
+                    // say nothing of a clean entity merge.
+                    let reason = FallbackReason::EntityConflict;
+                    for (strategy, want) in [
+                        (MergeStrategy::Line(reason), reason),
+                        (MergeStrategy::GitIdentical, FallbackReason::Ambiguous),
+                        (MergeStrategy::Entity, FallbackReason::Ambiguous),
+                    ] {
+                        let clean = MergeReport {
+                            outcome: MergeOutcome::Clean(wrong.clone()),
+                            strategy,
+                            ..report(path, &b, &b, t)
+                        };
+                        let mut trace = traced(path);
+                        let r = super::refuse_misplaced(lang, src, &opts, Some(&mut trace), clean);
+                        assert!(r.outcome.conflicts() > 0, "{path}: {r:?}");
+                        assert!(r.refused_clean, "{path}: {r:?}");
+                        assert_eq!(r.strategy, MergeStrategy::Line(want), "{path}");
+                        assert_eq!(r.entities, None, "{path}");
+                        assert!(trace.entities.is_empty(), "{path}: {trace:?}");
+                    }
                 }
             }
             // A right clean merge is left alone.
@@ -1828,7 +1880,10 @@ mod merge_tests {
             };
             let r = report(path, &b, &o, &t);
             assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{path}: {r:?}");
-            assert_eq!(super::refuse_misplaced(lang, src, &opts, r.clone()), r);
+            let mut trace = traced(path);
+            let kept = super::refuse_misplaced(lang, src, &opts, Some(&mut trace), r.clone());
+            assert_eq!(kept, r);
+            assert_eq!(trace, traced(path), "{path}: the trace stays");
         }
     }
 
