@@ -8,9 +8,11 @@
 //!
 //! The rule: a `*requirements*.txt`, a `requirements/*.txt` or the
 //! `[project] dependencies` of a `pyproject.toml` lists the package in base
-//! and on one side, but not on the other side nor in the merged result; and a
+//! and on one side, but not on the other side nor in the merged result; a
 //! Python file in the manifest's directory or below keeps an import of it
-//! that the first side added at the top level of the module. The finding is a
+//! that the first side added at the top level of the module; and another file
+//! there shows that the removing side stopped using the package: it imported
+//! it in base and no longer does on that side. The finding is a
 //! [`FindingKind::BrokenReference`] to the import name.
 //!
 //! A miss is better than a false alarm, so the check says nothing when
@@ -18,6 +20,8 @@
 //! - the import name is not the distribution name, short of a small table
 //!   ([`IMPORT_NAMES`]), or is a standard library module;
 //! - the import is lazy, relative, or inside a `try` or an `if`;
+//! - no file of the merge shows that the removing side stopped importing the
+//!   package, as when a cleanup drops a requirement another package installs;
 //! - the removing side still imports the package in a file of the merge: it
 //!   was broken before, or gets the package through another one;
 //! - a dependency file, of the merge or unchanged under a usual name, still
@@ -28,14 +32,16 @@
 //! Known limit: [`RepoFiles`] can't list the Python files of a repository, so
 //! an unchanged dependency file or module under a name or directory that is
 //! not a usual one ([`wanted`]) is not seen, and the import is reported anyway.
-//! So is one an unchanged file of the removing side already had.
+//! So is one when the removing side drops the import in one file while an
+//! unchanged file still has it.
 //!
 //! A package that another listed one pulls in without naming it (`numpy`
 //! through `pandas`) can't be seen from here.
 //!
 //! Cost: the manifests both versions of which differ are read as text. Only
 //! when one of them lost a package is a source file's tree walked, and only
-//! when a new import of it is left are unchanged files read, in one call.
+//! when a new import of it is left, and a dropped one, are unchanged files
+//! read, in one call.
 
 use super::{mentions, walk, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide};
 use super::{RepoFiles, BASE, MAX_FILE_BYTES, MERGED};
@@ -699,6 +705,34 @@ fn new_import<'a, 'l>(f: &FileAnalysis<'a>, lost: &'l Lost<'l>) -> Option<Candid
     })
 }
 
+/// Whether version `v` of `f` imports `module` anywhere, lazily too; `None`
+/// when it mentions the name but can't be read.
+fn imports(f: &FileAnalysis, v: usize, module: &str) -> Option<bool> {
+    let src = f.src[v];
+    if !mentions(src, module) {
+        return Some(false);
+    }
+    let tree = f.tree(v).filter(|_| f.tree_ok(v))?;
+    let mut found = false;
+    walk(&tree, |node| {
+        imported_modules(node, src, |m| found |= m == module);
+    });
+    Some(found)
+}
+
+/// Whether a Python file the manifest is for imported `module` in base and
+/// surely no longer does on the removing side.
+fn stopped_importing(analyses: &[FileAnalysis], lost: &Lost, module: &str) -> bool {
+    let v = lost.remover.version();
+    analyses.iter().any(|f| {
+        f.lang == Language::Python
+            && f.path.is_some_and(|p| is_under(p, lost.dir))
+            && f.src[v] != f.src[BASE]
+            && imports(f, v, module) == Some(false)
+            && imports(f, BASE, module) == Some(true)
+    })
+}
+
 /// Whether `side` still imports `module` anywhere in a file of the merge, or
 /// may: a file that can't be read counts when it mentions the name.
 fn still_imports(
@@ -719,20 +753,9 @@ fn still_imports(
     });
     let v = side.version();
     unread
-        || analyses.iter().any(|f| {
-            let src = f.src[v];
-            if f.lang != Language::Python || !mentions(src, module) {
-                return false;
-            }
-            let Some(tree) = f.tree(v).filter(|_| f.tree_ok(v)) else {
-                return true;
-            };
-            let mut found = false;
-            walk(&tree, |node| {
-                imported_modules(node, src, |m| found |= m == module);
-            });
-            found
-        })
+        || analyses
+            .iter()
+            .any(|f| f.lang == Language::Python && imports(f, v, module) != Some(false))
 }
 
 /// What one or more dependency files list.
@@ -916,6 +939,7 @@ pub(super) fn removed_requirements(
     }
     candidates.retain(|c| {
         !files.iter().any(|f| is_module_path(f.path, &c.import))
+            && stopped_importing(analyses, c.lost, &c.import)
             && !still_imports(files, analyses, c.lost.remover, &c.import)
     });
     if candidates.is_empty() {
