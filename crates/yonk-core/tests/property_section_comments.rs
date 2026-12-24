@@ -287,6 +287,42 @@ fn cases() -> impl Strategy<Value = Case> {
     })
 }
 
+/// Cases around two adjacent comments with the same first line: ours adds a
+/// definition between them, theirs adds one before both and deletes or edits
+/// a definition after them, and each side may do one thing more. Myers often
+/// pairs the first comment with the second and puts ours' addition above
+/// both, a clean merge only the histogram check in `contested_line_report`
+/// (`merge.rs`) stops. [`cases`] gets there about once in 2000 cases.
+fn twin_comments() -> impl Strategy<Value = Case> {
+    let defs = || prop::collection::vec(any::<bool>(), 1..3);
+    let base = (defs(), 0..TITLES.len(), any::<[bool; 2]>(), defs());
+    let extra = || prop::option::of(op());
+    let kinds = any::<[bool; 2]>();
+    let ops = (kinds, 0usize..2, any::<bool>(), extra(), extra());
+    (any::<bool>(), base, ops).prop_map(|(import, base, ops)| {
+        let (before, title, two, after) = base;
+        let ([o, t], at, delete, more_ours, more_theirs) = ops;
+        let def = |(n, constant): (usize, &bool)| Item::def(&format!("b{n}"), *constant);
+        let mut base: Vec<_> = before.iter().chain(&after).enumerate().map(def).collect();
+        let twins = [("c0", two[0]), ("c1", two[1])].map(|(id, two)| Item::comment(id, title, two));
+        base.splice(before.len()..before.len(), twins);
+        let below = before.len() + 2 + at % after.len();
+        let change = if delete { Op::Delete(below) } else { Op::Edit(below) };
+        let ours: Vec<_> = [Op::Beside(0, true, o)].into_iter().chain(more_ours).collect();
+        let theirs = [Op::Beside(0, false, t), change];
+        let theirs: Vec<_> = theirs.into_iter().chain(more_theirs).collect();
+        let sides = [
+            Side::apply(&base, &ours, 'o', false),
+            Side::apply(&base, &theirs, 't', false),
+        ];
+        Case {
+            import,
+            base,
+            sides,
+        }
+    })
+}
+
 /// Whether `side` purely deleted base comment `at`: it sits between two
 /// definitions that are unchanged and now adjacent (`comments::stable`).
 fn pure_delete(base: &[Item], side: &Side, at: usize) -> bool {
@@ -734,8 +770,8 @@ proptest! {
     }
 
     #[test]
-    fn clean_keeps_comments_and_definitions(case in cases()) {
-        for path in PATHS {
+    fn clean_keeps_comments_and_definitions(case in cases(), twins in twin_comments()) {
+        for (case, path) in [&case, &twins].into_iter().flat_map(|c| PATHS.map(|p| (c, p))) {
             let files = case.files(path);
             let [b, o, t] = &files;
             identities(path, b, o);
@@ -746,7 +782,7 @@ proptest! {
             let swapped = [b, t, o].map(String::clone);
             for (files, merged) in [(&files, left), (&swapped, right)] {
                 let Some(merged) = merged else { continue };
-                if let Err(why) = check(path, &case, files, &merged) {
+                if let Err(why) = check(path, case, files, &merged) {
                     prop_assert!(false, "{path}: {why}\nbase {b:?}\nours {o:?}\ntheirs {t:?}\nmerged {merged:?}");
                 }
             }
@@ -992,6 +1028,27 @@ fn generator_reaches_the_split() {
         let [b, o, t] = delete_and_insert(path, false, &items, 1, true, false);
         assert!(merge(path, &b, &o, &t).is_some(), "{path}");
     }
+}
+
+/// [`twin_comments`] gives enough files that Myers merges cleanly into a text
+/// [`check`] refuses that `clean_keeps_comments_and_definitions` fails if
+/// `contested_line_report` takes Myers' word for it.
+#[test]
+fn generator_reaches_the_histogram_check() {
+    let mut runner = TestRunner::new(config());
+    let strategy = twin_comments();
+    let wrong = (0..256)
+        .map(|_| strategy.new_tree(&mut runner).unwrap().current())
+        .filter(|case| {
+            PATHS.into_iter().any(|path| {
+                let files = case.files(path);
+                let myers = git_clean(&files, line::DiffAlgorithm::Myers);
+                myers.is_some_and(|m| check(path, case, &files, &m).is_err())
+            })
+        })
+        .count();
+    // About 30, most of them TypeScript.
+    assert!(wrong >= 10, "only {wrong} wrong Myers merges");
 }
 
 /// Cases that drop the split while both sides add an item: how a comment

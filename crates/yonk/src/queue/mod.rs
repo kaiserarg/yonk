@@ -24,6 +24,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
+use yonk_core::checks::FindingKind;
 use yonk_core::queue::engine::{self, apply, Entry, Event, Options, Outcome, Step};
 use yonk_core::queue::git::{self, Check, Git, GitBackend};
 use yonk_core::queue::{state, Error};
@@ -98,7 +99,7 @@ pub enum QueueCmd {
         /// Run one step only.
         #[arg(long)]
         once: bool,
-        /// Eject PRs that `yonk check` reports semantic findings for.
+        /// Eject PRs that `yonk check` finds would break main.
         #[arg(long)]
         strict_check: bool,
     },
@@ -240,14 +241,21 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
     }
 }
 
-/// The `--strict-check` hook: reject a PR that `yonk check` has findings for.
+/// The `--strict-check` hook: reject a PR that `yonk check` says breaks main.
+/// A both-edited note is no break: it asks for a review, and two changes to
+/// one function are common when many PRs land. The tests decide on those.
 fn semantic_check() -> Check {
     Box::new(|repo, tip, head| {
         let report = crate::check_cmd::check_refs(repo, tip, head).map_err(Error::other)?;
-        Ok(report.findings.first().map(|first| {
+        let breaks: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|l| l.finding.kind != FindingKind::BothEdited)
+            .collect();
+        Ok(breaks.first().map(|first| {
             format!(
                 "yonk check: {} finding(s), first: {}",
-                report.findings.len(),
+                breaks.len(),
                 first.finding.message
             )
         }))
