@@ -223,7 +223,7 @@ why = "names the second err := in the test function, which declares nothing new"
 merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
 pr = 2
 verdict = "right"
-why = "git itself leaves 43 files in conflict when this head is merged into main, so it could not land as it was; yonk rejects it for a conflict too, in 38 of those files"
+why = "git itself leaves 43 files in conflict when this head is merged into main, so it could not land as it was; yonk rejects it for a conflict too, in 41 of those files"
 
 [[surprise]]
 what = "Four wrong broken-reference findings next to the two right ones: disabled (a JSX attribute), name and slug (keys of other objects) count as uses of deleted things of the same name"
