@@ -220,7 +220,7 @@ fn uses_are_found_in_any_file_of_the_package() {
         &format!("{GENERIC}{PAD}"),
         &format!("{PLAIN}{PAD}\nfunc use(s Set) {{}}\n"),
     );
-    found("one file", &[one_file.clone()], &["a/a.go"]);
+    found("one file", std::slice::from_ref(&one_file), &["a/a.go"]);
     let at_root = File {
         path: "a.go",
         ..one_file
