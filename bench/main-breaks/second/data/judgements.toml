@@ -3,6 +3,15 @@
 
 [[finding]]
 repo = "langfuse/langfuse"
+merge = "2ba080996b359a2c0aae98bde334b5c8c3e2f1e6"
+index = 0
+kind = "broken-reference"
+symbol = "values"
+verdict = "wrong"
+reason = "values is a key of the test file's own type; what was deleted is a member of an interface in a chart's story"
+
+[[finding]]
+repo = "langfuse/langfuse"
 merge = "f0cf0ce774e3e4f35405e8cd6910652c33afc115"
 index = 0
 kind = "both-edited"
@@ -120,15 +129,6 @@ reason = "one side changed the columns of a table, the other added a new key"
 
 [[finding]]
 repo = "getsentry/sentry"
-merge = "611e810134a09a1d367a945b65df8a7077f72492"
-index = 0
-kind = "broken-reference"
-symbol = "render"
-verdict = "wrong"
-reason = "the file still imports render from the test library"
-
-[[finding]]
-repo = "getsentry/sentry"
 merge = "c0bf011011897d29b6ee7074a96212a6e4c09f9d"
 index = 0
 kind = "both-edited"
@@ -143,7 +143,7 @@ index = 0
 kind = "broken-reference"
 symbol = "initialState"
 verdict = "wrong"
-reason = "the uses are local variables of the tests; another file's initialState was deleted"
+reason = "the uses are local variables of the tests; another file's initialState was deleted. Yonk tells the two apart, but not when a changed Go file lost an embedded type, here pkg/server/wire_gen.go"
 
 [[finding]]
 repo = "grafana/grafana"
