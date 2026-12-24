@@ -35,12 +35,15 @@
 //! no single pad fits. [`relaid`] handles that for brace languages: if base
 //! rewritten in the new step is that side's text byte for byte, the side
 //! changed nothing else, and the result is the other side's text rewritten
-//! the same way. Python, strings that span lines and anything that may hide
-//! one ([`in_doubt`]) stay out of it.
+//! the same way. Strings and templates that span lines stay out of it, found
+//! in the syntax tree ([`literals_on_one_line`]), and so does every language
+//! without an entry there, Python among them.
 
 use std::ops::Range;
 
 use super::{defines, line, line_merge, mentions, split_blank_prefix};
+use crate::parse::{named_children, parse_with_tree};
+use crate::Language;
 
 /// A version of the unit taken apart: `wrapper` + `core` indented by `pad`,
 /// with `export` in front of the core's header line.
@@ -64,6 +67,7 @@ pub(super) fn merge(
     texts: [&str; 3],
     names: [&str; 3],
     opts: &line::MergeOptions,
+    lang: Language,
 ) -> Option<(String, usize)> {
     let split = texts.map(split_blank_prefix);
     let prefix = split[pick(split.map(|s| s.0))?].0;
@@ -84,17 +88,14 @@ pub(super) fn merge(
     for i in 0..3 {
         pads[i] = indents[i].strip_prefix(shallow)?;
     }
+    if let Some((text, side)) = relaid(bodies, &lines, headers, indents, names, lang) {
+        return Some((format!("{prefix}{text}"), side));
+    }
     let python = python(lines[0][headers[0]]);
-    let [Some(b), Some(o), Some(t)] = bodies.map(|b| scan_strings(b, python)) else {
+    let [Some(b), Some(o), Some(t)] = bodies.map(|b| multiline_strings(b, python)) else {
         return None;
     };
-    let open = [b.1, o.1, t.1];
-    let strings = [b.0, o.0, t.0];
-    if !python && !(0..3).any(|i| open[i] || !strings[i].is_empty() || in_doubt(&lines[i])) {
-        if let Some((text, side)) = relaid(bodies, &lines, headers, indents, names) {
-            return Some((format!("{prefix}{text}"), side));
-        }
-    }
+    let strings = [b, o, t];
     let follow = follow(bodies, &strings, indents);
     let mut shapes: Vec<Shape> = Vec::with_capacity(3);
     for i in 0..3 {
@@ -149,30 +150,50 @@ pub(super) fn merge(
     Some((out, side))
 }
 
-/// Whether `lines` may hold a multi-line string that [`scan_strings`]
-/// misread: an odd number of backticks on a line (a template literal may
-/// open or close there), a line continued by a backslash, a Rust raw string.
-fn in_doubt(lines: &[&str]) -> bool {
-    lines.iter().any(|l| {
-        l.bytes().filter(|&b| b == b'`').count() % 2 == 1
-            || l.trim_end().ends_with('\\')
-            || l.contains("r#\"")
-    })
+/// Whether every string and template literal of `text`, a method in `lang`,
+/// is on one line, so that no line's indentation is a literal's content. Read
+/// from the syntax tree: telling a string from a regex, a lifetime or a raw
+/// string takes the language's own lexer. False when `text` doesn't parse as
+/// a member, or `lang` has no entry here.
+fn literals_on_one_line(lang: Language, text: &str) -> bool {
+    let before = match lang.name() {
+        "typescript" | "tsx" | "javascript" | "java" => "class Y {\n",
+        "rust" => "impl Y {\n",
+        _ => return false,
+    };
+    let Ok(parsed) = parse_with_tree(lang, &[before, text, "\n}\n"].concat()) else {
+        return false;
+    };
+    let mut work = vec![parsed.tree.root_node()];
+    while let Some(node) = work.pop() {
+        // Only what spans lines can hold a literal that does.
+        if node.start_position().row == node.end_position().row {
+            continue;
+        }
+        // `string`, `string_literal`, `raw_string_literal`, `template_string`
+        // and `template_literal_type`, in the grammars above.
+        if node.kind().contains("string") || node.kind().contains("template") {
+            return false;
+        }
+        work.extend(named_children(node));
+    }
+    true
 }
 
 /// The merge of a brace-language method that one side only re-indented,
 /// from one indentation step to another at the same nesting depth: the other
 /// side's text in the new step, and the side (1 ours, 2 theirs) whose name
 /// it has. The arguments are the versions' texts, those texts' lines, their
-/// header lines with the indentation of each, and the method's names. The
-/// caller has ruled out strings that span lines. `None` unless base in the
-/// new step is the re-indented side byte for byte.
+/// header lines with the indentation of each, the method's names and its
+/// language. `None` unless base in the new step is the re-indented side byte
+/// for byte, and when a string or template spans lines.
 fn relaid(
     bodies: [&str; 3],
     lines: &[Vec<&str>; 3],
     headers: [usize; 3],
     indents: [&str; 3],
     names: [&str; 3],
+    lang: Language,
 ) -> Option<(String, usize)> {
     let (moved, other) = match [1, 2].map(|i| indents[i] == indents[0]) {
         [false, true] => (1, 2),
@@ -201,6 +222,13 @@ fn relaid(
             && self_contained(&lines, &vec![false; lines.len()], indents[moved], &names)
     };
     if !whole(bodies[moved], headers[moved]) || !whole(&out, headers[other]) {
+        return None;
+    }
+    // Last, as it parses. The re-indented side is base but for its layout.
+    if ![0, other]
+        .iter()
+        .all(|&i| literals_on_one_line(lang, bodies[i]))
+    {
         return None;
     }
     // The text is the other side's, so its name is the merged one.
@@ -527,15 +555,8 @@ fn same_but_indent(a: &str, b: &str, [from, to]: [&str; 2]) -> bool {
 /// closes. An ordinary quote left open at the end of its line (an apostrophe
 /// in JSX text, a regex) opened no string.
 fn multiline_strings(text: &str, python: bool) -> Option<Vec<Range<usize>>> {
-    scan_strings(text, python).map(|s| s.0)
-}
-
-/// [`multiline_strings`], and whether an ordinary quote was left open at the
-/// end of its line.
-fn scan_strings(text: &str, python: bool) -> Option<(Vec<Range<usize>>, bool)> {
     let b = text.as_bytes();
     let mut found = Vec::new();
-    let mut open = false;
     let mut i = 0;
     while i < b.len() {
         let rest = &b[i..];
@@ -548,11 +569,7 @@ fn scan_strings(text: &str, python: bool) -> Option<(Vec<Range<usize>>, bool)> {
             b'`' if !python => i + template_len(rest)?,
             b'"' if rest.starts_with(b"\"\"\"") => i + quoted_len(rest, b"\"\"\"")?,
             b'\'' if rest.starts_with(b"\'\'\'") => i + quoted_len(rest, b"\'\'\'")?,
-            b'"' | b'\'' => {
-                let len = quoted_len(rest, &rest[..1]);
-                open |= len.is_none();
-                i + len.unwrap_or(1)
-            }
+            b'"' | b'\'' => i + quoted_len(rest, &rest[..1]).unwrap_or(1),
             _ => {
                 i += 1;
                 continue;
@@ -565,7 +582,7 @@ fn scan_strings(text: &str, python: bool) -> Option<(Vec<Range<usize>>, bool)> {
         }
         i = end;
     }
-    Some((found, open))
+    Some(found)
 }
 
 fn until(b: &[u8], what: &[u8]) -> Option<usize> {
@@ -719,7 +736,10 @@ mod tests {
     use super::*;
 
     fn run(b: &str, o: &str, t: &str, name: &str) -> Option<String> {
-        merge([b, o, t], [name; 3], &line::MergeOptions::default()).map(|r| r.0)
+        // The language only matters to `relaid`, which no Python text reaches
+        // the end of: it doesn't parse as TypeScript.
+        let opts = line::MergeOptions::default();
+        merge([b, o, t], [name; 3], &opts, Language::TypeScript).map(|r| r.0)
     }
 
     const PY_BASE: &str = "\n\ndef f(a):\n    x = a + 1\n    y = x * 2\n    return y\n";
@@ -1284,12 +1304,19 @@ mod tests {
         }
     }
 
-    /// [`relaid`] on texts whose method is `m`, without the doubt checks.
+    /// [`relaid`] on TypeScript texts whose method is `m`.
     fn relay_all(texts: [&str; 3]) -> Option<(String, usize)> {
         let lines = texts.map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
         let headers = [0, 1, 2].map(|i| header(&lines[i], "m").unwrap_or(0));
         let indents = [0, 1, 2].map(|i| lines[i].get(headers[i]).copied().map_or("", indent_of));
-        relaid(texts, &lines, headers, indents, ["m"; 3])
+        relaid(
+            texts,
+            &lines,
+            headers,
+            indents,
+            ["m"; 3],
+            Language::TypeScript,
+        )
     }
 
     #[test]
@@ -1350,15 +1377,37 @@ mod tests {
     }
 
     #[test]
-    fn text_that_may_hide_a_string_is_not_relaid() {
-        for doubt in ["it's", "x = r#\"a\"#", "/`/", "a \\"] {
-            let base = format!("    m(a) {{\n        {doubt}\n        return a;\n    }}\n");
-            let two = format!("  m(a) {{\n    {doubt}\n    return a;\n  }}\n");
-            let edit = base.replace("return a", "return b");
-            assert_eq!(run(&base, &two, &edit, "m"), None, "{doubt}");
-            assert_eq!(run(&base, &edit, &two, "m"), None, "{doubt}, swapped");
+    fn literals_on_one_line_cases() {
+        let cases = [
+            ("typescript", "x(/`/, `${a}`, 'it\\'s');", true),
+            ("typescript", "// it's `\n/* \" ` */", true),
+            ("typescript", "x(`a\nb`);", false),
+            ("typescript", "x(`${\na}`);", false),
+            ("typescript", "x(\"a \\\nb\");", false),
+            ("typescript", "let t: `a${\nB}`;", false),
+            ("tsx", "return <b title=\"x\">\nit's\n</b>;", true),
+            ("tsx", "return <b title=\"x\ny\" />;", false),
+            (
+                "javascript",
+                "const r = /\\/*/; x(`a${`b\nc`}`); /* d */",
+                false,
+            ),
+            ("java", "x(\"a\", '\"');\ny();", true),
+            ("java", "x(\"\"\"\n  a\"\"\");", false),
+            ("rust", "x::<'static>(r#\"a\"#, '\"');\ny();", true),
+            ("rust", "x(r##\"\"a\nb\"\"##);", false),
+            ("rust", "x!(\"a\nb\");", false),
+            ("rust", "x(b\"a\nb\");", false),
+            // Not a method that parses, or no entry for the language.
+            ("typescript", "x(;", false),
+            ("go", "x()", false),
+            ("python", "x()", false),
+        ];
+        for (lang, body, want) in cases {
+            let head = if lang == "rust" { "fn m()" } else { "m()" };
+            let text = format!("{head} {{\n{body}\n}}\n");
+            let lang = Language::from_name(lang).expect("built in");
+            assert_eq!(literals_on_one_line(lang, &text), want, "{lang:?}: {body}");
         }
-        assert_eq!(scan_strings("it's\n", false), Some((vec![], true)));
-        assert_eq!(scan_strings("// it's\n", false), Some((vec![], false)));
     }
 }

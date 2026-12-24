@@ -197,6 +197,45 @@ fn anything_in_doubt_stays_a_conflict() {
     }
 }
 
+/// Strings that span lines behind quotes that only the language's own lexer
+/// reads right: their lines' indentation is content, so the edit that adds
+/// one stays a conflict. The same edit with the string on one line is clean.
+#[test]
+fn a_string_that_spans_lines_is_never_reindented() {
+    let rust = "impl Box {\n    fn load(&self) {\n        log(1);\n        log(2);\n    }\n}\n";
+    let js = "class Box {\n    load(a) {\n        log(1);\n        log(2);\n    }\n}\n";
+    let java = js.replace("load(a)", "void load(int a)");
+    let cases = [
+        ("x.rs", rust, "log(r##\"<a title=\"x$y\" href=\"#z\">\"##);"),
+        ("x.rs", rust, "let l: &'static str = \"it's$\\\"x\\\"\";"),
+        ("x.rs", rust, "log(\"a$b\");"),
+        ("x.ts", js, "const r = /\\/*/; const q = `a${`b$c`}`; /* d */"),
+        ("x.js", js, "const r = /\\/*/; const q = `a${`b$c`}`; /* d */"),
+        ("x.tsx", js, "return <b title=\"x$y\" />;"),
+        ("x.java", &java, "log(\"\"\"$a\"\"\");"),
+    ];
+    for (path, base, added) in cases {
+        let layout = restep(base, 4, 2);
+        // `$c` and not `${`: the template's own `$` stays.
+        let split = |by: &str| {
+            let added = added.replace("${", "\0").replace('$', by).replace('\0', "${");
+            base.replacen("log(1);", &added, 1)
+        };
+        // The string added by the edit, and in all three versions.
+        let edit = split("\n        ");
+        assert_ne!(edit, base);
+        assert_eq!(both_ways("added", path, base, &layout, &edit), None, "{added}");
+        let kept = edit.replace("log(2)", "log(3)");
+        let layout_of_edit = restep(&edit, 4, 2);
+        assert_eq!(both_ways("kept", path, &edit, &layout_of_edit, &kept), None, "{added}");
+        if path != "x.java" {
+            let one = split(" ");
+            let want = Some(restep(&one, 4, 2));
+            assert_eq!(both_ways("one line", path, base, &layout, &one), want, "{added}");
+        }
+    }
+}
+
 /// A method body: statements, each with its nesting depth.
 fn body() -> impl Strategy<Value = Vec<(usize, u8)>> {
     prop::collection::vec((0usize..3, any::<u8>()), 1..7)
