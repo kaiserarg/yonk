@@ -7,7 +7,8 @@ use proptest::{
     test_runner::{Config, RngSeed, TestRunner},
 };
 use std::path::Path;
-use yonk_core::{line, merge_files, MergeOptions, MergeOutcome};
+use yonk_core::checks::{self, FindingKind};
+use yonk_core::{line, merge_files, Language, MergeOptions, MergeOutcome};
 
 fn config() -> Config {
     let env = Config::default();
@@ -374,13 +375,12 @@ fn expected(base: &Func, sig: &Func, body: &Func) -> Option<Func> {
 
 /// The lines naming `gone` that git's line merge takes outside any conflict.
 ///
-/// Known false clean merges outside `merge/header.rs`: a use of the removed
-/// name added away from the signature change (further down the body, or below
-/// the unchanged `) int {` line of a multi-line Go signature) is no conflict
-/// for the line merge. Then `unit_merge` either returns that clean merge
-/// without asking the header merger, or, after the header merger refuses, a
-/// later merger resolves what conflicts and keeps the use. Only these lines
-/// are tolerated; a use next to the signature change never is.
+/// By design, not a bug: a use of the removed name added away from the
+/// signature change (further down the body, or below the unchanged `) int {`
+/// line of a multi-line Go signature) is no conflict for git, and the merge
+/// stays git's. `yonk check` reports it instead (see [`assert_reported`] and
+/// `check_lost_parameter.rs`). Only these lines are tolerated; a use next to
+/// the signature change never is.
 fn stale_lines_git_takes(b: &str, s: &str, e: &str, gone: &str) -> Vec<String> {
     let git = line::merge_lines(b, s, e, &Default::default()).text;
     let mut conflict = false;
@@ -397,9 +397,22 @@ fn stale_lines_git_takes(b: &str, s: &str, e: &str, gone: &str) -> Vec<String> {
     taken
 }
 
-fn check(l: Layout, base: &Func, change: &SigChange, body_edit: &BodyEdit) {
+/// A merged use of the lost name `gone` is one `yonk check` reports, in both
+/// side orders.
+fn assert_reported(l: Layout, [b, s, e, text]: [&str; 4], gone: &str, context: &str) {
+    let lang = Language::from_path(Path::new(l.path())).unwrap();
+    for (o, t) in [(s, e), (e, s)] {
+        let found = checks::check(lang, b, o, t, text);
+        let reported = found
+            .iter()
+            .any(|f| f.kind == FindingKind::BrokenReference && f.symbol == gone);
+        assert!(reported, "{gone} is not reported: {found:?}\n{context}");
+    }
+}
+
+/// Returns whether the clean merge uses a name the signature side removed.
+fn check(l: Layout, base: &Func, change: &SigChange, (body, added): (Func, Vec<Stmt>)) -> bool {
     let (sig, removed) = signature_side(base, change);
-    let (body, added) = change_body(base, body_edit);
     let path = l.path();
     let [b, s, e] = [base, &sig, &body].map(|f| l.file(f));
     for x in [&s, &e] {
@@ -410,14 +423,19 @@ fn check(l: Layout, base: &Func, change: &SigChange, body_edit: &BodyEdit) {
     let left = merge(path, &b, &s, &e);
     let right = merge(path, &b, &e, &s);
     assert_eq!(left, right, "swapped sides differ\n{b}\n{s}\n{e}");
-    let Some(text) = left else { return };
+    let Some(text) = left else { return false };
     let context = format!("BASE\n{b}\nSIGNATURE\n{s}\nBODY\n{e}\nMERGED\n{text}");
     let signature = l.signature(&sig) + "\n";
     assert_eq!(text.matches(&signature).count(), 1, "{context}");
+    let mut stale = false;
     if let Some(gone) = &removed {
         let known = stale_lines_git_takes(&b, &s, &e, gone);
         for line in text.lines().filter(|line| has_word(line, gone)) {
             assert!(known.iter().any(|k| k == line), "uses {gone}\n{context}");
+            stale = true;
+        }
+        if stale {
+            assert_reported(l, [&b, &s, &e, &text], gone, &context);
         }
     }
     match expected(base, &sig, &body) {
@@ -432,6 +450,16 @@ fn check(l: Layout, base: &Func, change: &SigChange, body_edit: &BodyEdit) {
             }
         }
     }
+    stale
+}
+
+/// Add a use of a parameter as the last statement, away from any signature.
+fn use_late(base: &Func, kind: u8, at: Index) -> (Func, Vec<Stmt>) {
+    let mut f = base.clone();
+    let new = stmt(kind, Some(at), 80, &base.params);
+    // The sides' slots line up with the base's, so replace the last one.
+    *f.slots.last_mut().unwrap() = Some(new.clone());
+    (f, vec![new])
 }
 
 /// Edits to different parts of a signature (rename the function against add
@@ -508,7 +536,7 @@ macro_rules! per_language {
             $(#[test]
             fn $exact(base in base(), sig in sig_change(), body in body_edit()) {
                 for method in [false, true] {
-                    check(layout($lang, method), &base, &sig, &body);
+                    check(layout($lang, method), &base, &sig, change_body(&base, &body));
                 }
             }
 
@@ -533,6 +561,24 @@ per_language! {
     clean_is_exact_python, damaged_inputs_python: Py;
     clean_is_exact_go, damaged_inputs_go: Go;
     clean_is_exact_go_multiline, damaged_inputs_go_multiline: GoMultiline;
+}
+
+/// The body side adds a use of a parameter far from the signature: a lost one
+/// merges clean, in every layout, and [`check`] asserts that it is reported.
+#[test]
+fn a_late_use_of_a_lost_parameter_is_reported() {
+    let config = config();
+    let cases = config.cases;
+    let mut runner = TestRunner::new(config);
+    let strategy = (base(), sig_change(), 0u8..3, any::<Index>());
+    let mut counts = [0; LAYOUTS.len()];
+    for _ in 0..cases {
+        let (base, sig, kind, at) = strategy.new_tree(&mut runner).unwrap().current();
+        for (l, count) in LAYOUTS.into_iter().zip(&mut counts) {
+            *count += u32::from(check(l, &base, &sig, use_late(&base, kind, at)));
+        }
+    }
+    assert!(counts.iter().all(|n| *n >= 10), "{counts:?}");
 }
 
 /// Clean merges that git's line merge conflicts on, per layout: without
