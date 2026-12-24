@@ -758,7 +758,8 @@ fn a_key_of_a_top_level_literal_is_reported_once() {
 fn the_merge_counts_a_repeated_key_once() {
     let nested = "export const x = {\n  o: {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  },\n};\n";
     let both = format!("{TOP_LEVEL}\n{}", OBJECT.text);
-    for (text, breaks) in [(TOP_LEVEL, 1), (nested, 1), (&both, 2)] {
+    let noted = TOP_LEVEL.replace("};", "} as const; // note");
+    for (text, breaks) in [(TOP_LEVEL, 1), (nested, 1), (&noted, 1), (&both, 2)] {
         // `fill` replaces every mark, so `both` clashes in each literal.
         let [base, ours, theirs] = [("", ""), ("    z: 8,", ""), ("", "    z: 9,")]
             .map(|(one, two)| fill(text, one, two));
@@ -793,5 +794,65 @@ fn a_repeat_the_merge_does_not_count_is_still_counted() {
             assert!(r.outcome.conflicts() > 0, "{name}: {r:?}");
             assert_eq!(r.breaks, 2, "{name}: {r:?}");
         }
+    }
+}
+
+/// The closer of the block above a literal can end up in the text the merge
+/// reads it from, which then doesn't parse: the merge counts nothing there,
+/// so the check must, or git's text with the key twice is returned as clean.
+#[test]
+fn a_literal_after_a_block_still_conflicts() {
+    let prefixes = [
+        ("class", "class A {\n  m() { return 1; }\n}\n\n"),
+        ("class without members", "class A {\n}\n\n"),
+        ("if block", "if (X) {\n  function g() { return 1; }\n}\n\n"),
+        (
+            "describe",
+            "describe('s', () => {\n  it('t', () => { one(); });\n});\n\n",
+        ),
+        ("no block", ""),
+    ];
+    let h = "function h() {\n  one();\n  two();\n}\n\n";
+    let nested = "export const x = {\n  o: {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  },\n};\n";
+    for (name, prefix) in prefixes {
+        for literal in [TOP_LEVEL, nested] {
+            let text = |one: &str, two: &str, h: &str, n: u8| {
+                let x = fill(literal, one, two);
+                format!("{prefix}{x}\n{h}run(1);\nrun(2);\nrun({n});\n\nfunction k() {{\n  five();\n}}\n")
+            };
+            let base = text("", "", h, 3);
+            let ours = text("    z: 8,", "", "", 3);
+            let theirs = text("", "    z: 9,", h, 4);
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let git = merge_lines(&base, o, t, &Labels::default());
+                assert!(git.is_clean(), "{name}: {}", git.text);
+                let opts = MergeOptions::default();
+                let r = merge_files_report("x.ts".as_ref(), &base, o, t, &opts).unwrap();
+                assert!(r.outcome.conflicts() > 0, "{name}: {r:?}");
+                assert_eq!(r.breaks, 1, "{name}: {r:?}");
+            }
+        }
+    }
+}
+
+/// Only one version folds the closer into the literal's text: a side emptied
+/// the block and deleted the function between the two.
+#[test]
+fn a_literal_after_a_block_one_side_emptied_still_conflicts() {
+    let g = "  function g() { return 1; }\n";
+    let h = "function h() {\n  one();\n  two();\n}\n\n";
+    let text = |g: &str, h: &str, one: &str, two: &str, n: u8| {
+        let x = fill(TOP_LEVEL, one, two);
+        format!("if (X) {{\n  one();\n{g}}}\n\n{h}{x}\nrun(1);\nrun(2);\nrun({n});\n\nfunction k() {{\n  five();\n}}\n")
+    };
+    let base = text(g, h, "", "", 3);
+    let ours = text("", "", "    z: 8,", "", 3);
+    let theirs = text(g, h, "", "    z: 9,", 4);
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let git = merge_lines(&base, o, t, &Labels::default());
+        assert!(git.is_clean(), "{}", git.text);
+        let opts = MergeOptions::default();
+        let r = merge_files_report("x.ts".as_ref(), &base, o, t, &opts).unwrap();
+        assert!(r.outcome.conflicts() > 0, "{r:?}");
     }
 }

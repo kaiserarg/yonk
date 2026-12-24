@@ -14,8 +14,8 @@
 //! inside `{...spread}` don't count.
 //!
 //! The merge driver counts a clash in a top-level literal by itself, so when
-//! it runs this check on git's result those literals are left to it (see
-//! [`merge_counts`]). Every other caller gets them reported here.
+//! it runs this check on git's result, a key it is certain to have counted is
+//! left to it (see [`merge_counts`]). Every other caller gets them reported here.
 //!
 //! Not reported: a clash with something that may itself repeat (`var`, a
 //! function, a parameter), and top-level definitions, which
@@ -25,9 +25,9 @@ use super::{
     enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
     Finding, FindingKind, BASE, MERGED, OURS, THEIRS,
 };
-use crate::{EntityKind, Language};
+use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
 
 /// What is repeated. A local `z` and a key `z` have nothing to do with each
@@ -65,9 +65,10 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
-        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v], |_| false));
+        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v], |_, _| false));
         let merged = f.tree(MERGED);
-        let Some(mut found) = merged.map(|t| repeated(&t, f.src[MERGED], |n| merge_counts(f, n)))
+        let Some(mut found) =
+            merged.map(|t| repeated(&t, f.src[MERGED], |n, k| merge_counts(f, n, k)))
         else {
             continue;
         };
@@ -144,71 +145,216 @@ fn key_finding(lang: Language, path: Option<&str>, name: &str, n: usize) -> Find
     }
 }
 
-/// Whether the merge itself counts a key repeated in the literal `object` of
+/// Whether the merge itself counts `key`, repeated in the literal `object` of
 /// the merged file (`literal_clashes` in `merge.rs`), so that reporting it
-/// here would count one break twice. True only for a plain literal of a
-/// top-level `const x = {...}`, or one nested in it by plain `key: {...}`
-/// pairs, that every version has. When unsure this is false: a break counted
-/// twice is a wrong statistic, one counted by nobody a false clean merge.
-fn merge_counts(f: &FileAnalysis, object: Node) -> bool {
+/// here would count one break twice. True only when every version shows it:
+/// the literal is that of a top-level `const x = {...}`, or nested in it by
+/// plain `key: {...}` pairs, the merge can read it there ([`readable`]), and
+/// both sides added the key after different keys of base. When unsure this is
+/// false: a break counted twice is a wrong statistic, one counted by nobody a
+/// false clean merge.
+fn merge_counts(f: &FileAnalysis, object: Node, key: &str) -> bool {
     // Only the merge has the inputs parsed already. Other callers without a
     // path (`check`, git's line fallback) count no literals of their own.
     let parsed = |v: usize| matches!(f.entities[v], Cow::Borrowed(_));
     if ![BASE, OURS, THEIRS].into_iter().all(parsed) {
         return false;
     }
-    // The merge tells a getter from a value of the same name, and one quoted
-    // key from another by its text if it holds a quote or `${`.
-    let mut c = object.walk();
-    let plain = object.named_children(&mut c).all(|entry| {
-        role(entry) == Role::Value
-            && object_key(entry, f.src[MERGED])
-                .map_or(true, |k| !k.contains(['\'', '"']) && !k.contains("${"))
-    });
-    if !plain {
-        return false;
-    }
-    let Some(name) = top_level_name(object, f.src[MERGED]) else {
+    let Some((name, path)) = literal_path(object, f.src[MERGED]) else {
         return false;
     };
-    [BASE, OURS, THEIRS].into_iter().all(|v| {
-        f.entities[v]
-            .iter()
-            .any(|e| e.kind == EntityKind::Constant && e.name == name)
-    })
+    let trees = [BASE, OURS, THEIRS].map(|v| f.tree(v));
+    let [Some(b), Some(o), Some(t)] = &trees else {
+        return false;
+    };
+    let find = |v: usize, tree| {
+        let statement = readable(&f.entities[v], tree, f.src[v], name)?;
+        literal_at(statement, &path, f.src[v])
+    };
+    let (Some(b), Some(o), Some(t)) = (find(BASE, b), find(OURS, o), find(THEIRS, t)) else {
+        return false;
+    };
+    let mut c = b.walk();
+    let before: HashSet<&str> = b
+        .named_children(&mut c)
+        .filter_map(|e| plain_key(e, f.src[BASE]))
+        .collect();
+    if before.contains(key) {
+        return false;
+    }
+    match (
+        added_after(o, key, &before, f.src[OURS]),
+        added_after(t, key, &before, f.src[THEIRS]),
+    ) {
+        (Some(o), Some(t)) => o != t,
+        _ => false,
+    }
 }
 
 /// The `x` of the top-level `const x = {...}` whose literal is `object` or
-/// holds it by `key: {...}` pairs alone.
-fn top_level_name<'a>(object: Node, src: &'a str) -> Option<&'a str> {
+/// holds it by `key: {...}` pairs alone, and those keys, innermost first.
+fn literal_path<'a>(object: Node, src: &'a str) -> Option<(&'a str, Vec<&'a str>)> {
     let is_value = |parent: Node, n: Node| parent.child_by_field_name("value") == Some(n);
+    let mut path = Vec::new();
     let mut node = object;
     let mut parent = node.parent()?;
     while parent.kind() == "pair" && is_value(parent, node) {
+        path.push(plain_key(parent, src)?);
         node = parent.parent().filter(|o| o.kind() == "object")?;
         parent = node.parent()?;
     }
-    while matches!(parent.kind(), "as_expression" | "satisfies_expression")
-        && parent.named_child(0) == Some(node)
-    {
-        node = parent;
-        parent = node.parent()?;
+    while parent.kind() != "program" {
+        parent = parent.parent()?;
     }
-    if parent.kind() != "variable_declarator" || !is_value(parent, node) {
+    let mut c = parent.walk();
+    let statement = parent
+        .named_children(&mut c)
+        .find(|s| s.end_byte() >= object.end_byte())?;
+    let (name, literal) = assigned_literal(statement, src)?;
+    (literal == node).then_some((name, path))
+}
+
+/// The name and the object literal of a statement `const x = {...}`, maybe
+/// exported and with `as const` or `satisfies T` after it.
+fn assigned_literal<'t, 'a>(statement: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>)> {
+    let declaration = match statement.kind() {
+        "export_statement" => statement.child_by_field_name("declaration")?,
+        _ => statement,
+    };
+    if !matches!(
+        declaration.kind(),
+        "lexical_declaration" | "variable_declaration"
+    ) || declaration.named_child_count() != 1
+    {
         return None;
     }
-    let name = parent
+    let declarator = declaration
+        .named_child(0)
+        .filter(|d| d.kind() == "variable_declarator")?;
+    let name = declarator
         .child_by_field_name("name")
         .filter(|n| n.kind() == "identifier")?;
-    let declaration = parent.parent().filter(|d| {
-        matches!(d.kind(), "lexical_declaration" | "variable_declaration")
-            && d.named_child_count() == 1
-    })?;
-    let mut above = declaration.parent()?;
-    if above.kind() == "export_statement" {
-        above = above.parent()?;
+    let mut value = declarator.child_by_field_name("value")?;
+    while matches!(value.kind(), "as_expression" | "satisfies_expression") {
+        value = value.named_child(0)?;
     }
-    (above.kind() == "program").then(|| src.get(name.byte_range()))?
+    (value.kind() == "object").then_some((src.get(name.byte_range())?, value))
+}
+
+/// The top-level statement that declares the constant `name` in one input, if
+/// the merge is certain to read it. The merge parses each definition with the
+/// code around it that belongs to none, and counts nothing if that text is no
+/// whole statement or starts with another one, as when the `}` of the class
+/// or block above ends up in it (`units_with_ends` in `merge.rs`).
+fn readable<'t>(entities: &[Entity], tree: &'t Tree, src: &str, name: &str) -> Option<Node<'t>> {
+    let mut named = entities
+        .iter()
+        .filter(|e| e.kind != EntityKind::Interstitial);
+    let mut same = entities
+        .iter()
+        .filter(|e| strip_dup_suffix(&e.name) == name);
+    let constant = same.next().filter(|e| e.kind == EntityKind::Constant)?;
+    if same.next().is_some() {
+        return None;
+    }
+    let (start, end) = (constant.span.start, constant.span.end);
+    // A line shared with other code is joined to it, but for a `// note`.
+    let rest = src.get(end..)?.lines().next().unwrap_or_default().trim();
+    let own_lines = (start == 0 || src.get(..start)?.ends_with('\n'))
+        && (src.get(..end)?.ends_with('\n') || rest.is_empty() || rest.starts_with("//"));
+    if !own_lines {
+        return None;
+    }
+    let previous = named.by_ref().take_while(|e| e.span.start < start).last();
+    // The merge splits the closer off a class without members.
+    if previous.is_some_and(|p| p.kind == EntityKind::Class) {
+        return None;
+    }
+    let from = previous.map_or(0, |p| p.span.end);
+    // Closers go to the definition after them, other code to the one before.
+    let above = src.get(from..start)?.trim();
+    let closers = |c: char| c.is_whitespace() || "{}()[];,".contains(c);
+    if above.contains('}') || (!above.is_empty() && above.chars().all(closers)) {
+        return None;
+    }
+    let to = entities
+        .iter()
+        .find(|e| e.kind != EntityKind::Interstitial && e.span.start >= end)
+        .map_or(src.len(), |e| e.span.start);
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let mut statement = None;
+    for child in root.named_children(&mut c) {
+        let at = child.byte_range();
+        if at.end <= from || at.start >= to {
+            continue;
+        }
+        // Part of it lies in another definition.
+        if at.start < from || at.end > to {
+            return None;
+        }
+        if statement.is_none() && at.start >= start && child.kind() != "comment" {
+            statement = Some(child);
+        }
+    }
+    statement.filter(|&s| assigned_literal(s, src).is_some_and(|(n, _)| n == name))
+}
+
+/// The literal `path` (innermost key first) leads to from the one `statement`
+/// assigns. `None` if a key on the way is there twice or holds anything else.
+fn literal_at<'t>(statement: Node<'t>, path: &[&str], src: &str) -> Option<Node<'t>> {
+    let (_, mut object) = assigned_literal(statement, src)?;
+    for key in path.iter().rev() {
+        let mut c = object.walk();
+        let mut entries = object
+            .named_children(&mut c)
+            .filter(|&e| plain_key(e, src) == Some(key));
+        let entry = entries.next()?;
+        if entries.next().is_some() {
+            return None;
+        }
+        object = entry
+            .child_by_field_name("value")
+            .filter(|v| entry.kind() == "pair" && v.kind() == "object")?;
+    }
+    Some(object)
+}
+
+/// The key of base (`before`) that `key` follows in `object`, `Some(None)` if
+/// it comes before all of them. `None` unless `object` has `key` once and
+/// only plain entries lie between the two.
+fn added_after<'a>(
+    object: Node,
+    key: &str,
+    before: &HashSet<&str>,
+    src: &'a str,
+) -> Option<Option<&'a str>> {
+    let mut anchor = Some(None);
+    let mut found = None;
+    let mut c = object.walk();
+    for entry in object.named_children(&mut c) {
+        if entry.kind() == "comment" {
+            continue;
+        }
+        match plain_key(entry, src) {
+            Some(k) if k == key => {
+                if found.replace(anchor?).is_some() {
+                    return None;
+                }
+            }
+            Some(k) if before.contains(k) => anchor = Some(Some(k)),
+            Some(_) => {}
+            None => anchor = None,
+        }
+    }
+    found
+}
+
+/// The [`object_key`] of an entry the merge reads the same way: no getter or
+/// setter, and no quote or `${` in the key, which it compares as text.
+fn plain_key<'a>(entry: Node, src: &'a str) -> Option<&'a str> {
+    object_key(entry, src)
+        .filter(|k| role(entry) == Role::Value && !k.contains(['\'', '"']) && !k.contains("${"))
 }
 
 /// Whether the entity name `symbol` (`if (X)/Z`, `K.Z`, `K.'Z'`) is `key`.
@@ -229,11 +375,11 @@ fn names(symbol: &str, key: Key) -> bool {
 
 /// The names `tree` has more than once in one container (an enum body, a
 /// block, the cases of a `switch`, an object literal), with their highest
-/// count. Object literals that `skip` holds for are left out.
+/// count. Keys of an object literal that `skip` holds for are left out.
 fn repeated<'a>(
     tree: &Tree,
     src: &'a str,
-    skip: impl Fn(Node) -> bool,
+    skip: impl Fn(Node, &str) -> bool,
 ) -> BTreeMap<Key<'a>, Repeat> {
     let mut out = BTreeMap::new();
     walk(tree, |node| {
@@ -307,7 +453,7 @@ fn add<'a>(out: &mut BTreeMap<Key<'a>, Repeat>, key: Key<'a>, count: usize, valu
 fn object_repeats<'a>(
     object: Node,
     src: &'a str,
-    skip: impl Fn(Node) -> bool,
+    skip: impl Fn(Node, &str) -> bool,
     out: &mut BTreeMap<Key<'a>, Repeat>,
 ) {
     if object.named_child_count() < 2 {
@@ -321,7 +467,7 @@ fn object_repeats<'a>(
         }
     }
     by_key.retain(|_, entries| entries.len() > 1);
-    if by_key.is_empty() || skip(object) {
+    if by_key.is_empty() {
         return;
     }
     for (key, entries) in by_key {
@@ -353,7 +499,9 @@ fn object_repeats<'a>(
             [a, b] => !accessors(a.0, b.0),
             _ => true,
         };
-        add(out, Key::Property(key), entries.len(), differ);
+        if !skip(object, key) {
+            add(out, Key::Property(key), entries.len(), differ);
+        }
     }
 }
 
