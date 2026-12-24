@@ -111,6 +111,7 @@ mod cases_go;
 mod cases_rust;
 pub mod crossfile_conflicts;
 mod dups_ecma;
+pub(crate) use dups_ecma::repeated_keys;
 mod dups_go;
 mod dups_jsx;
 mod dups_python;

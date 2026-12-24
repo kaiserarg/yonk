@@ -21,6 +21,7 @@ use super::{
     enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
     Finding, FindingKind, BASE, MERGED, OURS, THEIRS,
 };
+use crate::parse::parse_with_tree;
 use crate::Language;
 use std::collections::{BTreeMap, HashMap};
 use tree_sitter::{Node, Tree};
@@ -65,9 +66,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             continue;
         };
         // Only here: a side's harmless repeat still silences the name.
-        if f.lang == Language::JavaScript {
-            found.retain(|k, r| r.values_differ || !matches!(k, Key::Property(_)));
-        }
+        found.retain(|k, r| loses(f.lang, k, r));
         for v in [BASE, OURS, THEIRS] {
             if found.is_empty() {
                 break;
@@ -93,17 +92,10 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                         "the merged file has the member `{name}` {n} times in enum `{owner}`, which doesn't compile"
                     ),
                 ),
-                Key::Property(name) => (
-                    name.to_string(),
-                    format!(
-                        "the merged file has the key `{name}` {n} times in one object literal, {}",
-                        if f.lang == Language::JavaScript {
-                            "only the last value is used"
-                        } else {
-                            "which doesn't compile"
-                        }
-                    ),
-                ),
+                Key::Property(name) => {
+                    out.push(key_finding(f.lang, f.path, name, n));
+                    continue;
+                }
                 Key::Local(name) => (
                     name.to_string(),
                     format!(
@@ -120,6 +112,50 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             });
         }
     }
+}
+
+/// Whether repeating `key` breaks something: JavaScript accepts a key with
+/// equal values.
+fn loses(lang: Language, key: &Key, repeat: &Repeat) -> bool {
+    repeat.values_differ || lang != Language::JavaScript || !matches!(key, Key::Property(_))
+}
+
+/// The finding for a key one object literal has `n` times.
+fn key_finding(lang: Language, path: Option<&str>, name: &str, n: usize) -> Finding {
+    let effect = if lang == Language::JavaScript {
+        "only the last value is used"
+    } else {
+        "which doesn't compile"
+    };
+    Finding {
+        path: path.map(str::to_string),
+        kind: FindingKind::DuplicateDefinition,
+        symbol: name.to_string(),
+        side: None,
+        message: format!(
+            "the merged file has the key `{name}` {n} times in one object literal, {effect}"
+        ),
+    }
+}
+
+/// The findings, without a path, that [`run`] has for the keys repeated in
+/// `code`, a definition of the merged file, if no version repeated them
+/// before. The merge counts a clashing literal by itself and leaves these out.
+pub(crate) fn repeated_keys(lang: Language, code: &str) -> Vec<Finding> {
+    if !uses_ts(lang) {
+        return Vec::new();
+    }
+    let Ok(parsed) = parse_with_tree(lang, code) else {
+        return Vec::new();
+    };
+    repeated(&parsed.tree, code)
+        .into_iter()
+        .filter(|(k, r)| loses(lang, k, r))
+        .filter_map(|(k, r)| match k {
+            Key::Property(name) => Some(key_finding(lang, None, name, r.count)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether the entity name `symbol` (`if (X)/Z`, `K.Z`, `K.'Z'`) is `key`.

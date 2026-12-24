@@ -77,7 +77,7 @@ use crate::line::{self, Labels};
 use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, Sources};
 #[cfg(test)]
 use crate::parse::parse_entities;
-use crate::parse::{parse_for_merge_many, ParseError, Parsed, BLOCK_SEP};
+use crate::parse::{parse_for_merge_many, parse_with_tree, ParseError, Parsed, BLOCK_SEP};
 #[cfg(test)]
 use crate::validate::blocks_kept;
 use crate::validate::loose_lines_conserved;
@@ -777,7 +777,7 @@ fn entity_merge(
             && mixed.is_empty()
             && !(validate::may_lose_names(lang, src, parses, &changes)
                 && !unbound(&lm.text).is_empty())
-            && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
+            && literal_clashes(lang, &changes, [&b, &o, &t], src).is_empty()
             && !(both_changed
                 && entity_caught(
                     lang,
@@ -907,7 +907,7 @@ fn entity_merge(
         // merged on its own that calls a definition the other side deleted,
         // which folded into a neighbour conflicted with that delete) means
         // merging as before.
-        if kept && (valid.is_err() || breaks_parsed(lang, src, parses, &merged.text) > 0) {
+        if kept && (valid.is_err() || breaks_parsed(lang, src, parses, &merged.text, &[]) > 0) {
             return retry!();
         }
         // A spec that changed its flat container (a Go `const (` group):
@@ -1044,8 +1044,8 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         let myers_clean = lm.is_clean();
         if let Some(text) = agreed_clean(lm, src, openers, &opts.line) {
-            caught = breaks_parsed(lang, src, parses, &text)
-                + literal_clashes(lang, &changes, [&b, &o, &t], src);
+            let clashing = literal_clashes(lang, &changes, [&b, &o, &t], src);
+            caught = breaks_parsed(lang, src, parses, &text, &clashing) + clashing.len();
             if caught == 0 {
                 if mixed.is_empty()
                     && !entity_caught(
@@ -1730,16 +1730,33 @@ fn breaks(lang: Language, base: &str, ours: &str, theirs: &str, merged: &str) ->
 /// How many real breaks [`breaks`] would flag in `merged` (0 means none),
 /// with base, ours and theirs already parsed: only `merged` is parsed (bead
 /// yonk-3kdk). The count is recorded in `stats.jsonl` as `breaks`.
-fn breaks_parsed(lang: Language, src: Sources, parsed: [&Parsed; 3], merged: &str) -> usize {
-    use crate::checks::{check_parsed, FindingKind};
+///
+/// `clashing` names the literals the caller counts itself
+/// ([`literal_clashes`]): a finding for a key repeated inside one is left out.
+fn breaks_parsed(
+    lang: Language,
+    src: Sources,
+    parsed: [&Parsed; 3],
+    merged: &str,
+    clashing: &[&str],
+) -> usize {
+    use crate::checks::{check_parsed, repeated_keys, FindingKind};
     let [b, o, t] = parsed;
+    let result = parse_with_tree(lang, merged).ok();
+    let counted: Vec<_> = result
+        .iter()
+        .flat_map(|r| &r.entities)
+        .filter(|e| e.kind == EntityKind::Constant && clashing.contains(&e.name.as_str()))
+        .filter_map(|e| merged.get(e.span.clone()))
+        .flat_map(|code| repeated_keys(lang, code))
+        .collect();
     check_parsed(
         lang,
         [src.base, src.ours, src.theirs, merged],
-        [Some(b), Some(o), Some(t), None],
+        [Some(b), Some(o), Some(t), result.as_ref()],
     )
     .iter()
-    .filter(|f| f.kind != FindingKind::BothEdited)
+    .filter(|f| f.kind != FindingKind::BothEdited && !counted.contains(f))
     .count()
 }
 
@@ -2130,20 +2147,20 @@ fn line_outcome(m: line::LineMerge) -> MergeOutcome {
     }
 }
 
-/// How many top-level literals both sides changed had one key added on
+/// The names of the top-level literals both sides changed with one key added on
 /// both sides with different values or in different places
 /// ([`object_keys::clashes`]): git's clean line merge then holds the key
 /// twice, a false clean merge (a silent override in JS and Python, an
 /// error in TypeScript). So does a list with an item one side moved and the
 /// other removed or moved elsewhere ([`list_append::clashes`]): git's clean
-/// line merge then revives or doubles the item. 0 means none. Each one
+/// line merge then revives or doubles the item. Each one
 /// counts as a break caught ([`MergeReport::breaks`]).
-fn literal_clashes(
+fn literal_clashes<'a>(
     lang: Language,
-    changes: &[EntityChange],
+    changes: &'a [EntityChange],
     units: [&[Entity]; 3],
     src: Sources,
-) -> usize {
+) -> Vec<&'a str> {
     changes
         .iter()
         .filter(|c| c.kind == EntityKind::Constant)
@@ -2160,7 +2177,8 @@ fn literal_clashes(
                 && o != t
                 && (object_keys::clashes(lang, b, o, t) || list_append::clashes(lang, b, o, t))
         })
-        .count()
+        .map(|c| c.name.as_str())
+        .collect()
 }
 
 /// Line-level merge with the default labels and the given style and size.
@@ -7854,6 +7872,22 @@ function defineGetter(obj, name, getter) {
             assert!(r.outcome.conflicts() > 0, "{r:?}");
             assert_eq!(r.breaks, 1, "{r:?}");
             assert!(!r.refused_clean, "{r:?}");
+        }
+        // A key repeated in a call's options is another break: both count.
+        let call = |keys: [&str; 2]| {
+            format!(
+                "\nfunction f() {{\n  go({{\n    a: 1,\n{}    b: 2,\n    c: 3,\n{}    d: 4,\n  }});\n}}\n",
+                keys[0], keys[1]
+            )
+        };
+        let base2 = format!("{base}{}", call(["", ""]));
+        let ours2 = format!("{ours}{}", call(["    z: 8,\n", ""]));
+        let theirs2 = format!("{theirs}{}", call(["", "    z: 9,\n"]));
+        for (o, t) in [(&ours2, &theirs2), (&theirs2, &ours2)] {
+            assert!(line_only(&base2, o, t).is_clean());
+            let r = run("routes.ts", &base2, o, t);
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+            assert_eq!(r.breaks, 2, "{r:?}");
         }
         // One side only: no clash, nothing caught.
         let r = run("routes.ts", base, ours, base);
