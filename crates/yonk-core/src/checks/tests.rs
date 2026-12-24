@@ -847,6 +847,78 @@ fn a_missing_tree_reports_nothing() {
 }
 
 #[test]
+fn a_failed_reparse_reports_nothing() {
+    let rust = Language::from_path(std::path::Path::new("a.rs")).expect("Rust");
+    let (t, s) = ("trait T {\n    fn a();\n}\n", "struct S;\n");
+    let t2 = "trait T {\n    fn a();\n    fn b();\n}\n";
+    let i = "impl T for S {\n    fn a() {}\n}\n";
+    let c = &PY[0];
+    let go = |method: &str, add: &str| {
+        format!("package p\n\ntype I interface {{\n\tA()\n{method}}}\n{add}")
+    };
+    let added = "\ntype S struct{}\n\nfunc (S) A() {}\n\nvar _ I = S{}\n";
+    let cases: [(&str, Language, [String; 4]); 3] = [
+        (
+            "python rename",
+            Language::Python,
+            [c.base, c.ours, c.theirs, c.merged].map(str::to_string),
+        ),
+        (
+            "rust trait",
+            rust,
+            [
+                format!("{t}{s}"),
+                format!("{t2}{s}"),
+                format!("{t}{s}{i}"),
+                format!("{t2}{s}{i}"),
+            ],
+        ),
+        (
+            "go interface",
+            Language::Go,
+            [
+                go("", ""),
+                go("\tB()\n", ""),
+                go("", added),
+                go("\tB()\n", added),
+            ],
+        ),
+    ];
+    for (name, lang, src) in &cases {
+        let dropped = |src: [&'static str; 4]| {
+            let mut a = analyze(*lang, Some("p/a"), src).expect("parses");
+            a.trees = Default::default();
+            a.reparse = true;
+            a
+        };
+        // Leaked for the test: `src` below is swapped after the analysis.
+        let src = src
+            .each_ref()
+            .map(|s| &*Box::leak(s.clone().into_boxed_str()));
+        let breaks = |a: FileAnalysis| {
+            let mut found = run(&[a], &[], &Default::default());
+            found.retain(|f| f.kind != FindingKind::BothEdited);
+            found
+        };
+        // Control: parsed again, the break is found.
+        assert!(!breaks(dropped(src)).is_empty(), "{name}");
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let mut failed = dropped(src);
+            // It no longer parses, but still has every name in it.
+            failed.src[v] = Box::leak(format!("{}\n)(\n", src[v]).into_boxed_str());
+            assert!(failed.tree(v).is_none(), "{name}: version {v}");
+            let found = breaks(failed);
+            // The Python break needs no tree of base or theirs.
+            let unknown = *name != "python rename" || v == OURS || v == MERGED;
+            assert!(
+                !unknown || found.is_empty(),
+                "{name}: version {v}: {found:#?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn imports_are_scanned_only_when_a_side_changed_them() {
     // Unchanged imports: no extra scan (four entity parses).
     let base = "import os\n\n\ndef f():\n    return 1\n";

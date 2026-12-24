@@ -23,18 +23,18 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         {
             continue;
         }
-        let Some(tree) = f.trees[MERGED].as_deref() else {
+        let Some(tree) = f.tree(MERGED) else {
             continue;
         };
-        let mut found = duplicates(tree, merged);
+        let mut found = duplicates(&tree, merged);
         found.retain(|d| d.bodies_differ);
         for v in inputs {
             if found.is_empty() {
                 break;
             }
-            match f.trees[v].as_deref() {
+            match f.tree(v) {
                 Some(tree) => {
-                    let before = duplicates(tree, f.src[v]);
+                    let before = duplicates(&tree, f.src[v]);
                     found.retain(|d| before.iter().all(|b| b.key != d.key));
                 }
                 None => found.clear(),

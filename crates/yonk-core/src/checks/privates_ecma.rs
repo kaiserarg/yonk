@@ -33,7 +33,7 @@ fn check_file(f: &FileAnalysis, out: &mut Vec<Finding>) {
     {
         return;
     }
-    let scan = |v: usize| Some(Privates::new(f.trees[v].as_deref()?, f.src[v]));
+    let scan = |v: usize| Some(Privates::new(&*f.tree(v)?, f.src[v]));
     let Some(merged) = scan(MERGED).filter(|m| !m.unresolved.is_empty()) else {
         return;
     };

@@ -74,7 +74,7 @@ fn check_file(f: &FileAnalysis, out: &mut Vec<Finding>) -> Option<()> {
     {
         return None;
     }
-    let module = |v: usize| Module::read(f.trees[v].as_deref()?, f.src[v]);
+    let module = |v: usize| Module::read(&*f.tree(v)?, f.src[v]);
     let merged = module(MERGED)?;
     let bad: Vec<_> = merged
         .created
