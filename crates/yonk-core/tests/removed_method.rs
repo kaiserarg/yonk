@@ -1123,7 +1123,8 @@ type Edit = (&'static str, &'static str);
 /// The class renamed, in Python, in Rust (two edits) and in the others.
 const PY_J: &[Edit] = &[("class K:", "class J:")];
 const RS_J: &[Edit] = &[("struct K;", "struct J;"), ("impl K {", "impl J {")];
-const J: &[Edit] = &[("class K {", "class J {")];
+const K_TO_J: Edit = ("class K {", "class J {");
+const J: &[Edit] = &[K_TO_J];
 
 /// One side renames the class and deletes the method; the other calls the
 /// method in the class, with unchanged methods between (bead yonk-ww7jc).
@@ -1325,5 +1326,83 @@ fn a_renamed_class_inside_a_unit_conflicts() {
         ] {
             judge(&case, true);
         }
+    }
+}
+
+/// The deleted method moved, body and all, to a new class: that is no new
+/// name for its old class, which one side renamed as well.
+#[test]
+fn a_method_extracted_from_a_renamed_class_conflicts() {
+    // Not `judge`: the added method may share its last lines with `Q`, outside
+    // the conflict's markers, so only its call is looked for.
+    fn conflicts(case: &Case, [base, removed, added]: [String; 3]) {
+        let Case { what, lang, .. } = case;
+        let call = case.added.lines().nth(1).unwrap();
+        for (ours, theirs) in [(&removed, &added), (&added, &removed)] {
+            let git = merge_lines(&base, ours, theirs, &Labels::default());
+            assert_eq!(git.conflicts, 0, "{what}: git conflicts:\n{}", git.text);
+            let path = Path::new(lang.path);
+            match merge_files(path, &base, ours, theirs, &MergeOptions::default()).unwrap() {
+                MergeOutcome::Clean(text) => panic!("{what}: merged clean:\n{text}"),
+                MergeOutcome::Conflict { merged, .. } => {
+                    assert!(merged.contains(lang.n.trim_end()), "{what}:\n{merged}");
+                    assert!(merged.contains(call), "{what}:\n{merged}");
+                }
+            }
+        }
+    }
+    const Q: Edit = (
+        "const last = 1;",
+        "class Q {\n  #k() {\n    return 1;\n  }\n}\n\nconst last = 1;",
+    );
+    const Q_FIRST: Edit = (
+        "class K {",
+        "class Q {\n  #k() {\n    return 1;\n  }\n}\n\nclass J {",
+    );
+    // Another method moved along with it.
+    const H: Edit = (
+        "  r() {",
+        "  #h(x) {\n    return [x, x * 2, x * 3];\n  }\n\n  r() {",
+    );
+    const NO_H: Edit = ("  #h(x) {\n    return [x, x * 2, x * 3];\n  }\n\n", "");
+    const Q_WITH_H: Edit = (
+        "const last = 1;",
+        "class Q {\n  #k() {\n    return 1;\n  }\n\n  #h(x) {\n    return [x, x * 2, x * 3];\n  }\n}\n\nconst last = 1;",
+    );
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        for case in [
+            Case {
+                removed: &[K_TO_J, Q],
+                ..with("Q below", method(), &[TO_PRIVATE], PRIVATE_P)
+            },
+            Case {
+                removed: &[Q_FIRST],
+                ..with("Q above", method(), &[TO_PRIVATE], PRIVATE_P)
+            },
+            Case {
+                removed: &[K_TO_J, NO_H, Q_WITH_H],
+                ..with("two methods", method(), &[TO_PRIVATE, H], PRIVATE_P)
+            },
+        ] {
+            conflicts(&case, case.versions());
+        }
+        // The side that adds the call renamed the class; the other moved `#m`.
+        const M: &str = "  #m() {\n    const a = 2;\n    const b = 3;\n    return a + b;\n  }\n\n";
+        let case = Case {
+            removed: &[(
+                "const last = 1;",
+                "const last = 1;\n\nclass Q {\n  #m() {\n    const a = 2;\n    const b = 3;\n    return a + b;\n  }\n}",
+            )],
+            ..with(
+                "the adder renames",
+                deleting(Lang { ..lang }, M),
+                &[("  m() {", "  #m() {")],
+                "  p() {\n    return this.#m();\n  }\n",
+            )
+        };
+        let [base, removed, added] = case.versions();
+        let added = edit(&added, J, case.what);
+        conflicts(&case, [base, removed, added]);
     }
 }

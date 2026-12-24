@@ -475,26 +475,26 @@ fn members(
     let lost = |c: &EntityChange| {
         let def = units[0].get(c.base?)?;
         let (owner, name) = member(&def.name)?;
-        let mut found = names
+        names
             .members
             .iter()
             .filter(|m| m.owner == owner && m.name == name)
-            .peekable();
-        found.peek()?;
-        let (own, tree, text) = side(method_removed_by(changes, units, c, owner, name)?);
-        let imported = oo == Oo::Java
-            && own
-                .iter()
-                .filter(|e| e.kind == EntityKind::Import)
-                .filter_map(|e| text.get(e.span.clone()))
-                .flat_map(str::lines)
-                .any(|l| static_import_binds(l, name));
-        let root = tree.tree.root_node();
-        if imported || self_use(oo, root, text, owner, name) {
-            return None;
-        }
-        found
             .any(|m| {
+                let Some(v) = method_removed_by(units, c, m) else {
+                    return false;
+                };
+                let (own, tree, text) = side(v);
+                let imported = oo == Oo::Java
+                    && own
+                        .iter()
+                        .filter(|e| e.kind == EntityKind::Import)
+                        .filter_map(|e| text.get(e.span.clone()))
+                        .flat_map(str::lines)
+                        .any(|l| static_import_binds(l, name));
+                let root = tree.tree.root_node();
+                if imported || self_use(oo, root, text, owner, name) {
+                    return false;
+                }
                 // The renamed class may have the method after all, unmatched.
                 let has = |e: &Entity| {
                     e.kind == EntityKind::Method && member(&e.name) == Some((&m.now, name))
@@ -511,25 +511,17 @@ fn members(
         .collect()
 }
 
-/// The side (1 ours, 2 theirs) that deleted or renamed the method `name` of
-/// base's class `owner`, matched as `c`, while the other side kept it. A
-/// method whose class alone was renamed (`K.n` to `J.n`) is kept.
-fn method_removed_by(
-    changes: &[EntityChange],
-    units: [&[Entity]; 3],
-    c: &EntityChange,
-    owner: &str,
-    name: &str,
-) -> Option<usize> {
+/// The side (1 ours, 2 theirs) that deleted or renamed the method `m`,
+/// matched as `c`, while the other side kept it. A method whose class alone
+/// was renamed (`K.n` to `J.n`) is kept, but only for a use in that class: a
+/// method moved to another class (`Q.n`) is lost to `J`.
+fn method_removed_by(units: [&[Entity]; 3], c: &EntityChange, m: &LostMember) -> Option<usize> {
     let removed = |v: usize, side: &Side| match side.change {
         Change::Deleted => Some(true),
         Change::Unchanged | Change::Modified => Some(false),
         Change::Renamed { .. } => {
             let now = side.index.and_then(|i| units[v].get(i));
-            let kept = now
-                .and_then(|e| member(&e.name))
-                .is_some_and(|(o, n)| n == name && new_owners(changes, units, owner).contains(&o));
-            Some(!kept)
+            Some(now.and_then(|e| member(&e.name)) != Some((&m.now, &m.name)))
         }
         _ => None,
     };
