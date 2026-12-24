@@ -18,8 +18,6 @@
 //!    the other side removed it (see the `npm_deps` module).
 //!    A JavaScript private name (`#k`) is looked up in the classes around
 //!    each use instead (see the `privates_ecma` module).
-//!    A Python import a side added of a name or module that the other side
-//!    moved elsewhere counts too (see the `moved_import_python` module).
 //! 2. [`FindingKind::DuplicateDefinition`]: both sides added a definition with
 //!    the same name and the merged file defines it more often than either
 //!    side does. Across files this is only reported for Go, where every file
@@ -133,16 +131,18 @@ mod impls_python;
 mod impls_rust;
 mod imports;
 pub(crate) use imports::lost_uses;
+mod interface_method_go;
 mod keys_ecma;
 mod kwargs_python;
 mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
-mod moved_import_python;
+mod moved_import_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod paths_rust;
+mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
@@ -1376,16 +1376,18 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     dups_python::run(files, opaque, &mut out);
     dups_jsx::run(files, opaque, &mut out);
     exhaustive_rust::run(files, opaque, &mut out);
-    kwargs_python::run(files, opaque, &mut out);
+    kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
+    interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
+    private_mod_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
-    moved_import_python::run(files, opaque, &mut out);
+    moved_import_ecma::run(files, opaque, &mut out);
     out.sort();
     out.dedup();
     out

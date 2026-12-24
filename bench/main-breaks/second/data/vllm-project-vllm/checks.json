@@ -1,0 +1,441 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "vllm-project/vllm",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [
+  {
+   "candidate": "efd0e7789d879188a1e64a07b47a8d20fd97129e",
+   "merge": "0b272a6e01ab49274ce392dc1684d52143d5fd8e",
+   "pr": 33322,
+   "kind": "squash",
+   "base": "dcb3135af7f65c82b11e78b180fce2627ede3f7a",
+   "head": "bca8d6f7b15c59f368399e2885a13f024e23f6a2",
+   "merge_base": "c7aa186d67b6f051680831418e957c67f34ba7a2",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 551,
+   "findings": [
+    {
+     "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+     "kind": "both-edited",
+     "symbol": "_compare_sp",
+     "side": null,
+     "message": "both sides edited `_compare_sp`; the combined change was never seen by either side, review it",
+     "line": 164
+    },
+    {
+     "path": "vllm/v1/worker/gpu_model_runner.py",
+     "kind": "both-edited",
+     "symbol": "GPUModelRunner._dummy_run",
+     "side": null,
+     "message": "both sides edited `GPUModelRunner._dummy_run`; the combined change was never seen by either side, review it",
+     "line": 3921
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "0b1a8bb1f6386dd0b60105f63cf67337cb775a56",
+   "merge": "70052fb924fbd633580308562d43b9df838ddf6d",
+   "pr": 49499,
+   "kind": "squash",
+   "base": "318b527cc2d1f672683407be05ea26a2cf1f3ea6",
+   "head": "eb7d24a76f00f41f375c6c7e7756c3588b2bfc82",
+   "merge_base": "27ffbfde8decd340fa0144aea06061374c53e456",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 211,
+   "findings": [
+    {
+     "path": "tests/v1/kv_connector/unit/test_mooncake_store_hma_e2e.py",
+     "kind": "both-edited",
+     "symbol": "test_e2e_swa_plus_full_save_then_lookup_hits",
+     "side": null,
+     "message": "both sides edited `test_e2e_swa_plus_full_save_then_lookup_hits`; the combined change was never seen by either side, review it",
+     "line": 144
+    },
+    {
+     "path": "vllm/distributed/kv_transfer/kv_connector/v1/mooncake/store/worker.py",
+     "kind": "both-edited",
+     "symbol": "KVCacheStoreSendingThread._handle_request",
+     "side": null,
+     "message": "both sides edited `KVCacheStoreSendingThread._handle_request`; the combined change was never seen by either side, review it",
+     "line": 409
+    },
+    {
+     "path": "vllm/distributed/kv_transfer/kv_connector/v1/mooncake/store/worker.py",
+     "kind": "both-edited",
+     "symbol": "MooncakeStoreWorker.lookup",
+     "side": null,
+     "message": "both sides edited `MooncakeStoreWorker.lookup`; the combined change was never seen by either side, review it",
+     "line": 9
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "7a90549f7e1e40a6fd61854812bdd90b5dc290f1",
+   "merge": "b65f94500866d7277a0863baff4369888819091a",
+   "pr": 64543,
+   "kind": "squash",
+   "base": "cbe948fe0c7f3db65b9f5bc9ec50754c706d0cd9",
+   "head": "cfdf9ce13ca3768ccaaee116ad981315bf1b9887",
+   "merge_base": "2f58f985571fb6b33a8b1f2c8a27d5956b41adf6",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 883,
+   "findings": [
+    {
+     "path": "tests/models/multimodal/generation/test_common.py",
+     "kind": "both-edited",
+     "symbol": "VLM_TEST_SETTINGS",
+     "side": null,
+     "message": "both sides edited `VLM_TEST_SETTINGS`; the combined change was never seen by either side, review it",
+     "line": 110
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7",
+   "merge": "9499c949be17a8a10ac4176a33843e82469d2ff5",
+   "pr": 52670,
+   "kind": "squash",
+   "base": "083d61622ba5e883b925481f3a4322a24353af42",
+   "head": "dae03175f6b4be7eb4499b7b5ca35faf467be58c",
+   "merge_base": "dcf8158cdc3843cda9830936ca9cadf477f1c3dc",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 510,
+   "findings": [
+    {
+     "path": "vllm/model_executor/layers/attention/mla_attention.py",
+     "kind": "both-edited",
+     "symbol": "MLAAttention.__init__",
+     "side": null,
+     "message": "both sides edited `MLAAttention.__init__`; the combined change was never seen by either side, review it",
+     "line": 445
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "2c9c07c85e56c799afffd5a671a8a0bace377a39",
+   "merge": "dac9e9a6401103384aaef307970bcfb7ceec50b4",
+   "pr": 44884,
+   "kind": "squash",
+   "base": "d7607ad2730ff26b5cb8730354179a4d42dc45d1",
+   "head": "b5aba6656c78a35983f852ba45b740cb294646dd",
+   "merge_base": "93ee4cd47f97f547cc4d2ecd23408dfe37db57ae",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 247,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "335dd77b09161c5d63139b4e7ae51bb9928305b1",
+   "merge": "a17e79abde45715e79a00deb99ad34be49162231",
+   "pr": 64071,
+   "kind": "squash",
+   "base": "32a73034d511ff2f695036ffa3742fb94f7466c4",
+   "head": "029db6e0279b31ec65adff4c2bb97931f459187d",
+   "merge_base": "5cf5c8fa6d13ea7bef6ad799e32760530beca88f",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 328,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "85199f9681af6656c3f61f982e826f61664eb2af",
+   "merge": "53ec16a705f27dc72d5b824a5b7ccd490f235383",
+   "pr": 36145,
+   "kind": "squash",
+   "base": "2e693f48e7bd6fa621c8ce2c753ae76360793a04",
+   "head": "8323984370869849c9afbc13ca2540b60effc5b7",
+   "merge_base": "802f306cd116c575dd1db6d8dd9c37751916017b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 145,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "cfbcb9ed87b342663b212150053fb2ddb6f59a57",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d9ab1ad9d1be96885f4387a33a3a82233c009ce9",
+   "status": "ok",
+   "exit": 0,
+   "files": 81,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3a6963664537ed21172e2ec12e96e3a2dcd3718c",
+   "status": "ok",
+   "exit": 0,
+   "files": 233,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "32636580a6f1c3bc41deefc4bf7800f850c24034",
+   "status": "ok",
+   "exit": 0,
+   "files": 28,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bb363db9a5ec2edc7b39e99b00af363a89d1fb81",
+   "status": "ok",
+   "exit": 0,
+   "files": 123,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4e1c6a02641e427a6140d33262f1467906817781",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "035a6cb09a3f7076d2e79db1af3070325230bb59",
+   "status": "ok",
+   "exit": 0,
+   "files": 160,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5829ca82e82ec0b17c3da0100446cbca25cb1149",
+   "status": "ok",
+   "exit": 0,
+   "files": 213,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "55dcce91df150f576c28520d987eaf1498fcb0bd",
+   "status": "ok",
+   "exit": 0,
+   "files": 60,
+   "findings": [
+    {
+     "path": "vllm/entrypoints/chat_utils.py",
+     "kind": "both-edited",
+     "symbol": "BaseMultiModalItemTracker._placeholder_str",
+     "side": null,
+     "message": "both sides edited `BaseMultiModalItemTracker._placeholder_str`; the combined change was never seen by either side, review it",
+     "line": 473
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "10d765482d19abfab6c66b5f815720a66aa9de42",
+   "status": "ok",
+   "exit": 0,
+   "files": 56,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e826fa88b0e88321d8c90e4d18f518f5c97dd30f",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0e93ac0b3a18ebf8fa50f9263735fca5d69498ff",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6c73b08dec2af5052288169663549687ba61f330",
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5c08d2c72aae7527a94f6b2281270ef8ad0e833b",
+   "status": "ok",
+   "exit": 0,
+   "files": 158,
+   "findings": [
+    {
+     "path": "vllm/model_executor/layers/rotary_embedding/__init__.py",
+     "kind": "both-edited",
+     "symbol": "get_rope",
+     "side": null,
+     "message": "both sides edited `get_rope`; the combined change was never seen by either side, review it",
+     "line": 31
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "70ef4d30096bd41e025cdf79c7c89de6ce4e9c79",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d9408ffba3c8da5e289b5695d507707afce10a2f",
+   "status": "ok",
+   "exit": 0,
+   "files": 173,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce",
+   "status": "ok",
+   "exit": 0,
+   "files": 2015,
+   "findings": [
+    {
+     "path": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py",
+     "kind": "both-edited",
+     "symbol": "NixlBaseConnectorWorker.get_transfer_results",
+     "side": null,
+     "message": "both sides edited `NixlBaseConnectorWorker.get_transfer_results`; the combined change was never seen by either side, review it",
+     "line": 2801
+    },
+    {
+     "path": "vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py",
+     "kind": "both-edited",
+     "symbol": "NixlPullConnectorWorker._read_blocks",
+     "side": null,
+     "message": "both sides edited `NixlPullConnectorWorker._read_blocks`; the combined change was never seen by either side, review it",
+     "line": 158
+    },
+    {
+     "path": "vllm/lora/lora_model.py",
+     "kind": "both-edited",
+     "symbol": "LoRAModel.__init__",
+     "side": null,
+     "message": "both sides edited `LoRAModel.__init__`; the combined change was never seen by either side, review it",
+     "line": 61
+    },
+    {
+     "path": "vllm/lora/lora_model.py",
+     "kind": "both-edited",
+     "symbol": "LoRAModel.clone",
+     "side": null,
+     "message": "both sides edited `LoRAModel.clone`; the combined change was never seen by either side, review it",
+     "line": 90
+    },
+    {
+     "path": "vllm/lora/lora_model.py",
+     "kind": "both-edited",
+     "symbol": "LoRAModel.from_local_checkpoint",
+     "side": null,
+     "message": "both sides edited `LoRAModel.from_local_checkpoint`; the combined change was never seen by either side, review it",
+     "line": 197
+    },
+    {
+     "path": "vllm/lora/model_manager.py",
+     "kind": "both-edited",
+     "symbol": "LoRAModelManager.__init__",
+     "side": null,
+     "message": "both sides edited `LoRAModelManager.__init__`; the combined change was never seen by either side, review it",
+     "line": 67
+    },
+    {
+     "path": "vllm/lora/model_manager.py",
+     "kind": "both-edited",
+     "symbol": "LoRAModelManager._get_punica_wrapper",
+     "side": null,
+     "message": "both sides edited `LoRAModelManager._get_punica_wrapper`; the combined change was never seen by either side, review it",
+     "line": 444
+    },
+    {
+     "path": "vllm/lora/peft_helper.py",
+     "kind": "both-edited",
+     "symbol": "PEFTHelper._validate_features",
+     "side": null,
+     "message": "both sides edited `PEFTHelper._validate_features`; the combined change was never seen by either side, review it",
+     "line": 41
+    },
+    {
+     "path": "vllm/lora/utils.py",
+     "kind": "both-edited",
+     "symbol": "parse_fine_tuned_lora_name",
+     "side": null,
+     "message": "both sides edited `parse_fine_tuned_lora_name`; the combined change was never seen by either side, review it",
+     "line": 167
+    },
+    {
+     "path": "vllm/models/qwen4_exp/nvidia/ops/qsa.py",
+     "kind": "both-edited",
+     "symbol": "warmup_qsa_sparse_paged_attention",
+     "side": null,
+     "message": "both sides edited `warmup_qsa_sparse_paged_attention`; the combined change was never seen by either side, review it",
+     "line": 722
+    },
+    {
+     "path": "vllm/v1/engine/output_processor.py",
+     "kind": "both-edited",
+     "symbol": "OutputProcessor.process_outputs",
+     "side": null,
+     "message": "both sides edited `OutputProcessor.process_outputs`; the combined change was never seen by either side, review it",
+     "line": 641
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "b8165e5e58ee25a9f5183e692b6259d37c3873ad",
+   "status": "ok",
+   "exit": 0,
+   "files": 48,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e45c8a9f4bad29472991ef01b2fa754a2f565723",
+   "status": "ok",
+   "exit": 0,
+   "files": 503,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f17a6aa4ec3462ad812331259c527388eb09eb0d",
+   "status": "ok",
+   "exit": 0,
+   "files": 70,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

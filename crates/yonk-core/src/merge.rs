@@ -453,7 +453,10 @@ fn entity_merge(
     // that the merge can't conflict unit by unit (bead yonk-ysd4). Its
     // result is checked like every other fallback's (bead yonk-bg5d).
     let form = lang.form_changed(&[&pb.entities, &po.entities, &pt.entities]);
-    let rivals = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]);
+    let versions = [&pb.entities[..], &po.entities, &pt.entities];
+    let rivals = lang
+        .rival_adds(&versions)
+        .or_else(|| rivals_beside_shared_suites(lang, versions, ours, theirs));
     let early = form || rivals.is_none();
     let grouped = grouped.filter(|_| !early);
     // The merge folds copies of the entities into units.
@@ -2714,6 +2717,62 @@ fn collapse_suites(v: &mut Vec<Entity>, src: &str, names: &HashSet<String>) {
         v.drain(i + 1..next);
         i += 1;
     }
+}
+
+/// [`Language::rival_adds`] again, without the suites both sides added
+/// byte for byte the same (bead yonk-vy5v6, grafana #139233): each case of
+/// such a suite shares its title's words with its own copy, so the suite
+/// counted as its own rival and the whole file fell back.
+///
+/// Only an answer of "no rivals" is returned, as two empty lists. `None`,
+/// so the line merge still decides, when no suite is shared, when the sides
+/// order the shared ones differently, when any of them differs at all
+/// (then even the identical ones stay in doubt), or when what is left still
+/// has rivals.
+fn rivals_beside_shared_suites(
+    lang: Language,
+    [base, ours, theirs]: [&[Entity]; 3],
+    ours_src: &str,
+    theirs_src: &str,
+) -> Option<[Vec<String>; 2]> {
+    fn suites(v: &[Entity]) -> impl Iterator<Item = &str> {
+        v.iter()
+            .filter(|e| e.kind == EntityKind::Class)
+            .map(|e| e.name.as_str())
+    }
+    let old: HashSet<&str> = base.iter().map(|e| e.name.as_str()).collect();
+    let in_ours: HashSet<&str> = suites(ours).filter(|n| !old.contains(n)).collect();
+    let shared: HashSet<String> = suites(theirs)
+        .filter(|n| in_ours.contains(n))
+        .map(str::to_owned)
+        .collect();
+    if shared.is_empty() {
+        return None;
+    }
+    // Each side without its shared suites, and those suites' whole text
+    // (a split suite's own span is only its header). The collapsed span runs
+    // up to the next unit, so blank lines at its end say where the suite
+    // stands, not what it holds; code there still counts as a difference.
+    let split = |side: &[Entity], src: &str| {
+        let mut rest = side.to_vec();
+        collapse_suites(&mut rest, src, &shared);
+        let mut texts = Vec::with_capacity(shared.len());
+        rest.retain(|e| {
+            let cut = shared.contains(&e.name);
+            if cut {
+                texts.push(src.get(e.span.clone()).map(|s| s.trim_end().to_owned()));
+            }
+            !cut
+        });
+        (rest, texts)
+    };
+    let (o, o_texts) = split(ours, ours_src);
+    let (t, t_texts) = split(theirs, theirs_src);
+    if o_texts != t_texts || o_texts.iter().any(Option::is_none) {
+        return None;
+    }
+    lang.rival_adds(&[base, &o, &t])
+        .filter(|rivals| rivals.iter().all(Vec::is_empty))
 }
 
 /// A block left with no definitions in one version (`if FLAG:` after a
@@ -5180,6 +5239,100 @@ mod tests {
             &format!("{}{}{EXTRA}{LAST}", add_y(&suites, 1), z(EXPIRES)),
             "it('y'",
         ));
+    }
+
+    // Suites both sides added, for the tests of bead yonk-vy5v6.
+    const SHARED_BASE: &str = "import { make } from './make';\n\ndescribe('make', () => {\n  test('starts empty', () => {\n    expect(make().size).toBe(0);\n  });\n\n  test('grows on push', () => {\n    expect(make('a').size).toBe(1);\n  });\n});\n";
+    const SHARED_X: &str = "\ndescribe('Draining', () => {\n  test('returns pending items', () => {\n    expect(make('a').drain()).toBe('a');\n  });\n\n  const helper = 1;\n\n  test('leaves nothing behind', () => {\n    expect(make(helper).left).toBe(0);\n  });\n});\n";
+    const SHARED_Y: &str = "\ndescribe('Priorities', () => {\n  test('serves urgent first', () => {\n    expect(make('b').shift()).toBe('b');\n  });\n\n  test('keeps insertion order', () => {\n    expect(make('c').shift()).toBe('c');\n  });\n});\n";
+    const SHARED_Z: &str = "\ndescribe('Capacity', () => {\n  test('rejects over the limit', () => {\n    expect(make('d').push('e')).toBe(false);\n  });\n\n  test('accepts after shifting', () => {\n    expect(make('f').push('g')).toBe(true);\n  });\n});\n";
+
+    #[test]
+    fn shared_suites_are_not_their_own_rivals() {
+        let two = format!("{SHARED_BASE}{SHARED_X}{SHARED_Y}");
+        for three in [
+            format!("{two}{SHARED_Z}"),
+            format!("{SHARED_BASE}{SHARED_X}{SHARED_Z}{SHARED_Y}"),
+            format!("{SHARED_BASE}{SHARED_Z}{SHARED_X}{SHARED_Y}"),
+        ] {
+            for crlf in [false, true] {
+                let eol = |s: &str| match crlf {
+                    true => s.replace('\n', "\r\n"),
+                    false => s.to_owned(),
+                };
+                let (base, two, three) = (eol(SHARED_BASE), eol(&two), eol(&three));
+                for (ours, theirs) in [(&two, &three), (&three, &two)] {
+                    let r = run("f.test.ts", &base, ours, theirs);
+                    assert_eq!(r.strategy, MergeStrategy::Entity);
+                    let MergeOutcome::Clean(merged) = r.outcome else {
+                        panic!("expected a clean merge")
+                    };
+                    assert_eq!(merged, three);
+                    for title in ["make", "Draining", "Priorities", "Capacity"] {
+                        let header = format!("describe('{title}'");
+                        assert_eq!(merged.matches(&header).count(), 1, "{merged}");
+                    }
+                    if crlf {
+                        assert!(!merged.replace("\r\n", "").contains('\n'));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_suites_that_differ_still_conflict() {
+        let edit = |s: &str, from: &str, to: &str| {
+            assert!(s.contains(from), "{from}");
+            s.replace(from, to)
+        };
+        let two = format!("{SHARED_BASE}{SHARED_X}{SHARED_Y}");
+        let three = format!("{two}{SHARED_Z}");
+        let other_z = "\ndescribe('Capacity', () => {\n  test('drops the oldest over the limit', () => {\n    expect(make('h').shift()).toBe('i');\n  });\n\n  test('reports its size', () => {\n    expect(make('j').max).toBe(3);\n  });\n});\n";
+        let rival = |title: &str, body: &str| {
+            let case = format!("\n  test('{title}', () => {{\n    {body}\n  }});\n}});\n");
+            let base = SHARED_BASE.strip_suffix("});\n").unwrap();
+            format!("{base}{case}{SHARED_X}")
+        };
+        for (what, a, b) in [
+            (
+                "a test body differs",
+                edit(&two, "toBe('a')", "toBe('z')"),
+                three.clone(),
+            ),
+            (
+                "a line between the tests differs",
+                edit(&two, "helper = 1", "helper = 2"),
+                three.clone(),
+            ),
+            (
+                "third suites of one title",
+                three.clone(),
+                format!("{two}{other_z}"),
+            ),
+            (
+                "opposite orders",
+                two.clone(),
+                format!("{SHARED_BASE}{SHARED_Y}{SHARED_X}"),
+            ),
+            (
+                "rival cases in the base suite",
+                rival(
+                    "should set maxAge when passed",
+                    "expect(make('k').age).toBe(1);",
+                ),
+                rival("should ignore maxAge", "expect(make('k').age).toBe(0);"),
+            ),
+        ] {
+            for (ours, theirs) in [(&a, &b), (&b, &a)] {
+                let r = run("f.test.ts", SHARED_BASE, ours, theirs);
+                assert!(
+                    matches!(r.outcome, MergeOutcome::Conflict { .. }),
+                    "{what}: {:?}",
+                    r.outcome
+                );
+            }
+        }
     }
 
     #[test]

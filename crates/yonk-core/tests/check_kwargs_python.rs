@@ -1,11 +1,15 @@
 //! A Python keyword argument one side renames or removes while the other side
 //! adds a call that passes it (bead yonk-mqph9), also for constructors and
 //! `self.method(..)` calls (bead yonk-7oo9h) and calls through a module
-//! (`x.k(..)`, bead yonk-fsoae). Git merges these clean.
+//! (`x.k(..)`, bead yonk-fsoae), and functions whose decorator comes from an
+//! unchanged module (bead yonk-uaol5). Git merges these clean.
+use std::cell::RefCell;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::{merge_files, parse::parse_entities, Language, MergeOptions, MergeOutcome};
 
 /// Git's line merge of the three texts, which must be clean.
@@ -323,6 +327,18 @@ fn files_of(
     [old, new]: [&str; 2],
     extra: &[(&str, &str)],
 ) -> [(MergeSide, Vec<Finding>); 2] {
+    files_in(home, [base, changed], path, [old, new], extra, None)
+}
+
+/// [`files_of`], with `check_merge_in` if there is a repository.
+fn files_in(
+    home: &str,
+    [base, changed]: [&str; 2],
+    path: &str,
+    [old, new]: [&str; 2],
+    extra: &[(&str, &str)],
+    repo: Option<&Repo>,
+) -> [(MergeSide, Vec<Finding>); 2] {
     [MergeSide::Ours, MergeSide::Theirs].map(|side| {
         let ours_changed = side == MergeSide::Ours;
         let pick = |a, b| if ours_changed { (a, b) } else { (b, a) };
@@ -359,7 +375,11 @@ fn files_of(
                 assert!(parsed.is_ok(), "{}: {parsed:?}\n{src}", f.path);
             }
         }
-        (side, check_merge(&files))
+        let findings = match repo {
+            Some(repo) => check_merge_in(&files, repo),
+            None => check_merge(&files),
+        };
+        (side, findings)
     })
 }
 
@@ -794,4 +814,147 @@ fn quiet_when_the_module_call_was_already_there() {
     let old = "import x\n\n\ndef g():\n    return x.k(1, b=2)\n";
     let new = format!("{old}\n\ndef h():\n    return x.k(1, b=3)\n");
     two_files("y.py", old, &new, None);
+}
+
+// Decorators from modules the merge does not change.
+
+/// The unchanged files of a repository, as (path, text), and the paths each
+/// `read` asked for.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: RefCell<Vec<Vec<String>>>,
+}
+
+impl<'a> Repo<'a> {
+    fn new(files: &'a [(&'a str, &'a str)]) -> Self {
+        let reads = RefCell::default();
+        Repo { files, reads }
+    }
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.borrow_mut().push(paths.to_vec());
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+const LOGGED: &str = "import functools\n\n\ndef logged(fn):\n    @functools.wraps(fn)\n    def w(*args, **kwargs):\n        return fn(*args, **kwargs)\n\n    return w\n";
+/// The same name, but it passes one more argument.
+const SHIFTS: &str = "def logged(fn):\n    return lambda *a: fn(1, *a)\n";
+const FROM: &str = "from deco import logged";
+
+/// Asserts on the findings when one side renames `b` of `k` in `x.py`, which
+/// starts with `import` and decorates `k` with `@{decorator}`, and the other
+/// adds `x.k(1, b=2)` to `y.py`: one if `finds`.
+fn decorated_case(
+    import: &str,
+    decorator: &str,
+    extra: &[(&str, &str)],
+    repo: Option<&[(&str, &str)]>,
+    finds: bool,
+) {
+    let home = |params: &str| {
+        format!("{import}\n\n\n@{decorator}\ndef k({params}):\n    return a\n\n\ndef pad():\n    one()\n    two()\n")
+    };
+    let (base, changed) = (home(RENAME.0), home(RENAME.1));
+    let old = "import x\n\n\ndef g():\n    one()\n    two()\n";
+    let new = format!("{old}\n\ndef h():\n    return x.k(1, b=2)\n");
+    let repo = repo.map(Repo::new);
+    let runs = files_in(
+        "x.py",
+        [&base, &changed],
+        "y.py",
+        [old, &new],
+        extra,
+        repo.as_ref(),
+    );
+    for (side, findings) in runs {
+        let want: Vec<Found> = finds
+            .then(|| mismatch(Some("y.py"), "k", side))
+            .into_iter()
+            .collect();
+        assert_eq!(found(findings), want, "{side:?}\n{base}");
+    }
+    if let Some(repo) = repo {
+        // At most one read for each of the two side orders.
+        let reads = repo.reads.borrow();
+        assert!(reads.len() <= 2, "{reads:?}");
+    }
+}
+
+#[test]
+fn reads_an_unchanged_decorator_module() {
+    let module: &[(&str, &str)] = &[("deco.py", LOGGED)];
+    let package: &[(&str, &str)] = &[("deco/__init__.py", LOGGED)];
+    for (import, decorator, repo) in [
+        (FROM, "logged", module),
+        ("from .deco import logged", "logged", module),
+        ("from deco import logged as l", "l", module),
+        (FROM, "logged", package),
+    ] {
+        decorated_case(import, decorator, &[], Some(repo), true);
+    }
+}
+
+#[test]
+fn reads_an_unchanged_decorator_module_for_a_method() {
+    let home = |params: &str, added: &str| {
+        format!("{FROM}\n\n\nclass C:\n    @logged\n    def k(self, {params}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{added}")
+    };
+    let call = "\n    def h(self):\n        return self.k(1, b=2)\n";
+    let base = home(RENAME.0, "");
+    let changed = home(RENAME.1, "");
+    let called = home(RENAME.0, call);
+    for (deco, finds) in [(LOGGED, true), (SHIFTS, false)] {
+        let files = [("deco.py", deco)];
+        for (side, ours, theirs) in [
+            (MergeSide::Ours, &changed, &called),
+            (MergeSide::Theirs, &called, &changed),
+        ] {
+            let merged = git_merge("method", &base, ours, theirs);
+            let versions = FileVersions {
+                path: "x.py",
+                base: &base,
+                ours,
+                theirs,
+                merged: &merged,
+            };
+            let want: Vec<Found> = finds
+                .then(|| mismatch(Some("x.py"), "k", side))
+                .into_iter()
+                .collect();
+            let findings = check_merge_in(&[versions], &Repo::new(&files));
+            assert_eq!(found(findings), want, "{side:?}\n{merged}");
+        }
+    }
+}
+
+#[test]
+fn quiet_when_the_decorator_module_is_unsure() {
+    let repos: [&[(&str, &str)]; 4] = [
+        &[("deco.py", SHIFTS)],
+        &[("deco.py", "def logged(fn:\n    return fn\n")],
+        &[],
+        // Either may be the module.
+        &[("deco.py", LOGGED), ("src/deco.py", LOGGED)],
+    ];
+    for repo in repos {
+        decorated_case(FROM, "logged", &[], Some(repo), false);
+    }
+}
+
+#[test]
+fn the_merge_wins_over_the_repository() {
+    let repo = [("deco.py", LOGGED)];
+    decorated_case(FROM, "logged", &[("deco.py", SHIFTS)], Some(&repo), false);
+}
+
+#[test]
+fn quiet_without_a_repository() {
+    decorated_case(FROM, "logged", &[], None, false);
 }
