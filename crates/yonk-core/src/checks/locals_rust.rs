@@ -20,16 +20,24 @@
 //! of the logging macros of `tracing` and `log` (`info!`, `info_span!`) count,
 //! and not when the tokens may bind names of their own. In the other versions
 //! any macro's tokens count, which can only prevent a finding. The name of a
-//! logging field (`x` in `info!(x = 1)`) is a use in no version.
+//! logging field (`x` in `info!(x = 1)`) or of a format argument
+//! (`println!("{x}", x = 1)`) is a use in no version.
+//!
+//! An inline format argument (`"{x}"`, `"{:x$}"`) is a use too, unless the macro
+//! has an argument of that name (`x = 1`). In the merged text the string must be
+//! the format string of one of those macros, by its position among the
+//! arguments. `panic!`, `assert!`, `debug_assert!` and `unreachable!` count even
+//! with only a literal message, which editions before 2021 print verbatim: the
+//! edition isn't visible here.
 //!
 //! # Known gaps
 //!
-//! Not reported: a use inside a format string (`"{x}"`), in `log`'s `x:?`
-//! shorthand or in the arguments of any other macro; a use next to a statement
-//! macro outside those lists which mentions the name; a function that a side
-//! renamed or moved to another `impl`, or that is defined twice (`#[cfg]`
-//! twins); a function inside a function, unless both sides changed the outer
-//! one.
+//! Not reported: a use in `log`'s `x:?` shorthand, in a width after the `0`
+//! flag (`"{:0x$}"`) or in the arguments of any other macro, format strings
+//! included; a use next to a statement macro outside those lists which mentions
+//! the name; a function that a side renamed or moved to another `impl`, or that
+//! is defined twice (`#[cfg]` twins); a function inside a function, unless both
+//! sides changed the outer one.
 //!
 //! # Cost
 //!
@@ -86,6 +94,33 @@ const LOG_MACROS: &[&str] = &[
 /// Like [`LOG_MACROS`], but with names so generic that they only count with a
 /// `Level` among the arguments.
 const LEVEL_MACROS: &[&str] = &["event", "log", "span"];
+
+/// The macros of [`VALUE_MACROS`] that format a string, with the number of
+/// arguments before it.
+const FORMAT_MACROS: &[(&str, usize)] = &[
+    ("assert", 1),
+    ("assert_eq", 2),
+    ("assert_ne", 2),
+    ("debug_assert", 1),
+    ("debug_assert_eq", 2),
+    ("debug_assert_ne", 2),
+    ("eprint", 0),
+    ("eprintln", 0),
+    ("format", 0),
+    ("format_args", 0),
+    ("panic", 0),
+    ("print", 0),
+    ("println", 0),
+    ("todo", 0),
+    ("unimplemented", 0),
+    ("unreachable", 0),
+    ("write", 1),
+    ("writeln", 1),
+];
+
+/// The logging macros that format a message. The name of a span is no format
+/// string.
+const MESSAGE_MACROS: &[&str] = &["debug", "error", "event", "info", "log", "trace", "warn"];
 
 /// The functions the prelude binds in every file.
 const PRELUDE: &[&str] = &["align_of", "align_of_val", "drop", "size_of", "size_of_val"];
@@ -309,15 +344,20 @@ impl<'t, 'a> Version<'t, 'a> {
             })
             .filter_map(move |(i, _)| {
                 let at = start + i;
-                root.descendant_for_byte_range(at, at + name.len())
+                let node = root.descendant_for_byte_range(at, at + name.len())?;
+                Some((at, node))
             })
-            .filter(move |n| match n.kind() {
+            .filter(move |(at, n)| match n.kind() {
                 "label" => self.is(*n, name) && self.unbound_label(*n, name),
                 "identifier" => {
                     self.is(*n, name) && self.is_use(*n, strict) && !self.hidden(*n, name)
                 }
+                "string_content" => {
+                    self.is_format_use(*n, *at, name, strict) && !self.hidden(*n, name)
+                }
                 _ => false,
             })
+            .map(|(_, n)| n)
     }
 
     /// Whether `label` is the target of a `break` or `continue` that no loop or
@@ -373,8 +413,8 @@ impl<'t, 'a> Version<'t, 'a> {
     }
 
     /// [`is_use`](Self::is_use) for a token of a macro's arguments. The name of
-    /// a logging field is no use, `strict` or not: counted in an old version, it
-    /// would hide a finding.
+    /// a logging field or a format argument is no use, `strict` or not: counted
+    /// in an old version, it would hide a finding.
     fn is_token_use(&self, n: Node, tree: Node, strict: bool) -> bool {
         let before = beside(n, Node::prev_sibling).map_or("", |t| t.kind());
         let after = beside(n, Node::next_sibling);
@@ -389,23 +429,106 @@ impl<'t, 'a> Version<'t, 'a> {
         if strict && (after_kind == "!" || called) {
             return false;
         }
-        // Up to the macro, through the groups around the token.
-        let mut group = tree;
-        while let Some(up) = group.parent() {
-            if up.kind() != "token_tree" {
-                if up.kind() != "macro_invocation" {
-                    return false;
-                }
-                let log = self.is_log_macro(up);
-                if log && names_field(n) {
-                    return false;
-                }
-                return !strict || ((log || self.is_value_macro(up)) && !binds_tokens(group, log));
-            }
-            if strict && !self.is_value_group(group) {
+        let Some((invocation, args)) = self.macro_around(tree, strict) else {
+            return false;
+        };
+        let log = self.is_log_macro(invocation);
+        if log && names_field(n) {
+            return false;
+        }
+        // `x = 1` after a format string names an argument.
+        if before == "," && after_kind == "=" {
+            let formats = self
+                .macro_name(tree, invocation, args)
+                .filter(|m| FORMAT_MACROS.iter().any(|(f, _)| f == m));
+            if formats.is_some_and(|m| !self.defines_macro(invocation, m)) {
                 return false;
             }
+        }
+        !strict || ((log || self.is_value_macro(invocation)) && !binds_tokens(args, log))
+    }
+
+    /// The `macro_invocation` around the token group `tree`, and its arguments.
+    /// `None` outside of one and, if `strict`, when a group on the way there may
+    /// hold something other than values.
+    fn macro_around(&self, tree: Node<'t>, strict: bool) -> Option<(Node<'t>, Node<'t>)> {
+        let mut group = tree;
+        loop {
+            let up = group.parent()?;
+            if up.kind() != "token_tree" {
+                return (up.kind() == "macro_invocation").then_some((up, group));
+            }
+            if strict && !self.is_value_group(group) {
+                return None;
+            }
             group = up;
+        }
+    }
+
+    /// The name of the macro whose arguments are `group`, a token group in the
+    /// `args` of `invocation`; `None` for plain parentheses.
+    fn macro_name(&self, group: Node, invocation: Node, args: Node) -> Option<&'a str> {
+        if group == args {
+            let path = self.text(invocation.child_by_field_name("macro")?)?;
+            return path.rsplit("::").next().map(str::trim);
+        }
+        let bang = beside(group, Node::prev_sibling).filter(|t| t.kind() == "!")?;
+        let name = beside(bang, Node::prev_sibling).filter(|m| m.kind() == "identifier")?;
+        self.text(name)
+    }
+
+    /// Whether the `name` at byte `at`, in the `content` of a string, is an
+    /// inline format argument. Without `strict`, a string in any macro may be a
+    /// format string.
+    fn is_format_use(&self, content: Node<'t>, at: usize, name: &str, strict: bool) -> bool {
+        let Some(literal) = content.parent() else {
+            return false;
+        };
+        let Some(group) = literal.parent().filter(|g| g.kind() == "token_tree") else {
+            return false;
+        };
+        let text = self.text(literal).unwrap_or("");
+        let raw = literal.kind() == "raw_string_literal";
+        // No byte or C string.
+        if !is_string(literal) || !text.starts_with(if raw { 'r' } else { '"' }) {
+            return false;
+        }
+        if !captures(text, raw, at - literal.start_byte(), name.len())
+            || self.has_named_argument(literal, name)
+        {
+            return false;
+        }
+        let Some((invocation, args)) = self.macro_around(group, strict) else {
+            return false;
+        };
+        if !strict {
+            return true;
+        }
+        let log = self.is_log_macro(invocation);
+        if !log && !self.is_value_macro(invocation) {
+            return false;
+        }
+        // Around a nested macro, a closure may bind the name. The arguments next
+        // to a format string can't bind anything for it.
+        if group != args && binds_tokens(args, log) {
+            return false;
+        }
+        self.macro_name(group, invocation, args)
+            .is_some_and(|m| is_format_arg(literal, group, m) && !self.defines_macro(invocation, m))
+    }
+
+    /// Whether an argument after the format string `literal` is `name = ..`.
+    fn has_named_argument(&self, literal: Node, name: &str) -> bool {
+        let mut next = literal.next_sibling();
+        while let Some(n) = next {
+            if n.kind() == "identifier"
+                && self.is(n, name)
+                && beside(n, Node::prev_sibling).is_some_and(|t| t.kind() == ",")
+                && beside(n, Node::next_sibling).is_some_and(|t| t.kind() == "=")
+            {
+                return true;
+            }
+            next = n.next_sibling();
         }
         false
     }
@@ -578,6 +701,108 @@ fn names_field(n: Node) -> bool {
     next.is_some_and(|t| t.kind() == "=")
 }
 
+fn is_string(n: Node) -> bool {
+    matches!(n.kind(), "string_literal" | "raw_string_literal")
+}
+
+/// Whether the string `literal`, directly in the arguments `group` of the macro
+/// `name`, is what that macro formats.
+fn is_format_arg(literal: Node, group: Node, name: &str) -> bool {
+    let message = MESSAGE_MACROS.contains(&name);
+    // The fields before a message of `log` end in `;`.
+    let whole = |n: Node| {
+        let before = beside(n, Node::prev_sibling).map_or("", |t| t.kind());
+        let after = beside(n, Node::next_sibling).map_or("", |t| t.kind());
+        (matches!(before, "(" | "[" | "{" | ",") || (message && before == ";"))
+            && matches!(after, ")" | "]" | "}" | ",")
+    };
+    if !whole(literal) {
+        return false;
+    }
+    let mut c = group.walk();
+    let mut before = group.children(&mut c).take_while(|n| *n != literal);
+    if message {
+        return !before.any(|n| is_string(n) && whole(n));
+    }
+    let Some((_, position)) = FORMAT_MACROS.iter().find(|(m, _)| *m == name) else {
+        return false;
+    };
+    let mut commas = 0;
+    for n in before {
+        // The comma in `f::<A, B>()` separates no arguments.
+        if *position == 2 && n.kind().starts_with('<') {
+            return false;
+        }
+        commas += usize::from(n.kind() == ",");
+    }
+    commas == *position
+}
+
+/// Whether the `len` bytes at `at` in the source of a string `literal` name an
+/// inline argument, if it is a format string: `{x}`, `{x:?}`, `{:x$}` or
+/// `{:.x$}`. In `{:x}` and `{:x<5}`, `x` is a type or a fill character.
+fn captures(literal: &str, raw: bool, at: usize, len: usize) -> bool {
+    let bytes = literal.as_bytes();
+    let end = at + len;
+    // Most mentions end here, without a scan of the literal.
+    let opened = at > 0 && bytes.get(at - 1) == Some(&b'{');
+    if !opened && bytes.get(end) != Some(&b'$') {
+        return false;
+    }
+    let mut open = None;
+    let mut i = 0;
+    while let Some(byte) = bytes.get(i) {
+        match byte {
+            b'\\' if !raw => match escape_len(literal, i) {
+                Some(n) => {
+                    i += n;
+                    continue;
+                }
+                None => return false,
+            },
+            b'{' if open.is_some() => return false,
+            b'{' if bytes.get(i + 1) == Some(&b'{') => i += 1,
+            b'{' => open = Some(i + 1),
+            b'}' => {
+                if let Some(start) = open.take().filter(|_| i > at) {
+                    let (Some(before), Some(after)) = (literal.get(start..at), literal.get(end..i))
+                    else {
+                        return false;
+                    };
+                    let after = after.trim_end();
+                    return if before.is_empty() {
+                        after.is_empty() || after.starts_with(':')
+                    } else {
+                        before.contains(':') && after.starts_with('$')
+                    };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+        if open.is_none() && i > at {
+            return false;
+        }
+    }
+    false
+}
+
+/// The length of the escape at byte `at` of `literal`; `None` if it is cut off
+/// or stands for a brace.
+fn escape_len(literal: &str, at: usize) -> Option<usize> {
+    let (digits, len) = match literal.as_bytes().get(at + 1)? {
+        b'x' => (literal.get(at + 2..at + 4)?, 4),
+        b'u' => {
+            let digits = literal.get(at + 2..)?.strip_prefix('{')?;
+            let digits = digits.get(..digits.find('}')?)?;
+            (digits, digits.len() + 4)
+        }
+        _ => return Some(2),
+    };
+    let code = u32::from_str_radix(&digits.replace('_', ""), 16).ok()?;
+    (code != u32::from(b'{') && code != u32::from(b'}')).then_some(len)
+}
+
 /// Whether the token tree `args` has a token that may start a binding. With
 /// `fields`, the arguments are those of a logging macro, where `=` gives a
 /// field its value.
@@ -619,6 +844,62 @@ mod tests {
             let version = Version { lang, src, root };
             let got = version.free_uses(root, "now", true).count();
             assert_eq!(got, *want, "{src}");
+        }
+    }
+
+    /// Each `x` in the literals below that names an inline argument.
+    #[test]
+    fn captures_in_a_format_string() {
+        let count = |literal: &str| {
+            let raw = literal.starts_with('r');
+            let found = literal.match_indices('x');
+            found.filter(|(i, _)| captures(literal, raw, *i, 1)).count()
+        };
+        let cases: &[(&str, usize)] = &[
+            (r#""{x}""#, 1),
+            (r#""{x }""#, 1),
+            (r#""{x:?} {x:>5}""#, 2),
+            (r#""{:x$} {:.x$} {0:>x$.x$}""#, 4),
+            (r#""{x:x$}""#, 2),
+            (r#""{{{x}}}""#, 1),
+            (r#""}} {x}""#, 1),
+            (r#""\n\\\"\u{2713}\x1b[1m é{x}é""#, 1),
+            (r#""{:\u{2713}<x$}""#, 1),
+            (r##"r#"\{x}"#"##, 1),
+            // Text, a type or a fill character.
+            (r#""x x$ {{x}} {{:x$}}""#, 0),
+            (r#""{:x} {0:x?} {:x<5} {:x>5}""#, 0),
+            (r#""{x$} {x.y} {x y}""#, 0),
+            // An escaped brace.
+            (r#""\u{7b}{x}}""#, 0),
+            (r#""\u{00_7B}{x}}""#, 0),
+            (r#""\u{7D}{x}""#, 0),
+            (r#""\x7b{x}}""#, 0),
+            (r#""\x7D{x}""#, 0),
+            // Cut off or malformed.
+            ("", 0),
+            ("x", 0),
+            ("x$", 0),
+            ("\"{\"", 0),
+            ("\"{x\"", 0),
+            ("{x", 0),
+            ("\"\\u{\"{x}", 0),
+            ("\"\\u{x$", 0),
+            ("\"\\", 0),
+            ("\"\\xé{x}", 0),
+            ("\"\\é{x}", 1),
+            ("\"}\"", 0),
+            ("\"{é{x}é}\"", 0),
+            ("\"é{é}é{x}é\"", 1),
+        ];
+        for (literal, want) in cases {
+            assert_eq!(count(literal), *want, "{literal}");
+            // Never a panic, wherever the name is said to be.
+            for at in 0..literal.len() + 2 {
+                for raw in [false, true] {
+                    captures(literal, raw, at, 1);
+                }
+            }
         }
     }
 }

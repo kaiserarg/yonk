@@ -1,6 +1,7 @@
 //! A Rust function whose parameters one side changed, and a call to it that
 //! the other side wrote for the old ones (beads yonk-laoie and, for calls into
-//! other files and modules, yonk-k8rmt).
+//! other files and modules, yonk-k8rmt). A tuple struct and a tuple variant
+//! are such functions too (bead yonk-4famp).
 use std::path::Path;
 use yonk_core::checks::{check_merge, FileVersions, FindingKind, MergeSide};
 use yonk_core::{parse::parse_entities, Language};
@@ -37,6 +38,22 @@ const METHOD: Case = Case {
     text: "struct T { z: u8 }\nstruct U;\nimpl T {\n    fn k(&self, {P}) {}\n    fn new() -> Self { T { z: 1 } }\n    async fn later() -> Self { T { z: 1 } }\n    fn other() -> u8 { 1 }\n}\n{C}",
     call: "fn h(x: T) { x.k(1); }\n",
     ..FREE
+};
+
+/// A tuple struct.
+const TUPLE: Case = Case {
+    text: "struct k({P});\n{C}",
+    old: "u8",
+    new: "u8, u8",
+    call: "fn h() { k(1); }\n",
+    ..FREE
+};
+
+/// A tuple variant.
+const VARIANT: Case = Case {
+    text: "enum T { A, k({P}) }\n{C}",
+    call: "fn h() { T::k(1); }\n",
+    ..TUPLE
 };
 
 const PATH: &str = "x.rs";
@@ -230,6 +247,75 @@ fn a_method_call_for_the_old_parameters_is_reported() {
 
 #[rustfmt::skip]
 #[test]
+fn a_constructor_call_for_the_old_fields_is_reported() {
+    one_finding(&[
+        Case { name: "field added", ..TUPLE },
+        Case { name: "field removed", old: "u8, u8", new: "u8", call: "fn h() { k(1, 2); }\n", ..TUPLE },
+        Case { name: "no field before", old: "", new: "u8", call: "fn h() { k(); }\n", ..TUPLE },
+        Case { name: "visibility and comments are no fields", old: "pub u8 /* one */", new: "pub u8, // two\n pub(crate) u8,", ..TUPLE },
+        Case { name: "generic struct", text: "struct k<V>({P}) where V: Tr;\n{C}", old: "V", new: "V, u8", call: "fn h() { k::<u8>(1); }\n" },
+        Case { name: "allowed attributes", text: "#[derive(Clone)]\n#[repr(C)]\n#[non_exhaustive]\n#[serde(transparent)]\nstruct k({P});\n{C}", ..TUPLE },
+        Case { name: "a field attribute", new: "u8, #[serde(skip)] u8", ..TUPLE },
+        Case { name: "in a constant", call: "const H: k = k(1);\n", ..TUPLE },
+        Case { name: "use super::*", text: "struct k({P});\nmod tests {\n    use super::*;\n{C}}\n", ..TUPLE },
+        Case { name: "Self(..)", call: "impl k { fn h() -> Self { Self(1) } }\n", ..TUPLE },
+        Case { name: "Self(..) in a trait impl", call: "impl Tr for k { fn h() -> Self { Self(1) } }\n", ..TUPLE },
+        Case { name: "Self(..) in a generic impl", text: "struct k<V>({P});\n{C}", old: "V", new: "V, u8", call: "impl<V> k<V> { fn h(v: V) -> Self { Self(v) } }\n" },
+        Case { name: "T::k", ..VARIANT },
+        Case { name: "variant field removed", old: "u8, u8", new: "u8", call: "fn h() { T::k(1, 2); }\n", ..VARIANT },
+        Case { name: "Self::k", call: "impl T { fn h() -> Self { Self::k(1) } }\n", ..VARIANT },
+        Case { name: "generic enum", text: "enum T<V> { A(V), k({P}) }\n{C}", call: "fn h() { T::<u8>::k(1); }\n", ..VARIANT },
+        Case { name: "an attribute of the variant", text: "#[derive(Error)]\nenum T {\n    A,\n    #[error(\"x\")]\n    k({P}),\n}\n{C}", new: "u8, #[from] E", ..VARIANT },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn an_uncertain_constructor_is_not_reported() {
+    no_finding(&[
+        Case { name: "only a type changed", new: "u16", ..TUPLE },
+        Case { name: "tuple to named fields", text: "struct k{P}\n{C}", old: "(u8);", new: "{ a: u8, b: u8 }", ..TUPLE },
+        Case { name: "variant to named fields", text: "enum T { A, k{P} }\n{C}", old: "(u8)", new: "{ a: u8, b: u8 }", ..VARIANT },
+        Case { name: "a field under a cfg", new: "u8, #[cfg(x)] u8", ..TUPLE },
+        Case { name: "a field under a cfg_attr", new: "u8, #[cfg_attr(x, cfg(y))] u8", ..TUPLE },
+        Case { name: "a variant field under a cfg", new: "u8, #[cfg(x)] u8", ..VARIANT },
+        Case { name: "an unknown attribute of the struct", text: "#[rewrite]\nstruct k({P});\n{C}", ..TUPLE },
+        Case { name: "a cfg_attr of the struct", text: "#[cfg_attr(x, rewrite)]\nstruct k({P});\n{C}", ..TUPLE },
+        Case { name: "an unknown attribute of the enum", text: "#[rewrite]\nenum T { A, k({P}) }\n{C}", ..VARIANT },
+        Case { name: "two cfg structs", text: "#[cfg(unix)]\nstruct k({P});\n#[cfg(windows)]\nstruct k(u8);\n{C}", ..TUPLE },
+        Case { name: "Self(..) of two cfg structs", text: "#[cfg(unix)]\nstruct k({P});\n#[cfg(windows)]\nstruct k(u8);\n{C}", call: "impl k { fn h() -> Self { Self(1) } }\n", ..TUPLE },
+        Case { name: "two cfg variants", text: "enum T {\n    #[cfg(unix)]\n    k({P}),\n    #[cfg(windows)]\n    k(u8),\n}\n{C}", ..VARIANT },
+        Case { name: "a variant and a function", text: "enum T { A, k({P}) }\nimpl T { fn k(a: u8) {} }\n{C}", ..VARIANT },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_call_that_is_not_of_the_constructor_is_not_reported() {
+    no_finding(&[
+        Case { name: "fits the new fields", call: "fn h() { k(1, 2); }\n", ..TUPLE },
+        Case { name: "Self(..) fits the new fields", call: "impl k { fn h() -> Self { Self(1, 2) } }\n", ..TUPLE },
+        Case { name: "variant fits the new fields", call: "fn h() { T::k(1, 2); }\n", ..VARIANT },
+        Case { name: "in a macro", call: "fn h() { foo!(k(1)); }\n", ..TUPLE },
+        Case { name: "a local k", call: "fn h() { let k = make(); k(1); }\n", ..TUPLE },
+        Case { name: "a local struct k", call: "fn h() { struct k(u8); k(1); }\n", ..TUPLE },
+        Case { name: "Self(..) of a local struct k", call: "fn h() { struct k(u8); impl k { fn z() -> Self { Self(1) } } }\n", ..TUPLE },
+        Case { name: "imported from elsewhere", text: "struct k({P});\nmod m {\n    use super::*;\n    use other::k;\n{C}}\n", ..TUPLE },
+        Case { name: "a module path", call: "fn h() { m::k(1); }\n", ..TUPLE },
+        Case { name: "Self(..) of another struct", text: "struct k({P});\nstruct U(u8);\n{C}", call: "impl U { fn h() -> Self { Self(1) } }\n", ..TUPLE },
+        Case { name: "Self(..) outside an impl", call: "fn h() { Self(1); }\n", ..TUPLE },
+        Case { name: "a pattern", call: "fn h(x: k) { let k(a) = x; }\n", ..TUPLE },
+        Case { name: "a variant by an imported name", call: "use T::*;\nfn h() { k(1); }\n", ..VARIANT },
+        Case { name: "a variant of another enum", text: "enum T { A, k({P}) }\nenum U { k(u8) }\n{C}", call: "fn h() { U::k(1); }\n", ..VARIANT },
+        Case { name: "a variant of a local enum T", call: "fn h() { enum T { k(u8) } T::k(1); }\n", ..VARIANT },
+        Case { name: "a type parameter T", call: "fn h<T: Tr>() { T::k(1); }\n", ..VARIANT },
+        Case { name: "Self::k of another enum", text: "enum T { A, k({P}) }\nenum U { k(u8) }\n{C}", call: "impl U { fn h() -> Self { Self::k(1) } }\n", ..VARIANT },
+        Case { name: "a variant pattern", call: "fn h(x: T) { match x { T::k(a) => {} _ => {} } }\n", ..VARIANT },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
 fn an_unrelated_name_is_not_reported() {
     no_finding(&[
         Case { name: "k of another module", text: "mod m {\n    fn k({P}) {}\n}\n{C}", ..FREE },
@@ -351,6 +437,8 @@ fn the_message_tells_the_counts() {
     let two = "ours changed `k` to take 2 arguments, but theirs added 1 call with 1 argument that \
                the merge kept";
     assert_eq!(message(FREE), two);
+    assert_eq!(message(TUPLE), two);
+    assert_eq!(message(VARIANT), two);
     // `self` is not counted.
     assert_eq!(message(METHOD), two);
     // Unless one side added or removed it.
@@ -490,6 +578,27 @@ fn a_call_on_a_type_of_another_file_is_reported() {
         Files { name: "use crate::m::T", files: &[T, ("src/a.rs", "use crate::m::T;\n{C}")], call: "fn h() { T::k(1); }\n", ..ACROSS },
         Files { name: "x: &T", files: &[DOT, ("src/a.rs", "use crate::m::T;\n{C}")], call: "fn h(x: &T) { x.k(1); }\n", ..ACROSS },
         Files { name: "an impl in another file than T", files: &[("src/t.rs", "pub struct T;\n"), ("src/m.rs", "use crate::t::T;\nimpl T {\n    pub fn k({P}) {}\n}\n"), ("src/a.rs", "use crate::t::T;\n{C}")], call: "fn h() { T::k(1); }\n", ..ACROSS },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_constructor_call_in_another_file_is_reported() {
+    let tuple = ("src/m.rs", "pub struct k({P});\n");
+    let variant = ("src/m.rs", "pub enum T { A, k({P}) }\n");
+    let fields = Files { old: "u8", new: "u8, u8", ..ACROSS };
+    let quiet = Files { at: &[], call: "fn h() { k(1); }\n", ..fields };
+    check_files(&[
+        Files { name: "crate::m::k", files: &[tuple, A], ..fields },
+        Files { name: "use crate::m::k", files: &[tuple, ("src/a.rs", "use crate::m::k;\n{C}")], call: "fn h() { k(1); }\n", ..fields },
+        Files { name: "Self(..) of an imported k", files: &[tuple, ("src/a.rs", "use crate::m::k;\n{C}")], call: "impl k { fn h() -> Self { Self(1) } }\n", ..fields },
+        Files { name: "crate::m::T::k", files: &[variant, A], call: "fn h() { crate::m::T::k(1); }\n", ..fields },
+        Files { name: "use crate::m::T", files: &[variant, ("src/a.rs", "use crate::m::T;\n{C}")], call: "fn h() { T::k(1); }\n", ..fields },
+        // Not certain, or not followed.
+        Files { name: "use other::k", files: &[tuple, ("src/a.rs", "use other::k;\n{C}")], ..quiet },
+        Files { name: "Self(..) of another crate's k", files: &[tuple, ("src/a.rs", "use other::k;\n{C}")], call: "impl Tr for k { fn h() -> Self { Self(1) } }\n", ..quiet },
+        Files { name: "use crate::m::T::k", files: &[variant, ("src/a.rs", "use crate::m::T::k;\n{C}")], ..quiet },
+        Files { name: "use crate::m::T::*", files: &[variant, ("src/a.rs", "use crate::m::T::*;\n{C}")], ..quiet },
     ]);
 }
 

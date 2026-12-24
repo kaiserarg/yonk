@@ -1,4 +1,5 @@
 use super::{block_of, family, Entity, EntityChange, EntityKind, HashMap, HashSet};
+use crate::{parse::parse_entities, Language};
 
 /// When the first entity after a class changes, its closer needs a stable
 /// key across versions. Otherwise two independent additions can each carry it.
@@ -183,6 +184,81 @@ pub(super) fn leads_with_closer(text: &str) -> bool {
     text.trim_start().starts_with(['}', ')', ']'])
 }
 
+/// How many levels of nested blocks [`doubled`] looks into.
+const DOUBLED_DEPTH: usize = 8;
+
+/// Whether `merged`, one unit's line merge, holds a definition twice, with
+/// the same text, that neither side holds as often. When a side also edits the
+/// member before a function both sides added, the line diffs can line up on
+/// different closers, and the merge then inserts that function twice.
+pub(super) fn doubled(lang: Language, sides: [&str; 2], merged: &str) -> bool {
+    doubled_within(lang, sides, merged, DOUBLED_DEPTH)
+}
+
+fn doubled_within(lang: Language, sides: [&str; 2], merged: &str, depth: usize) -> bool {
+    // Parse only if some line of code is there more often than on each side.
+    fn lines(text: &str) -> HashMap<&str, usize> {
+        let mut out = HashMap::new();
+        for line in text.lines().map(str::trim) {
+            if line.contains(char::is_alphanumeric) {
+                *out.entry(line).or_insert(0) += 1;
+            }
+        }
+        out
+    }
+    let counts = sides.map(lines);
+    let more = |(line, n): (&str, usize)| {
+        n > 1
+            && counts
+                .iter()
+                .all(|c| c.get(line).is_some_and(|&side| side < n))
+    };
+    if depth == 0 || !lines(merged).into_iter().any(more) {
+        return false;
+    }
+    // The definitions by name and text, and the text of each member.
+    fn definitions(lang: Language, text: &str) -> Option<HashMap<(String, &str), usize>> {
+        let mut out = HashMap::new();
+        for e in parse_entities(lang, text).ok()? {
+            if matches!(
+                e.kind,
+                EntityKind::Function | EntityKind::Method | EntityKind::Class | EntityKind::Type
+            ) {
+                let code = text.get(e.span.clone())?.trim();
+                *out.entry((family(&e.name).to_owned(), code)).or_insert(0) += 1;
+            }
+        }
+        Some(out)
+    }
+    let (Some(ours), Some(theirs), Some(result)) = (
+        definitions(lang, sides[0]),
+        definitions(lang, sides[1]),
+        definitions(lang, merged),
+    ) else {
+        return false;
+    };
+    if result.iter().any(|(key, &n)| {
+        n > 1
+            && [&ours, &theirs]
+                .iter()
+                .all(|side| side.get(key).is_some_and(|&s| s < n))
+    }) {
+        return true;
+    }
+    // A nested block is one member here: look into it too.
+    let only = |side: &HashMap<(String, &str), usize>, name: &str| {
+        let mut found = side.keys().filter(|(n, _)| n == name);
+        let (_, text) = found.next()?;
+        found.next().is_none().then(|| (*text).to_owned())
+    };
+    result.keys().any(|(name, text)| {
+        text.len() < merged.trim().len()
+            && only(&ours, name)
+                .zip(only(&theirs, name))
+                .is_some_and(|(o, t)| doubled_within(lang, [&o, &t], text, depth - 1))
+    })
+}
+
 fn container(e: &Entity) -> bool {
     !matches!(e.kind, EntityKind::Method | EntityKind::Interstitial)
 }
@@ -247,7 +323,68 @@ fn repeated_closer_changed(units: [&[Entity]; 3], shared: &[Containers; 3]) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse::parse_entities, Language};
+
+    #[test]
+    fn doubled_definitions() {
+        let file = |outer: &str, fns: &[&str]| {
+            let body: String = fns
+                .iter()
+                .map(|f| format!("    fn {f}() {{\n      run({f}_x);\n    }}\n"))
+                .collect();
+            match outer {
+                "" => format!("  mod K {{\n{body}  }}\n"),
+                outer => format!("mod {outer} {{\n  mod K {{\n{body}  }}\n}}\n"),
+            }
+        };
+        // (what, enclosing mod, ours, theirs, merged, doubled)
+        type Fns = &'static [&'static str];
+        let cases: [(&str, &str, Fns, Fns, Fns, bool); 6] = [
+            ("once", "", &["a", "b"], &["a", "b"], &["a", "b"], false),
+            (
+                "twice",
+                "",
+                &["a", "b"],
+                &["a", "b"],
+                &["a", "b", "b"],
+                true,
+            ),
+            (
+                "nested",
+                "J",
+                &["a", "b"],
+                &["a", "b"],
+                &["a", "b", "b"],
+                true,
+            ),
+            (
+                "a side has two",
+                "",
+                &["b", "b"],
+                &["b"],
+                &["b", "b"],
+                false,
+            ),
+            (
+                "one side only",
+                "",
+                &["a", "b"],
+                &["a"],
+                &["a", "b", "b"],
+                false,
+            ),
+            ("empty", "", &[], &[], &[], false),
+        ];
+        let rust = Language::from_path(std::path::Path::new("k.rs")).unwrap();
+        for (what, outer, ours, theirs, merged, want) in cases {
+            let [o, t, m] = [ours, theirs, merged].map(|fns| file(outer, fns));
+            assert_eq!(doubled(rust, [&o, &t], &m), want, "{what}");
+        }
+        // The same statement added at two places in one function is fine.
+        let one = "fn f() {\n  log();\n  a();\n}\n";
+        let two = "fn f() {\n  log();\n  a();\n  log();\n}\n";
+        assert!(!doubled(rust, [one, one], two));
+        assert!(!doubled(rust, ["fn f(", "}}"], "\0 fn f( \n fn f("));
+    }
 
     #[test]
     fn shared_closers_by_layout() {
