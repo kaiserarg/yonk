@@ -18,6 +18,8 @@
 //!    the other side removed it (see the `npm_deps` module).
 //!    A JavaScript private name (`#k`) is looked up in the classes around
 //!    each use instead (see the `privates_ecma` module).
+//!    A Python import a side added of a name or module that the other side
+//!    moved elsewhere counts too (see the `moved_import_python` module).
 //! 2. [`FindingKind::DuplicateDefinition`]: both sides added a definition with
 //!    the same name and the merged file defines it more often than either
 //!    side does. Across files this is only reported for Go, where every file
@@ -137,6 +139,7 @@ mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
+mod moved_import_python;
 pub mod npm_deps;
 mod npm_lock;
 mod paths_rust;
@@ -1382,6 +1385,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
+    moved_import_python::run(files, opaque, &mut out);
     out.sort();
     out.dedup();
     out
