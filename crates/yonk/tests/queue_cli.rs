@@ -1420,3 +1420,225 @@ fn a_hanging_quick_command_is_stopped() {
     assert_eq!(failure["stage"], "timeout");
     assert_eq!(failure["log"], "started");
 }
+
+const PKG: &str = r#"{
+  "name": "x",
+  "dependencies": {
+    "lodash": "^4.17.21",
+    "rxjs": "^7.8.0"
+  }
+}
+"#;
+const PKG_NO_LODASH: &str = r#"{
+  "name": "x",
+  "dependencies": {
+    "es-toolkit": "^1.39.0",
+    "rxjs": "^7.8.0"
+  }
+}
+"#;
+const SRC: &str = "import { a } from './a';
+
+export function f() {
+  return a;
+}
+
+export function g() {
+  return 1;
+}
+";
+const SRC_LODASH: &str = "import { cloneDeep } from 'lodash';
+import { a } from './a';
+
+export function f() {
+  return cloneDeep(a);
+}
+
+export function g() {
+  return 1;
+}
+";
+/// An unrelated edit of the same script: git runs a merge driver only on
+/// files both sides changed.
+const SRC_G2: &str = "import { a } from './a';
+
+export function f() {
+  return a;
+}
+
+export function g() {
+  return 2;
+}
+";
+
+/// A repo whose main holds `files`, newer than the checked-out branch: a
+/// driver that took the checked-out commit for main would be wrong.
+fn repo_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = repo(name);
+    git(&dir, &["checkout", "-q", "main"]);
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "add files"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    dir
+}
+
+/// PR 1 imports lodash in `w.ts`; PR 2 edits `w.ts` elsewhere and leaves
+/// `package.json` as `pkg`. Both are queued in `order`.
+fn lodash_pair(name: &str, order: [u64; 2], pkg: &str) -> PathBuf {
+    let dir = repo_with(name, &[("package.json", PKG), ("w.ts", SRC)]);
+    let heads = [
+        pr(&dir, 1, &[("w.ts", &|_: &str| SRC_LODASH.into())]),
+        pr(
+            &dir,
+            2,
+            &[
+                ("package.json", &|_: &str| pkg.into()),
+                ("w.ts", &|_: &str| SRC_G2.into()),
+            ],
+        ),
+    ];
+    enqueue_in(&dir, &heads, order);
+    dir
+}
+
+/// Queue PRs 1 and 2, whose heads are `heads`, in `order`.
+fn enqueue_in(dir: &Path, heads: &[String; 2], order: [u64; 2]) {
+    for n in order {
+        let head = &heads[n as usize - 1];
+        ok(yonk(
+            dir,
+            &["enqueue", "--pr", &n.to_string(), "--head", head],
+        ));
+    }
+}
+
+/// The first PR of `order` landed; the second was ejected over `w.ts`.
+fn assert_only_first_landed(dir: &Path, out: &str, order: [u64; 2]) {
+    let [first, second] = order;
+    assert!(out.contains(&format!("landed #{first} as ")), "{out}");
+    let ejected = out
+        .lines()
+        .find(|l| l.starts_with(&format!("ejected #{second}: ")))
+        .unwrap_or_else(|| panic!("#{second} was not ejected: {out}"));
+    assert!(
+        ejected.contains("conflicts with") && ejected.contains("w.ts"),
+        "{out}"
+    );
+    let (pkg, src) = match first {
+        1 => (PKG, SRC_LODASH),
+        _ => (PKG_NO_LODASH, SRC_G2),
+    };
+    assert_eq!(show(dir, "main:package.json"), pkg);
+    assert_eq!(show(dir, "main:w.ts"), src);
+}
+
+#[test]
+fn a_new_import_and_the_removal_of_its_package_never_land_together() {
+    for (name, order) in [("npm", [1, 2]), ("npm-reversed", [2, 1])] {
+        let dir = lodash_pair(name, order, PKG_NO_LODASH);
+        let out = ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+        assert_only_first_landed(&dir, &out, order);
+    }
+}
+
+#[test]
+fn a_new_import_of_a_kept_package_lands_with_the_other_pr() {
+    let dir = lodash_pair("npm-kept", [1, 2], PKG);
+    let out = ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    assert!(!out.contains("ejected"), "{out}");
+    let src = show(&dir, "main:w.ts");
+    assert!(
+        src.contains("cloneDeep(a)") && src.contains("return 2;"),
+        "{src}"
+    );
+}
+
+/// A queue run started by a git hook inherits that merge's `GITHEAD_`, which
+/// must not hide the queue's own.
+#[test]
+fn an_inherited_githead_does_not_hide_the_merged_commit() {
+    let order = [1, 2];
+    let dir = lodash_pair("npm-githead", order, PKG_NO_LODASH);
+    let mut cmd = Command::new(YONK);
+    cmd.args(["queue", "-C"])
+        .arg(&dir)
+        .args(["run", "--test-cmd", "true"])
+        .env("HOME", &dir)
+        .env(format!("GITHEAD_{}", "a".repeat(40)), "x");
+    let out = ok(hermetic(&mut cmd).output().unwrap());
+    assert_only_first_landed(&dir, &out, order);
+}
+
+#[test]
+fn a_recorded_rename_is_replayed_as_git_merge_does() {
+    const FOO: &str = "export function foo(n: number): number {\n  return n + 1;\n}\n";
+    const CALLER: &str =
+        "import { foo } from './lib';\n\nexport function main() {\n  return foo(1);\n}\n";
+    for (name, order) in [("replay", [1, 2]), ("replay-reversed", [2, 1])] {
+        let dir = repo_with(name, &[("lib.ts", FOO), ("app.ts", CALLER)]);
+        let old_main = git(&dir, &["rev-parse", "main"]);
+        git(&dir, &["checkout", "-q", "-b", "pr1", "main"]);
+        let mut rename = Command::new(YONK);
+        rename
+            .current_dir(&dir)
+            .args(["refactor", "rename", "lib.ts::foo", "bar", "--commit"])
+            .env("HOME", &dir);
+        ok(hermetic(&mut rename).output().unwrap());
+        let renamed = git(&dir, &["rev-parse", "HEAD"]).trim().to_string();
+        git(&dir, &["checkout", "-q", "scratch"]);
+        let add = |s: &str| format!("{s}\nexport function extra() {{\n  return foo(2);\n}}\n");
+        let heads = [renamed, pr(&dir, 2, &[("app.ts", &add)])];
+
+        // What `git merge` with the yonk driver makes of the same merges.
+        let base = dir.parent().unwrap();
+        let clone = base.join("clone");
+        let paths = [dir.to_str().unwrap(), clone.to_str().unwrap()];
+        git(base, &["clone", "-q", paths[0], paths[1]]);
+        let driver = format!("'{YONK}' merge %O %A %B %P");
+        git(&clone, &["config", "merge.yonk.driver", &driver]);
+        std::fs::create_dir_all(clone.join(".git/info")).unwrap();
+        std::fs::write(clone.join(".git/info/attributes"), "* merge=yonk\n").unwrap();
+        git(&clone, &["checkout", "-q", "--detach", old_main.trim()]);
+        for n in order {
+            let mut merge = Command::new("git");
+            merge
+                .current_dir(&clone)
+                .args(["merge", "-q", "--no-ff", "--no-edit"])
+                .arg(&heads[n as usize - 1])
+                .env("HOME", &dir);
+            ok(hermetic(&mut merge).output().unwrap());
+        }
+
+        enqueue_in(&dir, &heads, order);
+        let out = ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+        assert!(!out.contains("ejected"), "{out}");
+        let app = show(&dir, "main:app.ts");
+        assert!(app.contains("bar(2)") && !app.contains("foo"), "{app}");
+        assert_eq!(
+            git(&dir, &["rev-parse", "main^{tree}"]),
+            git(&clone, &["rev-parse", "HEAD^{tree}"]),
+            "{order:?}"
+        );
+    }
+}
+
+/// The driver is told the commits wherever the queue runs.
+#[test]
+fn the_npm_check_works_in_a_bare_repository_and_a_linked_worktree() {
+    let order = [2, 1];
+    for bare in [true, false] {
+        let dir = lodash_pair(&format!("npm-bare-{bare}"), order, PKG_NO_LODASH);
+        let at = dir.parent().unwrap().join("other");
+        let to = at.to_str().unwrap();
+        if bare {
+            git(&dir, &["clone", "-q", "--mirror", ".", to]);
+        } else {
+            git(&dir, &["worktree", "add", "-q", "--detach", to, "scratch"]);
+        }
+        let out = ok(yonk(&at, &["run", "--test-cmd", "true"]));
+        assert_only_first_landed(&at, &out, order);
+    }
+}
