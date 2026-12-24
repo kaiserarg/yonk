@@ -611,11 +611,21 @@ fn entity_merge(
             ..r
         }
     };
+    // The units git must not merge clean: versions both sides bumped in part,
+    // and Go maps both sides added one key to under two names.
+    let mixed_units = |changes: &[EntityChange]| {
+        let units: [&[Entity]; 3] = [&b, &o, &t];
+        let mut mixed = mixed_version(changes, units, src, &cores);
+        mixed.extend(go_map_keys::clashing(
+            lang, changes, units, src, parses, &opts.line,
+        ));
+        mixed
+    };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
         r.map(|r| {
             let r = unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r);
-            let mixed = matches!(r.outcome, MergeOutcome::Clean(_))
-                && !mixed_version(changes, [&b, &o, &t], src, &cores).is_empty();
+            let mixed =
+                matches!(r.outcome, MergeOutcome::Clean(_)) && !mixed_units(changes).is_empty();
             check_parents(r, changes, mixed)
         })
     };
@@ -728,7 +738,7 @@ fn entity_merge(
         // A rival unit the merge can't find: the line merge decides.
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     };
-    let mixed = mixed_version(&changes, [&b, &o, &t], src, &cores);
+    let mixed = mixed_units(&changes);
     let mut counts = EntityCounts::from_changes(&changes);
     // Git's line-merge conflicts, when we run that merge anyway (for stats).
     let mut line_conflicts = None;
@@ -4819,6 +4829,7 @@ mod header;
 mod comments;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
+mod go_map_keys; // bead yonk-ww9aa
 mod groups;
 mod list_append; // bead yonk-slg.24
 mod moved;
