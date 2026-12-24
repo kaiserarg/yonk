@@ -148,6 +148,7 @@ mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod py_pins;
+mod record_ecma;
 #[cfg(test)]
 mod tests;
 
@@ -1393,6 +1394,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
     impls_ecma::run(files, opaque, &mut out);
+    record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
