@@ -64,6 +64,7 @@ enum FileState {
     Modified,
     Deleted,
     Renamed,
+    Copied,
     Untracked,
     Conflicted,
 }
@@ -75,6 +76,7 @@ impl FileState {
             FileState::Modified => 'M',
             FileState::Deleted => 'D',
             FileState::Renamed => 'R',
+            FileState::Copied => 'C',
             FileState::Untracked => '?',
             FileState::Conflicted => 'U',
         }
@@ -86,6 +88,7 @@ impl FileState {
             FileState::Modified => "modified",
             FileState::Deleted => "deleted",
             FileState::Renamed => "renamed",
+            FileState::Copied => "copied",
             FileState::Untracked => "untracked",
             FileState::Conflicted => "conflicted",
         }
@@ -95,7 +98,7 @@ impl FileState {
     fn color(self) -> &'static str {
         match self {
             FileState::Added => "32",
-            FileState::Modified | FileState::Renamed => "33",
+            FileState::Modified | FileState::Renamed | FileState::Copied => "33",
             FileState::Deleted | FileState::Conflicted => "31",
             FileState::Untracked => "90",
         }
@@ -130,7 +133,7 @@ impl EntityLine {
 struct FileStatus {
     state: FileState,
     path: String,
-    /// The path in `HEAD`, for renames.
+    /// The path in `HEAD`, for renames and copies.
     from: Option<String>,
     staged: bool,
     unstaged: bool,
@@ -301,6 +304,8 @@ fn collect(top: &Path) -> Result<Status> {
         fs.state = match (base, &current) {
             (None, _) => FileState::Added,
             (_, None) => FileState::Deleted,
+            // In the index (X) or, after `git add -N`, in the worktree (Y).
+            _ if e.xy.contains(&b'C') => FileState::Copied,
             _ if e.from.is_some() => FileState::Renamed,
             _ => FileState::Modified,
         };
