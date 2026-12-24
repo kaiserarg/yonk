@@ -361,7 +361,12 @@ fn detach_starts_a_background_daemon() {
     assert!(repo.status());
     assert!(repo.answer(false).served.is_some());
     repo.stop();
-    assert!(!repo.status());
+    // It answers the stop before it exits, which takes a while on a busy machine.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while repo.status() {
+        assert!(Instant::now() < deadline, "daemon outlived its stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// A flaky history where `ids` each flipped twice in three unchanged runs.
