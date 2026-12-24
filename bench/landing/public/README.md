@@ -20,7 +20,8 @@ and name your main test workflow with `--workflow`.
 
 **Not measured yet.** No history has been saved: the environment this was
 written in could not read other repos through GitHub's API. Run `collect.py`,
-then `report.py`, which replaces this note with the tables.
+then `report.py`, which replaces this note with the tables. Two tests fail
+until then, on purpose.
 
 <!-- tables:end -->
 

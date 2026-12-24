@@ -7,7 +7,6 @@ import contextlib
 import copy
 import io
 import json
-import re
 import shutil
 import sys
 import tempfile
@@ -168,7 +167,7 @@ class Collect(Folder):
 
 
 class Committed(unittest.TestCase):
-    """The real repos.toml, data/ and README.md."""
+    """The real repos.toml, data/ and README.md. Fails until every repo has a saved history."""
 
     cfg = report.read_config(HERE)
 
@@ -182,17 +181,9 @@ class Committed(unittest.TestCase):
         self.assertEqual(self.cfg["job_sample"], 200)
 
     def test_readme_matches_the_saved_files(self):
-        if any((HERE / "data").glob("*.json")):
-            self.assertEqual(quiet(report.main, ["--check"]), (0, ""))
-            return
-        # Until collect.py has run, the README must say so and show no numbers.
-        tables = (HERE / "README.md").read_text().split(report.START)[1].split(report.END)[0]
-        self.assertIn("**Not measured yet.**", tables)
-        self.assertIsNone(re.search(r"\d|\|", tables))
+        self.assertEqual(quiet(report.main, ["--check"]), (0, ""))
 
     def test_every_repo_has_twenty_prs_or_is_marked(self):
-        if not any((HERE / "data").glob("*.json")):
-            self.skipTest("no history saved yet: run collect.py")
         for d in report.load(HERE, self.cfg):
             row = report.numbers(measure.compute(d))
             self.assertTrue(int(row[2]) >= 20 or report.TOO_FEW in row, d["repo"])
