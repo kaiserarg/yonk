@@ -1,6 +1,1471 @@
-//! A new Java call that ignores a checked exception the other side added. Not
-//! built yet: it reports nothing.
+//! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
+//! method throw a checked exception, the other adds a call that neither
+//! catches nor declares it. Git merges this cleanly, but the result does not
+//! compile (`unreported exception X; must be caught or declared to be thrown`).
+//!
+//! # What counts
+//!
+//! A method `m` of a top-level class or interface `K`, the only `m` there in
+//! every version, whose `throws` one side changed and the merge kept. An
+//! exception is new when it is checked and no exception the method threw
+//! before is one of its parents. A call counts when it is `k.m(..)` or
+//! `this.k.m(..)` with as many arguments, and `k` is a parameter, local, `for`
+//! variable or own field written with the type `K`. A finding needs such a
+//! call that the other side added to a method or constructor, and that nothing
+//! around it handles in the merged text.
+//!
+//! The finding can reject a clean entity merge, so anything unclear is left
+//! out: an exception whose parents neither the merge nor [`JDK`] shows; a name
+//! that may mean another type (declared twice, a type parameter, imported from
+//! elsewhere, or in a type with a supertype not seen, whose member types are
+//! in scope); overloads, also those a supertype or Lombok may add; a call in a
+//! lambda, initializer or anonymous or local class; a `finally` that may drop
+//! the exception; an annotation such as `@SneakyThrows` on the caller. Nothing
+//! is reported when the side that changed `throws` already has a call that
+//! ignores the exception: it was broken before the merge.
+//!
+//! A type in another file is found as in the `override_java` module.
+//!
+//! Known misses: `new K().m()`, static, bare and inherited calls, `var`,
+//! lambdas. A class of the package that the merge does not show and that has
+//! the name of a JDK exception is taken for the JDK's.
+//!
+//! # Cost
+//!
+//! Nothing but a look at the entities' headers unless a side added to the
+//! `throws` of a Java method and the other changed a Java file that has the
+//! method's name. Then one walk of each Java file of the merged text, and of
+//! the input versions only when the merged text has a call that ignores the
+//! exception.
 
-use super::{FileAnalysis, Finding};
+use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use tree_sitter::{Node, Tree};
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// JDK exceptions: package, name, full name of the parent.
+#[rustfmt::skip]
+const JDK: &[(&str, &str, &str)] = &[
+    ("java.lang", "Throwable", ""),
+    ("java.lang", "Exception", "java.lang.Throwable"),
+    ("java.lang", "Error", "java.lang.Throwable"),
+    ("java.lang", "RuntimeException", "java.lang.Exception"),
+    // Checked.
+    ("java.lang", "InterruptedException", "java.lang.Exception"),
+    ("java.lang", "CloneNotSupportedException", "java.lang.Exception"),
+    ("java.lang", "ReflectiveOperationException", "java.lang.Exception"),
+    ("java.lang", "ClassNotFoundException", "java.lang.ReflectiveOperationException"),
+    ("java.lang", "IllegalAccessException", "java.lang.ReflectiveOperationException"),
+    ("java.lang", "InstantiationException", "java.lang.ReflectiveOperationException"),
+    ("java.lang", "NoSuchFieldException", "java.lang.ReflectiveOperationException"),
+    ("java.lang", "NoSuchMethodException", "java.lang.ReflectiveOperationException"),
+    ("java.lang.reflect", "InvocationTargetException", "java.lang.ReflectiveOperationException"),
+    ("java.io", "IOException", "java.lang.Exception"),
+    ("java.io", "EOFException", "java.io.IOException"),
+    ("java.io", "FileNotFoundException", "java.io.IOException"),
+    ("java.io", "InterruptedIOException", "java.io.IOException"),
+    ("java.io", "UnsupportedEncodingException", "java.io.IOException"),
+    ("java.io", "ObjectStreamException", "java.io.IOException"),
+    ("java.io", "NotSerializableException", "java.io.ObjectStreamException"),
+    ("java.io", "InvalidObjectException", "java.io.ObjectStreamException"),
+    ("java.nio.charset", "CharacterCodingException", "java.io.IOException"),
+    ("java.nio.file", "FileSystemException", "java.io.IOException"),
+    ("java.nio.file", "NoSuchFileException", "java.nio.file.FileSystemException"),
+    ("java.nio.file", "FileAlreadyExistsException", "java.nio.file.FileSystemException"),
+    ("java.nio.file", "AccessDeniedException", "java.nio.file.FileSystemException"),
+    ("java.nio.file", "DirectoryNotEmptyException", "java.nio.file.FileSystemException"),
+    ("java.net", "MalformedURLException", "java.io.IOException"),
+    ("java.net", "UnknownHostException", "java.io.IOException"),
+    ("java.net", "ProtocolException", "java.io.IOException"),
+    ("java.net", "SocketException", "java.io.IOException"),
+    ("java.net", "ConnectException", "java.net.SocketException"),
+    ("java.net", "SocketTimeoutException", "java.io.InterruptedIOException"),
+    ("java.net", "URISyntaxException", "java.lang.Exception"),
+    ("java.net.http", "HttpTimeoutException", "java.io.IOException"),
+    ("javax.net.ssl", "SSLException", "java.io.IOException"),
+    ("java.util.zip", "ZipException", "java.io.IOException"),
+    ("java.sql", "SQLException", "java.lang.Exception"),
+    ("java.text", "ParseException", "java.lang.Exception"),
+    ("java.util.concurrent", "TimeoutException", "java.lang.Exception"),
+    ("java.util.concurrent", "ExecutionException", "java.lang.Exception"),
+    ("java.util.concurrent", "BrokenBarrierException", "java.lang.Exception"),
+    ("java.security", "GeneralSecurityException", "java.lang.Exception"),
+    ("java.security", "NoSuchAlgorithmException", "java.security.GeneralSecurityException"),
+    ("java.security", "KeyStoreException", "java.security.GeneralSecurityException"),
+    ("java.security", "SignatureException", "java.security.GeneralSecurityException"),
+    ("java.security", "KeyException", "java.security.GeneralSecurityException"),
+    ("java.security", "InvalidKeyException", "java.security.KeyException"),
+    ("java.security.cert", "CertificateException", "java.security.GeneralSecurityException"),
+    ("java.security.spec", "InvalidKeySpecException", "java.security.GeneralSecurityException"),
+    // Unchecked.
+    ("java.lang", "IllegalArgumentException", "java.lang.RuntimeException"),
+    ("java.lang", "NumberFormatException", "java.lang.IllegalArgumentException"),
+    ("java.lang", "IllegalStateException", "java.lang.RuntimeException"),
+    ("java.lang", "NullPointerException", "java.lang.RuntimeException"),
+    ("java.lang", "UnsupportedOperationException", "java.lang.RuntimeException"),
+    ("java.lang", "IndexOutOfBoundsException", "java.lang.RuntimeException"),
+    ("java.lang", "ArrayIndexOutOfBoundsException", "java.lang.IndexOutOfBoundsException"),
+    ("java.lang", "StringIndexOutOfBoundsException", "java.lang.IndexOutOfBoundsException"),
+    ("java.lang", "ClassCastException", "java.lang.RuntimeException"),
+    ("java.lang", "ArithmeticException", "java.lang.RuntimeException"),
+    ("java.lang", "SecurityException", "java.lang.RuntimeException"),
+    ("java.lang", "AssertionError", "java.lang.Error"),
+    ("java.lang", "LinkageError", "java.lang.Error"),
+    ("java.lang", "VirtualMachineError", "java.lang.Error"),
+    ("java.lang", "OutOfMemoryError", "java.lang.VirtualMachineError"),
+    ("java.lang", "StackOverflowError", "java.lang.VirtualMachineError"),
+    ("java.io", "UncheckedIOException", "java.lang.RuntimeException"),
+    ("java.util", "NoSuchElementException", "java.lang.RuntimeException"),
+    ("java.util", "InputMismatchException", "java.util.NoSuchElementException"),
+    ("java.util", "ConcurrentModificationException", "java.lang.RuntimeException"),
+    ("java.util", "MissingResourceException", "java.lang.RuntimeException"),
+    ("java.util.concurrent", "CancellationException", "java.lang.IllegalStateException"),
+    ("java.util.concurrent", "CompletionException", "java.lang.RuntimeException"),
+    ("java.util.concurrent", "RejectedExecutionException", "java.lang.RuntimeException"),
+    ("java.time", "DateTimeException", "java.lang.RuntimeException"),
+    ("java.time.format", "DateTimeParseException", "java.time.DateTimeException"),
+];
+
+/// JDK types without member types: package, name.
+const PLAIN: &[(&str, &str)] = &[
+    ("java.lang", "Object"),
+    ("java.lang", "Runnable"),
+    ("java.lang", "Comparable"),
+    ("java.lang", "Cloneable"),
+    ("java.lang", "AutoCloseable"),
+    ("java.lang", "Iterable"),
+    ("java.io", "Serializable"),
+    ("java.io", "Closeable"),
+    ("java.util.concurrent", "Callable"),
+];
+
+/// Annotations on a caller that leave its checked exceptions alone.
+const HARMLESS: &[&str] = &[
+    "Override",
+    "Deprecated",
+    "SuppressWarnings",
+    "SafeVarargs",
+    "Test",
+];
+
+/// A method whose `throws` one side changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Candidate<'f> {
+    file: usize,
+    class: &'f str,
+    method: &'f str,
+    /// The side that changed it.
+    side: MergeSide,
+}
+
+/// An exception's full name and those of its parents, itself first.
+type Chain = Vec<String>;
+
+/// A caller: the file, its type with the types around it, its name.
+type Caller = (usize, String, String);
+
+/// How many calls a caller has, and how many of them surely ignore an
+/// exception.
+type Calls = BTreeMap<Caller, (usize, usize)>;
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
+    let candidates = candidates(&files);
+    if candidates.is_empty() {
+        return;
+    }
+    let names: HashSet<&str> = candidates.iter().map(|c| c.method).collect();
+    let version = |v: usize| Version::new(&files, opaque, &names, v);
+    let Some(merged) = version(MERGED) else {
+        return;
+    };
+    // The checked exceptions of each candidate that a merged call ignores.
+    let mut ignored: Vec<(Candidate, Vec<(Chain, Calls)>)> = Vec::new();
+    for c in candidates {
+        let Some(target) = merged.target(&c) else {
+            continue;
+        };
+        let bad: Vec<(Chain, Calls)> = target
+            .method
+            .throws
+            .iter()
+            .filter_map(|e| merged.chain(e.as_ref()?))
+            .filter(|chain| is_checked(chain))
+            .map(|chain| {
+                let calls = merged.calls(&target, &chain);
+                (chain, calls)
+            })
+            .filter(|(_, calls)| calls.values().any(|n| n.1 > 0))
+            .collect();
+        if !bad.is_empty() {
+            ignored.push((c, bad));
+        }
+    }
+    if ignored.is_empty() {
+        return;
+    }
+    let (Some(base), Some(ours), Some(theirs)) = (version(BASE), version(OURS), version(THEIRS))
+    else {
+        return;
+    };
+    for (c, bad) in ignored {
+        let (thrower, caller) = match c.side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        let found = broken(&c, bad, [&base, thrower, caller, &merged]);
+        for (file, exceptions) in found.unwrap_or_default() {
+            let names: Vec<String> = exceptions.iter().map(|e| format!("`{e}`")).collect();
+            out.push(Finding {
+                path: files.get(file).and_then(|f| f.path).map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: c.method.to_string(),
+                side: Some(c.side),
+                message: format!(
+                    "{} made `{}.{}` throw {}, but {} added a call that neither catches nor \
+                     declares {}",
+                    c.side.name(),
+                    c.class,
+                    c.method,
+                    names.join(", "),
+                    c.side.other().name(),
+                    if names.len() == 1 {
+                        "it"
+                    } else {
+                        "any of them"
+                    },
+                ),
+            });
+        }
+    }
+}
+
+/// The files where `caller` added a call that ignores a new exception of the
+/// candidate, with the simple names of those exceptions. `bad` holds the
+/// exceptions that merged calls ignore, and those calls. `None` when unclear.
+fn broken(
+    c: &Candidate,
+    bad: Vec<(Chain, Calls)>,
+    [base, thrower, caller, merged]: [&Version; 4],
+) -> Option<BTreeMap<usize, BTreeSet<String>>> {
+    let targets = [
+        base.target(c)?,
+        thrower.target(c)?,
+        caller.target(c)?,
+        merged.target(c)?,
+    ];
+    let [in_base, in_thrower, in_caller, in_merged] = &targets;
+    if targets.iter().any(|t| t.method.argc != in_base.method.argc)
+        || !in_caller.method.same_throws(in_base.method)
+        || !in_merged.method.same_throws(in_thrower.method)
+    {
+        return None;
+    }
+    let old: Vec<Chain> = in_base
+        .method
+        .throws
+        .iter()
+        .map(|e| base.chain(e.as_ref()?))
+        .collect::<Option<_>>()?;
+    // Calls that ignored an exception before the merge.
+    let old_calls: Vec<Calls> = old
+        .iter()
+        .filter(|chain| is_checked(chain))
+        .map(|chain| caller.calls(in_caller, chain))
+        .collect();
+    let mut out: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for (chain, merged_calls) in bad {
+        let is_new = !old
+            .iter()
+            .any(|o| o.first().is_some_and(|name| chain.contains(name)));
+        if !is_new {
+            continue;
+        }
+        if thrower.calls(in_thrower, &chain).values().any(|n| n.1 > 0) {
+            return None;
+        }
+        let before = base.calls(in_base, &chain);
+        let added = caller.calls(in_caller, &chain);
+        for (key, (_, n)) in merged_calls {
+            let count = |calls: &Calls| calls.get(&key).copied().unwrap_or_default();
+            let (was, now) = (count(&before), count(&added));
+            if n == 0
+                || now.0 <= was.0
+                || now.1 <= was.1
+                || old_calls.iter().any(|calls| count(calls).1 > 0)
+            {
+                continue;
+            }
+            let name = chain.first()?;
+            let simple = name.rsplit('.').next().unwrap_or(name);
+            out.entry(key.0).or_default().insert(simple.to_string());
+        }
+    }
+    Some(out)
+}
+
+/// Whether the exception with these parents must be caught or declared.
+fn is_checked(chain: &[String]) -> bool {
+    !chain
+        .iter()
+        .any(|e| e == "java.lang.RuntimeException" || e == "java.lang.Error")
+}
+
+/// The methods whose `throws` one side changed, when the other side left it
+/// alone and changed a file that has the method's name. Reads no tree.
+fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
+    let mut out = Vec::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (s, o) = (side.version(), side.other().version());
+        let texts: Vec<&str> = files
+            .iter()
+            .filter(|f| f.src[o] != f.src[BASE])
+            .map(|f| f.src[o])
+            .collect();
+        if texts.is_empty() {
+            continue;
+        }
+        for (file, f) in files.iter().enumerate() {
+            if f.src[s] == f.src[BASE] || !f.src[s].contains("throws") {
+                continue;
+            }
+            let of = |v: usize| -> HashMap<&'f str, &'f str> {
+                let src = f.src[v];
+                f.entities[v]
+                    .iter()
+                    .filter_map(|e| Some((e.name.as_str(), src.get(e.span.clone())?)))
+                    .collect()
+            };
+            let (base, other) = (of(BASE), of(o));
+            for e in f.entities[s].iter() {
+                let name = e.name.as_str();
+                let Some((class, method)) = name.split_once('.') else {
+                    continue;
+                };
+                // Of a nested type, or an overload.
+                if method.contains(['.', '#']) || f.defs.iter().any(|d| d.get(name) != Some(&1)) {
+                    continue;
+                }
+                let (Some(new), Some(old), Some(kept)) = (
+                    f.src[s].get(e.span.clone()),
+                    base.get(name),
+                    other.get(name),
+                ) else {
+                    continue;
+                };
+                if new == *old || !new.contains("throws") {
+                    continue;
+                }
+                let (new, old) = (throws_text(new), throws_text(old));
+                if !adds(&new, &old) || throws_text(kept) != old {
+                    continue;
+                }
+                if texts.iter().any(|text| text.contains(method)) {
+                    out.push(Candidate {
+                        file,
+                        class,
+                        method,
+                        side,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the `throws` list `new` has a type that `old` lacks.
+fn adds(new: &str, old: &str) -> bool {
+    let old: HashSet<&str> = old.split(',').collect();
+    new.split(',').any(|e| !e.is_empty() && !old.contains(e))
+}
+
+/// What follows `throws` in the header of the method `text` declares, without
+/// spaces and comments; empty without a `throws`. Only a first look: the
+/// syntax trees decide.
+fn throws_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let mut found = false;
+    let mut depth = 0usize;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let after = rest.get(c.len_utf8()..).unwrap_or("");
+        let skip = match c {
+            '/' if after.starts_with('/') => Some(rest.find('\n').unwrap_or(rest.len())),
+            '/' if after.starts_with('*') => {
+                let end = rest.get(2..).and_then(|r| r.find("*/"));
+                Some(end.map_or(rest.len(), |i| i + 4))
+            }
+            '"' | '\'' => Some(1 + quoted(after, c)),
+            _ => None,
+        };
+        rest = match skip {
+            Some(n) => rest.get(n..).unwrap_or(""),
+            None => after,
+        };
+        if skip.is_none() && (c.is_alphanumeric() || matches!(c, '_' | '$')) {
+            word.push(c);
+            if found {
+                out.push(c);
+            }
+            continue;
+        }
+        found |= depth == 0 && word == "throws";
+        word.clear();
+        match c {
+            _ if skip.is_some() => {}
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '{' | ';' if depth == 0 => break,
+            _ if found && !c.is_whitespace() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The length of a literal up to and with its closing `quote`.
+fn quoted(text: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if !escaped && c == quote {
+            return i + c.len_utf8();
+        }
+        escaped = !escaped && c == '\\';
+    }
+    text.len()
+}
+
+/// A type as written in one place.
+#[derive(Debug, Clone, Copy)]
+struct TypeRef<'a> {
+    /// Without type arguments; with dots when qualified.
+    text: &'a str,
+    file: usize,
+    at: usize,
+    /// The type whose body the place is in.
+    within: Option<usize>,
+}
+
+struct Method<'a> {
+    name: &'a str,
+    argc: usize,
+    varargs: bool,
+    /// `None` for a form not read.
+    throws: Vec<Option<TypeRef<'a>>>,
+}
+
+impl Method<'_> {
+    /// Whether both declare the same exceptions, all of them read.
+    fn same_throws(&self, other: &Method) -> bool {
+        self.throws.len() == other.throws.len()
+            && self
+                .throws
+                .iter()
+                .zip(&other.throws)
+                .all(|pair| matches!(pair, (Some(a), Some(b)) if a.text == b.text))
+    }
+}
+
+/// A method that throws, and its type's index.
+struct Target<'v, 'a> {
+    ty: usize,
+    method: &'v Method<'a>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Class,
+    Interface,
+    /// An enum, record or annotation type.
+    Other,
+    /// The body of an anonymous class or enum constant.
+    Body,
+}
+
+/// A type one version of a file declares.
+struct Type<'a> {
+    file: usize,
+    /// Empty for a body without a name.
+    name: &'a str,
+    kind: Kind,
+    top_level: bool,
+    /// Top-level, or a member of such a type: not local or anonymous.
+    named: bool,
+    /// Where its simple name reaches it.
+    scope: Range<usize>,
+    /// The type whose body it is in.
+    outer: Option<usize>,
+    superclass: Option<Option<TypeRef<'a>>>,
+    interfaces: Vec<Option<TypeRef<'a>>>,
+    methods: Vec<Method<'a>>,
+    /// Its own fields and their types; `None` for a form not read.
+    fields: HashMap<&'a str, Option<TypeRef<'a>>>,
+    /// Lombok may give it methods of a field's type.
+    delegates: bool,
+}
+
+/// A call of a method with a candidate's name.
+struct Call<'a> {
+    file: usize,
+    /// The type of the caller.
+    ty: usize,
+    caller: &'a str,
+    name: &'a str,
+    argc: usize,
+    receiver: TypeRef<'a>,
+    /// Every type caught around it or declared by the caller.
+    handled: Vec<TypeRef<'a>>,
+    /// Something around it is not read: it may handle any exception.
+    unclear: bool,
+}
+
+/// The names one version of a file binds, besides its types.
+#[derive(Default)]
+struct Names<'a> {
+    /// The source tree the file is in; `None` without a path.
+    root: Option<&'a str>,
+    package: Option<&'a str>,
+    /// Single imports: the simple name, the full path.
+    imports: Vec<(&'a str, &'a str)>,
+    /// `p` of each `import p.*`.
+    globs: Vec<&'a str>,
+    type_params: HashSet<&'a str>,
+}
+
+/// One version of all Java files of the merge.
+struct Version<'a, 'o> {
+    opaque: &'o [&'o str],
+    files: Vec<Names<'a>>,
+    types: Vec<Type<'a>>,
+    by_name: HashMap<&'a str, Vec<usize>>,
+    calls: Vec<Call<'a>>,
+    /// The answers of [`may_be_opaque`](Self::may_be_opaque), by name.
+    looked_up: RefCell<HashMap<String, bool>>,
+}
+
+impl<'a, 'o> Version<'a, 'o> {
+    /// Reads the calls of methods called one of `names`. `None` if a file has
+    /// no tree or a syntax error.
+    fn new(
+        files: &[&FileAnalysis<'a>],
+        opaque: &'o [&'o str],
+        names: &HashSet<&str>,
+        v: usize,
+    ) -> Option<Self> {
+        let mut out = Version {
+            opaque,
+            files: Vec::with_capacity(files.len()),
+            types: Vec::new(),
+            by_name: HashMap::new(),
+            calls: Vec::new(),
+            looked_up: RefCell::default(),
+        };
+        for (file, f) in files.iter().enumerate() {
+            let mut bound = out.read(file, &*f.tree(v)?, f.src.get(v)?, names)?;
+            bound.root = f.path.map(|path| source_root(path, bound.package));
+            out.files.push(bound);
+        }
+        for (t, ty) in out.types.iter().enumerate() {
+            if !ty.name.is_empty() {
+                out.by_name.entry(ty.name).or_default().push(t);
+            }
+        }
+        Some(out)
+    }
+
+    /// The candidate's method, if no call can mean another one.
+    fn target(&self, c: &Candidate) -> Option<Target<'_, 'a>> {
+        let &[t] = self.by_name.get(c.class)?.as_slice() else {
+            return None;
+        };
+        let ty = self.types.get(t)?;
+        if ty.file != c.file
+            || !ty.top_level
+            || !matches!(ty.kind, Kind::Class | Kind::Interface)
+            || self.may_be_opaque(c.class)
+        {
+            return None;
+        }
+        let mut methods = ty.methods.iter().filter(|m| m.name == c.method);
+        let method = methods.next().filter(|m| !m.varargs)?;
+        let alone = methods.next().is_none();
+        // An inherited or generated overload with as many parameters.
+        let hidden = ty.superclass.is_some()
+            || !ty.interfaces.is_empty()
+            || ty.delegates
+            || matches!(c.method, "equals" | "wait");
+        (alone && (method.argc == 0 || !hidden)).then_some(Target { ty: t, method })
+    }
+
+    /// The calls of `target` by caller, and how many of them surely ignore
+    /// the exception with these parents.
+    fn calls(&self, target: &Target, chain: &[String]) -> Calls {
+        let mut out = Calls::new();
+        for call in &self.calls {
+            if call.name != target.method.name
+                || call.argc != target.method.argc
+                || self.resolve(&call.receiver) != Some(target.ty)
+            {
+                continue;
+            }
+            let ignores = !call.unclear
+                && call.handled.iter().all(|h| {
+                    let caught = self.chain(h);
+                    let caught = caught.as_ref().and_then(|c| c.first());
+                    caught.is_some_and(|name| !chain.contains(name))
+                });
+            let key = (call.file, self.path(call.ty), call.caller.to_string());
+            let count = out.entry(key).or_default();
+            count.0 += 1;
+            count.1 += usize::from(ignores);
+        }
+        out
+    }
+
+    /// The names of the type and those around it, innermost first.
+    fn path(&self, t: usize) -> String {
+        let mut out = String::new();
+        let mut next = self.types.get(t);
+        while let Some(ty) = next {
+            out.push_str(ty.name);
+            out.push('.');
+            next = ty.outer.and_then(|o| self.types.get(o));
+        }
+        out
+    }
+
+    /// The full names of an exception and its parents; `None` when unclear.
+    fn chain(&self, of: &TypeRef<'a>) -> Option<Chain> {
+        let mut out = Chain::new();
+        let mut seen = HashSet::new();
+        let mut at = *of;
+        loop {
+            if let Some(full) = self.jdk(&at) {
+                out.extend(jdk_parents(full));
+                return Some(out);
+            }
+            let t = self.resolve(&at)?;
+            let ty = self.types.get(t)?;
+            if !ty.top_level || ty.kind != Kind::Class || !seen.insert(t) {
+                return None;
+            }
+            out.push(match self.files.get(ty.file)?.package {
+                Some(package) => format!("{package}.{}", ty.name),
+                None => ty.name.to_string(),
+            });
+            at = ty.superclass??;
+        }
+    }
+
+    /// The entry of [`JDK`] that a type means.
+    fn jdk(&self, of: &TypeRef) -> Option<(&'static str, &'static str)> {
+        let mut found = JDK
+            .iter()
+            .map(|&(package, name, _)| (package, name))
+            .filter(|&(package, name)| self.is_jdk(of, package, name));
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
+    /// Whether `of` means the JDK type `package.name`.
+    fn is_jdk(&self, of: &TypeRef, package: &str, name: &str) -> bool {
+        let is_full = |path: &str| {
+            path.strip_suffix(name)
+                .and_then(|p| p.strip_suffix('.'))
+                .is_some_and(|p| p == package)
+        };
+        if of.text != name {
+            return is_full(of.text);
+        }
+        let Some(here) = self.files.get(of.file) else {
+            return false;
+        };
+        if here.type_params.contains(name)
+            || self.by_name.contains_key(name)
+            || self.may_be_opaque(name)
+        {
+            return false;
+        }
+        let mut imports = here.imports.iter().filter(|(n, _)| *n == name).peekable();
+        if imports.peek().is_some() {
+            return imports.all(|(_, path)| is_full(path));
+        }
+        package == "java.lang" || here.globs.contains(&package)
+    }
+
+    /// Whether a file that can't be read may declare the type `name`.
+    fn may_be_opaque(&self, name: &str) -> bool {
+        if self.opaque.is_empty() {
+            return false;
+        }
+        if let Some(&known) = self.looked_up.borrow().get(name) {
+            return known;
+        }
+        let words = ["class", "interface", "enum", "record"];
+        let found = words.iter().any(|word| {
+            let text = format!("{word} {name}");
+            self.opaque.iter().any(|o| o.contains(&text))
+        });
+        self.looked_up.borrow_mut().insert(name.to_string(), found);
+        found
+    }
+
+    /// The type of the merge that `of` means, if that is certain.
+    fn resolve(&self, of: &TypeRef) -> Option<usize> {
+        let t = self.lookup(of)?;
+        (!self.may_be_opaque(of.text) && self.shows_supertypes(of.within)).then_some(t)
+    }
+
+    /// [`resolve`](Self::resolve), if no type not seen is around `of`.
+    fn lookup(&self, of: &TypeRef) -> Option<usize> {
+        let &[t] = self.by_name.get(of.text)?.as_slice() else {
+            return None;
+        };
+        let ty = self.types.get(t)?;
+        let here = self.files.get(of.file)?;
+        if here.type_params.contains(of.text) {
+            return None;
+        }
+        if ty.file == of.file {
+            return ty.scope.contains(&of.at).then_some(t);
+        }
+        let there = self.files.get(ty.file)?;
+        if !sees(here.root?, there.root?) {
+            return None;
+        }
+        let package = there.package?;
+        let from = here.package?;
+        let mut imports = here
+            .imports
+            .iter()
+            .filter(|(n, _)| *n == of.text)
+            .peekable();
+        let found = if imports.peek().is_some() {
+            let full = format!("{package}.{}", of.text);
+            imports.all(|(_, path)| *path == full)
+        } else {
+            from == package
+        };
+        (ty.top_level && found).then_some(t)
+    }
+
+    /// Whether the merge shows every supertype of `t` and of the types around
+    /// it. The member types of one it doesn't show would be in scope.
+    fn shows_supertypes(&self, t: Option<usize>) -> bool {
+        let mut todo: Vec<usize> = t.into_iter().collect();
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        while let Some(t) = todo.pop() {
+            let Some(ty) = self.types.get(t) else {
+                return false;
+            };
+            if ty.kind == Kind::Body {
+                return false;
+            }
+            let mut next: Vec<usize> = ty.outer.into_iter().collect();
+            for up in ty.superclass.iter().chain(&ty.interfaces) {
+                let Some(up) = up else {
+                    return false;
+                };
+                if PLAIN.iter().any(|(p, name)| self.is_jdk(up, p, name)) {
+                    continue;
+                }
+                let Some(up_type) = self.lookup(up).filter(|_| !self.may_be_opaque(up.text)) else {
+                    return false;
+                };
+                next.push(up_type);
+            }
+            todo.extend(next.into_iter().filter(|t| seen.insert(*t)));
+        }
+        true
+    }
+
+    /// Add what `tree`, the version's text `src` of `file`, declares and
+    /// calls.
+    fn read(
+        &mut self,
+        file: usize,
+        tree: &Tree,
+        src: &'a str,
+        names: &HashSet<&str>,
+    ) -> Option<Names<'a>> {
+        if tree.root_node().has_error() {
+            return None;
+        }
+        let mut bound = Names::default();
+        let mut callables = Callables::default();
+        // The types around the current node, innermost last: end byte, index.
+        let mut around: Vec<(usize, usize)> = Vec::new();
+        walk_with_parents(tree, |node, parents| {
+            while around.last().is_some_and(|a| node.start_byte() >= a.0) {
+                around.pop();
+            }
+            let within = around.last().map(|a| a.1);
+            let place = Place { src, file, within };
+            let parent = parents.last().copied();
+            if let Some(mut ty) = declared(node, parent, &place) {
+                let outer = within.and_then(|t| self.types.get(t));
+                ty.named = ty.top_level
+                    || (ty.kind != Kind::Body
+                        && outer.is_some_and(|o| o.named)
+                        && parent.is_some_and(|p| is_type_body(p.kind())));
+                around.push((node.end_byte(), self.types.len()));
+                self.types.push(ty);
+                return;
+            }
+            match node.kind() {
+                "package_declaration" => bound.package = path(node).and_then(|n| text(n, src)),
+                "import_declaration" => import(node, src, &mut bound),
+                "type_parameter" => bound.type_params.extend(
+                    children(node)
+                        .into_iter()
+                        .find(|c| c.kind() == "type_identifier")
+                        .and_then(|n| text(n, src)),
+                ),
+                "method_declaration" => {
+                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                        ty.methods.extend(method(node, &place));
+                    }
+                }
+                "field_declaration" => {
+                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                        for d in children(node) {
+                            if let Some(name) = declared_name(d, "variable_declarator", src) {
+                                ty.fields.insert(name, place.variable(node, d));
+                            }
+                        }
+                    }
+                }
+                "marker_annotation" | "annotation" => {
+                    let name = node.child_by_field_name("name").and_then(|n| text(n, src));
+                    if name.map_or(true, |n| n.contains("Delegate")) {
+                        for &(_, t) in &around {
+                            if let Some(ty) = self.types.get_mut(t) {
+                                ty.delegates = true;
+                            }
+                        }
+                    }
+                }
+                "method_invocation" => {
+                    let owner = within.and_then(|t| Some((t, self.types.get(t)?)));
+                    if let Some((t, ty)) = owner.filter(|(_, ty)| ty.named) {
+                        let call = call(node, parents, names, &place, (t, ty), &mut callables);
+                        self.calls.extend(call);
+                    }
+                }
+                _ => {}
+            }
+        });
+        // A field may be declared after the method that uses it.
+        let types = &self.types;
+        self.calls.retain_mut(|call| {
+            if call.file != file || call.receiver.within.is_some() {
+                return true;
+            }
+            let field = types
+                .get(call.ty)
+                .and_then(|ty| ty.fields.get(call.receiver.text));
+            match field {
+                Some(Some(ty)) => {
+                    call.receiver = *ty;
+                    true
+                }
+                _ => false,
+            }
+        });
+        Some(bound)
+    }
+}
+
+/// The full names of a [`JDK`] exception and its parents.
+fn jdk_parents((package, name): (&str, &str)) -> Chain {
+    let mut out = vec![format!("{package}.{name}")];
+    while let Some(last) = out.last() {
+        let parent = JDK
+            .iter()
+            .find(|(p, n, _)| last.strip_prefix(p).and_then(|r| r.strip_prefix('.')) == Some(n))
+            .map(|(_, _, parent)| *parent);
+        match parent {
+            // The length only bounds a mistake in the table.
+            Some(parent) if !parent.is_empty() && out.len() < JDK.len() => {
+                out.push(parent.to_string());
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Where a node is.
+struct Place<'a> {
+    src: &'a str,
+    file: usize,
+    within: Option<usize>,
+}
+
+impl<'a> Place<'a> {
+    /// The type written at `node`: `T`, `a.b.T`, and with `generic` `T<..>`.
+    fn type_ref(&self, node: Node, generic: bool) -> Option<TypeRef<'a>> {
+        let node = match node.kind() {
+            "generic_type" if generic => children(node)
+                .into_iter()
+                .next()
+                .filter(|n| n.kind() == "type_identifier")?,
+            _ => node,
+        };
+        let text = text(node, self.src)?;
+        let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
+        let read = matches!(node.kind(), "type_identifier" | "scoped_type_identifier");
+        (read && text.chars().all(plain)).then_some(TypeRef {
+            text,
+            file: self.file,
+            at: node.start_byte(),
+            within: self.within,
+        })
+    }
+
+    /// The type of the variable `declarator` of the declaration `node`.
+    fn variable(&self, node: Node, declarator: Node) -> Option<TypeRef<'a>> {
+        if declarator.child_by_field_name("dimensions").is_some() {
+            return None;
+        }
+        self.type_ref(node.child_by_field_name("type")?, true)
+            // An unseen `within` marks a field not looked up yet.
+            .filter(|ty| ty.within.is_some())
+    }
+
+    /// The types a `throws`, `superclass`, `type_list` or `catch_type` names.
+    fn types(&self, list: Node, generic: bool) -> Vec<Option<TypeRef<'a>>> {
+        children(list)
+            .into_iter()
+            .filter(|n| n.is_named())
+            .map(|n| self.type_ref(n, generic))
+            .collect()
+    }
+}
+
+/// The type `node` declares, or whose body it is when that has no name.
+fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<Type<'a>> {
+    let parent = parent?;
+    let kind = match node.kind() {
+        "class_declaration" => Kind::Class,
+        "interface_declaration" => Kind::Interface,
+        "record_declaration" | "enum_declaration" | "annotation_type_declaration" => Kind::Other,
+        "class_body"
+            if matches!(
+                parent.kind(),
+                "object_creation_expression" | "enum_constant"
+            ) =>
+        {
+            Kind::Body
+        }
+        _ => return None,
+    };
+    let mut ty = Type {
+        file: place.file,
+        name: "",
+        kind,
+        top_level: parent.kind() == "program",
+        named: false,
+        scope: 0..0,
+        outer: place.within,
+        superclass: None,
+        interfaces: Vec::new(),
+        methods: Vec::new(),
+        fields: HashMap::new(),
+        delegates: false,
+    };
+    if kind == Kind::Body {
+        return Some(ty);
+    }
+    // A name that can't be read must not look like a body without one.
+    ty.name = node
+        .child_by_field_name("name")
+        .and_then(|n| text(n, place.src))
+        .unwrap_or("?");
+    ty.scope = match parent.kind() {
+        "program" | "class_body" | "interface_body" | "annotation_type_body" => parent.byte_range(),
+        "enum_body_declarations" => parent.parent().unwrap_or(parent).byte_range(),
+        // A local type, from its declaration on.
+        _ => node.start_byte()..parent.end_byte(),
+    };
+    for child in children(node) {
+        match child.kind() {
+            "superclass" => ty.superclass = Some(place.types(child, true).pop().flatten()),
+            "super_interfaces" | "extends_interfaces" => {
+                for list in children(child) {
+                    if list.kind() == "type_list" {
+                        ty.interfaces.extend(place.types(list, true));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(ty)
+}
+
+fn is_type_body(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class_body" | "interface_body" | "enum_body_declarations" | "annotation_type_body"
+    )
+}
+
+fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
+    let params: Vec<Node> = children(node.child_by_field_name("parameters")?)
+        .into_iter()
+        .filter(|n| n.is_named() && n.kind() != "receiver_parameter")
+        .collect();
+    Some(Method {
+        name: text(node.child_by_field_name("name")?, place.src)?,
+        argc: params.len(),
+        varargs: params.iter().any(|p| p.kind() != "formal_parameter"),
+        throws: children(node)
+            .into_iter()
+            .filter(|c| c.kind() == "throws")
+            .flat_map(|c| place.types(c, false))
+            .collect(),
+    })
+}
+
+/// What was read of the callers and `finally` blocks around calls, by node:
+/// one with many calls is read once.
+#[derive(Default)]
+struct Callables<'t, 'a> {
+    binders: HashMap<usize, HashMap<&'a str, Vec<Binder<'t>>>>,
+    /// Whether a `finally` may drop an exception.
+    drops: HashMap<usize, bool>,
+}
+
+/// A place that binds a name in a caller.
+struct Binder<'t> {
+    /// The declaration with the type and its declarator; `None` for a form
+    /// not followed.
+    typed: Option<(Node<'t>, Node<'t>)>,
+    scope: Range<usize>,
+}
+
+/// The call `node` of a method called one of `names`, on a variable. A
+/// receiver that is a field has no `within`: its type is not known yet.
+fn call<'t, 'a>(
+    node: Node<'t>,
+    parents: &[Node<'t>],
+    names: &HashSet<&str>,
+    place: &Place<'a>,
+    (t, ty): (usize, &Type<'a>),
+    callables: &mut Callables<'t, 'a>,
+) -> Option<Call<'a>> {
+    let src = place.src;
+    let name = text(node.child_by_field_name("name")?, src)?;
+    if !names.contains(name) {
+        return None;
+    }
+    // `k.super.m()` and the like have more parts.
+    if children(node).iter().any(|c| c.kind() == "super") {
+        return None;
+    }
+    let object = node.child_by_field_name("object")?;
+    let (receiver, is_field) = match object.kind() {
+        "identifier" => (object, false),
+        "field_access" if object.child_by_field_name("object")?.kind() == "this" => {
+            let parts = children(object);
+            (parts.len() == 3).then_some(())?;
+            (object.child_by_field_name("field")?, true)
+        }
+        _ => return None,
+    };
+    let receiver = text(receiver, src)?;
+    let argc = children(node.child_by_field_name("arguments")?)
+        .iter()
+        .filter(|n| n.is_named())
+        .count();
+
+    let mut handled = Vec::new();
+    let mut unclear = false;
+    let mut take = |types: Vec<Option<TypeRef<'a>>>, unclear: &mut bool| {
+        *unclear |= types.iter().any(Option::is_none);
+        handled.extend(types.into_iter().flatten());
+    };
+    let mut callable = None;
+    let mut below = node;
+    for &up in parents.iter().rev() {
+        match up.kind() {
+            "method_declaration" | "constructor_declaration" => {
+                callable = Some(up);
+                break;
+            }
+            "lambda_expression" => unclear = true,
+            "try_statement" | "try_with_resources_statement" => {
+                let is = |field: &str| up.child_by_field_name(field) == Some(below);
+                let guarded = is("body") || is("resources");
+                for part in children(up) {
+                    match part.kind() {
+                        "catch_clause" if guarded => {
+                            let types = caught(part).map(|c| place.types(c, false));
+                            unclear |= types.is_none();
+                            take(types.unwrap_or_default(), &mut unclear);
+                        }
+                        "finally_clause" if part != below => {
+                            unclear |= *callables
+                                .drops
+                                .entry(part.id())
+                                .or_insert_with(|| may_drop(part));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // An initializer, or a compact constructor.
+            "compact_constructor_declaration" | "static_initializer" => return None,
+            kind if is_type_body(kind) || kind == "enum_body" => return None,
+            _ => {}
+        }
+        below = up;
+    }
+    let callable = callable?;
+    for part in children(callable) {
+        match part.kind() {
+            "throws" => take(place.types(part, false), &mut unclear),
+            "modifiers" => {
+                unclear |= children(part).iter().any(|a| {
+                    let name = || text(a.child_by_field_name("name")?, src);
+                    is_annotation(a.kind()) && !name().is_some_and(|n| HARMLESS.contains(&n))
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let field = TypeRef {
+        text: receiver,
+        file: place.file,
+        at: object.start_byte(),
+        within: None,
+    };
+    let receiver = if is_field {
+        field
+    } else {
+        let binders = callables
+            .binders
+            .entry(callable.id())
+            .or_insert_with(|| binders(callable, src));
+        match binders.get(receiver).map(Vec::as_slice) {
+            None => field,
+            Some([one]) if one.scope.contains(&node.start_byte()) => {
+                let (declaration, declarator) = one.typed?;
+                place.variable(declaration, declarator)?
+            }
+            Some(_) => return None,
+        }
+    };
+    // The body of an interface has constants, which are not followed.
+    (ty.kind != Kind::Body).then_some(())?;
+    Some(Call {
+        file: place.file,
+        ty: t,
+        caller: text(callable.child_by_field_name("name")?, src)?,
+        name,
+        argc,
+        receiver,
+        handled,
+        unclear,
+    })
+}
+
+/// The `catch_type` of a `catch_clause`.
+fn caught(clause: Node) -> Option<Node> {
+    let param = children(clause)
+        .into_iter()
+        .find(|c| c.kind() == "catch_formal_parameter")?;
+    children(param)
+        .into_iter()
+        .find(|c| c.kind() == "catch_type")
+}
+
+/// Whether a `finally` may end in another way than at its end, which drops
+/// the exception.
+fn may_drop(finally: Node) -> bool {
+    let mut todo = vec![finally];
+    while let Some(node) = todo.pop() {
+        if matches!(
+            node.kind(),
+            "return_statement"
+                | "throw_statement"
+                | "break_statement"
+                | "continue_statement"
+                | "yield_statement"
+                | "while_statement"
+                | "do_statement"
+                | "for_statement"
+                | "enhanced_for_statement"
+        ) {
+            return true;
+        }
+        todo.extend(children(node));
+    }
+    false
+}
+
+/// Every name bound inside `callable`, with where it is bound.
+fn binders<'t, 'a>(callable: Node<'t>, src: &'a str) -> HashMap<&'a str, Vec<Binder<'t>>> {
+    let mut out: HashMap<&'a str, Vec<Binder>> = HashMap::new();
+    let params = callable.child_by_field_name("parameters");
+    let mut todo = vec![callable];
+    while let Some(node) = todo.pop() {
+        let parts = children(node);
+        // The names bound right in `node`, and how to read the type.
+        let other = |name: Option<Node<'t>>| {
+            let binder = Binder {
+                typed: None,
+                scope: callable.byte_range(),
+            };
+            (name, binder)
+        };
+        let mut found: Vec<(Option<Node<'t>>, Binder)> = Vec::new();
+        match node.kind() {
+            "formal_parameters" => {
+                let own = params == Some(node);
+                for p in parts.iter().filter(|p| p.kind() == "formal_parameter") {
+                    let binder = Binder {
+                        typed: own.then_some((*p, *p)),
+                        scope: callable.byte_range(),
+                    };
+                    found.push((p.child_by_field_name("name"), binder));
+                }
+            }
+            "local_variable_declaration" => {
+                // To the end of the block around it, from the end on: an
+                // initializer can't use the variable.
+                let end = node.parent().map_or(node.end_byte(), |p| p.end_byte());
+                for d in parts.iter().filter(|d| d.kind() == "variable_declarator") {
+                    let binder = Binder {
+                        typed: Some((node, *d)),
+                        scope: d.end_byte()..end,
+                    };
+                    found.push((d.child_by_field_name("name"), binder));
+                }
+            }
+            "enhanced_for_statement" => {
+                let binder = Binder {
+                    typed: Some((node, node)),
+                    scope: node
+                        .child_by_field_name("body")
+                        .map_or(0..0, |b| b.byte_range()),
+                };
+                found.push((node.child_by_field_name("name"), binder));
+            }
+            // Those of a local variable are done above.
+            "field_declaration" | "constant_declaration" | "spread_parameter" => {
+                for d in parts.iter().filter(|d| d.kind() == "variable_declarator") {
+                    found.push(other(d.child_by_field_name("name")));
+                }
+            }
+            "catch_formal_parameter" | "resource" | "instanceof_expression" => {
+                found.push(other(node.child_by_field_name("name")));
+            }
+            "lambda_expression" => {
+                let single = node.child_by_field_name("parameters");
+                found.push(other(single.filter(|p| p.kind() == "identifier")));
+            }
+            "inferred_parameters" | "type_pattern" | "record_pattern_component" => {
+                let names = parts.iter().filter(|c| c.kind() == "identifier");
+                found.extend(names.map(|n| other(Some(*n))));
+            }
+            _ => {}
+        }
+        for (name, binder) in found {
+            if let Some(name) = name.and_then(|n| text(n, src)) {
+                out.entry(name).or_default().push(binder);
+            }
+        }
+        todo.extend(parts);
+    }
+    out
+}
+
+/// Visit every node of `tree` with its parents, the root first. Iterative, as
+/// [`super::walk`].
+fn walk_with_parents<'t>(tree: &'t Tree, mut visit: impl FnMut(Node<'t>, &[Node<'t>])) {
+    let mut cursor = tree.walk();
+    let mut parents = Vec::new();
+    loop {
+        let node = cursor.node();
+        visit(node, &parents);
+        if cursor.goto_first_child() {
+            parents.push(node);
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+            parents.pop();
+        }
+    }
+}
+
+/// The source tree of the file at `path`: its directory without those of its
+/// package, or the whole directory when that doesn't end in them.
+fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let Some(package) = package.map(|p| p.replace('.', "/")) else {
+        return dir;
+    };
+    match dir.strip_suffix(package.as_str()) {
+        Some("") => "",
+        // `ap` does not end in the directory `p`.
+        Some(root) => root.strip_suffix('/').unwrap_or(dir),
+        None => dir,
+    }
+}
+
+/// Whether code in the source tree `from` surely sees the types of the tree
+/// `to`: the same tree, or the main tree of the module `from` tests.
+fn sees(from: &str, to: &str) -> bool {
+    let tests = || {
+        let module = to.strip_suffix("src/main/java")?;
+        let set = from
+            .strip_prefix(module)?
+            .strip_prefix("src/")?
+            .strip_suffix("/java")?;
+        let is_test = set == "test" || (set.ends_with("Test") && !set.contains('/'));
+        Some(is_test && (module.is_empty() || module.ends_with('/')))
+    };
+    from == to || tests() == Some(true)
+}
+
+/// Add the name an import binds and its path, or the package of `a.*`.
+fn import<'a>(node: Node, src: &'a str, names: &mut Names<'a>) {
+    let Some(path) = path(node) else {
+        return;
+    };
+    let Some(full) = text(path, src) else {
+        return;
+    };
+    if children(node).iter().any(|c| c.kind() == "asterisk") {
+        names.globs.push(full);
+        return;
+    }
+    let name = path.child_by_field_name("name").unwrap_or(path);
+    names.imports.extend(text(name, src).map(|n| (n, full)));
+}
+
+/// The name in a `package` or `import` declaration.
+fn path(node: Node) -> Option<Node> {
+    children(node)
+        .into_iter()
+        .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))
+}
+
+/// The name `node` declares if it is of this kind.
+fn declared_name<'a>(node: Node, kind: &str, src: &'a str) -> Option<&'a str> {
+    (node.kind() == kind).then_some(())?;
+    text(node.child_by_field_name("name")?, src)
+}
+
+fn is_annotation(kind: &str) -> bool {
+    matches!(kind, "annotation" | "marker_annotation")
+}
+
+/// The children of `n` without comments, anonymous nodes included.
+fn children(n: Node) -> Vec<Node> {
+    let mut c = n.walk();
+    n.children(&mut c).filter(|n| !n.is_extra()).collect()
+}
+
+fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    src.get(n.byte_range())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checks::analyze;
+    use std::path::Path;
+
+    const K: &str = "class K {\n    void run() {\n    }\n}\n";
+    const THROWS: &str = "class K {\n    void run() throws java.io.IOException {\n    }\n}\n";
+    const B: &str = "class B {\n    void b(K k) {\n        k.run();\n    }\n}\n";
+
+    /// The candidates of a merge of `K.java`, `old` in base, on one side and
+    /// a new `B.java` on the other.
+    fn names(old: &str, k: &str, b: &str) -> Vec<String> {
+        let lang = crate::Language::from_path(Path::new("K.java")).unwrap();
+        let found =
+            [[k, old, "", b], [old, k, b, ""]].map(|[k_ours, k_theirs, b_ours, b_theirs]| {
+                let files = [
+                    analyze(lang, Some("K.java"), [old, k_ours, k_theirs, k]).unwrap(),
+                    analyze(lang, Some("B.java"), ["", b_ours, b_theirs, b]).unwrap(),
+                ];
+                let files: Vec<&FileAnalysis> = files.iter().collect();
+                candidates(&files)
+                    .iter()
+                    .map(|c| format!("{}.{}", c.class, c.method))
+                    .collect::<Vec<_>>()
+            });
+        assert_eq!(found[0], found[1]);
+        found[0].clone()
+    }
+
+    /// Without a candidate, the check reads no tree.
+    #[test]
+    fn other_changes_give_no_candidate() {
+        assert_eq!(names(K, THROWS, B), ["K.run"]);
+        let edited = K.replace("{\n    }", "{\n        go(\"throws X\");\n    }");
+        let javadoc = K.replace("    void", "    /** @throws X never */\n    void");
+        let comment = K.replace("() {", "() /* throws X */ {");
+        let overload = THROWS.replace("    void", "    void run(int x) {\n    }\n\n    void");
+        for (what, old, k, b) in [
+            ("a body edit and a call", K, edited.as_str(), B),
+            ("a Javadoc @throws and a call", K, &javadoc, B),
+            ("a comment and a call", K, &comment, B),
+            ("a throws alone", K, THROWS, ""),
+            ("a call alone", K, K, B),
+            ("a removed throws and a call", THROWS, K, B),
+            ("an overload", K, &overload, B),
+            (
+                "a throws and a file without the name",
+                K,
+                THROWS,
+                "class B {\n}\n",
+            ),
+        ] {
+            assert!(names(old, k, b).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn throws_text_reads_only_the_header() {
+        for (text, want) in [
+            ("void f() {}", ""),
+            ("void f() throws A , b . C{ throw x; }", "A,b.C"),
+            (
+                "/** throws X { */ @S(\"throws Y {\") void f()\n  throws /* no */ A;",
+                "A",
+            ),
+            (
+                "@S({\"a\\\"\", \"b\"}) void f() throws A // B\n , C {",
+                "A,C",
+            ),
+            ("void throwsA() {}", ""),
+            ("/* never closed", ""),
+        ] {
+            assert_eq!(throws_text(text), want, "{text}");
+        }
+    }
+
+    /// Every parent in the table is in it, up to `Throwable`.
+    #[test]
+    fn the_jdk_table_is_complete() {
+        for &(package, name, _) in JDK {
+            let chain = jdk_parents((package, name));
+            assert_eq!(chain.last().unwrap(), "java.lang.Throwable", "{name}");
+            let same = JDK.iter().filter(|(_, n, _)| *n == name).count();
+            assert_eq!(same, 1, "{name} is there twice");
+        }
+    }
+}

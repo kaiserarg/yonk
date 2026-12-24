@@ -768,6 +768,8 @@
         "--json",
         "--history <N>",
         "--junit <FILE>",
+        "--learn",
+        "--report <FILE>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",

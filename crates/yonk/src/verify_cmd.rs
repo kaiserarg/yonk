@@ -47,6 +47,7 @@ use yonk_core::verify::{diff_entities, ChangedEntity, Framework, TestFile, TestM
 use yonk_core::Language;
 
 mod history;
+mod learn;
 mod runner_config;
 
 #[derive(Args, Debug)]
@@ -85,6 +86,19 @@ pub struct VerifyArgs {
     /// a duration is counted as unknown, not as zero.
     #[arg(long, value_name = "FILE", requires = "history")]
     pub junit: Vec<PathBuf>,
+    /// For CI: run every test, and report what the selection would have
+    /// skipped and any failure it would have missed. Selected and
+    /// other tests run apart where possible, and the whole suite runs too if
+    /// a part fails: that decides the exit status. A failure that needs both
+    /// parts to run together is not seen if each passes alone. Prints
+    /// Markdown, and appends it to $GITHUB_STEP_SUMMARY when that is set.
+    #[arg(long, conflicts_with_all = ["list", "why", "json", "history"])]
+    pub learn: bool,
+    /// With --learn: also write the report to this file as JSON (no source
+    /// code, runner output or environment). Keep it out of the repository or
+    /// ignored by git, or the next run sees it as a change.
+    #[arg(long, value_name = "FILE", requires = "learn")]
+    pub report: Option<PathBuf>,
 }
 
 /// Default base refs, tried in order.
@@ -159,6 +173,15 @@ pub(crate) struct Plan {
 pub fn run(args: VerifyArgs) -> Result<ExitCode> {
     if let Some(n) = args.history {
         return history::run(n, &args.junit, args.json);
+    }
+    if args.learn {
+        // `--dry-run` sets `list` after parsing: it must not run anything.
+        if !args.list {
+            return learn::run(args.base.as_deref(), args.report.as_deref());
+        }
+        eprintln!(
+            "yonk verify: --learn would run every test; these are the ones the selection picks"
+        );
     }
     let cwd = std::env::current_dir().context("reading current directory")?;
     let root = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"])?.trim());
@@ -1304,10 +1327,37 @@ fn run_tests(
 ) -> Result<ExitCode> {
     // Taken before anything runs: the inputs the tests see.
     let fingerprint = worktree_fingerprint(root);
+    let passed = run_recorded(root, &cmds, log, flaky, fingerprint.as_deref())?;
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+/// Say on stderr which command starts.
+fn announce(cmd: &RunCmd) {
+    eprintln!(
+        "yonk verify: running `{} {}` in {}",
+        cmd.program,
+        cmd.args.join(" "),
+        if cmd.dir.is_empty() { "." } else { &cmd.dir }
+    );
+}
+
+/// [`run_tests`] for a worktree whose `fingerprint` is already known (`None`
+/// records nothing). Whether every command passed.
+fn run_recorded(
+    root: &Path,
+    cmds: &[RunCmd],
+    log: &mut FlakyLog,
+    flaky: &[FlakyTest],
+    fingerprint: Option<&str>,
+) -> Result<bool> {
     let mut failed = false;
     let mut failed_flaky: BTreeSet<&str> = BTreeSet::new();
     let mut note = |cmd: &RunCmd, success: bool, history: &mut History| {
-        if let Some(fp) = &fingerprint {
+        if let Some(fp) = fingerprint {
             record_outcome(history, cmd, success, fp);
         }
         if !success {
@@ -1321,16 +1371,8 @@ fn run_tests(
             );
         }
     };
-    let announce = |cmd: &RunCmd| {
-        eprintln!(
-            "yonk verify: running `{} {}` in {}",
-            cmd.program,
-            cmd.args.join(" "),
-            if cmd.dir.is_empty() { "." } else { &cmd.dir }
-        );
-    };
     let mut start_error: Option<anyhow::Error> = None;
-    for batch in parallel_batches(&cmds) {
+    for batch in parallel_batches(cmds) {
         let group = &cmds[batch];
         if let [cmd] = group {
             announce(cmd);
@@ -1378,11 +1420,7 @@ fn run_tests(
             names.join(", ")
         );
     }
-    Ok(if failed {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    })
+    Ok(!failed)
 }
 
 // ---------------------------------------------------------------------------
