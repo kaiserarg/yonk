@@ -83,6 +83,50 @@ impl TsConfig {
     }
 }
 
+impl super::Project {
+    /// The paths [`ts_resolve`](super::Project::ts_resolve) tries, in order,
+    /// whether they exist or not: a caller that knows other files than
+    /// modules checks them. Both must pick the same `paths` pattern.
+    pub(crate) fn ts_targets(&self, importer: &str, spec: &str) -> Vec<String> {
+        let Some(tc) = self.tsconfig_for(importer) else {
+            return Vec::new();
+        };
+        // An exact pattern beats every wildcard, then the longest prefix
+        // does; the first of equals.
+        let mut best: Option<(usize, &str, &[Substitution])> = None;
+        for (pattern, subs) in &tc.paths {
+            let (rank, star) = match pattern.split_once('*') {
+                None if pattern == spec => (usize::MAX, ""),
+                None => continue,
+                Some((pre, suf)) => {
+                    let rest = spec.strip_prefix(pre);
+                    match rest.and_then(|rest| rest.strip_suffix(suf)) {
+                        Some(star) => (pre.len(), star),
+                        None => continue,
+                    }
+                }
+            };
+            if best.map_or(true, |(r, _, _)| rank > r) {
+                best = Some((rank, star, subs));
+            }
+        }
+        if let Some((_, star, subs)) = best {
+            return subs
+                .iter()
+                .filter_map(|(root, s)| join(root, &s.replacen('*', star, 1)))
+                .collect();
+        }
+        let base = tc.base_url.as_deref();
+        base.and_then(|b| join(b, spec)).into_iter().collect()
+    }
+
+    /// Whether the config at `path` was loaded: it parses, and its
+    /// `extends` chain ends.
+    pub(crate) fn has_tsconfig(&self, path: &str) -> bool {
+        self.tsconfigs.iter().any(|tc| tc.path == path)
+    }
+}
+
 /// Every config tsc could use, from the files given: each `tsconfig.json`
 /// / `jsconfig.json`, and each config a `references` entry reaches.
 pub(super) fn load(files: &[SourceFile]) -> Vec<TsConfig> {
