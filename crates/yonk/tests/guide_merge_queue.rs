@@ -335,14 +335,21 @@ fn guide_workflow_matches_the_action() {
 #[test]
 fn guide_names_what_the_action_has() {
     let (guide, action) = (read(GUIDE), read(ACTION));
-    for input in ["max-batch", "quick-command", "strict-check"] {
+    for input in [
+        "max-batch",
+        "quick-command",
+        "strict-check",
+        "test-timeout",
+        "retries",
+    ] {
         assert!(guide.contains(&format!("| `{input}` |")), "{input}");
         assert!(action.contains(&format!("\n  {input}:\n")), "{input}");
     }
     let batch = action.split("\n  max-batch:\n").nth(1).unwrap();
     assert!(batch.split("\n  strict-check:").next().unwrap().contains("default: \"8\""));
-    // The guide says that the Action can't change these.
-    assert!(!action.contains("--retries") && !action.contains("--test-timeout"));
+    // The guide says that these inputs do what the flags of `queue run` do.
+    assert!(action.contains("--retries \"$RETRIES\""));
+    assert!(action.contains("--test-timeout \"$TEST_TIMEOUT\""));
 
     let action = action.replace("\\`$MAIN\\`", "`main`");
     for text in [

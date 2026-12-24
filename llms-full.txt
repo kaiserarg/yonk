@@ -65,7 +65,7 @@ Check it is registered: `git config --get merge.yonk.driver` prints a line.
 | `yonk blame` | The commits that changed one entity (`path::entity`), across renames; no diffs. Flags: `--limit`, `--json`. |
 | `yonk log` | One line per commit: hash, agent or person, subject, Bead; `--entities` adds what changed; `-- path::entity` for one entity. Flags: `--max-count`, `--json`. |
 | `yonk init` | Adopt yonk in one command: merge driver, plus agent hooks, skill and MCP server (`--agent`). Flags: `--harness`, `--dry-run`, `--undo`, `--keep-merge-driver`, `--no-merge-check`, `--orient-hook`, `--sync-claims`. |
-| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--fix`, `--onto`, `--from`. |
+| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--history`, `--fix`, `--onto`, `--from`. |
 | `yonk explain` | Show which side won in each function of a merge commit (`--json`). Flags: `--install-hooks`. |
 | `yonk outline` | List a file's entities (kind, name, line range) in a few tokens; members indented. Flags: `--rev`, `--json`. |
 | `yonk preview` | Dry-run merging a branch in memory: per-file clean or conflict, and where git would conflict. Exits 1 on conflicts. Flags: `--into`, `--json`. |
@@ -153,7 +153,7 @@ The registry name is `io.github.kaiserarg/yonk` (see `server.json`).
 - Claude Code plugin (`integrations/claude-plugin`): the skill, the MCP server and a radar hook that shows live claims at session start and before each prompt.
 - Claude Code skill only: `integrations/claude-code/skills/yonk/SKILL.md`.
 - Codex: `integrations/codex/AGENTS.snippet.md`, appended to `AGENTS.md`.
-- Cursor: `integrations/cursor/rules/yonk.mdc` and `integrations/cursor/mcp.json`.
+- Cursor: `integrations/cursor/rules/yonk.mdc` and `integrations/cursor/mcp.json`. `yonk init --orient-hook` also installs a session-start brief for Claude Code, Codex and Cursor.
 - OpenCode: `integrations/opencode/`.
 - Any agent that reads `AGENTS.md`: `integrations/agents-md/AGENTS.snippet.md`.
 

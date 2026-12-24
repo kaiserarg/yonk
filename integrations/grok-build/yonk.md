@@ -58,7 +58,7 @@ on every pull request and posts the findings as annotations.
 | `yonk blame` | The commits that changed one entity (`path::entity`), across renames; no diffs. Flags: `--limit`, `--json`. |
 | `yonk log` | One line per commit: hash, agent or person, subject, Bead; `--entities` adds what changed; `-- path::entity` for one entity. Flags: `--max-count`, `--json`. |
 | `yonk init` | Adopt yonk in one command: merge driver, plus agent hooks, skill and MCP server (`--agent`). Flags: `--harness`, `--dry-run`, `--undo`, `--keep-merge-driver`, `--no-merge-check`, `--orient-hook`, `--sync-claims`. |
-| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--fix`, `--onto`, `--from`. |
+| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--history`, `--fix`, `--onto`, `--from`. |
 | `yonk explain` | Show which side won in each function of a merge commit (`--json`). Flags: `--install-hooks`. |
 | `yonk outline` | List a file's entities (kind, name, line range) in a few tokens; members indented. Flags: `--rev`, `--json`. |
 | `yonk preview` | Dry-run merging a branch in memory: per-file clean or conflict, and where git would conflict. Exits 1 on conflicts. Flags: `--into`, `--json`. |
