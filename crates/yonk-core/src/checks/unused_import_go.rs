@@ -39,6 +39,15 @@ use crate::Language;
 use std::collections::HashMap;
 use tree_sitter::Node;
 
+/// The standard library's packages with a path of one element. Any other such
+/// path is a local module, whose package may have another name.
+const STD_TOP: &[&str] = &[
+    "bufio", "bytes", "cmp", "context", "crypto", "embed", "encoding", "errors", "expvar", "flag",
+    "fmt", "hash", "html", "image", "io", "iter", "log", "maps", "math", "mime", "net", "os",
+    "path", "plugin", "reflect", "regexp", "runtime", "slices", "sort", "strconv", "strings",
+    "structs", "sync", "syscall", "testing", "time", "unicode", "unique", "unsafe", "weak",
+];
+
 /// The standard library's directories with packages in them. A package there is
 /// always called like the last element of its path.
 const STD_PARENTS: &[&str] = &[
@@ -194,12 +203,13 @@ fn left_unused<'a>(f: &FileAnalysis<'a>, name: &str) -> Option<Import<'a>> {
 }
 
 /// Whether an import surely binds the name [`bound_name`] tells: it has an
-/// alias, or is of the standard library.
+/// alias, or is of the standard library ([`STD_TOP`], [`STD_PARENTS`]).
 fn certain(alias: Option<&str>, path: &str) -> bool {
     alias.is_some()
-        || path
-            .split_once('/')
-            .map_or(true, |(root, _)| STD_PARENTS.contains(&root))
+        || match path.split_once('/') {
+            Some((root, _)) => STD_PARENTS.contains(&root),
+            None => STD_TOP.contains(&path),
+        }
 }
 
 /// Whether the merge has a qualifier `y` (`y.Exported`) that may be an import's
@@ -476,10 +486,17 @@ mod tests {
 
     #[test]
     fn an_alias_or_a_standard_library_path_makes_the_name_certain() {
-        for path in ["fmt", "net/http", "encoding/json", "go/ast"] {
+        for path in [
+            "fmt",
+            "strings",
+            "os",
+            "net/http",
+            "encoding/json",
+            "go/ast",
+        ] {
             assert!(certain(None, path), "{path}");
         }
-        for path in ["x/client", "github.com/x/client", "network/http"] {
+        for path in ["client", "x/client", "github.com/x/client", "network/http"] {
             assert!(!certain(None, path), "{path}");
             assert!(certain(Some("client"), path), "{path}");
         }

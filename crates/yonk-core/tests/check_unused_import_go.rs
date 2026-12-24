@@ -377,6 +377,22 @@ fn an_import_that_may_be_used_by_its_real_name_is_not_reported() {
     }
 }
 
+/// A path of one element that is not of the standard library is a local
+/// module, whose package may have another name too.
+#[test]
+fn a_local_module_with_a_short_path_may_have_another_name() {
+    let beside =
+        |mid| each_drops_beside("import \"client\"", "client.Do(1)", mid, "client.Do(2)");
+    silent("its real name", &[beside("fooclient.New()")]);
+    found("no other qualifier", "client", &[beside("pad()")]);
+}
+
+#[test]
+fn a_mention_in_a_comment_that_stays_is_no_use() {
+    let mid = "// fmt.Println is slow\n\tpad()";
+    found("comment", "fmt", &[each_drops_beside(FMT, P1, mid, P2)]);
+}
+
 #[test]
 fn a_certain_name_is_reported_beside_an_unknown_qualifier() {
     let cases = [
