@@ -347,7 +347,7 @@ impl Case {
             uses: self
                 .uses
                 .iter()
-                .filter(|u| u.added.is_none_or(|s| sides[s]))
+                .filter(|u| u.added.map_or(true, |s| sides[s]))
                 .filter(|u| !u.deleted.is_some_and(|s| sides[s]))
                 .collect(),
         }
