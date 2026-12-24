@@ -303,19 +303,24 @@ fn repo_relative(cwd: &Path, top: &Path, path: &str) -> String {
 // ---------------------------------------------------------------------------
 // `yonk headsup`: print (and deliver) my notes
 
-/// Notes about one change, in queue order.
+/// Notes about one change, in queue order. [`render`] states the change once,
+/// from the first note, so notes that differ in anything it prints (the
+/// sender, the entity, the kind, the contract before or after) are apart.
 struct Group<'a> {
     notes: Vec<&'a Note>,
 }
 
 fn group(pending: &[Note]) -> Vec<Group<'_>> {
-    let mut index: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    let mut index: HashMap<_, usize> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
     for n in pending {
+        let c = &n.change;
         let key = (
-            n.from_branch.as_str(),
-            n.change.entity.as_str(),
-            n.change.kind.as_str(),
+            sender(n),
+            c.entity.as_str(),
+            c.kind.as_str(),
+            c.before.as_deref(),
+            c.after.as_deref(),
         );
         match index.get(&key) {
             Some(&i) => groups[i].notes.push(n),
@@ -326,6 +331,15 @@ fn group(pending: &[Note]) -> Vec<Group<'_>> {
         }
     }
     groups
+}
+
+/// Who made the change, as printed: the branch, else the agent.
+fn sender(n: &Note) -> &str {
+    if n.from_branch.is_empty() {
+        &n.from_agent
+    } else {
+        &n.from_branch
+    }
 }
 
 /// The lines for one change: what changed and where, then the call sites.
@@ -344,11 +358,7 @@ fn render(g: &Group) -> String {
         ),
         _ => format!("changed {before} -> {}", c.after.as_deref().unwrap_or("?")),
     };
-    let from = if first.from_branch.is_empty() {
-        first.from_agent.as_str()
-    } else {
-        first.from_branch.as_str()
-    };
+    let from = sender(first);
     let at = |n: &Note| match n.target.line {
         Some(l) => format!("{}:{l}", n.target.entity),
         None => n.target.entity.clone(),
@@ -364,13 +374,21 @@ fn render(g: &Group) -> String {
     out
 }
 
-fn run_receive(repo: &Repo, args: &HeadsupArgs) -> Result<ExitCode> {
-    let agent = repo.agent(args.agent.clone());
-    let queue = repo.queue();
-    let pending = queue.pending(&agent)?;
-    let groups = group(&pending);
-    let budget = budget_from_args(std::env::args_os()).map(|t| t.saturating_mul(4));
-    let blocks: Vec<String> = if args.json {
+/// What one call shows: whole changes, as many as the budget allows.
+struct Page<'a> {
+    /// One block of output per change shown.
+    blocks: Vec<String>,
+    /// The notes in `blocks`, the only ones to mark delivered.
+    delivered: Vec<&'a Note>,
+    /// How many pending notes are left for the next call.
+    more: usize,
+}
+
+/// The leading changes of `pending` that fit in `budget` bytes, as text or
+/// as comma-separated JSON notes.
+fn page(pending: &[Note], json: bool, budget: Option<u64>) -> Page<'_> {
+    let groups = group(pending);
+    let mut blocks: Vec<String> = if json {
         groups
             .iter()
             .map(|g| {
@@ -385,11 +403,29 @@ fn run_receive(repo: &Repo, args: &HeadsupArgs) -> Result<ExitCode> {
         groups.iter().map(render).collect()
     };
     let shown = fit(&blocks, budget);
+    blocks.truncate(shown);
     let delivered: Vec<&Note> = groups[..shown]
         .iter()
         .flat_map(|g| g.notes.iter().copied())
         .collect();
     let more = pending.len() - delivered.len();
+    Page {
+        blocks,
+        delivered,
+        more,
+    }
+}
+
+fn run_receive(repo: &Repo, args: &HeadsupArgs) -> Result<ExitCode> {
+    let agent = repo.agent(args.agent.clone());
+    let queue = repo.queue();
+    let pending = queue.pending(&agent)?;
+    let budget = budget_from_args(std::env::args_os()).map(|t| t.saturating_mul(4));
+    let Page {
+        blocks,
+        delivered,
+        more,
+    } = page(&pending, args.json, budget);
     if !(args.peek || args.dry_run) && !delivered.is_empty() {
         let ids: Vec<&str> = delivered.iter().map(|n| n.id.as_str()).collect();
         queue.mark_delivered(&agent, &ids, now())?;
@@ -407,7 +443,7 @@ fn run_receive(repo: &Repo, args: &HeadsupArgs) -> Result<ExitCode> {
         crate::json_out::print(&crate::json_out::stamp("headsup", doc));
         return Ok(ExitCode::SUCCESS);
     }
-    for b in &blocks[..shown] {
+    for b in &blocks {
         print!("{b}");
     }
     if more > 0 {
@@ -924,5 +960,597 @@ mod tests {
         assert!(covers("Cart", "Cart.add"));
         assert!(covers("f", "f"));
         assert!(!covers("Car", "Cart.add"));
+    }
+}
+
+/// Generated notes, budgets, queue files and path filters against models.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use crate::test_support::TempDir;
+    use proptest::{
+        prelude::*,
+        test_runner::{Config, RngSeed, TestCaseError, TestRunner},
+    };
+    use std::cell::Cell;
+    use yonk_core::headsup::queue::{Change, NoteTarget};
+
+    type Check = Result<(), TestCaseError>;
+
+    /// 256 cases unless `PROPTEST_CASES` is set, which may also lower it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: if std::env::var_os("PROPTEST_CASES").is_some() {
+                env.cases
+            } else {
+                256
+            },
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Runs the property, then checks that each counter reached its minimum.
+    /// Minimums are for 256 cases and scale with the case count; a run of
+    /// fewer than 128 is too small to judge.
+    fn check<S: Strategy>(
+        strategy: S,
+        reach: &[(&str, &Cell<u32>, u32)],
+        test: impl Fn(S::Value) -> Check,
+    ) {
+        let config = config();
+        let cases = config.cases;
+        if let Err(e) = TestRunner::new(config).run(&strategy, test) {
+            panic!("{e}");
+        }
+        for (what, seen, min) in reach {
+            let seen = seen.get();
+            println!("{what}: {seen} in {cases} cases");
+            assert!(
+                cases < 128 || u64::from(seen) * 256 >= u64::from(*min) * u64::from(cases),
+                "{what}: only {seen} in {cases} cases, want {min} per 256"
+            );
+        }
+    }
+
+    fn hit(counter: &Cell<u32>, when: bool) {
+        counter.set(counter.get() + u32::from(when));
+    }
+
+    const ME: &str = "me";
+    const BRANCHES: [&str; 3] = ["feat/a", "größe", ""];
+    const AGENTS: [&str; 3] = ["agent-1", "agent-12", "ägent"];
+    const ENTITIES: [&str; 4] = [
+        "src/a.ts::total",
+        "src/ab.ts::total",
+        "src/é.ts::größe",
+        "bare",
+    ];
+    const KINDS: [&str; 4] = ["signature", "removed", "renamed", "behavior"];
+    const CONTRACTS: [&str; 3] = ["total(a)", "total(a, b)", "größe(数: ü)"];
+    const TARGETS: [&str; 6] = [
+        "src/x.ts::f",
+        "src/x.ts::f1",
+        "src/x.ts::é",
+        "lib/日本.py::g",
+        "x::g",
+        "main",
+    ];
+
+    /// A branch, its agent and what they changed.
+    fn change() -> impl Strategy<Value = (&'static str, &'static str, Change)> {
+        let contract = || prop::option::weighted(0.8, prop::sample::select(&CONTRACTS[..]));
+        (
+            prop::sample::select(&BRANCHES[..]),
+            prop::sample::select(&AGENTS[..]),
+            prop::sample::select(&ENTITIES[..]),
+            prop::sample::select(&KINDS[..]),
+            contract(),
+            contract(),
+        )
+            .prop_map(|(branch, agent, entity, kind, before, after)| {
+                let change = Change {
+                    entity: entity.into(),
+                    kind: kind.into(),
+                    before: before.map(str::to_string),
+                    after: after.map(str::to_string),
+                };
+                (branch, agent, change)
+            })
+    }
+
+    /// Pending notes: a few changes, each with several call sites, some of
+    /// them with another contract or agent than the change's other notes. A
+    /// queue never holds an id twice, so neither do these.
+    fn notes() -> impl Strategy<Value = Vec<Note>> {
+        let call = (
+            any::<prop::sample::Index>(),
+            prop::sample::select(&TARGETS[..]),
+            prop::option::of(1u32..130),
+            prop::option::weighted(0.15, prop::sample::select(&CONTRACTS[..])),
+            prop::option::weighted(0.15, prop::sample::select(&AGENTS[..])),
+        );
+        (
+            prop::collection::vec(change(), 1..5),
+            prop::collection::vec(call, 0..16),
+        )
+            .prop_map(|(changes, calls)| {
+                let note = |(i, at, line, again, other): (
+                    prop::sample::Index,
+                    &str,
+                    _,
+                    Option<&str>,
+                    Option<&str>,
+                )| {
+                    let (branch, agent, change) = i.get(&changes);
+                    let mut change = change.clone();
+                    if let Some(after) = again {
+                        change.after = Some(after.into());
+                    }
+                    let target = NoteTarget {
+                        entity: at.into(),
+                        line,
+                    };
+                    Note::new(ME, other.unwrap_or(agent), branch, change, target, 1)
+                };
+                unique(calls.into_iter().map(note).collect())
+            })
+    }
+
+    fn unique(mut notes: Vec<Note>) -> Vec<Note> {
+        let mut seen = HashSet::new();
+        notes.retain(|n| seen.insert(n.id.clone()));
+        notes
+    }
+
+    /// Bytes, as [`fit`] takes them.
+    fn budget() -> impl Strategy<Value = Option<u64>> {
+        prop_oneof![
+            1 => Just(None),
+            1 => Just(Some(0)),
+            1 => Just(Some(1)),
+            1 => (79u64..=82).prop_map(Some),
+            1 => Just(Some(u64::MAX)),
+            6 => (0u64..2000).prop_map(Some),
+        ]
+    }
+
+    fn ids<'a>(notes: impl IntoIterator<Item = &'a Note>) -> Vec<&'a str> {
+        notes.into_iter().map(|n| n.id.as_str()).collect()
+    }
+
+    fn sorted(mut ids: Vec<&str>) -> Vec<&str> {
+        ids.sort_unstable();
+        ids
+    }
+
+    fn site(n: &Note) -> String {
+        match n.target.line {
+            Some(l) => format!("{}:{l}", n.target.entity),
+            None => n.target.entity.clone(),
+        }
+    }
+
+    /// What the reader must learn from `n`, whatever it is grouped with.
+    fn headline(n: &Note) -> String {
+        let c = &n.change;
+        let from = match n.from_branch.as_str() {
+            "" => &n.from_agent,
+            branch => branch,
+        };
+        let (place, name) = match c.entity.split_once("::") {
+            Some((path, name)) => (format!(" in {path}"), name),
+            None => (String::new(), c.entity.as_str()),
+        };
+        let before = c.before.as_deref().unwrap_or(name);
+        let after = c.after.as_deref();
+        let what = match c.kind.as_str() {
+            "removed" => format!("removed {before}"),
+            "renamed" => format!("renamed {before} -> {}", after.unwrap_or("a new name")),
+            _ => format!("changed {before} -> {}", after.unwrap_or("?")),
+        };
+        format!("{from} {what}{place}")
+    }
+
+    /// The text has exactly one line per note, in order, with its call site,
+    /// and each note's own change is the one its headline states.
+    fn check_text(text: &str, notes: &[&Note]) -> Check {
+        let lines: Vec<&str> = text.lines().collect();
+        prop_assert_eq!(lines.len(), notes.len(), "{}", text);
+        let mut current = "";
+        for (line, n) in lines.into_iter().zip(notes) {
+            let own = headline(n);
+            if let Some(at) = line.strip_prefix("  also at ") {
+                prop_assert_eq!(at, site(n));
+                prop_assert_eq!(current, own, "printed under another change");
+            } else {
+                prop_assert_eq!(line, format!("{own}; you call it at {}", site(n)));
+                current = &line[..own.len()];
+            }
+        }
+        Ok(())
+    }
+
+    fn check_json(blocks: &[String], notes: &[&Note]) -> Check {
+        let parsed: Vec<Note> = serde_json::from_str(&format!("[{}]", blocks.join(",")))
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(parsed.iter().collect::<Vec<_>>(), notes);
+        Ok(())
+    }
+
+    fn check_fit(blocks: &[String], budget: Option<u64>) -> Result<usize, TestCaseError> {
+        let n = fit(blocks, budget);
+        prop_assert!(n <= blocks.len());
+        let Some(budget) = budget else {
+            prop_assert_eq!(n, blocks.len());
+            return Ok(n);
+        };
+        // The first block may break the budget by design: else a small budget
+        // would never make progress.
+        prop_assert!(n >= 1 || blocks.is_empty());
+        let room = budget.saturating_sub(MORE_LINE_RESERVE);
+        let size = |n: usize| blocks[..n].iter().map(|b| b.len() as u64 + 1).sum::<u64>();
+        prop_assert!(n <= 1 || size(n) <= room, "{} bytes in {}", size(n), room);
+        prop_assert!(n == blocks.len() || size(n + 1) > room, "stopped early");
+        Ok(n)
+    }
+
+    fn check_page(p: &Page, pending: &[Note], json: bool) -> Check {
+        prop_assert_eq!(p.more + p.delivered.len(), pending.len());
+        prop_assert!(!p.delivered.is_empty() || pending.is_empty(), "no progress");
+        if json {
+            check_json(&p.blocks, &p.delivered)
+        } else {
+            check_text(&p.blocks.concat(), &p.delivered)
+        }
+    }
+
+    #[test]
+    fn fit_keeps_leading_blocks_within_the_budget() {
+        let (partial, several, over) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let blocks = prop_oneof![
+            prop::collection::vec("[aé数\n]{0,120}", 0..10),
+            notes().prop_map(|n| group(&n).iter().map(render).collect()),
+        ];
+        check(
+            (blocks, budget()),
+            &[
+                ("budget leaves blocks", &partial, 35),
+                ("budget keeps several, not all", &several, 7),
+                ("first block over budget", &over, 27),
+            ],
+            |(blocks, budget)| {
+                let n = check_fit(&blocks, budget)?;
+                hit(&partial, n < blocks.len());
+                hit(&several, n > 1 && n < blocks.len());
+                hit(
+                    &over,
+                    budget.is_some_and(|b| blocks.first().is_some_and(|f| f.len() as u64 > b)),
+                );
+                Ok(())
+            },
+        );
+    }
+
+    #[test]
+    fn groups_keep_each_note_once_and_render_every_call_site() {
+        let (multi, recontracted) = (Cell::new(0), Cell::new(0));
+        check(
+            notes(),
+            &[
+                ("groups of several notes", &multi, 170),
+                ("one entity changed two ways", &recontracted, 45),
+            ],
+            |pending| {
+                let groups = group(&pending);
+                let flat = groups.iter().flat_map(|g| g.notes.iter().copied());
+                prop_assert_eq!(sorted(ids(flat)), sorted(ids(&pending)));
+                let at = |n: &Note| pending.iter().position(|p| p.id == n.id);
+                prop_assert!(groups.iter().all(|g| !g.notes.is_empty()));
+                prop_assert!(groups.iter().map(|g| at(g.notes[0])).is_sorted());
+                for g in &groups {
+                    prop_assert!(g.notes.iter().map(|n| at(n)).is_sorted());
+                    check_text(&render(g), &g.notes)?;
+                    let first = g.notes[0];
+                    for n in &g.notes {
+                        prop_assert_eq!(&n.change, &first.change);
+                        prop_assert_eq!(sender(n), sender(first));
+                    }
+                    hit(&multi, g.notes.len() > 1);
+                }
+                let two_ways = pending.iter().enumerate().any(|(i, a)| {
+                    pending[..i].iter().any(|b| {
+                        a.from_branch == b.from_branch
+                            && a.change.entity == b.change.entity
+                            && a.change.kind == b.change.kind
+                            && a.change != b.change
+                    })
+                });
+                hit(&recontracted, two_ways);
+                Ok(())
+            },
+        );
+    }
+
+    #[test]
+    fn only_printed_notes_are_delivered_and_none_is_lost() {
+        let (left, rounds_seen) = (Cell::new(0), Cell::new(0));
+        check(
+            (notes(), any::<bool>(), budget()),
+            &[
+                ("budget leaves notes pending", &left, 50),
+                ("three rounds or more", &rounds_seen, 35),
+            ],
+            |(all, json, budget)| {
+                let mut pending = all.clone();
+                let mut printed: Vec<String> = Vec::new();
+                let mut rounds = 0;
+                while !pending.is_empty() {
+                    let p = page(&pending, json, budget);
+                    check_page(&p, &pending, json)?;
+                    hit(&left, rounds == 0 && p.more > 0);
+                    let done: HashSet<String> = p.delivered.iter().map(|n| n.id.clone()).collect();
+                    printed.extend(p.delivered.iter().map(|n| n.id.clone()));
+                    pending.retain(|n| !done.contains(&n.id));
+                    rounds += 1;
+                }
+                hit(&rounds_seen, rounds > 2);
+                let printed = printed.iter().map(String::as_str).collect();
+                prop_assert_eq!(sorted(printed), sorted(ids(&all)));
+                Ok(())
+            },
+        );
+    }
+
+    /// Shrunk by the properties above: the second note was printed as another
+    /// call site of the first one's change, then marked delivered.
+    #[test]
+    fn notes_that_state_different_changes_are_not_grouped() {
+        let note = |agent: &str, branch: &str, after: Option<&str>, at: &str| {
+            let change = Change {
+                entity: "src/a.ts::total".into(),
+                kind: "signature".into(),
+                before: Some("total(a)".into()),
+                after: after.map(str::to_string),
+            };
+            let target = NoteTarget {
+                entity: at.into(),
+                line: None,
+            };
+            Note::new(ME, agent, branch, change, target, 1)
+        };
+        // The contract changed again before the first note was delivered.
+        let pending = [
+            note("a", "feat", Some("total(a, b)"), "x::f"),
+            note("a", "feat", Some("total(a, c)"), "x::g"),
+            note("a", "feat", Some("total(a, b)"), "x::h"),
+        ];
+        assert_eq!(
+            page(&pending, false, None).blocks,
+            [
+                "feat changed total(a) -> total(a, b) in src/a.ts; you call it at x::f\n  also at x::h\n",
+                "feat changed total(a) -> total(a, c) in src/a.ts; you call it at x::g\n",
+            ]
+        );
+        // Without a branch the agent is the sender.
+        let pending = [note("a", "", None, "x::f"), note("b", "", None, "x::g")];
+        assert_eq!(
+            page(&pending, false, None).blocks,
+            [
+                "a changed total(a) -> ? in src/a.ts; you call it at x::f\n",
+                "b changed total(a) -> ? in src/a.ts; you call it at x::g\n",
+            ]
+        );
+    }
+
+    /// Damage to a queue file: cut it, or insert bytes.
+    #[derive(Debug, Clone)]
+    enum Damage {
+        None,
+        Cut(prop::sample::Index),
+        Insert(prop::sample::Index, Vec<u8>),
+    }
+
+    #[test]
+    fn a_damaged_queue_file_loses_no_readable_note() {
+        let (damaged, left) = (Cell::new(0), Cell::new(0));
+        let garbage = prop_oneof![
+            prop::collection::vec(any::<u8>(), 1..12),
+            Just(b"\n\xff\xfe{\n".to_vec()),
+        ];
+        let damage = prop_oneof![
+            1 => Just(Damage::None),
+            3 => any::<prop::sample::Index>().prop_map(Damage::Cut),
+            3 => (any::<prop::sample::Index>(), garbage).prop_map(|(i, g)| Damage::Insert(i, g)),
+        ];
+        check(
+            (notes(), any::<bool>(), budget(), damage),
+            &[
+                ("damaged file with pending notes", &damaged, 85),
+                ("notes left after delivery", &left, 38),
+            ],
+            |(all, json, budget, damage)| {
+                let dir = TempDir::new("headsup-property");
+                let queue = Queue::at(dir.path().join("headsup"));
+                let fail = |e: &dyn std::fmt::Display| TestCaseError::fail(e.to_string());
+                prop_assert_eq!(queue.enqueue(&all).map_err(|e| fail(&e))?, all.len());
+                let file = queue.file_for(ME);
+                let hurt = !all.is_empty() && !matches!(damage, Damage::None);
+                if hurt {
+                    let mut bytes = std::fs::read(&file).map_err(|e| fail(&e))?;
+                    match damage {
+                        Damage::None => {}
+                        Damage::Cut(i) => bytes.truncate(i.index(bytes.len())),
+                        Damage::Insert(i, g) => {
+                            let i = i.index(bytes.len() + 1);
+                            bytes.splice(i..i, g);
+                        }
+                    }
+                    std::fs::write(&file, bytes).map_err(|e| fail(&e))?;
+                }
+                let mut pending = queue.pending(ME).map_err(|e| fail(&e))?;
+                if !hurt {
+                    prop_assert_eq!(&pending, &all);
+                }
+                let p = page(&pending, json, budget);
+                check_page(&p, &pending, json)?;
+                hit(&damaged, hurt && !pending.is_empty());
+                hit(&left, p.more > 0);
+                let done = ids(p.delivered.iter().copied());
+                let marked = queue.mark_delivered(ME, &done, 2).map_err(|e| fail(&e))?;
+                prop_assert_eq!(marked, done.len());
+                let done: HashSet<String> = done.into_iter().map(str::to_string).collect();
+                pending.retain(|n| !done.contains(&n.id));
+                prop_assert_eq!(queue.pending(ME).map_err(|e| fail(&e))?, pending);
+                Ok(())
+            },
+        );
+    }
+
+    /// `p` names the file `path`, a directory above it, or everything. `..`
+    /// is a component like any other, which no path has.
+    fn matches_model(path: &str, p: &str) -> bool {
+        let mut want: Vec<&str> = p.split('/').collect();
+        while want.last() == Some(&"") {
+            want.pop();
+        }
+        let have: Vec<&str> = path.split('/').collect();
+        want.is_empty() || want == ["."] || have.starts_with(&want)
+    }
+
+    #[test]
+    fn path_filters_match_whole_components() {
+        const PARTS: [&str; 5] = ["src", "a", "ab", "a.ts", "é"];
+        let (yes, no, sibling) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let part = || prop::sample::select(&PARTS[..]);
+        let filter_part = prop_oneof![
+            8 => part(),
+            1 => Just(".."),
+            1 => Just("."),
+        ];
+        let slashes = || prop::sample::select(&["", "/", "//"][..]);
+        let case = prop::collection::vec(part(), 1..5).prop_flat_map(move |path| {
+            let n = path.len();
+            let own = path.clone();
+            let p = prop_oneof![
+                3 => (prop::collection::vec(filter_part.clone(), 1..4), slashes())
+                    .prop_map(|(p, s)| p.join("/") + s),
+                // A leading part of the path, maybe cut inside a name.
+                4 => (1..=n, 0usize..3, slashes()).prop_map(move |(k, cut, s)| {
+                    let mut p = own[..k].join("/");
+                    for _ in 0..cut {
+                        p.pop();
+                    }
+                    p + s
+                }),
+                1 => prop::sample::select(&["", ".", "/", "./"][..]).prop_map(str::to_string),
+            ];
+            (Just(path.join("/")), p)
+        });
+        check(
+            case,
+            &[
+                ("filters that match", &yes, 65),
+                ("filters that do not", &no, 60),
+                ("filters that end inside a name", &sibling, 24),
+            ],
+            |(path, p)| {
+                let want = matches_model(&path, &p);
+                prop_assert_eq!(path_matches(&path, &p), want, "{} in {}", path, p);
+                prop_assert_eq!(in_path(&format!("{path}::f"), &p), want);
+                prop_assert!(!in_path(&path, &p), "no `::`, so no path");
+                hit(&yes, want);
+                hit(&no, !want);
+                hit(&sibling, !want && path.starts_with(p.trim_end_matches('/')));
+                Ok(())
+            },
+        );
+        for (path, p, want) in [
+            ("src/a", "src/a", true),
+            ("src/a/x.ts", "src/a/", true),
+            ("src/ab", "src/a", false),
+            ("src/ab/x.ts", "src/a", false),
+            ("src/ab/x.ts", "src/a/", false),
+            ("src/a", "src/ab", false),
+            ("src/a", "src/../src/a", false),
+        ] {
+            assert_eq!(path_matches(path, p), want, "{path} in {p}");
+            assert_eq!(matches_model(path, p), want, "model: {path} in {p}");
+        }
+    }
+
+    /// Any text, newlines included, or a valid one cut at a char boundary.
+    fn garbage() -> impl Strategy<Value = String> {
+        let valid = prop_oneof![
+            prop::sample::select(&ENTITIES[..]),
+            prop::sample::select(&CONTRACTS[..]),
+            prop::sample::select(&KINDS[..]),
+            prop::sample::select(&["--budget=12", "--budget", "--", "99", "src/a/"][..]),
+        ];
+        prop_oneof![
+            "(?s).{0,12}",
+            (valid, any::<prop::sample::Index>())
+                .prop_map(|(s, i)| { s.chars().take(i.index(s.chars().count() + 1)).collect() }),
+        ]
+    }
+
+    #[test]
+    fn garbage_text_never_panics_or_loses_a_note() {
+        let some = Cell::new(0);
+        let note = (
+            (garbage(), garbage(), garbage(), garbage(), garbage()),
+            prop::option::of(garbage()),
+            prop::option::of(garbage()),
+            prop::option::of(any::<u32>()),
+        )
+            .prop_map(|((agent, branch, entity, kind, at), before, after, line)| {
+                let change = Change {
+                    entity,
+                    kind,
+                    before,
+                    after,
+                };
+                let target = NoteTarget { entity: at, line };
+                Note::new(ME, &agent, &branch, change, target, 1)
+            });
+        check(
+            (
+                prop::collection::vec(note, 0..6).prop_map(unique),
+                budget(),
+                prop::collection::vec(garbage(), 0..6),
+            ),
+            &[("cases with notes", &some, 100)],
+            |(pending, budget, words)| {
+                hit(&some, !pending.is_empty());
+                for json in [false, true] {
+                    let p = page(&pending, json, budget);
+                    prop_assert_eq!(p.more + p.delivered.len(), pending.len());
+                    prop_assert!(!p.delivered.is_empty() || pending.is_empty());
+                    if json {
+                        check_json(&p.blocks, &p.delivered)?;
+                    }
+                }
+                for g in group(&pending) {
+                    let text = render(&g);
+                    for n in &g.notes {
+                        let at = format!(" at {}\n", site(n));
+                        prop_assert!(text.contains(&at), "{} lacks{}", text, at);
+                    }
+                }
+                for w in &words {
+                    for path in &words {
+                        prop_assert_eq!(path_matches(path, w), matches_model(path, w));
+                        in_path(path, w);
+                    }
+                }
+                budget_from_args(words.iter().map(OsString::from));
+                Ok(())
+            },
+        );
     }
 }
