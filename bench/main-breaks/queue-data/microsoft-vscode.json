@@ -1,0 +1,1202 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "microsoft/vscode",
+ "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "real": [
+  {
+   "start": "42f7bd4944a3d13d2e20ebc5362ed09a1c40fe2b",
+   "heads": [
+    "3a24e5eff0d2daf163f1e9663d35cb3f8b987849",
+    "13413b3656585d5311a4f35e0833bec331de33aa"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "315a210c50d14816a88db9019791898be2abe6d2"
+     },
+     "output": [
+      "landed #1 as 329783f695",
+      "ejected #2: yonk check: 2 finding(s), first: `ActionType.SessionResponsePart` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "329783f6956e68693c0737bde7dbafdf5884ba58",
+       "base": "42f7bd4944a3d13d2e20ebc5362ed09a1c40fe2b"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 2 finding(s), first: `ActionType.SessionResponsePart` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "329783f6956e68693c0737bde7dbafdf5884ba58",
+     "final_tree": "7242d54a38689e6d26c850747be180bfc928a335",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "329783f6956e68693c0737bde7dbafdf5884ba58",
+        "status": "ok",
+        "exit": 2,
+        "files": 96,
+        "findings": [
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+          "kind": "broken-reference",
+          "symbol": "SessionResponsePart",
+          "side": "theirs",
+          "message": "`ActionType.SessionResponsePart` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 2110
+         },
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotAgentSession._subscribeToEvents",
+          "side": null,
+          "message": "both sides edited `CopilotAgentSession._subscribeToEvents`; the combined change was never seen by either side, review it",
+          "line": 874
+         }
+        ],
+        "conflicts": [
+         "src/vs/platform/agentHost/test/node/copilotAgentSession.test.ts"
+        ]
+       },
+       "start": {
+        "base": "42f7bd4944a3d13d2e20ebc5362ed09a1c40fe2b",
+        "status": "ok",
+        "exit": 0,
+        "files": 93,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 47
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "315a210c50d14816a88db9019791898be2abe6d2"
+     },
+     "output": [
+      "landed #2 as 3de67d56e3",
+      "ejected #1: yonk check: 2 finding(s), first: `ActionType.SessionResponsePart` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "3de67d56e3b654f83463cec2b6d4401387b534e0",
+       "base": "42f7bd4944a3d13d2e20ebc5362ed09a1c40fe2b"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 2 finding(s), first: `ActionType.SessionResponsePart` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "3de67d56e3b654f83463cec2b6d4401387b534e0",
+     "final_tree": "9eba91eb2772a435b8e18cb20e74cb217c6f51c0",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "3de67d56e3b654f83463cec2b6d4401387b534e0",
+        "status": "ok",
+        "exit": 2,
+        "files": 118,
+        "findings": [
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+          "kind": "broken-reference",
+          "symbol": "SessionResponsePart",
+          "side": "ours",
+          "message": "`ActionType.SessionResponsePart` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 2110
+         },
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotAgentSession._subscribeToEvents",
+          "side": null,
+          "message": "both sides edited `CopilotAgentSession._subscribeToEvents`; the combined change was never seen by either side, review it",
+          "line": 874
+         }
+        ],
+        "conflicts": [
+         "src/vs/platform/agentHost/test/node/copilotAgentSession.test.ts"
+        ]
+       },
+       "start": {
+        "base": "42f7bd4944a3d13d2e20ebc5362ed09a1c40fe2b",
+        "status": "ok",
+        "exit": 0,
+        "files": 31,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 25
+    }
+   ],
+   "check_now": {
+    "base": "cf703a9290c638faa6b0bb570694717e466ab3af",
+    "status": "ok",
+    "exit": 2,
+    "files": 102,
+    "findings": [
+     {
+      "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+      "kind": "broken-reference",
+      "symbol": "SessionResponsePart",
+      "side": "theirs",
+      "message": "`ActionType.SessionResponsePart` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+      "line": 2110
+     },
+     {
+      "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+      "kind": "both-edited",
+      "symbol": "CopilotAgentSession._subscribeToEvents",
+      "side": null,
+      "message": "both sides edited `CopilotAgentSession._subscribeToEvents`; the combined change was never seen by either side, review it",
+      "line": 874
+     }
+    ],
+    "conflicts": [
+     "src/vs/platform/agentHost/test/node/copilotAgentSession.test.ts"
+    ]
+   },
+   "id": "490adb69a02d06615804ef53e67bf42985bb941e"
+  },
+  {
+   "start": "4dabc9bbfad3c4b4183ea49849610f019d7641d0",
+   "heads": [
+    "2ff2ff936c93f50a152d5adc873af06a7aaab983",
+    "0320b3352f48c9f527351d47471cb1bd357c329c"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "556b0819707a2f61612936b0d2ef660e908d6812"
+     },
+     "output": [
+      "landed #1 as ac2e95bdf0",
+      "ejected #2: yonk check: 3 finding(s), first: `_groupModel` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "ac2e95bdf0c93c3fd963efdff41013e899d13557",
+       "base": "4dabc9bbfad3c4b4183ea49849610f019d7641d0"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 3 finding(s), first: `_groupModel` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept"
+      }
+     ],
+     "left": [],
+     "final": "ac2e95bdf0c93c3fd963efdff41013e899d13557",
+     "final_tree": "d4d36acd0c163d5ed6e20914c00e285675162734",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "ac2e95bdf0c93c3fd963efdff41013e899d13557",
+        "status": "ok",
+        "exit": 2,
+        "files": 72,
+        "findings": [
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "broken-reference",
+          "symbol": "_groupModel",
+          "side": "theirs",
+          "message": "`_groupModel` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 1795
+         },
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotChatSessionsProvider._sendExistingChat",
+          "side": null,
+          "message": "both sides edited `CopilotChatSessionsProvider._sendExistingChat`; the combined change was never seen by either side, review it",
+          "line": 1581
+         },
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotChatSessionsProvider._sendFirstChat",
+          "side": null,
+          "message": "both sides edited `CopilotChatSessionsProvider._sendFirstChat`; the combined change was never seen by either side, review it",
+          "line": 1537
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "4dabc9bbfad3c4b4183ea49849610f019d7641d0",
+        "status": "ok",
+        "exit": 0,
+        "files": 70,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 15
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "556b0819707a2f61612936b0d2ef660e908d6812"
+     },
+     "output": [
+      "landed #2 as fcccc57788",
+      "ejected #1: yonk check: 3 finding(s), first: `_groupModel` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "fcccc577886b0bcd78eaf551b274367fb6611b20",
+       "base": "4dabc9bbfad3c4b4183ea49849610f019d7641d0"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 3 finding(s), first: `_groupModel` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "fcccc577886b0bcd78eaf551b274367fb6611b20",
+     "final_tree": "d1833c50f175a8d060b17e8edbe1fb705dc9908d",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "fcccc577886b0bcd78eaf551b274367fb6611b20",
+        "status": "ok",
+        "exit": 2,
+        "files": 144,
+        "findings": [
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "broken-reference",
+          "symbol": "_groupModel",
+          "side": "ours",
+          "message": "`_groupModel` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 1795
+         },
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotChatSessionsProvider._sendExistingChat",
+          "side": null,
+          "message": "both sides edited `CopilotChatSessionsProvider._sendExistingChat`; the combined change was never seen by either side, review it",
+          "line": 1581
+         },
+         {
+          "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotChatSessionsProvider._sendFirstChat",
+          "side": null,
+          "message": "both sides edited `CopilotChatSessionsProvider._sendFirstChat`; the combined change was never seen by either side, review it",
+          "line": 1537
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "4dabc9bbfad3c4b4183ea49849610f019d7641d0",
+        "status": "ok",
+        "exit": 0,
+        "files": 142,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 20
+    }
+   ],
+   "check_now": {
+    "base": "ba6a4b1af8a320da0d20c8291a174edf521e37f0",
+    "status": "ok",
+    "exit": 2,
+    "files": 103,
+    "findings": [
+     {
+      "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+      "kind": "broken-reference",
+      "symbol": "_groupModel",
+      "side": "theirs",
+      "message": "`_groupModel` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+      "line": 1795
+     },
+     {
+      "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+      "kind": "both-edited",
+      "symbol": "CopilotChatSessionsProvider._sendExistingChat",
+      "side": null,
+      "message": "both sides edited `CopilotChatSessionsProvider._sendExistingChat`; the combined change was never seen by either side, review it",
+      "line": 1581
+     },
+     {
+      "path": "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts",
+      "kind": "both-edited",
+      "symbol": "CopilotChatSessionsProvider._sendFirstChat",
+      "side": null,
+      "message": "both sides edited `CopilotChatSessionsProvider._sendFirstChat`; the combined change was never seen by either side, review it",
+      "line": 1537
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+  },
+  {
+   "start": "113c8d641f0187dc935906efb6bfb39d127a49cd",
+   "heads": [
+    "a91ef9a7f960c3d98aad221c280d910f107f8572",
+    "3038c40a39bdb8c466f6c66b7df1750bb8feb3e7"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5f4ded9404d3f9c76f3eb97b1d93152642821797"
+     },
+     "output": [
+      "landed #1 #2 as 9b7b1771b1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "9b7b1771b165323182a84458df898406769e5bad",
+       "base": "113c8d641f0187dc935906efb6bfb39d127a49cd"
+      }
+     ],
+     "left": [],
+     "final": "9b7b1771b165323182a84458df898406769e5bad",
+     "final_tree": "5f4ded9404d3f9c76f3eb97b1d93152642821797",
+     "checks": [],
+     "seconds": 4
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5f4ded9404d3f9c76f3eb97b1d93152642821797"
+     },
+     "output": [
+      "landed #2 #1 as f653c399b7",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "f653c399b73650f1fc5fc660b0eba55e6e333fc0",
+       "base": "113c8d641f0187dc935906efb6bfb39d127a49cd"
+      }
+     ],
+     "left": [],
+     "final": "f653c399b73650f1fc5fc660b0eba55e6e333fc0",
+     "final_tree": "5f4ded9404d3f9c76f3eb97b1d93152642821797",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "check_now": {
+    "base": "194bb1f17d45dbaae7083d1a4c10485155dbdff4",
+    "status": "ok",
+    "exit": 0,
+    "files": 23,
+    "findings": [],
+    "conflicts": []
+   },
+   "id": "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+  },
+  {
+   "start": "211acd6eb3227e6dba65c5de676f33c2246426a2",
+   "heads": [
+    "9c637266ae38025ecb733566fa74cbb26548ed7b",
+    "bd480f4b5f9e9b2f27fca7875219f81c807cb1d2"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "d60470db7d306770e287c964cd4c2a1f03637448"
+     },
+     "output": [
+      "landed #1 as 370d550f22",
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "370d550f22cfce9bd67bbe9bf01d2ddd4c13a923",
+       "base": "211acd6eb3227e6dba65c5de676f33c2246426a2"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "370d550f22cfce9bd67bbe9bf01d2ddd4c13a923",
+     "final_tree": "5fdc81a03e10c39d2cd3e11db106470899a445ae",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "370d550f22cfce9bd67bbe9bf01d2ddd4c13a923",
+        "status": "ok",
+        "exit": 0,
+        "files": 5,
+        "findings": [
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgent.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotAgent._buildSessionConfig",
+          "side": null,
+          "message": "both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it",
+          "line": 967
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "211acd6eb3227e6dba65c5de676f33c2246426a2",
+        "status": "ok",
+        "exit": 0,
+        "files": 3,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 6
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "d60470db7d306770e287c964cd4c2a1f03637448"
+     },
+     "output": [
+      "landed #2 as 375196e5ba",
+      "ejected #1: yonk check: 1 finding(s), first: both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "375196e5ba1d51cd52fa0767df43088332a5fab5",
+       "base": "211acd6eb3227e6dba65c5de676f33c2246426a2"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "375196e5ba1d51cd52fa0767df43088332a5fab5",
+     "final_tree": "388c0760171589b00fbaeaea9124b25d81c4f963",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "375196e5ba1d51cd52fa0767df43088332a5fab5",
+        "status": "ok",
+        "exit": 0,
+        "files": 52,
+        "findings": [
+         {
+          "path": "src/vs/platform/agentHost/node/copilot/copilotAgent.ts",
+          "kind": "both-edited",
+          "symbol": "CopilotAgent._buildSessionConfig",
+          "side": null,
+          "message": "both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it",
+          "line": 967
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "211acd6eb3227e6dba65c5de676f33c2246426a2",
+        "status": "ok",
+        "exit": 0,
+        "files": 52,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 8
+    }
+   ],
+   "check_now": {
+    "base": "ebb335fad028ca0f3582e822d14a1bb9109725e7",
+    "status": "ok",
+    "exit": 0,
+    "files": 43,
+    "findings": [
+     {
+      "path": "src/vs/platform/agentHost/node/copilot/copilotAgent.ts",
+      "kind": "both-edited",
+      "symbol": "CopilotAgent._buildSessionConfig",
+      "side": null,
+      "message": "both sides edited `CopilotAgent._buildSessionConfig`; the combined change was never seen by either side, review it",
+      "line": 967
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+  }
+ ],
+ "ordinary": [
+  {
+   "start": "3a161ad63409852423e31d7a3a3df26c8061c95d",
+   "heads": [
+    "becf53f49cda147c27b89fd98a3cd6c6ab1cfa3a",
+    "9168752d40a9669529b9e69e4000d3b284d3444a"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "29c875d9e020261a956dea925af40b18cee1e53b"
+     },
+     "output": [
+      "landed #1 #2 as 8950ba750d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "8950ba750da93039c888d0ed3d0d11002c24a3c2",
+       "base": "3a161ad63409852423e31d7a3a3df26c8061c95d"
+      }
+     ],
+     "left": [],
+     "final": "8950ba750da93039c888d0ed3d0d11002c24a3c2",
+     "final_tree": "29c875d9e020261a956dea925af40b18cee1e53b",
+     "checks": [],
+     "seconds": 17
+    }
+   ],
+   "id": "7d32bacb97889f20a3c1b3887341e8ffeea4595f"
+  },
+  {
+   "start": "643712dfd0e4e2475135dac39a2b4cfa7421723b",
+   "heads": [
+    "efa65806368190b48cb672fa41537b34c9e681dd",
+    "19699c6e04d63de5969dc0929148759f3e6eea35"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "1c7ba03a4a4d5e417a78003d13715daa5ab7c740"
+     },
+     "output": [
+      "landed #1 #2 as 28083ad5b7",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "28083ad5b7c7c28be2cf8524bc8cb5884109af45",
+       "base": "643712dfd0e4e2475135dac39a2b4cfa7421723b"
+      }
+     ],
+     "left": [],
+     "final": "28083ad5b7c7c28be2cf8524bc8cb5884109af45",
+     "final_tree": "1c7ba03a4a4d5e417a78003d13715daa5ab7c740",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "3d96e621ef837b6e9afabddb7ebda232367b8810"
+  },
+  {
+   "start": "341ef7db2e1d95f96c9f63c40a518d25bb455188",
+   "heads": [
+    "8c98219ee80f653e667bf2e689c28185f03574c6",
+    "034a5cbb0004b74fe8e922b9765485e8af1e4326"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9fe765c469b278fefd3d43f6c4a1c3f43414981c"
+     },
+     "output": [
+      "landed #1 #2 as f0efea62e1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "f0efea62e1ab5349f0360d50162161f374a5b516",
+       "base": "341ef7db2e1d95f96c9f63c40a518d25bb455188"
+      }
+     ],
+     "left": [],
+     "final": "f0efea62e1ab5349f0360d50162161f374a5b516",
+     "final_tree": "9fe765c469b278fefd3d43f6c4a1c3f43414981c",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "2ac46efee4bdc9914fcc9fb7ddf23bb34054a4e3"
+  },
+  {
+   "start": "8d54047b8eb902679a4963ffa8f2cd7ceef72606",
+   "heads": [
+    "76cf4ac8bd6ec2c9e97b83e16cfe115782a0773b",
+    "af7a5b4cd6c56c914d453d532f403c969ea49699"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f269151f91d984a64fd229e4817460b6ff744f98"
+     },
+     "output": [
+      "landed #1 #2 as a323cdd09a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a323cdd09ab3d3f4912d77a49eded4d3ab4fbd20",
+       "base": "8d54047b8eb902679a4963ffa8f2cd7ceef72606"
+      }
+     ],
+     "left": [],
+     "final": "a323cdd09ab3d3f4912d77a49eded4d3ab4fbd20",
+     "final_tree": "f269151f91d984a64fd229e4817460b6ff744f98",
+     "checks": [],
+     "seconds": 115
+    }
+   ],
+   "id": "08b811e3ab01d1a9d2f11bbbdd7db9634fb9aa39"
+  },
+  {
+   "start": "1fc10795809064928bf7641a27a95e495c8a7ea2",
+   "heads": [
+    "c707b6a4c573911e8433435bd0767b8e29c9204b",
+    "490bfc10441f6411586a2d6a7dfad954dc87e2ab"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3b36b3f403dd62a5f85380e07feb0a45887b612c"
+     },
+     "output": [
+      "landed #1 #2 as e39218c2ab",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "e39218c2ab736b981c0d538803a3e4c10fed8ff5",
+       "base": "1fc10795809064928bf7641a27a95e495c8a7ea2"
+      }
+     ],
+     "left": [],
+     "final": "e39218c2ab736b981c0d538803a3e4c10fed8ff5",
+     "final_tree": "3b36b3f403dd62a5f85380e07feb0a45887b612c",
+     "checks": [],
+     "seconds": 6
+    }
+   ],
+   "id": "094fdac406ad7c8a4c45ab64a8b5f353dbea3129"
+  },
+  {
+   "start": "05cd5b7ca4955ac6acc426bb0509bdd8815a6079",
+   "heads": [
+    "13650709db1a5712e778a2a0e7758f5d0eedce52",
+    "ddf3143a459d1a153e1c5d46179f7394e5a37e84"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "abb32698b07d205cf1fb2366f7f7e0162cdb1e6b"
+     },
+     "output": [
+      "landed #1 #2 as 80dedca431",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "80dedca4319097bf97ef6f54397c2bc77b3f3494",
+       "base": "05cd5b7ca4955ac6acc426bb0509bdd8815a6079"
+      }
+     ],
+     "left": [],
+     "final": "80dedca4319097bf97ef6f54397c2bc77b3f3494",
+     "final_tree": "abb32698b07d205cf1fb2366f7f7e0162cdb1e6b",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "deb2d4a16739f8ce189461db819efa2ec69911ac"
+  },
+  {
+   "start": "e647683a3ebaf42830e69a056de77604e55a8f5c",
+   "heads": [
+    "8379a047a31a9ab6dc0256ad6435ed5725a5772a",
+    "cd6b51874a02db113a35af213d61caacd6db0897"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "83091416297d882aa9e86b82bb3d69e4bb7457b4"
+     },
+     "output": [
+      "landed #1 #2 as 917d1442ce",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "917d1442ce7fb99a669612a25f9a96b7ded0889e",
+       "base": "e647683a3ebaf42830e69a056de77604e55a8f5c"
+      }
+     ],
+     "left": [],
+     "final": "917d1442ce7fb99a669612a25f9a96b7ded0889e",
+     "final_tree": "83091416297d882aa9e86b82bb3d69e4bb7457b4",
+     "checks": [],
+     "seconds": 29
+    }
+   ],
+   "id": "4b5765fe58bc8f2f4338283acd76961768b9184a"
+  },
+  {
+   "start": "14137c4cedacaa2c6b86f77a88bc5920c3c57567",
+   "heads": [
+    "bc80e42af6b0914c618f2d4e0cfcdea6b16cdb35",
+    "bf346998c6c71d13eea5d49efb6086268d6c9b9e"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "2ebe0054fb0f49cb6c68762671c0f94eba60a2bb"
+     },
+     "output": [
+      "landed #1 #2 as e27e594744",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "e27e594744dcabe904442190770ecf6ed7c3c892",
+       "base": "14137c4cedacaa2c6b86f77a88bc5920c3c57567"
+      }
+     ],
+     "left": [],
+     "final": "e27e594744dcabe904442190770ecf6ed7c3c892",
+     "final_tree": "2ebe0054fb0f49cb6c68762671c0f94eba60a2bb",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "d7a92788179bddf9c8d73f33ce37051b04dad445"
+  },
+  {
+   "start": "e39b2625ff3c0f54119a500c2b2049de66d6a066",
+   "heads": [
+    "3410a8e74d9eb1751aaf29522f81ace566f296dc",
+    "16937037008267caafa9b39229cd9dfaae57f277"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "843ea87c73a859d886cf51061a92d52658eb090f"
+     },
+     "output": [
+      "landed #1 as 74015594ff",
+      "landed #2 as 3bec16fb35",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "74015594ff55937489f8437bc5c1a777f293f9d6",
+       "base": "e39b2625ff3c0f54119a500c2b2049de66d6a066"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "3bec16fb35e8526131fae6518f4b2eff7d0296aa",
+       "base": "74015594ff55937489f8437bc5c1a777f293f9d6"
+      }
+     ],
+     "left": [],
+     "final": "3bec16fb35e8526131fae6518f4b2eff7d0296aa",
+     "final_tree": "843ea87c73a859d886cf51061a92d52658eb090f",
+     "checks": [],
+     "seconds": 59
+    }
+   ],
+   "id": "31f77872f24d5170df6a4497470cd365068f96bb"
+  },
+  {
+   "start": "334cc090011bca95bec17571ab1afe60ca4a2c13",
+   "heads": [
+    "5886936cd0c23a5599a8d3b3aea5b48618e27ab3",
+    "182b29fd487cebda2231cdce1d78306513ce8fd9"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4b4e3154cb326f024e4467f13a44844149b21e31"
+     },
+     "output": [
+      "landed #1 #2 as 9c4f3e861a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "9c4f3e861af87f46e9b89e9e37055bb6d3350131",
+       "base": "334cc090011bca95bec17571ab1afe60ca4a2c13"
+      }
+     ],
+     "left": [],
+     "final": "9c4f3e861af87f46e9b89e9e37055bb6d3350131",
+     "final_tree": "4b4e3154cb326f024e4467f13a44844149b21e31",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "a41bb4c479c2acfed9bb6c966bee49f119918450"
+  }
+ ]
+}
