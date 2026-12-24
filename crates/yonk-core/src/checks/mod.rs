@@ -162,6 +162,7 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod visibility_ecma;
 mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
@@ -1439,6 +1440,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
     props_jsx::run(files, out);
+    visibility_ecma::run(files, out);
 }
 
 /// The checks of Go.
