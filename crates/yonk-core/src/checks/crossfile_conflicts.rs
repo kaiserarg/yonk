@@ -46,6 +46,13 @@ pub struct RunLog {
     /// Each file found linked to a conflict in another file, so
     /// `yonk conflicts` can list it next to that conflict (bead yonk-0hko).
     pub links: Vec<Link>,
+    /// `(path, names)` of each JS or TS test file where tests both sides
+    /// changed share names ([`shared_test_names`]): the files a later
+    /// conflict could give a rival pair (bead yonk-s7emb).
+    pub tests: Vec<(String, Vec<String>)>,
+    /// `(test file, pair)` of each rival pair found, so `yonk conflicts`
+    /// can list it next to the conflict both tests depend on.
+    pub rivals: Vec<(String, RivalTests)>,
 }
 
 /// A file whose new code uses an entity another file of the merge left in
@@ -67,8 +74,10 @@ impl RunLog {
     /// Parse a log; `None` when it is not one (then it is replaced).
     /// Lines: `key\t<key>`, `conflict\t<path>\t<name>`,
     /// `clean\t<path>\t<name> <name> ...`,
-    /// `link\t<path>\t<conflict path>\t<entity>\t<clean|kept>`, with the
-    /// fields escaped as [`RunLog::render`] does.
+    /// `link\t<path>\t<conflict path>\t<entity>\t<clean|kept>`,
+    /// `tests\t<path>\t<name> <name> ...`,
+    /// `rival\t<path>\t<conflict path>\t<entity>\t<block>\t<ours>\t<theirs>`,
+    /// with the fields escaped as [`RunLog::render`] does.
     pub fn parse(text: &str) -> Option<RunLog> {
         let mut lines = text.lines();
         let key = lines.next()?.strip_prefix("key\t").map(unescape)?;
@@ -101,6 +110,25 @@ impl RunLog {
                         });
                     }
                 }
+                "tests" => log.tests.push((
+                    unescape(path),
+                    rest.split_whitespace().map(str::to_owned).collect(),
+                )),
+                "rival" => {
+                    let mut f = rest.splitn(5, '\t').map(unescape);
+                    if let (Some(conflict), Some(entity), Some(block), Some(ours), Some(theirs)) =
+                        (f.next(), f.next(), f.next(), f.next(), f.next())
+                    {
+                        let pair = RivalTests {
+                            block,
+                            ours,
+                            theirs,
+                            conflict,
+                            entity,
+                        };
+                        log.rivals.push((unescape(path), pair));
+                    }
+                }
                 _ => {}
             }
         }
@@ -108,9 +136,9 @@ impl RunLog {
     }
 
     /// The log as [`RunLog::parse`] reads it. Tabs, newlines and backslashes
-    /// in the key, paths or entity names (git paths can hold them) are written
-    /// as `\t`, `\n`, `\r` and `\\`, so a path reads back as itself and is
-    /// never taken for another file.
+    /// in the key, paths, entity names or test titles (git paths can hold
+    /// them) are written as `\t`, `\n`, `\r` and `\\`, so a path reads back
+    /// as itself and is never taken for another file.
     pub fn render(&self) -> String {
         let mut out = format!("key\t{}\n", escape(&self.key));
         for (path, name) in &self.conflicts {
@@ -126,6 +154,20 @@ impl RunLog {
                 escape(&l.path),
                 escape(&l.conflict),
                 escape(&l.entity)
+            ));
+        }
+        for (path, names) in &self.tests {
+            out.push_str(&format!("tests\t{}\t{}\n", escape(path), names.join(" ")));
+        }
+        for (path, r) in &self.rivals {
+            out.push_str(&format!(
+                "rival\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                escape(path),
+                escape(&r.conflict),
+                escape(&r.entity),
+                escape(&r.block),
+                escape(&r.ours),
+                escape(&r.theirs)
             ));
         }
         out
@@ -150,6 +192,26 @@ impl RunLog {
         self.links
             .iter()
             .filter(|l| l.conflict == conflict)
+            .collect()
+    }
+
+    /// Record that the test file `path` holds the rival `pair`, unless the
+    /// log already has it; `true` when it was added.
+    pub fn add_rival(&mut self, path: &str, pair: RivalTests) -> bool {
+        let known = self.rivals.iter().any(|(p, r)| p == path && *r == pair);
+        if !known {
+            self.rivals.push((path.to_owned(), pair));
+        }
+        !known
+    }
+
+    /// The rival pairs that depend on a conflict in `conflict` (its path),
+    /// each with its test file, in the order they were found.
+    pub fn rivals_to(&self, conflict: &str) -> Vec<(&str, &RivalTests)> {
+        self.rivals
+            .iter()
+            .filter(|(_, r)| r.conflict == conflict)
+            .map(|(p, r)| (p.as_str(), r))
             .collect()
     }
 
@@ -985,6 +1047,7 @@ mod tests {
                 entity: "flagConfig.setFeatureListOptions".into(),
                 kept_conflict: true,
             }],
+            ..RunLog::default()
         };
         assert_eq!(RunLog::parse(&log.render()), Some(log.clone()));
         assert_eq!(RunLog::parse("garbage\n"), None);
@@ -1003,6 +1066,7 @@ mod tests {
             ],
             clean: vec![],
             links: vec![],
+            ..RunLog::default()
         };
         let used = set(&["c", "setFeatureListOptions", "selfOnly"]);
         assert_eq!(
@@ -1031,6 +1095,7 @@ mod tests {
                 ("bar_test.go".into(), vec!["parseBar".into()]),
             ],
             links: vec![],
+            ..RunLog::default()
         };
         let names = vec!["parseFoo".to_string()];
         assert_eq!(
@@ -1077,6 +1142,127 @@ mod tests {
         let junk = format!("{}link\tx.go\tmain.go\n", log.render());
         assert_eq!(RunLog::parse(&junk), Some(log));
     }
+
+    #[test]
+    fn tests_and_rivals_round_trip_dedupe_and_list_per_conflict() {
+        let pair = |conflict: &str, ours: &str| RivalTests {
+            block: "a\tb \\t".into(),
+            ours: ours.into(),
+            theirs: "\\ 'é'\t".into(),
+            conflict: conflict.into(),
+            entity: "T.callMe".into(),
+        };
+        let mut log = RunLog {
+            key: "k".into(),
+            tests: vec![
+                ("a\tb\\.test.js".into(), vec!["callMe".into(), "$x".into()]),
+                ("none.test.js".into(), vec![]),
+            ],
+            ..RunLog::default()
+        };
+        assert!(log.add_rival("a\tb\\.test.js", pair("li\tb.js", "one\\n")));
+        assert!(!log.add_rival("a\tb\\.test.js", pair("li\tb.js", "one\\n")));
+        // Another file or another pair is a rival of its own.
+        assert!(log.add_rival("c.test.js", pair("li\tb.js", "one\\n")));
+        assert!(log.add_rival("c.test.js", pair("other.js", "")));
+        let back = RunLog::parse(&log.render()).expect("parses");
+        assert_eq!(back, log);
+        let to: Vec<&str> = back.rivals_to("li\tb.js").iter().map(|r| r.0).collect();
+        assert_eq!(to, ["a\tb\\.test.js", "c.test.js"]);
+        assert!(back.rivals_to("c.test.js").is_empty());
+        // Short lines are junk.
+        for short in ["tests\tx.js", "rival\tx.js", "rival\tx.js\tc\te\tb\tours"] {
+            let junk = format!("{}{short}\n", log.render());
+            assert_eq!(RunLog::parse(&junk).as_ref(), Some(&log), "{short:?}");
+        }
+    }
+
+    /// A test file with one suite that holds `(title, body)` cases.
+    fn suite(tests: &[(&str, &str)]) -> String {
+        let cases: String = tests
+            .iter()
+            .map(|(title, body)| format!("  it('{title}', () => {{\n    {body}\n  }})\n"))
+            .collect();
+        format!("describe('s', () => {{\n{cases}}})\n")
+    }
+
+    #[test]
+    fn rival_tests_by_conflict_gives_one_pair_per_conflicting_file() {
+        let conflict = |p: &str, e: &str| (p.to_owned(), e.to_owned());
+        let log = RunLog {
+            conflicts: vec![
+                conflict("b.js", "second"),
+                conflict("a.js", "T.first"),
+                conflict("a.js", "second"),
+                conflict("c.js", "unused"),
+                conflict("x.test.js", "first"),
+            ],
+            ..RunLog::default()
+        };
+        let base = suite(&[]);
+        let ours = suite(&[("o1", "first(1)"), ("o2", "second(1)")]);
+        let theirs = suite(&[("t1", "first(2)"), ("t2", "second(2)")]);
+        let got: Vec<_> = log
+            .rival_tests_by_conflict("x.test.js", &base, &ours, &theirs)
+            .into_iter()
+            .map(|r| (r.conflict, r.entity, r.ours, r.theirs))
+            .collect();
+        let want = [
+            ("a.js", "T.first", "o1", "t1"),
+            ("b.js", "second", "o2", "t2"),
+        ]
+        .map(|(c, e, o, t)| (c.to_owned(), e.to_owned(), o.to_owned(), t.to_owned()));
+        assert_eq!(got, want);
+        assert!(RunLog::default()
+            .rival_tests_by_conflict("x.test.js", &base, &ours, &theirs)
+            .is_empty());
+    }
+
+    #[test]
+    fn rival_view_names_an_assignment_by_its_target() {
+        for (name, want) in [
+            ("res.clearCookie =", "res.clearCookie"),
+            ("module.exports.x +=", "module.exports.x"),
+            ("res.send =#2", "res.send"),
+            ("T.callMe", "T.callMe"),
+            ("helper#2", "helper#2"),
+            ("app.get('a/b =#2')", "app.get('a/b =#2')"),
+            ("say hi", "say hi"),
+            ("", ""),
+        ] {
+            let log = RunLog {
+                conflicts: vec![
+                    ("a.js".into(), name.into()),
+                    ("b.js".into(), "other".into()),
+                ],
+                ..RunLog::default()
+            };
+            let view = log.rival_view("a.js");
+            assert_eq!(view.conflicts, [("a.js".to_owned(), want.to_owned())]);
+        }
+        // The cross-file link rule still takes no assignment.
+        assert_eq!(short_name("res.clearCookie ="), None);
+    }
+
+    #[test]
+    fn shared_test_names_need_js_and_two_changed_sides() {
+        let base = suite(&[("old", "callMe(0)")]);
+        let ours = suite(&[("old", "callMe(0)"), ("a", "callMe(1, mine)")]);
+        let theirs = suite(&[("old", "callMe(0)"), ("b", "callMe(2, yours)")]);
+        for (what, path, o, t, want) in [
+            ("both", "x.test.js", &ours, &theirs, &["callMe"][..]),
+            ("tsx", "x.test.tsx", &ours, &theirs, &["callMe"]),
+            ("go", "x_test.go", &ours, &theirs, &[]),
+            ("ours only", "x.test.js", &ours, &base, &[]),
+            ("theirs only", "x.test.js", &base, &theirs, &[]),
+            ("identical", "x.test.js", &ours, &ours, &[]),
+        ] {
+            let got = shared_test_names(path, &base, o, t);
+            // `it` is on the title line of each new test.
+            let got: Vec<&str> = got.iter().map(|s| &**s).filter(|s| *s != "it").collect();
+            assert_eq!(got, want, "{what}");
+        }
+    }
 }
 
 /// Two tests whose added lines use the same conflicted entity.
@@ -1106,26 +1292,16 @@ impl RunLog {
         ours: &str,
         theirs: &str,
     ) -> Option<RivalTests> {
-        use crate::Language;
-        if self.conflicts.is_empty()
-            || ours == theirs
-            || !matches!(
-                Language::from_path(std::path::Path::new(path)),
-                Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
-            )
-        {
+        if self.conflicts.is_empty() {
             return None;
         }
-        let old = base.lines().map(str::trim).collect();
-        // The path says JS or TS, whatever its strings hold.
-        let rules = |side: &str| Rules {
-            slash_comments: true,
-            rust: false,
-            ..Rules::infer(base, side)
-        };
-        let theirs = side_tests(&old, theirs, rules(theirs));
-        for a in side_tests(&old, ours, rules(ours)) {
-            for b in &theirs {
+        self.first_rival(path, &test_sides(path, base, ours, theirs)?)
+    }
+
+    /// [`RunLog::rival_tests`] on the tests of each side.
+    fn first_rival(&self, path: &str, [ours, theirs]: &[Vec<SideTest>; 2]) -> Option<RivalTests> {
+        for a in ours {
+            for b in theirs {
                 if a.block != b.block || (a.title == b.title && a.lines == b.lines) {
                     continue;
                 }
@@ -1143,6 +1319,105 @@ impl RunLog {
         }
         None
     }
+
+    /// The first rival pair for each other file in conflict:
+    /// [`RunLog::rival_tests`] returns one pair whatever the number of
+    /// files, but each conflict wants its own listed next to it. A
+    /// conflicted assignment counts by its target ([`RunLog::rival_view`]).
+    pub fn rival_tests_by_conflict(
+        &self,
+        path: &str,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Vec<RivalTests> {
+        if self.conflicts.is_empty() {
+            return Vec::new();
+        }
+        let Some(sides) = test_sides(path, base, ours, theirs) else {
+            return Vec::new();
+        };
+        let files: BTreeSet<&str> = self
+            .conflicts
+            .iter()
+            .map(|(p, _)| p.as_str())
+            .filter(|p| *p != path)
+            .collect();
+        files
+            .into_iter()
+            .filter_map(|file| self.rival_view(file).first_rival(path, &sides))
+            .collect()
+    }
+
+    /// A log that holds only the conflicts of the file at `path`, for
+    /// [`RunLog::rival_tests`]. A JS or TS assignment statement goes by its
+    /// target (`res.clearCookie = function ...` is the entity
+    /// `res.clearCookie =`), or no test could name it. Only the rival report
+    /// reads names so: [`short_name`] decides which files keep git's
+    /// conflict, and still takes no assignment.
+    pub fn rival_view(&self, path: &str) -> RunLog {
+        RunLog {
+            conflicts: self
+                .conflicts
+                .iter()
+                .filter(|(p, _)| p == path)
+                .map(|(p, name)| (p.clone(), assigned(name).to_owned()))
+                .collect(),
+            ..RunLog::default()
+        }
+    }
+}
+
+/// The target of an assignment statement's name (`exports.x =`, `n +=`);
+/// any other name as it is.
+fn assigned(name: &str) -> &str {
+    match name.split('#').next().and_then(|n| n.rsplit_once(' ')) {
+        Some((target, op)) if op.ends_with('=') && !target.contains('(') => target,
+        _ => name,
+    }
+}
+
+/// The names that tests changed by ours and tests changed by theirs both
+/// use: a later conflict in one of them can make a rival pair of the test
+/// file at `path`. Empty for a file that is not JS or TS.
+pub fn shared_test_names(path: &str, base: &str, ours: &str, theirs: &str) -> Vec<String> {
+    let Some(sides) = test_sides(path, base, ours, theirs) else {
+        return Vec::new();
+    };
+    let [ours, theirs] = sides.map(|tests| {
+        tests
+            .into_iter()
+            .flat_map(|t| t.ids)
+            .collect::<BTreeSet<_>>()
+    });
+    ours.intersection(&theirs).cloned().collect()
+}
+
+/// The tests with added lines on each side of a JS or TS file; `None` for
+/// another language, or when the sides are the same.
+fn test_sides<'a>(
+    path: &str,
+    base: &str,
+    ours: &'a str,
+    theirs: &'a str,
+) -> Option<[Vec<SideTest<'a>>; 2]> {
+    use crate::Language;
+    if ours == theirs
+        || !matches!(
+            Language::from_path(std::path::Path::new(path)),
+            Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
+        )
+    {
+        return None;
+    }
+    let old = base.lines().map(str::trim).collect();
+    // The path says JS or TS, whatever its strings hold.
+    let rules = |side: &str| Rules {
+        slash_comments: true,
+        rust: false,
+        ..Rules::infer(base, side)
+    };
+    Some([ours, theirs].map(|side| side_tests(&old, side, rules(side))))
 }
 
 struct SideTest<'a> {

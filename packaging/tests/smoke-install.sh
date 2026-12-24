@@ -148,7 +148,7 @@ if wants npm; then
             (cd "$work/npm/$d" && npm pack --silent --pack-destination "$work/npm" >/dev/null)
         done
         main_tgz="$work/npm/yonk-cli-$version.tgz"
-        plat_tgz="$work/npm/yonk-cli-$npm_key-$version.tgz"
+        plat_tgz="$work/npm/yonk-$npm_key-$version.tgz"
         [ -f "$main_tgz" ] || fail "npm: $main_tgz was not packed (version drift?)"
         [ -f "$plat_tgz" ] || fail "npm: $plat_tgz was not packed"
         mkdir -p "$work/npm-prefix"

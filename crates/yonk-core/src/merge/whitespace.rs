@@ -14,9 +14,10 @@
 //!
 //! Each adjusted side is token for token the side it came from, so a clean
 //! merge of the adjusted sides is a merge of what the sides meant. That
-//! holds only where whitespace is layout, so this runs for JS, TS and Go,
-//! never for Python (indentation is syntax), and a line is only given a key
-//! when its whitespace is certain to be layout:
+//! holds only where whitespace is layout, so this runs for JS, TS and Go.
+//! Python, where indentation is syntax, only gets the last step below, for
+//! blank lines alone. A line is only given a key when its whitespace is
+//! certain to be layout:
 //!
 //! - whitespace inside string literals and comments is kept verbatim (a Go
 //!   `//go:build` directive is not `// go:build`);
@@ -59,6 +60,11 @@
 //! stays a conflict, and so does a region where the layout side also
 //! changed a token.
 //!
+//! That last step is the only one Python takes (bead yonk-8v4xz). Its own
+//! lexer ([`python`]) keys a line by its exact text, so only blank lines
+//! outside strings can give way, never indentation or spacing, and it gives
+//! up on the whole unit where it can't be sure what is a string.
+//!
 //! None of this runs when one side moved the unit into or out of a block
 //! ([`same_block`], bead yonk-a9k0j). Its re-indentation is then not mere
 //! layout: undoing it next to a statement the other side added would merge
@@ -74,12 +80,19 @@
 use super::line;
 use crate::Language;
 
+mod python;
+
 /// Merge `texts` (base, ours, theirs) of one unit whose line merge
 /// conflicts, ignoring whitespace-only changes where they clash with the
 /// other side. `Some` only for a clean merge; `None` when the language is
 /// not whitespace-insensitive, nothing is whitespace-only, or the merge
-/// still conflicts.
+/// still conflicts. In Python only blank lines count ([`yield_layout`]).
 pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Option<String> {
+    if lang == Language::Python {
+        let [b, o, t] = texts;
+        let versions = [python::lines(b)?, python::lines(o)?, python::lines(t)?];
+        return yield_layout(texts, versions, opts, |l| l.starts_with('#'));
+    }
     let go = layout_lang(texts, lang)?;
     let target =
         blank_count(texts[1]) as i64 + blank_count(texts[2]) as i64 - blank_count(texts[0]) as i64;
@@ -98,7 +111,10 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         result.get_or_insert(text);
         false
     });
-    result.or_else(|| yield_layout(texts, opts, go))
+    result.or_else(|| {
+        let versions = texts.map(|text| lines(text, go));
+        yield_layout(texts, versions, opts, is_comment)
+    })
 }
 
 /// Bead yonk-ccmsd.10: one side removed a blank line between two statements
@@ -112,8 +128,15 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
 /// made a real change that touches the region, or when the merge still
 /// conflicts. Both sides are judged on their original hunks, so swapping
 /// them gives the same status.
-fn yield_layout(texts: [&str; 3], opts: &line::MergeOptions, go: bool) -> Option<String> {
-    let [b, o, t] = texts.map(|text| lines(text, go));
+///
+/// `versions` are the lexed `texts`; `comment` is [`layout_only`]'s.
+fn yield_layout(
+    texts: [&str; 3],
+    versions: [Vec<Line>; 3],
+    opts: &line::MergeOptions,
+    comment: fn(&str) -> bool,
+) -> Option<String> {
+    let [b, o, t] = versions;
     if !same_block([&b, &o, &t]) {
         return None;
     }
@@ -122,7 +145,7 @@ fn yield_layout(texts: [&str; 3], opts: &line::MergeOptions, go: bool) -> Option
     let layout = [0, 1].map(|me| {
         hunks[me]
             .iter()
-            .map(|h| layout_only(&b, &sides[me], h))
+            .map(|h| layout_only(&b, &sides[me], h, comment))
             .collect::<Vec<bool>>()
     });
     let blank = |i: usize| b.get(i).is_some_and(is_blank);
@@ -186,6 +209,11 @@ fn is_blank(line: &Line) -> bool {
     line.key.as_deref() == Some("")
 }
 
+/// Whether a trimmed JS, TS or Go line is a comment or ends with one.
+fn is_comment(line: &str) -> bool {
+    line.starts_with("//") || line.ends_with("*/")
+}
+
 /// Whether `hunk` of `side` changes only indentation, spacing or the number
 /// of blank lines: every line is keyed, the non-blank lines pair up with
 /// equal keys, and the code before the hunk leaves the same brackets open.
@@ -193,8 +221,9 @@ fn is_blank(line: &Line) -> bool {
 /// Not when a line ending or the final newline changes, nor when blank
 /// lines are added or removed after a comment: that blank line can carry
 /// meaning (it separates a Go build tag from the package doc, and a cgo
-/// preamble or a doc comment from the code below).
-fn layout_only(b: &[Line], side: &[Line], (a, s): &Hunk) -> bool {
+/// preamble or a doc comment from the code below). `comment` says whether a
+/// trimmed line is one.
+fn layout_only(b: &[Line], side: &[Line], (a, s): &Hunk, comment: fn(&str) -> bool) -> bool {
     let (Some(old), Some(new)) = (b.get(a.clone()), side.get(s.clone())) else {
         return false;
     };
@@ -230,7 +259,7 @@ fn layout_only(b: &[Line], side: &[Line], (a, s): &Hunk) -> bool {
                 .rev()
                 .map(|l| l.raw.trim())
                 .find(|l| !l.is_empty())
-                .is_some_and(|l| l.starts_with("//") || l.ends_with("*/"))
+                .is_some_and(comment)
         })
     };
     // The code lines pair up, so equal lengths mean equal blank counts.
@@ -1395,7 +1424,7 @@ mod tests {
             let hunks = line::diff_hunks(b, s, Default::default());
             let (b, s) = (lines(b, false), lines(s, false));
             assert!(!hunks.is_empty());
-            hunks.iter().all(|h| layout_only(&b, &s, h))
+            hunks.iter().all(|h| layout_only(&b, &s, h, is_comment))
         };
         let cases: &[(&str, &str, &str, bool)] = &[
             ("blank removed", "a();\n\nb();\n", "a();\nb();\n", true),
@@ -1451,6 +1480,88 @@ mod tests {
         for (name, b, s, want) in cases {
             assert_eq!(only(b, s), *want, "{name}");
             assert_eq!(only(s, b), *want, "{name}, reversed");
+        }
+    }
+
+    /// Bead yonk-8v4xz: in Python only blank lines outside strings are layout.
+    #[test]
+    fn python_layout_only_hunks() {
+        let only = |b: &str, s: &str| {
+            let hunks = line::diff_hunks(b, s, Default::default());
+            let (b, s) = (python::lines(b).unwrap(), python::lines(s).unwrap());
+            assert!(!hunks.is_empty());
+            hunks
+                .iter()
+                .all(|h| layout_only(&b, &s, h, |l| l.starts_with('#')))
+        };
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("blank removed", "a()\n\nb()\n", "a()\nb()\n", true),
+            ("blank of spaces", "a()\n  \nb()\n", "a()\nb()\n", true),
+            ("in brackets", "f(\n\n  a)\n", "f(\n  a)\n", true),
+            (
+                "after a docstring",
+                "'''x\n'''\n\na()\n",
+                "'''x\n'''\na()\n",
+                true,
+            ),
+            ("re-indented", "a()\nb()\n", "a()\n  b()\n", false),
+            (
+                "re-indented, blank removed",
+                "a()\n\nb()\n",
+                "a()\n  b()\n",
+                false,
+            ),
+            ("re-spaced", "f(a,b)\n", "f(a, b)\n", false),
+            ("trailing space", "a()\n", "a() \n", false),
+            ("token changed", "a()\n\nb()\n", "a()\nc()\n", false),
+            ("after a comment", "# x\n\nb()\n", "# x\nb()\n", false),
+            (
+                "in a string",
+                "x = '''a\n\nb'''\n",
+                "x = '''a\nb'''\n",
+                false,
+            ),
+            (
+                "after a backslash",
+                "x = 1 \\\n\ny()\n",
+                "x = 1 \\\ny()\n",
+                false,
+            ),
+            ("line endings", "a()\n\nb()\n", "a()\n\r\nb()\n", false),
+        ];
+        for (name, b, s, want) in cases {
+            assert_eq!(only(b, s), *want, "{name}");
+            assert_eq!(only(s, b), *want, "{name}, reversed");
+        }
+    }
+
+    /// Conflicts [`merge`] must leave alone in Python, whatever the mergers
+    /// after it do with them.
+    #[test]
+    fn python_layout_that_does_not_yield() {
+        let cases = [
+            (
+                "blank next to the edit",
+                "def f():\n    a(1)\n\n    b(1)\n",
+                "def f():\n    a(1)\n    b(1)\n",
+                "def f():\n    a(2)\n\n    b(1)\n",
+            ),
+            (
+                "blank after a backslash",
+                "def f():\n    x = 1 \\\n\n    b(1)\n    c()\n",
+                "def f():\n    x = 1 \\\n    b(1)\n    c()\n",
+                "def f():\n    y()\n    c()\n",
+            ),
+            (
+                "a string the lexer is not sure of",
+                "def f():\n    a(f\"{d[\"k\"]}\")\n\n    b(1)\n    c()\n",
+                "def f():\n    a(f\"{d[\"k\"]}\")\n    b(1)\n    c()\n",
+                "def f():\n    y()\n    c()\n",
+            ),
+        ];
+        for (name, b, o, t) in cases {
+            assert_eq!(run([b, o, t], Language::Python), None, "{name}");
+            assert_eq!(run([b, t, o], Language::Python), None, "{name}, swapped");
         }
     }
 

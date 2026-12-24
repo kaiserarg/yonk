@@ -196,7 +196,7 @@ fn failing_batch_is_bisected_and_only_tested_merges_land() {
     let out = ok(yonk(&dir, &["run", "--test-cmd", &test_cmd(&log)]));
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
-        "1 2 3 4\n1 2\n3 4\n3\n4\n",
+        "1 2 3 4\n1 2\n3 4\n3\n3\n4\n",
         "{out}"
     );
     assert!(out.contains("ejected #3: tests failed"), "{out}");
@@ -341,4 +341,114 @@ fn strict_check_ejects_a_pr_that_breaks_main() {
     let out = ok(yonk(&dir, &["run", "--strict-check", "--test-cmd", "true"]));
     assert!(out.contains("ejected #1: yonk check"), "{out}");
     assert_eq!(git(&dir, &["rev-parse", "main"]), main);
+}
+
+/// A repo with PR 1 queued, and a directory outside every worktree.
+fn one_queued(name: &str) -> (PathBuf, PathBuf) {
+    let dir = repo(name);
+    let h1 = pr(&dir, 1, &[("notes.txt", &|s: &str| format!("{s}x\n"))]);
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &h1]));
+    let outside = dir.parent().unwrap().to_path_buf();
+    (dir, outside)
+}
+
+#[test]
+fn flaky_pr_lands_and_is_logged_as_flaky() {
+    let (dir, outside) = one_queued("flaky");
+    let marker = outside.join("ran");
+    let cmd = format!(
+        "test -e '{0}' || {{ touch '{0}'; exit 3; }}",
+        marker.display()
+    );
+    let out = ok(yonk(&dir, &["run", "--test-cmd", &cmd]));
+    let note = "(flaky: passed on retry after tests failed (exit status: 3))";
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert!(out.contains(note), "{out}");
+    assert!(show(&dir, "main:notes.txt").ends_with("x\n"));
+
+    // A later landing that passes at once is not marked.
+    let h2 = pr(&dir, 2, &[("two.txt", &|_: &str| "2\n".into())]);
+    ok(yonk(&dir, &["enqueue", "--pr", "2", "--head", &h2]));
+    let out = ok(yonk(&dir, &["run", "--test-cmd", &cmd]));
+    assert!(!out.contains("flaky"), "{out}");
+    let text = ok(yonk(&dir, &["status"]));
+    let flaky: Vec<&str> = text.lines().filter(|l| l.contains("flaky")).collect();
+    assert_eq!(flaky.len(), 1, "{text}");
+    assert!(
+        flaky[0].contains("landed [1]") && flaky[0].ends_with(note),
+        "{text}"
+    );
+    // The state file keeps its format.
+    let st = status(&dir, &[]);
+    assert_eq!(st["log"][0]["event"], "landed");
+    assert_eq!(st["log"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn failing_pr_is_ejected_after_its_retries() {
+    for (args, runs) in [
+        (&[][..], "1\n1\n"),
+        (&["--retries", "0"], "1\n"),
+        (&["--retries", "2"], "1\n1\n1\n"),
+    ] {
+        let (dir, outside) = one_queued("retries");
+        let main = git(&dir, &["rev-parse", "main"]);
+        let log = outside.join("tests.log");
+        let cmd = format!("{}; false", test_cmd(&log));
+        let mut run = vec!["run", "--test-cmd", &cmd];
+        run.extend(args);
+        let out = ok(yonk(&dir, &run));
+        assert!(out.contains("ejected #1: tests failed"), "{out}");
+        assert!(!out.contains("flaky"), "{out}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), runs, "{args:?}");
+        assert_eq!(git(&dir, &["rev-parse", "main"]), main);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hanging_tests_are_stopped_with_their_children() {
+    let (dir, outside) = one_queued("hang");
+    let main = git(&dir, &["rev-parse", "main"]);
+    let (started, survived) = (outside.join("started"), outside.join("survived"));
+    let cmd = format!(
+        "(touch '{}'; sleep 3; touch '{}') & wait",
+        started.display(),
+        survived.display()
+    );
+    let out = ok(yonk(
+        &dir,
+        &[
+            "run",
+            "--test-timeout",
+            "1",
+            "--retries",
+            "0",
+            "--test-cmd",
+            &cmd,
+        ],
+    ));
+    assert!(
+        out.contains("ejected #1: tests timed out after 1 s"),
+        "{out}"
+    );
+    assert_eq!(git(&dir, &["rev-parse", "main"]), main);
+    assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert!(started.exists());
+    assert!(!survived.exists(), "the test's child outlived the timeout");
+}
+
+#[test]
+fn tests_within_the_timeout_land() {
+    let (dir, _) = one_queued("in-time");
+    let out = yonk(&dir, &["run", "--test-timeout", "0", "--test-cmd", "true"]);
+    assert_eq!(out.status.code(), Some(2));
+    // The largest limit must not overflow.
+    let max = u64::MAX.to_string();
+    let out = ok(yonk(
+        &dir,
+        &["run", "--test-timeout", &max, "--test-cmd", "true"],
+    ));
+    assert!(out.contains("landed #1"), "{out}");
 }

@@ -19,11 +19,11 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@yonk-cli/darwin-arm64": "0.0.1",
-    "@yonk-cli/darwin-x64": "0.0.1",
-    "@yonk-cli/linux-arm64": "0.0.1",
-    "@yonk-cli/linux-x64": "0.0.1",
-    "@yonk-cli/win32-x64": "0.0.1",
-    "@yonk-cli/win32-arm64": "0.0.1"
+    "@yonk/darwin-arm64": "0.0.1",
+    "@yonk/darwin-x64": "0.0.1",
+    "@yonk/linux-arm64": "0.0.1",
+    "@yonk/linux-x64": "0.0.1",
+    "@yonk/win32-x64": "0.0.1",
+    "@yonk/win32-arm64": "0.0.1"
   }
 }

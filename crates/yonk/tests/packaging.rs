@@ -350,12 +350,14 @@ fn release_audits_the_formula_before_the_tap_push() {
         "brew-audit job passes the release version:\n{audit}"
     );
     assert!(
-        audit.contains("needs: [check-version, release]"),
+        audit.contains("needs: [check-version, release, homebrew-token]"),
         "brew-audit runs after the GitHub Release exists:\n{audit}"
     );
     assert!(
-        audit.contains(stable_only),
-        "brew-audit skips pre-releases, which the tap does not track:\n{audit}"
+        audit.contains(
+            "    if: ${{ !contains(github.ref_name, '-') && needs.homebrew-token.outputs.present == 'true' }}\n"
+        ),
+        "brew-audit skips pre-releases, which the tap does not track, and a missing tap token:\n{audit}"
     );
 
     let tap = workflow_job(&release, "homebrew");
@@ -691,6 +693,8 @@ fn crates_commands_for_tag(tag: &str) -> Vec<String> {
     for (name, body) in [
         ("cargo", "echo \"$*\" >> \"$FAKE_LOG\"\n"),
         ("rustup", "exit 0\n"),
+        // Neither crate is in the index yet.
+        ("curl", "exit 22\n"),
     ] {
         write_fake(&bin, name, body);
     }
@@ -732,12 +736,12 @@ fn crates_commands_for_tag(tag: &str) -> Vec<String> {
     commands
 }
 
-/// yonk-ciz: a pre-release tag never publishes to crates.io (versions there
-/// are permanent), even with the token set; it only packages the crates. A
-/// stable tag still publishes yonk-core, then yonk.
+/// yonk-ciz: a release candidate never publishes to crates.io (versions there
+/// are permanent), even with the token set; it only packages the crates. Any
+/// other tag publishes yonk-core, then yonk.
 #[test]
-fn crates_job_publishes_only_stable_tags() {
-    for tag in ["v0.0.1-rc.1", "v1.2.3-beta.2", "v1.0.0-alpha"] {
+fn crates_job_never_publishes_a_release_candidate() {
+    for tag in ["v0.0.1-rc.1", "v1.2.3-rc.2"] {
         let cmds = crates_commands_for_tag(tag);
         assert!(
             !cmds.iter().any(|c| c.starts_with("publish")),
@@ -745,7 +749,7 @@ fn crates_job_publishes_only_stable_tags() {
         );
         assert_eq!(cmds, ["package --workspace --locked"], "{tag}");
     }
-    for tag in ["v0.1.0", "v1.2.3"] {
+    for tag in ["v0.1.0", "v1.2.3", "v1.2.3-beta.2", "v1.0.0-alpha"] {
         assert_eq!(
             crates_commands_for_tag(tag),
             ["publish --locked -p yonk-core", "publish --locked -p yonk"],

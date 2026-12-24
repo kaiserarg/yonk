@@ -179,6 +179,7 @@ impl Model {
                 .collect(),
             clean: self.clean.clone(),
             links: Vec::new(),
+            ..RunLog::default()
         };
         for link in &self.links {
             log.add_link(link.clone());
@@ -202,7 +203,14 @@ fn entries(log: &RunLog) -> Vec<String> {
     let conflicts = log.conflicts.iter().map(|c| format!("conflict {c:?}"));
     let clean = log.clean.iter().map(|c| format!("clean {c:?}"));
     let links = log.links.iter().map(|l| format!("{l:?}"));
-    conflicts.chain(clean).chain(links).collect()
+    let tests = log.tests.iter().map(|t| format!("tests {t:?}"));
+    let rivals = log.rivals.iter().map(|r| format!("rival {r:?}"));
+    conflicts
+        .chain(clean)
+        .chain(links)
+        .chain(tests)
+        .chain(rivals)
+        .collect()
 }
 
 #[test]

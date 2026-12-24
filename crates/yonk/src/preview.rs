@@ -37,6 +37,22 @@
 //! path to the first, comparing each path as if it ended in `/`. A file merged
 //! before the conflict it uses stays clean, as it does in the driver.
 //!
+//! Refactors recorded in `Yonk-Refactor:` trailers are replayed as the driver
+//! replays them ([`crate::refactor_replay`], bead yonk-widh1): the merge then
+//! runs on the rewritten versions, so one side's new call of a function the
+//! other side renamed is clean. `git_would_conflict` is still about the
+//! versions as committed. Where the replay can't be modelled (`YONK_REPLAY=0`,
+//! several merge bases, an operation that refuses), the versions are merged as
+//! committed.
+//!
+//! Before the files are linked, a cleanly merged JavaScript or TypeScript file is checked as
+//! the driver checks it (bead yonk-vqqui, rule in
+//! `yonk_core::checks::npm_deps`): one side's new import of an npm package the
+//! other side removed from `package.json` is a conflict. The `package.json`
+//! files come from the three commits; when they can't be read, the file gets
+//! git's line merge, as in the driver. After a replay, both rules see the
+//! rewritten versions.
+//!
 //! Renames are followed the way `git merge` follows them (exact and
 //! similar-content file renames, 50% similarity, rename limit 7000): a file
 //! renamed on one side and edited on the other is merged at its new path and
@@ -51,6 +67,12 @@
 //! is a file that ends up a symlink on one side and a regular file on the
 //! other when both changed it (git's "distinct types"), whatever the contents.
 //! Git runs no driver on symlinks: two different targets are a `line` conflict.
+//!
+//! A submodule is followed like a file whose contents are its commit: it can be
+//! renamed, moved by a directory rename or in the way of a directory, and is a
+//! type of its own next to regular files and symlinks. Two different commits
+//! are a `line` conflict, unless the submodule is checked out and one side's
+//! commit contains the other's (and both the base's): git takes that one.
 //!
 //! Directory renames are inferred the way merge-ort infers them: when one
 //! side removes a directory and the majority of its renamed files land in one
@@ -100,19 +122,36 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::crossfile_conflicts::{self, RunLog};
+use yonk_core::checks::{npm_deps, FileVersions};
 use yonk_core::line::{self, ConflictStyle, DiffAlgorithm};
-use yonk_core::merge::{MergeReport, MergeStrategy};
+use yonk_core::merge::{FallbackReason, MergeReport, MergeStrategy};
 use yonk_core::packet::{self, PacketInput};
 use yonk_core::parse::parse_entities;
 use yonk_core::provenance::Trace;
+use yonk_core::refactor::{self, replay};
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{EntityKind, Language, MergeOptions, MergeOutcome};
 
-use crate::gitread::{cat_blobs, commit, diff_raw, git, RawEntry, Renames};
+use crate::gitread::{cat_blobs, commit, diff_raw_with_submodules, git, RawEntry, Renames};
 use crate::merge_cmd::{self, merge_one};
+use crate::refactor_replay;
 
 /// The mode of a symlink in a git tree.
 const SYMLINK: &str = "120000";
+
+/// The mode of a submodule in a git tree. Its id names a commit of another
+/// repository, never a blob to read.
+const SUBMODULE: &str = "160000";
+
+/// The variables that point git at another repository than the one asked for.
+const REPO_VARS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
 
 /// The line diff `git merge` (merge-ort) uses, whatever `diff.algorithm` says.
 const GIT_MERGE_DIFF: DiffAlgorithm = DiffAlgorithm::Histogram;
@@ -169,7 +208,7 @@ pub struct Report {
 
 #[derive(Debug, Default)]
 pub struct Totals {
-    /// Files changed on either side.
+    /// Files and submodules changed on either side.
     pub changed: usize,
     /// Files listed: changed on both sides, moved by a directory rename, or
     /// in the way of a directory.
@@ -192,7 +231,7 @@ pub struct FileOutcome {
     /// `entity`, `structured`, `line`, `trivial`, `delete` (modified on one
     /// side, deleted on the other), `rename` (renamed to different paths, or
     /// two files ending up at one path, also when only their modes differ, or
-    /// a symlink on one side and a regular file on the other),
+    /// two of a regular file, a symlink and a submodule on the two sides),
     /// `location` (moved by the other side's directory rename, or a file
     /// where the merge needs a directory) or `binary` (not UTF-8 with a NUL
     /// byte near the start, or an unreadable blob).
@@ -293,8 +332,8 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     // path for a file the base lacks.
     let mut slots: BTreeMap<String, Slot> = BTreeMap::new();
     let diffs = [
-        diff_raw(repo, &base, &ours, Renames::Detect)?,
-        diff_raw(repo, &base, &theirs, Renames::Detect)?,
+        diff_raw_with_submodules(repo, &base, &ours, Renames::Detect)?,
+        diff_raw_with_submodules(repo, &base, &theirs, Renames::Detect)?,
     ];
     let mode = dir_rename_mode(repo);
     let dir_renames = if mode == DirRenames::Off {
@@ -404,8 +443,14 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     let in_both = slots.iter().filter(|(_, s)| {
         s.changed[0] && s.changed[1] && s.sides.iter().all(|(_, blob)| blob.is_some())
     });
+    let mut met: Vec<(&str, [&str; 2])> = targets
+        .iter()
+        .filter(|(path, _)| crossfile_conflicts::is_code_path(path))
+        .filter_map(|(path, keys)| Some((*path, met_at(path, keys, &slots)?)))
+        .collect();
     let keys: BTreeSet<&str> = in_both
         .map(|(key, _)| key.as_str())
+        .chain(met.iter().flat_map(|(_, keys)| *keys))
         .chain(same.iter().flat_map(|path| targets[path].iter().copied()))
         .collect();
     let modes = slot_modes(repo, [&base, &ours, &theirs], &keys, &slots)?;
@@ -415,25 +460,52 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
         first.is_some() && merged.all(|mode| mode == first)
     });
 
+    // Only blobs: a submodule's commit is not in this repository. A file with
+    // no modes is deleted on a side, and needs no text.
     let mut ids: Vec<&str> = slots
-        .values()
-        .filter(|s| s.changed[0] && s.changed[1])
-        .flat_map(|s| [&s.base, &s.sides[0].1, &s.sides[1].1])
-        .filter_map(|id| id.as_deref())
+        .iter()
+        .filter(|(_, s)| s.changed[0] && s.changed[1])
+        .filter_map(|(key, s)| Some((s, modes.get(key.as_str())?)))
+        .flat_map(|(s, modes)| {
+            [&s.base, &s.sides[0].1, &s.sides[1].1]
+                .into_iter()
+                .zip(modes)
+        })
+        .filter(|(_, mode)| mode.as_deref() != Some(SUBMODULE))
+        .filter_map(|(id, _)| id.as_deref())
         .collect();
+    // Git merges the contents of two regular files only.
+    met.retain(|(_, keys)| {
+        let regular = |s: usize| {
+            let mode = modes.get(keys[s]).and_then(|m| m[s + 1].as_deref());
+            mode.is_some_and(|m| non_file(m).is_none())
+        };
+        regular(0) && regular(1)
+    });
+    for (_, keys) in &met {
+        ids.extend((0..2).filter_map(|s| slots[keys[s]].sides[s].1.as_deref()));
+    }
     ids.sort_unstable();
     ids.dedup();
     let blobs = cat_blobs(repo, &ids)?;
 
     // The files whose contents both sides changed, merged in git's order: a
     // conflict is linked only to files merged after it.
-    let mut links = Links::default();
+    let replayable = slots.iter().any(|(key, s)| {
+        let paths = || slot_paths(key, s).into_iter().chain([key.as_str()]);
+        s.changed[0] && s.changed[1] && paths().any(refactor::is_supported_path)
+    });
+    let mut links = Links::new([&base, &ours, &theirs]);
+    if replayable {
+        links.replay = Replay::read(repo, &base, &ours, &theirs);
+    }
     let mut last: Vec<(&str, &str, &Slot)> = Vec::new(); // path, key, slot
     let type_conflict = |key: &str, slot: &Slot| type_conflict(slot, modes.get(key)?);
-    // Git gives the driver no base when a symlink became a file on both sides.
+    // Git gives the driver no base when a symlink or a submodule became a file
+    // on both sides.
     let driver_base = |key: &str, slot: &Slot| {
         let [(_, o), (_, t)] = &slot.sides;
-        let two_way = modes.get(key).is_some_and(both_replace_symlink)
+        let two_way = modes.get(key).is_some_and(both_replace_non_file)
             && o != t
             && slot.base != *o
             && slot.base != *t;
@@ -454,10 +526,31 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
         }
     }
     last.sort_by(|(a, ..), (b, ..)| merge_order(a, b));
+    met.sort_by(|(a, _), (b, _)| merge_order(a, b));
+    let mut met = met.into_iter().peekable();
     let mut merged: BTreeMap<&str, FileOutcome> = BTreeMap::new();
     for (path, key, slot) in last {
+        // Two files at one path are a `rename` conflict anyway: only the names
+        // their merge leaves in conflict count, for the files after it.
+        while let Some((at, [ours_key, theirs_key])) =
+            met.next_if(|(at, _)| merge_order(at, path).is_lt())
+        {
+            let (o, t) = (&slots[ours_key].sides[0].1, &slots[theirs_key].sides[1].1);
+            preview_file(repo, &ours, at, &None, o, t, &blobs, &mut links);
+        }
         let [(_, o), (_, t)] = &slot.sides;
-        let f = match type_conflict(key, slot) {
+        let conflict = type_conflict(key, slot);
+        let forwards = |modes| submodule_fast_forwards(repo, key, slot, modes);
+        let f = match conflict {
+            Some(_) if modes.get(key).is_some_and(forwards) => FileOutcome {
+                path: path.to_string(),
+                renamed_from: None,
+                outcome: "clean",
+                strategy: "trivial",
+                conflicts: 0,
+                entities: Vec::new(),
+                git_would_conflict: false,
+            },
             // Git runs no driver, so later files have no conflict to link to.
             Some(strategy) => FileOutcome {
                 path: path.to_string(),
@@ -672,6 +765,33 @@ fn same_file(path: &str, keys: &[&str], slots: &BTreeMap<String, Slot>, mode: Di
     blobs[0].is_some() && blobs[0] == blobs[1]
 }
 
+/// The two files (their keys, ours and theirs) that meet at `path` with one
+/// side's contents each, as when one side renames a file there and the other
+/// adds one. Git runs the driver on such a pair, without a base. `None` for any
+/// other files at one path, as when the other side also edited a renamed one.
+fn met_at<'a>(
+    path: &str,
+    keys: &[&'a str],
+    slots: &BTreeMap<String, Slot>,
+) -> Option<[&'a str; 2]> {
+    if keys.len() != 2 {
+        return None;
+    }
+    let from = |s: usize| {
+        keys.iter().copied().find(|key| {
+            let slot = &slots[*key];
+            let (at, blob) = &slot.sides[s];
+            let other = &slot.sides[1 - s].1;
+            slot.changed[s]
+                && at == path
+                && blob.is_some()
+                && (other.is_none() || !slot.changed[1 - s])
+        })
+    };
+    let met = [from(0)?, from(1)?];
+    (met[0] != met[1]).then_some(met)
+}
+
 /// The modes of one file in the base, ours and theirs; `None` where it is not.
 type Modes = [Option<String>; 3];
 
@@ -692,28 +812,81 @@ fn merged_mode(modes: &Modes) -> Option<&str> {
     }
 }
 
-/// Whether the file is a symlink on one side and a regular file on the other.
-/// Git conflicts on that when both sides changed the file.
-fn distinct_types([_, o, t]: &Modes) -> bool {
-    matches!((o, t), (Some(o), Some(t)) if (o == SYMLINK) != (t == SYMLINK))
+/// The mode of a symlink or a submodule; `None` for a regular file, whichever
+/// its mode.
+fn non_file(mode: &str) -> Option<&str> {
+    [SYMLINK, SUBMODULE].contains(&mode).then_some(mode)
 }
 
-/// Whether both sides turned a symlink into a regular file.
-fn both_replace_symlink([b, o, t]: &Modes) -> bool {
-    let regular = |mode: &Option<String>| mode.as_ref().is_some_and(|m| m != SYMLINK);
-    b.as_deref() == Some(SYMLINK) && regular(o) && regular(t)
+/// Whether the sides have two different types of file: regular, symlink or
+/// submodule. Git conflicts on that when both sides changed the file.
+fn distinct_types([_, o, t]: &Modes) -> bool {
+    matches!((o, t), (Some(o), Some(t)) if non_file(o) != non_file(t))
+}
+
+/// Whether both sides turned a symlink or a submodule into a regular file.
+fn both_replace_non_file([b, o, t]: &Modes) -> bool {
+    let regular = |mode: &Option<String>| mode.as_ref().is_some_and(|m| non_file(m).is_none());
+    b.as_deref().and_then(non_file).is_some() && regular(o) && regular(t)
 }
 
 /// The strategy to report for a file both sides changed that git leaves in
-/// conflict without a content merge: [`distinct_types`], or symlinks whose
-/// targets both sides changed differently. `None` for any other file.
+/// conflict without a content merge: [`distinct_types`], or symlinks or
+/// submodules whose targets or commits both sides changed differently (but see
+/// [`submodule_fast_forwards`]). `None` for any other file.
 fn type_conflict(slot: &Slot, modes: &Modes) -> Option<&'static str> {
     if distinct_types(modes) {
         return Some("rename");
     }
     let [(_, o), (_, t)] = &slot.sides;
-    let links = modes[1..].iter().all(|m| m.as_deref() == Some(SYMLINK));
-    (links && o != t && slot.base != *o && slot.base != *t).then_some("line")
+    // Both sides have the same type here.
+    let no_text = modes[1].as_deref().and_then(non_file).is_some();
+    (no_text && o != t && slot.base != *o && slot.base != *t).then_some("line")
+}
+
+/// Whether git merges the submodule `key`, which both sides moved to another
+/// commit, by taking one side's: that commit contains the other's, and both
+/// contain the base's. As git does, this asks the submodule's own repository,
+/// where it is checked out. Without it, or on any error: `false`, a conflict.
+fn submodule_fast_forwards(repo: &Path, key: &str, slot: &Slot, modes: &Modes) -> bool {
+    let [(ours_path, ours), (theirs_path, theirs)] = &slot.sides;
+    let (Some(base), Some(ours), Some(theirs)) = (&slot.base, ours, theirs) else {
+        return false;
+    };
+    let submodules = modes.iter().all(|m| m.as_deref() == Some(SUBMODULE));
+    if !submodules || ours_path != key || theirs_path != key {
+        return false;
+    }
+    let Ok(top) = git(repo, &["rev-parse", "--show-toplevel"]) else {
+        return false;
+    };
+    let git_dir = Path::new(top.strip_suffix('\n').unwrap_or(&top))
+        .join(key)
+        .join(".git");
+    let contains = |old: &str, new: &str| {
+        // `--git-dir`, not `-C`: git must not look for another repository in
+        // the directories above when this one is missing or broken. Nor may a
+        // hook's environment point it at the superproject's objects, or a
+        // partial clone fetch a missing commit (older versions of git know
+        // only `GIT_ALLOW_PROTOCOL`).
+        let mut cmd = Command::new("git");
+        for var in REPO_VARS {
+            cmd.env_remove(var);
+        }
+        cmd.env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .arg("--git-dir")
+            .arg(&git_dir)
+            .args(["merge-base", "--is-ancestor", old, new])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    contains(base, ours)
+        && contains(base, theirs)
+        && (contains(ours, theirs) || contains(theirs, ours))
 }
 
 /// The [`Modes`] of the file of each of `keys`. `commits` are the base, ours
@@ -831,6 +1004,14 @@ fn keep_paths_in_the_way(
                 paths_present(repo, commit, &asked)?
                     .into_iter()
                     .map(str::to_string),
+            );
+            // `paths_present` leaves out submodules.
+            let modes = file_modes(repo, commit, &asked)?;
+            present.extend(
+                modes
+                    .into_iter()
+                    .filter(|(_, mode)| mode == SUBMODULE)
+                    .map(|(path, _)| path),
             );
         }
         for (key, slot) in slots.iter_mut() {
@@ -983,8 +1164,18 @@ fn moved_path(
     None
 }
 
-/// Which of `paths` exist in `commit`'s tree, in one `git cat-file
-/// --batch-check`. A path with a newline can't be asked and counts as present
+/// Whether a line of `git cat-file --batch-check` says that a path is no file
+/// or directory. A submodule's commit is `missing` from this repository, or
+/// `submodule` in newer versions of git, but a `commit` if it is here too.
+fn absent(line: &str) -> bool {
+    line.ends_with(" missing")
+        || line.ends_with(" submodule")
+        || line.split(' ').nth(1) == Some("commit")
+}
+
+/// Which of `paths` are files or directories in `commit`'s tree, in one `git
+/// cat-file --batch-check`. A submodule is neither, so a directory replaced by
+/// one is gone, as in merge-ort. A path with a newline can't be asked and counts as present
 /// (so no directory rename is inferred from it).
 fn paths_present<'a>(repo: &Path, commit: &str, paths: &[&'a str]) -> Result<BTreeSet<&'a str>> {
     let (asked, odd): (Vec<&str>, Vec<&str>) = paths.iter().partition(|p| !p.contains('\n'));
@@ -1020,7 +1211,7 @@ fn paths_present<'a>(repo: &Path, commit: &str, paths: &[&'a str]) -> Result<BTr
         bail!("truncated git cat-file output");
     }
     for (p, line) in asked.into_iter().zip(lines) {
-        if !line.ends_with(" missing") {
+        if !absent(line) {
             present.insert(p);
         }
     }
@@ -1041,20 +1232,162 @@ fn merge_order(a: &str, b: &str) -> std::cmp::Ordering {
     b.bytes().chain(*b"/").cmp(a.bytes().chain(*b"/"))
 }
 
-/// What the files merged so far leave for the files merged after them: the
-/// driver's cross-file record (`merge_cmd::cross_file_links`), in memory.
-#[derive(Default)]
+/// The refactors each side recorded since the merge base, which the driver
+/// replays onto the other side's code (`refactor_replay::prepare`).
+struct Replay {
+    ours: Vec<refactor::Op>,
+    theirs: Vec<refactor::Op>,
+    manifests: replay::SideManifests,
+}
+
+impl Replay {
+    /// `None` when there is nothing to replay, replay is turned off, or the
+    /// merge isn't one the preview models: with several merge bases git
+    /// merges a virtual one.
+    fn read(repo: &Path, base: &str, ours: &str, theirs: &str) -> Option<Replay> {
+        if replay_disabled(std::env::var(refactor_replay::ENV_DISABLE).ok().as_deref()) {
+            return None;
+        }
+        let recorded = |side| refactor_replay::recorded(repo, base, side);
+        let (ours_ops, theirs_ops) = (recorded(ours)?, recorded(theirs)?);
+        if ours_ops.is_empty() && theirs_ops.is_empty() {
+            return None;
+        }
+        let bases = git(repo, &["merge-base", "--all", ours, theirs]).ok()?;
+        if bases.lines().count() != 1 {
+            return None;
+        }
+        let manifests = |rev| refactor_replay::manifests_at(repo, rev);
+        Some(Replay {
+            ours: ours_ops,
+            theirs: theirs_ops,
+            manifests: replay::SideManifests {
+                base: manifests(base),
+                ours: manifests(ours),
+                theirs: manifests(theirs),
+            },
+        })
+    }
+
+    /// The versions the driver merges `path` from instead of these, if any.
+    fn prepare(&self, path: &str, b: &str, o: &str, t: &str) -> Option<replay::Prepared> {
+        if b == o || b == t || !refactor::is_supported_path(path) {
+            return None;
+        }
+        replay::prepare_in(path, b, o, t, &self.ours, &self.theirs, &self.manifests)
+    }
+}
+
+/// Whether this value of `YONK_REPLAY` turns replay off, as in the driver.
+fn replay_disabled(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        let v = v.trim().to_ascii_lowercase();
+        ["0", "false", "off", "no"].contains(&v.as_str())
+    })
+}
+
+/// A `package.json`: its path, and its text in the base, ours, theirs and
+/// the merge (empty where it is absent).
+type Manifest = (String, [String; 4]);
+
+/// What the driver knows of the merge beyond the file it merges: what the
+/// files merged so far leave for the files merged after them (its cross-file
+/// record, `merge_cmd::cross_file_links`, in memory), the merge's
+/// `package.json` files, and the refactors to replay.
 struct Links {
+    /// The merge base, ours and theirs.
+    commits: [String; 3],
+    /// The manifests that govern the scripts of a directory, once read;
+    /// `None` when they can't be read.
+    manifests: BTreeMap<String, Option<Vec<Manifest>>>,
     log: RunLog,
     /// `merge.conflictStyle`, once read.
     style: Option<ConflictStyle>,
+    /// The recorded refactors, if the driver would replay any.
+    replay: Option<Replay>,
 }
 
 impl Links {
+    fn new(commits: [&str; 3]) -> Links {
+        Links {
+            commits: commits.map(str::to_owned),
+            manifests: BTreeMap::new(),
+            log: RunLog::default(),
+            style: None,
+            replay: None,
+        }
+    }
+
+    /// Apply the driver's npm dependency check
+    /// (`merge_cmd::npm_dependency_breaks`) to the merge of `path`
+    /// (`versions`: base, ours, theirs): a clean merge that keeps a side's new
+    /// import of a package the merged `package.json` files no longer declare
+    /// gets the import put in a conflict. True when it did. What can't be
+    /// checked gets git's line merge in place of a clean entity merge.
+    fn npm_breaks(
+        &mut self,
+        repo: &Path,
+        path: &str,
+        versions: [&str; 3],
+        report: &mut MergeReport,
+        opts: &MergeOptions,
+    ) -> bool {
+        let [base, ours, theirs] = versions;
+        if report.outcome.conflicts() > 0
+            || !npm_deps::may_add_package_import(path, base, ours, theirs)
+        {
+            return false;
+        }
+        let commits = &self.commits;
+        let manifests = self
+            .manifests
+            .entry(parent(path).to_owned())
+            .or_insert_with(|| read_manifests(repo, path, commits).ok());
+        let found = manifests.as_ref().and_then(|manifests| {
+            let files: Vec<FileVersions> = manifests
+                .iter()
+                .map(|(path, [base, ours, theirs, merged])| FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                })
+                .collect();
+            let script = FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged: report.outcome.text(),
+            };
+            npm_deps::script_missing_imports(&script, &files)
+        });
+        let Some(found) = found else {
+            if matches!(report.strategy, MergeStrategy::Entity) {
+                *report = git_line_report(versions, opts);
+            }
+            return false;
+        };
+        if found.is_empty() {
+            return false;
+        }
+        let style = *self.style.get_or_insert_with(|| conflict_style(repo));
+        let (merged, blocks) =
+            npm_deps::conflict_imports(report.outcome.text(), &found, style, opts.line.marker_size);
+        report.outcome = MergeOutcome::Conflict {
+            merged,
+            conflicts: blocks.max(1),
+        };
+        true
+    }
+
     /// Apply the driver's cross-file rule to the merge of `path` (`versions`:
     /// base, ours, theirs). A conflicted file records its conflicted entities.
     /// A clean one whose new code uses a recorded entity gets git's conflict,
-    /// if git has one, and records nothing.
+    /// if git has one, and records nothing. `npm`: [`Links::npm_breaks`] made
+    /// the conflict.
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
         repo: &Path,
@@ -1063,12 +1396,13 @@ impl Links {
         report: &mut MergeReport,
         trace: &Trace,
         opts: &MergeOptions,
+        npm: bool,
     ) {
         if !crossfile_conflicts::is_code_path(path) {
             return;
         }
         if report.outcome.conflicts() > 0 {
-            let names = self.conflicted_names(repo, path, versions, report, trace, opts);
+            let names = self.conflicted_names(repo, path, versions, report, trace, opts, npm);
             let names = names.into_iter().map(|name| (path.to_owned(), name));
             self.log.conflicts.extend(names);
             return;
@@ -1089,7 +1423,9 @@ impl Links {
 
     /// The entities a conflicted merge names for later files, as the driver
     /// names them (`merge_cmd::conflicted_names`). After a line merge they
-    /// come from the conflict blocks, whose extent depends on the style.
+    /// come from the conflict blocks, whose extent depends on the style. The
+    /// blocks of an `npm` conflict are in the report only, already styled.
+    #[allow(clippy::too_many_arguments)]
     fn conflicted_names(
         &mut self,
         repo: &Path,
@@ -1098,12 +1434,13 @@ impl Links {
         report: &MergeReport,
         trace: &Trace,
         opts: &MergeOptions,
+        npm: bool,
     ) -> Vec<String> {
         if !matches!(report.strategy, MergeStrategy::Line(_)) {
             return merge_cmd::conflicted_names(report, trace, None);
         }
         let style = *self.style.get_or_insert_with(|| conflict_style(repo));
-        let styled = (style != ConflictStyle::Merge).then(|| {
+        let styled = (style != ConflictStyle::Merge && !npm).then(|| {
             let line = line::MergeOptions { style, ..opts.line };
             line::merge_lines_with_options(base, ours, theirs, &Default::default(), &line).text
         });
@@ -1120,6 +1457,114 @@ impl Links {
     }
 }
 
+/// git's line merge, for a file the npm check can't decide
+/// (`merge_cmd::git_line_report`).
+fn git_line_report([base, ours, theirs]: [&str; 3], opts: &MergeOptions) -> MergeReport {
+    let line::LineMerge { text, conflicts } =
+        line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line);
+    MergeReport {
+        outcome: if conflicts == 0 {
+            MergeOutcome::Clean(text)
+        } else {
+            MergeOutcome::Conflict {
+                merged: text,
+                conflicts,
+            }
+        },
+        strategy: MergeStrategy::Line(FallbackReason::Ambiguous),
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(conflicts),
+        breaks: 0,
+        refused_clean: false,
+        config_clash: None,
+        config_break: None,
+    }
+}
+
+/// The `package.json` files that govern the script at `path`: those above it
+/// and the members of their workspaces, read from `commits` as the driver
+/// reads them for a `git merge` (`merge_cmd::read_manifests`).
+fn read_manifests(repo: &Path, path: &str, commits: &[String; 3]) -> Result<Vec<Manifest>> {
+    let mut out = manifest_batch(repo, npm_deps::manifest_paths(path), commits)?;
+    let roots: Vec<(&str, npm_deps::Workspace)> = out
+        .iter()
+        .flat_map(|(path, [base, ours, theirs, _])| {
+            [base, ours, theirs]
+                .into_iter()
+                .filter_map(|text| npm_deps::Workspace::from_manifest(text))
+                .map(|workspace| (path.as_str(), workspace))
+        })
+        .collect();
+    if roots.is_empty() {
+        return Ok(out);
+    }
+    let mut members = BTreeSet::new();
+    for commit in commits {
+        for path in crate::gitread::package_manifests(repo, commit)? {
+            if !out.iter().any(|(p, _)| *p == path)
+                && roots.iter().any(|(root, w)| w.includes(root, &path))
+            {
+                members.insert(path);
+            }
+        }
+    }
+    if !members.is_empty() {
+        out.extend(manifest_batch(
+            repo,
+            members.into_iter().collect(),
+            commits,
+        )?);
+    }
+    Ok(out)
+}
+
+/// The manifests at `paths` in one `git cat-file --batch`; one absent from
+/// all three commits is left out.
+fn manifest_batch(repo: &Path, paths: Vec<String>, commits: &[String; 3]) -> Result<Vec<Manifest>> {
+    // The driver gives up on such a path, so its answer is the one to match.
+    if paths.iter().any(|p| p.contains(char::is_whitespace)) {
+        bail!("a path git cat-file cannot name");
+    }
+    let specs: Vec<String> = paths
+        .iter()
+        .flat_map(|p| commits.each_ref().map(|commit| format!("{commit}:{p}")))
+        .collect();
+    let ids: Vec<&str> = specs.iter().map(String::as_str).collect();
+    let blobs = cat_blobs(repo, &ids)?;
+    let mut out = Vec::new();
+    for (path, specs) in paths.into_iter().zip(specs.chunks_exact(3)) {
+        let text = |i: usize| blobs.get(specs[i].as_str()).cloned().flatten();
+        let versions = [text(0), text(1), text(2)];
+        if versions.iter().all(Option::is_none) {
+            continue;
+        }
+        let [base, ours, theirs] = versions.map(Option::unwrap_or_default);
+        let merged = merged_manifest(&base, &ours, &theirs);
+        out.push((path, [base, ours, theirs, merged]));
+    }
+    Ok(out)
+}
+
+/// A `package.json` as the driver's npm check merges it
+/// (`merge_cmd::merged_manifest`, default options included); markers when it
+/// conflicts, and `npm_deps` then takes its packages as unknown.
+fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
+    if ours == theirs || base == theirs {
+        return ours.to_owned();
+    }
+    if base == ours {
+        return theirs.to_owned();
+    }
+    let opts = MergeOptions::default();
+    match yonk_core::merge_files(Path::new("package.json"), base, ours, theirs, &opts) {
+        Ok(outcome) => outcome.text().to_owned(),
+        Err(_) => {
+            line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line).text
+        }
+    }
+}
+
 /// `merge.conflictStyle` in `repo`; unset or unknown means git's default.
 fn conflict_style(repo: &Path) -> ConflictStyle {
     git_config(repo, "merge.conflictStyle")
@@ -1130,7 +1575,8 @@ fn conflict_style(repo: &Path) -> ConflictStyle {
 /// One file changed on both sides; blob ids `None` = absent on that side.
 /// `into` is the commit merged into, whose past merges set a changelog's
 /// side order as they would for the driver there. `links` holds the conflicts
-/// of the files merged before this one.
+/// of the files merged before this one, the merge's commits and the refactors
+/// to replay.
 #[allow(clippy::too_many_arguments)]
 fn preview_file(
     repo: &Path,
@@ -1187,10 +1633,30 @@ fn preview_file(
     };
     let file = Path::new(path);
     let opts = merge_options();
-    let (mut report, trace) = merge_driver(repo, into, file, bt, ot, tt, &opts);
-    links.apply(repo, path, [bt, ot, tt], &mut report, &trace, &opts);
-    let git_conflicts = line_conflicts(&report, bt, ot, tt, &opts);
+    // As in `merge_cmd::run`: replay, merge, npm check, link rule, all on the
+    // same versions.
+    let original = [bt, ot, tt];
+    let prepared = links
+        .replay
+        .as_ref()
+        .and_then(|r| r.prepare(path, bt, ot, tt));
+    let versions = prepared
+        .as_ref()
+        .map_or(original, |p| [&p.base, &p.ours, &p.theirs]);
+    let replayed = prepared.is_some();
+    let [vb, vo, vt] = versions;
+    let (mut report, trace) = merge_driver(repo, into, file, vb, vo, vt, &opts);
+    let npm = links.npm_breaks(repo, path, versions, &mut report, &opts);
+    links.apply(repo, path, versions, &mut report, &trace, &opts, npm);
+    let git_conflicts = if replayed {
+        // The report's own count is of the rewritten versions.
+        line::merge_lines_with_options(bt, ot, tt, &Default::default(), &opts.line).conflicts
+    } else {
+        line_conflicts(&report, bt, ot, tt, &opts)
+    };
     let strategy = match report.strategy {
+        // Only the replay made two versions equal; the sides differ.
+        MergeStrategy::Trivial if replayed => "entity",
         MergeStrategy::Trivial => "trivial",
         MergeStrategy::Entity if report.entities.is_none() => "structured",
         MergeStrategy::Entity | MergeStrategy::GitIdentical => "entity",
@@ -1202,7 +1668,7 @@ fn preview_file(
             false,
             strategy,
             (*conflicts).max(1),
-            conflicted_entities(file, bt, ot, tt, &opts),
+            conflicted_entities(file, versions, &opts),
             git_conflicts > 0,
         ),
     }
@@ -1281,7 +1747,7 @@ fn merge_driver(
 /// those that both sides changed differently and whose own three versions
 /// don't merge cleanly. Empty when the language has no entity parser or a
 /// version fails to parse.
-fn conflicted_entities(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> Vec<String> {
+fn conflicted_entities(path: &Path, [b, o, t]: [&str; 3], opts: &MergeOptions) -> Vec<String> {
     let Some(lang) = Language::from_path(path) else {
         return Vec::new();
     };
@@ -1375,15 +1841,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_submodule_is_no_file_or_directory() {
+        let id = "a".repeat(40);
+        for (line, want) in [
+            (format!("{id} blob 12"), false),
+            (format!("{id} tree 34"), false),
+            (format!("{id} commit 56"), true),
+            (format!("{id} submodule"), true),
+            (format!("{id}:some dir/x missing"), true),
+        ] {
+            assert_eq!(absent(&line), want, "{line}");
+        }
+    }
+
+    #[test]
     fn names_the_conflicted_entity_only() {
         let base = "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\n";
         let ours = "function a() {\n  return 10;\n}\n\nfunction b() {\n  return 20;\n}\n";
         let theirs = "function a() {\n  return 11;\n}\n\nfunction b() {\n  return 2;\n}\n";
         let names = conflicted_entities(
             Path::new("x.ts"),
-            base,
-            ours,
-            theirs,
+            [base, ours, theirs],
             &MergeOptions::default(),
         );
         assert_eq!(names, vec!["a".to_string()]);
@@ -1406,6 +1884,7 @@ mod tests {
         const F: Option<&str> = Some("100644");
         const X: Option<&str> = Some("100755");
         const L: Option<&str> = Some(SYMLINK);
+        const S: Option<&str> = Some(SUBMODULE);
         // (base, ours, theirs, merged mode, distinct types)
         let cases = [
             (F, F, F, F, false),
@@ -1438,6 +1917,19 @@ mod tests {
             (L, F, F, F, false),
             (L, F, X, None, false),
             (L, X, F, None, false),
+            // A submodule is a third type.
+            (F, S, F, None, true),
+            (F, X, S, None, true),
+            (S, S, F, None, true),
+            (S, L, S, None, true),
+            (None, S, L, None, true),
+            (None, L, S, None, true),
+            (S, S, S, S, false),
+            (F, S, S, S, false),
+            (None, S, S, S, false),
+            (F, S, None, S, false),
+            (S, F, F, F, false),
+            (S, F, X, None, false),
         ];
         for (b, o, t, merged, distinct) in cases {
             let modes: Modes = [b, o, t].map(|m| m.map(str::to_string));
@@ -1448,8 +1940,11 @@ mod tests {
 
     #[test]
     fn no_names_without_a_parser() {
-        let names =
-            conflicted_entities(Path::new("x.txt"), "a\n", "b\n", "c\n", &Default::default());
+        let names = conflicted_entities(
+            Path::new("x.txt"),
+            ["a\n", "b\n", "c\n"],
+            &Default::default(),
+        );
         assert!(names.is_empty());
     }
 
@@ -1746,12 +2241,21 @@ mod property {
         exec: bool,
         /// A symlink (mode 120000), whatever the damage and `exec` say.
         link: bool,
+        /// The function `<tag>_f0` is called `<tag>_g0` here (not in JSON).
+        renamed: bool,
+        /// Imports `left-pad` (TypeScript only).
+        imports: bool,
+        /// These exact contents instead, whatever the rest says.
+        raw: Option<String>,
     }
 
     /// On one line, so that a shrunk case is readable.
     impl std::fmt::Debug for File {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             write!(f, "{}:", self.tag)?;
+            if let Some(raw) = &self.raw {
+                return write!(f, " {raw:?}");
+            }
             for e in &self.entities {
                 let [a, b] = e.values;
                 write!(f, " {}={a},{b}", e.id)?;
@@ -1759,11 +2263,17 @@ mod property {
                     write!(f, " calls {}", tag(n))?;
                 }
             }
+            if self.imports {
+                write!(f, " imports")?;
+            }
             if self.exec {
                 write!(f, " exec")?;
             }
             if self.link {
                 write!(f, " link")?;
+            }
+            if self.renamed {
+                write!(f, " renamed")?;
             }
             self.damage.map_or(Ok(()), |d| write!(f, " {d:?}"))
         }
@@ -1783,6 +2293,17 @@ mod property {
                 damage: None,
                 exec: false,
                 link: false,
+                renamed: false,
+                imports: false,
+                raw: None,
+            }
+        }
+
+        /// A file with these contents, its path as its tag.
+        fn raw(path: &str, text: &str) -> File {
+            File {
+                raw: Some(text.to_string()),
+                ..File::new(path.to_string(), 0, 0, 0)
             }
         }
 
@@ -1796,6 +2317,9 @@ mod property {
 
         /// The file's bytes, for a symlink its target: never empty.
         fn render(&self) -> Vec<u8> {
+            if let Some(raw) = &self.raw {
+                return raw.clone().into_bytes();
+            }
             let t = &self.tag;
             if self.link {
                 let v = self.entities.first().map_or(0, |e| e.values[0]);
@@ -1803,15 +2327,19 @@ mod property {
             }
             let one = |e: &Entity| {
                 let (i, [a, b]) = (e.id, e.values);
+                let first = |here: bool| if here && self.renamed { "g" } else { "f" };
+                let d = first(i == 0);
                 let call = |indent: &str, end: &str| {
                     e.calls.map_or(String::new(), |n| {
-                        format!("{indent}{}_f0({t}_x){end}\n", tag(n))
+                        let callee = tag(n);
+                        let c = first(callee == *t);
+                        format!("{indent}{callee}_{c}0({t}_x){end}\n")
                     })
                 };
                 let (ts, py) = (call("  ", ";"), call("    ", ""));
                 match self.ext {
                     "ts" => format!(
-                        "export function {t}_f{i}({t}_x: number): number {{ // {t}\n  \
+                        "export function {t}_{d}{i}({t}_x: number): number {{ // {t}\n  \
                          const {t}_a{i} = {t}_x + {a};\n  \
                          const {t}_m{i} = {t}_a{i} * 2;\n  \
                          const {t}_n{i} = {t}_m{i} - {t}_x;\n  \
@@ -1819,7 +2347,7 @@ mod property {
                          return {t}_b{i};\n}} // {t}_f{i}\n"
                     ),
                     "py" => format!(
-                        "def {t}_f{i}({t}_x):\n    \
+                        "def {t}_{d}{i}({t}_x):\n    \
                          {t}_a{i} = {t}_x + {a}\n    \
                          {t}_m{i} = {t}_a{i} * 2\n    \
                          {t}_n{i} = {t}_m{i} - {t}_x\n    \
@@ -1840,6 +2368,12 @@ mod property {
                 "json" => format!("{{\n{}\n}}\n", parts.join(",\n")),
                 // A file whose entities are all deleted still has this line.
                 "py" => format!("# {t}\n{}", parts.join("\n")),
+                _ if self.imports => {
+                    format!(
+                        "// {t}\nimport {t}_p from 'left-pad';\n{}",
+                        parts.join("\n")
+                    )
+                }
                 _ => format!("// {t}\n{}", parts.join("\n")),
             };
             match self.damage {
@@ -1914,6 +2448,14 @@ mod property {
         Damage {
             f: usize,
             damage: Damage,
+        },
+        /// Rename the first function, `<tag>_f0`, and its callers in the file.
+        RenameFn {
+            f: usize,
+        },
+        /// Import `left-pad`.
+        Import {
+            f: usize,
         },
     }
 
@@ -2032,7 +2574,9 @@ mod property {
                     }
                 }
             }
+            Op::Import { f } => edit(tree, f, &|file| file.imports = true),
             Op::Damage { f, damage } => edit(tree, f, &|file| file.damage = Some(damage)),
+            Op::RenameFn { f } => edit(tree, f, &|file| file.renamed = file.ext != "json"),
         }
     }
 
@@ -2043,7 +2587,27 @@ mod property {
         sides: [Tree; 2],
         /// `merge.directoryRenames`.
         mode: &'static str,
+        /// `merge.conflictStyle`.
+        style: &'static str,
+        /// The `Yonk-Refactor:` lines of each side's commit.
+        trailers: [Vec<String>; 2],
     }
+
+    /// The trailer for [`Op::RenameFn`] on the base's file `path`.
+    fn rename_trailer(path: &str, tag: &str, to: &str) -> String {
+        refactor::trailer::format(&refactor::Op::Rename {
+            file: path.to_string(),
+            symbol: format!("{tag}_f0"),
+            to: format!("{tag}_{to}0"),
+            via: Vec::new(),
+        })
+    }
+
+    /// The root `package.json`, with and without `left-pad`.
+    const PACKAGE: &str = "package.json";
+    const WITH_PAD: &str = "{\n  \"dependencies\": {\n    \"left-pad\": \"1.0.0\",\n    \
+                            \"zod\": \"3.0.0\"\n  }\n}\n";
+    const WITHOUT_PAD: &str = "{\n  \"dependencies\": {\n    \"zod\": \"3.0.0\"\n  }\n}\n";
 
     /// A file, and one that needs a directory at the same path.
     const CLASH: &str = "clash.ts";
@@ -2069,6 +2633,14 @@ mod property {
         // One side first turns `f` into a symlink, the other changes its mode:
         // (f, whether ours has the symlink).
         let types = (0..4usize, any::<bool>());
+        // One side first renames the first function of `f` with a trailer, the
+        // other adds a caller of it or edits it:
+        // (f, whether ours renames, whether the other adds a caller).
+        let refactor = (0..4usize, any::<bool>(), any::<bool>());
+        // One side first imports `left-pad` in `f`; the other removes it from
+        // `package.json` and edits another function of `f`: (f, whether ours
+        // imports it).
+        let npm = (0..4usize, any::<bool>());
         (
             prop::collection::vec(file, 4..=MAX_FILES),
             prop::option::weighted(0.15, meet),
@@ -2078,9 +2650,57 @@ mod property {
             prop::sample::select(&["conflict", "true", "false"][..]),
             prop::option::weighted(0.15, clash),
             prop::option::weighted(0.1, types),
+            prop::option::weighted(0.2, npm),
+            prop::option::weighted(0.2, refactor),
         )
             .prop_map(
-                |(files, meet, link, mut ours, mut theirs, mode, clash, types)| {
+                |(
+                    mut files,
+                    meet,
+                    link,
+                    mut ours,
+                    mut theirs,
+                    mode,
+                    clash,
+                    types,
+                    npm,
+                    refactor,
+                )| {
+                    if let Some((f, _)) = npm {
+                        files[f].1 = 0;
+                    }
+                    let mut trailers: [Vec<String>; 2] = Default::default();
+                    if let Some((f, ours_renames, caller)) = refactor {
+                        let other = if caller {
+                            Op::AddEntity {
+                                f,
+                                id: 30,
+                                v: 1,
+                                at: usize::MAX,
+                                calls: Some(f),
+                            }
+                        } else {
+                            Op::Edit {
+                                f,
+                                e: 0,
+                                slot: 1,
+                                v: 5,
+                            }
+                        };
+                        let mut ops = [Op::RenameFn { f }, other];
+                        if !ours_renames {
+                            ops.reverse();
+                        }
+                        let [o, t] = ops;
+                        ours.insert(0, o);
+                        theirs.insert(0, t);
+                        let (dir, ext) = (files[f].0, EXTS[files[f].1]);
+                        if ext != "json" {
+                            let path = format!("{}/{}.{ext}", DIRS[dir], tag(f));
+                            let line = rename_trailer(&path, &tag(f), "g");
+                            trailers[usize::from(!ours_renames)].push(line);
+                        }
+                    }
                     if let Some((f, next)) = link {
                         for (n, ops) in (1..).zip([&mut ours, &mut theirs]) {
                             let edit = Op::Edit {
@@ -2125,6 +2745,21 @@ mod property {
                         ours.insert(0, o);
                         theirs.insert(0, t);
                     }
+                    if let Some((f, ours_imports)) = npm {
+                        let edit = Op::Edit {
+                            f,
+                            e: 1,
+                            slot: 0,
+                            v: 1,
+                        };
+                        let mut ops = [Op::Import { f }, edit];
+                        if !ours_imports {
+                            ops.reverse();
+                        }
+                        let [o, t] = ops;
+                        ours.insert(0, o);
+                        theirs.insert(0, t);
+                    }
                     let mut base = Tree::new();
                     for (n, (dir, ext, len, damage, exec)) in files.into_iter().enumerate() {
                         let mut file = File::new(tag(n), ext, len, 0);
@@ -2151,7 +2786,24 @@ mod property {
                         };
                         tree.insert(path.to_string(), File::new(tag.to_string(), 0, 3, v));
                     }
-                    let mut case = Case { base, sides, mode };
+                    if let Some((_, ours_imports)) = npm {
+                        let [ours, theirs] = &mut sides;
+                        for (tree, with) in [
+                            (&mut base, true),
+                            (ours, ours_imports),
+                            (theirs, !ours_imports),
+                        ] {
+                            let text = if with { WITH_PAD } else { WITHOUT_PAD };
+                            tree.insert(PACKAGE.to_string(), File::raw(PACKAGE, text));
+                        }
+                    }
+                    let mut case = Case {
+                        base,
+                        sides,
+                        mode,
+                        style: "merge",
+                        trailers,
+                    };
                     case.unlink_collisions();
                     case.clash_collisions();
                     if case.moves_back() {
@@ -2305,10 +2957,34 @@ mod property {
         out.stdout
     }
 
-    /// A repository with the case's three commits, `main` checked out, the
-    /// driver installed and one untracked file. The commits come from one
-    /// `git fast-import`, much faster than add and commit.
+    /// A commit's files: path, mode and contents.
+    type Files = Vec<(String, &'static str, Vec<u8>)>;
+
+    /// The case's repository, see [`repository`].
     fn build(case: &Case) -> TempDir {
+        let files = |tree: &Tree| -> Files {
+            let file = |(p, f): (&String, &File)| (p.clone(), f.mode(), f.render());
+            tree.iter().map(file).collect()
+        };
+        let [ours, theirs] = &case.sides;
+        repository(
+            case.mode,
+            case.style,
+            [&case.base, ours, theirs].map(files),
+            &case.trailers,
+        )
+    }
+
+    /// A repository with three commits (`base`, and `main` and `feature` on
+    /// top of it), `main` checked out, the driver installed and one untracked
+    /// file. The commits come from one `git fast-import`, much faster than add
+    /// and commit.
+    fn repository(
+        mode: &str,
+        style: &str,
+        trees: [Files; 3],
+        trailers: &[Vec<String>; 2],
+    ) -> TempDir {
         let tmp = TempDir::new();
         let dir = &tmp.0;
         git_ok(dir, &["init", "-q", "-b", "main", "--template="], b"");
@@ -2316,11 +2992,12 @@ mod property {
         let config = format!(
             "[user]\n\tname = T\n\temail = t@example.com\n\
              [core]\n\tautocrlf = false\n\
-             [merge]\n\tdirectoryRenames = {}\n\
+             [merge]\n\tdirectoryRenames = {}\n\tconflictStyle = {}\n\
              [merge \"yonk\"]\n\tname = Yonk\n\tdriver = \"YONK_SHIM_L=%L YONK_SHIM_O=%O \
              YONK_SHIM_A=%A YONK_SHIM_B=%B YONK_SHIM_P=%P '{}' --exact \
              preview::property::driver_shim --nocapture\"\n",
-            case.mode,
+            mode,
+            style,
             exe.display()
         );
         let git_dir = dir.join(".git");
@@ -2332,22 +3009,23 @@ mod property {
         std::fs::write(git_dir.join("info/attributes"), attributes).unwrap();
 
         let mut stream = Vec::new();
-        let [ours, theirs] = &case.sides;
         let commits = [
-            ("base", "", &case.base),
-            ("main", "from refs/heads/base\n", ours),
-            ("feature", "from refs/heads/base\n", theirs),
+            ("base", "", &[][..]),
+            ("main", "from refs/heads/base\n", &trailers[0][..]),
+            ("feature", "from refs/heads/base\n", &trailers[1][..]),
         ];
-        for (name, from, tree) in commits {
+        for ((name, from, trailers), tree) in commits.into_iter().zip(trees) {
+            let mut message = name.to_string();
+            if !trailers.is_empty() {
+                message = format!("{name}\n\n{}\n", trailers.join("\n"));
+            }
             let head = format!(
                 "commit refs/heads/{name}\ncommitter T <t@example.com> 1700000000 +0000\n\
-                 data {}\n{name}\n{from}deleteall\n",
-                name.len()
+                 data {}\n{message}\n{from}deleteall\n",
+                message.len()
             );
             stream.extend_from_slice(head.as_bytes());
-            for (path, file) in tree {
-                let bytes = file.render();
-                let mode = file.mode();
+            for (path, mode, bytes) in tree {
                 let head = format!("M {mode} inline {path}\ndata {}\n", bytes.len());
                 stream.extend_from_slice(head.as_bytes());
                 stream.extend_from_slice(&bytes);
@@ -2461,7 +3139,12 @@ mod property {
         let [ours, theirs] = &case.sides;
         let [b, o, t] = [&case.base, ours, theirs].map(|tree| case.find(tree, f));
         let bytes = |f: Option<&File>| f.map(File::render);
+        let replay = Replay::read(dir, "base", "main", "feature");
         let merge = |path: &str, b: &str, o: &str, t: &str| {
+            let p = replay.as_ref().and_then(|r| r.prepare(path, b, o, t));
+            let [b, o, t] = p
+                .as_ref()
+                .map_or([b, o, t], |p| [&p.base, &p.ours, &p.theirs]);
             let (r, _) = merge_driver(dir, "main", Path::new(path), b, o, t, &merge_options());
             match r.outcome {
                 MergeOutcome::Clean(text) => text,
@@ -2503,7 +3186,7 @@ mod property {
     }
 
     /// The names and counters of what [`predicts_git_merge`] must reach.
-    const REACH: [&str; 19] = [
+    const REACH: [&str; 21] = [
         "clean entity merge",
         "clean line or structured merge",
         "content conflict",
@@ -2523,12 +3206,14 @@ mod property {
         "kept for a cross-file link",
         "file against directory",
         "distinct types",
+        "npm dependency break",
+        "replayed a refactor",
     ];
 
     /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
     /// seed gives.
     const LEAST: [u32; REACH.len()] = [
-        35, 33, 38, 39, 66, 15, 3, 5, 80, 26, 18, 12, 15, 78, 3, 7, 1, 6, 27,
+        43, 26, 61, 41, 62, 7, 4, 5, 90, 30, 20, 12, 15, 96, 5, 6, 4, 3, 23, 14, 4,
     ];
 
     /// The same for [`never_panics_on_garbage`], in 256 cases.
@@ -2630,6 +3315,8 @@ mod property {
             stderr.contains(": kept git's conflict: its new code uses"),
             stdout.contains("CONFLICT (file/directory)"),
             stdout.contains("CONFLICT (distinct types)"),
+            stderr.contains("the import is left in conflict"),
+            stderr.contains("replayed recorded refactor"),
         ];
         for (count, yes) in seen.iter().zip(reached) {
             count.set(count.get() + u32::from(yes));
@@ -2988,7 +3675,13 @@ mod property {
         for (name, mode, base, ours, theirs, want) in cases {
             let sides = [tree(ours), tree(theirs)];
             let base = tree(base);
-            let case = Case { base, sides, mode };
+            let case = Case {
+                base,
+                sides,
+                mode,
+                style: "merge",
+                trailers: Default::default(),
+            };
             let report =
                 check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let got: Vec<_> = report
@@ -3000,6 +3693,611 @@ mod property {
                 })
                 .collect();
             assert_eq!(got, want, "{name}: {report:#?}");
+        }
+    }
+
+    /// Two files at one path leave a conflict that a file merged later uses:
+    /// git runs the driver on the two, and the later file is linked to it.
+    #[test]
+    fn links_to_two_files_at_one_path() {
+        let file = |n, change: &dyn Fn(&mut File)| {
+            let mut file = File::new(tag(n), 0, 3, 0);
+            change(&mut file);
+            file
+        };
+        let caller = |id| {
+            file(2, &|f| {
+                f.entities.push(Entity {
+                    id,
+                    values: [id, id],
+                    calls: Some(1),
+                });
+            })
+        };
+        let tree = |files: [(&str, File); 2]| Tree::from(files.map(|(p, f)| (p.to_string(), f)));
+        let renamed = file(1, &|f| f.entities[0].values[0] = 1);
+        // Too short to be a rename: git sees a deleted and an added file.
+        let added = file(1, &|f| {
+            f.entities[0].values[0] = 2;
+            f.damage = Some(Damage::Cut(33));
+        });
+        let base = tree([
+            ("src/base1.ts", file(1, &|_| ())),
+            ("src/base2.ts", file(2, &|_| ())),
+        ]);
+        let mut sides = [
+            tree([("src/one.ts", renamed), ("src/base2.ts", caller(21))]),
+            tree([("src/one.ts", added), ("src/base2.ts", caller(22))]),
+        ];
+        for name in ["ours renames", "theirs renames"] {
+            let case = Case {
+                base: base.clone(),
+                sides: sides.clone(),
+                mode: "false",
+                style: "merge",
+                trailers: Default::default(),
+            };
+            let report =
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let f = report.files.iter().find(|f| f.path == "src/base2.ts");
+            let f = f.unwrap_or_else(|| panic!("{name}: {report:#?}"));
+            assert_eq!((f.outcome, f.strategy), ("conflict", "line"), "{name}");
+            sides.reverse();
+        }
+    }
+
+    // ---- Refactor replay ------------------------------------------------
+
+    fn merge_feature(dir: &Path) -> Output {
+        run_git(dir, &["merge", "--no-commit", "--no-ff", "feature"], b"")
+    }
+
+    /// One side renames a function and records it (bead yonk-widh1).
+    #[test]
+    fn replay_regressions() {
+        const PATH: &str = "src/base0.ts";
+        let file = |change: &dyn Fn(&mut File)| {
+            let mut file = File::new(tag(0), 0, 3, 0);
+            change(&mut file);
+            file
+        };
+        let caller = |file: &mut File| {
+            file.entities.push(Entity {
+                id: 30,
+                values: [1, 1],
+                calls: Some(0),
+            });
+        };
+        let edited = |file: &mut File| file.entities[0].values[1] = 5;
+        let same = file(&|_| ());
+        let renamed = file(&|f| f.renamed = true);
+        let calls = file(&caller);
+        let edits = file(&edited);
+        // Renamed to `base0_f9`, the name of an entity with that id.
+        let other_name = file(&|f| f.entities[0].id = 9);
+        // Defines the new name already, and calls the old one.
+        let taken = file(&|f| {
+            f.entities[1].id = 9;
+            caller(f);
+        });
+        let calls_renamed = file(&|f| {
+            f.renamed = true;
+            caller(f);
+        });
+        let edits_renamed = file(&|f| {
+            f.renamed = true;
+            edited(f);
+        });
+        let to_g = || vec![rename_trailer(PATH, "base0", "g")];
+        let to_f9 = || {
+            vec![refactor::trailer::format(&refactor::Op::Rename {
+                file: PATH.to_string(),
+                symbol: "base0_f0".to_string(),
+                to: "base0_f9".to_string(),
+                via: Vec::new(),
+            })]
+        };
+        // (name, ours, theirs, their trailers, the merged file if clean)
+        type Row<'a> = (
+            &'a str,
+            &'a File,
+            &'a File,
+            [Vec<String>; 2],
+            Option<&'a File>,
+        );
+        let cases: [Row; 8] = [
+            (
+                "theirs renames, ours adds a caller",
+                &calls,
+                &renamed,
+                [vec![], to_g()],
+                Some(&calls_renamed),
+            ),
+            (
+                "ours renames, theirs adds a caller",
+                &renamed,
+                &calls,
+                [to_g(), vec![]],
+                Some(&calls_renamed),
+            ),
+            (
+                "theirs renames, ours edits the body",
+                &edits,
+                &renamed,
+                [vec![], to_g()],
+                Some(&edits_renamed),
+            ),
+            (
+                "ours renames, theirs edits the body",
+                &renamed,
+                &edits,
+                [to_g(), vec![]],
+                Some(&edits_renamed),
+            ),
+            (
+                "both rename it, differently",
+                &other_name,
+                &renamed,
+                [to_f9(), to_g()],
+                None,
+            ),
+            (
+                "ours already has the new name, so the replay refuses",
+                &taken,
+                &other_name,
+                [vec![], to_f9()],
+                None,
+            ),
+            (
+                "a rename without a trailer, ours adds a caller",
+                &calls,
+                &renamed,
+                Default::default(),
+                None,
+            ),
+            (
+                "a trailer for another file",
+                &calls,
+                &renamed,
+                [vec![], vec![rename_trailer("src/x.ts", "base0", "g")]],
+                None,
+            ),
+        ];
+        for (name, ours, theirs, trailers, want) in cases {
+            let tree = |f: &File| Tree::from([(PATH.to_string(), f.clone())]);
+            let case = Case {
+                base: tree(&same),
+                sides: [tree(ours), tree(theirs)],
+                mode: "conflict",
+                style: "merge",
+                trailers,
+            };
+            let report =
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(report.clean, want.is_some(), "{name}: {report:#?}");
+            let [f] = &report.files[..] else {
+                panic!("{name}: {report:#?}");
+            };
+            if let Some(want) = want {
+                assert_eq!(f.strategy, "entity", "{name}");
+                let tmp = build(&case);
+                assert!(merge_feature(&tmp.0).status.success(), "{name}");
+                let got = String::from_utf8(read_file(&tmp.0.join(PATH)).unwrap()).unwrap();
+                assert_eq!(got, String::from_utf8(want.render()).unwrap(), "{name}");
+            }
+            // Without the driver, git merges the versions as committed.
+            let tmp = build(&case);
+            std::fs::remove_file(tmp.0.join(".git/info/attributes")).unwrap();
+            let clean = merge_feature(&tmp.0).status.success();
+            assert_eq!(f.git_would_conflict, !clean, "{name}: {report:#?}");
+        }
+    }
+
+    /// A repository of plain files; `side` (0 `main`, 1 `feature`) renames `foo`
+    /// of `src/lib.ts` to `bar` with a trailer.
+    fn renamed_foo(trees: [&[(&str, &str)]; 3], side: usize) -> TempDir {
+        let files = |files: &[(&str, &str)]| -> Files {
+            let file = |&(path, text): &(&str, &str)| (path.to_string(), "100644", text.into());
+            files.iter().map(file).collect()
+        };
+        let trailer = refactor::trailer::format(&refactor::Op::Rename {
+            file: "src/lib.ts".to_string(),
+            symbol: "foo".to_string(),
+            to: "bar".to_string(),
+            via: Vec::new(),
+        });
+        let mut trailers: [Vec<String>; 2] = Default::default();
+        trailers[side].push(trailer);
+        repository("conflict", "merge", trees.map(files), &trailers)
+    }
+
+    const LIB: &str = "export function foo(x: number) {\n  return x;\n}\n";
+    const LIB_BAR: &str = "export function bar(x: number) {\n  return x;\n}\n";
+
+    #[test]
+    fn replays_onto_an_importer() {
+        let app = "import { foo } from './lib';\n\nexport function a() {\n  return foo(1);\n}\n";
+        let more = format!("{app}\nexport function b() {{\n  return foo(2);\n}}\n");
+        let theirs = app.replace("foo", "bar");
+        let tmp = renamed_foo(
+            [
+                &[("src/lib.ts", LIB), ("src/app.ts", app)],
+                &[("src/lib.ts", LIB), ("src/app.ts", &more)],
+                &[("src/lib.ts", LIB_BAR), ("src/app.ts", &theirs)],
+            ],
+            1,
+        );
+        let report = preview(&tmp.0, "feature", "main").unwrap();
+        assert!(report.clean, "{report:#?}");
+        assert_eq!(report.files.len(), 1, "{report:#?}");
+        assert!(merge_feature(&tmp.0).status.success());
+        let got = std::fs::read_to_string(tmp.0.join("src/app.ts")).unwrap();
+        assert_eq!(got, more.replace("foo", "bar"));
+    }
+
+    /// One side renames `foo` and may remove `left-pad` from `package.json`;
+    /// the other imports it in the same file. The npm check runs on the
+    /// replayed versions, as in the driver.
+    #[test]
+    fn replay_and_npm_check_in_one_merge() {
+        let with = "{\n  \"dependencies\": {\n    \"left-pad\": \"1.0.0\"\n  }\n}\n";
+        let without = "{\n  \"dependencies\": {}\n}\n";
+        let imports = format!(
+            "import pad from 'left-pad';\n\n{}",
+            LIB.replace("return x", "return pad(x)")
+        );
+        // (name, package.json of the renaming side, which side renames, clean)
+        let cases = [
+            ("theirs renames and removes it", without, 1, false),
+            ("theirs renames, it stays declared", with, 1, true),
+            ("ours renames and removes it", without, 0, false),
+            ("ours renames, it stays declared", with, 0, true),
+        ];
+        for (name, manifest, side, clean) in cases {
+            let base = [("package.json", with), ("src/lib.ts", LIB)];
+            let importer = [("package.json", with), ("src/lib.ts", imports.as_str())];
+            let renamer = [("package.json", manifest), ("src/lib.ts", LIB_BAR)];
+            let mut sides = [&importer[..], &renamer[..]];
+            if side == 0 {
+                sides.reverse();
+            }
+            let tmp = renamed_foo([&base, sides[0], sides[1]], side);
+            let report = preview(&tmp.0, "feature", "main").unwrap();
+            let merge = merge_feature(&tmp.0);
+            let stderr = String::from_utf8_lossy(&merge.stderr);
+            let context = format!("{name}: {report:#?}\n{stderr}");
+            assert_eq!(report.clean, merge.status.success(), "{context}");
+            assert_eq!(report.clean, clean, "{context}");
+            assert!(stderr.contains("replayed recorded refactor"), "{context}");
+            let left = stderr.contains("the import is left in conflict");
+            assert_eq!(left, !clean, "{context}");
+            let [f] = &report.files[..] else {
+                panic!("{context}");
+            };
+            // As committed, both sides changed the same lines.
+            assert!(f.git_would_conflict, "{context}");
+        }
+    }
+
+    #[test]
+    fn no_replay_with_two_merge_bases() {
+        let ours = LIB.replace("return x", "return x + 1");
+        let tmp = renamed_foo(
+            [
+                &[("src/lib.ts", LIB)],
+                &[("src/lib.ts", &ours)],
+                &[("src/lib.ts", LIB_BAR)],
+            ],
+            1,
+        );
+        let dir = &tmp.0;
+        assert!(Replay::read(dir, "base", "main", "feature").is_some());
+        // Each side merges the other's first commit, and renames again.
+        let trailer = refactor::trailer::format(&refactor::Op::Rename {
+            file: "src/lib.ts".to_string(),
+            symbol: "bar".to_string(),
+            to: "baz".to_string(),
+            via: Vec::new(),
+        });
+        let cross = |tree: &str, parents: [&str; 2]| {
+            let [p, q] = parents;
+            let message = format!("cross\n\n{trailer}\n");
+            let args = ["commit-tree", tree, "-p", p, "-p", q];
+            let id = git_ok(dir, &args, message.as_bytes());
+            String::from_utf8(id).unwrap().trim().to_string()
+        };
+        let a = cross("main^{tree}", ["main", "feature"]);
+        let b = cross("feature^{tree}", ["feature", "main"]);
+        let bases = git_ok(dir, &["merge-base", "--all", &a, &b], b"");
+        assert_eq!(bases.iter().filter(|c| **c == b'\n').count(), 2);
+        assert!(Replay::read(dir, "main", &a, &b).is_none());
+    }
+
+    #[test]
+    fn reads_the_replay_switch() {
+        for off in ["0", "false", "off", "no", " OFF\n", "False"] {
+            assert!(replay_disabled(Some(off)), "{off:?}");
+        }
+        for on in [None, Some(""), Some("1"), Some("true"), Some("00")] {
+            assert!(!replay_disabled(on), "{on:?}");
+        }
+    }
+
+    /// The driver's npm dependency check (bead yonk-vqqui): a dependency
+    /// removed from `package.json` on one side and imported on the other.
+    #[test]
+    fn npm_breaks_match_git() {
+        /// `a.ts`: an optional first line, and the value in its last function.
+        fn script(import: &str, v: u8) -> String {
+            let mut text = format!("import z from 'zod';\n{import}\n");
+            for name in ["one", "two", "three"] {
+                let v = if name == "three" { v } else { 0 };
+                text.push_str(&format!(
+                    "export function {name}(x: number): number {{\n  const y = x + 1;\n  \
+                     const w = y * 2;\n  return w + {v};\n}}\n\n"
+                ));
+            }
+            text
+        }
+        const PAD: &str = "import pad from 'left-pad';\n";
+        /// Two units on one line and a name defined twice: once a side adds a
+        /// unit, Yonk merges the file line by line.
+        const TWICE: &str = "let p1 = 1; let p2 = 2;\nexport function dup() {\n  return 1;\n}\n\
+                             export function dup() {\n  return 2;\n}\n\n";
+        type Texts = Vec<(&'static str, String)>;
+        /// Path, clean, strategy.
+        type Want = &'static [(&'static str, bool, &'static str)];
+        let with = || WITH_PAD.to_string();
+        let without = || WITHOUT_PAD.to_string();
+        const PLAIN: &str = "{\n  \"name\": \"web\"\n}\n";
+        const ROOT: &str = "{\n  \"workspaces\": [\"packages/*\"]\n}\n";
+        let lib = |name: &str| format!("{{\n  \"name\": \"{name}\"\n}}\n");
+        let bumped = || WITH_PAD.replace("3.0.0", "3.1.0");
+        let named = |name: &str, text: String| {
+            text.replacen("{\n", &format!("{{\n  \"name\": \"{name}\",\n"), 1)
+        };
+        let pad_bumped = || WITH_PAD.replace("1.0.0", "1.1.0");
+        // `load` requires `left-pad`; the value is in another function.
+        let loader = |require: bool, v: u8| {
+            let body = if require {
+                "require('left-pad')"
+            } else {
+                "null"
+            };
+            let load =
+                format!("export function load() {{\n  const p = {body};\n  return p;\n}}\n\n");
+            load + &script("", v)
+        };
+        // Each side adds a function at the end, so git conflicts; ours calls `load`.
+        let caller = |added: &str| script("", 0) + added;
+        let cases: Vec<(&str, Texts, Texts, Texts, Want)> = vec![
+            (
+                "ours imports it, theirs removes it and edits another function",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "the same with the sides swapped",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "nobody removes it",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1)), ("package.json", with())],
+                &[("a.ts", true, "entity")],
+            ),
+            (
+                "theirs doesn't touch the script, so git runs no driver",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 0)), ("package.json", without())],
+                &[],
+            ),
+            (
+                "a package.json further up still declares it",
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script("", 0)),
+                    ("web/package.json", with()),
+                ],
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script(PAD, 0)),
+                    ("web/package.json", with()),
+                ],
+                vec![
+                    ("package.json", with()),
+                    ("web/a.ts", script("", 1)),
+                    ("web/package.json", PLAIN.to_string()),
+                ],
+                &[("web/a.ts", true, "entity")],
+            ),
+            (
+                "the import is not new",
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 2)), ("package.json", with())],
+                vec![
+                    ("a.ts", script(PAD, 0) + "// end\n"),
+                    ("package.json", without()),
+                ],
+                &[("a.ts", true, "entity")],
+            ),
+            (
+                "both sides edit package.json, theirs removing it",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", bumped())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[
+                    ("a.ts", false, "entity"),
+                    ("package.json", true, "structured"),
+                ],
+            ),
+            (
+                "ours also bumps it, and the removal wins",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", pad_bumped())],
+                vec![("a.ts", script("", 1)), ("package.json", without())],
+                &[
+                    ("a.ts", false, "entity"),
+                    ("package.json", true, "structured"),
+                ],
+            ),
+            (
+                "package.json conflicts, so its packages are unknown",
+                vec![
+                    ("a.ts", script("", 0)),
+                    ("package.json", named("app", with())),
+                ],
+                vec![
+                    ("a.ts", script(PAD, 0)),
+                    ("package.json", named("mine", with())),
+                ],
+                vec![
+                    ("a.ts", script("", 1)),
+                    ("package.json", named("yours", without())),
+                ],
+                &[
+                    ("a.ts", true, "entity"),
+                    ("package.json", false, "structured"),
+                ],
+            ),
+            (
+                "theirs deletes package.json",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("a.ts", script("", 1))],
+                &[("a.ts", false, "entity")],
+            ),
+            (
+                "theirs also renames the script",
+                vec![("a.ts", script("", 0)), ("package.json", with())],
+                vec![("a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("lib/b.ts", script("", 1)), ("package.json", without())],
+                &[("lib/b.ts", false, "entity")],
+            ),
+            (
+                "a directory whose manifest the driver can't name",
+                vec![("my app/a.ts", script("", 0)), ("package.json", with())],
+                vec![("my app/a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![("my app/a.ts", script("", 1)), ("package.json", without())],
+                &[("my app/a.ts", true, "entity")],
+            ),
+            (
+                "the same where git conflicts, so git's line merge is kept",
+                vec![("my app/a.ts", script("", 0)), ("package.json", with())],
+                vec![("my app/a.ts", script(PAD, 0)), ("package.json", with())],
+                vec![
+                    ("my app/a.ts", script("import q from 'zod/q';\n", 0)),
+                    ("package.json", without()),
+                ],
+                &[("my app/a.ts", false, "line")],
+            ),
+            (
+                "a workspace member is gone",
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script("", 0)),
+                    ("packages/app/package.json", lib("app")),
+                    ("packages/pad/package.json", lib("left-pad")),
+                ],
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script(PAD, 0)),
+                    ("packages/app/package.json", lib("app")),
+                    ("packages/pad/package.json", lib("left-pad")),
+                ],
+                vec![
+                    ("package.json", ROOT.to_string()),
+                    ("packages/app/a.ts", script("", 1)),
+                    ("packages/app/package.json", lib("app")),
+                ],
+                &[("packages/app/a.ts", false, "entity")],
+            ),
+            (
+                "a function that requires it is called by another file's new code",
+                vec![
+                    ("a.ts", caller("")),
+                    ("package.json", with()),
+                    ("z.ts", loader(false, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function mine() {\n  return load();\n}\n"),
+                    ),
+                    ("package.json", with()),
+                    ("z.ts", loader(true, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function yours() {\n  return 2;\n}\n"),
+                    ),
+                    ("package.json", without()),
+                    ("z.ts", loader(false, 1)),
+                ],
+                &[("a.ts", true, "entity"), ("z.ts", false, "entity")],
+            ),
+            (
+                "the same after a line merge, which names the function",
+                vec![
+                    ("a.ts", caller("")),
+                    ("package.json", with()),
+                    ("z.ts", TWICE.to_string() + &loader(false, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function mine() {\n  return load();\n}\n"),
+                    ),
+                    ("package.json", with()),
+                    ("z.ts", TWICE.to_string() + &loader(true, 0)),
+                ],
+                vec![
+                    (
+                        "a.ts",
+                        caller("export function yours() {\n  return 2;\n}\n"),
+                    ),
+                    ("package.json", without()),
+                    (
+                        "z.ts",
+                        TWICE.to_string()
+                            + &loader(false, 1)
+                            + "export function dup() {\n  return 3;\n}\n",
+                    ),
+                ],
+                &[("a.ts", false, "line"), ("z.ts", false, "line")],
+            ),
+        ];
+        let tree = |files: Texts| -> Tree {
+            let file = |(p, text): (&str, String)| (p.to_string(), File::raw(p, &text));
+            files.into_iter().map(file).collect()
+        };
+        for (name, base, ours, theirs, want) in cases {
+            let (base, sides) = (tree(base), [tree(ours), tree(theirs)]);
+            for style in ["merge", "diff3"] {
+                let case = Case {
+                    base: base.clone(),
+                    sides: sides.clone(),
+                    mode: "conflict",
+                    style,
+                    trailers: Default::default(),
+                };
+                let report = check(&case, &Default::default())
+                    .unwrap_or_else(|e| panic!("{name} ({style}): {e}"));
+                let got: Vec<_> = report
+                    .files
+                    .iter()
+                    .map(|f| (f.path.as_str(), f.outcome == "clean", f.strategy))
+                    .collect();
+                assert_eq!(got, want, "{name} ({style}): {report:#?}");
+            }
         }
     }
 
@@ -3072,7 +4370,8 @@ mod property {
                 let path = format!("x.{}", EXTS[ext]);
                 let dir = Path::new(".");
                 let [b, o, t] = &ids;
-                let f = preview_file(dir, "HEAD", &path, b, o, t, &blobs, &mut Links::default());
+                let mut links = Links::new(["HEAD"; 3]);
+                let f = preview_file(dir, "HEAD", &path, b, o, t, &blobs, &mut links);
                 prop_assert_eq!(f.outcome == "clean", f.conflicts == 0, "{:#?}", f);
                 prop_assert!(["clean", "conflict"].contains(&f.outcome), "{f:#?}");
                 let gone = b.is_some() && (o.is_none() || t.is_none());

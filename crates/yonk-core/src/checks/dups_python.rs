@@ -30,7 +30,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
-        let repeats = |v: usize| f.trees[v].as_deref().map(|t| repeated(t, f.src[v]));
+        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v]));
         let Some(found) = repeats(MERGED).filter(|found| !found.is_empty()) else {
             continue;
         };
