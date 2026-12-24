@@ -11,15 +11,19 @@
 //! only is taken; a segment both sides changed is line-merged when it is one
 //! unit in every version, and otherwise conflicts, even where its line merge
 //! would be clean: units were added, deleted or renamed there, and the
-//! caller already doubts how they pair up.
+//! caller already doubts how they pair up. So does one unit whose clean line
+//! merge would hold two insertions in a guessed order (see `slid_insert`) or
+//! two Go map keys that are one key (see `go_map_keys`), as it would in
+//! `merge.rs` (bead yonk-ndxor).
 //!
 //! The result is never clean, and the caller checks it with
 //! `safe_parent_conflict` like any other conflict before using it.
 
-use super::{conflict, family, line_merge, push, separator, Merged};
+use super::{conflict, family, go_map_keys, line_merge, push, separator, slid_insert, Merged};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
-use crate::{Entity, EntityKind};
+use crate::parse::parse_with_tree;
+use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 
 /// The localized conflict, or `None` when the versions share no usable cut,
@@ -34,6 +38,11 @@ pub(super) fn localized(
 ) -> Option<Merged> {
     let texts = [src.base, src.ours, src.theirs];
     let cuts = cuts(units, changes)?;
+    // The base units whose Go map keys clash, read once a unit needs them.
+    let mut go_keys = None;
+    // Conflicts only the checks below made. On their own they don't localize
+    // the refused conflict, so the caller must still conflict the whole file.
+    let mut forced = 0;
     let mut out = Merged::empty(src.ours.len() + src.theirs.len() + 64, separator(src));
     // The first segment runs from the start of the file to the first cut,
     // the last one from the last cut to the end.
@@ -65,7 +74,22 @@ pub(super) fn localized(
             conflict(&mut out, opts, b, o, t);
         } else {
             let m = line_merge(b, o, t, opts);
-            if whole_units && !m.is_clean() {
+            // The unit's index in base; the segment before the first cut has
+            // no unit all versions plainly share.
+            let unit = from.map(|c| c[0]).filter(|_| m.is_clean());
+            let kind = unit.and_then(|i| units[0].get(i)).map(|e| e.kind);
+            let clash = kind.is_some_and(|kind| slid(kind, parts, opts))
+                || (kind == Some(EntityKind::Constant)
+                    && unit.is_some_and(|i| {
+                        go_keys
+                            .get_or_insert_with(|| go_key_clashes(src, units, changes, opts))
+                            .contains(&i)
+                    }));
+            if clash {
+                let before = out.conflicts;
+                conflict(&mut out, opts, b, o, t);
+                forced += out.conflicts - before;
+            } else if whole_units && !m.is_clean() {
                 conflict(&mut out, opts, b, o, t);
             } else {
                 push(&mut out, &m.text);
@@ -73,7 +97,44 @@ pub(super) fn localized(
             }
         }
     }
-    (out.conflicts > 0).then_some(out)
+    (out.conflicts > forced).then_some(out)
+}
+
+/// Whether the sides of one unit slid different insertions to one place (see
+/// `slid_insert`). The file's language isn't known here, so each one that
+/// check reads is tried. A wrong grammar can only add a conflict, to a file
+/// that conflicts anyway: a Rust or Java unit may conflict here too.
+fn slid(kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
+    [
+        Language::TypeScript,
+        Language::Tsx,
+        Language::JavaScript,
+        Language::Python,
+        Language::Go,
+    ]
+    .into_iter()
+    .any(|lang| slid_insert::clashes(lang, kind, texts, opts))
+}
+
+/// The base units that are Go literals to which the sides add one key under
+/// two names (see `go_map_keys`); none when the file isn't Go.
+fn go_key_clashes(
+    src: Sources,
+    units: [&[Entity]; 3],
+    changes: &[EntityChange],
+    opts: &line::MergeOptions,
+) -> HashSet<usize> {
+    if !src.base.lines().any(|l| l.starts_with("package ")) {
+        return HashSet::new();
+    }
+    let parse = |text| parse_with_tree(Language::Go, text);
+    let (Ok(b), Ok(o), Ok(t)) = (parse(src.base), parse(src.ours), parse(src.theirs)) else {
+        return HashSet::new();
+    };
+    go_map_keys::clashing(Language::Go, changes, units, src, [&b, &o, &t], opts)
+        .into_iter()
+        .filter_map(|i| changes.get(i)?.base)
+        .collect()
 }
 
 /// The units to cut before, as indices into each version, in file order:
@@ -355,6 +416,31 @@ describe('last', () => {
         let ours = base.replace("return 1", "return 10");
         let theirs = base.replace("return 3", "return 30");
         assert!(direct([&base, &ours, &theirs], false).is_none());
+    }
+
+    /// Two insertions slid to one place are a conflict of the unit, but not
+    /// one that was localized: alone, the whole file still conflicts.
+    #[test]
+    fn a_slid_insertion_conflicts_only_beside_another_conflict() {
+        let func = |body: &str| format!("function f(x) {{\n{body}}}\n\n");
+        let block = |call: &str| format!("  if (x) {{\n    {call}(x);\n  }}\n");
+        let base = format!("{A}{}{C}", func(&block("old")));
+        let one = format!("{A}{}{C}", func(&(block("one") + &block("old"))));
+        let two = format!("{A}{}{C}", func(&format!("  two(x);\n{}", block("old"))));
+        let opts = line::MergeOptions::default();
+        assert!(line_merge(&base, &one, &two, &opts).is_clean());
+        for (o, t) in [(&one, &two), (&two, &one)] {
+            for whole_units in [false, true] {
+                assert!(direct([&base, o, t], whole_units).is_none());
+                let o = o.replace("return 3", "return 30");
+                let t = t.replace("return 3", "return 31");
+                let m = direct([&base, &o, &t], whole_units).unwrap();
+                let (_, outside) = split(&m.text);
+                assert!(!outside.contains("one(x)"), "{}", m.text);
+                assert!(!outside.contains("two(x)"), "{}", m.text);
+                assert_eq!(line_picks(&m.text, 0).unwrap(), [o, t]);
+            }
+        }
     }
 
     #[test]
