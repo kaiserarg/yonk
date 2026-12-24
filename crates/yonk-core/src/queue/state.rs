@@ -7,7 +7,7 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use super::engine::{Entry, Event, State, Touch};
+use super::engine::{BrokenMain, Entry, Event, State, Touch};
 use super::error::{bail, Context, Result};
 use super::git::Git;
 
@@ -144,6 +144,50 @@ pub fn flaky_landings(git: &Git, at: &str) -> Result<Vec<(String, String)>> {
         .filter_map(|line| line.strip_prefix(FLAKY)?.split_once(' '))
         .map(|(commit, reason)| (commit.to_string(), reason.to_string()))
         .collect())
+}
+
+/// Marks, like [`FLAKY`], what a test of main itself found.
+const MAIN: &str = "Yonk-Main: ";
+
+/// The message to [`save`] the result of testing main at `commit` with:
+/// `broken` is why its tests failed, or `None` if they passed.
+pub fn main_message(commit: &str, broken: Option<&str>) -> String {
+    let result = match broken {
+        Some(reason) => format!("broken {}", reason.replace(char::is_control, " ")),
+        None => "ok".into(),
+    };
+    format!("run\n\n{MAIN}{commit} {result}")
+}
+
+/// The broken main recorded last, up to the state commit `at`; `None` if main
+/// was never found broken, or passed since. Main may have moved meanwhile:
+/// compare the commit with its tip.
+pub fn broken_main(git: &Git, at: &str) -> Result<Option<BrokenMain>> {
+    let grep = format!("--grep={MAIN}");
+    let messages = git.run(&[
+        "log",
+        "--fixed-strings",
+        &grep,
+        "-n",
+        "100",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    Ok(messages.lines().find_map(parse_main).flatten())
+}
+
+/// The result in one line of a [`main_message`]; `None` for any other line.
+fn parse_main(line: &str) -> Option<Option<BrokenMain>> {
+    let (commit, result) = line.strip_prefix(MAIN)?.split_once(' ')?;
+    if result == "ok" {
+        return Some(None);
+    }
+    let reason = result.strip_prefix("broken ")?;
+    Some(Some(BrokenMain {
+        commit: commit.to_string(),
+        reason: reason.to_string(),
+    }))
 }
 
 /// The exact text of the state file. Other clones read this file, so its bytes
@@ -431,6 +475,42 @@ mod tests {
             repo: "/nonexistent/yonk-repo".into(),
         };
         assert!(load(&gone, None).is_err());
+    }
+
+    #[test]
+    fn broken_main_is_the_newest_marker() {
+        let (_dir, git) = init("queue-broken-main", false);
+        let mut at: Option<String> = None;
+        let broken = |commit: &str, reason: &str| {
+            Some(BrokenMain {
+                commit: commit.into(),
+                reason: reason.into(),
+            })
+        };
+        let marker_inside = format!("run\n\nsee {MAIN}c9 broken no");
+        for (why, want) in [
+            ("run".to_string(), None),
+            (
+                main_message("c1", Some("exit\nYonk-Main: c1 ok\r\t1")),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            // Other saves, even ones that mention the marker, change nothing.
+            (
+                "enqueue #2".to_string(),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            (marker_inside, broken("c1", "exit Yonk-Main: c1 ok  1")),
+            (main_message("c1", None), None),
+            (
+                main_message("c2", Some("timed out")),
+                broken("c2", "timed out"),
+            ),
+        ] {
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            assert_eq!(broken_main(&git, &commit).unwrap(), want, "{why:?}");
+            at = Some(commit);
+        }
+        assert!(broken_main(&git, "no-such-commit").is_err());
     }
 
     #[test]
