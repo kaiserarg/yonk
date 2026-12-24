@@ -400,3 +400,160 @@ fn keys_that_do_not_clash_stay_clean() {
         &lit(ty, &[a, "\"b\": {N: 4}", m, z, "\"c\": {N: 5}"]),
     );
 }
+
+/// `decls`, then `var x = <ty>{` with one entry per line, or `{}`.
+fn with_decls(decls: &str, ty: &str, entries: &[&str]) -> String {
+    if entries.is_empty() {
+        return format!("{decls}var x = {ty}{{}}\n");
+    }
+    format!("{decls}{}", lit(ty, entries))
+}
+
+const CONSTS: &str = "const (\n\tKindA = \"a\"\n\tKindB = \"b\"\n\tKindC = \"c\"\n)\n\n";
+
+#[test]
+fn different_constants_of_the_file_merge_ours_first() {
+    for base in [&["KindA: 1"][..], &[]] {
+        let file = |added: &[&str]| with_decls(CONSTS, "map[Kind]int", &[base, added].concat());
+        clean(
+            "constant keys",
+            [&file(&[]), &file(&["KindB: 2"]), &file(&["KindC: 3"])],
+            &file(&["KindB: 2", "KindC: 3"]),
+            &file(&["KindC: 3", "KindB: 2"]),
+        );
+    }
+}
+
+/// The merge has the key sequence of the side that added, so what the keys
+/// hold doesn't matter.
+#[test]
+fn one_side_adds_a_named_key_and_the_other_edits_a_value() {
+    for (ty, a, b) in [
+        ("map[ast.Kind]int", "ast.KindA", "ast.KindB"),
+        ("M", "ast.KindA", "ast.KindB"),
+        ("map[Kind]int", "KindA", "KindB"),
+    ] {
+        let entry = |key: &str, value: u8| format!("{key}: {value}");
+        let (old, new, added) = (entry(a, 1), entry(a, 5), entry(b, 2));
+        let want = lit(ty, &[&new, &added]);
+        clean(
+            ty,
+            [
+                &lit(ty, &[&old]),
+                &lit(ty, &[&new]),
+                &lit(ty, &[&old, &added]),
+            ],
+            &want,
+            &want,
+        );
+    }
+}
+
+#[test]
+fn named_keys_that_may_be_equal_stay_conflicts() {
+    type Entries = &'static [&'static str];
+    let vars = "var KindB = f()\n\nvar KindC = g()\n\n";
+    let mixed = "const KindB = \"b\"\n\nvar KindC = g()\n\n";
+    let equal = "const (\n\tKindA = \"a\"\n\tKindB = \"b\"\n\tKindC = \"b\"\n)\n\n";
+    let map = "map[Kind]int";
+    let two: [Entries; 3] = [
+        &["KindA: 1"],
+        &["KindA: 1", "KindB: 2"],
+        &["KindA: 1", "KindC: 3"],
+    ];
+    let selectors: [Entries; 3] = [
+        &["ast.KindA: 1"],
+        &["ast.KindA: 1", "ast.KindB: 2"],
+        &["ast.KindA: 1", "ast.KindC: 3"],
+    ];
+    // Name, declarations, type, then base, ours and theirs.
+    let cases: &[(&str, &str, &str, [Entries; 3])] = &[
+        ("imported names", "", "map[ast.Kind]int", selectors),
+        ("imported names, named type", "", "M", selectors),
+        (
+            "imported names, empty base",
+            "",
+            "M",
+            [&[], &["ast.KindB: 2"], &["ast.KindC: 3"]],
+        ),
+        ("variables", vars, map, two),
+        ("a constant and a variable", mixed, map, two),
+        ("constants with one value", equal, map, two),
+        (
+            "one constant with two values",
+            CONSTS,
+            map,
+            [
+                &["KindA: 1"],
+                &["KindA: 1", "KindB: 2"],
+                &["KindA: 1", "KindB: 3"],
+            ],
+        ),
+        (
+            "a constant repeated within one side",
+            CONSTS,
+            map,
+            [
+                &["KindA: 1"],
+                &["KindA: 1", "KindB: 2", "KindB: 3"],
+                &["KindA: 5"],
+            ],
+        ),
+        (
+            "imported and local names mixed",
+            CONSTS,
+            map,
+            [
+                &["KindA: 1"],
+                &["KindA: 1", "ast.KindB: 2"],
+                &["KindA: 1", "KindC: 3"],
+            ],
+        ),
+        (
+            "call as a key",
+            CONSTS,
+            map,
+            [
+                &["KindA: 1"],
+                &["KindA: 1", "f(): 2"],
+                &["KindA: 1", "KindC: 3"],
+            ],
+        ),
+        (
+            "nested selector, one side adds",
+            "",
+            map,
+            [&["a.b.C: 1"], &["a.b.C: 5"], &["a.b.C: 1", "a.b.D: 2"]],
+        ),
+        (
+            "literal and name keys, empty base",
+            "",
+            "T",
+            [&[], &["\"a\": 1"], &["A: 2"]],
+        ),
+        // Which of two equal variables wins depends on their order.
+        (
+            "shared name after another one",
+            "",
+            map,
+            [&["A: 1"], &["A: 5", "S: 2"], &["A: 1", "Y: 3", "S: 2"]],
+        ),
+        (
+            "shared name in another order",
+            "",
+            map,
+            [
+                &["A: 1"],
+                &["A: 1", "X: 4", "S: 2"],
+                &["A: 1", "S: 2", "Y: 3"],
+            ],
+        ),
+    ];
+    for (name, decls, ty, sides) in cases {
+        let [b, o, t] = sides.map(|e| with_decls(decls, ty, e));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            let m = merge(&b, o, t);
+            assert!(m.conflicts() > 0, "{name}: {}", m.text());
+        }
+    }
+}
