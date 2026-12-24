@@ -260,38 +260,6 @@ fn apply(edit: Edit, rows: &mut Rows, kind: Kind, side: usize, [at, to, form]: [
     }
 }
 
-/// The base items `side` moved: taking one out of both lists makes the
-/// orders of what is left equal. Both items of an adjacent swap count.
-fn moved<'a>(base: &'a Rows, side: &Rows) -> Vec<&'a String> {
-    let kept: Vec<&String> = base.iter().filter(|r| side.contains(r)).collect();
-    let now: Vec<&String> = side.iter().filter(|r| base.contains(r)).collect();
-    if kept == now {
-        return vec![];
-    }
-    let without = |rows: &[&String], x: &String| -> Vec<String> {
-        let rest = rows.iter().filter(|r| **r != x);
-        rest.map(|r| r.to_string()).collect()
-    };
-    let one_move = |x: &&String| without(&kept, x) == without(&now, x);
-    kept.iter().copied().filter(one_move).collect()
-}
-
-/// A known false clean merge outside `list_append`, one item per line: one
-/// side moves an item and the other removes it (`[a, b]`, ours `[b]`, theirs
-/// `[b, a]` gives `[b, a]`) or moves it elsewhere (`[a, b, c]`, ours
-/// `[b, a, c]`, theirs `[b, c, a]` gives `[b, a, c, a]`). The line merge is
-/// clean, so `unit_merge` never asks for the list merge. A follow-up of
-/// yonk-wqnq; drop this exclusion when `merge.rs` checks lists for it.
-fn moved_and_gone(base: &Rows, [o, t]: [&Rows; 2]) -> bool {
-    let clash = |a: &Rows, b: &Rows| {
-        let others = moved(base, b);
-        moved(base, a)
-            .iter()
-            .any(|x| !b.contains(x) || others.contains(x))
-    };
-    clash(o, t) || clash(t, o)
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     /// Both sides only append distinct items.
@@ -338,12 +306,7 @@ fn cases(mode: Mode, max_base: usize) -> impl Strategy<Value = Case> {
             };
             let edits = mode == Mode::Edits;
             let ours = build(0, edits);
-            let mut theirs = build(1, edits);
-            if edits && moved_and_gone(&base, [&ours, &theirs]) {
-                theirs = build(1, false);
-                // Appends alone move and remove nothing.
-                assert!(!moved_and_gone(&base, [&ours, &theirs]));
-            }
+            let theirs = build(1, edits);
             Case {
                 kind,
                 base,

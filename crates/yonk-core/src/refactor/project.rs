@@ -620,7 +620,7 @@ mod property_tests {
         "app/lib.tsx",
     ];
     const IMPORTERS: [&str; 3] = ["main.ts", "src/main.ts", "app/x/main.ts"];
-    const SPECS: [&str; 15] = [
+    const SPECS: [&str; 16] = [
         "lib",
         "a",
         "util",
@@ -634,6 +634,7 @@ mod property_tests {
         "@/util/index",
         "@/util/lib",
         "@/nope",
+        "@x/lib",
         "@x/lib-y",
         "@x/nope-y",
     ];
@@ -656,10 +657,11 @@ mod property_tests {
         base: TsOptions,
     }
 
-    /// No two patterns share a prefix: tsc then takes the first in the
-    /// file, whose order `serde_json` loses without `preserve_order`.
+    /// Patterns in any order. `@x/*` and `@x/*-y` share a prefix: when both
+    /// match, tsc takes the first in the file.
     fn ts_paths() -> impl Strategy<Value = Paths> {
-        let patterns = subsequence(vec!["lib", "@/*", "@/util/*", "@x/*-y", "*"], 1..=5);
+        let patterns = subsequence(vec!["lib", "@/*", "@/util/*", "@x/*", "@x/*-y", "*"], 1..=6)
+            .prop_shuffle();
         let subs = select(vec![
             "src/*",
             "./*",
@@ -792,6 +794,11 @@ mod property_tests {
                     };
                     let star = spec.strip_prefix(pre).and_then(|s| s.strip_suffix(post));
                     if let Some(star) = star {
+                        // `@x/*-y` before `@x/*`: the order that sorting loses.
+                        let tie = best.as_ref().is_some_and(|(b, ..)| b.len() == pre.len());
+                        if tie && post.is_empty() {
+                            seen.insert("first of one prefix");
+                        }
                         if best.as_ref().map_or(true, |(b, ..)| b.len() < pre.len()) {
                             best = Some((pre, star.to_string(), subs));
                         }
@@ -846,6 +853,7 @@ mod property_tests {
             "later substitution",
             "alias without a file",
             "alias hides baseUrl",
+            "first of one prefix",
         ];
         run_counted((ts_tree(), picks()), &required, |(tree, picks), seen| {
             let files = tree.files(&picks);

@@ -28,7 +28,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let facts = |i: usize, v: usize| {
         let f = &files[i];
         cache[i][v]
-            .get_or_init(|| Some(Facts::new(f.trees[v].as_deref()?, f.src[v])))
+            .get_or_init(|| Some(Facts::new(&*f.tree(v)?, f.src[v])))
             .as_ref()
     };
     for (i, f) in files.iter().enumerate() {

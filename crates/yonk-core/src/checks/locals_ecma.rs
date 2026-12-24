@@ -172,22 +172,22 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             continue;
         }
         let [Some(base), Some(ours), Some(theirs), Some(merged)] =
-            [BASE, OURS, THEIRS, MERGED].map(|v| f.trees[v].as_deref())
+            [BASE, OURS, THEIRS, MERGED].map(|v| f.tree(v))
         else {
             continue;
         };
         let removed = removed(
-            &declared(base, f.src[BASE]),
-            &declared(ours, f.src[OURS]),
-            &declared(theirs, f.src[THEIRS]),
+            &declared(&base, f.src[BASE]),
+            &declared(&ours, f.src[OURS]),
+            &declared(&theirs, f.src[THEIRS]),
         );
         if removed.is_empty() {
             continue;
         }
         let mut broken = removed.clone();
-        let found = resolve(merged, f.src[MERGED], &removed);
+        let found = resolve(&merged, f.src[MERGED], &removed);
         broken.retain(|n, _| found.get(n).is_some_and(|u| u.unbound(false)));
-        for (tree, v) in [(base, BASE), (ours, OURS), (theirs, THEIRS)] {
+        for (tree, v) in [(&base, BASE), (&ours, OURS), (&theirs, THEIRS)] {
             if broken.is_empty() {
                 break;
             }

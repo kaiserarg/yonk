@@ -23,9 +23,11 @@
 //! One walk of each version whose text has the word `enum`. Matches are only
 //! looked for when one side added a variant, and in the merged text first.
 
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use tree_sitter::{Node, Tree};
+use tree_sitter::Node;
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -37,7 +39,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     else {
         return;
     };
-    let enums = grown_enums(&files, opaque);
+    let Some(enums) = grown_enums(&files, opaque) else {
+        return; // A file can't be parsed again: it may define anything.
+    };
     if enums.is_empty() {
         return;
     }
@@ -52,7 +56,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 
     // By enum and file: how many matches miss a variant ours or theirs added.
     let mut broken: BTreeMap<(&str, usize), [usize; 2]> = BTreeMap::new();
-    merge.bad_matches(MERGED, |file, name, covered| {
+    let read = merge.bad_matches(MERGED, |file, name, covered| {
         let Some(e) = enums.get(name) else { return };
         let mut missing = e.defs[MERGED].names().filter(|n| !covered.contains(n));
         let Some(first) = missing.next() else { return };
@@ -65,12 +69,18 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             broken.entry((name, file)).or_default()[side] += 1;
         }
     });
+    if read.is_none() {
+        return;
+    }
     for v in [BASE, OURS, THEIRS] {
         if broken.is_empty() {
             return;
         }
         // Broken before the merge.
-        merge.bad_matches(v, |_, name, _| broken.retain(|(n, _), _| *n != name));
+        let read = merge.bad_matches(v, |_, name, _| broken.retain(|(n, _), _| *n != name));
+        if read.is_none() {
+            return;
+        }
     }
 
     for ((name, file), counts) in broken {
@@ -120,7 +130,7 @@ fn message(name: &str, side: MergeSide, added: &BTreeSet<&str>, count: usize) ->
 struct RustFile<'t, 'a> {
     path: Option<&'a str>,
     src: [&'a str; 4],
-    trees: [&'t Tree; 4],
+    trees: [LazyTree<'t>; 4],
     /// The path up to `src`, or the file itself when it is a crate root of
     /// its own (`tests/x.rs`, `src/bin/x.rs`); empty without a path.
     krate: String,
@@ -131,16 +141,15 @@ struct RustFile<'t, 'a> {
 impl<'t, 'a> RustFile<'t, 'a> {
     /// `None` when a version has no usable tree.
     fn new(f: &'t FileAnalysis<'a>) -> Option<Self> {
-        let tree = |v: usize| {
-            f.trees[v]
-                .as_deref()
-                .filter(|t: &&Tree| !t.root_node().has_error())
-        };
+        let versions = [BASE, OURS, THEIRS, MERGED];
+        if !versions.iter().all(|&v| f.tree_ok(v)) {
+            return None;
+        }
         let (krate, module) = place(f.path.unwrap_or_default());
         Some(RustFile {
             path: f.path,
             src: f.src,
-            trees: [tree(BASE)?, tree(OURS)?, tree(THEIRS)?, tree(MERGED)?],
+            trees: versions.map(|v| f.lazy_tree(v)),
             krate,
             module,
         })
@@ -245,7 +254,10 @@ struct Enum<'a> {
 
 /// The enums that every version defines once, in the same file, and to which
 /// one side added a variant.
-fn grown_enums<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a str, Enum<'a>> {
+fn grown_enums<'a>(
+    files: &[RustFile<'_, 'a>],
+    opaque: &[&str],
+) -> Option<BTreeMap<&'a str, Enum<'a>>> {
     // Every definition by name and version; `None` for one we can't use.
     let mut found: BTreeMap<&str, [Vec<Option<Def>>; 4]> = BTreeMap::new();
     for (file, f) in files.iter().enumerate() {
@@ -254,7 +266,7 @@ fn grown_enums<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a 
             if !src.contains("enum") {
                 continue;
             }
-            walk(f.trees[v], |node| {
+            walk(&*f.trees[v].get()?, |node| {
                 if node.kind() == "enum_item" {
                     if let Some(name) = field_text(node, "name", src) {
                         found.entry(name).or_default()[v].push(definition(node, src, file));
@@ -301,7 +313,7 @@ fn grown_enums<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a 
         let defs = [base, ours, theirs, merged];
         out.insert(name, Enum { defs, added });
     }
-    out
+    Some(out)
 }
 
 /// The one usable definition of a version.
@@ -484,8 +496,13 @@ struct At<'n, 'a> {
 
 impl<'a> Merge<'_, '_, 'a> {
     /// Call `bad` with the file, the enum and the covered variants of each
-    /// match in version `v` that misses a variant the enum has there.
-    fn bad_matches(&self, v: usize, mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>)) {
+    /// match in version `v` that misses a variant the enum has there. `None`
+    /// when a file can't be parsed again: some match may be missed.
+    fn bad_matches(
+        &self,
+        v: usize,
+        mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>),
+    ) -> Option<()> {
         for (file, f) in self.files.iter().enumerate() {
             let src = f.src[v];
             if !src.contains("match") {
@@ -493,7 +510,8 @@ impl<'a> Merge<'_, '_, 'a> {
             }
             let mut names = Names::default();
             let mut matches = Vec::new();
-            walk(f.trees[v], |node| match node.kind() {
+            let tree = f.trees[v].get()?;
+            walk(&tree, |node| match node.kind() {
                 "match_expression" => matches.push(node),
                 _ => names.add(node, src),
             });
@@ -507,6 +525,7 @@ impl<'a> Merge<'_, '_, 'a> {
                 }
             }
         }
+        Some(())
     }
 
     /// The enum a match is on and the variants its arms cover; `None` for a

@@ -224,7 +224,7 @@ fn lost_locals(f: &FileAnalysis, out: &mut Vec<Finding>) -> Option<()> {
     if edited.is_empty() {
         return None;
     }
-    let names = |v: usize| Names::collect(f.trees[v].as_deref()?, f.src[v]);
+    let names = |v: usize| Names::collect(&*f.tree(v)?, f.src[v]);
     let merged = names(MERGED)?;
     let suspects: Vec<(usize, &str)> = merged
         .unbound

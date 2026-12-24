@@ -131,7 +131,7 @@ mod locals_python;
 mod locals_rust;
 pub mod npm_deps;
 mod npm_lock;
-mod privates_ecma;
+pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
@@ -366,6 +366,13 @@ fn check_merge_with(files: &[FileVersions], repo: Option<&dyn RepoFiles>) -> Vec
     check_merge_threads(files, repo, analysis_threads(files))
 }
 
+/// How many bytes of source text one [`check_merge`] keeps the syntax trees
+/// of. A tree takes 50 to 60 times its source text, so this is about half a
+/// gigabyte. Files past it are parsed again whenever a check needs a tree of
+/// theirs, one file at a time ([`FileAnalysis::tree`]); not through an LRU
+/// cache, which would always miss, as every check scans the files in order.
+const TREE_BUDGET_BYTES: usize = 8 * 1024 * 1024;
+
 /// [`check_merge_with`], analyzing the files on up to `threads` threads
 /// (1: all on the calling thread). The cross-file passes always run on the
 /// calling thread, over the analyses in input order, so the findings and
@@ -375,9 +382,22 @@ fn check_merge_threads(
     repo: Option<&dyn RepoFiles>,
     threads: usize,
 ) -> Vec<Finding> {
+    check_merge_budget(files, repo, threads, TREE_BUDGET_BYTES)
+}
+
+/// [`check_merge_threads`], keeping the syntax trees of at most
+/// `tree_budget` bytes of source text ([`kept_trees`]). The findings do not
+/// depend on it (bead yonk-w08aq).
+fn check_merge_budget(
+    files: &[FileVersions],
+    repo: Option<&dyn RepoFiles>,
+    threads: usize,
+    tree_budget: usize,
+) -> Vec<Finding> {
     let mut analyses = Vec::with_capacity(files.len());
     let mut opaque = Vec::new();
-    for (f, analysis) in files.iter().zip(analyze_files(files, threads)) {
+    let keep = kept_trees(files, tree_budget);
+    for (f, analysis) in files.iter().zip(analyze_files(files, &keep, threads)) {
         match analysis {
             Some(a) => analyses.push(a),
             None if is_prose_path(f.path) => {} // can't define a binding
@@ -522,24 +542,64 @@ fn is_prose_path(path: &str) -> bool {
         })
 }
 
+/// Whether each of `files` keeps its syntax trees: in input order, every
+/// file in a supported language whose four versions still fit in `budget`
+/// bytes of source text beside the files kept before it.
+fn kept_trees(files: &[FileVersions], budget: usize) -> Vec<bool> {
+    let mut left = budget;
+    files
+        .iter()
+        .map(|f| {
+            if Language::from_path(Path::new(f.path)).is_none() {
+                return false;
+            }
+            let bytes = [f.base, f.ours, f.theirs, f.merged]
+                .iter()
+                .fold(0usize, |sum, s| sum.saturating_add(s.len()));
+            match left.checked_sub(bytes) {
+                Some(rest) => {
+                    left = rest;
+                    true
+                }
+                None => false,
+            }
+        })
+        .collect()
+}
+
 /// One file's analysis: `None` for an unsupported language, an oversized
-/// version or a version that does not parse.
-fn analyze_file<'a>(f: &FileVersions<'a>) -> Option<FileAnalysis<'a>> {
+/// version or a version that does not parse. Without `keep_trees` its
+/// syntax trees are dropped here and parsed again on demand.
+fn analyze_file<'a>(f: &FileVersions<'a>, keep_trees: bool) -> Option<FileAnalysis<'a>> {
     let lang = Language::from_path(Path::new(f.path))?;
-    analyze(lang, Some(f.path), [f.base, f.ours, f.theirs, f.merged])
+    let mut a = analyze(lang, Some(f.path), [f.base, f.ours, f.theirs, f.merged])?;
+    if !keep_trees {
+        a.trees = Default::default();
+        a.reparse = true;
+    }
+    Some(a)
 }
 
 /// One file's index in the merge and its [`analyze_file`].
 type Analyzed<'a> = (usize, Option<FileAnalysis<'a>>);
 
 /// [`analyze_file`] of each of `files`, in order, on up to `threads`
-/// threads. Threads take the next file from a shared counter, so one huge
+/// threads, keeping the trees of those `keep` says ([`kept_trees`]). Threads take the next file from a shared counter, so one huge
 /// file does not hold up a fixed share of others; the calling thread works
 /// too. If a thread cannot start, the others (at least the calling thread)
 /// do its share; if one fails, every file is analyzed again on the calling
 /// thread, so the result is always that of the serial loop.
-fn analyze_files<'a>(files: &[FileVersions<'a>], threads: usize) -> Vec<Option<FileAnalysis<'a>>> {
-    let serial = || files.iter().map(analyze_file).collect::<Vec<_>>();
+fn analyze_files<'a>(
+    files: &[FileVersions<'a>],
+    keep: &[bool],
+    threads: usize,
+) -> Vec<Option<FileAnalysis<'a>>> {
+    let analyze_at =
+        |i: usize, f: &FileVersions<'a>| analyze_file(f, keep.get(i).copied().unwrap_or(false));
+    let serial = || {
+        let each = files.iter().enumerate();
+        each.map(|(i, f)| analyze_at(i, f)).collect::<Vec<_>>()
+    };
     if threads <= 1 || files.len() < 2 {
         return serial();
     }
@@ -549,7 +609,7 @@ fn analyze_files<'a>(files: &[FileVersions<'a>], threads: usize) -> Vec<Option<F
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(f) = files.get(i) else { break done };
-            done.push((i, analyze_file(f)));
+            done.push((i, analyze_at(i, f)));
         }
     };
     let work = &work;
@@ -639,8 +699,105 @@ struct FileAnalysis<'a> {
     /// on first use by [`refs`](Self::refs), [`imported`](Self::imported) and
     /// [`members`](Self::members) (`None` inside: no tree to scan).
     refs: [OnceCell<Option<Scan<'a>>>; 4],
-    /// Syntax trees the entities were parsed from, kept for the scans.
+    /// Syntax trees the entities were parsed from, kept for the scans. The
+    /// checks read them through [`tree`](Self::tree), as they may be dropped
+    /// (see `reparse`).
     trees: [Option<Cow<'a, Tree>>; 4],
+    /// The trees were dropped to save memory: [`tree`](Self::tree) parses
+    /// the version again.
+    reparse: bool,
+    /// Whether each version's tree has a syntax error, dropped or not.
+    errors: [bool; 4],
+}
+
+/// One version's syntax tree, kept or to be parsed again: what a check
+/// holds across files instead of the tree itself.
+#[derive(Debug, Clone, Copy)]
+struct LazyTree<'t> {
+    lang: Language,
+    src: &'t str,
+    kept: Option<&'t Tree>,
+    reparse: bool,
+}
+
+impl<'t> LazyTree<'t> {
+    /// The tree; `None` when there is none or it can't be parsed again,
+    /// which makes the version unknown, never one without uses.
+    fn get(&self) -> Option<TreeRef<'t>> {
+        if let Some(tree) = self.kept {
+            return Some(TreeRef::Kept(tree));
+        }
+        if !self.reparse {
+            return None;
+        }
+        // Before the parse, so its own memory counts too.
+        #[cfg(test)]
+        let bytes = reparsed::Bytes::hold(self.src.len());
+        let tree = parse_with_tree(self.lang, self.src).ok()?.tree;
+        Some(TreeRef::Reparsed {
+            tree,
+            #[cfg(test)]
+            _bytes: bytes,
+        })
+    }
+}
+
+/// A syntax tree from [`FileAnalysis::tree`]. One parsed again is freed on
+/// drop, so hold it for one file at a time.
+enum TreeRef<'t> {
+    Kept(&'t Tree),
+    Reparsed {
+        tree: Tree,
+        #[cfg(test)]
+        _bytes: reparsed::Bytes,
+    },
+}
+
+impl std::ops::Deref for TreeRef<'_> {
+    type Target = Tree;
+
+    fn deref(&self) -> &Tree {
+        match self {
+            TreeRef::Kept(tree) => tree,
+            TreeRef::Reparsed { tree, .. } => tree,
+        }
+    }
+}
+
+/// Test-only: the source bytes of the re-parsed trees alive on this thread.
+#[cfg(test)]
+mod reparsed {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LIVE: Cell<usize> = const { Cell::new(0) };
+        static PEAK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts its bytes as live until dropped.
+    pub(super) struct Bytes(usize);
+
+    impl Bytes {
+        pub(super) fn hold(bytes: usize) -> Self {
+            let live = LIVE.get() + bytes;
+            LIVE.set(live);
+            PEAK.set(PEAK.get().max(live));
+            Bytes(bytes)
+        }
+    }
+
+    impl Drop for Bytes {
+        fn drop(&mut self) {
+            LIVE.set(LIVE.get() - self.0);
+        }
+    }
+
+    /// The most bytes alive at once while `f` runs.
+    pub(super) fn peak_of(f: impl FnOnce()) -> usize {
+        PEAK.set(LIVE.get());
+        f();
+        PEAK.get()
+    }
 }
 
 /// One version's identifier scan.
@@ -662,6 +819,28 @@ struct Scan<'a> {
 }
 
 impl<'a> FileAnalysis<'a> {
+    /// Version `v`'s syntax tree, parsed again if it was dropped. `None`
+    /// makes the version unknown: report nothing from it.
+    fn tree(&self, v: usize) -> Option<TreeRef<'_>> {
+        self.lazy_tree(v).get()
+    }
+
+    /// Version `v`'s syntax tree, not parsed yet if it was dropped.
+    fn lazy_tree(&self, v: usize) -> LazyTree<'_> {
+        LazyTree {
+            lang: self.lang,
+            src: self.src[v],
+            kept: self.trees[v].as_deref(),
+            reparse: self.reparse,
+        }
+    }
+
+    /// Whether version `v` has a syntax tree without errors, without
+    /// parsing it again.
+    fn tree_ok(&self, v: usize) -> bool {
+        (self.trees[v].is_some() || self.reparse) && !self.errors[v]
+    }
+
     /// How often version `v` uses the identifier `name`, scanning its syntax
     /// tree on first call. `None` if the scan failed; the entity parse of the
     /// same text already succeeded, so that should not happen, but callers
@@ -720,7 +899,7 @@ impl<'a> FileAnalysis<'a> {
 
     fn scan(&self, v: usize) -> Option<&Scan<'a>> {
         self.refs[v]
-            .get_or_init(|| identifiers(self.lang, self.trees[v].as_deref()?, self.src[v]))
+            .get_or_init(|| identifiers(self.lang, &*self.tree(v)?, self.src[v]))
             .as_ref()
     }
 
@@ -770,6 +949,10 @@ fn analyze_parsed<'a>(
             }
         }
     }
+    let errors = [BASE, OURS, THEIRS, MERGED].map(|v| {
+        let tree = trees[v].as_deref();
+        tree.map_or(true, |t| t.root_node().has_error())
+    });
     let mut defs: [HashMap<String, usize>; 4] = Default::default();
     let mut simple: [HashSet<String>; 4] = Default::default();
     for v in 0..4 {
@@ -790,6 +973,8 @@ fn analyze_parsed<'a>(
         simple,
         refs: Default::default(),
         trees,
+        reparse: false,
+        errors,
     })
 }
 
@@ -1122,7 +1307,7 @@ fn file_enums<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<TsEnums<'a>> {
     if !matches!(f.lang, Language::TypeScript | Language::Tsx) || !src.contains("enum") {
         return Some(TsEnums::default());
     }
-    ts_enums(f.trees[v].as_deref()?, src)
+    ts_enums(&*f.tree(v)?, src)
 }
 
 fn ts_enums<'a>(tree: &Tree, src: &'a str) -> Option<TsEnums<'a>> {
@@ -1308,7 +1493,7 @@ impl<'a> LostMember<'a> {
                 if m != member || offering.contains(name) {
                     continue;
                 }
-                let tree = f.trees[MERGED].as_deref()?;
+                let tree = &*f.tree(MERGED)?;
                 let src = f.src[MERGED];
                 if object_declared(tree, src, name, member)
                     || namespace_mentions(tree, src, name, member)
@@ -1335,7 +1520,7 @@ impl<'a> LostMember<'a> {
         if !uses_ts(f.lang) || !f.src[v].contains(self.member) {
             return Some(0);
         }
-        let (tree, src) = (f.trees[v].as_deref()?, f.src[v]);
+        let (tree, src) = (&*f.tree(v)?, f.src[v]);
         let names = LocalNames::new(tree, src, self.member);
         let unrelated = |object: Option<Node>| {
             object.map(unwrapped).is_some_and(|o| match o.kind() {
@@ -1637,24 +1822,27 @@ fn broken_enum_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
                 .iter()
                 .any(|text| mentions(text, name) && mentions(text, member))
                 || files.iter().any(|f| {
-                    f.trees[MERGED]
-                        .as_deref()
-                        .is_some_and(|t| namespace_mentions(t, f.src[MERGED], name, member))
+                    let src = f.src[MERGED];
+                    // Without a tree, a text with both names may hold one.
+                    src.contains(name)
+                        && src.contains(member)
+                        && f.tree(MERGED)
+                            .map_or(true, |t| namespace_mentions(&t, src, name, member))
                 });
             if elsewhere {
                 continue;
             }
-            for f in files.iter().filter(|f| uses_ts(f.lang)) {
-                let (Some(merged), Some(removing)) =
-                    (f.trees[MERGED].as_deref(), f.trees[x].as_deref())
-                else {
+            // Only a file that names the member can use it.
+            let may_use = |f: &&FileAnalysis| uses_ts(f.lang) && f.src[MERGED].contains(member);
+            for f in files.iter().filter(may_use) {
+                let (Some(merged), Some(removing)) = (f.tree(MERGED), f.tree(x)) else {
                     continue;
                 };
                 // A `B` the file binds itself is what a bare `B` means.
                 let bare = !f.simple[MERGED].contains(member)
                     && f.imported(MERGED).is_some_and(|i| !i.contains(member));
-                let extra = ts_enum_uses(merged, f.src[MERGED], key, bare)
-                    .saturating_sub(ts_enum_uses(removing, f.src[x], key, bare));
+                let extra = ts_enum_uses(&merged, f.src[MERGED], key, bare)
+                    .saturating_sub(ts_enum_uses(&removing, f.src[x], key, bare));
                 if extra > 0 {
                     out.push(Finding {
                         path: f.path.map(str::to_string),
@@ -1852,11 +2040,15 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
                     // `used_free` knows which definitions do in Rust.
                     && (f.lang.name() == "rust"
                         || !f.simple[MERGED].contains(*n) && !f.simple[x].contains(*n))
-                    && f.trees[MERGED]
-                        .as_deref()
-                        .map_or(true, |t| imports::used_free(f.lang, t, f.src[MERGED], n))
             })
             .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let (Some(used_tree), Some(own_tree)) = (f.tree(MERGED), f.tree(x)) else {
+            continue; // Unknown, as above.
+        };
+        names.retain(|n| imports::used_free(f.lang, &used_tree, f.src[MERGED], n));
         names.sort_unstable();
         for name in names {
             let (Some(uses), Some(own), Some(own_bare), Some(pkg), Some(own_pkg)) = (
@@ -1875,11 +2067,13 @@ fn broken_imports(f: &FileAnalysis, rebound: bool, out: &mut Vec<Finding>) {
             // matches the merge's own filter (`merge::unbound::lost`). Only
             // bare uses count (bead yonk-mvsb): a property `obj.expect` or a
             // key `expect: 1` doesn't use the name.
-            let tree = |v: usize| f.trees[v].as_deref().map(|t| (t, f.src[v]));
-            let lost = tree(MERGED)
-                .zip(tree(x))
-                .and_then(|(used, own)| lost_uses(f.lang, used, own, name))
-                .filter(|n| *n > 0);
+            let lost = lost_uses(
+                f.lang,
+                (&used_tree, f.src[MERGED]),
+                (&own_tree, f.src[x]),
+                name,
+            )
+            .filter(|n| *n > 0);
             if lost.is_none() && own_bare + own_pkg > 0 && !(rebound && added_bare(f, y, name)) {
                 continue;
             }
@@ -2271,6 +2465,233 @@ mod parallel_tests {
         assert_eq!(check_merge_in(&v, &repo), serial_in);
     }
 
+    /// The source bytes of all four versions of `f`.
+    fn bytes(f: &FileVersions) -> usize {
+        [f.base, f.ours, f.theirs, f.merged]
+            .iter()
+            .map(|s| s.len())
+            .sum()
+    }
+
+    #[test]
+    fn kept_trees_fit_the_budget() {
+        // (name, files as (path, bytes per version), budget, kept)
+        type Case<'a> = (&'a str, &'a [(&'a str, usize)], usize, &'a [bool]);
+        let cases: &[Case] = &[
+            ("empty", &[], 10, &[]),
+            ("exact fit", &[("a.py", 1), ("b.py", 2)], 12, &[true; 2]),
+            ("one over", &[("a.py", 1), ("b.py", 2)], 11, &[true, false]),
+            (
+                "larger than the budget, then a small one",
+                &[("a.py", 9), ("b.py", 1)],
+                8,
+                &[false, true],
+            ),
+            (
+                "an unsupported language takes no budget",
+                &[("a.xyz", 9), ("b.py", 1)],
+                4,
+                &[false, true],
+            ),
+            ("no budget", &[("a.py", 1), ("b.py", 0)], 0, &[false, true]),
+            (
+                "no limit",
+                &[("a.py", 9), ("b.go", 9)],
+                usize::MAX,
+                &[true; 2],
+            ),
+        ];
+        let text = "x".repeat(9);
+        for (name, files, budget, want) in cases {
+            let files: Vec<FileVersions> = files
+                .iter()
+                .map(|&(path, n)| FileVersions {
+                    path,
+                    base: &text[..n],
+                    ours: &text[..n],
+                    theirs: &text[..n],
+                    merged: &text[..n],
+                })
+                .collect();
+            assert_eq!(kept_trees(&files, *budget), *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn each_fixture_gets_the_same_findings_with_any_tree_budget() {
+        if !clock_off_or_rerun(
+            "checks::parallel_tests::each_fixture_gets_the_same_findings_with_any_tree_budget",
+        ) {
+            return;
+        }
+        for (name, files) in &fixture_merges() {
+            let v = versions(files);
+            let all = check_merge_budget(&v, None, 1, usize::MAX);
+            let half = v.iter().map(bytes).sum::<usize>() / 2;
+            let mut runs = vec![(0, 1)];
+            // One file is always analyzed on this thread, and half its size
+            // keeps as little as nothing does.
+            if v.len() > 1 {
+                runs.extend([(0, 4), (half, 1), (half, 4), (usize::MAX, 4)]);
+            }
+            for (budget, threads) in runs {
+                assert_eq!(
+                    check_merge_budget(&v, None, threads, budget),
+                    all,
+                    "{name}: budget {budget}, {threads} threads"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_fixtures_as_one_merge_get_the_same_findings_with_any_tree_budget() {
+        if !clock_off_or_rerun(
+            "checks::parallel_tests::all_fixtures_as_one_merge_get_the_same_findings_with_any_tree_budget",
+        ) {
+            return;
+        }
+        let files: Vec<Fixture> = fixture_merges()
+            .into_iter()
+            .flat_map(|(_, files)| files)
+            .collect();
+        let v = versions(&files);
+        let all = check_merge_budget(&v, None, 1, usize::MAX);
+        assert!(all.len() > 10, "{all:#?}");
+        let half = v.iter().map(bytes).sum::<usize>() / 2;
+        // With every tree kept, the serial and parallel test above covers threads.
+        for (budget, threads) in [(0, 1), (half, 4)] {
+            let peak = reparsed::peak_of(|| {
+                let got = check_merge_budget(&v, None, threads, budget);
+                assert_eq!(got, all, "budget {budget}, {threads} threads");
+            });
+            assert_reparsed_bound(&v, budget, peak);
+        }
+    }
+
+    /// `peak` re-parsed bytes, with a `budget` that drops some trees, are
+    /// those of about one file at a time.
+    fn assert_reparsed_bound(v: &[FileVersions], budget: usize, peak: usize) {
+        let largest = v.iter().map(bytes).max().unwrap_or(0);
+        assert!(
+            peak <= 2 * largest,
+            "budget {budget}: {peak} bytes re-parsed at once, largest file {largest}"
+        );
+        assert!(peak > 0, "budget {budget}: nothing was parsed again");
+    }
+
+    /// `n` files of each of Python, Rust, Go and TypeScript, about the same
+    /// size, with changes that take the cross-file checks past their early
+    /// exits: a new parameter, a new required trait item and enum variant,
+    /// a removed interface method and enum member, imported decorators.
+    fn wide_merge(n: usize) -> Vec<Fixture> {
+        let mut files = Vec::new();
+        let mut add = |path: String, text: &dyn Fn(bool, bool) -> String| {
+            // Ours changes the definition, theirs adds the use.
+            let v = [(false, false), (true, false), (false, true), (true, true)];
+            files.push((path, v.map(|(ours, theirs)| text(ours, theirs))));
+        };
+        let when = |on: bool, text: &str| if on { text.to_string() } else { String::new() };
+        add("app/deco.py".into(), &|_, _| {
+            "from functools import wraps\n\n\ndef logged(fn):\n    @wraps(fn)\n    def inner(*args, **kwargs):\n        \
+             return fn(*args, **kwargs)\n    return inner\n"
+                .into()
+        });
+        for i in 0..n {
+            add(format!("app/m{i}.py"), &|ours, theirs| {
+                format!(
+                    "from .deco import logged\n\n\n@logged\ndef f{i}(a{}):\n    return a\n\n\n\
+                     def g{i}():\n    return f{i}(1{})\n{}",
+                    when(ours, ", b"),
+                    when(ours, ", 2"),
+                    when(theirs, &format!("\n\ndef h{i}():\n    return f{i}(a=2)\n")),
+                )
+            });
+            add(format!("src/m{i}.rs"), &|ours, theirs| {
+                format!(
+                    "pub trait T{i} {{\n    fn a(&self);\n{}}}\n\npub enum E{i} {{\n    A,\n{}}}\n{}",
+                    when(ours, "    fn b(&self);\n"),
+                    when(ours, "    B,\n"),
+                    when(
+                        theirs,
+                        &format!(
+                            "\nstruct S;\nimpl T{i} for S {{\n    fn a(&self) {{}}\n}}\n\n\
+                             fn m(e: E{i}) -> u8 {{\n    match e {{\n        E{i}::A => 1,\n    }}\n}}\n"
+                        )
+                    ),
+                )
+            });
+            add(format!("p{i}/a.go"), &|ours, theirs| {
+                format!(
+                    "package p{i}\n\ntype I interface {{\n\tA()\n{}}}\n\n\
+                     func F(a int{}) int {{\n\treturn a\n}}\n{}",
+                    when(ours, "\tB()\n"),
+                    when(ours, ", b int"),
+                    when(
+                        theirs,
+                        "\ntype S struct{}\n\nfunc (S) A() {}\n\nvar _ I = S{}\n\nvar x = F(1)\n"
+                    ),
+                )
+            });
+            add(format!("web/m{i}.ts"), &|ours, theirs| {
+                format!(
+                    "export enum E{i} {{ A, {}C }}\nexport const K{i} = {{ a: 1{} }};\n\
+                     export function f{i}(a: number{}) {{\n  return a;\n}}\n{}",
+                    when(!ours, "B, "),
+                    when(!ours, ", b: 2"),
+                    when(ours, ", b: number"),
+                    when(
+                        theirs,
+                        &format!("export const u = [E{i}.B, K{i}.b, f{i}(1)];\n")
+                    ),
+                )
+            });
+        }
+        files
+    }
+
+    /// Fails if a check holds the trees of many files at once.
+    #[test]
+    fn a_wide_merge_holds_few_trees() {
+        if !clock_off_or_rerun("checks::parallel_tests::a_wide_merge_holds_few_trees") {
+            return;
+        }
+        let files = wide_merge(60);
+        let v = versions(&files);
+        let total: usize = v.iter().map(bytes).sum();
+        let all = check_merge_budget(&v, Some(&Empty), 1, usize::MAX);
+        for (ext, kind) in [
+            ("py", FindingKind::ArityMismatch),
+            ("rs", FindingKind::MissingField),
+            ("go", FindingKind::MissingField),
+            ("go", FindingKind::ArityMismatch),
+            ("ts", FindingKind::BrokenReference),
+            ("ts", FindingKind::ArityMismatch),
+        ] {
+            let found =
+                |f: &Finding| f.kind == kind && f.path.as_ref().is_some_and(|p| p.ends_with(ext));
+            assert!(all.iter().any(found), "no {kind:?} in a .{ext} file");
+        }
+        for budget in [0, total / 4] {
+            let keep = kept_trees(&v, budget);
+            let analyses = analyze_files(&v, &keep, 4);
+            let kept: usize = analyses
+                .iter()
+                .flatten()
+                .flat_map(|a| a.trees.iter().zip(a.src))
+                .filter(|(tree, _)| tree.is_some())
+                .map(|(_, src)| src.len())
+                .sum();
+            assert!(kept <= budget, "{kept} bytes kept, budget {budget}");
+            assert!(kept >= budget / 2, "{kept} bytes kept, budget {budget}");
+            drop(analyses);
+            let peak = reparsed::peak_of(|| {
+                assert_eq!(check_merge_budget(&v, Some(&Empty), 4, budget), all);
+            });
+            assert_reparsed_bound(&v, budget, peak);
+        }
+    }
+
     #[test]
     fn small_or_single_file_merges_stay_on_the_calling_thread() {
         let one = [FileVersions {
@@ -2308,7 +2729,7 @@ mod parallel_tests {
         ];
         assert_eq!(analysis_threads(&big_files), 1, "one parsable file");
         let empty: [FileVersions; 0] = [];
-        assert!(analyze_files(&empty, 4).is_empty());
+        assert!(analyze_files(&empty, &[], 4).is_empty());
     }
 
     #[test]

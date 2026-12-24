@@ -764,7 +764,8 @@ fn entity_merge(
             .any(|c| c.ours.change == Change::Modified && c.theirs.change == Change::Modified);
         if lm.is_clean()
             && mixed.is_empty()
-            && !(validate::removes_names(&changes) && !unbound(&lm.text).is_empty())
+            && !(validate::may_lose_names(lang, src, parses, &changes)
+                && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
             && !(both_changed
                 && entity_caught(
@@ -953,20 +954,21 @@ fn entity_merge(
             // reference in git's clean result), counted for stats. A lost
             // binding no unit is forced for (see `unbound::units`) leaves
             // git's clean result standing, flagged: still counted.
-            let (force, dangling) = match lm.is_clean() && validate::removes_names(&changes) {
-                true => {
-                    let names = unbound::unresolved(lang, src, parses, &lm.text);
-                    let units = [&b[..], &o[..], &t[..]];
-                    let imports = unbound::lost(lang, units, src, parses, &names, false);
-                    (
-                        unbound::units(
-                            lang, &changes, units, parses, src, &names, &imports, &lm.text,
-                        ),
-                        unbound::lost(lang, units, src, parses, &names, true).len(),
-                    )
-                }
-                false => (HashSet::new(), 0),
-            };
+            let (force, dangling) =
+                match lm.is_clean() && validate::may_lose_names(lang, src, parses, &changes) {
+                    true => {
+                        let names = unbound::unresolved(lang, src, parses, &lm.text);
+                        let units = [&b[..], &o[..], &t[..]];
+                        let imports = unbound::lost(lang, units, src, parses, &names, false);
+                        (
+                            unbound::units(
+                                lang, &changes, units, parses, src, &names, &imports, &lm.text,
+                            ),
+                            unbound::lost(lang, units, src, parses, &names, true).len(),
+                        )
+                    }
+                    false => (HashSet::new(), 0),
+                };
             if force.is_empty() {
                 return Ok(check_parents(
                     MergeReport {
@@ -2044,7 +2046,7 @@ fn unbound_fallback(
     let MergeOutcome::Clean(text) = &r.outcome else {
         return r;
     };
-    if !validate::removes_names(changes) {
+    if !validate::may_lose_names(lang, src, parses, changes) {
         return r;
     }
     let names = unbound::unresolved(lang, src, parses, text);
@@ -2111,8 +2113,10 @@ fn line_outcome(m: line::LineMerge) -> MergeOutcome {
 /// both sides with different values or in different places
 /// ([`object_keys::clashes`]): git's clean line merge then holds the key
 /// twice, a false clean merge (a silent override in JS and Python, an
-/// error in TypeScript). 0 means none. Each one counts as a break caught
-/// ([`MergeReport::breaks`]).
+/// error in TypeScript). So does a list with an item one side moved and the
+/// other removed or moved elsewhere ([`list_append::clashes`]): git's clean
+/// line merge then revives or doubles the item. 0 means none. Each one
+/// counts as a break caught ([`MergeReport::breaks`]).
 fn literal_clashes(
     lang: Language,
     changes: &[EntityChange],
@@ -2130,7 +2134,10 @@ fn literal_clashes(
             ) else {
                 return false;
             };
-            o != b && t != b && o != t && object_keys::clashes(lang, b, o, t)
+            o != b
+                && t != b
+                && o != t
+                && (object_keys::clashes(lang, b, o, t) || list_append::clashes(lang, b, o, t))
         })
         .count()
 }
@@ -4103,8 +4110,28 @@ fn join_forced_add(
 /// definition's header line and the other the code right after it, the
 /// header-aware merge (`header`) may merge the two apart. When the sides edited
 /// different statements on adjacent lines, the statement-level merge
-/// (`statements`) may take both.
+/// (`statements`) may take both. A clean result that revives, doubles or
+/// loses an item of a top-level list (see `list_append::misplaced`) becomes
+/// one conflict over the whole unit, whichever merge made it.
 fn unit_merge(
+    texts: [&str; 3],
+    names: [&str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    lang: Language,
+) -> (line::LineMerge, Option<usize>) {
+    let (m, side) = unit_merge_unchecked(texts, names, kind, opts, lang);
+    if kind == EntityKind::Constant && m.is_clean() && list_append::misplaced(lang, texts, &m.text)
+    {
+        let [b, o, t] = texts;
+        let text = object_keys::whole_conflict(b, o, t, opts);
+        return (line::LineMerge { text, conflicts: 1 }, None);
+    }
+    (m, side)
+}
+
+/// [`unit_merge`] before its result is checked for misplaced list items.
+fn unit_merge_unchecked(
     texts: [&str; 3],
     names: [&str; 3],
     kind: EntityKind,
@@ -4150,7 +4177,8 @@ fn unit_merge(
         None => match header::merge(texts, names, lang, kind, opts) {
             Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
             // One side's change at the conflict is whitespace only (JS, TS
-            // and Go, never Python): see `whitespace`. Else both sides edited
+            // and Go; in Python only blank lines inside a region the other
+            // side rewrote): see `whitespace`. Else both sides edited
             // one statement in different tokens (`same_statement`); not for a
             // top-level literal (`object_keys` and `list_append` own those)
             // nor a type: a struct field or interface method both sides

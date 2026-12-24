@@ -514,6 +514,186 @@ fn a_rerun_of_an_aborted_merge_lists_no_link_of_the_aborted_run() {
     assert!(!listing.contains("linked:"), "{listing}");
 }
 
+/// The code file of the rival-test merges: each side changes `clearCookie`.
+fn clear_cookie(body: &str) -> String {
+    format!(
+        "'use strict'\n\nvar res = module.exports = {{}}\n\n\
+         res.clearCookie = function clearCookie(name, options) {{\n  {body}\n}};\n"
+    )
+}
+
+/// Write `files` (`[base, ours, theirs]` each), commit them on `main` and
+/// `theirs`, and merge `theirs`: git's output.
+fn merge_sides(r: &Repo, files: &[(&str, [String; 3])]) -> Output {
+    let commit = |i: usize, msg: &str| {
+        for (path, versions) in files {
+            r.write(path, &versions[i]);
+        }
+        r.commit(msg);
+    };
+    commit(0, "base");
+    r.git(&["checkout", "-q", "-b", "theirs"]);
+    commit(2, "theirs");
+    r.git(&["checkout", "-q", "main"]);
+    commit(1, "ours");
+    r.git_out(&["merge", "--no-edit", "theirs"])
+}
+
+/// `clear_cookie` in conflict: ours and theirs change the same line.
+fn clashing_code() -> [String; 3] {
+    ["return 0", "return expires(1)", "return ignored(2)"].map(clear_cookie)
+}
+
+/// The express test file of `js_describe_rival_case_adds_conflict`.
+fn express_tests() -> [String; 3] {
+    ["base", "ours", "theirs"]
+        .map(|v| fixture(&format!("js_describe_rival_case_adds_conflict/{v}.js")))
+}
+
+/// The `rival_tests` field of `path`'s packet in `yonk conflicts --json`.
+fn rivals_of(r: &Repo, path: &str) -> serde_json::Value {
+    let out = r.yonk(&["conflicts", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let packet = doc["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == path)
+        .unwrap_or_else(|| panic!("no packet for {path}: {doc}"));
+    packet["rival_tests"].clone()
+}
+
+/// The pair `(ours, theirs)` of `test` is reported once by the merge
+/// (`err`), and in each output of `yonk conflicts` for `code`.
+fn assert_rivals(r: &Repo, err: &str, test: &str, code: &str, block: &str, pair: [&str; 2]) {
+    let [ours, theirs] = pair;
+    let message = format!(
+        "{test}: ours adds test `{ours}` and theirs adds test `{theirs}` in `{block}`; \
+         both use `res.clearCookie`, which conflicts in {code}: review them together"
+    );
+    assert_eq!(
+        err.matches(&format!("yonk merge: {message}")).count(),
+        1,
+        "{err}"
+    );
+    for args in [&["conflicts"][..], &["conflicts", code]] {
+        let out = text(&r.yonk(args).stdout);
+        assert_eq!(
+            out.matches(&format!("  rival tests: {message}\n")).count(),
+            1,
+            "{args:?}: {out}"
+        );
+    }
+    assert_eq!(
+        rivals_of(r, code),
+        serde_json::json!([{
+            "path": test,
+            "block": block,
+            "ours": ours,
+            "theirs": theirs,
+            "entity": "res.clearCookie",
+        }])
+    );
+}
+
+/// The express merge (bead yonk-s7emb): both sides add tests that expect
+/// opposite behaviour of `clearCookie`, which conflicts in the code file.
+/// git merges paths in reverse order, so `test/` merges before `lib/` and
+/// `spec/` after `src/`: the pair is reported either way.
+#[test]
+fn rival_tests_of_a_conflicted_function_are_reported_in_either_order() {
+    for (name, test, code) in [
+        ("test-first", "test/res.clearCookie.js", "lib/response.js"),
+        ("code-first", "spec/res.clearCookie.js", "src/response.js"),
+    ] {
+        let r = Repo::new(&format!("rivals-{name}"));
+        r.setup();
+        let out = merge_sides(&r, &[(test, express_tests()), (code, clashing_code())]);
+        let err = text(&out.stderr);
+        assert!(!out.status.success(), "{name}: {err}");
+        assert!(r.read(code).contains("<<<<<<<"), "{name}");
+        assert_rivals(
+            &r,
+            &err,
+            test,
+            code,
+            ".clearCookie(name, options)",
+            ["should set expires when passed", "should ignore maxAge"],
+        );
+    }
+}
+
+/// Titles that share no word give the title rule nothing, so the test file
+/// merges cleanly with both tests; the code file merged after it still
+/// reports the pair. A later merge lists nothing of the aborted one.
+#[test]
+fn rival_tests_in_a_clean_test_file_are_reported_and_forgotten_after_an_abort() {
+    let r = Repo::new("rivals-clean");
+    r.setup();
+    let suite = |case: &str| {
+        format!(
+            "describe('cookies', () => {{\n  it('works', () => {{\n    noop()\n  }})\n{case}}})\n"
+        )
+    };
+    let case = |title: &str, arg: &str| {
+        suite(&format!(
+            "\n  it('{title}', () => {{\n    check(res.clearCookie('{arg}'))\n  }})\n"
+        ))
+    };
+    let (test, code) = ("test/cookies.js", "lib/response.js");
+    let tests = [
+        suite(""),
+        case("honours expiry", "a"),
+        case("drops lifetime", "b"),
+    ];
+    let out = merge_sides(&r, &[(test, tests), (code, clashing_code())]);
+    let err = text(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    let unmerged = r.git(&["diff", "--name-only", "--diff-filter=U"]);
+    assert_eq!(unmerged, code, "{err}");
+    let merged = r.read(test);
+    assert!(
+        merged.contains("honours expiry") && merged.contains("drops lifetime"),
+        "{merged}"
+    );
+    let titles = ["honours expiry", "drops lifetime"];
+    assert_rivals(&r, &err, test, code, "cookies", titles);
+
+    r.git(&["merge", "--abort"]);
+    r.git(&["checkout", "-q", "-b", "other", "main~1"]);
+    r.write(code, &clear_cookie("return other(3)"));
+    r.commit("other");
+    r.git(&["checkout", "-q", "main"]);
+    let out = r.git_out(&["merge", "--no-edit", "other"]);
+    let err = text(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(!err.contains("review them together"), "{err}");
+    assert_eq!(rivals_of(&r, code), serde_json::json!([]));
+}
+
+/// The control: only one side changes the code, so it merges cleanly and
+/// the tests have no conflict to be rivals over.
+#[test]
+fn tests_of_code_that_merges_cleanly_are_no_rivals() {
+    let r = Repo::new("rivals-control");
+    r.setup();
+    let (test, code) = ("test/res.clearCookie.js", "lib/response.js");
+    let [base, ours, _] = clashing_code();
+    let out = merge_sides(
+        &r,
+        &[
+            (test, express_tests()),
+            (code, [base.clone(), ours.clone(), base]),
+        ],
+    );
+    let err = text(&out.stderr);
+    assert_eq!(r.read(code), ours, "{err}");
+    assert!(!err.contains("review them together"), "{err}");
+    let listing = text(&r.yonk(&["conflicts"]).stdout);
+    assert!(!listing.contains("rival tests"), "{listing}");
+}
+
 /// `lib.go` whose sides move and change `Parse` next to duplicate `init`s:
 /// the entity merge gives up and git's line merge conflicts inside `Parse`.
 fn line_fallback_lib(version: &str) -> String {

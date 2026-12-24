@@ -90,24 +90,24 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         return;
     }
     // A file that can't be read may define anything.
-    let readable = |f: &&FileAnalysis| {
-        f.trees
-            .iter()
-            .all(|t| t.as_deref().is_some_and(|t| !t.root_node().has_error()))
-    };
+    let readable = |f: &&FileAnalysis| (0..4).all(|v| f.tree_ok(v));
     if !files.iter().all(readable) {
         return;
     }
-    let merged = collect(&files, MERGED);
+    let Some(merged) = collect(&files, MERGED) else {
+        return;
+    };
     if merged.values().all(|p| p.asserts.is_empty()) {
         return;
     }
-    let versions = [
+    let (Some(base), Some(ours), Some(theirs)) = (
         collect(&files, BASE),
         collect(&files, OURS),
         collect(&files, THEIRS),
-        merged,
-    ];
+    ) else {
+        return;
+    };
+    let versions = [base, ours, theirs, merged];
     for (key, pkg) in &versions[MERGED] {
         let [Some(base), Some(ours), Some(theirs)] =
             [BASE, OURS, THEIRS].map(|v| versions[v].get(key))
@@ -274,13 +274,15 @@ struct Pkg<'a> {
     asserts: BTreeMap<(&'a str, &'a str), Vec<usize>>,
 }
 
-/// The packages of version `v`, by directory and name.
-fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> BTreeMap<(&'a str, &'a str), Pkg<'a>> {
-    let mut pkgs: BTreeMap<_, Pkg> = BTreeMap::new();
+/// The packages of one version, by directory and name.
+type Pkgs<'a> = BTreeMap<(&'a str, &'a str), Pkg<'a>>;
+
+/// The packages of version `v`; `None` if a file can't be read.
+fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<Pkgs<'a>> {
+    let mut pkgs = Pkgs::new();
     for (i, f) in files.iter().enumerate() {
-        let (Some(path), Some(tree)) = (f.path, f.trees[v].as_deref()) else {
-            continue;
-        };
+        let Some(path) = f.path else { continue };
+        let tree = f.tree(v)?;
         let src = f.src[v];
         let decls = children(tree.root_node());
         let Some(name) = decls
@@ -319,7 +321,7 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> BTreeMap<(&'a str, &'a 
             }
         }
     }
-    pkgs
+    Some(pkgs)
 }
 
 impl<'a> Pkg<'a> {
