@@ -1289,3 +1289,233 @@ fn names_that_may_be_equal_stay_in_conflict_beside_a_clash() {
         }
     }
 }
+
+/// `var x = <ty>{...}` on one line.
+fn inline(ty: &str, entries: &[&str]) -> String {
+    format!("var x = {ty}{{{}}}\n", entries.join(", "))
+}
+
+#[test]
+fn entries_added_inline_get_lines_of_their_own_when_the_other_side_spreads_the_literal() {
+    // Inline base, multi-line side, inline side, the merge, and it swapped.
+    type Entries = &'static [&'static str];
+    let cases: &[(&str, &str, [Entries; 5])] = &[
+        (
+            "each side adds one",
+            "T",
+            [
+                &["A: 1"],
+                &["A: 1", "B: 2"],
+                &["A: 1", "C: 3"],
+                &["A: 1", "B: 2", "C: 3"],
+                &["A: 1", "C: 3", "B: 2"],
+            ],
+        ),
+        (
+            "map",
+            "map[string]int",
+            [
+                &["\"a\": 1"],
+                &["\"a\": 1", "\"b\": 2"],
+                &["\"a\": 1", "\"c\": 3"],
+                &["\"a\": 1", "\"b\": 2", "\"c\": 3"],
+                &["\"a\": 1", "\"c\": 3", "\"b\": 2"],
+            ],
+        ),
+        (
+            "pointer",
+            "&T",
+            [
+                &["A: 1"],
+                &["A: 1", "B: 2"],
+                &["A: 1", "C: 3"],
+                &["A: 1", "B: 2", "C: 3"],
+                &["A: 1", "C: 3", "B: 2"],
+            ],
+        ),
+        (
+            "the inline side adds two",
+            "T",
+            [
+                &["A: 1"],
+                &["A: 1", "B: 2"],
+                &["A: 1", "C: 3", "D: 4"],
+                &["A: 1", "B: 2", "C: 3", "D: 4"],
+                &["A: 1", "C: 3", "D: 4", "B: 2"],
+            ],
+        ),
+        (
+            "layout only, and an addition",
+            "T",
+            [
+                &["A: 1", "D: 4"],
+                &["A: 1", "D: 4"],
+                &["A: 1", "D: 4", "C: 3"],
+                &["A: 1", "D: 4", "C: 3"],
+                &["A: 1", "D: 4", "C: 3"],
+            ],
+        ),
+        (
+            "layout only, and an edit",
+            "T",
+            [
+                &["A: 1", "D: 4"],
+                &["A: 1", "D: 4"],
+                &["A: 1", "D: 5"],
+                &["A: 1", "D: 5"],
+                &["A: 1", "D: 5"],
+            ],
+        ),
+        (
+            "an addition before the first entry",
+            "T",
+            [
+                &["A: 1"],
+                &["A: 1", "B: 2"],
+                &["C: 3", "A: 1"],
+                &["C: 3", "A: 1", "B: 2"],
+                &["C: 3", "A: 1", "B: 2"],
+            ],
+        ),
+        (
+            "empty base",
+            "T",
+            [
+                &[],
+                &["B: 2"],
+                &["C: 3", "D: 4"],
+                &["B: 2", "C: 3", "D: 4"],
+                &["C: 3", "D: 4", "B: 2"],
+            ],
+        ),
+        (
+            "an untouched entry is padded for a longer key",
+            "T",
+            [
+                &["A: 1"],
+                &["A: 1"],
+                &["A: 1", "Longer: 2"],
+                &["A:      1", "Longer: 2"],
+                &["A:      1", "Longer: 2"],
+            ],
+        ),
+        (
+            "all entries are padded for a longer key",
+            "T",
+            [
+                &["A: 1"],
+                &["A:   1", "Bbb: 3"],
+                &["A: 1", "Longer: 2"],
+                &["A:      1", "Bbb:    3", "Longer: 2"],
+                &["A:      1", "Longer: 2", "Bbb:    3"],
+            ],
+        ),
+    ];
+    for (name, ty, [b, o, t, want, swapped]) in cases {
+        clean(
+            name,
+            [&inline(ty, b), &lit(ty, o), &inline(ty, t)],
+            &lit(ty, want),
+            &lit(ty, swapped),
+        );
+    }
+    clean(
+        "grouped",
+        [
+            "var (\n\tx = T{A: 1}\n)\n",
+            "var (\n\tx = T{\n\t\tA: 1,\n\t\tB: 2,\n\t}\n)\n",
+            "var (\n\tx = T{A: 1, C: 3}\n)\n",
+        ],
+        "var (\n\tx = T{\n\t\tA: 1,\n\t\tB: 2,\n\t\tC: 3,\n\t}\n)\n",
+        "var (\n\tx = T{\n\t\tA: 1,\n\t\tC: 3,\n\t\tB: 2,\n\t}\n)\n",
+    );
+}
+
+#[test]
+fn a_spread_literal_keeps_its_blank_lines() {
+    let want = "var x = T{\n\tA: 1,\n\n\tB: 2,\n\tC: 3,\n}\n";
+    clean(
+        "blank line",
+        [
+            "var x = T{A: 1, B: 2}\n",
+            "var x = T{\n\tA: 1,\n\n\tB: 2,\n}\n",
+            "var x = T{A: 1, B: 2, C: 3}\n",
+        ],
+        want,
+        want,
+    );
+}
+
+#[test]
+fn several_entries_on_one_line_are_left_alone() {
+    clean(
+        "mixed layout",
+        [
+            "var x = T{A: 1}\n",
+            "var x = T{\n\tA: 1, B: 2,\n}\n",
+            "var x = T{A: 1, C: 3}\n",
+        ],
+        "var x = T{\n\tA: 1, B: 2, C: 3,\n}\n",
+        "var x = T{\n\tA: 1, C: 3, B: 2,\n}\n",
+    );
+}
+
+/// Only the whitespace between entries changes, never a raw string's lines.
+#[test]
+fn a_raw_string_added_inline_keeps_its_text() {
+    clean(
+        "raw string",
+        [
+            "var x = T{A: 1}\n",
+            "var x = T{\n\tA: 1,\n\tB: 2,\n}\n",
+            "var x = T{A: 1, C: `p\nq`}\n",
+        ],
+        "var x = T{\n\tA: 1,\n\tB: 2,\n\tC: `p\nq`,\n}\n",
+        "var x = T{\n\tA: 1,\n\tC: `p\nq`,\n\tB: 2,\n}\n",
+    );
+}
+
+#[test]
+fn spreading_an_inline_literal_hides_no_conflict() {
+    type Entries = &'static [&'static str];
+    // Name, type of the base and inline side, type of the multi-line side.
+    let cases: &[(&str, [&str; 2], [Entries; 3])] = &[
+        (
+            "one key added with two values",
+            ["T", "T"],
+            [&["A: 1"], &["A: 1", "B: 2"], &["A: 1", "B: 3"]],
+        ),
+        (
+            "one entry edited two ways",
+            ["T", "T"],
+            [&["A: 1"], &["A: 2"], &["A: 3"]],
+        ),
+        (
+            "the multi-line side deletes",
+            ["T", "T"],
+            [&["A: 1", "B: 2"], &["A: 1"], &["A: 1", "B: 2", "C: 3"]],
+        ),
+        (
+            "the inline side deletes",
+            ["T", "T"],
+            [&["A: 1", "B: 2"], &["A: 1", "B: 2", "C: 3"], &["A: 1"]],
+        ),
+        (
+            "names that may be equal",
+            ["map[Kind]int", "map[Kind]int"],
+            [&["A: 1"], &["A: 1", "B: 2"], &["A: 1", "C: 3"]],
+        ),
+        (
+            "the type changes",
+            ["T", "U"],
+            [&["A: 1"], &["A: 1", "B: 2"], &["A: 1", "C: 3"]],
+        ),
+    ];
+    for (name, [ty, multi_ty], [b, o, t]) in cases {
+        let (b, o, t) = (inline(ty, b), lit(multi_ty, o), inline(ty, t));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            let m = merge(&b, o, t);
+            assert!(m.conflicts() > 0, "{name}: {}", m.text());
+        }
+    }
+}
