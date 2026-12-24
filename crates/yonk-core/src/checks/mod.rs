@@ -127,6 +127,7 @@ mod dups_jsx;
 mod dups_python;
 mod exhaustive_rust;
 pub(crate) mod fields;
+mod go_deps;
 mod impls_ecma;
 mod impls_go;
 mod impls_java;
@@ -505,6 +506,7 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    go_deps::removed_modules(&known, &analyses, repo, &mut out);
     out.sort();
     out.dedup();
     out
