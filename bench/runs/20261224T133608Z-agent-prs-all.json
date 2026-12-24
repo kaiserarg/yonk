@@ -2,11 +2,12 @@
  "notes": [
   "Bead yonk-ccmsd.13: the agent-PR corpus, landed merges and pairs, with git 2.43.0, Yonk main 63c3e3010619583603805b1a288eecc1c944b7d9 (release build, 0.0.1), weave-driver 0.7.1 and mergiraf 0.20.0. bench/run.sh, one repo half at a time, up to three repos at once on 4 CPUs, --jobs 2, --why.",
   "Reused verdicts: the 2026-12-23 results were made again with Yonk 2cb51cca8042b4bb447702ce749345ea028c5f99 and the same rivals, and a verdict was kept only where old and new result bytes are equal and neither extraction disagreed with its bench record.",
-  "Left out whole: BerriAI/litellm (kept for last, alone on the machine: earlier the first tool was stopped at pair 26 of 80, and one tool needs about 25 minutes at `--jobs 1`); calcom/cal.com (time limit. Finished so far, pairs: Yonk 291 s); grafana/grafana (time limit. Finished so far, pairs: none finished; landed merges: none finished); home-assistant/core (time limit. Finished so far, pairs: none finished; landed merges: none finished); microsoft/vscode (time limit. Finished so far, pairs: none finished; landed merges: none finished); mlflow/mlflow (time limit. Finished so far, pairs: none finished; landed merges: none finished); supabase/supabase (time limit. Finished so far, pairs: none finished; landed merges: none finished); temporalio/temporal (time limit. Finished so far, pairs: Yonk 538 s, weave 989 s; landed merges: Yonk 21 s, weave 17 s, Mergiraf 16 s).",
+  "Left out whole: BerriAI/litellm (kept for last, alone on the machine, and not reached in the time limit. Earlier the first tool was stopped at pair 26 of 80, and one tool needs about 25 minutes at `--jobs 1`); grafana/grafana (time limit: the third session started no new repo after about 35 minutes, and did not reach it); home-assistant/core (time limit: the third session started no new repo after about 35 minutes, and did not reach it); microsoft/vscode (time limit: the third session started no new repo after about 35 minutes, and did not reach it); supabase/supabase (time limit: the third session started no new repo after about 35 minutes, and did not reach it).",
   "The second merge left the same files conflicted every time.",
-  "The first 9 repos ran in one session; the other repos were added in a second session with builds of the same Yonk commit and rival versions."
+  "The first 9 repos ran in one session and 2 more in a second one, with builds of the same Yonk commit and rival versions.",
+  "Bead yonk-erl53: calcom/cal.com, temporalio/temporal, mlflow/mlflow were added in a third session, with a new build of the same Yonk commit, the same rival versions and git 2.43.0, at most two repo halves at once, --jobs 2, --why."
  ],
- "generated_at": "2026-12-24T15:59:16+00:00",
+ "generated_at": "2026-12-24T18:55:30+00:00",
  "jobs": 2,
  "repos": [
   {
@@ -133,6 +134,179 @@
     "yonk_hunks_git_markerless": 0
    },
    "url": "https://github.com/microsoft/typescript-go",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "5ae82cbf8dd816591a2249ba1f425133eff93c13",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "5ae82cbf8d",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "go",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "temporalio/temporal",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "temporalio/temporal",
+   "seconds": 11.1,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/temporalio/temporal",
    "why": {
     "code": {
      "counts": {
@@ -1310,6 +1484,179 @@
     "git_conflicts": 0,
     "yonk_conflicts": 0
    },
+   "commit": "fa0f42f8ac213904e161aa0bb5b86e0f0fa34365",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "fa0f42f8ac",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "python",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "mlflow/mlflow",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "mlflow/mlflow",
+   "seconds": 32.7,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/mlflow/mlflow",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
    "commit": "13d0090cf1c60618c362c63b64d11ca926ac0745",
    "differs_from_human_commits": [],
    "git_conflicts": 0,
@@ -2113,6 +2460,384 @@
      "unsupported_file": 9
     },
     "files": 17
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 12,
+    "git_conflicts": 47,
+    "yonk_conflicts": 35
+   },
+   "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+   "differs_from_human_commits": [],
+   "git_conflicts": 56,
+   "head": "7d9a9c9420",
+   "human": null,
+   "language": "go",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "temporalio/temporal+pairs",
+   "removed": 17,
+   "removed_by_bump": 0,
+   "repo": "temporalio/temporal+pairs",
+   "seconds": 347.9,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "physical_task_queue_manager.go",
+       "git_conflicts": 5,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "fx.go",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "library.go",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "worker_deployment_version_test.go",
+       "git_conflicts": 3,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "api_test.go",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "client.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "handler.go",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "invocable_internal.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "operation_tasks.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "replication_events.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "request_response.pb.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "service.pb.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "task_generator_test.go",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "component.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "component_test.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "config.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "message.go-helpers.pb.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "message.pb.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "message.proto",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "namespace_handler.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "peer_applier.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "replication_events_test.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "scheduler_nexus_completion_test.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "simple_partition_scaler.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "simple_partition_scaler_test.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "statemachine.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "statemachine_test.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "tasks.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "tasks_test.go",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "go.mod",
+       "git_conflicts": 3,
+       "removed": 0
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 0,
+       "file": "go.sum",
+       "git_conflicts": 5,
+       "removed": 5
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 48,
+      "removed": 12,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 3,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 5,
+      "removed": 5,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 17,
+    "conflicts_removed_percent": 30.3,
+    "crossfile_caught": 1,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 4241,
+    "git_conflicted_merges": 24,
+    "git_conflicts": 56,
+    "git_hunks": 153,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 2230,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 21,
+    "yonk_conflicts": 39,
+    "yonk_hunks": 120,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/temporalio/temporal",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 1,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 1,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 33,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [
+       {
+        "commit": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+        "detail": "chasm/lib/namespacereplication/tasks.go::applyLocalTaskHandler.Execute",
+        "path": "chasm/lib/namespacereplication/statemachine_test.go"
+       }
+      ],
+      "delete_vs_change": [],
+      "delete_vs_edit": [
+       {
+        "commit": "ef15159a4141110c7bd73bc0220578b943b14a14",
+        "detail": null,
+        "path": "tests/worker_deployment_version_test.go"
+       }
+      ],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+        "detail": null,
+        "path": "chasm/lib/callback/invocable_internal.go"
+       },
+       {
+        "commit": "064b4a513c2bc2bc80b285338a3d367b5e9634ed",
+        "detail": "both_inserted",
+        "path": "service/frontend/namespace_handler.go"
+       },
+       {
+        "commit": "d3c05279e1b423cf60ca0abc88669e0fd5aa3ba8",
+        "detail": null,
+        "path": "service/matching/physical_task_queue_manager.go"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 35
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 1,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 1,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 33,
+     "structured_clash": 3,
+     "toplevel_region": 0,
+     "unsupported_file": 1
+    },
+    "files": 39
    }
   },
   {
@@ -3400,6 +4125,397 @@
    }
   },
   {
+   "added": 1,
+   "caught_breaks": 1,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 1,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 6,
+    "git_conflicts": 19,
+    "yonk_conflicts": 14
+   },
+   "commit": "7e9c0297ccdc7483062e5a341a091bd2bdb27377",
+   "differs_from_human_commits": [],
+   "git_conflicts": 41,
+   "head": "7e9c0297cc",
+   "human": null,
+   "language": "python",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "mlflow/mlflow+pairs",
+   "removed": 11,
+   "removed_by_bump": 0,
+   "repo": "mlflow/mlflow+pairs",
+   "seconds": 388.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "test_endpoint.py",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "AssistantChatPanel.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "Reducers.test.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "componentId-registry.js",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "conftest.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "constant.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "docusaurus.config.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "environment_variables.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "generate_protos.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "harness.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "rendererFunctions.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "sidebarsClassicML.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "sidebarsGenAI.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_cli.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_evaluation.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_fluent.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_lazy_builtin_import.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_search_utils.py",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": ".github/workflows/*",
+       "git_conflicts": 6,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "en.json",
+       "git_conflicts": 4,
+       "removed": 4
+      },
+      {
+       "added": 0,
+       "file": "core-requirements.txt",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "package.json",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "docs": [
+      {
+       "added": 0,
+       "file": "index.mdx",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "SKILL.md",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "faq.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "key-challenges.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "phase1-build-improve.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "phase2-systematically-test.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "phase3-monitor.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "resolve.md",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "why-mlflow.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 1,
+       "file": "uv.lock",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 19,
+      "removed": 6,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 12,
+      "removed": 5,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 10,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 1,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 1,
+    "clean_diffs": 1,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 1,
+    "conflicts_removed": 11,
+    "conflicts_removed_percent": 26.8,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 1474,
+    "git_conflicted_merges": 22,
+    "git_conflicts": 41,
+    "git_hunks": 62,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 24433,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 15,
+    "yonk_conflicts": 32,
+    "yonk_hunks": 58,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/mlflow/mlflow",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 1,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 1,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 11,
+      "structured_clash": 0,
+      "toplevel_region": 1,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [
+       {
+        "commit": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+        "detail": null,
+        "path": "mlflow/server/js/src/experiment-tracking/reducers/Reducers.ts"
+       }
+      ],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [
+       {
+        "commit": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+        "detail": null,
+        "path": "mlflow/server/js/src/experiment-tracking/reducers/Reducers.test.ts"
+       }
+      ],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "2c1bb2ccd4821f63d060137fccb1888c0db3514a",
+        "detail": "nested_insert",
+        "path": ".github/actions/check-component-ids/componentId-registry.js"
+       },
+       {
+        "commit": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+        "detail": null,
+        "path": "dev/clint/tests/rules/conftest.py"
+       },
+       {
+        "commit": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+        "detail": null,
+        "path": "dev/clint/tests/rules/test_lazy_builtin_import.py"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+        "detail": null,
+        "path": "mlflow/tracing/constant.py"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 14
+    },
+    "counts": {
+     "caught_break": 1,
+     "crossfile_kept": 0,
+     "delete_vs_change": 7,
+     "delete_vs_edit": 1,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 11,
+     "structured_clash": 10,
+     "toplevel_region": 1,
+     "unsupported_file": 1
+    },
+    "files": 32
+   }
+  },
+  {
    "added": 0,
    "caught_breaks": 0,
    "clean_merges_refused": 0,
@@ -4221,6 +5337,467 @@
     "caught_breaks": 0,
     "clean_merges_refused": 0,
     "conflicts_added": 0,
+    "conflicts_removed": 9,
+    "git_conflicts": 41,
+    "yonk_conflicts": 32
+   },
+   "commit": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "differs_from_human_commits": [],
+   "git_conflicts": 51,
+   "head": "9d991139ed",
+   "human": null,
+   "language": "ts",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "calcom/cal.com+pairs",
+   "removed": 11,
+   "removed_by_bump": 0,
+   "repo": "calcom/cal.com+pairs",
+   "seconds": 169.4,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "BookingRepository.ts",
+       "git_conflicts": 2,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "Embed.tsx",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "billing-email-service.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "proration-invoice-email.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "proration-reminder-email.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "tokens.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "AttendeeAddedAuditActionService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "BookingAuditProducerService.interface.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "BookingAuditTaskerProducerService.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "BookingAuditViewerService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "BookingDetailsSheet.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "BookingEventHandlerService.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "BookingHistory.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "ConfirmationDialogContent.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "EventAdvancedTab.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "EventSetupTab.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "IBillingProviderService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "NavigationItem.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "OutOfOfficeEntriesList.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "PlatformManagedUsersTable.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "RejectedAuditActionService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "RescheduleRequestedAuditActionService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "SelectedCalendarRepository.test.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "StripeBillingService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "WorkflowStepContainer.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "actionSource.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "booking-audit.integration-test.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "cron.test.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "getAuditActionSource.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "getCalendar.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "getServerSideProps.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "handleMarkNoShow.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "handleNoShowFee.test.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "insights-call-history-view.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "team.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "common.json",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "package.json",
+       "git_conflicts": 2,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": ".github/workflows/*",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "openapi.json",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 0,
+       "file": "yarn.lock",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "other": [
+      {
+       "added": 0,
+       "file": ".env.example",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "schema.prisma",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ]
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 41,
+      "removed": 9,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 7,
+      "removed": 2,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 2,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 1,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 11,
+    "conflicts_removed_percent": 21.5,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 1424,
+    "git_conflicted_merges": 27,
+    "git_conflicts": 51,
+    "git_hunks": 75,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 769,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 22,
+    "yonk_conflicts": 40,
+    "yonk_hunks": 59,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/calcom/cal.com",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 1,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 1,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 24,
+      "structured_clash": 0,
+      "toplevel_region": 6,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [
+       {
+        "commit": "5a057c038da1d96d55893d5f9ad39238072d63c5",
+        "detail": null,
+        "path": "packages/features/booking-audit/lib/service/booking-audit.integration-test.ts"
+       }
+      ],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [
+       {
+        "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+        "detail": null,
+        "path": "apps/web/modules/insights/views/insights-call-history-view.tsx"
+       }
+      ],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+        "detail": null,
+        "path": "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts"
+       },
+       {
+        "commit": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+        "detail": null,
+        "path": "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts"
+       },
+       {
+        "commit": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+        "detail": null,
+        "path": "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "31e5ad97e653876f471257083512e54f06c839d4",
+        "detail": null,
+        "path": "packages/features/bookings/repositories/BookingRepository.ts"
+       },
+       {
+        "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+        "detail": null,
+        "path": "apps/web/modules/embed/components/Embed.tsx"
+       },
+       {
+        "commit": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+        "detail": null,
+        "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 32
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 1,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 1,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 24,
+     "structured_clash": 6,
+     "toplevel_region": 6,
+     "unsupported_file": 2
+    },
+    "files": 40
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
     "conflicts_removed": 1,
     "git_conflicts": 2,
     "yonk_conflicts": 1
@@ -4652,6 +6229,54 @@
     "url": "https://github.com/microsoft/typescript-go"
    },
    {
+    "name": "temporalio/temporal",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 11.0,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 14.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 11.1,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/temporalio/temporal"
+   },
+   {
     "name": "langchain-ai/langgraph",
     "runs": {
      "mergiraf": {
@@ -4940,6 +6565,54 @@
     "url": "https://github.com/apache/airflow"
    },
    {
+    "name": "mlflow/mlflow",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 35.3,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 33.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 32.7,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/mlflow/mlflow"
+   },
+   {
     "name": "getsentry/sentry",
     "runs": {
      "mergiraf": {
@@ -5130,6 +6803,54 @@
      }
     },
     "url": "https://github.com/microsoft/typescript-go"
+   },
+   {
+    "name": "temporalio/temporal+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 23,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 56,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 626.4,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 9,
+       "conflicts_removed": 18,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 56,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 664.8,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 17,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 56,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 347.9,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/temporalio/temporal"
    },
    {
     "name": "langchain-ai/langgraph+pairs",
@@ -5420,6 +7141,54 @@
     "url": "https://github.com/apache/airflow"
    },
    {
+    "name": "mlflow/mlflow+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 9,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 41,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 248.8,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 3,
+       "conflicts_removed": 11,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 41,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 397.1,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 11,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 41,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 388.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/mlflow/mlflow"
+   },
+   {
     "name": "getsentry/sentry+pairs",
     "runs": {
      "mergiraf": {
@@ -5564,6 +7333,54 @@
     "url": "https://github.com/continuedev/continue"
    },
    {
+    "name": "calcom/cal.com+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 35,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 2,
+       "git_conflicts": 51,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 349.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 21,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 51,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 221.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 11,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 51,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 169.4,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/calcom/cal.com"
+   },
+   {
     "name": "airbytehq/airbyte+pairs",
     "runs": {
      "mergiraf": {
@@ -5645,54 +7462,54 @@
   "totals": {
    "mergiraf": {
     "conflicts_added": 1,
-    "conflicts_removed": 59,
+    "conflicts_removed": 126,
     "differs_from_human": 1,
     "driver_errors": 0,
-    "false_clean_merges": 6,
-    "git_conflicts": 199,
-    "merges": 589,
-    "repos_run": 21,
-    "seconds": 2243.2
+    "false_clean_merges": 8,
+    "git_conflicts": 347,
+    "merges": 865,
+    "repos_run": 26,
+    "seconds": 3514.3
    },
    "weave": {
-    "conflicts_added": 17,
-    "conflicts_removed": 40,
+    "conflicts_added": 30,
+    "conflicts_removed": 90,
     "differs_from_human": 1,
     "driver_errors": 0,
     "false_clean_merges": 2,
-    "git_conflicts": 199,
-    "merges": 589,
-    "repos_run": 21,
-    "seconds": 2513.0
+    "git_conflicts": 347,
+    "merges": 865,
+    "repos_run": 26,
+    "seconds": 3843.2
    },
    "yonk": {
-    "conflicts_added": 3,
-    "conflicts_removed": 35,
+    "conflicts_added": 4,
+    "conflicts_removed": 74,
     "differs_from_human": 0,
     "driver_errors": 0,
     "false_clean_merges": 0,
-    "git_conflicts": 199,
-    "merges": 589,
-    "repos_run": 21,
-    "seconds": 2290.5
+    "git_conflicts": 347,
+    "merges": 865,
+    "repos_run": 26,
+    "seconds": 3240.2
    }
   }
  },
  "totals": {
-  "caught_breaks": 0,
+  "caught_breaks": 1,
   "clean_merges_refused": 1,
-  "code_caught_breaks": 0,
+  "code_caught_breaks": 1,
   "code_clean_merges_refused": 1,
   "code_conflicts_added": 1,
-  "code_conflicts_removed": 27,
-  "code_conflicts_removed_percent": 23.8,
-  "code_git_conflicts": 113,
-  "code_yonk_conflicts": 87,
-  "conflicts_removed": 35,
-  "conflicts_removed_percent": 17.5,
+  "code_conflicts_removed": 54,
+  "code_conflicts_removed_percent": 24.5,
+  "code_git_conflicts": 220,
+  "code_yonk_conflicts": 168,
+  "conflicts_removed": 74,
+  "conflicts_removed_percent": 21.3,
   "differs_from_human": 0,
-  "git_conflicted_merges": 113,
-  "git_conflicts": 199,
+  "git_conflicted_merges": 186,
+  "git_conflicts": 347,
   "human": {
    "differences": {
     "content": 0,
@@ -5700,47 +7517,73 @@
     "order_only": 0,
     "whitespace_only": 0
    },
-   "differences_repos": 10,
+   "differences_repos": 12,
    "differs_from_human": 0,
    "files_compared": 1,
    "matches_human": 1,
    "matches_human_ws": 0,
-   "repos": 10
+   "repos": 12
   },
   "matches_human": 0,
-  "merges": 589,
-  "repos_run": 21,
-  "repos_selected": 21,
-  "seconds": 2290.5,
+  "merges": 865,
+  "repos_run": 26,
+  "repos_selected": 26,
+  "seconds": 3240.2,
   "skipped": 0,
   "why": {
    "code": {
     "counts": {
-     "caught_break": 0,
-     "crossfile_kept": 0,
-     "delete_vs_change": 1,
-     "delete_vs_edit": 7,
+     "caught_break": 1,
+     "crossfile_kept": 1,
+     "delete_vs_change": 2,
+     "delete_vs_edit": 9,
      "other": 0,
      "overridden_attribute": 0,
-     "parse_error": 7,
+     "parse_error": 8,
      "repo_attribute": 0,
-     "same_entity_both_sides": 64,
+     "same_entity_both_sides": 132,
      "structured_clash": 0,
-     "toplevel_region": 8,
+     "toplevel_region": 15,
      "unsupported_file": 0
     },
     "examples": {
-     "caught_break": [],
-     "crossfile_kept": [],
+     "caught_break": [
+      {
+       "commit": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+       "detail": null,
+       "path": "mlflow/server/js/src/experiment-tracking/reducers/Reducers.ts",
+       "repo": "mlflow/mlflow+pairs"
+      }
+     ],
+     "crossfile_kept": [
+      {
+       "commit": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+       "detail": "chasm/lib/namespacereplication/tasks.go::applyLocalTaskHandler.Execute",
+       "path": "chasm/lib/namespacereplication/statemachine_test.go",
+       "repo": "temporalio/temporal+pairs"
+      }
+     ],
      "delete_vs_change": [
       {
        "commit": "e6a0ea2b088ff37db1d58fb70401dcc8da45875b",
        "detail": null,
        "path": "static/app/components/events/interfaces/keyValueList/index.tsx",
        "repo": "getsentry/sentry+pairs"
+      },
+      {
+       "commit": "5a057c038da1d96d55893d5f9ad39238072d63c5",
+       "detail": null,
+       "path": "packages/features/booking-audit/lib/service/booking-audit.integration-test.ts",
+       "repo": "calcom/cal.com+pairs"
       }
      ],
      "delete_vs_edit": [
+      {
+       "commit": "ef15159a4141110c7bd73bc0220578b943b14a14",
+       "detail": null,
+       "path": "tests/worker_deployment_version_test.go",
+       "repo": "temporalio/temporal+pairs"
+      },
       {
        "commit": "ccf580ca564aa331413a4565b4b800643dda1c25",
        "detail": null,
@@ -5752,12 +7595,6 @@
        "detail": null,
        "path": "src/github/context.ts",
        "repo": "anthropics/claude-code-action+pairs"
-      },
-      {
-       "commit": "b964f51d73f43393ca1db793584b2a3f29a17653",
-       "detail": null,
-       "path": "static/app/views/issueList/actions/utils.tsx",
-       "repo": "getsentry/sentry+pairs"
       }
      ],
      "other": [],
@@ -5776,10 +7613,10 @@
        "repo": "getsentry/sentry+pairs"
       },
       {
-       "commit": "9b3ad85cb72f691b122c23b73b1f91a64333652b",
+       "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
        "detail": null,
-       "path": "internal/lsp/server.go",
-       "repo": "microsoft/typescript-go+pairs"
+       "path": "apps/web/modules/insights/views/insights-call-history-view.tsx",
+       "repo": "calcom/cal.com+pairs"
       }
      ],
      "repo_attribute": [],
@@ -5797,10 +7634,10 @@
        "repo": "microsoft/typescript-go+pairs"
       },
       {
-       "commit": "7fd599591f40a9be1a93d235c6ed85e86ef5eadc",
+       "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
        "detail": null,
-       "path": "packages/next/src/next-devtools/dev-overlay/container/errors.tsx",
-       "repo": "vercel/next.js+pairs"
+       "path": "chasm/lib/callback/invocable_internal.go",
+       "repo": "temporalio/temporal+pairs"
       }
      ],
      "structured_clash": [],
@@ -5812,43 +7649,43 @@
        "repo": "microsoft/vscode-pull-request-github+pairs"
       },
       {
+       "commit": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+       "detail": null,
+       "path": "mlflow/tracing/constant.py",
+       "repo": "mlflow/mlflow+pairs"
+      },
+      {
        "commit": "0bf7e17b6a277ad128fb42b52e4f57f1bee38405",
        "detail": null,
        "path": "static/app/components/exports/useDataExport.ts",
        "repo": "getsentry/sentry+pairs"
-      },
-      {
-       "commit": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
-       "detail": null,
-       "path": "src/commands/chat.ts",
-       "repo": "continuedev/continue+pairs"
       }
      ],
      "unsupported_file": []
     },
-    "files": 87,
-    "fixable": 79,
-    "real": 8
+    "files": 168,
+    "fixable": 155,
+    "real": 11
    },
    "counts": {
-    "caught_break": 0,
-    "crossfile_kept": 0,
-    "delete_vs_change": 1,
-    "delete_vs_edit": 7,
+    "caught_break": 1,
+    "crossfile_kept": 1,
+    "delete_vs_change": 9,
+    "delete_vs_edit": 9,
     "other": 0,
     "overridden_attribute": 0,
-    "parse_error": 7,
+    "parse_error": 8,
     "repo_attribute": 3,
-    "same_entity_both_sides": 64,
-    "structured_clash": 51,
-    "toplevel_region": 8,
-    "unsupported_file": 26
+    "same_entity_both_sides": 132,
+    "structured_clash": 70,
+    "toplevel_region": 15,
+    "unsupported_file": 30
    },
-   "files": 167,
-   "repos": 21
+   "files": 278,
+   "repos": 26
   },
-  "yonk_conflicted_merges": 94,
-  "yonk_conflicts": 167
+  "yonk_conflicted_merges": 152,
+  "yonk_conflicts": 278
  },
  "version": 1,
  "yonk_version": "yonk 0.0.1"

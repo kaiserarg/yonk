@@ -58,7 +58,7 @@ on every pull request and posts the findings as annotations.
 | `yonk blame` | The commits that changed one entity (`path::entity`), across renames; no diffs. Flags: `--limit`, `--json`. |
 | `yonk log` | One line per commit: hash, agent or person, subject, Bead; `--entities` adds what changed; `-- path::entity` for one entity. Flags: `--max-count`, `--json`. |
 | `yonk init` | Adopt yonk in one command: merge driver, plus agent hooks, skill and MCP server (`--agent`). Flags: `--harness`, `--dry-run`, `--undo`, `--keep-merge-driver`, `--no-merge-check`, `--orient-hook`, `--sync-claims`. |
-| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--fix`, `--onto`, `--from`. |
+| `yonk check` | After a merge, or on a PR with `--base`/`--head`: flag breaks across files (a rename here, a new caller of the old name there). Exits 2 if found. Flags: `--json`, `--strict`, `--format`, `--repo`, `--history`, `--fix`, `--onto`, `--from`. |
 | `yonk explain` | Show which side won in each function of a merge commit (`--json`). Flags: `--install-hooks`. |
 | `yonk outline` | List a file's entities (kind, name, line range) in a few tokens; members indented. Flags: `--rev`, `--json`. |
 | `yonk preview` | Dry-run merging a branch in memory: per-file clean or conflict, and where git would conflict. Exits 1 on conflicts. Flags: `--into`, `--json`. |
@@ -66,7 +66,7 @@ on every pull request and posts the findings as annotations.
 | `yonk edit` | Write code by entity: `yonk edit replace\|insert-after\|insert-before\|delete\|rename\|patch <path>::<name>`. Re-parses before writing; claims the entity. |
 | `yonk context` | One entity's source, its callers (`path::entity  line: text`) and the tests that reach it, in a token budget. Flags: `--json`. |
 | `yonk find` | Search entities by name across the repo: one `path::Entity  kind start-end` line each. Flags: `--json`, `--limit`. |
-| `yonk verify` | List or run only the tests a diff against a base ref affects. Flags: `--base`, `--list`, `--why`, `--json`, `--history`, `--junit`. |
+| `yonk verify` | List or run only the tests a diff against a base ref affects. Flags: `--base`, `--list`, `--why`, `--json`, `--history`, `--junit`, `--learn`, `--report`. |
 | `yonk tests-for` | The tests that reach one entity (`path::entity`): ids, `--json`, or runnable `--cmd`. |
 | `yonk daemon` | Keep the test map warm so `yonk verify --list` answers in milliseconds. Flags: `--stop`, `--status`, `--detach`, `--idle-timeout`. |
 | `yonk status` | Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too). Flags: `--json`. |

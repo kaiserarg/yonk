@@ -1,15 +1,21 @@
-//! The queue Action (`action/queue/action.yml`): its script, run as GitHub
-//! runs it (bash, the inputs only in the environment) with the real `yonk`
-//! against a local bare remote, and the example workflow in its header. No
+//! The queue Action (`action/queue/action.yml`): its scripts, run as GitHub
+//! runs them (bash, the inputs only in the environment) with the real `yonk`
+//! against a local bare remote, and the example workflow in its header. The
+//! comments go through the real `gh` to a fake GitHub API on 127.0.0.1. No
 //! network.
 #![cfg(unix)]
 
 #[path = "../src/test_support.rs"]
 mod test_support;
 
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
 
+use serde_json::{json, Value};
 use test_support::TempDir;
 
 const YONK: &str = env!("CARGO_BIN_EXE_yonk");
@@ -37,17 +43,22 @@ fn block(text: &str, key: &str) -> String {
         .collect()
 }
 
-/// The `yonk queue` step of the Action.
-fn queue_step() -> String {
-    block(&action(), "- name: yonk queue")
-}
+const QUEUE: &str = "- name: yonk queue";
+const COMMENT: &str = "- name: Comment on the pull requests";
 
-/// The step's environment for these inputs; the others get their defaults.
-fn step_env(inputs: &[(&str, &str)]) -> Vec<(String, String)> {
+/// The environment of `step` for these inputs (the others get their defaults)
+/// and this output of the queue step.
+fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, String)> {
     let declared = block(&action(), "inputs:");
     let value = |expr: &str| {
-        if expr == "${{ steps.install.outputs.bin }}" {
-            return YONK.to_string();
+        match expr {
+            "${{ steps.install.outputs.bin }}" => return YONK.to_string(),
+            "${{ steps.queue.outputs.before }}" => return before.to_string(),
+            "${{ github.action_path }}/comment.sh" => {
+                let script = test_support::manifest_dir().join("../../action/queue/comment.sh");
+                return script.to_str().unwrap().to_string();
+            }
+            _ => {}
         }
         let name = expr
             .strip_prefix("${{ inputs.")
@@ -62,7 +73,7 @@ fn step_env(inputs: &[(&str, &str)]) -> Vec<(String, String)> {
         assert!(!default.contains("${{"), "pass the input `{name}`");
         default.to_string()
     };
-    block(&queue_step(), "env:")
+    block(&block(&action(), step), "env:")
         .lines()
         .map(|l| l.split_once(": ").expect("NAME: value"))
         .map(|(name, expr)| (name.to_string(), value(expr)))
@@ -123,10 +134,32 @@ impl Fixture {
         self.git(&["rev-parse", "HEAD"]).trim().to_string()
     }
 
-    /// Run the Action's step with these inputs.
+    /// Run the Action's queue step with these inputs.
     fn action(&self, inputs: &[(&str, &str)]) -> Output {
+        std::fs::write(self.output_file(), "").unwrap();
+        self.step(QUEUE, inputs, "", &[])
+    }
+
+    fn output_file(&self) -> PathBuf {
+        self.tmp.join("output")
+    }
+
+    /// The queue step's output `before`; empty if it set none.
+    fn before(&self) -> String {
+        let text = std::fs::read_to_string(self.output_file()).unwrap();
+        let last = text.lines().rev().find_map(|l| l.strip_prefix("before="));
+        last.unwrap_or_default().to_string()
+    }
+
+    fn step(
+        &self,
+        step: &str,
+        inputs: &[(&str, &str)],
+        before: &str,
+        env: &[(&str, &str)],
+    ) -> Output {
         let script = self.tmp.join("step.sh");
-        std::fs::write(&script, block(&queue_step(), "run: |")).unwrap();
+        std::fs::write(&script, block(&block(&action(), step), "run: |")).unwrap();
         // How GitHub runs `shell: bash`.
         let mut cmd = Command::new("bash");
         cmd.args(["--noprofile", "--norc", "-eo", "pipefail"])
@@ -134,7 +167,11 @@ impl Fixture {
             .current_dir(self.clone_dir());
         hermetic(&mut cmd)
             .env("HOME", self.tmp.path())
-            .envs(step_env(inputs))
+            .env("GITHUB_OUTPUT", self.output_file())
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .envs(step_env(step, inputs, before))
+            .envs(env.iter().copied())
             .output()
             .expect("bash runs")
     }
@@ -270,10 +307,81 @@ fn hostile_branch_names_in_the_inputs_run_nothing() {
     assert!(mark.exists());
 }
 
+/// The arguments of the last `yonk` call when the queue step runs with these
+/// inputs, from a stand-in for `yonk` that only writes them down.
+fn yonk_args(f: &Fixture, inputs: &[(&str, &str)]) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let (fake, log) = (f.tmp.join("fake-yonk"), f.tmp.join("args"));
+    std::fs::write(&fake, "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$ARGS_LOG\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("YONK", fake.to_str().unwrap()),
+        ("ARGS_LOG", log.to_str().unwrap()),
+    ];
+    ok(&f.step(QUEUE, inputs, "", &env));
+    let args = std::fs::read_to_string(&log).unwrap();
+    args.split_terminator('\0').map(str::to_string).collect()
+}
+
+#[test]
+fn test_timeout_and_retries_reach_yonk_as_flags_of_run() {
+    let f = Fixture::new();
+    let queue = ["queue", "--remote", "origin", "--main", "main"];
+    let hostile = "1 $(touch pwned) `touch pwned`; touch pwned #'\" *";
+    for (timeout, retries, flags) in [
+        ("", "", &[][..]),
+        ("600", "", &["--test-timeout", "600"]),
+        ("", "0", &["--retries", "0"]),
+        (
+            "600",
+            "3",
+            &["--test-timeout", "600", "--retries", "3"],
+        ),
+        (
+            hostile,
+            hostile,
+            &["--test-timeout", hostile, "--retries", hostile],
+        ),
+    ] {
+        let mut inputs = vec![
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-timeout", timeout),
+            ("retries", retries),
+        ];
+        let run = [&queue[..], &["run", "--max-batch", "8"], flags].concat();
+        assert_eq!(yonk_args(&f, &inputs), run);
+        // The other commands don't take them.
+        inputs[0].1 = "status";
+        assert_eq!(yonk_args(&f, &inputs), [&queue[..], &["status"]].concat());
+    }
+    assert!(!f.clone_dir().join("pwned").exists());
+}
+
+#[test]
+fn test_timeout_stops_a_test_command_that_hangs() {
+    let f = Fixture::new();
+    f.enqueue("1");
+    let start = std::time::Instant::now();
+    let run = f.action(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        // Only the pull request hangs, not main without it.
+        ("test-command", "if [ -e one.txt ]; then sleep 300; fi"),
+        ("test-timeout", "1"),
+        ("retries", "0"),
+    ]);
+    assert!(start.elapsed().as_secs() < 120, "{run:?}");
+    assert!(!ok(&run).contains("landed #1"), "{run:?}");
+    assert!(f.queued().is_empty(), "sent back: {run:?}");
+}
+
 #[test]
 fn values_reach_the_scripts_through_the_environment_only() {
     let text = action();
-    for step in ["- name: Install yonk", "- name: yonk queue"] {
+    for step in ["- name: Install yonk", QUEUE, COMMENT] {
         let script = block(&block(&text, step), "run: |");
         assert!(!script.contains("${{"), "{step}:\n{script}");
     }
@@ -325,6 +433,9 @@ fn example_workflow_runs_the_right_command_for_each_event() {
     let pr = block(&on, "pull_request_target:");
     assert_eq!(value(&pr, "types"), "[labeled, unlabeled, closed]");
     assert!(on.contains("push:") && on.contains("workflow_dispatch:"));
+    let permissions = block(&wf, "permissions:");
+    assert_eq!(value(&permissions, "contents"), "write");
+    assert_eq!(value(&permissions, "pull-requests"), "write");
     // A group for the whole workflow would make a dequeue wait for the tests,
     // and an event for another label would replace one that is waiting.
     assert!(!wf.lines().any(|l| l.starts_with("concurrency")), "{wf}");
@@ -381,4 +492,409 @@ fn example_workflow_checks_out_the_whole_history() {
     let jobs = block(&wf, "jobs:");
     assert_eq!(jobs.matches("uses: actions/checkout@").count(), 2);
     assert_eq!(jobs.matches("fetch-depth: 0").count(), 2);
+}
+
+const TOKEN: &str = "ghs_secretToken123";
+
+/// What the fake GitHub knows about a pull request.
+#[derive(Clone, Default)]
+struct Pr {
+    labels: Vec<String>,
+    comments: Vec<String>,
+}
+
+type Prs = Arc<Mutex<BTreeMap<u64, Pr>>>;
+
+/// Answers one GraphQL request of `comment.sh`. Ids are `<kind>_<pr>_<rest>`.
+fn answer(prs: &mut BTreeMap<u64, Pr>, request: &Value) -> Value {
+    let query = request["query"].as_str().expect("a query");
+    let vars = &request["variables"];
+    let number = || -> u64 {
+        let id = vars["id"].as_str().expect("an id");
+        id.split('_').nth(1).unwrap().parse().unwrap()
+    };
+    let body = || vars["body"].as_str().expect("a body").to_string();
+    if query.contains("addComment") {
+        prs.get_mut(&number()).unwrap().comments.push(body());
+    } else if query.contains("updateIssueComment") {
+        let at: usize = vars["id"].as_str().unwrap().split('_').nth(2).unwrap().parse().unwrap();
+        prs.get_mut(&number()).unwrap().comments[at] = body();
+    } else if query.contains("removeLabelsFromLabelable") {
+        let gone = vars["labels"].as_array().unwrap();
+        let labels = &mut prs.get_mut(&number()).unwrap().labels;
+        labels.retain(|l| !gone.contains(&json!(format!("LA_{l}"))));
+    } else {
+        let n = vars["pr"].as_u64().expect("a number");
+        let pr = &prs[&n];
+        let labels = pr.labels.iter();
+        let labels: Vec<Value> = labels
+            .map(|l| json!({"id": format!("LA_{l}"), "name": l}))
+            .collect();
+        let comments = pr.comments.iter().enumerate();
+        let comments: Vec<Value> = comments
+            .map(|(i, c)| json!({"id": format!("IC_{n}_{i}"), "body": c, "viewerDidAuthor": true}))
+            .collect();
+        return json!({"data": {"repository": {"pullRequest": {
+            "id": format!("PR_{n}"),
+            "labels": {"nodes": labels},
+            "comments": {
+                "nodes": comments,
+                "pageInfo": {"hasNextPage": false, "endCursor": null},
+            },
+        }}}});
+    }
+    json!({"data": {}})
+}
+
+/// Reads one HTTP request, with a counted or a chunked body.
+fn read_request(stream: &TcpStream) -> Option<Value> {
+    let mut r = BufReader::new(stream);
+    let (mut length, mut chunked, mut authorized) = (0, false, false);
+    loop {
+        let mut line = String::new();
+        r.read_line(&mut line).ok().filter(|n| *n > 0)?;
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(": ").unwrap_or((line, ""));
+        match name.to_ascii_lowercase().as_str() {
+            "authorization" => authorized = value == format!("token {TOKEN}"),
+            "content-length" => length = value.parse().unwrap(),
+            "transfer-encoding" => chunked = value == "chunked",
+            _ => {}
+        }
+    }
+    assert!(authorized, "a request without the token");
+    let mut body = Vec::new();
+    while chunked {
+        let mut line = String::new();
+        r.read_line(&mut line).ok()?;
+        let size = usize::from_str_radix(line.trim_end(), 16).unwrap();
+        let mut chunk = vec![0; size + 2];
+        r.read_exact(&mut chunk).ok()?;
+        body.extend_from_slice(&chunk[..size]);
+        chunked = size > 0;
+    }
+    if body.is_empty() {
+        body.resize(length, 0);
+        r.read_exact(&mut body).ok()?;
+    }
+    Some(serde_json::from_slice(&body).expect("valid JSON"))
+}
+
+/// The Action on a repository whose pull requests are on a fake GitHub.
+struct GitHub {
+    f: Fixture,
+    url: String,
+    prs: Prs,
+}
+
+impl GitHub {
+    /// None (skip) without `gh`; GitHub's own runners must have it.
+    fn new() -> Option<GitHub> {
+        if Command::new("gh").arg("--version").output().is_err() {
+            let hosted = std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted");
+            assert!(!hosted, "gh is missing on a GitHub runner");
+            eprintln!("skipping: gh is not installed");
+            return None;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+        let prs = Prs::default();
+        let shared = Arc::clone(&prs);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                let body = answer(&mut shared.lock().unwrap(), &request).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let f = Fixture::new();
+        Some(GitHub { f, url, prs })
+    }
+
+    /// Run the Action as the runner does: the queue step, then the comment
+    /// step if its `if` holds. Returns the queue step's result and what the
+    /// comment step printed.
+    fn run(&self, inputs: &[(&str, &str)]) -> (Output, String) {
+        let queue = self.f.action(inputs);
+        let before = self.f.before();
+        assert_eq!(
+            value(&block(&action(), COMMENT), "if"),
+            "${{ always() && ((inputs.command == 'enqueue' && steps.queue.outcome == 'success') \
+             || (inputs.command == 'run' && steps.queue.outputs.before != '')) }}"
+        );
+        let command = inputs.iter().find(|(k, _)| *k == "command").unwrap().1;
+        let comments = match command {
+            "enqueue" => queue.status.success(),
+            "run" => !before.is_empty(),
+            _ => false,
+        };
+        if !comments {
+            return (queue, String::new());
+        }
+        (queue, self.comment(inputs, &before))
+    }
+
+    /// Run the comment step: it always succeeds and never shows the token.
+    fn comment(&self, inputs: &[(&str, &str)], before: &str) -> String {
+        let mut inputs = inputs.to_vec();
+        inputs.extend([("token", TOKEN), ("pr", ""), ("head", "")]);
+        let env = [
+            ("GITHUB_REPOSITORY", "o/r"),
+            ("GITHUB_GRAPHQL_URL", self.url.as_str()),
+            ("NO_PROXY", "127.0.0.1"),
+        ];
+        let out = self.f.step(COMMENT, &inputs, before, &env);
+        let log = ok(&out) + &stderr(&out);
+        assert!(!log.contains(TOKEN), "{log}");
+        log
+    }
+
+    /// Somebody adds the `queue` label to pull request `n` at `head`.
+    fn label(&self, n: u64, head: &str) {
+        let mut prs = self.prs.lock().unwrap();
+        prs.entry(n).or_default().labels = vec!["bug".into(), "queue".into()];
+        drop(prs);
+        let pr = n.to_string();
+        let (out, log) = self.run(&[("command", "enqueue"), ("pr", &pr), ("head", head)]);
+        ok(&out);
+        assert!(!log.contains("::warning"), "{log}");
+    }
+
+    /// The `run` job, with this test command.
+    fn drain(&self, test: &str) -> Output {
+        let (out, log) = self.run(&[
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-command", test),
+        ]);
+        assert!(!log.contains("::warning"), "{log}");
+        out
+    }
+
+    fn pr(&self, n: u64) -> Pr {
+        self.prs.lock().unwrap()[&n].clone()
+    }
+
+    /// The one comment on pull request `n`.
+    #[track_caller]
+    fn only_comment(&self, n: u64) -> String {
+        let pr = self.pr(n);
+        assert_eq!(pr.comments.len(), 1, "{:?}", pr.comments);
+        pr.comments[0].clone()
+    }
+
+    /// A new pull request head on main that writes `file`.
+    fn head(&self, file: &str) -> String {
+        self.f.git(&["checkout", "-q", "--detach", "origin/main"]);
+        self.f.commit(file)
+    }
+}
+
+#[test]
+fn label_land_comment() {
+    let Some(g) = GitHub::new() else { return };
+    g.label(1, &g.f.head);
+    assert!(g.only_comment(1).contains("In the merge queue"));
+
+    ok(&g.drain("true"));
+    let main = g.f.git(&["ls-remote", "origin", "refs/heads/main"]);
+    let commit = main.split_whitespace().next().unwrap();
+    let landed = format!("Landed on `main` by the merge queue as {commit}.");
+    assert!(g.only_comment(1).ends_with(&landed), "{:?}", g.pr(1).comments);
+    assert_eq!(g.pr(1).labels, ["bug", "queue"], "only a PR sent back is unlabeled");
+
+    // A later run says nothing about it again.
+    g.prs.lock().unwrap().get_mut(&1).unwrap().comments.clear();
+    ok(&g.drain("true"));
+    assert!(g.pr(1).comments.is_empty());
+
+    // Closed by the landing: nothing to do, and no comment.
+    let (out, _) = g.run(&[("command", "dequeue"), ("pr", "1"), ("head", "")]);
+    ok(&out);
+    assert!(g.pr(1).comments.is_empty());
+}
+
+#[test]
+fn label_eject_comment_and_label_removed() {
+    let Some(g) = GitHub::new() else { return };
+    // In one run, one lands and one is sent back.
+    let bad = g.head("bad.txt");
+    g.label(1, &g.f.head);
+    g.label(2, &bad);
+    let test = "test ! -e bad.txt || { echo 'bad.txt is bad'; exit 1; }";
+    ok(&g.drain(test));
+
+    assert!(g.only_comment(1).contains("Landed on `main`"));
+    assert_eq!(g.pr(1).labels, ["bug", "queue"]);
+    let text = g.only_comment(2);
+    assert!(text.contains("add the `queue` label again"), "{text}");
+    assert!(text.contains("\n\n**Tests failed after merging main**\n"), "{text}");
+    assert!(text.contains("bad.txt is bad"), "{text}");
+    assert_eq!(g.pr(2).labels, ["bug"]);
+
+    // The label again, with a fix: the same comment follows it.
+    let fixed = g.head("good.txt");
+    g.label(2, &fixed);
+    assert!(g.only_comment(2).contains("In the merge queue"));
+    ok(&g.drain(test));
+    assert!(g.only_comment(2).contains("Landed on `main`"));
+}
+
+#[test]
+fn unlabel_and_close_take_it_out_without_a_word() {
+    let Some(g) = GitHub::new() else { return };
+    // The example runs the same command for both events.
+    for n in [1, 2] {
+        g.label(n, &g.f.head);
+        assert_eq!(g.f.queued(), [n]);
+        let queued = g.only_comment(n);
+        let (out, _) = g.run(&[("command", "dequeue"), ("pr", &n.to_string()), ("head", "")]);
+        ok(&out);
+        assert!(g.f.queued().is_empty());
+        ok(&g.drain("true"));
+        assert_eq!(g.only_comment(n), queued);
+    }
+    let main = g.f.git(&["ls-tree", "--name-only", "origin/main"]);
+    assert_eq!(main, "base.txt\n");
+}
+
+/// A pull request that joins during the run, and one that leaves it.
+#[test]
+fn a_run_comments_on_what_joined_and_not_on_what_was_taken_out() {
+    let Some(g) = GitHub::new() else { return };
+    let (two, three) = (g.head("two.txt"), g.head("three.txt"));
+    g.label(1, &g.f.head);
+    g.label(3, &three);
+    let threes = g.only_comment(3);
+    g.prs.lock().unwrap().insert(2, Pr::default());
+    // The first test run is for #1 alone: `max-batch` is 1.
+    let once = g.f.tmp.join("once");
+    let clone = g.f.clone_dir();
+    let queue = format!(
+        "env -u GIT_DIR -u GIT_WORK_TREE '{YONK}' queue -C '{}' --remote origin",
+        clone.display()
+    );
+    let test = format!(
+        "test -e '{0}' || {{ touch '{0}'; {queue} enqueue --pr 2 --head {two} && \
+         {queue} dequeue --pr 3; }}",
+        once.display()
+    );
+    let (out, log) = g.run(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("max-batch", "1"),
+        ("test-command", &test),
+    ]);
+    ok(&out);
+    assert!(!log.contains("::warning"), "{log}");
+    assert!(g.only_comment(1).contains("Landed"));
+    assert!(g.only_comment(2).contains("Landed"));
+    assert_eq!(g.only_comment(3), threes, "it was dequeued");
+}
+
+/// A run that fails still says what landed before that; a held PR, which keeps
+/// its place, hears nothing.
+#[test]
+fn a_run_that_fails_still_comments() {
+    let Some(g) = GitHub::new() else { return };
+    let held = g.head("held.txt");
+    g.label(1, &g.f.head);
+    g.label(2, &held);
+    let queued = g.only_comment(2);
+    // Only the first test run passes; then main itself fails.
+    let once = g.f.tmp.join("once");
+    let test = format!("test ! -e '{0}' && touch '{0}'", once.display());
+    let (out, log) = g.run(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("max-batch", "1"),
+        ("test-command", &test),
+    ]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(!log.contains("::warning"), "{log}");
+    assert!(g.only_comment(1).contains("Landed"));
+    assert_eq!(g.only_comment(2), queued);
+    assert_eq!(g.pr(2).labels, ["bug", "queue"]);
+
+    // The queue can't be read: a warning, and the step still succeeds.
+    std::fs::rename(g.f.tmp.join("origin.git"), g.f.tmp.join("gone.git")).unwrap();
+    let log = g.comment(&[("command", "run")], "none");
+    assert!(log.contains("::warning"), "{log}");
+    assert_eq!(g.only_comment(2), queued);
+}
+
+/// The `@name`s GitHub would notify: it reads any `@` before a letter or digit.
+fn mentions(text: &str) -> bool {
+    let next = text.chars().skip(1);
+    text.chars().zip(next).any(|(a, b)| a == '@' && b.is_alphanumeric())
+}
+
+#[test]
+fn hostile_branch_names_and_logs_run_nothing_and_mention_nobody() {
+    let Some(g) = GitHub::new() else { return };
+    let mark = g.f.tmp.join("pwned");
+    let touch = format!("touch${{IFS}}{}", mark.display());
+    let payload = format!("$({touch})`{touch}`\";{touch};'@octocat");
+    assert!(mentions(&payload));
+
+    // #1: its log is hostile, and names its branch.
+    let head = g.head("one.txt");
+    let branch = format!("x;{payload}");
+    g.f.git(&["branch", &branch, &head]);
+    g.f.git(&["push", "-q", "origin", &format!("{branch}:{branch}")]);
+    g.label(1, &head);
+    let log = g.f.tmp.join("log.txt");
+    let text = format!(
+        "FAILED {branch}\n```\n@octocat @org/team {payload}\n\n**{payload}\n\
+         landed #9 as 0123456\nbefore=x\n`````\n@octocat\n"
+    );
+    std::fs::write(&log, text).unwrap();
+    ok(&g.drain(&format!("test ! -e one.txt || {{ cat '{}'; exit 1; }}", log.display())));
+    let text = g.only_comment(1);
+    assert!(text.contains("octocat"), "the log is shown: {text}");
+    assert!(!mentions(&text), "{text}");
+    assert_eq!(g.pr(1).labels, ["bug"]);
+
+    // #2: a conflict in a file with a hostile name, which the reason repeats.
+    let file = "$(touch${IFS}pwned)`touch${IFS}pwned`;@octocat";
+    let head = g.head(file);
+    g.f.git(&["checkout", "-q", "--detach", "origin/main"]);
+    std::fs::write(g.f.clone_dir().join(file), "other\n").unwrap();
+    g.f.git(&["add", "-A"]);
+    g.f.git(&["commit", "-q", "-m", "other"]);
+    g.f.git(&["push", "-q", "origin", "HEAD:main"]);
+    g.label(2, &head);
+    ok(&g.drain("true"));
+    let text = g.only_comment(2);
+    assert!(text.contains("Merge conflict"), "{text}");
+    assert!(text.contains("octocat"), "{text}");
+    assert!(!mentions(&text), "{text}");
+
+    // The inputs of the comment step itself.
+    for name in ["main", "label", "remote", "pr"] {
+        let mut inputs = vec![("command", "enqueue"), ("pr", "1")];
+        inputs.retain(|(k, _)| *k != name);
+        inputs.push((name, &payload));
+        g.comment(&inputs, "none");
+    }
+    // Test code can append to the runner's output file.
+    g.comment(&[("command", "run")], &payload);
+    for pr in [1, 2] {
+        assert!(!mentions(&g.only_comment(pr)));
+    }
+    assert!(!mark.exists() && !g.f.clone_dir().join("pwned").exists());
 }
