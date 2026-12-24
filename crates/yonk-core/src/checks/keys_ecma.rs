@@ -32,9 +32,11 @@
 //! or path alias, destructuring (`const { b } = K`, which drops the key) or the
 //! type `(typeof K)['b']` are not reported, and neither is a use that copes
 //! with a missing key (`K?.b`, `K.b ?? x`, `K.b || x`, `K.b?.x`,
-//! `typeof K.b === ..`). Files the merge did not change are not seen: an
-//! `Outer` declared in one is not followed, and one that spreads an object from
-//! such a file is silent.
+//! `typeof K.b === ..`). Files the merge did not change are not seen, as
+//! [`super::run`] passes no [`super::RepoFiles`] here: an `Outer` declared in
+//! one is not followed, which misses the break in vscode that bead
+//! yonk-z9wn5.20 is about, and an `Outer` that spreads an object from such a
+//! file is silent.
 
 use super::{
     mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,

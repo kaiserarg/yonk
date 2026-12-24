@@ -430,7 +430,8 @@ fn a_file_that_cannot_be_read_silences_the_key() {
 // Bead yonk-z9wn5.20: `K` spreads `L`, and one side removes `b` from `L`. The
 // shape is that of vscode's `Codicon.extensionLarge`: `Codicon` spreads
 // `codiconsLibrary`, whose key was renamed. There, a file the merge did not
-// change declares `Codicon`; that is not followed yet, so here it changes.
+// change declares `Codicon`, and the check still misses that: it needs the
+// repository's files. Here `icons.ts` is in the merge.
 
 const LIB: &str = "import { register } from './util.js';
 
@@ -440,7 +441,7 @@ export const L = {
 } as const;
 ";
 
-/// The declaring file of the real case.
+/// Shaped like the declaring file of the real case.
 const ICONS: &str = "import { register } from './util.js';
 import { L } from './lib.js';
 
@@ -488,7 +489,7 @@ fn swap(text: &str, from: &str, to: &str) -> String {
 #[test]
 fn a_key_lost_through_a_spread_in_a_file_of_the_merge_is_reported() {
     let files = [lib(), icons(ICONS), using()];
-    assert_broken("real shape", &files, "u.ts");
+    assert_broken("icons.ts in the merge", &files, "u.ts");
     for side in SIDES {
         let found = check_files(&files, side);
         let message = &found[0].message;
@@ -628,10 +629,10 @@ fn a_spread_that_is_not_certain_is_silent() {
     assert_silent("L not exported", &[hidden, icons(ICONS), using()]);
 }
 
-/// A limit: only the merge's own files are seen, so `K` or an object it
-/// spreads in an unchanged one is not followed.
+/// Without access to the repository (`check_merge`), nothing says what the `K`
+/// of an unchanged file holds.
 #[test]
-fn a_spread_in_an_unchanged_file_is_silent() {
+fn a_spread_in_an_unchanged_file_is_silent_without_the_repository() {
     assert_silent("K unchanged", &[lib(), using()]);
 }
 
