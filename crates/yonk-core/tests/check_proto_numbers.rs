@@ -325,6 +325,17 @@ fn a_file_that_cannot_be_read_is_not_reported() {
     }
 }
 
+/// Each nested message's path repeats the name around it: 12 GB for this file
+/// of under 1 MB, were they all built.
+#[test]
+fn a_long_name_around_many_messages_is_not_read() {
+    let nested: String = (0..24_000).map(|i| format!("message N{i} {{}}\n")).collect();
+    let head = format!("message {} {{\n", "M".repeat(500_000));
+    let long = case(&head, "string b = 2;\n", &nested, "string q = 2;\n", "}\n");
+    assert!(long.iter().all(|s| s.len() < 1_000_000));
+    assert_silent("long name", &long);
+}
+
 /// A cut-off file never panics, and is only reported when all that is missing
 /// is the newline after the last `}`.
 #[test]

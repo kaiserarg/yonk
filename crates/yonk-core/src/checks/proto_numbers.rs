@@ -26,9 +26,17 @@
 use super::{has_extension, FileVersions, Finding, FindingKind, MAX_FILE_BYTES};
 use std::collections::BTreeMap;
 
-/// Deepest nesting of messages read, which bounds the length of a scope's
-/// path; a deeper file is not checked.
+/// Deepest nesting of blocks read; a deeper file is not checked.
 const MAX_DEPTH: usize = 64;
+
+/// Longest path of a scope (`M.Nested`), in bytes; a file with a longer one is
+/// not checked. Every finding repeats the path of its scope.
+const MAX_PATH_BYTES: usize = 1_000;
+
+/// Most bytes in the paths of all scopes of one version; a file with more is
+/// not checked. Each scope holds a copy of the names around it, so without a
+/// cap many messages nested in one with a long name could use up the memory.
+const MAX_TOTAL_PATH_BYTES: usize = 1_000_000;
 
 /// Most clashing numbers looked into in one merged file; one with more is not
 /// checked, as each costs a pass over the fields of its scope.
@@ -287,6 +295,7 @@ fn scan(text: &str) -> Option<BTreeMap<String, Scope<'_>>> {
         tokens: tokens(text.strip_prefix('\u{feff}').unwrap_or(text))?,
         at: 0,
         open: Vec::new(),
+        path_bytes: 0,
         scopes: BTreeMap::new(),
     };
     while p.peek().is_some() {
@@ -304,6 +313,8 @@ struct Scanner<'a> {
     at: usize,
     /// The blocks around the cursor, each with the path of its scope.
     open: Vec<(Block, String)>,
+    /// The length of all paths built so far.
+    path_bytes: usize,
     scopes: BTreeMap<String, Scope<'a>>,
 }
 
@@ -425,8 +436,15 @@ impl<'a> Scanner<'a> {
         if self.open.len() >= MAX_DEPTH {
             return None;
         }
-        let path = match self.open.last() {
-            Some((_, outer)) => format!("{outer}.{name}"),
+        let outer = self.open.last().map(|(_, path)| path.as_str());
+        // Checked before the path is built.
+        let len = outer.map_or(0, |o| o.len() + 1) + name.len();
+        self.path_bytes += len;
+        if len > MAX_PATH_BYTES || self.path_bytes > MAX_TOTAL_PATH_BYTES {
+            return None;
+        }
+        let path = match outer {
+            Some(outer) => format!("{outer}.{name}"),
             None => name.to_owned(),
         };
         match self.scopes.get_mut(&path) {
@@ -651,6 +669,29 @@ mod tests {
         assert_eq!(read(&deep(MAX_DEPTH)).map(|s| s.len()), Some(MAX_DEPTH));
         assert_eq!(read(&deep(MAX_DEPTH + 1)), None);
         assert_eq!(read(&deep(50_000)), None);
+    }
+
+    /// A message with a name of `name` bytes around `nested` small ones.
+    fn long_paths(name: usize, nested: usize) -> String {
+        let inner: String = (0..nested)
+            .map(|i| format!("message N{i:05} {{}}\n"))
+            .collect();
+        format!("message {} {{\n{inner}}}\n", "M".repeat(name))
+    }
+
+    #[test]
+    fn the_length_of_paths_is_bounded() {
+        let scopes = |name, nested| scan(&long_paths(name, nested)).map(|s| s.len());
+        // Hundreds of megabytes to gigabytes of paths, from under 1 MB of text.
+        assert_eq!(scopes(500_000, 24_000), None);
+        assert_eq!(scopes(MAX_PATH_BYTES - 7, 40_000), None);
+        // One path: `.N00000` is 7 bytes.
+        assert_eq!(scopes(MAX_PATH_BYTES - 7, 1), Some(2));
+        assert_eq!(scopes(MAX_PATH_BYTES - 6, 1), None);
+        // All paths: 993 bytes for the outer one, 1,000 for each nested one.
+        let fits = (MAX_TOTAL_PATH_BYTES - (MAX_PATH_BYTES - 7)) / MAX_PATH_BYTES;
+        assert_eq!(scopes(MAX_PATH_BYTES - 7, fits), Some(fits + 1));
+        assert_eq!(scopes(MAX_PATH_BYTES - 7, fits + 1), None);
     }
 
     #[test]
