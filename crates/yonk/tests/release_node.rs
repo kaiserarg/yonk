@@ -105,7 +105,7 @@ fn optional_keys() -> Vec<String> {
         .expect("optionalDependencies")
         .keys()
         .map(|n| {
-            n.strip_prefix("@yonk-cli/node-")
+            n.strip_prefix("@yonk/node-")
                 .unwrap_or_else(|| panic!("unexpected optional dependency {n}"))
                 .to_string()
         })
@@ -357,7 +357,7 @@ fn node_npm_publishes_platforms_first_with_the_right_tag() {
             })
             .collect();
         platforms.sort();
-        let mut want: Vec<String> = keys.iter().map(|k| format!("@yonk-cli/node-{k}")).collect();
+        let mut want: Vec<String> = keys.iter().map(|k| format!("@yonk/node-{k}")).collect();
         want.sort();
         assert_eq!(platforms, want, "{tag}");
     }
@@ -384,7 +384,7 @@ fn releasing_doc_describes_the_node_jobs() {
         "`node-build`",
         "`node-npm`",
         "`yonk-node` last",
-        "`yonk-node`, and the `@yonk-cli` scope",
+        "`yonk-node`, and the `@yonk",
     ] {
         assert!(doc.contains(needle), "docs/RELEASING.md lacks `{needle}`");
     }

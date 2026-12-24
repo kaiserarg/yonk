@@ -82,8 +82,10 @@ fn only_stable_tags_publish() {
     let publish = job_block(&wf, "publish");
     assert!(publish.contains("    needs: [check-version, wheels, sdist]\n"));
     assert!(
-        publish.contains("    if: needs.check-version.outputs.prerelease == 'false'\n"),
-        "publish must skip pre-release tags:\n{publish}"
+        publish.contains(
+            "    if: needs.check-version.outputs.prerelease == 'false' && vars.PYPI_TRUSTED_PUBLISHER == 'true'\n"
+        ),
+        "publish must skip pre-release tags, and every tag until PyPI is set up:\n{publish}"
     );
     // Nothing but the publish job uploads anywhere.
     assert_eq!(wf.matches("pypa/gh-action-pypi-publish@").count(), 1);
@@ -128,6 +130,7 @@ fn trusted_publishing_with_least_privilege() {
         "`yonk-core`",
         "workflow `pypi.yml`",
         "environment `pypi`",
+        "PYPI_TRUSTED_PUBLISHER",
     ] {
         assert!(header(&wf).contains(needle), "setup notes lack `{needle}`");
     }
@@ -196,4 +199,5 @@ fn publishes_the_package_pyproject_names() {
     assert!(wf.contains("url: https://pypi.org/project/yonk-core/"));
     let readme = read("crates/yonk-py/README.md");
     assert!(readme.contains(".github/workflows/pypi.yml"));
+    assert!(readme.contains("`PYPI_TRUSTED_PUBLISHER`"));
 }
