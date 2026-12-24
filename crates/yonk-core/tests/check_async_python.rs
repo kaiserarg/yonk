@@ -1,5 +1,6 @@
-//! Bead yonk-957t5: one side makes a Python function `async def`, the other
-//! adds a call that uses its result without `await`. Git merges both cleanly
+//! Beads yonk-957t5 and yonk-1lp83.58: one side makes a Python function or
+//! method `async def`, the other adds a call that uses its result, right there
+//! or through a variable, without `await`. Git merges both cleanly
 //! and the result uses a coroutine as a value. Every case checks git's own
 //! merged text, with the async side on either side.
 
@@ -681,6 +682,27 @@ fn odd_input_gives_no_finding_and_no_panic() {
                 "{found:?}"
             );
         }
+        for f in [
+            method("return self.load(3)[0]"),
+            declares("a.py", SYNC, ASYNC, &caller("größe = load()\n    return größe[0]")),
+        ] {
+            let (ours, theirs, merged) = f.sides(side);
+            assert_eq!(run(&f.base, ours, theirs, &merged).len(), 1);
+            for cut in (0..merged.len()).filter(|&at| merged.is_char_boundary(at)) {
+                run(&f.base, ours, theirs, &merged[..cut]);
+            }
+            for found in [
+                run(&f.base, ours, theirs, &format!("{merged}{marks}")),
+                run(&f.base, ours, &format!("{theirs}((("), &merged),
+                run("", ours, theirs, &merged),
+                run(&f.base, ours, theirs, ""),
+            ] {
+                assert!(
+                    found.iter().all(|f| f.kind != FindingKind::ArityMismatch),
+                    "{found:?}"
+                );
+            }
+        }
         let broken = format!("{}\ndef (((\n", caller("return load() + 1"));
         let found = check_files(&[home(), user("b.py", IMPORT, &broken)], side);
         assert!(found.is_empty(), "{found:?}");
@@ -700,4 +722,452 @@ fn names_that_are_not_ascii_are_read() {
     ];
     let calls = "a call that uses its result";
     assert_finding("umlauts", &files, "b.py", "größe", calls);
+}
+
+const LOAD: &str = "def load(self, x):\n        return [x]\n";
+
+/// A method whose caller is added at the end of its class, which starts with
+/// `head`, has `load` and then `members`. `tail` is on both sides.
+fn class_with(head: &str, load: &str, members: &str, added: &str, tail: &str) -> File {
+    let text = |load: &str, added: &str| {
+        format!(
+            "{head}\n    {load}\n    def pad(self):\n        one()\n        two()\n        \
+             three()\n{members}{added}{tail}"
+        )
+    };
+    let made = load.replacen("def load", "async def load", 1);
+    file("a.py", &text(load, ""), &text(&made, ""), &text(load, added))
+}
+
+/// A method with the statement `body`.
+fn last(body: &str) -> String {
+    format!("\n    def last(self, d, g):\n        {body}\n")
+}
+
+/// `class S` with `load`, and a new method with the statement `body`.
+fn method(body: &str) -> File {
+    class_with("class S:", LOAD, "", &last(body), "")
+}
+
+fn assert_method_broken(what: &str, files: &[File]) {
+    for side in SIDES {
+        let found = check_files(files, side);
+        assert_eq!(found.len(), 1, "{what} ({side:?}): {found:?}");
+        let f = &found[0];
+        assert_eq!(f.kind, FindingKind::ArityMismatch, "{what}");
+        assert_eq!(f.symbol, "load", "{what}");
+        assert_eq!(f.side, Some(side), "{what}");
+        assert_eq!(f.path.as_deref(), Some("a.py"), "{what}");
+        let expected = message("S.load", side, "a call that uses its result");
+        assert_eq!(f.message, expected, "{what}");
+    }
+}
+
+#[test]
+fn the_smallest_result_used_through_a_variable_is_reported() {
+    let load = "def load(x):\n    return [x]\n";
+    let use_ = "from a import load\n\n\ndef g():\n    r = load(1)\n    return r[0]\n";
+    let files = [
+        file("a.py", load, &format!("async {load}"), load),
+        file("u.py", "U = 0\n", "U = 0\n", use_),
+    ];
+    assert_broken("bead case", &files, "u.py");
+}
+
+#[test]
+fn the_smallest_method_called_through_self_is_reported() {
+    let class = |a: &str, last: &str| {
+        format!(
+            "class S:\n    {a}def load(self, x):\n        return [x]\n\n    \
+             def first(self):\n        return 1\n\n    \
+             def last(self):\n        return {last}\n"
+        )
+    };
+    let files = [file(
+        "a.py",
+        &class("", "2"),
+        &class("async ", "2"),
+        &class("", "self.load(3)[0]"),
+    )];
+    assert_method_broken("bead case", &files);
+}
+
+#[test]
+fn every_first_use_of_a_variable_that_breaks_is_reported() {
+    for body in [
+        "r = load()\n    return r[0]",
+        "r = load(); return r[0]",
+        "r = (load())\n    return (r)[0]",
+        "r = load()\n    return r.x",
+        "r = load()\n    return r + 1",
+        "r = load()\n    r[0] = 1",
+        "r = load()\n    r[0] = r[1]",
+        "r = load()\n    for i in r:\n        g(i)",
+        "r = load()\n    return [i for i in r]",
+        "r = load()\n    g(x)\n    if x:\n        g(r[0])\n    return r",
+        "if x:\n        r = load()\n        g(r.x)",
+        "r = load()\n    g(r[0], r=1, k=d.r)\n    return r",
+        "r = load()\n    try:\n        return r[0]\n    except KeyError:\n        return 0",
+    ] {
+        assert_broken(body, &using(body), "b.py");
+    }
+}
+
+#[test]
+fn a_variable_that_may_hold_something_else_is_silent() {
+    for body in [
+        // Awaited, returned, passed on or assigned again before the use.
+        "r = load()\n    r = await r\n    return r[0]",
+        "r = load()\n    s = await r\n    return s[0] + r[0]",
+        "r = await load()\n    return r[0]",
+        "r = load()\n    if x:\n        return r\n    return r[0]",
+        "r = load()\n    g(r)\n    return r[0]",
+        "r = load()\n    g(k=r)\n    return r[0]",
+        "r = load()\n    s = r\n    return r[0]",
+        "r = load()\n    r = [1]\n    return r[0]",
+        "r = load()\n    r, s = x\n    return r[0]",
+        "r = load()\n    r += x\n    return r[0]",
+        "r = load()\n    if inspect.isawaitable(r):\n        g()\n    return r[0]",
+        // Bound in another way.
+        "r = load()\n    if (r := g()):\n        return r[0]",
+        "r = load()\n    with x as r:\n        return r[0]",
+        "r = load()\n    del r\n    return r[0]",
+        "r = load()\n    import r\n    return r.x",
+        "r = load()\n    for r in x:\n        g(r[0])",
+        "r = load()\n    return [r[0] for r in d]",
+        "r = load()\n    match x:\n        case r:\n            return r[0]",
+        "r = load()\n    def h():\n        nonlocal r\n        r = [1]\n    h()\n    return r[0]",
+        "global r\n    r = load()\n    g()\n    return r[0]",
+        "d = load()\n    return d[0]",
+        "r: list = load()\n    return r[0]",
+        "r = s = load()\n    return r[0]",
+        "r, s = load(), 1\n    return r[0]",
+        // Perhaps not run after the assignment, or not with it.
+        "r = load()\n    def h():\n        return r[0]\n    return h",
+        "r = load()\n    return lambda: r[0]",
+        "if x:\n        r = load()\n    return r[0]",
+        "while x:\n        g(r[0])\n        r = load()",
+        "r = load()\n    return r[0] if isinstance(r, list) else await r",
+        "r = load()\n    d[r[0]] = await r",
+        "r = load()\n    return [r[0] for i in d if g(r)]",
+        // Nothing breaks.
+        "r = load()\n    r",
+        "r = load()\n    r.close()",
+        "r = load()\n    return d[r]",
+        "r = load()\n    async for i in r:\n        g(i)",
+        "r = load()\n    try:\n        return r[0]\n    except TypeError:\n        return r",
+        "try:\n        r = load()\n        return r[0]\n    except TypeError:\n        return 0",
+    ] {
+        assert_silent(body, &using(body));
+    }
+    for (what, added) in [
+        ("module variable", "\n\nr = load()\nprint(r[0])\n"),
+        ("class variable", "\n\nclass K:\n    r = load()\n    s = r[0]\n"),
+    ] {
+        assert_silent(what, &[home(), user("b.py", IMPORT, added)]);
+    }
+}
+
+#[test]
+fn every_call_of_a_method_through_self_that_breaks_is_reported() {
+    for body in [
+        "return self.load(3)[0]",
+        "return self.load(3) + 1",
+        "return [i for i in self.load(3)]",
+        "self.load(3)",
+        "r = self.load(3)\n        return r[0]",
+        "self.x = 1\n        for i in self.load(self.x):\n            g(self, i)",
+    ] {
+        assert_method_broken(body, &[method(body)]);
+    }
+    let added = last("return self.load(3)[0]");
+    for head in ["class S():", "class S(object):", "# Loads.\nclass S:\n    'Doc.'"] {
+        assert_method_broken(head, &[class_with(head, LOAD, "", &added, "")]);
+    }
+    let tail = "\n\nclass T(S):\n    def other(self):\n        return S().load(1)\n";
+    let files = [
+        class_with("class S:", LOAD, "", &added, tail),
+        user("b.py", "from a import S\n", "\n\ndef use():\n    return S().load(2)\n"),
+    ];
+    assert_method_broken("a subclass that doesn't define it", &files);
+}
+
+#[test]
+fn a_method_that_may_be_another_one_is_silent() {
+    let added = last("return self.load(3)[0]");
+    let plain = |tail: &str| class_with("class S:", LOAD, "", &added, tail);
+    let own = "    def load(self, x):\n        return [x]\n";
+    for (what, f) in [
+        ("subclass", plain(&format!("\n\nclass T(S):\n{own}"))),
+        (
+            "indirect subclass",
+            plain(&format!("\n\nclass T(S):\n    pass\n\n\nclass U(T):\n{own}")),
+        ),
+        (
+            "attribute of a subclass",
+            plain("\n\nclass T(S):\n    load = fake\n"),
+        ),
+        (
+            "base",
+            class_with(&format!("class B:\n{own}\n\nclass S(B):"), LOAD, "", &added, ""),
+        ),
+        ("unknown base", class_with("class S(B):", LOAD, "", &added, "")),
+        (
+            "metaclass",
+            class_with("class S(metaclass=M):", LOAD, "", &added, ""),
+        ),
+        (
+            "decorated method",
+            class_with("class S:\n    @sync", LOAD, "", &added, ""),
+        ),
+        ("decorated class", class_with("@sync\nclass S:", LOAD, "", &added, "")),
+        (
+            "instance attribute",
+            class_with(
+                "class S:",
+                LOAD,
+                "\n    def fake(self, f):\n        self.load = f\n",
+                &added,
+                "",
+            ),
+        ),
+        (
+            "wrapped in the class",
+            class_with("class S:", LOAD, "\n    load = wrap(load)\n", &added, ""),
+        ),
+        (
+            "conditional method",
+            class_with(
+                "class S:",
+                LOAD,
+                "\n    if FAST:\n        def load(self, x):\n            return [x]\n",
+                &added,
+                "",
+            ),
+        ),
+        ("replaced on the class", plain("\n\nS.load = fake\n")),
+        ("setattr", plain("\n\nsetattr(S, NAME, fake)\n")),
+        ("class bound again", plain("\n\nS = wrap(S)\n")),
+        ("class imported", plain("\n\nfrom c import S\n")),
+        ("star import", plain("\n\nfrom c import *\n")),
+        (
+            "__getattribute__",
+            class_with(
+                "class S:",
+                LOAD,
+                "\n    def __getattribute__(self, name):\n        return fake\n",
+                &added,
+                "",
+            ),
+        ),
+        (
+            "async generator",
+            class_with(
+                "class S:",
+                "def load(self, x):\n        yield x\n",
+                "",
+                &added,
+                "",
+            ),
+        ),
+        (
+            "nested class",
+            class_with(
+                "class S:\n    class load:\n        pass\n",
+                LOAD,
+                "",
+                &added,
+                "",
+            ),
+        ),
+    ] {
+        assert_silent(what, &[f]);
+    }
+    for (what, text) in [
+        ("subclass elsewhere", format!("from a import S\n\n\nclass T(S):\n{own}")),
+        ("replaced elsewhere", "from a import S\n\nS.load = fake\n".into()),
+        (
+            "patched elsewhere",
+            "from unittest.mock import patch\n\npatch('a.S.load')\n".into(),
+        ),
+    ] {
+        // Whichever side has it.
+        for f in [
+            user("b.py", &text, "\n\nother()\n"),
+            file("b.py", "", "", &text),
+            file("b.py", "", &text, ""),
+        ] {
+            assert_silent(what, &[method("return self.load(3)[0]"), f]);
+        }
+    }
+}
+
+#[test]
+fn a_method_call_that_is_not_certainly_on_the_class_is_silent() {
+    for body in [
+        "return g.load(3)[0]",
+        "return S.load(self, 3)[0]",
+        "return self.x.load(3)[0]",
+        "return super().load(3)[0]",
+        "return self.load(3)",
+        "return g(self.load(3))",
+        "return self.load(3).close()",
+        "return self.load[0]",
+        "self = g\n        return self.load(3)[0]",
+        "for self in d:\n            self.load(3)[0]",
+        "with g as self:\n            return self.load(3)[0]",
+        "def h(self):\n            return self.load(3)[0]\n        return h",
+        "return lambda: self.load(3)[0]",
+        "try:\n            return self.load(3)[0]\n        except TypeError:\n            return 0",
+        "r = self.load(3)\n        g(r)\n        return r[0]",
+    ] {
+        assert_silent(body, &[method(body)]);
+    }
+    let body = "\n        return self.load(3)[0]\n";
+    for def in [
+        "\n    @staticmethod\n    def last(self):",
+        "\n    @wrap\n    def last(self):",
+        "\n    def last(this, self):",
+        "\n    def last(*self):",
+        "\n    def last(self=None):",
+        "\n\ndef last(self):",
+        "\n\nclass T:\n    def last(self):",
+        "\n    class T:\n        def last(self):\n    ",
+    ] {
+        let body = if def.ends_with(' ') { "        return self.load(3)[0]\n" } else { body };
+        let added = format!("{def}{body}");
+        assert_silent(def, &[class_with("class S:", LOAD, "", &added, "")]);
+    }
+}
+
+#[test]
+fn a_value_that_was_already_awaitable_is_silent() {
+    // The body of `load` before and after, for a function `load(c)`.
+    for (before, after) in [
+        ("return c.get()", "return await c.get()"),
+        ("return c.client.get(1)", "r = await c.client.get(1)\n    return r"),
+        ("return c.task", "return await c.task"),
+        ("return c", "return await c"),
+        ("r = fetch()\n    return r", "return await fetch()"),
+        ("r = fetch()\n    return r", "r = fetch()\n    return await r"),
+        ("t = c.task\n    return t", "return await c.task"),
+        ("return c.task or fetch()", "return await fetch()"),
+        ("return fetch() if c else None", "return (await fetch()) if c else None"),
+    ] {
+        let function = format!("def load(c):\n    {before}\n");
+        let made = format!("async def load(c):\n    {after}\n");
+        for body in ["load(x)", "r = load(x)\n    return r[0]"] {
+            let files = [
+                declares("a.py", &function, &made, ""),
+                user("b.py", IMPORT, &caller(body)),
+            ];
+            assert_silent(before, &files);
+        }
+
+        let indent = |body: &str| body.replace("\n    ", "\n        ").replace("c.", "self.");
+        let text = |a: &str, body: &str, added: &str| {
+            format!(
+                "class S:\n    {a}def load(self, c):\n        {}\n\n    \
+                 def pad(self):\n        one()\n        two()\n        three()\n{added}",
+                indent(body)
+            )
+        };
+        let f = file(
+            "a.py",
+            &text("", before, ""),
+            &text("async ", after, ""),
+            &text("", before, &last("return self.load(3)[0]")),
+        );
+        assert_silent(before, &[f]);
+    }
+
+    let load = "def load(self, x) -> Awaitable[int]:\n        return x\n";
+    let added = last("return self.load(3)[0]");
+    let f = class_with("class S:", load, "", &added, "");
+    assert_silent("annotated method", &[f]);
+}
+
+#[test]
+fn a_method_that_returned_a_plain_value_is_reported() {
+    let added = last("return self.load(3)[0]");
+    let text = |a: &str, w: &str, added: &str| {
+        format!(
+            "class S:\n    {a}def get(self):\n        return [1]\n\n    \
+             {a}def load(self, x):\n        return {w}self.get()\n\n    \
+             def pad(self):\n        one()\n        two()\n        three()\n{added}"
+        )
+    };
+    let f = file(
+        "a.py",
+        &text("", "", ""),
+        &text("async ", "await ", ""),
+        &text("", "", &added),
+    );
+    assert_method_broken("made async too", &[f]);
+}
+
+#[test]
+fn a_method_or_variable_that_was_broken_before_is_silent() {
+    let with = |body: &str| format!("{IMPORT}{PADS}{}", caller(body));
+    let (used, passed) = (
+        with("r = load()\n    return r[0]"),
+        with("r = load()\n    g(r)\n    return r[0]"),
+    );
+    let import = format!("{IMPORT}{PADS}");
+    for (what, b) in [
+        ("only the async side", file("b.py", &import, &used, &import)),
+        ("both sides", file("b.py", &import, &used, &used)),
+        ("in base", file("b.py", &used, &used, &used)),
+        (
+            "in base, edited file",
+            file("b.py", &used, &used, &format!("import os\n{used}")),
+        ),
+        ("only `g(r)` removed", file("b.py", &passed, &passed, &used)),
+        (
+            "now through a variable",
+            file("b.py", &with("return load()[0]"), &with("return load()[0]"), &used),
+        ),
+        (
+            "only the annotation removed",
+            file(
+                "b.py",
+                &with("r: list = load()\n    return r[0]"),
+                &with("r: list = load()\n    return r[0]"),
+                &used,
+            ),
+        ),
+    ] {
+        assert_silent(what, &[home(), b]);
+    }
+
+    let class = |a: &str, added: &str| {
+        format!(
+            "class S:\n    {a}def load(self, x):\n        return [x]\n\n    \
+             def pad(self):\n        one()\n        two()\n        three()\n{added}"
+        )
+    };
+    let call = last("return self.load(3)[0]");
+    let wrapped = call.replace("    def", "    @wrap\n    def");
+    let edited = format!("{call}\n    def more(self):\n        return 1\n");
+    for (what, base, making, calling) in [
+        ("one side did both", "", &call[..], ""),
+        ("both sides call", "", &call, &call),
+        ("in base", &call, &call, &call),
+        ("in base, edited file", &call, &call, &edited),
+        ("only the decorator removed", &wrapped, &wrapped, &call),
+    ] {
+        let f = file(
+            "a.py",
+            &class("", base),
+            &class("async ", making),
+            &class("", calling),
+        );
+        assert_silent(what, &[f]);
+    }
+
+    // The caller moves in from a subclass in another file.
+    let old = format!("from a import S\n\n\nclass T(S):\n    x = 1\n{call}");
+    let new = old.replace(&call, "");
+    let files = [method("return self.load(3)[0]"), file("b.py", &old, &old, &new)];
+    assert_silent("moved from a subclass", &files);
 }
