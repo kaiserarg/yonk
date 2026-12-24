@@ -3379,7 +3379,7 @@ two_changes = true
 first = "f09600cc33da474443902790841ffb85f9cc1100"
 second = "e3c96739344a46ecff05ff6768c73298df53c21a"
 repair = "ffa560a9bd0383bb63d0ba039fcd91674821bffc"
-file = "release/ray_release/byod/requirements_llm_byod_3.11.txt"
+file = "release/ray_release/byod/llm_batch/llm_batch_single_node_benchmark_py311_cu128.lock"
 
 [[candidate]]
 repo = "ray-project/ray"
