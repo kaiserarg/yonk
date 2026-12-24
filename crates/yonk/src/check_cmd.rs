@@ -641,9 +641,9 @@ mod tests {
     #[test]
     fn both_sides_merged_entity_by_entity_then_checked() {
         // Both branches edit util.py: main renames foo, the PR adds a
-        // function that mentions foo as an attribute name in the same file.
-        // The merge is clean, and the check (which matches names only) must
-        // see the merged text. (A new call or read of foo conflicts in the
+        // function that mentions foo as an attribute of a module, which may
+        // be this file. The merge is clean, and the check must see the merged
+        // text. (A new call or read of foo conflicts in the
         // merge itself: beads yonk-pxp6, yonk-1a81 and yonk-7l79.)
         let r = Repo::new("both");
         r.commit("init", &[("util.py", UTIL)]);
@@ -652,7 +652,7 @@ mod tests {
             "pr",
             &[(
                 "util.py",
-                "def foo():\n    return 1\n\n\ndef handlers(h):\n    return [h.foo]\n",
+                "def foo():\n    return 1\n\n\ndef handlers():\n    import h\n    return [h.foo]\n",
             )],
         );
         r.git(&["checkout", "-q", "main"]);
