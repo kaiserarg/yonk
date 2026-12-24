@@ -15,11 +15,15 @@
 //! - The using file declares the class, or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - A `protected` member may be public in a subclass, so there a receiver
-//!   that may have been narrowed to one is no use either ([`may_narrow`]).
+//!   that may have been narrowed to one is no use either
+//!   ([`Uses::may_narrow`]). Nor is a use in a function whose `this` may be
+//!   the class, which TypeScript lets in ([`may_bind_this`]).
 //!
 //! Limits: static members, receivers without a written type, default and
 //! namespace imports, barrel files and path aliases are not reported, nor are
-//! uses in files the merge did not change.
+//! uses in files the merge did not change. The check only sees the files of
+//! the merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
+//! `k.ts` beside it is what the import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
@@ -352,10 +356,6 @@ impl<'a> Target<'_, 'a> {
     /// in the merge. `None` if a file can't be judged, or if version `x`, which
     /// narrowed the member, already has such a use.
     fn broken(&self, x: usize, y: usize) -> Option<Vec<(Option<&'a str>, Used)>> {
-        // A method declared `this is Sub` narrows its receiver.
-        if self.access == Access::Protected && self.home.src[MERGED].contains("this is ") {
-            return None;
-        }
         let mut found = Vec::new();
         for f in self.files {
             if f.src[y] == f.src[BASE] {
@@ -413,6 +413,7 @@ impl<'a> Target<'_, 'a> {
         let mut uses = Uses {
             src,
             class,
+            member: self.member,
             access: self.access,
             bindings: HashMap::new(),
         };
@@ -444,6 +445,7 @@ struct Uses<'s> {
     src: &'s str,
     /// The class's name in this file.
     class: &'s str,
+    member: &'s str,
     access: Access,
     /// [`Uses::binding`] by scope and name.
     bindings: HashMap<(usize, &'s str), Option<bool>>,
@@ -473,6 +475,7 @@ impl<'s> Uses<'s> {
                 {
                     return false;
                 }
+                _ if self.access == Access::Protected && may_bind_this(scope) => return false,
                 _ => {}
             }
             if certain.is_none() {
@@ -528,7 +531,7 @@ impl<'s> Uses<'s> {
             && all_nodes(scope, |n| {
                 n.id() == id
                     || !is_name(n, self.src, name)
-                    || (is_read(n) && !(protected && may_narrow(n, self.src)))
+                    || (is_read(n) && !(protected && self.may_narrow(n)))
             });
         Some(certain)
     }
@@ -546,6 +549,27 @@ impl<'s> Uses<'s> {
         name.is_some_and(|n| {
             n.kind() == "type_identifier" && self.src.get(n.byte_range()) == Some(self.class)
         })
+    }
+
+    /// Whether the read `node` of a variable may make TypeScript take it for a
+    /// subclass: a function it is passed to may be a type guard, and so may a
+    /// method called on it, perhaps an inherited one of a file that is not
+    /// here. Comparing the variable or its `constructor` narrows it too.
+    fn may_narrow(&self, node: Node) -> bool {
+        let (_, Some(parent)) = outermost(node) else {
+            return true;
+        };
+        match parent.kind() {
+            "arguments" | "binary_expression" | "subscript_expression" => true,
+            "member_expression" => match node_field(parent, "property", self.src) {
+                Some("constructor") => true,
+                property => property != Some(self.member) && is_called(parent),
+            },
+            // The grammar reads `!k!.isS()` as `(!k)!.isS()`.
+            _ => parent
+                .parent()
+                .is_some_and(|p| p.kind() == "non_null_expression"),
+        }
     }
 }
 
@@ -585,16 +609,20 @@ fn is_read(node: Node) -> bool {
     }
 }
 
-/// Whether the read `node` of a variable may make TypeScript take it for a
-/// subclass: a call may be a type guard, and comparing the variable or its
-/// `constructor` narrows it.
-fn may_narrow(node: Node, src: &str) -> bool {
-    let (_, Some(parent)) = outermost(node) else {
-        return true;
-    };
-    match parent.kind() {
-        "arguments" | "binary_expression" | "subscript_expression" => true,
-        "member_expression" => node_field(parent, "property", src) == Some("constructor"),
+/// Whether the `this` of the function `node` may be the class: it declares a
+/// `this` parameter, or is a function expression or method, which can get its
+/// `this` from the type or the object it is assigned to.
+fn may_bind_this(node: Node) -> bool {
+    match node.kind() {
+        "function_expression" | "generator_function" | "method_definition" => true,
+        "function_declaration" | "generator_function_declaration" => node
+            .child_by_field_name("parameters")
+            .into_iter()
+            .flat_map(children)
+            .any(|p| {
+                p.child_by_field_name("pattern")
+                    .is_some_and(|n| n.kind() == "this")
+            }),
         _ => false,
     }
 }

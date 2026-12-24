@@ -402,6 +402,60 @@ fn a_receiver_that_may_be_something_else_is_silent() {
     assert_silent("this is S", &files);
 }
 
+/// The guard is in the parent class, in a file the merge does not change, or
+/// in one it does.
+#[test]
+fn a_receiver_an_inherited_guard_may_narrow_is_silent() {
+    const PARENT: &str = "import type { S } from './k';\n\
+                          export class P {\n  isS(): this is S {\n    return true;\n  }\n}\n";
+    let class = |m: &str| {
+        let k = narrowed(m).replace("class K", "class K extends P");
+        format!("import {{ P }} from './p';\n{k}")
+    };
+    let before = class("").replace("   run", "  run");
+    for added in [
+        "\nexport const f = (k: K) => k.isS() && k.run();\n",
+        "\nexport const f = (k: K) => k?.isS() && k.run();\n",
+        "\nexport function f(k: K) {\n  if (!k!.isS()) return;\n  k.run();\n}\n",
+        "\nexport const f = (k: K, a: 1) => (a ? 1 : k!.isS()) && k.run();\n",
+    ] {
+        let mut files = vec![
+            declares("k.ts", &before, &class("protected"), ""),
+            user("b.ts", IMPORT, added),
+        ];
+        assert_silent(added, &files);
+        files.push(user("p.ts", PARENT, "\none();\n"));
+        assert_silent(added, &files);
+    }
+    // A parent alone hides nothing, nor does reading another member.
+    for added in [USE, "\nexport const f = (k: K) => k.size + k.run();\n"] {
+        let files = [
+            declares("k.ts", &before, &class("protected"), ""),
+            user("b.ts", IMPORT, added),
+        ];
+        assert_reported(&files, "b.ts", "K.run", "protected", "call");
+    }
+}
+
+/// TypeScript allows a protected use where `this` is the class, whether the
+/// function declares that or gets it from where it is assigned.
+#[test]
+fn a_protected_use_where_this_may_be_the_class_is_silent() {
+    for added in [
+        "\nexport function f(this: K, k: K) { return k.run(); }\n",
+        "\nexport function f(this: K) { const self: K = this; return [1].map(() => self.run()); }\n",
+        "\nexport function* f(this: K, k: K) { yield k.run(); }\n",
+        "\nexport const f = function (this: K, k: K) { return k.run(); };\n",
+        "\nK.prototype.go = function (k: K) { return k.run(); };\n",
+        "\nexport const o: ThisType<K> = { go(k: K) { return k.run(); } };\n",
+    ] {
+        assert_silent(added, &uses("protected", added));
+    }
+    // Private members are for the class's own body only.
+    let added = "\nexport function f(this: K, k: K) { return k.run(); }\n";
+    assert_reported(&uses("private", added), "b.ts", "K.run", "private", "call");
+}
+
 #[test]
 fn a_class_that_may_be_another_is_silent() {
     for head in [
