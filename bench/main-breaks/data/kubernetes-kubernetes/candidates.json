@@ -1,0 +1,744 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "kubernetes/kubernetes",
+ "head": "f5597849039484551ac478246d165f7dacd77bc2",
+ "first_parent_commits": 6478,
+ "matched": {
+  "repair": 17,
+  "revert": 50
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 31
+ },
+ "repair": [
+  {
+   "sha": "0156f6e17c1e742a74bf46f4248b8007847398d1",
+   "group": "repair",
+   "pr": 130566,
+   "time": 1741128611,
+   "title": "Update base image for addon-manager to fix a build failure.",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af2413f6c79d0f254230b581f1250a684e0d1d21",
+     "pr": 130546,
+     "hours_before": 20.0,
+     "title": "Bump addon manager kubectl version to 1.32.2"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "31e7bacdca59cf9543af5c86acbb8c9169d80eb9",
+   "group": "repair",
+   "pr": 136370,
+   "time": 1768993286,
+   "title": "Fix sample-apiserver image build failure",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "58b22e33f933601472adf85d07ba628df6c56636",
+     "pr": 136353,
+     "hours_before": 13.7,
+     "title": "test/images: Fix sample-apiserver build to use existing tag"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0eabb569fbced0fc37d98ea6a6e6734d7a1b485e",
+   "group": "repair",
+   "pr": 136412,
+   "time": 1769053166,
+   "title": "Fix NPB test images arm64 cross-build failures",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a66a59fc6fc0e7393e0f7e65f1bbbafd32f29ebe",
+     "pr": 136371,
+     "hours_before": 14.7,
+     "title": "Fix NPB test image cross-build for arm64"
+    },
+    {
+     "sha": "ad3f8a50fe2ce7e101bb658bd6aa4786dcbb8804",
+     "pr": 136351,
+     "hours_before": 30.4,
+     "title": "test/images: Update npb-ep and npb-is base images to bookworm-slim"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b89a81cfcb38fabb983dd8dda4d025249d69c81f",
+   "group": "repair",
+   "pr": 136167,
+   "time": 1768221279,
+   "title": "DRA: remove deprecated test method usage, fix linter hints",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "036cd9fc6eca29fa39f2820237ea20a35cc32180",
+     "pr": 136151,
+     "hours_before": 24.6,
+     "title": "testing: partial revert of E2E + DRA upgrade/downgrade"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a32f69590a9585adb12952dbc13f7137f37f49bf",
+   "group": "repair",
+   "pr": 129536,
+   "time": 1736395110,
+   "title": "fix dra test lint",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "90a45563ae1bab5868ee888432fec9aac2f7f8b1",
+     "pr": 129517,
+     "hours_before": 16.6,
+     "title": "feature(scheduler): remove dra plugin resourceslice QueueingHintFn"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "37afe38abf4edf76b0a3fb820e4e963263dda049",
+   "group": "repair",
+   "pr": 130997,
+   "time": 1742749593,
+   "title": "Fix container_spec_memory_swap_limit_bytes in ci-cos-cgroupv1-containerd-node-e2e CI jobs",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dab4af9f4e49227bb2083f17c6732464b53f7201",
+     "pr": 130998,
+     "hours_before": 13.5,
+     "title": "Use established pattern for kubelet metrics url"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "8d7db1d19e6fb80a8d56936de504c326baeef835",
+   "group": "revert",
+   "pr": 135834,
+   "time": 1766111557,
+   "title": "Revert \"test/e2e: increase memory limits in pod resize tests\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "06ff30285783bb6de9abfe444f246025a7cf8e5a",
+     "pr": 135680,
+     "hours_before": 16.4,
+     "title": "test/e2e: fix pod resize test flakes on CRI-O/runc environments"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3bc8f01c74e80cb85e6f3813db1b410adba22bfe",
+   "group": "revert",
+   "pr": 129878,
+   "time": 1738151483,
+   "title": "Revert \"kubeadm: Promote ControlPlaneKubeletLocalMode feature gate to beta\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dba9475d5b91f52d331d6b7d2cb8cc7204236f73",
+     "pr": 129716,
+     "hours_before": 22.9,
+     "title": "kubeadm: Promote ControlPlaneKubeletLocalMode feature gate to beta"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9874e76ac44442ebfa33c824e2c57bcb9f0d2e5e",
+   "group": "revert",
+   "pr": 137662,
+   "time": 1773317022,
+   "title": "Revert \"Extend PostFilterResult with a list of victim Pods\"",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "efc8cc256a114ed0a0a3d8038127c3b7e70e7157",
+     "pr": 137201,
+     "hours_before": 4.9,
+     "title": "Add placement scorer plugin interfaces and logic for running them"
+    },
+    {
+     "sha": "ab547aa810d26b4427c2404f8492219d64ebca56",
+     "pr": 137443,
+     "hours_before": 24.6,
+     "title": "Rework podGroupAlgorithmResult to use fwk.Status and capture errors correctly"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3165a764c5dd35a790ed9044446ca41c60ead4e4",
+   "group": "revert",
+   "pr": 140826,
+   "time": 1784790476,
+   "title": "Revert \"Speed up pkg/kubelet/podcertificate tests with synctest\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c6977342eb551acedf0d2f5fbcc8f203ccf043ad",
+     "pr": 139579,
+     "hours_before": 35.3,
+     "title": "Promote PodCertificate feature to GA"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "78c41fbcc9a1bad39021f22fbda516bfd04dbaeb",
+   "group": "revert",
+   "pr": 130515,
+   "time": 1740869702,
+   "title": "Revert \"LeaseCandidate v1beta1 API\"",
+   "files": 49,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d04883c90c2dd6ae5d6fb827b315c5fdb40b1e4d",
+     "pr": 130061,
+     "hours_before": 25.3,
+     "title": "Graduate Backoff Limit Per Index as stable"
+    },
+    {
+     "sha": "ef1c659569409471b4bdfeb83ba69cb1772ed37d",
+     "pr": 130291,
+     "hours_before": 30.5,
+     "title": "LeaseCandidate v1beta1 API"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fb98a599a6811ee0b673883a0f471ec7b9e28083",
+   "group": "revert",
+   "pr": 130748,
+   "time": 1741798187,
+   "title": "Revert PR 125102: Add unit tests to client-go/tools/cache/listers.go",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0b00454617397cea2e9e6ed75b232a4e1e9cfb6d",
+     "pr": 125102,
+     "hours_before": 10.3,
+     "title": "Add unit tests to client-go/tools/cache/listers.go"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5dd873be9566ddbebc7291bd8a6fb084d5ddf80c",
+   "group": "revert",
+   "pr": 139077,
+   "time": 1778840068,
+   "title": "Revert of Generalize CPU manager checkpoint",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bfa379c519503fd43ebc48c47b4b9af87517aac5",
+     "pr": 139053,
+     "hours_before": 21.1,
+     "title": "Fix kubelet startup failure when restoring legacy V3 CPU manager checkpoints"
+    },
+    {
+     "sha": "f7b19d49275e0f690ca1f1855047b5924e1be232",
+     "pr": 137820,
+     "hours_before": 38.1,
+     "title": "Generalize CPU manager checkpoint"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1ed5965382e09c1fdc8b363c153e9ebee0942481",
+   "group": "revert",
+   "pr": 137946,
+   "time": 1774432701,
+   "title": "Revert \"Switch PLEGOnDemandRelist default to `false` for 1.36\"",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "61d4e7ae861df14559c338ec37071ac495bde6db",
+     "pr": 137684,
+     "hours_before": 35.7,
+     "title": "[PodLevelResources] Graduate InPlacePodLevelResourcesVerticalScaling feature to beta"
+    },
+    {
+     "sha": "b5a943f629904bda73a8f6784ad3cd8325ead57c",
+     "pr": 136989,
+     "hours_before": 39.8,
+     "title": "KEP-5729: DRA: ResourceClaim Support for Workloads"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2ab8f2d2b4490f3321da0cc07a3ca0cc504d1d3e",
+   "group": "revert",
+   "pr": 133979,
+   "time": 1757456636,
+   "title": "Revert \"protect against race between deletion and adding finalizers\"",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a3fcc7070ef93aa33c7d5fa330f989f0ff66244d",
+     "pr": 129768,
+     "hours_before": 25.3,
+     "title": "protect against race between deletion and adding finalizers"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1c9840c58eafc01ddec038eb7fe2857120a2eb19",
+   "group": "revert",
+   "pr": 130243,
+   "time": 1741343744,
+   "title": "Revert userns kernel check",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "25104fabcb5b17aeb82d688e22e52f6800e2d721",
+     "pr": 130604,
+     "hours_before": 12.4,
+     "title": "Always report pod status resources consistent with the current pod sync"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "32385309d3adfddd8d79f7a8e2e873db88a782b1",
+   "group": "revert",
+   "pr": 140886,
+   "time": 1784876150,
+   "title": "Revert \"DRA ResourceClaim controller: updated mutation cache based on events\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "db8ae04e0ea22777c6ce309e463a7f4677568191",
+     "pr": 140422,
+     "hours_before": 27.6,
+     "title": "resourceclaim controller: Add owner kind labels to create metric"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57fbe0fb47fc3aebf98491ae52bfc24db12658e2",
+   "group": "revert",
+   "pr": 138714,
+   "time": 1777567405,
+   "title": "Revert \"bump coredns to v1.14.3\"",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "de8018b43054e01695eb63d91e3e0f19f28a77fd",
+     "pr": 138613,
+     "hours_before": 23.3,
+     "title": "Update cri-tools to v1.36.0"
+    },
+    {
+     "sha": "8eac1246158337f50c92ac174c84edb249a96b9e",
+     "pr": 138536,
+     "hours_before": 27.8,
+     "title": "bump coredns to v1.14.3"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0798325ba13643358aa3ebb7c6ddc3006ac26a7c",
+   "group": "revert",
+   "pr": 129769,
+   "time": 1737590076,
+   "title": "Revert \"tests: include stdout of failed commands in JUnit\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42c4ddbe2d8efe95481d10ccfc9ca098a71e83e9",
+     "pr": 129701,
+     "hours_before": 8.6,
+     "title": "tests: include stdout of failed commands in JUnit"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "23dc170619dd1b09377bf23ab9649bb3024275c7",
+   "group": "revert",
+   "pr": 130965,
+   "time": 1742539598,
+   "title": "Revert \"Add e2e test for Regular Container image change\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9d0f39b8f878ae6c6a5caeba774ff261980c100",
+     "pr": 126794,
+     "hours_before": 9.5,
+     "title": "Add e2e test for Regular Container image change"
+    },
+    {
+     "sha": "e9eff7445ebbce978c8245e664dda88c19675c52",
+     "pr": 128516,
+     "hours_before": 12.4,
+     "title": "Ensure that the pod has proper phase upon re-initialization"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d9538c2c8c204d244e95586f880702440edefe05",
+   "group": "revert",
+   "pr": 133163,
+   "time": 1753387511,
+   "title": "Revert \"DRAAdminAccess: add upgrade downgrade test\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "254a46943aab33017b581a7e9e393f3b720feef8",
+     "pr": 132706,
+     "hours_before": 9.4,
+     "title": "DRA API: graduation to GA"
+    },
+    {
+     "sha": "49af85d86a1a265e53753edee1a1214e29cbbabd",
+     "pr": 133110,
+     "hours_before": 29.9,
+     "title": "DRAAdminAccess: add upgrade downgrade test"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6723beac00a3571761a2cae0dedad7f256e6cdcd",
+   "group": "revert",
+   "pr": 135154,
+   "time": 1762411744,
+   "title": "Revert \"controller: duplicate utility method cleanup\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9ef1a14d685302fb210580ac57c5915ad15bd477",
+     "pr": 134840,
+     "hours_before": 14.7,
+     "title": "controller: duplicate utility method cleanup"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c79e13c177151a717e3123e5d9f1dbcbab893bc3",
+   "group": "revert",
+   "pr": 130821,
+   "time": 1741980727,
+   "title": "Revert \"stop overriding max concurrency in CI, let automax procs handle it",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "129661b2c7a31edbf48a38c11cff6e5eeb275411",
+     "pr": 130760,
+     "hours_before": 20.4,
+     "title": "Cleanup CI integration scripts"
+    },
+    {
+     "sha": "c79d3ce4342da08f9dc276e637019835da8f14cb",
+     "pr": 130758,
+     "hours_before": 45.7,
+     "title": "stop overriding max concurrency in CI, let automax procs handle it"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c01e10790ab14a23ee8874b428fb0ff35bbbdef2",
+   "group": "revert",
+   "pr": 137169,
+   "time": 1771611716,
+   "title": "Revert nftables fix for nftables 1.1.3",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aa58d2c64ccf6e968d00059e002a6ea8571cb0a0",
+     "pr": 136892,
+     "hours_before": 28.2,
+     "title": "Update/kubectl in kustomize to v5.8.1"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4d0d412686ff3a40a50e0f0c36ba248e596222ce",
+   "group": "revert",
+   "pr": 135093,
+   "time": 1762260615,
+   "title": "Revert \"prepare DRA kind config for kubeadm v1beta4\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ddec0243ed3fb89e78719d444e1b1f0f49f1da04",
+     "pr": 135016,
+     "hours_before": 8.9,
+     "title": "prepare kind configs for kubeadm v1beta4"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "21525f39e08bf680b457cab285d73f4e537a52da",
+   "group": "revert",
+   "pr": 129217,
+   "time": 1734164922,
+   "title": "Revert \"Change default filestore permissions to 0700\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ae14ca981e5412f0f6e7f5d9aebd9b987ec9c01a",
+     "pr": 129214,
+     "hours_before": 7.6,
+     "title": "Change default filestore permissions to 0700"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6822f9b0af2ae1633739a5ba561938f72f470cdf",
+   "group": "revert",
+   "pr": 135045,
+   "time": 1762113842,
+   "title": "Revert \"E2E framework: start slow tests first\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cd0ddec139502081c2edf73c0329bcc07b5048f4",
+     "pr": 134881,
+     "hours_before": 30.9,
+     "title": "E2E: run slow tests first, using new Ginkgo"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0c4b86fcca194417edbd4c220e9282afd48b3641",
+   "group": "revert",
+   "pr": 140330,
+   "time": 1783538788,
+   "title": "Revert \"Merge pull request #140260 from dlanov/harden-probe-stress-test\"",
+   "files": 1,
+   "target": "5b7016e5d0a33a96bbb2cdfb9226141670852906",
+   "same_files": [
+    {
+     "sha": "5b7016e5d0a33a96bbb2cdfb9226141670852906",
+     "pr": 140260,
+     "hours_before": 23.7,
+     "title": "Harden probe stress test container state checks"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ebf7482655a72a10d6c4df883dab6e66fc81cc7f",
+   "group": "revert",
+   "pr": 143448,
+   "time": 1793058539,
+   "title": "Revert \"apiserver: remove redundant DeepCopyObject calls in Store validation hooks\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1738b0a0296aaa259c3ef544106a7398c5c29fc7",
+     "pr": 142743,
+     "hours_before": 1.9,
+     "title": "apiserver: remove redundant DeepCopyObject calls in Store validation hooks"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e4d7a2475d93083b3ecdca5ffe9ba22bba086936",
+   "group": "revert",
+   "pr": 135119,
+   "time": 1762307645,
+   "title": "revert of 8f0a6583ca81a64475e69a8b6b4d06bbe0c2ac67",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c1a6a3ca71a88a3d43580b2ffce6966c58f8bd56",
+     "pr": 134152,
+     "hours_before": 2.4,
+     "title": "DRA: device taints: new ResourceSlice API, new features"
+    },
+    {
+     "sha": "22151d719bad3f4901577a362ac5e0c5e7634969",
+     "pr": 135079,
+     "hours_before": 5.0,
+     "title": "feat: update DRA to short-circuit on maxSize checks, add a declarative validation test related to this case"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1e04b170e464a46f09a155c78bba39275d533dfd",
+   "group": "revert",
+   "pr": 133203,
+   "time": 1753420706,
+   "title": "Revert \"fix: handle corner cases in the async preemption\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5be5fd022920e0aa77e29792fffbb5f3690547b3",
+     "pr": 133167,
+     "hours_before": 9.2,
+     "title": "fix: handle corner cases in the async preemption"
+    },
+    {
+     "sha": "8d28109a2ba2e060287b4d148336991bd9460a4c",
+     "pr": 133174,
+     "hours_before": 12.7,
+     "title": "fix: adjust the log level in the preemption"
+    },
+    {
+     "sha": "a11bc701e8138b13445cff44f2bc7b468db71350",
+     "pr": 132457,
+     "hours_before": 12.7,
+     "title": "Moving Scheduler interfaces to staging: Move PodInfo and NodeInfo interfaces (together with related types) to staging repo, leaving internal implementation in kubernetes/kubernetes/pkg/scheduler"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a5e34ca1cd2729bd5d4701382bfea937bea8c201",
+   "group": "revert",
+   "pr": 143983,
+   "time": 1794248404,
+   "title": "Revert EnvFiles GA graduation and version correction",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04613370a674eb67a7b6a1c176de4b96f917f724",
+     "pr": 143703,
+     "hours_before": 3.7,
+     "title": "Watchcache background resync"
+    },
+    {
+     "sha": "041ecc5eea9c0684780c79cbc8f65c3be34fbe24",
+     "pr": 143503,
+     "hours_before": 8.6,
+     "title": "KEP-5502: Promote EmptyDirVolumeMode to beta"
+    },
+    {
+     "sha": "3cc61091ecdfc9631998b003677a8e5e05158c0f",
+     "pr": 138454,
+     "hours_before": 8.6,
+     "title": "csi: global mount fallback for reconstruction"
+    },
+    {
+     "sha": "324e283398e6793d0d325bffc97f25551d122723",
+     "pr": 143833,
+     "hours_before": 13.7,
+     "title": "Optimistic concurrency beta default"
+    },
+    {
+     "sha": "4281d93a4f46d90774e8c48fd48f327ee938ca09",
+     "pr": 143909,
+     "hours_before": 17.6,
+     "title": "remove RecursiveReadOnlyMounts feature gate"
+    },
+    {
+     "sha": "fadb6229e9bf8109bec10c4729d3d08862a7d6ea",
+     "pr": 143857,
+     "hours_before": 38.2,
+     "title": "Refactor: move PodValidationOptions so validation can use podutil"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4288af4dc80e71b7d91c5ec6ad4b1698839d52eb",
+   "group": "revert",
+   "pr": 130985,
+   "time": 1742580511,
+   "title": "Revert \"Separate SeparateDiskTests from eviction\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3eb5fa2b1b44aa7e188af9f13a04f60cfc8421a5",
+     "pr": 129296,
+     "hours_before": 11.4,
+     "title": "Remove general available feature-gate CPUManager"
+    },
+    {
+     "sha": "ba742a9aec184297efbaae4c7b587a1eed207bd8",
+     "pr": 129574,
+     "hours_before": 38.9,
+     "title": "Separate SeparateDiskTests from eviction"
+    },
+    {
+     "sha": "ab3cec07014e58ef49050f953fb8426efbc85192",
+     "pr": 130447,
+     "hours_before": 46.1,
+     "title": "device taints and tolerations (KEP 5055)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6d570c923f66a1f214d0c3ba3eddd9a0cd0fae68",
+   "group": "revert",
+   "pr": 129633,
+   "time": 1736968353,
+   "title": "Revert to go-difflib and go-spew releases",
+   "files": 59,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42811635adc4840a6769d7a9f7fd47be8df99c43",
+     "pr": 129622,
+     "hours_before": 21.1,
+     "title": "Update to latest kustomize v5.6.0 to drop `github.com/asaskevich/govalidator`"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

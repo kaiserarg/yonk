@@ -1,0 +1,1188 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "mlflow/mlflow",
+ "head": "e47b8f21b7b065e0dfac84f6c82bc283ce7e3eb3",
+ "first_parent_commits": 7928,
+ "matched": {
+  "repair": 48,
+  "revert": 29
+ },
+ "dropped": {
+  "old_target": 3,
+  "nothing_in_window": 33
+ },
+ "repair": [
+  {
+   "sha": "f895048cabdb95fb7c9e7f1a4839ea48f0f74093",
+   "group": "repair",
+   "pr": 18151,
+   "time": 1759804467,
+   "title": "Fix the transformers examples CI to install recently removed ffmpeg (#18151)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dbd964543efd5a34767468465aeaace95a5ae540",
+     "pr": 18154,
+     "hours_before": 2.0,
+     "title": "Add PIP_EXTRA_INDEX_URL for CPU PyTorch wheels in examples workflow (#18154)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ead8ba7db7d18a7033e9ea1c88929621f26fb09e",
+   "group": "repair",
+   "pr": 19542,
+   "time": 1766252706,
+   "title": "Fix MLflow doc build failure (#19542)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f0157f9b6668c4e8d2867f468a26ca3d566ed444",
+     "pr": 19271,
+     "hours_before": 32.4,
+     "title": "Trace Metrics backend (#19271)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "deb514e53064caece73901dc14f07ad4228b8e07",
+   "group": "repair",
+   "pr": 16452,
+   "time": 1751358027,
+   "title": "Add docs format check and fix for CI (#16452)",
+   "files": 185,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "38e8672acbfc04d7a827511d17d8e79cecf4c5eb",
+     "pr": 16491,
+     "hours_before": 26.1,
+     "title": "[clint] Add MultiAssign rule and fix violations (#16491)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "307caa3e6bace1d2501e3bd32d18439367df8191",
+   "group": "repair",
+   "pr": 22014,
+   "time": 1774599096,
+   "title": "Fix R CI: use `remotes` to install `devtools` with dependencies (#22014)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "affa551226818b73fead066c35ad5ff160534303",
+     "pr": 22035,
+     "hours_before": 31.8,
+     "title": "Disable `r` job in `docs.yml` until `devtools` install issue is fixed (#22035)"
+    },
+    {
+     "sha": "5269fd4585332797d7c6ad0a2c841f8ca9212f11",
+     "pr": 22025,
+     "hours_before": 40.7,
+     "title": "Temporarily disable R workflow until devtools fix lands (#22025)"
+    },
+    {
+     "sha": "79beafeb886730e801db74b705ce3b1bb5714f83",
+     "pr": 22015,
+     "hours_before": 46.2,
+     "title": "Use `apt-get install --snapshot` for reproducible CI builds (#22015)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f5e00ae876db589a88d880e86b98c1cc7058fc1b",
+   "group": "repair",
+   "pr": 22715,
+   "time": 1776733437,
+   "title": "Fix `R / r` CI: install `libuv1-dev` in `Dockerfile.r-devel` (#22715)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ccfe1e9bff6b6e8bd10c84348eb1f884e7d5cf18",
+     "pr": 22685,
+     "hours_before": 40.3,
+     "title": "Fix `docs / r` CI failure due to missing `libuv.so.1` in R Docker images (#22685)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "16224c8af5d487b7cc490092a0d43ad744f3cf32",
+   "group": "repair",
+   "pr": 17056,
+   "time": 1754484438,
+   "title": "Enable UP007 rule and fix lint errors (#17056)",
+   "files": 104,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4e9428faebff56a1e8d824646cbc7894edfae945",
+     "pr": 17062,
+     "hours_before": 1.5,
+     "title": "Fix llama_index (#17062)"
+    },
+    {
+     "sha": "a62148bc2fd813d6c8b5a281e69bb9b18e983c3a",
+     "pr": 17052,
+     "hours_before": 4.3,
+     "title": "Refactor optimize_prompt to support custom optimizer (#17052)"
+    },
+    {
+     "sha": "b4a3692cfb0a344a81f60cc9013eaadd2a2c4dfb",
+     "pr": 17075,
+     "hours_before": 14.1,
+     "title": "Fix documentation for built in scorers using expectation (#17075)"
+    },
+    {
+     "sha": "5f411f0f02b0c3e880f7709c70281b8335b4840e",
+     "pr": 17047,
+     "hours_before": 32.5,
+     "title": "Fix chat rendering for some flavors (#17047)"
+    },
+    {
+     "sha": "8f80632eb07742c94b9f427d658854641d4b4c05",
+     "pr": 17020,
+     "hours_before": 35.7,
+     "title": "Fix typo in docstring (#17020)"
+    },
+    {
+     "sha": "ae97628b6f05106c92ac3e1f4adeac046e9410ce",
+     "pr": 17026,
+     "hours_before": 35.7,
+     "title": "Fix model_validator (#17026)"
+    },
+    {
+     "sha": "38d28a0d4c012bb80553d4b3fe0a39e0df519a19",
+     "pr": 17005,
+     "hours_before": 45.8,
+     "title": "Fix semantic kernel tracing (#17005)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "396d25e6d9ae7ce33526ce508c28d5487f2e8009",
+   "group": "repair",
+   "pr": 16323,
+   "time": 1750377630,
+   "title": "Fix `B006` lint error in `create_labeling_session` by avoiding mutable defaults (#16323)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a498282033fe896f88a6cfdb28f241832887a09a",
+     "pr": 16321,
+     "hours_before": 20.2,
+     "title": "Enhance `OsEnvironSetInTest` and `OsEnvironDeleteInTest` rules with resolver-based detection (#16321)"
+    },
+    {
+     "sha": "4c0b0da70ab74c26d2592c1bb2f60531b0b30088",
+     "pr": 16311,
+     "hours_before": 24.3,
+     "title": "Add linting rule to enforce thread_name_prefix for ThreadPoolExecutor (#16311)"
+    },
+    {
+     "sha": "cbde7a8a7f7c4b8364df65403cf593fade34586a",
+     "pr": 16307,
+     "hours_before": 37.4,
+     "title": "Auto-generate ID for Rule Classes in clint using `__init_subclass__` with itertools.count (#16307)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f88f3203f6d4230f7975d2c6e173a9d99eeb8b89",
+   "group": "repair",
+   "pr": 18462,
+   "time": 1761181002,
+   "title": "Fix lint job failure by updating uv.lock after version bump to 3.5.2.dev0 (#18462)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a051cb98faa1845fd7ac991f358e244c5dbe9822",
+     "pr": 18422,
+     "hours_before": 42.2,
+     "title": "Move fastmcp to optional mcp extra (#18422)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "64710400ffe42e2ef138edc5f2cc9673b631f626",
+   "group": "repair",
+   "pr": 16773,
+   "time": 1752757253,
+   "title": "Fix `.github/workflows/build-wheel.yml` to build `mlflow-tracing` (#16773)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5a31815e2487e92b75b0877d73dbe2cc5d1a3787",
+     "pr": 16771,
+     "hours_before": 0.1,
+     "title": "Fix `dev/install-skinny.sh` to checkout `libs/skinny` directory (#16771)"
+    },
+    {
+     "sha": "0f4a5bbe87f26a39dff5e05d7d00fe9a5a3a6652",
+     "pr": 15860,
+     "hours_before": 28.8,
+     "title": "Update build scripts to handle mlflow-tracing (#15860)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0365d3d04e258c22aa577200b489fbacf5e3bdf9",
+   "group": "repair",
+   "pr": 21936,
+   "time": 1774266738,
+   "title": "Add `deny_mutable_install` Rego policy rule and fix CI violations (#21936)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2def61ef8a7a54828801f75880a0775266422c55",
+     "pr": 21900,
+     "hours_before": 11.2,
+     "title": "Ban all `${{ }}` interpolation in `run:` and `github-script` blocks (#21900)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "158215ade190fee09f55f9427e6724bfa8df539b",
+   "group": "repair",
+   "pr": 21032,
+   "time": 1771600338,
+   "title": "Fix lint failures in CHANGELOG.md (#21032)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6f3cb6d0ce4d2e6144c946da80b99382d921a2fe",
+     "pr": 21030,
+     "hours_before": 2.6,
+     "title": "Update CHANGELOG for 3.10.0 (#21030)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a7b4039773dd1838d1dcb964a52e051083ff97fd",
+   "group": "repair",
+   "pr": 20802,
+   "time": 1770992302,
+   "title": "Fix Docker build race condition by removing explicit image names in compose.yml (#20802)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f6d02d53bb5bc08f4c0c440d2988581dd0b16c5f",
+     "pr": 20779,
+     "hours_before": 9.5,
+     "title": "Fix Docker build race condition by disabling BuildKit (#20779)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f28df4483b6c17be46d3285a05961fe6cb4c55d4",
+   "group": "repair",
+   "pr": 20077,
+   "time": 1768618345,
+   "title": "Fix mypy strict mode type errors in dev/pyproject.py (#20077)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "894c61a29b1937b7eb0ad90a61f1cf3f0388d468",
+     "pr": 20052,
+     "hours_before": 20.5,
+     "title": "Run `python3 dev/update_mlflow_versions.py post-release...` (#20052)"
+    },
+    {
+     "sha": "0da43428b265b666aca59732807854eeeb8dd453",
+     "pr": 20028,
+     "hours_before": 36.9,
+     "title": "Update `uv.lock` (#20028)"
+    },
+    {
+     "sha": "fe8f4c5e2d3b57c5c4f66c36d66ac5f315c5ec8b",
+     "pr": 20016,
+     "hours_before": 37.6,
+     "title": "Add pre-commit hook for JS formatting (#20016)"
+    },
+    {
+     "sha": "e65f119e02223718e532c3ce6d86a18cc28d9eb6",
+     "pr": 20013,
+     "hours_before": 41.2,
+     "title": "Run `python3 dev/update_ml_package_versions.py` (#20013)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "b5e9a7069fc03a829d98598e6ea7352682a75f85",
+   "group": "repair",
+   "pr": 17805,
+   "time": 1758182526,
+   "title": "Fix pytest import errors by removing pythonpath configuration (#17805)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1be1e398cdd05d90fcf625243337be06c9feae0a",
+     "pr": 17788,
+     "hours_before": 23.9,
+     "title": "Run `python3 dev/update_mlflow_versions.py post-release...` (#17788)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3bd7e3881dd5d9f46d2523d39e7e3777a6268285",
+   "group": "repair",
+   "pr": 20081,
+   "time": 1768630435,
+   "title": "Update mypy pre-commit hook to check all Python files in dev directory and fix simple type errors (#20081)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e81a5b9e382f1d5eea95208c3da63072c9fa0e77",
+     "pr": 20080,
+     "hours_before": 0.3,
+     "title": "Inline lint-proto.sh script into pre-commit config (#20080)"
+    },
+    {
+     "sha": "f28df4483b6c17be46d3285a05961fe6cb4c55d4",
+     "pr": 20077,
+     "hours_before": 3.4,
+     "title": "Fix mypy strict mode type errors in dev/pyproject.py (#20077)"
+    },
+    {
+     "sha": "fe8f4c5e2d3b57c5c4f66c36d66ac5f315c5ec8b",
+     "pr": 20016,
+     "hours_before": 41.0,
+     "title": "Add pre-commit hook for JS formatting (#20016)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "b9a6a419d0968310798f6ede138bcb0c0c8deef1",
+   "group": "repair",
+   "pr": 27573,
+   "time": 1794187477,
+   "title": "Run the `repair` skill to diagnose and rerun CI failures (#27573)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9b7d68bd57cdb4569fdec5fd5b21314d4c7b512c",
+     "pr": 27572,
+     "hours_before": 0.1,
+     "title": "Prepare Repair agent runtime in `repair.yml` (#27572)"
+    },
+    {
+     "sha": "946bb78c2ac8a9fd59aa299dcc8caf907f8d9018",
+     "pr": 27578,
+     "hours_before": 21.6,
+     "title": "Show Repair candidates in the GitHub Actions job summary (#27578)"
+    },
+    {
+     "sha": "490e6be4e704b6c6edfd52390b1449f0b79f7385",
+     "pr": 27577,
+     "hours_before": 24.3,
+     "title": "Include failed steps in repair CLI discovery (#27577)"
+    },
+    {
+     "sha": "1c93ffda15b248c7c3a25b7e8e70b37084401651",
+     "pr": 27568,
+     "hours_before": 38.8,
+     "title": "Fan out Repair by PR in `repair.yml` (#27568)"
+    },
+    {
+     "sha": "f85ef890c06652d91744dd60786a0180eb6ec798",
+     "pr": 27565,
+     "hours_before": 39.3,
+     "title": "Group Repair failures and inline reruns in `repair.yml` (#27565)"
+    },
+    {
+     "sha": "77dfdeadfacf39d1bc81a027d077331c63485b41",
+     "pr": 27564,
+     "hours_before": 40.7,
+     "title": "Fetch Repair checks with PRs and skip unfinished CI in `repair.yml` (#27564)"
+    },
+    {
+     "sha": "668c940fc243c9bf57e08850739b12a1a35a28c9",
+     "pr": 27562,
+     "hours_before": 42.6,
+     "title": "Allow manual PR selection in `repair.yml` (#27562)"
+    },
+    {
+     "sha": "ff930d751f91e37dc3207cca48a7d22c53c18c62",
+     "pr": 27561,
+     "hours_before": 43.0,
+     "title": "Rename retry workflow to Repair and opt-in label to `auto-repair` (#27561)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "4ddd79dc11fe3eb87c87f8b1be1bc755b7c8846f",
+   "group": "repair",
+   "pr": 27704,
+   "time": 1794436970,
+   "title": "Let repair push code fixes for CI failures the PR causes (#27704)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "28f0c2b69f12ac76e88ceb57e4115f584c5224be",
+     "pr": 27696,
+     "hours_before": 9.5,
+     "title": "Stop fetching check-run steps in Repair discovery (#27696)"
+    },
+    {
+     "sha": "a4bf742cb80ae752c3ab55a1c5df8d434a983945",
+     "pr": 27684,
+     "hours_before": 14.2,
+     "title": "Move repair-history explanation into the note callout (#27684)"
+    },
+    {
+     "sha": "680adcd350309422284e066290ecc268f7b43b17",
+     "pr": 27683,
+     "hours_before": 15.0,
+     "title": "Authenticate repair plan validation (#27683)"
+    },
+    {
+     "sha": "cf62f1579caca69f0da9c580df0984ffc2e28c99",
+     "pr": 27650,
+     "hours_before": 32.6,
+     "title": "Reduce Repair discovery GraphQL page sizes (#27650)"
+    },
+    {
+     "sha": "339b3ccd34ecab2c703f31287972e3a5dbe29ca1",
+     "pr": 27627,
+     "hours_before": 42.9,
+     "title": "Write Repair `discover` candidates to `--out-path` (#27627)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "d8182a635f6cf64db2e3bef97bb5e38c419d8396",
+   "group": "repair",
+   "pr": 20399,
+   "time": 1769588918,
+   "title": "Fix CI: Enable submodule checkout in test-requirements workflow (#20399)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9e3b3905c34f99469fc4819e9ab13afdc7ac702c",
+     "pr": 20326,
+     "hours_before": 46.1,
+     "title": "Rename requirements.yml workflow to test-requirements.yml (#20326)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "89e26d40538f2a4aa0b104a4cfc0214b89f58dd0",
+   "group": "repair",
+   "pr": 23363,
+   "time": 1778878434,
+   "title": "Address validation and ci failures for trace archival. #23362 (#23363)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2b0c551e86bcba05cd18f85afdb1232a9bf90758",
+     "pr": 23333,
+     "hours_before": 0.0,
+     "title": "Add trace archival orchestration, config, and archived trace read handling (#23333)"
+    },
+    {
+     "sha": "3b9d2663ea29e591be2a43fd190c297c9e0789cc",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Add trace archival settings to workspace and experiment UI"
+    },
+    {
+     "sha": "6a99f74d6df646ffdcb87d41e7f81f872c91578c",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Unify experiment editing in a single modal"
+    },
+    {
+     "sha": "e9290ffccdb12dc1876e91382c1c4b22a8d556de",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Refactor workspace editing into a single modal"
+    },
+    {
+     "sha": "53f31e6a2dcc1d5f3014e469f5c2d0d4047232a8",
+     "pr": 23136,
+     "hours_before": 0.0,
+     "title": "Improve archived trace read/delete handling, and add experiment/server trace archival policy controls (#23136)"
+    },
+    {
+     "sha": "0ecfb87b1f5470cb23bbd27e82a3cbc5d9d397df",
+     "pr": 22605,
+     "hours_before": 0.0,
+     "title": "Implement SQLAlchemy trace archival pass (#22605)"
+    },
+    {
+     "sha": "95dfdbbfaf6248966da6ed8cc5165ae69501d75b",
+     "pr": 22164,
+     "hours_before": 0.0,
+     "title": "Add workspace trace archival configuration plumbing (#22164)"
+    },
+    {
+     "sha": "9dde20077b55b605df8ac6d85d2bb5db20b1ee7c",
+     "pr": 23287,
+     "hours_before": 37.8,
+     "title": "Adding additional metadata filter keys for filtering for Experiments overview usage tab and traces page (#23287)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "bba00291fdbfc582d503bb794daddb95e61d6042",
+   "group": "repair",
+   "pr": 22757,
+   "time": 1776835039,
+   "title": "Disable `Guardrails` tab in `EditEndpointFormRenderer` when `endpoint.experiment_id` is null, refresh i18n messages, and fix JS type-check follow-ups (#22757)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8542e029aa5af9776c13271cd0bc09fb2dd2c01a",
+     "pr": 22771,
+     "hours_before": 0.2,
+     "title": "[UI Consistency] Replace gateway hover tooltips with `InfoTooltip` (#22771)"
+    },
+    {
+     "sha": "bfb8ae2b50ab51efb61479b3c57c72a2b8bd32d6",
+     "pr": 22558,
+     "hours_before": 1.6,
+     "title": "Add `componentId` registry and CI consistency check (#22558)"
+    },
+    {
+     "sha": "ec6f1da65075ec733f206900bf0fe6b311ee03d9",
+     "pr": 22734,
+     "hours_before": 14.5,
+     "title": "Persist immediate gateway usage-tracking updates and preserve dirty edits in `useEditEndpointForm` (#22734)"
+    },
+    {
+     "sha": "2e092bda0f80f80801753906c31240e39b0b8480",
+     "pr": 21482,
+     "hours_before": 19.7,
+     "title": "[3/3/] Trace table tooltip (#21482)"
+    },
+    {
+     "sha": "2cbec19cbfc0d08bda938a0e78d69f99c47fb02a",
+     "pr": 22743,
+     "hours_before": 19.7,
+     "title": "Reorganize Settings into section-based routing with sub-sidebar navigation (#22743)"
+    },
+    {
+     "sha": "f2e3d9f067784a69e4835dbc93cfa1e35154a0f8",
+     "pr": 22697,
+     "hours_before": 26.9,
+     "title": "MLflow UI Sync (#22697)"
+    },
+    {
+     "sha": "989ee3dac78f6f737fa19bbece2d4fbd43e1919b",
+     "pr": 22608,
+     "hours_before": 36.6,
+     "title": "Add Share button to trace detail view (#22608)"
+    },
+    {
+     "sha": "268ffd987681d45f69ddf25b032d842f07a55de0",
+     "pr": 22701,
+     "hours_before": 44.2,
+     "title": "Fix AI Gateway provider dropdown by flattening OpenAI / Azure OpenAI (#22701)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "0f74ab06c91ea1982ee64a9bb29d932a75e645c2",
+   "group": "repair",
+   "pr": 18392,
+   "time": 1760853233,
+   "title": "Pin xgboost<3.1.0 to fix CI failures in evaluate and R workflows (#18392)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8232abca012d7844984a41e171e97cd96068f899",
+     "pr": 18390,
+     "hours_before": 15.9,
+     "title": "Pin LangChain version to <1.0.0 to prevent breaking changes (#18390)"
+    },
+    {
+     "sha": "32e15675698d86d10699441859a5b878e3755789",
+     "pr": 18389,
+     "hours_before": 17.3,
+     "title": "Migrate Windows job to `uv` for dependency management (#18389)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "24df7e0f262e6c65e9986de414e7d245c34c2b44",
+   "group": "revert",
+   "pr": 13995,
+   "time": 1733452395,
+   "title": "Revert \"Add databricks extra to build job\" (#13995)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3efbb49cc0025ffe3c09be7b881f0e39e118fb74",
+     "pr": 13982,
+     "hours_before": 5.0,
+     "title": "Add databricks extra to build job (#13982)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "423854c93d14e25d35911ebf428b66eecf121ece",
+   "group": "revert",
+   "pr": 16780,
+   "time": 1752824839,
+   "title": "Revert \"Replace `license.file` with `license-files` in `pyproject.toml`\" (#16780)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2ed13f4d6172a05fa67caa7b6dc4c2a1d456e72f",
+     "pr": 16772,
+     "hours_before": 21.3,
+     "title": "Replace `license.file` with `license-files` in `pyproject.toml` (#16772)"
+    },
+    {
+     "sha": "0f4a5bbe87f26a39dff5e05d7d00fe9a5a3a6652",
+     "pr": 15860,
+     "hours_before": 47.6,
+     "title": "Update build scripts to handle mlflow-tracing (#15860)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2103b9eab61e340bf003b874331fe9ac7efb7b33",
+   "group": "revert",
+   "pr": 21703,
+   "time": 1773636186,
+   "title": "Revert \"Fix undefined error in `BudgetsList` when policy duration is null\" (#21703)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d1f734a29c77641a69c9cda1d5fd092044772778",
+     "pr": 21700,
+     "hours_before": 1.0,
+     "title": "Fix undefined error in `BudgetsList` when policy duration is null (#21700)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "94aba1310bcb28c2e8c41479372724adc0ad55f5",
+   "group": "revert",
+   "pr": 20069,
+   "time": 1768573880,
+   "title": "Revert WAL mode pragma, mark Windows flaky test with retry (#20069)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e7eeb60c63d63c04e9d64a75ee6bc89360e3e4b7",
+     "pr": 20014,
+     "hours_before": 9.6,
+     "title": "Enable WAL mode for SQLite to fix concurrent access issues on Windows (#20014)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c0e8fed68bcda786fb7c15069c66eeeacc15a61c",
+   "group": "revert",
+   "pr": 17281,
+   "time": 1755576699,
+   "title": "Revert \"Introduce `mlflow autolog claude` to trace claude code interections  (#17281)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3c979c5858b5fa50103330afd7937ce289cd1d48",
+     "pr": 17096,
+     "hours_before": 10.7,
+     "title": "Introduce `mlflow autolog claude` to trace claude code interactions (#17096)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "88847cf2f8c082e497f11fd8406730126a2be7cf",
+   "group": "revert",
+   "pr": 20460,
+   "time": 1769796282,
+   "title": "Revert PR #20418 feature flag changes (#20460)",
+   "files": 8,
+   "target": "78bf802bf67d07f697d9c88b6a2a2c23590b4be5",
+   "same_files": [
+    {
+     "sha": "4fabecfe99fa1d001f011a2a5f34d168307f413b",
+     "pr": 20457,
+     "hours_before": 1.2,
+     "title": "Add indent to grouped rows in evaluation run view (#20457)"
+    },
+    {
+     "sha": "e61dcd6256907f7b796e0a06efe3658ee5ee7a20",
+     "pr": 20456,
+     "hours_before": 1.9,
+     "title": "Fix issue where cannot select more than two runs, instead disable compare button (#20456)"
+    },
+    {
+     "sha": "20b7fd6cfc31bf3bf96a90507a551e9baefb2783",
+     "pr": 20338,
+     "hours_before": 8.6,
+     "title": "[UI] Render cost breakdown for trace info (#20338)"
+    },
+    {
+     "sha": "78bf802bf67d07f697d9c88b6a2a2c23590b4be5",
+     "pr": 20418,
+     "hours_before": 24.8,
+     "title": "[7/7] Gate improved eval run comparison UI behind a safe flag (#20418)"
+    },
+    {
+     "sha": "860fd797d18e980bb6c1536a4bd669997bc0b06e",
+     "pr": 20377,
+     "hours_before": 25.3,
+     "title": "Add session comparison UI with goal/persona matching (#20377)"
+    },
+    {
+     "sha": "52f1c73897ce09fbbef9ee8596ff1e1ea3ccd782",
+     "pr": 20340,
+     "hours_before": 29.2,
+     "title": "Revamp assessments and run judges directly in trace UI [Part 8/x]: Run template-based judges (#20340)"
+    },
+    {
+     "sha": "c12436f6ff22b46142942308b1486a7deed677e8",
+     "pr": 20330,
+     "hours_before": 31.0,
+     "title": "[UI] Model and cost rendering for spans (#20330)"
+    },
+    {
+     "sha": "16fb36f8c3fa88943f66999ce5343141a34b21e9",
+     "pr": 20313,
+     "hours_before": 33.1,
+     "title": "Revamp assessments and run judges directly in trace UI [Part 7/x]: Loading states in assessments pane (#20313)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "0fdc5c86a660b7e9cd2e45a3f40571fd462d6fc6",
+   "group": "revert",
+   "pr": 16101,
+   "time": 1749191672,
+   "title": "Revert \"Avoid pandas 2.3.0\" (#16101)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c4e5d9730bd78b7261755a6515c49ff1873a551b",
+     "pr": 16086,
+     "hours_before": 17.0,
+     "title": "Avoid pandas 2.3.0 (#16086)"
+    },
+    {
+     "sha": "6c393fad02152113c94784e98171f63e0f28ce62",
+     "pr": 16061,
+     "hours_before": 46.3,
+     "title": "Update dependency versions for MLflow 3.1.0 (#16061)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b5ee8585c8b40899b225f37d1b19d09c24e79bbc",
+   "group": "revert",
+   "pr": 19876,
+   "time": 1767956628,
+   "title": "Revert \"Support searching charts on UI\" (#19876)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d008e4c7b6b5c7fdbeb4fe777908bebf23b4806",
+     "pr": 19799,
+     "hours_before": 0.0,
+     "title": "Support searching charts on UI (#19799)"
+    },
+    {
+     "sha": "409ceaa79ea600cad421024ab0a1c6013882da48",
+     "pr": 19793,
+     "hours_before": 29.0,
+     "title": "Add tool performance summary chart (#19793)"
+    },
+    {
+     "sha": "bbcb5b3a6792573f2c5a89b680405b2090948070",
+     "pr": 19771,
+     "hours_before": 32.4,
+     "title": "Add tool avg latency chart (#19771)"
+    },
+    {
+     "sha": "e97cc0979f1d4bc432f201924c61cc1fee8936d6",
+     "pr": 19770,
+     "hours_before": 34.0,
+     "title": "Add tool usage over time chart (#19770)"
+    },
+    {
+     "sha": "392882a48803941a499b439b6afd94391c5650be",
+     "pr": 19635,
+     "hours_before": 43.5,
+     "title": "Add tools error rate charts (#19635)"
+    },
+    {
+     "sha": "179fd26b5e9e2c3aa111c7e74d6c73fb6fc37667",
+     "pr": 19634,
+     "hours_before": 44.7,
+     "title": "Add tool call statistics cards (#19634)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "64990b8c00b67da62dfb36f0e2d6d785325568c2",
+   "group": "revert",
+   "pr": 16938,
+   "time": 1753791053,
+   "title": "Revert \"Refactor: Replace datetime.utcnow() with datetime.now() for c… (#16938)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e394f84f4b009d78db868fa9cc226c114e141efc",
+     "pr": 16930,
+     "hours_before": 4.3,
+     "title": "Remove experimental decorators (#16930)"
+    },
+    {
+     "sha": "c71fd0d677c1806ba2d5928398435c4de2c25c0e",
+     "pr": 16439,
+     "hours_before": 10.7,
+     "title": "MLflow Telemetry (#16439)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c8adb5cb25f14f0491fae20a3337fbeb9295afc2",
+   "group": "revert",
+   "pr": 17193,
+   "time": 1755050444,
+   "title": "Revert \"Deprecate set_destination API (#17067)\" (#17193)",
+   "files": 2,
+   "target": "8c49579b4db619e4cfd6f22269dc8b8b14185562",
+   "same_files": [
+    {
+     "sha": "8c49579b4db619e4cfd6f22269dc8b8b14185562",
+     "pr": 17067,
+     "hours_before": 35.5,
+     "title": "Deprecate set_destination API (#17067)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1bbff9f100fc1c92489f1248fdc812fec95acbba",
+   "group": "revert",
+   "pr": 18775,
+   "time": 1762840396,
+   "title": "Revert dummy changes from PR #18717 (#18775)",
+   "files": 3,
+   "target": "5c2ccd91913bafdd3abefc5645761ac14328f4bf",
+   "same_files": [
+    {
+     "sha": "5c2ccd91913bafdd3abefc5645761ac14328f4bf",
+     "pr": 18717,
+     "hours_before": 1.1,
+     "title": "Add CI check to fail on whitespace-only changes with label bypass (#18717)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a583074a510c6ce62c3ac67ba0dac3d4e20c225b",
+   "group": "revert",
+   "pr": 15738,
+   "time": 1747268414,
+   "title": "Revert \"Remove active model id env var set (#15684)\" (#15738)",
+   "files": 6,
+   "target": "b3c6106a706858c98c9e340b85b6ba3546b947b7",
+   "same_files": [
+    {
+     "sha": "eb4bc004ea3f7108e2a5e22b2cd2029f87ed9a35",
+     "pr": 15723,
+     "hours_before": 5.5,
+     "title": "Print a links to logged models and UC registered model versions when they are created (#15723)"
+    },
+    {
+     "sha": "1b761a670c120cb0b4fb3d9640faf4393e578190",
+     "pr": 15691,
+     "hours_before": 16.4,
+     "title": "Log params in batches during logged model creation (#15691)"
+    },
+    {
+     "sha": "b3c6106a706858c98c9e340b85b6ba3546b947b7",
+     "pr": 15684,
+     "hours_before": 39.7,
+     "title": "Remove active model id env var set (#15684)"
+    },
+    {
+     "sha": "2577952a9e185c71f2d065d0a8dbf3da8454d5b0",
+     "pr": 15682,
+     "hours_before": 42.7,
+     "title": "Link metric to active_model (#15682)"
+    },
+    {
+     "sha": "546aef329f05cdae2499aa90715d38b3782fb4fc",
+     "pr": 15663,
+     "hours_before": 47.3,
+     "title": "Disable async logging in Databricks notebook and increase default queue size limit (#15663)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "5254b376009da634c6b27c9d16501ae244a5311e",
+   "group": "revert",
+   "pr": 20585,
+   "time": 1770279447,
+   "title": "Revert \"Fix bug: linking prompt to experiments does not work for defa… (#20585)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42a5ee0645f08d9473baf17f9a9dfd25f67d10b7",
+     "pr": 20562,
+     "hours_before": 18.6,
+     "title": "Fix bug: linking prompt to experiments does not work for default experiments (#20562)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "28a6892036c9d519582f75cf28a633199b66f2b2",
+   "group": "revert",
+   "pr": 20738,
+   "time": 1770866994,
+   "title": "Revert changelog migration and move old changelogs to subdirectory (#20738)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fa24e30ef96a5e99eab8ceba8d3a70ab3509d7af",
+     "pr": 20726,
+     "hours_before": 1.7,
+     "title": "Run `python3 dev/update_changelog.py --prev-version 3.9...` (#20726)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9a8a94008d3cae370492c153ad0ea6a4254a5cae",
+   "group": "revert",
+   "pr": 18349,
+   "time": 1760607508,
+   "title": "Revert \"Fix response handling in log_spans (#18280)\" (#18349)",
+   "files": 3,
+   "target": "6da07177ffad98e53dbab6269ccb8af16e0003c8",
+   "same_files": [
+    {
+     "sha": "adab2ff2a123258f361785bd56be6ee562db29f4",
+     "pr": 18183,
+     "hours_before": 7.4,
+     "title": "Introduce flexible prompt optimization API and add instruction for model switching (#18183)"
+    },
+    {
+     "sha": "0e87cca5f881528f4c2b556b00c65b199c8b487e",
+     "pr": 18315,
+     "hours_before": 8.0,
+     "title": "Translate missing sql warehouse id error (#18315)"
+    },
+    {
+     "sha": "6c63b0cdde7047c5eb135e941b2d94d33778873f",
+     "pr": 18316,
+     "hours_before": 20.2,
+     "title": "Add `unlink_traces_from_run` batch operation (#18316)"
+    },
+    {
+     "sha": "a2fefd444febb48495fca9902968f56d11929496",
+     "pr": 18295,
+     "hours_before": 26.4,
+     "title": "Add batch trace link/unlink operations to DatabricksTracingRestStore (#18295)"
+    },
+    {
+     "sha": "8fe1ba829fc3fb56fef15720286cc87fb647f9c3",
+     "pr": 18310,
+     "hours_before": 30.0,
+     "title": "Update otel endpoint (#18310)"
+    },
+    {
+     "sha": "6da07177ffad98e53dbab6269ccb8af16e0003c8",
+     "pr": 18280,
+     "hours_before": 44.7,
+     "title": "Fix response handling in log_spans (#18280)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "365a38e0fb5fbe7e041a4eb5096d6d7c80afeafa",
+   "group": "revert",
+   "pr": 17760,
+   "time": 1758009575,
+   "title": "Revert \"Add Autologging event\" (#17760)",
+   "files": 23,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8d1082ee8448a03acbc5b3cdeebdfe106f11fc38",
+     "pr": 17692,
+     "hours_before": 5.9,
+     "title": "Add additional CI environment detection for telemetry exclusion (#17692)"
+    },
+    {
+     "sha": "eb7232c7dc3c50c074d55f5cfc9faa9949d81aca",
+     "pr": 17660,
+     "hours_before": 6.0,
+     "title": "Add Autologging event (#17660)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4181c9a5953feac1011435e05d258c45ecf2e36d",
+   "group": "revert",
+   "pr": 22362,
+   "time": 1775462412,
+   "title": "Revert \"Register `InferenceTableSpanProcessor` alongside `DatabricksUCTableSpanProcessor` in model serving (#22332)\" (#22362)",
+   "files": 2,
+   "target": "d4a5d9294a8298d320e2b6697005c298f925dbfb",
+   "same_files": [
+    {
+     "sha": "d4a5d9294a8298d320e2b6697005c298f925dbfb",
+     "pr": 22332,
+     "hours_before": 2.6,
+     "title": "Register `InferenceTableSpanProcessor` alongside `DatabricksUCTableSpanProcessor` in model serving (#22332)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "69c46bf359726f02ea816e3cc5745b1682df603f",
+   "group": "revert",
+   "pr": 15939,
+   "time": 1748438664,
+   "title": "Revert \"Refactor: Create a composite GitHub Action for github-script usage\" (#15939)",
+   "files": 16,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "954eaca2578e951f392e5f5d189d1a29233380ae",
+     "pr": 15929,
+     "hours_before": 3.6,
+     "title": "Refactor: Create a composite GitHub Action for github-script usage (#15929)"
+    },
+    {
+     "sha": "e448dbd81fe44430d2991c66048c77985de1645e",
+     "pr": 15909,
+     "hours_before": 22.1,
+     "title": "Replace `pre-commit install` with `pre-commit install --install-hooks` (#15909)"
+    },
+    {
+     "sha": "7c8d430e0e3583100c931fc764d1730f5822410a",
+     "pr": 15885,
+     "hours_before": 28.0,
+     "title": "Add `.github/copilot-instructions.md` and `.github/workflows/copilot-setup-steps.yml` (#15885)"
+    },
+    {
+     "sha": "630c1a8cf17a0ae744ac3146092354c10cd59aa3",
+     "pr": 15889,
+     "hours_before": 32.6,
+     "title": "Remove 'submodules: recursive' from GitHub Actions workflows (#15889)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ee7221c376feb6ac5833e3cef93cdc31c5bdba3c",
+   "group": "revert",
+   "pr": 21010,
+   "time": 1771556564,
+   "title": "Revert accidental update on the home page (#21010)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6478047a6e466f337f9f6946d62b93aa6b356ed0",
+     "pr": 20944,
+     "hours_before": 21.3,
+     "title": "Add user selector in the gateway usage page (#20944)"
+    },
+    {
+     "sha": "c0f907f85d6d0d7640e6ac209b9f0e236f779fc2",
+     "pr": 20287,
+     "hours_before": 32.6,
+     "title": "[MLflow Demo] Add scorers demo (#20287)"
+    },
+    {
+     "sha": "c6ce84e817897e1a0461632f8a06d4e5e4ac3726",
+     "pr": 20830,
+     "hours_before": 47.2,
+     "title": "Improve workflow switch tooltip to clarify GenAI vs model training use cases (#20830)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "851595a5bed6c3c034fbe9e30dc1d0bd7d327853",
+   "group": "revert",
+   "pr": 22486,
+   "time": 1775800867,
+   "title": "Revert R dependency pinning (#22486)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d93fcbf5fe24a37786ca13cc917d1b4871f2af38",
+     "pr": 22439,
+     "hours_before": 47.7,
+     "title": "Post release bump version to `3.11.2.dev0` (#22439)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}
