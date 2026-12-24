@@ -1,6 +1,7 @@
 //! A Python keyword argument one side renames or removes while the other side
 //! adds a call that passes it (bead yonk-mqph9), also for constructors and
-//! `self.method(..)` calls (bead yonk-7oo9h). Git merges these clean.
+//! `self.method(..)` calls (bead yonk-7oo9h) and calls through a module
+//! (`x.k(..)`, bead yonk-fsoae). Git merges these clean.
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -296,38 +297,70 @@ fn two_files(path: &str, old: &str, new: &str, expected: Option<&str>) {
 /// changed by the other, each as [old, new], in both side orders. The finding
 /// is `expected`, as (path, symbol).
 fn two_files_of(
+    versions: [&str; 2],
+    path: &str,
+    caller: [&str; 2],
+    expected: Option<(&str, &str)>,
+) {
+    let found = files_of("x.py", versions, path, caller, &[]);
+    for (side, findings) in found {
+        let want: Vec<Found> = expected
+            .map(|(p, symbol)| mismatch(Some(p), symbol, side))
+            .into_iter()
+            .collect();
+        assert_eq!(self::found(findings), want, "{path}, {side:?}\n{}", caller[1]);
+    }
+}
+
+/// The findings of `check_merge` on the file at `home`, changed by one side,
+/// the file at `path`, changed by the other, each as [old, new], and the
+/// `extra` unchanged files, as (path, text). Once with each side making the
+/// change to `home`, which is the one named.
+fn files_of(
+    home: &str,
     [base, changed]: [&str; 2],
     path: &str,
     [old, new]: [&str; 2],
-    expected: Option<(&str, &str)>,
-) {
-    for side in [MergeSide::Ours, MergeSide::Theirs] {
+    extra: &[(&str, &str)],
+) -> [(MergeSide, Vec<Finding>); 2] {
+    [MergeSide::Ours, MergeSide::Theirs].map(|side| {
         let ours_changed = side == MergeSide::Ours;
         let pick = |a, b| if ours_changed { (a, b) } else { (b, a) };
         let (ours, theirs) = pick(changed, base);
         let (caller_ours, caller_theirs) = pick(old, new);
-        let files = [
+        let merged = git_merge(home, base, ours, theirs);
+        let caller_merged = git_merge(path, old, caller_ours, caller_theirs);
+        let mut files = vec![
             FileVersions {
-                path: "x.py",
+                path: home,
                 base,
                 ours,
                 theirs,
-                merged: &git_merge(path, base, ours, theirs),
+                merged: &merged,
             },
             FileVersions {
                 path,
                 base: old,
                 ours: caller_ours,
                 theirs: caller_theirs,
-                merged: &git_merge(path, old, caller_ours, caller_theirs),
+                merged: &caller_merged,
             },
         ];
-        let want: Vec<Found> = expected
-            .map(|(p, symbol)| mismatch(Some(p), symbol, side))
-            .into_iter()
-            .collect();
-        assert_eq!(found(check_merge(&files)), want, "{path}, {side:?}\n{new}");
-    }
+        files.extend(extra.iter().map(|&(path, text)| FileVersions {
+            path,
+            base: text,
+            ours: text,
+            theirs: text,
+            merged: text,
+        }));
+        for f in &files {
+            for src in [f.base, f.ours, f.theirs, f.merged] {
+                let parsed = parse_entities(Language::Python, src);
+                assert!(parsed.is_ok(), "{}: {parsed:?}\n{src}", f.path);
+            }
+        }
+        (side, check_merge(&files))
+    })
 }
 
 #[test]
@@ -620,4 +653,145 @@ fn message_names_the_class_of_a_method() {
             )
         );
     }
+}
+
+// Calls through a module.
+
+/// Asserts on the findings in `y.py`, to which one side adds `call`, below
+/// `head`, while the other renames `b` of `k` in `home`: one if `finds`.
+fn module_case(home: &str, head: &str, call: &str, extra: &[(&str, &str)], finds: bool) {
+    let [base, changed, _] = case("", K, RENAME, CALL).versions();
+    let old = format!("{head}\n\ndef g():\n    one()\n    two()\n");
+    let new = format!("{old}\n\n{call}");
+    for (side, findings) in files_of(home, [&base, &changed], "y.py", [&old, &new], extra) {
+        let want: Vec<Found> = finds
+            .then(|| mismatch(Some("y.py"), "k", side))
+            .into_iter()
+            .collect();
+        assert_eq!(found(findings), want, "{home}, {side:?}\n{new}");
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn follows_a_call_through_a_module() {
+    for (home, head, call) in [
+        ("x.py", "import x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("x.py", "import x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("x.py", "import os, x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("x/__init__.py", "import x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("src/pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        ("src/pkg/x.py", "import pkg.x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x\nimport pkg.z\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        // The bare name `k` is unsure in these two.
+        ("x.py", "import x\n", "class C:\n    def k(self):\n        return x.k(1, b=2)\n"),
+        ("x.py", "import x\n", "k = x.k(1, b=2)\n"),
+        // Uses of the name `x` that leave the module alone.
+        ("x.py", "import x\nfrom x import j\nfrom z import x as w\n", "def h(p):\n    p.x = f(x=1)\n    return x.k(1, b=2)\n"),
+        ("x.py", "import x\n", "def h():\n    x.j = 1\n    return x.k(1, b=2)\n"),
+    ] {
+        module_case(home, head, call, &[], true);
+    }
+    // An `__init__.py` that doesn't mention the module.
+    let init = [("pkg/__init__.py", "from .z import j\n")];
+    module_case("pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n", &init, true);
+    // A file the other side adds.
+    two_files("y.py", "", "import x\n\n\ndef h():\n    return x.k(1, b=2)\n", Some("y.py"));
+}
+
+#[test]
+fn follows_a_call_of_a_class_through_a_module() {
+    let old = "import x\n\n\ndef g():\n    return x.K(1)\n";
+    let new = format!("{old}\n\ndef h():\n    return x.K(1, b=2)\n");
+    let [base, changed, _] = case("", CLASS, INIT, NEW).versions();
+    let want = Some(("y.py", "K"));
+    two_files_of([&base, &changed], "y.py", [old, &new], want);
+    // `__new__` decides what the call accepts.
+    let with_new = |s: &str| {
+        let new = "class K:\n    def __new__(cls, *a, **kw):\n        return object.__new__(cls)\n\n";
+        s.replace("class K:\n", new)
+    };
+    let versions = [&*with_new(&base), &with_new(&changed)];
+    two_files_of(versions, "y.py", [old, &new], None);
+    // The caller replaces the constructor.
+    let assigns = |s: &str| s.replace("import x\n", "import x\n\nx.K.__init__ = f\n");
+    let caller = [&*assigns(old), &assigns(&new)];
+    two_files_of([&base, &changed], "y.py", caller, None);
+}
+
+#[test]
+fn both_ways_to_call_make_one_finding() {
+    let [base, changed, _] = case("", K, RENAME, CALL).versions();
+    let old = "import x\nfrom x import k\n";
+    let new = format!("{old}\n\ndef h():\n    return k(1, b=2) + x.k(1, b=2)\n");
+    for (side, findings) in files_of("x.py", [&base, &changed], "y.py", [old, &new], &[]) {
+        assert_eq!(findings.len(), 1, "{side:?}: {findings:?}");
+        let message = &findings[0].message;
+        assert!(message.contains("added 2 calls with"), "{message}");
+        assert!(message.contains("(`b`)"), "{message}");
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_a_module_call_is_unsure() {
+    const H: &str = "def h():\n    return x.k(1, b=2)\n";
+    for (head, call) in [
+        // Another target.
+        ("import other\n", "def h():\n    return other.k(1, b=2)\n"),
+        ("import x\n", "class C:\n    def h(self):\n        return self.x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    return x.y.k(1, b=2)\n"),
+        // The name is bound to something else.
+        ("import x\n", "def h(x):\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    x = make()\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    for x in xs:\n        x.k(1, b=2)\n"),
+        ("import x\n", "h = [x.k(1, b=2) for x in xs]\n"),
+        ("import x\n", "h = lambda x: x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    with f() as x:\n        x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    global x\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    from z import x\n\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    import z as x\n\n    return x.k(1, b=2)\n"),
+        ("import x\nfrom z import x\n", H),
+        ("import x\nimport z as x\n", H),
+        ("import x\nfrom z import *\n", H),
+        // The import may not run.
+        ("", "def h():\n    import x\n\n    return x.k(1, b=2)\n"),
+        ("try:\n    import x\nexcept ImportError:\n    pass\n", H),
+        ("if old:\n    import x\n", H),
+        // Not followed.
+        ("from . import x\n", H),
+        // `x.k` may be replaced.
+        ("import x\n\nx.k = f\n", H),
+        ("import x\n\ndel x.k\n", H),
+        ("import x\n\nx.j, x.k = f\n", H),
+        ("import x\n", "def h(monkeypatch):\n    monkeypatch.setattr(x, \"k\", f)\n    x.k(1, b=2)\n"),
+        ("import x\n", "@patch(\"x.k\")\ndef h(m):\n    x.k(1, b=2)\n"),
+        ("import sys\nimport x\n\nsys.modules[\"x\"] = f\n", H),
+        ("import x\n\nuse(x)\n", H),
+        // The call.
+        ("import x\n", "def h(*xs):\n    return x.k(*xs, b=2)\n"),
+        ("import x\n", "def h(**kw):\n    return x.k(1, b=2, **kw)\n"),
+        ("import x\n", "def h():\n    try:\n        return x.k(1, b=2)\n    except TypeError:\n        return None\n"),
+        ("import x\n", "def h():\n    return x.k(a=1)\n"),
+    ] {
+        module_case("x.py", head, call, &[], false);
+    }
+    // Two files may be the module.
+    let package = [("x/__init__.py", "one()\n")];
+    module_case("x.py", "import x\n", H, &package, false);
+    // The package may bind `x` to something else, or the caller does.
+    let call = "def h():\n    return pkg.x.k(1, b=2)\n";
+    let init = [("pkg/__init__.py", "from .x import x\n")];
+    module_case("pkg/x.py", "import pkg.x\n", call, &init, false);
+    module_case("pkg/x.py", "import pkg.x\n\npkg.x = f\n", call, &[], false);
+    module_case("pkg/x.py", "import pkg.x\nimport z as pkg\n", call, &[], false);
+}
+
+#[test]
+fn quiet_when_the_module_call_was_already_there() {
+    let old = "import x\n\n\ndef g():\n    return x.k(1, b=2)\n";
+    let new = format!("{old}\n\ndef h():\n    return x.k(1, b=3)\n");
+    two_files("y.py", old, &new, None);
 }

@@ -12,9 +12,11 @@
 //! side, and merged as that side wrote them. They belong to one of:
 //!
 //! - a top-level `def`, called by its bare name in its own file or in a file
-//!   of the merge that imports it with `from M import name`;
-//! - the `__init__` of a top-level class, called as `K(..)` in the same
-//!   places. Only a keyword it no longer accepts counts, not a new required
+//!   of the merge that imports it with `from M import name`, or through its
+//!   module: `x.k(..)` after a top-level `import x`, `m.k(..)` after
+//!   `import a.b as m`, `a.b.k(..)` after `import a.b`;
+//! - the `__init__` of a top-level class, called as `K(..)` or `x.K(..)` in
+//!   the same places. Only a keyword it no longer accepts counts, not a new required
 //!   parameter;
 //! - another method of a top-level class, called as `self.m(..)` in a method
 //!   of that class.
@@ -29,6 +31,12 @@
 //! - a file that uses the name in any way but calling it, passing it on or
 //!   returning it (a parameter, an assignment, a nested `def`, an import
 //!   under another name, ...), or that has a star import;
+//! - for a call through a module, a file where the module's name may mean
+//!   something else or that may replace what the module holds: any use of
+//!   that name but `x.attr`, an import of the module that isn't a top-level
+//!   statement, an assignment to `x.k`, or a mention of `setattr`, `patch` or
+//!   `sys.modules`. For `import a.b`, also an `__init__.py` of the merge that
+//!   mentions `b`;
 //! - a call with `*args` or `**kwargs`, or inside a `try` or `with` statement
 //!   that names `TypeError`;
 //! - a class where something else may decide what the call runs: `__new__`, a
@@ -40,14 +48,16 @@
 //!
 //! Not followed: inherited methods, `super().__init__(..)`, `cls(..)`,
 //! `obj.m(..)`, the constructor a dataclass generates, and calls through a
-//! module (`mod.k(..)`).
+//! module imported with `from pkg import mod`: `pkg/__init__.py` may bind
+//! `mod` to something else.
 //!
 //! # Cost
 //!
 //! Only the top-level statements and those of top-level classes are read
 //! unless one side changed some parameters. Then the merged trees that
-//! mention the name are walked, and the other versions only if a call there
-//! no longer fits.
+//! mention the name are walked (again for calls through a module, if they
+//! mention the module too), and the other versions only if a call there no
+//! longer fits.
 
 use super::arity::{
     py_keeps_signature, py_module_paths, py_param_list, ParamRole, PyModules, PyScope,
@@ -101,6 +111,20 @@ impl<'a> Callee<'a> {
     }
 }
 
+/// How a file gets at a [`Callee`]. The two are independent: a method called
+/// `k` makes the bare name unsure, but not `x.k`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Via {
+    /// By its bare name, or on `self` for a method.
+    Name,
+    /// As an attribute of its module: `x.k(..)`.
+    Module,
+}
+
+impl Via {
+    const ALL: [Via; 2] = [Via::Name, Via::Module];
+}
+
 /// The definition of a [`Callee`] in one version.
 #[derive(Debug)]
 struct Function<'t, 'a> {
@@ -110,6 +134,15 @@ struct Function<'t, 'a> {
     class: Option<Node<'t>>,
     /// What a call passes: without the bound `self` or `cls`.
     params: Vec<P<'a>>,
+}
+
+/// Merged calls of one file that no longer fit.
+struct Broken<'f, 'a> {
+    file: &'f FileAnalysis<'a>,
+    via: Via,
+    count: usize,
+    /// The keywords the callee no longer accepts.
+    rejected: BTreeSet<&'a str>,
 }
 
 /// The arguments of one call.
@@ -161,11 +194,13 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 .into_iter()
                 .all(|(v, params)| {
                     files.iter().filter(|f| readable(f)).all(|f| {
-                        match calls(files, f, home, v, callee) {
-                            Some(calls) => calls.iter().all(|c| misfit(params, c).is_none()),
-                            // Unknown in a caller only silences that caller.
-                            None => !std::ptr::eq(f, home),
-                        }
+                        Via::ALL.into_iter().all(|via| {
+                            match calls(files, f, home, v, callee, via) {
+                                Some(calls) => calls.iter().all(|c| misfit(params, c).is_none()),
+                                // Unknown in a caller only silences that caller.
+                                None => via == Via::Module || !std::ptr::eq(f, home),
+                            }
+                        })
                     })
                 });
             if !fits {
@@ -184,19 +219,39 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             if !plain {
                 continue;
             }
-            for (f, count, rejected) in broken {
+            // One entry for each file, whichever way it calls.
+            let mut kept: Vec<Broken> = Vec::new();
+            for entry in broken {
                 let known = [BASE, OURS, THEIRS]
                     .into_iter()
-                    .all(|v| calls(files, f, home, v, callee).is_some());
+                    .all(|v| calls(files, entry.file, home, v, callee, entry.via).is_some());
+                if !known {
+                    continue;
+                }
+                match kept.last_mut() {
+                    Some(last) if std::ptr::eq(last.file, entry.file) => {
+                        last.count += entry.count;
+                        last.rejected.extend(entry.rejected);
+                    }
+                    _ => kept.push(entry),
+                }
+            }
+            for Broken {
+                file,
+                count,
+                rejected,
+                ..
+            } in kept
+            {
                 // By another check: two classes may both break a method of
                 // the same name.
                 let repeated = out.iter().take(start).any(|x| {
                     x.kind == FindingKind::ArityMismatch
-                        && x.path.as_deref() == f.path
+                        && x.path.as_deref() == file.path
                         && x.symbol == callee.name()
                 });
-                if known && !repeated {
-                    out.push(finding(f.path, callee, side, count, &rejected));
+                if !repeated {
+                    out.push(finding(file.path, callee, side, count, &rejected));
                 }
             }
         }
@@ -755,19 +810,20 @@ fn misfit<'a>(params: &[P], call: &Call<'a>) -> Option<Vec<&'a str>> {
 }
 
 /// The files whose merged text has calls with keyword arguments that fit
-/// `old` but not `new`, with their number and the rejected keywords. `None`
-/// if the callee's own file is unknown.
+/// `old` but not `new`; the entries of a file are adjacent. `None` if the
+/// callee's own file is unknown.
 fn broken_calls<'f, 'a>(
     files: &'f [FileAnalysis<'a>],
     home: &FileAnalysis<'a>,
     callee: Callee,
     old: &[P],
     new: &[P],
-) -> Option<Vec<(&'f FileAnalysis<'a>, usize, BTreeSet<&'a str>)>> {
+) -> Option<Vec<Broken<'f, 'a>>> {
     let mut out = Vec::new();
-    for f in files.iter().filter(|f| readable(f)) {
-        let Some(calls) = calls(files, f, home, MERGED, callee) else {
-            if std::ptr::eq(f, home) {
+    let readable = files.iter().filter(|f| readable(f));
+    for (f, via) in readable.flat_map(|f| Via::ALL.map(|via| (f, via))) {
+        let Some(calls) = calls(files, f, home, MERGED, callee, via) else {
+            if via == Via::Name && std::ptr::eq(f, home) {
                 return None;
             }
             continue;
@@ -782,22 +838,33 @@ fn broken_calls<'f, 'a>(
             .filter(|rejected| !(rejected.is_empty() && matches!(callee, Callee::Constructor(_))))
             .collect();
         if !bad.is_empty() {
-            out.push((f, bad.len(), bad.into_iter().flatten().collect()));
+            out.push(Broken {
+                file: f,
+                via,
+                count: bad.len(),
+                rejected: bad.into_iter().flatten().collect(),
+            });
         }
     }
     Some(out)
 }
 
-/// The calls in version `v` of `f` to the `callee` of `home`, without those whose arguments are unknown. `None` when the name
-/// may mean something else there.
+/// The calls in version `v` of `f` to the `callee` of `home` made `via` its
+/// name or module, without those whose arguments are unknown. `None` when the
+/// name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
     callee: Callee,
+    via: Via,
 ) -> Option<Vec<Call<'a>>> {
     let name = match callee {
+        Callee::Function(name) | Callee::Constructor(name) if via == Via::Module => {
+            return module_calls(files, f, home, v, name);
+        }
+        Callee::Method { .. } if via == Via::Module => return Some(Vec::new()),
         Callee::Function(name) | Callee::Constructor(name) => name,
         Callee::Method { class, name } if std::ptr::eq(f, home) => {
             return method_calls(home, v, class, name);
@@ -850,34 +917,245 @@ fn calls<'a>(
     if unsure {
         return None;
     }
-    let reaches = match (defs, imports.as_slice()) {
+    let reached = match (defs, imports.as_slice()) {
         (_, []) => defs == 1 && std::ptr::eq(f, home),
-        (0, [module]) => {
-            let paths = f.path.and_then(|p| py_module_paths(*module, p, src));
-            let mut present = files.iter().filter(|m| {
-                m.lang == Language::Python
-                    && !m.src[v].is_empty()
-                    && m.path
-                        .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
-            });
-            match (present.next(), present.next()) {
-                (Some(only), None) => std::ptr::eq(only, home),
-                _ => false,
-            }
-        }
+        (0, [module]) => reaches(files, f, home, v, *module),
         _ => return None,
     };
-    if !reaches {
+    if !reached {
         return Some(Vec::new());
     }
+    Some(read_calls(found, src))
+}
+
+/// The arguments of the calls `found` in `src`, without those that are
+/// unknown or whose `TypeError` is handled.
+fn read_calls<'a>(found: Vec<Node>, src: &'a str) -> Vec<Call<'a>> {
     let guards = mentions(src, "TypeError");
-    Some(
-        found
-            .into_iter()
-            .filter(|&call| !(guards && guarded(call, src)))
-            .filter_map(|call| read_call(call, src))
-            .collect(),
-    )
+    found
+        .into_iter()
+        .filter(|&call| !(guards && guarded(call, src)))
+        .filter_map(|call| read_call(call, src))
+        .collect()
+}
+
+/// Whether `module`, the name of a module that `f` imports, is `home` in
+/// version `v` and no other file of the merge.
+fn reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// The last part of the name that the module at `path` is imported by.
+fn module_stem(path: &str) -> Option<&str> {
+    let path = path.strip_suffix(".py")?;
+    let path = path.strip_suffix("/__init__").unwrap_or(path);
+    path.rsplit('/').next()
+}
+
+/// What one module of an `import` statement binds.
+struct ModuleImport<'t, 'a> {
+    /// The `dotted_name` of the module.
+    module: Node<'t>,
+    /// Its parts.
+    parts: Vec<&'a str>,
+    /// What the file calls it: `a.b`, or the alias.
+    chain: Vec<&'a str>,
+    /// What the first name of `chain` is bound to: `a` for `import a.b`,
+    /// `a.b` for `import a.b as m`.
+    target: Vec<&'a str>,
+    top_level: bool,
+}
+
+/// The modules an `import_statement` imports; `None` if one can't be read.
+fn module_imports<'t, 'a>(statement: Node<'t>, src: &'a str) -> Option<Vec<ModuleImport<'t, 'a>>> {
+    let top_level = statement.parent().is_some_and(|p| p.kind() == "module");
+    let read = |name: Node<'t>| {
+        let (module, alias) = match name.kind() {
+            "aliased_import" => (
+                name.child_by_field_name("name")?,
+                Some(text(name.child_by_field_name("alias")?, src)?),
+            ),
+            _ => (name, None),
+        };
+        let parts = module
+            .named_children(&mut module.walk())
+            .filter(|p| p.kind() == "identifier")
+            .map(|p| text(p, src))
+            .collect::<Option<Vec<_>>>()?;
+        let (chain, target) = match alias {
+            Some(alias) => (vec![alias], parts.clone()),
+            None => (parts.clone(), vec![*parts.first()?]),
+        };
+        Some(ModuleImport {
+            module,
+            parts,
+            chain,
+            target,
+            top_level,
+        })
+    };
+    statement
+        .children_by_field_name("name", &mut statement.walk())
+        .map(read)
+        .collect()
+}
+
+/// The calls in version `v` of `f` to `name`, a function or class of `home`,
+/// through an imported module (`x.name(..)`), without those whose arguments
+/// are unknown. `None` when the module's name may mean something else there,
+/// or its `name` may be replaced.
+fn module_calls<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<Call<'a>>> {
+    let src = f.src[v];
+    let stem = home.path.and_then(module_stem);
+    if std::ptr::eq(f, home)
+        || f.path.is_none()
+        || !mentions(src, name)
+        || !stem.is_some_and(|stem| mentions(src, stem))
+    {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v)?;
+    let mut imports = Vec::new();
+    let mut unread = false;
+    walk(&tree, |n| {
+        if n.kind() == "import_statement" {
+            match module_imports(n, src) {
+                Some(more) => imports.extend(more),
+                None => unread = true,
+            }
+        }
+    });
+    if unread {
+        return None;
+    }
+    let kept: Vec<&ModuleImport> = imports
+        .iter()
+        .filter(|i| reaches(files, f, home, v, i.module))
+        .collect();
+    if kept.is_empty() {
+        return Some(Vec::new());
+    }
+    let rebound = |k: &ModuleImport| {
+        imports
+            .iter()
+            .any(|i| i.chain.first() == k.chain.first() && i.target != k.target)
+    };
+    // `pkg/__init__.py` may bind `x` of `import pkg.x` to something else.
+    let hidden = |k: &ModuleImport| {
+        files.iter().any(|m| {
+            !std::ptr::eq(m, home)
+                && m.path
+                    .is_some_and(|p| p.rsplit('/').next() == Some("__init__.py"))
+                && k.parts.iter().skip(1).any(|part| mentions(m.src[v], part))
+        })
+    };
+    if kept.iter().any(|k| !k.top_level || rebound(k) || hidden(k))
+        || ["setattr", "patch", "sys.modules"]
+            .iter()
+            .any(|word| mentions(src, word))
+    {
+        return None;
+    }
+    // `x.k` itself, a module on the way to it, or something in it
+    // (`x.K.__init__`).
+    let replaces = |target: &[&str]| {
+        kept.iter().any(|k| {
+            let full = k.chain.iter().copied().chain([name]);
+            full.zip(target).all(|(a, b)| a == *b)
+        })
+    };
+    let mut found = Vec::new();
+    let unsure = any_under(tree.root_node(), |n| match n.kind() {
+        "wildcard_import" => true,
+        "identifier" => {
+            let id = text(n, src);
+            kept.iter().any(|k| k.chain.first().copied() == id) && !keeps_module(n)
+        }
+        "attribute" => is_target(n) && dotted(n, src).is_some_and(|t| replaces(&t)),
+        "call" => {
+            let callee = n
+                .child_by_field_name("function")
+                .and_then(|function| dotted(function, src));
+            if let Some((last, object)) = callee.as_deref().and_then(<[_]>::split_last) {
+                if *last == name && kept.iter().any(|k| k.chain == object) {
+                    found.push(n);
+                }
+            }
+            false
+        }
+        _ => false,
+    });
+    if unsure {
+        return None;
+    }
+    Some(read_calls(found, src))
+}
+
+/// The names of `a.b.c`; `None` for any other expression.
+fn dotted<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    let mut at = node;
+    while at.kind() == "attribute" {
+        out.push(text(at.child_by_field_name("attribute")?, src)?);
+        at = at.child_by_field_name("object")?;
+    }
+    if at.kind() != "identifier" {
+        return None;
+    }
+    out.push(text(at, src)?);
+    out.reverse();
+    Some(out)
+}
+
+/// Whether `name`, an `identifier` spelled like an imported module, neither
+/// binds that name nor passes the module on. A top-level `import` binds it,
+/// but [`module_calls`] has read those.
+fn keeps_module(name: Node) -> bool {
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    let read = |n: Node| {
+        n.kind() == "import_statement" && n.parent().is_some_and(|p| p.kind() == "module")
+    };
+    match parent.kind() {
+        "attribute" => true,
+        "keyword_argument" => parent
+            .child_by_field_name("name")
+            .is_some_and(|n| n.id() == name.id()),
+        // The alias: `import a as x`.
+        "aliased_import" => parent.parent().is_some_and(read),
+        "dotted_name" => parent.parent().is_some_and(|p| match p.kind() {
+            // `from .x import j` and `from z import x as j`.
+            "relative_import" | "aliased_import" => true,
+            "import_from_statement" => p
+                .child_by_field_name("module_name")
+                .is_some_and(|m| m.id() == parent.id()),
+            _ => read(p),
+        }),
+        _ => false,
+    }
 }
 
 /// The `self.name(..)` calls in the methods of the top-level class `class` of
