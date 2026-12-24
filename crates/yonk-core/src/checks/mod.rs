@@ -132,6 +132,7 @@ mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
 mod dataclass_python;
+mod derives_rust;
 mod dict_dups_python;
 mod dict_keys_python;
 mod discriminants_rust;
@@ -1535,6 +1536,7 @@ fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 /// The checks of Rust.
 fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_rust::run(files, opaque, out);
+    derives_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
     field_dups_rust::run(files, opaque, out);
 }
