@@ -1,0 +1,3750 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "home-assistant/core",
+ "head": "405d451f6e152405178ed2769cf8e83a4a22bde7",
+ "first_parent_commits": 34522,
+ "matched": {
+  "repair": 48,
+  "revert": 132
+ },
+ "dropped": {
+  "old_target": 22,
+  "nothing_in_window": 52
+ },
+ "repair": [
+  {
+   "sha": "cd7fe836b0278fb8a818d058009ab96ef6968b54",
+   "group": "repair",
+   "pr": 171351,
+   "time": 1779199647,
+   "title": "Fix CI (#171351)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7cf3cba27bec95fc6dfeaeb68b79471ddaaee1b7",
+     "pr": 170457,
+     "hours_before": 0.4,
+     "title": "Split SolarEdge power-flow attributes into sensor entities (#170457)"
+    },
+    {
+     "sha": "de70d9ed82de3e548a37630a435ac04f51f868b1",
+     "pr": 145140,
+     "hours_before": 0.5,
+     "title": "Jewish Calendar: add a calendar entity (#145140)"
+    },
+    {
+     "sha": "6fa5fc77aa6756689e18eb691a7422c0f948d0ca",
+     "pr": 170848,
+     "hours_before": 1.0,
+     "title": "Add pylint checker for duplicate homeassistant.const definitions (#170848)"
+    },
+    {
+     "sha": "5b2816e56c3005730673b533ca3e4c63aa2b0edd",
+     "pr": 170990,
+     "hours_before": 40.9,
+     "title": "Fix line length violations in tests/components s (#170990)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "51fbccd12509b020a15fd61f910946bde0bfe2be",
+   "group": "repair",
+   "pr": 150529,
+   "time": 1755080784,
+   "title": "Fix Sonos CI issue part 2 (#150529)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b7853ea9bd6964b9b7653c441e973208f1a6ca9e",
+     "pr": 150518,
+     "hours_before": 13.1,
+     "title": "Fix Sonos CI Issue (#150518)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bc7c5fbc860cea539e44fd3e4c2a5b20caa354a5",
+   "group": "repair",
+   "pr": 136795,
+   "time": 1738122297,
+   "title": "Fix typing errors in HEOS tests (#136795)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c4f8de8fd97eb6d31e5c78668eff352891e345a9",
+     "pr": 136546,
+     "hours_before": 14.6,
+     "title": "Raise exceptions in HEOS custom actions (#136546)"
+    },
+    {
+     "sha": "c2da844f76ddc696bd313357ee9aff697b3fb752",
+     "pr": 136663,
+     "hours_before": 14.7,
+     "title": "Add HEOS diagnostics (#136663)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4deaeaeda048112c9ebd5e3883bccfcadb8dded6",
+   "group": "repair",
+   "pr": 132217,
+   "time": 1733263688,
+   "title": "Fix next mypy issue in airzone_cloud (#132217)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "14897f921cd6846d7bde1f85c9b3c9f3b8a1a285",
+     "pr": 132208,
+     "hours_before": 0.7,
+     "title": "Fix mypy issue in airzone cloud (#132208)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4866c775cec1d02fbd487eb6dd0547bd97b7155b",
+   "group": "repair",
+   "pr": 156549,
+   "time": 1763064488,
+   "title": "Fix CI (#156549)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "49842379872c514db2f65333956a6f135e6b4e2b",
+     "pr": 154468,
+     "hours_before": 5.5,
+     "title": "Add alternative ct meter source to enphase_envoy diagnostics (#154468)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c74a298b5bbbc2d536eebd58bd923b5769330d6f",
+   "group": "repair",
+   "pr": 156171,
+   "time": 1762680671,
+   "title": "Hive Fix build dependancy requirement (#156171)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "21fce107425a1200dc436f8d872f5deb580c5562",
+     "pr": 156166,
+     "hours_before": 0.7,
+     "title": "Update caldav to 2.1.0 (#156166)"
+    },
+    {
+     "sha": "e0aa850d188b1fe53555394c872127610133babf",
+     "pr": 156043,
+     "hours_before": 1.5,
+     "title": "Update to version 1.6.1 of avea library (#156043)"
+    },
+    {
+     "sha": "fd6ca8b081e2e7be2887b42f0571ea046a502ad3",
+     "pr": 156157,
+     "hours_before": 11.4,
+     "title": "Bump aio-ownet to 0.0.5 (#156157)"
+    },
+    {
+     "sha": "7fd482e3d617b7e3cc845b5467f7d4a70a82ed18",
+     "pr": 156138,
+     "hours_before": 13.0,
+     "title": "Bump aioesphomeapi to 42.7.0 (#156138)"
+    },
+    {
+     "sha": "162c1f1f3168cc5b905639b554ba6286ce0cbe1c",
+     "pr": 156137,
+     "hours_before": 13.0,
+     "title": "Bump dbus-fast to 2.45.0 (#156137)"
+    },
+    {
+     "sha": "59b3e65618356ca27e27a9f1b99217cee55d63cb",
+     "pr": 156129,
+     "hours_before": 18.6,
+     "title": "Bump python-roborock to 3.7.1 (#156129)"
+    },
+    {
+     "sha": "3840e508681d4a8ba8ac4b6decfbf7412c12bb90",
+     "pr": 156125,
+     "hours_before": 18.6,
+     "title": "Bump `aioshelly` to version 13.17.0 (#156125)"
+    },
+    {
+     "sha": "902d89b29ecbd9f7d72cbd9d29b9e311ce29e669",
+     "pr": 155177,
+     "hours_before": 19.2,
+     "title": "ElkM1: Fix for using wrong variable to represent connected state. (#155177)"
+    },
+    {
+     "sha": "aac25fa480edf0d502466b339a94ded4c745f28f",
+     "pr": 156067,
+     "hours_before": 33.5,
+     "title": "Bump mozart-api to 5.1.0.247.1 (#156067)"
+    },
+    {
+     "sha": "5dcf3d841997d8068087c3d6e2bc7c6ff317aaec",
+     "pr": 156064,
+     "hours_before": 33.6,
+     "title": "Bump pynecil to v4.2.1 (#156064)"
+    },
+    {
+     "sha": "9c14853e735a2b6583d571f4b7e6f6f346cd800d",
+     "pr": 156049,
+     "hours_before": 33.7,
+     "title": "Update bluecurrent-api to 1.3.2 (#156049)"
+    },
+    {
+     "sha": "3671222d7bb251953d88fdead71ce2e8a020cb76",
+     "pr": 156072,
+     "hours_before": 34.2,
+     "title": "Bump pyportainter 1.0.14 (#156072)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "46b6557348530b18537527f4bc705bd0e2bd189a",
+   "group": "repair",
+   "pr": 159070,
+   "time": 1765787379,
+   "title": "Fix CI by patching correctly in ekeybionyx test (#159070)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6a927c37be21944c8964ce6c54d7f454fd29959e",
+     "pr": 159057,
+     "hours_before": 3.2,
+     "title": "Improve auth handling and test coverage for ekeybionyx (#159057)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "39c73cbbbd38b0d82ea30dfeef9395f874c45b75",
+   "group": "repair",
+   "pr": 155346,
+   "time": 1761666039,
+   "title": "Fix CI by sorting telegram_bot files (#155346)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ca7332f597b35158bc94bf89880b6a3be8b9854e",
+     "pr": 154383,
+     "hours_before": 1.4,
+     "title": "Add event entity for Telegram bot (#154383)"
+    },
+    {
+     "sha": "96f84b2b99950cc786e05c86654016ce6e883f0c",
+     "pr": 155285,
+     "hours_before": 6.1,
+     "title": "Sort homeassistant json files (#155285)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bf9788b9c4724b46a0289342d6122477df2d883e",
+   "group": "repair",
+   "pr": 133081,
+   "time": 1734038188,
+   "title": "Fix CI failure in russound_rio (#133081)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d79dc8d22f73346ee406b95be32cc266cc686283",
+     "pr": 130392,
+     "hours_before": 1.0,
+     "title": "Add source zone exclusion to Russound RIO (#130392)"
+    },
+    {
+     "sha": "e39897ff9a024b4f163e27c6a357e427ea2c7047",
+     "pr": 132982,
+     "hours_before": 14.3,
+     "title": "Enforce strict typing for Russound RIO (#132982)"
+    },
+    {
+     "sha": "d43d84a67fa1a97ee7eb4bd60168ee81eceaaeb4",
+     "pr": 132958,
+     "hours_before": 25.1,
+     "title": "Add parallel updates & use typed config entry for Russound RIO (#132958)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba",
+   "group": "repair",
+   "pr": 180715,
+   "time": 1788076750,
+   "title": "Fix CI (#180715)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2fe8e772733a1290e7757191fd6df7981fe20467",
+     "pr": 177772,
+     "hours_before": 0.7,
+     "title": "Add per-zone global override switch to nobo_hub (#177772)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4aade14c9ef30ae90afb0af0c1d0ec03f77db965",
+   "group": "repair",
+   "pr": 145644,
+   "time": 1748289333,
+   "title": "Fix CI (#145644)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cdd3ce428fcd5ca5aaed7d5576ca34f115d3ce55",
+     "pr": 140849,
+     "hours_before": 0.3,
+     "title": "Add select for ventilator's control (#140849)"
+    },
+    {
+     "sha": "001164ce1b0ee8ff7d456756de1a016b5202c992",
+     "pr": 145352,
+     "hours_before": 0.7,
+     "title": "Remove available property for streaming in Teslemetry (#145352)"
+    },
+    {
+     "sha": "4e1d5fbeb00ca5264fae43c508b2eaeb0a2b741f",
+     "pr": 145504,
+     "hours_before": 2.5,
+     "title": "Add WS command to help reset custom entity_id (#145504)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "845572927c0ec960caca32476b807f8072de6fe6",
+   "group": "repair",
+   "pr": 170061,
+   "time": 1778190704,
+   "title": "Fix CI (#170061)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a7fd763570ef0c6b9612eb9458348f4eac14663c",
+     "pr": 158511,
+     "hours_before": 0.7,
+     "title": "Add Cielo Home integration (#158511)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "56cc4044e436dd727308eeed91740201708cd4a4",
+   "group": "repair",
+   "pr": 141431,
+   "time": 1742957961,
+   "title": "Fix a type error when using google-genai==1.7.0 (#141431)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c8f839068cb8114ca29c9cdd74b1a42de71cdcdd",
+     "pr": 140770,
+     "hours_before": 33.1,
+     "title": "Bump google-genai to 1.7.0 (#140770)"
+    },
+    {
+     "sha": "d3b8dbb76c4532fad2c499984ccd537e374d9577",
+     "pr": 140315,
+     "hours_before": 45.5,
+     "title": "Google gen ai fix for empty chat log messages (#136019) (#140315)"
+    },
+    {
+     "sha": "6a7fa3769db6d33bb1f6cd6673ef83fa66866869",
+     "pr": 140772,
+     "hours_before": 45.6,
+     "title": "Add Google Search tool in Google Generative AI (#140772)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "ac5d4f4a81f56a2d924a8ad8fe24666cd164128b",
+   "group": "repair",
+   "pr": 148388,
+   "time": 1751959047,
+   "title": "Fix CI issues due to nibe heatpump (#148388)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9ce03c79f00c675e1b8330a82b6df684d951f9a7",
+     "pr": 148364,
+     "hours_before": 3.1,
+     "title": "Switch to box default for numbers in nibe_heatpump integration (#148364)"
+    },
+    {
+     "sha": "19951d9403da55381d0002f924aaa254e77a6c37",
+     "pr": 148366,
+     "hours_before": 3.2,
+     "title": "Handle when heat pump rejects same value writes in nibe_heatpump (#148366)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fb5cca877bead93f5313757578563743c2ed028f",
+   "group": "repair",
+   "pr": 133118,
+   "time": 1734081155,
+   "title": "Fix failing CI due to Russound Rio incorrect IQS (#133118)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2d0c4e4a591737a18696fe74740027aa6dcce161",
+     "pr": 132981,
+     "hours_before": 26.3,
+     "title": "Improve config flow test coverage for Russound RIO (#132981)"
+    },
+    {
+     "sha": "e39897ff9a024b4f163e27c6a357e427ea2c7047",
+     "pr": 132982,
+     "hours_before": 26.3,
+     "title": "Enforce strict typing for Russound RIO (#132982)"
+    },
+    {
+     "sha": "d43d84a67fa1a97ee7eb4bd60168ee81eceaaeb4",
+     "pr": 132958,
+     "hours_before": 37.1,
+     "title": "Add parallel updates & use typed config entry for Russound RIO (#132958)"
+    },
+    {
+     "sha": "096d653059b2c38ed4c90452c4ecf9b61daf2023",
+     "pr": 131219,
+     "hours_before": 39.1,
+     "title": "Record current IQS state for Russound RIO (#131219)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "332a3fad3c6948f7157d63c1f869f12b2ec65b5a",
+   "group": "repair",
+   "pr": 152879,
+   "time": 1758712172,
+   "title": "Fix mypy errors (#152879)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "32688e1108bf8fec206a6dd2761bc4437a864e8c",
+     "pr": 152815,
+     "hours_before": 21.7,
+     "title": "Bump aioacaia to 0.1.17 (#152815)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f11791f84d2f0c3bf5253e811753a5fb224e46d5",
+   "group": "repair",
+   "pr": 159946,
+   "time": 1767025098,
+   "title": "Fix CI by freezing time in Growatt tests (#159946)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "307aea90d6c8b12cfdf0c0d445e7c63937b60fa3",
+     "pr": 159544,
+     "hours_before": 1.4,
+     "title": "Increase Growatt Server test coverage to 97% (#159544)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5b8527f1e91a12e539e3532522830a8e31c27c60",
+   "group": "repair",
+   "pr": 177557,
+   "time": 1785336067,
+   "title": "Fix CI (#177557)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c498d4f14c040e4f477504cddbd62e3682c6cac7",
+     "pr": 175759,
+     "hours_before": 0.9,
+     "title": "Move service registration to async_setup in Todoist (#175759)"
+    },
+    {
+     "sha": "d4cbeaa9fffdf792fbe7dc9e76299d839583561b",
+     "pr": 174948,
+     "hours_before": 1.5,
+     "title": "Migrate UniFi Protect detection sensors to the public API and add category event entities (#174948)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7e079303429335200da325c7830cc8a2232d323e",
+   "group": "repair",
+   "pr": 132170,
+   "time": 1733234495,
+   "title": "Pin rpds-py to 0.21.0 to fix CI (#132170)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ff77ecd2ce2632355c41f69442b6b2e3766e9d77",
+     "pr": 132109,
+     "hours_before": 0.9,
+     "title": "Update frontend to 20241127.2 (#132109)"
+    },
+    {
+     "sha": "39b2cf6ed27d32f70c1b259ed406f6e9b654709c",
+     "pr": 132138,
+     "hours_before": 5.4,
+     "title": "Revert \"bump hassil and intents\" (#132138)"
+    },
+    {
+     "sha": "e52182940b148dedaeae4391d1f6d77f87d65952",
+     "pr": 132092,
+     "hours_before": 18.9,
+     "title": "Bump hassil and intents (#132092)"
+    },
+    {
+     "sha": "80f28302a13f669e59a2b43e71efe0ebb16c353b",
+     "pr": 132025,
+     "hours_before": 35.7,
+     "title": "Bump yarl to 1.18.3 (#132025)"
+    },
+    {
+     "sha": "b6458ff9b8d9336f3b6d43143df8b103eafdc89e",
+     "pr": 132035,
+     "hours_before": 35.9,
+     "title": "Bump cryptography to 44.0.0 and pyOpenSSL to 24.3.0 (#132035)"
+    },
+    {
+     "sha": "c6cd7e38f70f0e8106ad3e3709519cb5a88dfefe",
+     "pr": 132036,
+     "hours_before": 35.9,
+     "title": "Bump aiohttp to 3.11.9 (#132036)"
+    },
+    {
+     "sha": "82e190dc4b565e5f0ab54049a93aead03993d4dd",
+     "pr": 132022,
+     "hours_before": 41.4,
+     "title": "Bump propcache to 0.2.1 (#132022)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "193720b4c6c04ae397ae50654ee4ca6143999123",
+   "group": "repair",
+   "pr": 167327,
+   "time": 1775249504,
+   "title": "Pin actions/helpers/info to fix release build (#167327)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f7ee95c4b9035716f7f81cf429345feff04ace0a",
+     "pr": 167156,
+     "hours_before": 32.7,
+     "title": "Bump sigstore/cosign-installer from 4.1.0 to 4.1.1 (#167156)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ed15a01a6a286941a0df2862e831293c2e099a06",
+   "group": "repair",
+   "pr": 162957,
+   "time": 1771021716,
+   "title": "Fix `home-assistant-intents` breaking nightly builds (#162957)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b6ff8c94b1be987ee2f9a300ab8d2129ed7404ec",
+     "pr": 162896,
+     "hours_before": 14.8,
+     "title": "Bump docker/build-push-action from 6.19.1 to 6.19.2 (#162896)"
+    },
+    {
+     "sha": "5bd86ba600534c8cc32e9c0db05bb19edd59d8e3",
+     "pr": 162844,
+     "hours_before": 37.4,
+     "title": "Bump docker/build-push-action from 6.18.0 to 6.19.1 (#162844)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "46a1dda8d86eb4f02629e27c2d0fd87af0d15ba0",
+   "group": "repair",
+   "pr": 163170,
+   "time": 1771253450,
+   "title": "Fix CI partial run glob expansion without reintroducing template injection (#163170)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1e6196c6e826bd393be77e1c1558f53c3e8cce7a",
+     "pr": 163161,
+     "hours_before": 0.5,
+     "title": "Add zizmor as a CI check for GitHub Actions workflows (#163161)"
+    },
+    {
+     "sha": "e48bd885816e16537879af85e1de282702fffda3",
+     "pr": 163117,
+     "hours_before": 4.2,
+     "title": "Improve GitHub Actions workflow metadata and concurrency settings (#163117)"
+    },
+    {
+     "sha": "3f755f1f0d21528afa5815cc5f52ce70fde8e2ad",
+     "pr": 163116,
+     "hours_before": 7.1,
+     "title": "CI security hardening: pin actions and images in builder and CI workflows (#163116)"
+    },
+    {
+     "sha": "8e1c6c2157103ac9fb6e974f71fa02d79d53d07f",
+     "pr": 163076,
+     "hours_before": 23.3,
+     "title": "CI security hardening: prevent template injection in CI workflow (#163076)"
+    },
+    {
+     "sha": "6cc2f835e4bc86959c67cba9dbf6259adc262a46",
+     "pr": 163063,
+     "hours_before": 26.9,
+     "title": "CI security hardening: restrict permissions in CI workflow (#163063)"
+    },
+    {
+     "sha": "4d0d5d681768e7c2f2acc91da6a6d2c2207d17f8",
+     "pr": 162991,
+     "hours_before": 42.7,
+     "title": "CI security hardening actions/checkout to not persist-credentials (#162991)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "52da429fb6cab96b6e7e8de697b304dd970516ac",
+   "group": "repair",
+   "pr": 194553,
+   "time": 1795628721,
+   "title": "Fix hassfest and mypy failures on dev (#194553)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5f80b49b891056708d60e62332b0abda3c787211",
+     "pr": 194454,
+     "hours_before": 0.3,
+     "title": "Add infrared connectivity to NAD Infrared (#194454)"
+    },
+    {
+     "sha": "57ab8d6fc3cb915c6b0325683d2884988a36857a",
+     "pr": 194453,
+     "hours_before": 0.3,
+     "title": "Add infrared connectivity to Fujitsu Infrared (#194453)"
+    },
+    {
+     "sha": "a09ff83aeda945d06a22386ca15a784087f20073",
+     "pr": 187702,
+     "hours_before": 0.6,
+     "title": "Add config flow and Dashboard API device trackers to Meraki (#187702)"
+    },
+    {
+     "sha": "aace0b0e0beb555017ca94489fa0de08c06ce4c8",
+     "pr": 192789,
+     "hours_before": 0.8,
+     "title": "Add support for new Volvo ID (#192789)"
+    },
+    {
+     "sha": "ad98ea0009322d0e362a81aac468acee2f2a6eb0",
+     "pr": 187992,
+     "hours_before": 1.9,
+     "title": "Add BUSY Bar integration (#187992)"
+    },
+    {
+     "sha": "d06f50fe0c79fccfc3a11ce3d603327b5e320078",
+     "pr": 194500,
+     "hours_before": 2.5,
+     "title": "Add Frigidaire virtual integration (#194500)"
+    },
+    {
+     "sha": "352294821c13087f0d30179348edeaf29ce9d6f7",
+     "pr": 194447,
+     "hours_before": 3.5,
+     "title": "Add O General Infrared virtual integration (#194447)"
+    },
+    {
+     "sha": "047b2e954576a0b47c028bb84e918b8e782162e8",
+     "pr": 194499,
+     "hours_before": 3.8,
+     "title": "Add AEG virtual integration (#194499)"
+    },
+    {
+     "sha": "51240a24b888de0f89b8fe7ce1823d17e38d8577",
+     "pr": 194501,
+     "hours_before": 3.8,
+     "title": "Add +Home virtual integration (#194501)"
+    },
+    {
+     "sha": "57da6e9a18e66ed29aa3b370f261e1691c16e97f",
+     "pr": 194408,
+     "hours_before": 5.3,
+     "title": "Add Electrolux integration (#194408)"
+    },
+    {
+     "sha": "e726f121a96b16fcfdcba1f19afb1d7719efd250",
+     "pr": 189425,
+     "hours_before": 5.3,
+     "title": "Add config flow to London Air integration (#189425)"
+    },
+    {
+     "sha": "f5d9f4cc697842556644d01560e3e471819d0102",
+     "pr": 190217,
+     "hours_before": 14.1,
+     "title": "daikin_infrared: Daikin AC via infrared proxy (#190217)"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "4f2a7ce6d53cc80be493e3c5259510d2e9f1d8a3",
+   "group": "repair",
+   "pr": 176272,
+   "time": 1783772604,
+   "title": "Fix CI (#176272)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "35f5a210c1350e57a3934b8807e6c78c44071bee",
+     "pr": 166063,
+     "hours_before": 16.3,
+     "title": "Add manual token entry to enphase_envoy config flow (#166063)"
+    },
+    {
+     "sha": "c5d86d3eace2d3bef7fbd89cbba8fa41ad4ea3ca",
+     "pr": 168737,
+     "hours_before": 17.8,
+     "title": "Add ScorpionTrack integration (#168737)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3a5196e834b2b66d0f54673f04e104b529878889",
+   "group": "repair",
+   "pr": 194471,
+   "time": 1795627668,
+   "title": "Fix mypy typing errors in INDI Allsky media source tests (#194471)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f1cf23663842681065037d25c5a628db5b67484e",
+     "pr": 194176,
+     "hours_before": 27.1,
+     "title": "indi_allsky: Use sentence-case for media source titles (#194176)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1bc582d4d2f24a614ed74599f408932dacaa1836",
+   "group": "repair",
+   "pr": 187825,
+   "time": 1792582928,
+   "title": "Fix pylint return type errors in chirpstack (#187825)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4808db6b9c5be8269e151b5a8979428b557be4bd",
+     "pr": 186343,
+     "hours_before": 1.2,
+     "title": "Add ChirpStack integration (#186343)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "452b0775ee0062f41ce445ced60447fbf718c8f9",
+   "group": "revert",
+   "pr": 163701,
+   "time": 1771668803,
+   "title": "Revert \"Replace \"add-on\" with \"app\" in `zwave_me`\" (#163701)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dc5caf307ba43c9daf2185ea9b08431e4dde0b16",
+     "pr": 163698,
+     "hours_before": 0.1,
+     "title": "Replace \"add-on\" with \"app\" in `zwave_me` (#163698)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fafeedd01bd365ba697a1050cb24c9de27e9d958",
+   "group": "revert",
+   "pr": 137018,
+   "time": 1738340803,
+   "title": "Revert previous PR and remove URL from error message instead (#137018)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8eb9cc0e8ef35273fc698878d2ea25f82981906d",
+     "pr": 136998,
+     "hours_before": 4.1,
+     "title": "Remove the unparsed config flow error from Swiss public transport (#136998)"
+    },
+    {
+     "sha": "e512ad7a81f559c088d0789f3024fd4cd22396c5",
+     "pr": 136982,
+     "hours_before": 5.3,
+     "title": "Fix missing duration translation for Swiss public transport integration (#136982)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e20b88a54f016e0f3a9b01dd24a58f71a5cfbe4a",
+   "group": "revert",
+   "pr": 157168,
+   "time": 1763983975,
+   "title": "Revert MQTT subscribe on_subscribe arg (#157168)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ef5573c6930805bc67e42a909fdde68a39cd1d99",
+     "pr": 152994,
+     "hours_before": 19.7,
+     "title": "Allow to callback for MQTT subscription status (#152994)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c3ee8efa7765d1cdf165aec3fb1c9e426b35535b",
+   "group": "revert",
+   "pr": 194578,
+   "time": 1795633340,
+   "title": "Revert \"Add diagnostics to Bambu Lab (#194559)\" (#194578)",
+   "files": 4,
+   "target": "289041968f2719a859f12b7249d2f52ac73597a5",
+   "same_files": [
+    {
+     "sha": "a805095e98e02d50a62faa78ebc0f4f326722c71",
+     "pr": 194577,
+     "hours_before": 0.0,
+     "title": "Revert \"Add light platform to Bambu Lab (#194558)\" (#194577)"
+    },
+    {
+     "sha": "289041968f2719a859f12b7249d2f52ac73597a5",
+     "pr": 194559,
+     "hours_before": 0.4,
+     "title": "Add diagnostics to Bambu Lab (#194559)"
+    },
+    {
+     "sha": "7ae9b154c4a664b9871200ad1a941a244e23c83c",
+     "pr": 194558,
+     "hours_before": 0.4,
+     "title": "Add light platform to Bambu Lab (#194558)"
+    },
+    {
+     "sha": "bc8ad9b88c664cb78631132ff6e95b7526504887",
+     "pr": 192828,
+     "hours_before": 1.2,
+     "title": "Add Bambu Lab integration (#192828)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "7a82aa4803d1ec15d759a671e2e034485a269e80",
+   "group": "revert",
+   "pr": 159631,
+   "time": 1766487536,
+   "title": "Revert \"Exempt pyparsing from license check (#159605)\" (#159631)",
+   "files": 2,
+   "target": "fe0c92b6c5a1eb283bdebdd87f3602b468277aee",
+   "same_files": [
+    {
+     "sha": "fe0c92b6c5a1eb283bdebdd87f3602b468277aee",
+     "pr": 159605,
+     "hours_before": 17.2,
+     "title": "Exempt pyparsing from license check (#159605)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a69a6893c0e95d6a49c252dc365c03d1a338db5a",
+   "group": "revert",
+   "pr": 176384,
+   "time": 1784189377,
+   "title": "Revert unusable pending HTTP config in place during setup (#176384)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5b8c8578e430aa61ccdb389b1488acf3820682f3",
+     "pr": 176489,
+     "hours_before": 40.4,
+     "title": "Update syrupy to 5.5.1 (#176489)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "be9b47539d6cd4145372c6a58ffceb4fba80f440",
+   "group": "revert",
+   "pr": 164463,
+   "time": 1772305912,
+   "title": "Revert \"Remove unnecessary volume_up/volume_down overrides from frontier_silicon media player\" (#164463)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "35692b335ca5cf1a1af4e55e40acd417e9291125",
+     "pr": 164430,
+     "hours_before": 11.4,
+     "title": "Remove unnecessary volume_up/volume_down overrides from frontier_silicon media player (#164430)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7678f8fddd0da3ecb2cc4cdbfd3308c18b4ee6d3",
+   "group": "revert",
+   "pr": 138163,
+   "time": 1739135524,
+   "title": "Revert \"Clear statistics when you unload the Opower integration (#135908)\" (#138163)",
+   "files": 1,
+   "target": "aa19207ea4a12abc592781baeff674027ece33dd",
+   "same_files": [
+    {
+     "sha": "020e8fe9396ffa4c7165ba991a169830e02724f7",
+     "pr": 138048,
+     "hours_before": 5.6,
+     "title": "Explicitly pass in the config_entry in opower coordinator (#138048)"
+    },
+    {
+     "sha": "aa19207ea4a12abc592781baeff674027ece33dd",
+     "pr": 135908,
+     "hours_before": 41.5,
+     "title": "Clear statistics when you unload the Opower integration (#135908)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9fd23a6d30b4d40e052a6e605d037fbca59dd467",
+   "group": "revert",
+   "pr": 132331,
+   "time": 1733384513,
+   "title": "Revert \"Pin rpds-py to 0.21.0 to fix CI\" (#132331)",
+   "files": 2,
+   "target": "7e079303429335200da325c7830cc8a2232d323e",
+   "same_files": [
+    {
+     "sha": "5c60cffd4d4d0b1ef9b97c8a03e95aaff77bbeaa",
+     "pr": 132274,
+     "hours_before": 15.7,
+     "title": "Bump intents to 2024.12.4 (#132274)"
+    },
+    {
+     "sha": "02db5ec88f9d1f0f37a8a397d09eb2c304eb46fb",
+     "pr": 132268,
+     "hours_before": 17.7,
+     "title": "Update frontend to 20241127.4 (#132268)"
+    },
+    {
+     "sha": "92f38ef1a1d4efbdcbb68199968cfdd245fc0da8",
+     "pr": 132176,
+     "hours_before": 40.5,
+     "title": "Update frontend to 20241127.3 (#132176)"
+    },
+    {
+     "sha": "33db95f6be9d4f08cbea823e3a52efecb27e14a3",
+     "pr": 132100,
+     "hours_before": 40.6,
+     "title": "Bump PyJWT to 2.10.1 (#132100)"
+    },
+    {
+     "sha": "7c9b8552cb932bf53235b9a6a5e40803885a78b8",
+     "pr": 132151,
+     "hours_before": 41.3,
+     "title": "Reapply \"bump hassil and intents\" (#132138) (#132151)"
+    },
+    {
+     "sha": "7e079303429335200da325c7830cc8a2232d323e",
+     "pr": 132170,
+     "hours_before": 41.7,
+     "title": "Pin rpds-py to 0.21.0 to fix CI (#132170)"
+    },
+    {
+     "sha": "ff77ecd2ce2632355c41f69442b6b2e3766e9d77",
+     "pr": 132109,
+     "hours_before": 42.6,
+     "title": "Update frontend to 20241127.2 (#132109)"
+    },
+    {
+     "sha": "39b2cf6ed27d32f70c1b259ed406f6e9b654709c",
+     "pr": 132138,
+     "hours_before": 47.1,
+     "title": "Revert \"bump hassil and intents\" (#132138)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "64da32b5f9ba5c86026339f71790a33084ea7639",
+   "group": "revert",
+   "pr": 154675,
+   "time": 1760707218,
+   "title": "Revert \"Adding __all__ export to device_tracker\" (#154675)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7508828518c17253958d36570bc92f4491d581a3",
+     "pr": 154525,
+     "hours_before": 47.2,
+     "title": "Adding __all__ export to device_tracker (#154525)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7129544dc530def4a0fd22af0e187110ae6f3705",
+   "group": "revert",
+   "pr": 188878,
+   "time": 1793129967,
+   "title": "Revert the Fronius battery limits with the AC power limit (#188878)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af67e17169dc132a28b3100be4be7a8f850595f2",
+     "pr": 188762,
+     "hours_before": 0.5,
+     "title": "Split the Fronius integration into modules by responsibility (#188762)"
+    },
+    {
+     "sha": "82ad05337666f6bf31b34bbfb9c01d9fd1ffa4c7",
+     "pr": 185435,
+     "hours_before": 12.6,
+     "title": "Allow negative Fronius battery limits to force the battery (#185435)"
+    },
+    {
+     "sha": "232c67a166e4db16a07835cc30456ce8430bd84b",
+     "pr": 188734,
+     "hours_before": 28.1,
+     "title": "Let Fronius platforms choose their entities per coordinator (#188734)"
+    },
+    {
+     "sha": "420389be14bb45c17df37a800bda85cbdaca3b2a",
+     "pr": 188483,
+     "hours_before": 30.0,
+     "title": "Migrate Fronius to fronius-solarapi (#188483)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "6c64204b74adeaa9d311fdc9fd92f3fa8173dcc5",
+   "group": "revert",
+   "pr": 184717,
+   "time": 1791382832,
+   "title": "Revert PR 183342 (#184717)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "53b8909e780b0be512680a19d294a67c6b0a7b30",
+     "pr": 183906,
+     "hours_before": 23.4,
+     "title": "Index stored states by entity registry ID instead of by entity ID (#183906)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fe348e17a3b709660fb5d24a193461fb19519892",
+   "group": "revert",
+   "pr": 139287,
+   "time": 1740516186,
+   "title": "Revert \"Bump stookwijzer==1.5.8\" (#139287)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "df6a5d7459cfe6348c5628857c19ecc99956cced",
+     "pr": 139283,
+     "hours_before": 0.3,
+     "title": "Bump anthropic to 0.47.2 (#139283)"
+    },
+    {
+     "sha": "570e11ba5b5bb6a5a37603e5acfa0e019a224e9f",
+     "pr": 139277,
+     "hours_before": 1.3,
+     "title": "Bump aiohomeconnect to 0.15.0 (#139277)"
+    },
+    {
+     "sha": "cd4c79450b7a97c8994f16f8705290bba823e220",
+     "pr": 139263,
+     "hours_before": 2.4,
+     "title": "Bump python-overseerr to 0.7.1 (#139263)"
+    },
+    {
+     "sha": "a910fb879c9760da64f1db6d50787dbda03cab72",
+     "pr": 139273,
+     "hours_before": 3.3,
+     "title": "Bump securetar to 2025.2.1 (#139273)"
+    },
+    {
+     "sha": "4e904bf5a3f202da06f38a0c3d6843e6d0c1afa7",
+     "pr": 139111,
+     "hours_before": 4.4,
+     "title": "Use new python library for picnic component (#139111)"
+    },
+    {
+     "sha": "2bba185e4c32939ee4f45fa69f6f80c6b42348e5",
+     "pr": 139151,
+     "hours_before": 4.6,
+     "title": "Update adext to 0.4.4 (#139151)"
+    },
+    {
+     "sha": "433c2cb43eba4ee8bc46706f49524557c46980c7",
+     "pr": 136362,
+     "hours_before": 4.7,
+     "title": "Change touchline dependency to pytouchline_extended (#136362)"
+    },
+    {
+     "sha": "776501f5e65789d5ff20e154f01542411f01cdff",
+     "pr": 139258,
+     "hours_before": 6.0,
+     "title": "Bump stookwijzer to 1.5.8 (#139258)"
+    },
+    {
+     "sha": "1633700a5811f7fb9219976255cc3e4306a4c637",
+     "pr": 139245,
+     "hours_before": 6.3,
+     "title": "Bump cached-ipaddress to 0.9.2 (#139245)"
+    },
+    {
+     "sha": "75660469956aaf7c9039f4aaacfbc0d1e28c2677",
+     "pr": 139244,
+     "hours_before": 6.6,
+     "title": "Bump aiowebostv to 0.7.1 (#139244)"
+    },
+    {
+     "sha": "d4dd8fd9020157971084d43a7e534196e5752852",
+     "pr": 139246,
+     "hours_before": 6.7,
+     "title": "Bump fnv-hash-fast to 1.2.6 (#139246)"
+    },
+    {
+     "sha": "7ba94a680dacf007eca5f26e5e356d9202bee543",
+     "pr": 139253,
+     "hours_before": 6.9,
+     "title": "Revert \"Bump Stookwijzer to 1.5.7\" (#139253)"
+    }
+   ],
+   "same_files_total": 26
+  },
+  {
+   "sha": "5975cd6e09bf0ae679c48cd50a325989cd159101",
+   "group": "revert",
+   "pr": 153196,
+   "time": 1759156993,
+   "title": "Revert \"Add mg/m³ as a valid UOM for sensor/number Carbon Monoxide device class\" (#153196)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f0c29c7699f1ee5f52611376d1aa5fb4fe918cc2",
+     "pr": 153195,
+     "hours_before": 1.8,
+     "title": "Revert \"Add comment on conversion factor for Carbon monoxide on dependency molecular weight\" (#153195)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b2b25ca28cb012ec30eedae5f5d3a94a99434234",
+   "group": "revert",
+   "pr": 161049,
+   "time": 1768554390,
+   "title": "Revert \"Add SmartThings media-player audio notifications\" (#161049)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "01309191283eba3444ce0b0a751a93f45c139757",
+     "pr": 160302,
+     "hours_before": 43.5,
+     "title": "Improve entity id generation (#160302)"
+    },
+    {
+     "sha": "6e60b70691b48d986f116d9c9ebc141f41366ad0",
+     "pr": 153287,
+     "hours_before": 45.3,
+     "title": "Add SmartThings media-player audio notifications (#153287)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d3a387482754d29ecc1eb8a27bd3d8ad4b0f8de0",
+   "group": "revert",
+   "pr": 188908,
+   "time": 1793119537,
+   "title": "Revert \"Translate Matter firmware update release notes\" (#188908)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9094c193dcc006de2500f1906e13afd908b38f4",
+     "pr": 187920,
+     "hours_before": 5.4,
+     "title": "Add music sync entities for Aqara LED Strip T2 (#187920)"
+    },
+    {
+     "sha": "ee98e93a4e287ecb04c45f4b2477ec2ce45c2694",
+     "pr": 187769,
+     "hours_before": 27.1,
+     "title": "Add blind type select for Matter WAGO Home Blind Control (#187769)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "42b50c71ec064297fb6623ae284305183be35f4e",
+   "group": "revert",
+   "pr": 148319,
+   "time": 1751882076,
+   "title": "Revert \"Add tests for Sonos Alarms\" (#148319)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d997efc500efba308c780e4c8f7c0d316a15555d",
+     "pr": 146308,
+     "hours_before": 42.2,
+     "title": "Add tests for Sonos Alarms (#146308)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "18c5437fe708be2e36556a9c306ed055d66225d1",
+   "group": "revert",
+   "pr": 149544,
+   "time": 1753699360,
+   "title": "Revert \"Make default title configurable in XMPP\" (#149544)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a33760bc1a3e9be00865727285c8a8c107dabeab",
+     "pr": 149374,
+     "hours_before": 17.4,
+     "title": "Update slixmpp to 1.10.0 (#149374)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7ba94a680dacf007eca5f26e5e356d9202bee543",
+   "group": "revert",
+   "pr": 139253,
+   "time": 1740491203,
+   "title": "Revert \"Bump Stookwijzer to 1.5.7\" (#139253)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "694a77fe3c1f7f89510a9ed80b02fe4738a294cb",
+     "pr": 139242,
+     "hours_before": 1.4,
+     "title": "Bump aiowithings to 3.1.6 (#139242)"
+    },
+    {
+     "sha": "c386abd49dc4bd8decc0e716850361e739fe53cc",
+     "pr": 139231,
+     "hours_before": 5.2,
+     "title": "Bump pylamarzocco to 1.4.7 (#139231)"
+    },
+    {
+     "sha": "6342d8334bf6eb94eadd7c2f40b8bb06933744dd",
+     "pr": 139202,
+     "hours_before": 5.5,
+     "title": "Bump aiowebdav2 to 0.3.0 (#139202)"
+    },
+    {
+     "sha": "212c42ca77d987b5f0dee4536e3c04a92915a9b1",
+     "pr": 139013,
+     "hours_before": 12.4,
+     "title": "Bump ohmepy to 1.3.2 (#139013)"
+    },
+    {
+     "sha": "c115a7f455b4a5873e8cae767a76bf01789d7394",
+     "pr": 139213,
+     "hours_before": 12.4,
+     "title": "Bump aiostreammagic to 2.11.0 (#139213)"
+    },
+    {
+     "sha": "33c9f3cc7d5a40678b76971e7ced738f5f9079a7",
+     "pr": 139140,
+     "hours_before": 17.6,
+     "title": "Bump pyloadapi to v1.4.2 (#139140)"
+    },
+    {
+     "sha": "dc92e912c2885d69071bf1721c4ea60eef0fc3f2",
+     "pr": 134085,
+     "hours_before": 17.8,
+     "title": "Add azure_storage as backup agent (#134085)"
+    },
+    {
+     "sha": "ec3f5561dc79331a4acbef20f8a858480a0b587e",
+     "pr": 137721,
+     "hours_before": 20.8,
+     "title": "Add WebDAV backup agent (#137721)"
+    },
+    {
+     "sha": "5025e311299608800d4461a8cb7055165f14456b",
+     "pr": 139186,
+     "hours_before": 24.8,
+     "title": "Bump Weheat to 2025.2.22 (#139186)"
+    },
+    {
+     "sha": "beec67a247fbdca4b730624a2b203b02a90d1919",
+     "pr": 139185,
+     "hours_before": 24.9,
+     "title": "Bump zwave-js-server-python to 0.60.1 (#139185)"
+    },
+    {
+     "sha": "571349e3a28dab5704477833e9ceed54dcf482de",
+     "pr": 134243,
+     "hours_before": 25.0,
+     "title": "Add Snoo integration (#134243)"
+    },
+    {
+     "sha": "183bbcd1e196f80bfeae2916a4eaffedf5df3d64",
+     "pr": 139141,
+     "hours_before": 29.9,
+     "title": "Bump androidtvremote2 to 0.2.0 (#139141)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "173445431493df2c912aca087ac8131693665f98",
+   "group": "revert",
+   "pr": 187460,
+   "time": 1792490960,
+   "title": "Revert \"Add conditional field visibility to config and options flows\" (#187460)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0585383b616bbae03787059c1f10c3aa17df656b",
+     "pr": 176703,
+     "hours_before": 0.5,
+     "title": "Add conditional field visibility to config and options flows (#176703)"
+    },
+    {
+     "sha": "7f18b3eb6ae0f264c8c4594f80820d28256bfb8b",
+     "pr": 187271,
+     "hours_before": 18.7,
+     "title": "Remove compatibility re-exports for pytest-home-assistant (#187271)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e751cd2b0bcb0aff4bdae82a339cbb97d799f01e",
+   "group": "revert",
+   "pr": 183484,
+   "time": 1790608737,
+   "title": "Revert \"Add user_id to assist pipelines\" (#183484)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "14a2a0f486dabdf1f11e8c03fbb6a711b4bbba1b",
+     "pr": 182750,
+     "hours_before": 31.3,
+     "title": "Add user_id to assist pipelines (#182750)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "58339d79d322aa60ef59e8eda9270f688280a35f",
+   "group": "revert",
+   "pr": 151158,
+   "time": 1756154910,
+   "title": "Revert \"Fix entities/devices stuck in disabled state after config entry re-add\" (#151158)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "05c8e8b4fd73584e5346c14fa65d28567b50ffc0",
+     "pr": 151150,
+     "hours_before": 0.0,
+     "title": "Adjust entity disabled_by flag when restoring a deleted entity (#151150)"
+    },
+    {
+     "sha": "bc6f26110554ddc75af3e27a212cd923a3ea36ee",
+     "pr": 151075,
+     "hours_before": 30.9,
+     "title": "Fix entities/devices stuck in disabled state after config entry re-add (#151075)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "157548609b41f631ea3557e002bb304a19cd709b",
+   "group": "revert",
+   "pr": 135510,
+   "time": 1736777927,
+   "title": "Revert \"Make all three numbered lists consistent, using 1. 1. 1. for the syntax\" (#135510)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2237ed9af7b897cee2b71980ddaf8a3d053885a3",
+     "pr": 135400,
+     "hours_before": 42.6,
+     "title": "Make all three numbered lists consistent, using 1. 1. 1. for the syntax (#135400)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c1f5b4593fc769cffa7dd38e451dda2bc6a73284",
+   "group": "revert",
+   "pr": 162226,
+   "time": 1770229805,
+   "title": "Revert \"Bump intents (#162205)\" (#162226)",
+   "files": 5,
+   "target": "54d64b7da20a0a7611cba262914350954103c22c",
+   "same_files": [
+    {
+     "sha": "dee7a237ee47c13311bee60ac618251583313b39",
+     "pr": 162214,
+     "hours_before": 2.5,
+     "title": "Update frontend to 20260128.6 (#162214)"
+    },
+    {
+     "sha": "54d64b7da20a0a7611cba262914350954103c22c",
+     "pr": 162205,
+     "hours_before": 5.1,
+     "title": "Bump intents (#162205)"
+    },
+    {
+     "sha": "d548f3d12f33b8bef015ac10dcd46d70cf74431d",
+     "pr": 162167,
+     "hours_before": 5.1,
+     "title": "Bump python-otbr-api to 2.8.0 (#162167)"
+    },
+    {
+     "sha": "7e7056aa94ad40fde0094feaf4b8af027f4fd9d9",
+     "pr": 162204,
+     "hours_before": 6.4,
+     "title": "Bump yt-dlp to 2026.02.04 (#162204)"
+    },
+    {
+     "sha": "45c7b9ccb8e4bf6f90cb9bbe9fe8bec359657356",
+     "pr": 162203,
+     "hours_before": 7.2,
+     "title": "Pin auth0-python to <5.0 (#162203)"
+    },
+    {
+     "sha": "3cbe236a367c2bfb7387ca3b43d0923ba63ee19c",
+     "pr": 162160,
+     "hours_before": 8.8,
+     "title": "Bump py-aosmith to 1.0.16 (#162160)"
+    },
+    {
+     "sha": "39816c1e8a2c9842ccf4c742969ac0994e640151",
+     "pr": 162166,
+     "hours_before": 8.8,
+     "title": "Bump compit-inext-api to 0.8.0 (#162166)"
+    },
+    {
+     "sha": "5587dd43b9437a30708a0dcc658f24dc46c9fd2b",
+     "pr": 162179,
+     "hours_before": 8.9,
+     "title": "Bump growattServer to 1.9.0 (#162179)"
+    },
+    {
+     "sha": "715d1e4eb88b7731879b6c7db0ebc2a2fd6cb84c",
+     "pr": 162028,
+     "hours_before": 8.9,
+     "title": "Bump bleak-esphome to 3.6.0 (#162028)"
+    },
+    {
+     "sha": "af172fb70d11064eab1a61fb8fef8252f5cc6989",
+     "pr": 162183,
+     "hours_before": 8.9,
+     "title": "Bump denonavr to 1.3.1 (#162183)"
+    },
+    {
+     "sha": "8c8bc104ebaa0bd32fe2119c50d015e85e407c04",
+     "pr": 162195,
+     "hours_before": 9.0,
+     "title": "Bump ZHA to 0.0.89 (#162195)"
+    },
+    {
+     "sha": "a722925b8ea268c72113ba657e745e392c6e3205",
+     "pr": 162156,
+     "hours_before": 25.5,
+     "title": "Update frontend to 20260128.5 (#162156)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "8109efe8108160fed239d58a304aaacda878bb37",
+   "group": "revert",
+   "pr": 135588,
+   "time": 1736857667,
+   "title": "Reverted async-dependency to todo for Weheat (#135588)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f4e7c9d6c39ba68fa970c8557581abeb6604aa2f",
+     "pr": 135578,
+     "hours_before": 1.9,
+     "title": "Bump Weheat to  2025.1.14 (#135578)"
+    },
+    {
+     "sha": "6d7e9f10d93a16256f10f71f55c9c3dba543a647",
+     "pr": 135574,
+     "hours_before": 3.1,
+     "title": "Set PARALLEL_UPDATES for Weheat (#135574)"
+    },
+    {
+     "sha": "4ddb72314d2db545b9176bef7c987ebd95978e24",
+     "pr": 135384,
+     "hours_before": 17.3,
+     "title": "Add quality scale for weheat (#135384)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3b57cab6b4cc6777b555702f80cb1516f489549b",
+   "group": "revert",
+   "pr": 155899,
+   "time": 1762417228,
+   "title": "Revert \"Allow opening sockets in logbook tests\" (#155899)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6dc655c3b42942f47b467452d044b6d7fb3c407c",
+     "pr": 155840,
+     "hours_before": 18.4,
+     "title": "Allow opening sockets in logbook tests (#155840)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d42d02f20a77b3f3d068fc8afc9dbb80c854de16",
+   "group": "revert",
+   "pr": 172409,
+   "time": 1779957148,
+   "title": "Revert \"Add zone triggers entered/left zone\" (#172409)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fd1a5d0c5aa7db9d9ee568fa8c74a33650aef41e",
+     "pr": 171751,
+     "hours_before": 0.4,
+     "title": "Add zone triggers entered/left zone (#171751)"
+    },
+    {
+     "sha": "4bf3a5b4bd965005caa2f27a65316a9c38f206ef",
+     "pr": 172335,
+     "hours_before": 17.5,
+     "title": "Adjust behavior of numerical condition and trigger between and outside (#172335)"
+    },
+    {
+     "sha": "f8a65a7c6f56532959337b278eb1ffcf9f6f1f84",
+     "pr": 172348,
+     "hours_before": 18.5,
+     "title": "Rename trigger behavior options (#172348)"
+    },
+    {
+     "sha": "00a0fae7bcb1817899989cc6a7999a513cb7bddb",
+     "pr": 172308,
+     "hours_before": 23.1,
+     "title": "Improve numerical trigger and condition tests (#172308)"
+    },
+    {
+     "sha": "46fc47bcdf3332bce1b815844b443577b365a5f3",
+     "pr": 172238,
+     "hours_before": 44.3,
+     "title": "Add explicit tests of trigger helper extract_xxx functions (#172238)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "a805095e98e02d50a62faa78ebc0f4f326722c71",
+   "group": "revert",
+   "pr": 194577,
+   "time": 1795633329,
+   "title": "Revert \"Add light platform to Bambu Lab (#194558)\" (#194577)",
+   "files": 8,
+   "target": "7ae9b154c4a664b9871200ad1a941a244e23c83c",
+   "same_files": [
+    {
+     "sha": "289041968f2719a859f12b7249d2f52ac73597a5",
+     "pr": 194559,
+     "hours_before": 0.4,
+     "title": "Add diagnostics to Bambu Lab (#194559)"
+    },
+    {
+     "sha": "7ae9b154c4a664b9871200ad1a941a244e23c83c",
+     "pr": 194558,
+     "hours_before": 0.4,
+     "title": "Add light platform to Bambu Lab (#194558)"
+    },
+    {
+     "sha": "bc8ad9b88c664cb78631132ff6e95b7526504887",
+     "pr": 192828,
+     "hours_before": 1.2,
+     "title": "Add Bambu Lab integration (#192828)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7b5314605c2484e5f729e024fe1093a8047bce04",
+   "group": "revert",
+   "pr": 152904,
+   "time": 1758731101,
+   "title": "Revert \"Rename function arguments in modbus (#152814)\" (#152904)",
+   "files": 2,
+   "target": "a2a726de34a448bf78f0d31cf2bbf2370d2c400c",
+   "same_files": [
+    {
+     "sha": "3bc2ea7b5f5da2cf606bd9e168c1e690916c627d",
+     "pr": 152823,
+     "hours_before": 20.3,
+     "title": "Use DOMAIN not MODBUS_DOMAIN (#152823)"
+    },
+    {
+     "sha": "a2a726de34a448bf78f0d31cf2bbf2370d2c400c",
+     "pr": 152814,
+     "hours_before": 21.5,
+     "title": "Rename function arguments in modbus (#152814)"
+    },
+    {
+     "sha": "61153ec4565d3fa18253bc46eadd2dcb78328125",
+     "pr": 152808,
+     "hours_before": 28.7,
+     "title": "Deduplicate code in modbus service call (#152808)"
+    },
+    {
+     "sha": "52c25cfc8853c205995f4675c03f527d3b197bea",
+     "pr": 152805,
+     "hours_before": 30.2,
+     "title": "Rename modbus internal variable (#152805)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "c1fa721a57525f9c87343257725ecce5705df480",
+   "group": "revert",
+   "pr": 149431,
+   "time": 1753448624,
+   "title": "Revert \"Use OptionsFlowWithReload in mqtt\" (#149431)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd3c9ab3afba11afab0eae5889dc793839e7ace0",
+     "pr": 149092,
+     "hours_before": 23.5,
+     "title": "Use OptionsFlowWithReload in mqtt (#149092)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0e43ded989569f1454478c100093ecd9498d74e8",
+   "group": "revert",
+   "pr": 194896,
+   "time": 1795730654,
+   "title": "Revert \"Add Music Assistant sleep timer time entity\" (#194896)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "71e3e75a16e3c10883c3b49ad444c24c27d95835",
+     "pr": 193471,
+     "hours_before": 12.3,
+     "title": "Add play_queue_item action to Music Assistant (#193471)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "917fcadd12b8c29be6388abe9d6a8e25c98d375c",
+   "group": "revert",
+   "pr": 181245,
+   "time": 1788479048,
+   "title": "Revert orjson to 3.11.9 (#181245)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "90b952e0a2c42688c39d5318bff63228d9e4e353",
+     "pr": 181164,
+     "hours_before": 12.6,
+     "title": "Update infrared-protocols to 10.0.0 (#181164)"
+    },
+    {
+     "sha": "ecae90e6ad3ddfb553f0ea9d7afcca057d4a76c7",
+     "pr": 181072,
+     "hours_before": 36.7,
+     "title": "Update frontend to 20260826.4 (#181072)"
+    },
+    {
+     "sha": "c83b4994bf15faa15e5655096339b7c0ddcd18d1",
+     "pr": 181067,
+     "hours_before": 38.3,
+     "title": "Update frontend to 20260826.3 (#181067)"
+    },
+    {
+     "sha": "17be34523df3720709f1fa084eca8833f29a6a3f",
+     "pr": 181047,
+     "hours_before": 45.0,
+     "title": "Update uv to 0.12.6 (#181047)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a21e1e5426ac31ab01a23314c76938dc0d3acb31",
+   "group": "revert",
+   "pr": 193267,
+   "time": 1795025270,
+   "title": "Revert iometer to 1.0.2 to restore sensor updates (#193267)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9b38775f5a12c9ccb42d45ed51e7dac9701ad9b4",
+     "pr": 193301,
+     "hours_before": 0.0,
+     "title": "Bump indevolt-api to 1.9.0 (#193301)"
+    },
+    {
+     "sha": "d8a54410b9a9ec2b4dad9627a823f57f864f2073",
+     "pr": 193312,
+     "hours_before": 0.2,
+     "title": "Bump irm-kmi-api to 1.1.2 (#193312)"
+    },
+    {
+     "sha": "4aca363bed618630aec53ad1f0e8461af53c9afd",
+     "pr": 193283,
+     "hours_before": 3.8,
+     "title": "Bump earn-e-p1 to 0.4.0 (#193283)"
+    },
+    {
+     "sha": "9e20610925e7d7bffcb8760412857cd92d90ac22",
+     "pr": 193210,
+     "hours_before": 10.5,
+     "title": "Bump lyngdorf to 2.3.0 (#193210)"
+    },
+    {
+     "sha": "628ec27619a76744945f331f31220fe65cbbb11f",
+     "pr": 193170,
+     "hours_before": 14.5,
+     "title": "Bump lyngdorf to 2.2.2 (#193170)"
+    },
+    {
+     "sha": "0685c0eb09842cbfc20e5f638365ca43435c646c",
+     "pr": 186563,
+     "hours_before": 22.0,
+     "title": "Bump pyaprilaire to 0.10.0 (#186563)"
+    },
+    {
+     "sha": "1f711c10e4f071c63006ad95151b8fc4b9f32273",
+     "pr": 193153,
+     "hours_before": 22.1,
+     "title": "Bump aiounifi to v100 (#193153)"
+    },
+    {
+     "sha": "34f1cec0181fea08aa32fba47da1396c2114d4d7",
+     "pr": 193130,
+     "hours_before": 22.1,
+     "title": "Bump pysmartthings to 4.1.0 (#193130)"
+    },
+    {
+     "sha": "2e2852fc27970d0a6908dd98a68689cc0e1406ed",
+     "pr": 193001,
+     "hours_before": 22.1,
+     "title": "Bump py-nymta to 0.4.3 (#193001)"
+    },
+    {
+     "sha": "6192569688c791ed994458984a721dae08054685",
+     "pr": 193125,
+     "hours_before": 22.1,
+     "title": "Bump music-assistant-client to 1.8.1 (#193125)"
+    },
+    {
+     "sha": "df2a557618b3cc4567cf369def5226e9a0cd3691",
+     "pr": 193117,
+     "hours_before": 22.1,
+     "title": "Bump pyjvcprojector to 2.1.2 (#193117)"
+    },
+    {
+     "sha": "303dbadb4bfff3de6137592a418ad75d6b5df223",
+     "pr": 193110,
+     "hours_before": 22.1,
+     "title": "Bump pydaikin to 2.24.1 (#193110)"
+    }
+   ],
+   "same_files_total": 24
+  },
+  {
+   "sha": "f8399b2c0fa6e71fbfc2ff28d96bf8f7bf133364",
+   "group": "revert",
+   "pr": 134079,
+   "time": 1735301867,
+   "title": "Revert \"Add state_class to EcoWittSensorTypes.DEGREE\" (#134079)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "98407853639cd7ddd473c932374581a56bf821c0",
+     "pr": 134004,
+     "hours_before": 13.1,
+     "title": "Add state_class to EcoWittSensorTypes.DEGREE (#134004)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83e8c3fc195faad74467cf46e035e748bb20e5f0",
+   "group": "revert",
+   "pr": 166995,
+   "time": 1775067556,
+   "title": "Revert \"Pull out Dropbox integration\" (#166995)",
+   "files": 22,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "983bade8c58dbe28e1fc4ab9618ab362f5957a4c",
+     "pr": 167075,
+     "hours_before": 0.5,
+     "title": "Bump pySmartThings to 3.7.3 (#167075)"
+    },
+    {
+     "sha": "1b4286381de5fd5e5437290552b60289bd84e10e",
+     "pr": 166918,
+     "hours_before": 3.6,
+     "title": "Bump aiounifi to 90 (#166918)"
+    },
+    {
+     "sha": "713054f9f86d65aee18dad5c76200a73b19a12d5",
+     "pr": 167052,
+     "hours_before": 6.4,
+     "title": "Bump aioamazondevices to 13.3.2 (#167052)"
+    },
+    {
+     "sha": "df08d989f2994bb787efe430fde8ea0fda56682d",
+     "pr": 167050,
+     "hours_before": 8.3,
+     "title": "Update frontend to 20260325.5 (#167050)"
+    },
+    {
+     "sha": "899b776e546a17ee348a3d53c3a157515ed87ac1",
+     "pr": 166992,
+     "hours_before": 11.9,
+     "title": "Add BEGA brand (#166992)"
+    },
+    {
+     "sha": "423b694a0d630ee6c71a17e658a7f6ff6af54fa4",
+     "pr": 167023,
+     "hours_before": 12.0,
+     "title": "Bump serialx to 1.1.1 (#167023)"
+    },
+    {
+     "sha": "01324a84a87d3f895aa590ccfa098e4f67c43799",
+     "pr": 167025,
+     "hours_before": 14.3,
+     "title": "Bump ZHA to 1.1.1 (#167025)"
+    },
+    {
+     "sha": "3b396814ae9aa8e4fdcd637305442cb0174bc379",
+     "pr": 167000,
+     "hours_before": 20.9,
+     "title": "Update mypy to 1.20.0 (#167000)"
+    },
+    {
+     "sha": "e4328fe34d4587862d090e8eea69063ec2831332",
+     "pr": 166990,
+     "hours_before": 21.9,
+     "title": "Bump solarlog_cli to 0.7.1 (#166990)"
+    },
+    {
+     "sha": "e91b49e7cd32cc9f09b314d276ff6bacca0a24b0",
+     "pr": 166999,
+     "hours_before": 22.0,
+     "title": "Bump led-ble to 1.1.8 (#166999)"
+    },
+    {
+     "sha": "3ba985f771e43bdade405de2dabc8a774a260b9f",
+     "pr": 166986,
+     "hours_before": 23.7,
+     "title": "Pull out Dropbox integration (#166986)"
+    },
+    {
+     "sha": "0807525e1b813520607a2474796b03153687debd",
+     "pr": 166970,
+     "hours_before": 25.9,
+     "title": "Update frontend to 20260325.4 (#166970)"
+    }
+   ],
+   "same_files_total": 18
+  },
+  {
+   "sha": "f864cf218bea6439c7f36f1dec63f8094b162bd3",
+   "group": "revert",
+   "pr": 182163,
+   "time": 1789375656,
+   "title": "Revert \"Add Tuya ksdjml video peephole camera category\" (#182163)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3db8e88718b713cae1a0f1fabed8bd4aa8ac194a",
+     "pr": 181549,
+     "hours_before": 1.9,
+     "title": "Add additional Tuya phase power sensors (#181549)"
+    },
+    {
+     "sha": "a3c91078aab33b12f2e7c7f53f3f90a0ffc527cf",
+     "pr": 181919,
+     "hours_before": 2.9,
+     "title": "Simplify generation of Tuya electricity sensor descriptions (#181919)"
+    },
+    {
+     "sha": "7ee22de22cac15670a013fb6860abfa89200d743",
+     "pr": 165835,
+     "hours_before": 3.0,
+     "title": "Add switch support for Tuya WG2 alarm panel (Duosmart C30) (#165835)"
+    },
+    {
+     "sha": "60aad9235f88bb8f95f788b9483f3fee99d07aa5",
+     "pr": 182145,
+     "hours_before": 3.8,
+     "title": "Add Tuya ksdjml video peephole camera category (#182145)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "93f12fb7c6c35536641d1e0d385f45779b2e7c95",
+   "group": "revert",
+   "pr": 141573,
+   "time": 1743158424,
+   "title": "Reverts #141363 \"Deprecate SmartThings machine state sensors\" (#141573)",
+   "files": 3,
+   "target": "74ff40e2533ae9fc91eeaf89bdfa891ee23c1693",
+   "same_files": [
+    {
+     "sha": "2e3853dd7d1ba07c1b9cf538f6b519b19b7e6b47",
+     "pr": 141467,
+     "hours_before": 41.0,
+     "title": "Deprecate SmartThings media player switch (#141467)"
+    },
+    {
+     "sha": "fe99c39e251f251e528a5fb411cf278515dfebd6",
+     "pr": 141469,
+     "hours_before": 41.3,
+     "title": "Deprecate media player sensors for SmartThings (#141469)"
+    },
+    {
+     "sha": "69c8f4fbb6e063d6a71e0ea498c37d2bb0623c65",
+     "pr": 141493,
+     "hours_before": 41.9,
+     "title": "Add button to reset the water filter in SmartThings (#141493)"
+    },
+    {
+     "sha": "21d5885ded2c1d1c8afc45dfe0a39b85d6accbc3",
+     "pr": 141468,
+     "hours_before": 46.0,
+     "title": "Add select entity for dishwasher operating state in SmartThings (#141468)"
+    },
+    {
+     "sha": "ed7c864869b31384b0815b8e9cf748a345c4bae6",
+     "pr": 141313,
+     "hours_before": 47.5,
+     "title": "Add switch for icemaker in SmartThings (#141313)"
+    },
+    {
+     "sha": "74ff40e2533ae9fc91eeaf89bdfa891ee23c1693",
+     "pr": 141363,
+     "hours_before": 47.9,
+     "title": "Deprecate SmartThings machine state sensors (#141363)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "59ceb7c58c09824ba92037d272eafb21aa3fe29b",
+   "group": "revert",
+   "pr": 168617,
+   "time": 1776691697,
+   "title": "Revert \"Update PyTurboJPEG to 2.2.0\" (#168617)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d66b9f43163793a3eaa016248c976ab38016420f",
+     "pr": 167732,
+     "hours_before": 0.5,
+     "title": "Bump actron-neo-api to 0.5.3 (#167732)"
+    },
+    {
+     "sha": "40477ff87bce2ab71a1715f3487e4b51ec0e2bf6",
+     "pr": 168403,
+     "hours_before": 0.6,
+     "title": "Bump python-technove to 2.1.1 (#168403)"
+    },
+    {
+     "sha": "1f64ca4a8d6ce36f2abfc436f314a618573e2f77",
+     "pr": 168601,
+     "hours_before": 0.9,
+     "title": "Update pydantic to 2.13.2 (#168601)"
+    },
+    {
+     "sha": "52377b958b94417fbecb330eb0cffea6e87956c0",
+     "pr": 168568,
+     "hours_before": 1.0,
+     "title": "Update knx-frontend to 2026.4.19.175239 (#168568)"
+    },
+    {
+     "sha": "00d16864e356ed888271c359d20aa3384aef4b83",
+     "pr": 168576,
+     "hours_before": 4.5,
+     "title": "Bump habluetooth to 6.1.0 (#168576)"
+    },
+    {
+     "sha": "6e5b72ea871627ad812f195506c1f77f8797f965",
+     "pr": 168312,
+     "hours_before": 4.8,
+     "title": "Bump matter-python-client to 0.6.0 (#168312)"
+    },
+    {
+     "sha": "2a6fba3990521217c05c27a8696b6f4b1a70e9a3",
+     "pr": 168538,
+     "hours_before": 5.3,
+     "title": "Bump hdate to 1.2.1 (#168538)"
+    },
+    {
+     "sha": "03586960287cc4344897c4a33422e3507f718899",
+     "pr": 168544,
+     "hours_before": 6.9,
+     "title": "Update tailscale to 0.7.0 (#168544)"
+    },
+    {
+     "sha": "fc45201f93c97e1b1eaae967c37ab113c7540c75",
+     "pr": 168561,
+     "hours_before": 17.6,
+     "title": "Update pvo to v3.0.0 (#168561)"
+    },
+    {
+     "sha": "829d3da4321210f4eb51690207c638d80d22cca4",
+     "pr": 168386,
+     "hours_before": 17.7,
+     "title": "Update peblar to v0.5.1 (#168386)"
+    },
+    {
+     "sha": "59986f2a134b63a4645019d7e28f6fdbb59e995b",
+     "pr": 168552,
+     "hours_before": 19.2,
+     "title": "Revert \"Bump habluetooth to 6.0.0\" (#168552)"
+    },
+    {
+     "sha": "a532c72459e8dbb098211e8136b78198cded4146",
+     "pr": 168534,
+     "hours_before": 25.3,
+     "title": "Bump imgw_pib to 2.1.1 (#168534)"
+    }
+   ],
+   "same_files_total": 16
+  },
+  {
+   "sha": "d4dbd76a0aad609ac96809a5cb8a125d99166ba0",
+   "group": "revert",
+   "pr": 142680,
+   "time": 1744305354,
+   "title": "Revert \"Add onboarding view /api/onboarding/integration/wait\" (#142680)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eee6e8a2c3fb503b457908926a65a4659d17e321",
+     "pr": 142459,
+     "hours_before": 2.3,
+     "title": "Add WS command config_entries/flow/subscribe (#142459)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a8dba53185f1e0ee900aeec489e06a9ede17e260",
+   "group": "revert",
+   "pr": 160530,
+   "time": 1767889546,
+   "title": "Revert \"Update voluptuous and voluptuous-openapi\" (#160530)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7777714cc0ebf8a116b4b9cba7f7da4072b7d66c",
+     "pr": 160434,
+     "hours_before": 23.9,
+     "title": "Update frontend to 20260107.0 (#160434)"
+    },
+    {
+     "sha": "9281ab018cae98b83a30f07e4cbaa1fcc1f65eaf",
+     "pr": 160410,
+     "hours_before": 27.1,
+     "title": "Constraint aiomqtt>=2.5.0 to fix blocking call (#160410)"
+    },
+    {
+     "sha": "b6d493696aa28bd78ceddc83affe1853fbbea9ae",
+     "pr": 160389,
+     "hours_before": 41.2,
+     "title": "Bump intents to 2026.1.6 (#160389)"
+    },
+    {
+     "sha": "7a872970fa6418c100dc40b4aa48c5ee6a8aad40",
+     "pr": 160372,
+     "hours_before": 47.5,
+     "title": "Update frontend to 20251229.1 (#160372)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "8cab3b2baee93b19c82e4e11e9bb7e4ccc6a41d8",
+   "group": "revert",
+   "pr": 193778,
+   "time": 1795346225,
+   "title": "Revert \"Bump rpi_power to rpi-bad-power-ng 0.2.0 (#193678)\" (#193778)",
+   "files": 2,
+   "target": "2354adde0615bd8a8baad3d9cd3333936c92a441",
+   "same_files": [
+    {
+     "sha": "b600f21c9f26474e6e9b43cb888bb35266b27647",
+     "pr": 193772,
+     "hours_before": 0.1,
+     "title": "Bump aiotractive to 2.1.1 (#193772)"
+    },
+    {
+     "sha": "45ecc11298475cf802cde38c2b8264bf1c0ff549",
+     "pr": 185994,
+     "hours_before": 1.7,
+     "title": "Migrate ProxmoxVE to aioproxmox (#185994)"
+    },
+    {
+     "sha": "d3c67ee0bf8e4a8e867216eec1c9a7e265c0d263",
+     "pr": 193755,
+     "hours_before": 2.5,
+     "title": "Bump satel-integra to 1.7.1 (#193755)"
+    },
+    {
+     "sha": "eb414eff66c917e06aeb1b11620ed49fd21bb055",
+     "pr": 192985,
+     "hours_before": 2.6,
+     "title": "Bump python-opendata-transport to 0.6.2 (#192985)"
+    },
+    {
+     "sha": "2354adde0615bd8a8baad3d9cd3333936c92a441",
+     "pr": 193678,
+     "hours_before": 2.6,
+     "title": "Bump rpi_power to rpi-bad-power-ng 0.2.0 (#193678)"
+    },
+    {
+     "sha": "8904dd6c74d2f34cc91b2b1c530421878bf4a478",
+     "pr": 193189,
+     "hours_before": 2.6,
+     "title": "Bump pyHik to 0.5.0 (#193189)"
+    },
+    {
+     "sha": "9da355be88821fb0c62e91156d72528bdfb46ee3",
+     "pr": 193696,
+     "hours_before": 3.0,
+     "title": "Switch Deako to pydeako-community (#193696)"
+    },
+    {
+     "sha": "eab1e1f44a640d01b28a8a3f06413887721f26cf",
+     "pr": 193617,
+     "hours_before": 3.6,
+     "title": "Bump modbus-connection to 4.12.8 (#193617)"
+    },
+    {
+     "sha": "9f1d54a9d5eadbb870d376d3d6f7d350c3a7fa08",
+     "pr": 193750,
+     "hours_before": 4.5,
+     "title": "Bump python-roborock to 7.26.1 (#193750)"
+    },
+    {
+     "sha": "f95570bef907bc0de8e566932cca56b64611dcce",
+     "pr": 193731,
+     "hours_before": 13.1,
+     "title": "Bump aiowebostv to 1.1.1 (#193731)"
+    },
+    {
+     "sha": "1cb959635a79c00cbbfc81bed121464720869a84",
+     "pr": 193729,
+     "hours_before": 13.3,
+     "title": "Bump py-opendisplay to 8.2.0 (#193729)"
+    },
+    {
+     "sha": "b114ffebdcc3ae30edabe34611aed4515e44db64",
+     "pr": 193730,
+     "hours_before": 13.3,
+     "title": "Bump aiovodafone to 3.3.13 (#193730)"
+    }
+   ],
+   "same_files_total": 29
+  },
+  {
+   "sha": "6d6f14a0aa32eea62ca01d248e45dbf70a11d42b",
+   "group": "revert",
+   "pr": 171477,
+   "time": 1779277335,
+   "title": "Revert \"Bump `py-opendisplay` to 7.0.0\" (#171477)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8dc29b5411eb05cc3aab320cfa35fedf367aae52",
+     "pr": 171473,
+     "hours_before": 0.8,
+     "title": "Bump avea to 1.8.0 (#171473)"
+    },
+    {
+     "sha": "d1a5b0dbd3f99f561aa3ec4c3f3425ecedf361e9",
+     "pr": 171420,
+     "hours_before": 1.5,
+     "title": "Bump aiodns to 4.0.4 (#171420)"
+    },
+    {
+     "sha": "7f320a5a41d8b7a4c145b02353dc67d6a0225ef9",
+     "pr": 171054,
+     "hours_before": 1.9,
+     "title": "Bump zeroconf to 0.149.7 (#171054)"
+    },
+    {
+     "sha": "15b230c4e7a4bf01f695dcad4708462b0e52dc40",
+     "pr": 171447,
+     "hours_before": 2.3,
+     "title": "Bump python-bsblan to version 6.0.1 (#171447)"
+    },
+    {
+     "sha": "9757f8b57406cfd064d5050dda8caa1540940295",
+     "pr": 168360,
+     "hours_before": 3.0,
+     "title": "Add support for Z-Wave credential management (#168360)"
+    },
+    {
+     "sha": "7919330ae0c2b43e737aa531721eb808d735dd73",
+     "pr": 171428,
+     "hours_before": 4.5,
+     "title": "Bump renault-api to 0.5.9 (#171428)"
+    },
+    {
+     "sha": "e15797af14c48a7332b01a40f743333671becf75",
+     "pr": 171401,
+     "hours_before": 5.0,
+     "title": "Bump aiodiscover to 3.2.0 (#171401)"
+    },
+    {
+     "sha": "5f85ae6f9568f1e484f4b38b4b1586f4661bb5d4",
+     "pr": 171421,
+     "hours_before": 5.0,
+     "title": "Bump dbus-fast to 5.0.0 (#171421)"
+    },
+    {
+     "sha": "76a463dd503d249f2f88fdaa1a8a80616c45b578",
+     "pr": 171181,
+     "hours_before": 24.4,
+     "title": "Bump aiolyric to 2.1.1, Update OAuth URL for lyric (#171181)"
+    },
+    {
+     "sha": "1042ec296417bb120c88cb69c6a3de3981923ea9",
+     "pr": 171125,
+     "hours_before": 25.6,
+     "title": "Bump pyenvisalink to 4.9 (#171125)"
+    },
+    {
+     "sha": "01dde25ffa9e3cf5a7c5663890eaaa4b15cc006c",
+     "pr": 171138,
+     "hours_before": 39.3,
+     "title": "Bump aioimmich to 0.14.1 (#171138)"
+    },
+    {
+     "sha": "fe56ce6813702e849764499bd414a8492e961e20",
+     "pr": 171088,
+     "hours_before": 44.9,
+     "title": "Bump `py-opendisplay` to 7.0.0 (#171088)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "7cbcb21e805d431dd53ee85310074f5c6c2d0d84",
+   "group": "revert",
+   "pr": 142647,
+   "time": 1744307450,
+   "title": "Revert \"Don't create repairs asking user to remove duplicate flipr config entries\" (#142647)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eee6e8a2c3fb503b457908926a65a4659d17e321",
+     "pr": 142459,
+     "hours_before": 2.9,
+     "title": "Add WS command config_entries/flow/subscribe (#142459)"
+    },
+    {
+     "sha": "f34431476211475b86707e829ab344c52987833f",
+     "pr": 142138,
+     "hours_before": 24.8,
+     "title": "Abort if a flow is removed during a step (#142138)"
+    },
+    {
+     "sha": "70aacfce9867a53beef02324d8cdd9d75e1fa577",
+     "pr": 142592,
+     "hours_before": 27.1,
+     "title": "Improve tests of clean up when reauth flow aborts (#142592)"
+    },
+    {
+     "sha": "170e6bdcab30e416fcaa990ba2e6a34e7d91a81c",
+     "pr": 142589,
+     "hours_before": 28.4,
+     "title": "Protect hass data keys in setup.py (#142589)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "69a8d3f3c1d502177ffff7ac496046c2e14b64a6",
+   "group": "revert",
+   "pr": 133555,
+   "time": 1734598918,
+   "title": "Revert \"Optimize start time state queries for PostgreSQL\" (#133555)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "99698ef95d31be56bbc1c80b77babab194aab5a1",
+     "pr": 133228,
+     "hours_before": 3.3,
+     "title": "Optimize start time state queries for PostgreSQL (#133228)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a4c0a9b3a5888f3bccea3b8db2546aa833a220cf",
+   "group": "revert",
+   "pr": 155866,
+   "time": 1762364799,
+   "title": "Revert \"Fix progress step recursion (#153906)\" (#155866)",
+   "files": 2,
+   "target": "abd0ee7bce33be94db1cf38a0674ddd11334059e",
+   "same_files": [
+    {
+     "sha": "abd0ee7bce33be94db1cf38a0674ddd11334059e",
+     "pr": 153906,
+     "hours_before": 3.0,
+     "title": "Fix progress step recursion (#153906)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e5a3df5c3cd314d01a5623e00f6843a1d9d77f77",
+   "group": "revert",
+   "pr": 188677,
+   "time": 1793018238,
+   "title": "Revert \"Raise header size limits of the marketplace websession\" (#188677)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5f49c3fa0c9b27371f83b0bb0d59666312d77f0d",
+     "pr": 187446,
+     "hours_before": 41.7,
+     "title": "Read integration categories from the Marketplace data (#187446)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "52a751507a122e3de8e34b856576ff4cdbab98fe",
+   "group": "revert",
+   "pr": 155834,
+   "time": 1762338374,
+   "title": "Revert \"Deprecate http.server_host option and raise issue if used\" (#155834)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "47c2c6162679b7117b3c4c9d881ccec6b5cd9ba4",
+     "pr": 155828,
+     "hours_before": 0.3,
+     "title": "Deprecate http.server_host option and raise issue if used (#155828)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "09c355843895ab726e6ae68edd246a7acbd15217",
+   "group": "revert",
+   "pr": 194580,
+   "time": 1795633585,
+   "title": "Revert \"Add Bambu Lab integration (#192828)\" (#194580)",
+   "files": 21,
+   "target": "bc8ad9b88c664cb78631132ff6e95b7526504887",
+   "same_files": [
+    {
+     "sha": "c3ee8efa7765d1cdf165aec3fb1c9e426b35535b",
+     "pr": 194578,
+     "hours_before": 0.1,
+     "title": "Revert \"Add diagnostics to Bambu Lab (#194559)\" (#194578)"
+    },
+    {
+     "sha": "a805095e98e02d50a62faa78ebc0f4f326722c71",
+     "pr": 194577,
+     "hours_before": 0.1,
+     "title": "Revert \"Add light platform to Bambu Lab (#194558)\" (#194577)"
+    },
+    {
+     "sha": "289041968f2719a859f12b7249d2f52ac73597a5",
+     "pr": 194559,
+     "hours_before": 0.4,
+     "title": "Add diagnostics to Bambu Lab (#194559)"
+    },
+    {
+     "sha": "7ae9b154c4a664b9871200ad1a941a244e23c83c",
+     "pr": 194558,
+     "hours_before": 0.4,
+     "title": "Add light platform to Bambu Lab (#194558)"
+    },
+    {
+     "sha": "bc8ad9b88c664cb78631132ff6e95b7526504887",
+     "pr": 192828,
+     "hours_before": 1.3,
+     "title": "Add Bambu Lab integration (#192828)"
+    },
+    {
+     "sha": "52da429fb6cab96b6e7e8de697b304dd970516ac",
+     "pr": 194553,
+     "hours_before": 1.4,
+     "title": "Fix hassfest and mypy failures on dev (#194553)"
+    },
+    {
+     "sha": "5f80b49b891056708d60e62332b0abda3c787211",
+     "pr": 194454,
+     "hours_before": 1.7,
+     "title": "Add infrared connectivity to NAD Infrared (#194454)"
+    },
+    {
+     "sha": "57ab8d6fc3cb915c6b0325683d2884988a36857a",
+     "pr": 194453,
+     "hours_before": 1.7,
+     "title": "Add infrared connectivity to Fujitsu Infrared (#194453)"
+    },
+    {
+     "sha": "a09ff83aeda945d06a22386ca15a784087f20073",
+     "pr": 187702,
+     "hours_before": 1.9,
+     "title": "Add config flow and Dashboard API device trackers to Meraki (#187702)"
+    },
+    {
+     "sha": "8682a0ba2740f04965c8b42e19b910669708dd27",
+     "pr": 194473,
+     "hours_before": 2.0,
+     "title": "Bump tank-utility to 1.5.3 (#194473)"
+    },
+    {
+     "sha": "8c9d413387f496e94ba6ed175bf03d2aa7aab2b5",
+     "pr": 194543,
+     "hours_before": 2.1,
+     "title": "Bump knx-frontend to 2026.11.25.154408 (#194543)"
+    },
+    {
+     "sha": "4b678892700ff631a4ee787e02b0f0cb14820e14",
+     "pr": 189883,
+     "hours_before": 3.0,
+     "title": "Add jerome-pouiller as Panasonic Viera codeowner (#189883)"
+    }
+   ],
+   "same_files_total": 71
+  },
+  {
+   "sha": "b3d1e21377030c6bd698b1314d68943badde07eb",
+   "group": "revert",
+   "pr": 183724,
+   "time": 1790766283,
+   "title": "Revert \"Handle invalid JSON response in Waze Travel Time\" (#183724)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f42ca7f9f57abedc07dde2f83778a1c1006867b0",
+     "pr": 183660,
+     "hours_before": 0.6,
+     "title": "Handle invalid JSON response in Waze Travel Time (#183660)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6597cc48125a6bf98e1ecd59520b58a06f38d024",
+   "group": "revert",
+   "pr": 187564,
+   "time": 1792513017,
+   "title": "Revert \"Fix deadlock when priming conditions relying on recorder history\" (#187564)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2cc37a33276350c32102124b9453a7acdea2dc68",
+     "pr": 187497,
+     "hours_before": 1.0,
+     "title": "Fix deadlock when priming conditions relying on recorder history (#187497)"
+    },
+    {
+     "sha": "7f18b3eb6ae0f264c8c4594f80820d28256bfb8b",
+     "pr": 187271,
+     "hours_before": 24.9,
+     "title": "Remove compatibility re-exports for pytest-home-assistant (#187271)"
+    },
+    {
+     "sha": "8c6a68570ff85f55a1cdb669af255c8ec72211ab",
+     "pr": 187089,
+     "hours_before": 39.3,
+     "title": "Make recorder schema helpers usable from pytest-home-assistant (#187089)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "59986f2a134b63a4645019d7e28f6fdbb59e995b",
+   "group": "revert",
+   "pr": 168552,
+   "time": 1776622486,
+   "title": "Revert \"Bump habluetooth to 6.0.0\" (#168552)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a532c72459e8dbb098211e8136b78198cded4146",
+     "pr": 168534,
+     "hours_before": 6.1,
+     "title": "Bump imgw_pib to 2.1.1 (#168534)"
+    },
+    {
+     "sha": "4a0152b4d7fb8cc7c92845332753ae4da7c2777b",
+     "pr": 168533,
+     "hours_before": 6.1,
+     "title": "Bump aioshelly to 13.24.0 (#168533)"
+    },
+    {
+     "sha": "5301f1d49e5fe6d95b68532a4d932d4687f29bb7",
+     "pr": 168536,
+     "hours_before": 6.1,
+     "title": "Bump aioamazondevices to 13.4.3 (#168536)"
+    },
+    {
+     "sha": "8f75131829f44d1a133e3f0aef94d337254088e4",
+     "pr": 168528,
+     "hours_before": 8.7,
+     "title": "Bump python-duco-client to 0.3.2 (#168528)"
+    },
+    {
+     "sha": "d9b4d633d29a59dca3aee0eabf4c97d522a2502c",
+     "pr": 168500,
+     "hours_before": 11.4,
+     "title": "Bump pydrawise to 2026.4.0 (#168500)"
+    },
+    {
+     "sha": "2fde105979db7ab1ab7085f0cd294594d55c6da6",
+     "pr": 168487,
+     "hours_before": 29.5,
+     "title": "Bump anthropic to 0.96.0 (#168487)"
+    },
+    {
+     "sha": "e7d26d8a604c929b555f08867feed6e55633d49f",
+     "pr": 168489,
+     "hours_before": 29.6,
+     "title": "Hive - Bump pyhive-integration to 1.0.9 (#168489)"
+    },
+    {
+     "sha": "ba0fc4c8be629192ddd0a2c2aab3fe1b6fe75883",
+     "pr": 168473,
+     "hours_before": 35.0,
+     "title": "Bump velbusaio to 2026.4.1 (#168473)"
+    },
+    {
+     "sha": "f4649f7fb5c1e23d3ec3aeca39026ef034fcfee4",
+     "pr": 168435,
+     "hours_before": 43.6,
+     "title": "Bump victron-mqtt to 2026.4.17 (#168435)"
+    },
+    {
+     "sha": "d11d88bb768b95123f8d4c7c50967e94464387db",
+     "pr": 164543,
+     "hours_before": 44.2,
+     "title": "Add Kiosker integration (#164543)"
+    },
+    {
+     "sha": "e0535fb1b254870d5c618b75251d6db8657bd400",
+     "pr": 164412,
+     "hours_before": 44.4,
+     "title": "Add EARN-E P1 Meter integration (#164412)"
+    },
+    {
+     "sha": "375a9aa575b8e02c48c7cb846c9b87ff5ea84e79",
+     "pr": 167554,
+     "hours_before": 44.6,
+     "title": "Add teleinfo integration for French electricity meters (#167554)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "64bf6930aa36faaf79bf2077dccf472ceffb40a4",
+   "group": "revert",
+   "pr": 180411,
+   "time": 1787940336,
+   "title": "Revert numpy back to 2.3.2 (#180411)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0b5ed218ac6a54c669049f2d3b7c32416d6199c0",
+     "pr": 180536,
+     "hours_before": 0.2,
+     "title": "Handle missing name in UniFi firewall policy (#180536)"
+    },
+    {
+     "sha": "fe7168766592b41dab37194720610d05fce887dc",
+     "pr": 180538,
+     "hours_before": 0.2,
+     "title": "bump pyenphase to 4.0.1 (#180538)"
+    },
+    {
+     "sha": "8a4829ef0970dbda52423b72adea279a90f4afee",
+     "pr": 180522,
+     "hours_before": 0.6,
+     "title": "Bump peblar to 0.6.0 (#180522)"
+    },
+    {
+     "sha": "1eb4cd856cc6056a46ee82719add5702145bc54c",
+     "pr": 180457,
+     "hours_before": 0.8,
+     "title": "Answer follow-up commands the gazetteer understood (#180457)"
+    },
+    {
+     "sha": "898777f94b0bc135a551e0cec2858aea7248ddbc",
+     "pr": 180504,
+     "hours_before": 6.6,
+     "title": "Bump aiowebostv to 0.10.0 (#180504)"
+    },
+    {
+     "sha": "61c73b58fd0a1b47a20fdcb82966ebc760fdbbcb",
+     "pr": 180491,
+     "hours_before": 7.5,
+     "title": "Update knx-frontend to 2026.8.28.62336 (#180491)"
+    },
+    {
+     "sha": "0f426ea964658522b1a3104bee2c528fde4aaa24",
+     "pr": 180473,
+     "hours_before": 11.6,
+     "title": "Bump aiomelcloudhome 0.2.3 (#180473)"
+    },
+    {
+     "sha": "0b8538c41d540adaa206b12e5dbc1042959c9e00",
+     "pr": 180434,
+     "hours_before": 12.0,
+     "title": "Bump aiomelcloudhome to 0.2.2 (#180434)"
+    },
+    {
+     "sha": "1057ceba5b9aa1d2c6fe4a3e57d8c4fed1f1b072",
+     "pr": 180436,
+     "hours_before": 16.0,
+     "title": "Bump renault-api to 0.5.13 (#180436)"
+    },
+    {
+     "sha": "cf5b1f70ed0295b3a5e34d48883642da0c7f4fae",
+     "pr": 180428,
+     "hours_before": 19.6,
+     "title": "Bump neopool-modbus to 4.6.0 (#180428)"
+    },
+    {
+     "sha": "db45bfcaae081b45ead4ea57f53b4e48d4020080",
+     "pr": 180426,
+     "hours_before": 25.8,
+     "title": "Bump probatio to 0.11.3 (#180426)"
+    },
+    {
+     "sha": "a6393d3ef1d0b36e87cc11695afcf97bd75d72b3",
+     "pr": 180427,
+     "hours_before": 25.8,
+     "title": "Update frontend to 20260826.1 (#180427)"
+    }
+   ],
+   "same_files_total": 23
+  },
+  {
+   "sha": "39b2cf6ed27d32f70c1b259ed406f6e9b654709c",
+   "group": "revert",
+   "pr": 132138,
+   "time": 1733215053,
+   "title": "Revert \"bump hassil and intents\" (#132138)",
+   "files": 9,
+   "target": "101bb091baa3ed44a2b7d64a4efa34d7300ad658",
+   "same_files": [
+    {
+     "sha": "101bb091baa3ed44a2b7d64a4efa34d7300ad658",
+     "pr": 132132,
+     "hours_before": 3.5,
+     "title": "Fix bad hassil tests on CI (#132132)"
+    },
+    {
+     "sha": "e52182940b148dedaeae4391d1f6d77f87d65952",
+     "pr": 132092,
+     "hours_before": 13.5,
+     "title": "Bump hassil and intents (#132092)"
+    },
+    {
+     "sha": "29b48d02de3b274c0f1af152bdbd67cf42c8beae",
+     "pr": 132059,
+     "hours_before": 20.3,
+     "title": "Bump zwave-js-server-python to 0.60.0 (#132059)"
+    },
+    {
+     "sha": "a419fde0ebe8a8b5dd0655818b18951373c97ff4",
+     "pr": 132060,
+     "hours_before": 20.3,
+     "title": "Bump pyezviz to 0.2.2.3 (#132060)"
+    },
+    {
+     "sha": "11a2a62144fdfa01b97e324afddeeaff892e612d",
+     "pr": 132058,
+     "hours_before": 21.1,
+     "title": "Update livisi to 0.0.24 (#132058)"
+    },
+    {
+     "sha": "3d26fa7864b612d7686519d1701538b35bd08ce7",
+     "pr": 131730,
+     "hours_before": 22.5,
+     "title": "Bump webio_api to 0.1.11 (#131730)"
+    },
+    {
+     "sha": "e37ae8bf8d8813cd2a2fa2ebb9d39d19475b25c3",
+     "pr": 132051,
+     "hours_before": 22.5,
+     "title": "Bump refoss to v1.2.5 (#132051)"
+    },
+    {
+     "sha": "5dc390b6b93a1f800badfb10389790c34bfc85f6",
+     "pr": 132045,
+     "hours_before": 24.2,
+     "title": "Bump psymlight v0.1.4 (#132045)"
+    },
+    {
+     "sha": "80f28302a13f669e59a2b43e71efe0ebb16c353b",
+     "pr": 132025,
+     "hours_before": 30.3,
+     "title": "Bump yarl to 1.18.3 (#132025)"
+    },
+    {
+     "sha": "b6458ff9b8d9336f3b6d43143df8b103eafdc89e",
+     "pr": 132035,
+     "hours_before": 30.5,
+     "title": "Bump cryptography to 44.0.0 and pyOpenSSL to 24.3.0 (#132035)"
+    },
+    {
+     "sha": "c6cd7e38f70f0e8106ad3e3709519cb5a88dfefe",
+     "pr": 132036,
+     "hours_before": 30.5,
+     "title": "Bump aiohttp to 3.11.9 (#132036)"
+    },
+    {
+     "sha": "b17b1f6db8bace2112589a1bb5c330c04e9841d7",
+     "pr": 132032,
+     "hours_before": 34.5,
+     "title": "Bump spotifyaio to 0.8.11 (#132032)"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "330bb46cf940f5cf08f15fefab947b7ec04b5883",
+   "group": "revert",
+   "pr": 150833,
+   "time": 1755504477,
+   "title": "Revert \"Bump automower-ble to 0.2.7\" (#150833)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a325596898ae00a3fbe7013adf4773df9860afe3",
+     "pr": 150821,
+     "hours_before": 0.5,
+     "title": "Bump yt-dlp to 2025.08.11 (#150821)"
+    },
+    {
+     "sha": "fcbfca52f3d5ecb27d049375a163ff15ae25af6e",
+     "pr": 150820,
+     "hours_before": 1.6,
+     "title": "Bump spotifyaio to 1.0.0 (#150820)"
+    },
+    {
+     "sha": "794deaa5fddc64182fa91aa46cdfb880ebe4d85c",
+     "pr": 150809,
+     "hours_before": 10.3,
+     "title": "Bump opower to 0.15.2 (#150809)"
+    },
+    {
+     "sha": "1f43f82ea619cdfa3ad3960c33c86ef38e8a3095",
+     "pr": 150736,
+     "hours_before": 17.1,
+     "title": "Update systembridgeconnector to 4.1.10 (#150736)"
+    },
+    {
+     "sha": "d642ecb302f74ae59083243ff0caf974b8f7f898",
+     "pr": 150754,
+     "hours_before": 33.5,
+     "title": "Bump boschshcpy to 0.2.107 (#150754)"
+    },
+    {
+     "sha": "53889165b5a1684f7d801f7cc8b767d063689355",
+     "pr": 150742,
+     "hours_before": 36.6,
+     "title": "Bump asusrouter to 1.19.0 (#150742)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "9f17a82acf86bd867314b77c0df406911ae2b0e0",
+   "group": "revert",
+   "pr": 152229,
+   "time": 1757760631,
+   "title": "Revert \"Pin SHA for all github actions\" (#152229)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "14ebb6cd746795abf62eacad8a49f376e8ab644d",
+     "pr": 151939,
+     "hours_before": 17.5,
+     "title": "Pin SHA for all github actions (#151939)"
+    },
+    {
+     "sha": "b1a6e403fb60bcd36910a3f1bc5b60d6733e32ad",
+     "pr": 152113,
+     "hours_before": 42.1,
+     "title": "Cache apt install [ci] (#152113)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "65c2aaf22f5762485dfb3d0768fadf1514815e36",
+   "group": "revert",
+   "pr": 174061,
+   "time": 1781624582,
+   "title": "Revert \"Update hassil to 3.8.1\" (#174061)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4203781fa50fdca538f7be2f0eca74262e99aa99",
+     "pr": 173957,
+     "hours_before": 0.6,
+     "title": "Update hassil to 3.8.1 (#173957)"
+    },
+    {
+     "sha": "6f34718c1fbeb794810f818aae9d0ca08f41ec18",
+     "pr": 173989,
+     "hours_before": 4.1,
+     "title": "Bump pyaqvify to 0.0.11 (#173989)"
+    },
+    {
+     "sha": "e4287bb43c36dd9fa8bc98c9a44365b1b6ab58ce",
+     "pr": 173928,
+     "hours_before": 4.6,
+     "title": "Bump PyiCloud to 2.6.5 (#173928)"
+    },
+    {
+     "sha": "63b6ced9c48daad62a2eadb999c73791ed860a35",
+     "pr": 173911,
+     "hours_before": 4.9,
+     "title": "Bump evolutionhttp to 0.0.19 (#173911)"
+    },
+    {
+     "sha": "34e9b3ff1e0805bec007bdea4f05ae74cc25d6d9",
+     "pr": 173918,
+     "hours_before": 5.0,
+     "title": "Bump lunatone-rest-api-client to 0.9.2 (#173918)"
+    },
+    {
+     "sha": "a82f1a7a1d2d9c7efa4baaf4ddc28c74959e41d1",
+     "pr": 173935,
+     "hours_before": 7.1,
+     "title": "Bump pyfireservicerota to 0.0.49 (#173935)"
+    },
+    {
+     "sha": "d234f65dd989e4457c79d7b21cc44d99db4926c2",
+     "pr": 173913,
+     "hours_before": 7.1,
+     "title": "Bump heatmiserV3 to 2.0.6 (#173913)"
+    },
+    {
+     "sha": "1fa9a3353c11b497c5e1e472cf542d42dd4b4f3e",
+     "pr": 173934,
+     "hours_before": 7.2,
+     "title": "Bump eufylife-ble-client to 0.1.10 (#173934)"
+    },
+    {
+     "sha": "73903b0bfcafa4326c5521fcb5f5c2f82166b48a",
+     "pr": 173904,
+     "hours_before": 7.4,
+     "title": "Bump pysesame2 to 1.0.2 (#173904)"
+    },
+    {
+     "sha": "b09f54ce3b184e38c9b76bb709a6a55ae7a5d6de",
+     "pr": 173905,
+     "hours_before": 7.4,
+     "title": "Bump foobot_async to 1.0.1 (#173905)"
+    },
+    {
+     "sha": "6d9e41da073c5b8035d2078a7c29ba71db1a02f7",
+     "pr": 173906,
+     "hours_before": 7.4,
+     "title": "Bump pencompy to 0.0.4 (#173906)"
+    },
+    {
+     "sha": "f5600a602fdcf1eb31858d7b1edbc514f7f4d83f",
+     "pr": 173916,
+     "hours_before": 7.9,
+     "title": "Bump webexpythonsdk to 2.0.6 (#173916)"
+    }
+   ],
+   "same_files_total": 92
+  },
+  {
+   "sha": "4960871c8488582d52187f25df61e73fe1994d36",
+   "group": "revert",
+   "pr": 159352,
+   "time": 1766052274,
+   "title": "Revert name change in meteo_france (#159352)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e96d614076880181dca683d28a520fb0108918b9",
+     "pr": 159315,
+     "hours_before": 15.8,
+     "title": "Add integration_type service to meteo_france (#159315)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "81c909e8ce2dc56210dd5a72e5ca33bd213879be",
+   "group": "revert",
+   "pr": 138867,
+   "time": 1739985216,
+   "title": "Revert \"Add assistant filter to expose entities list command\" (#138867)",
+   "files": 2,
+   "target": "a6bb5dbe2a9a49ae2813e281a95a5ae5033a439f",
+   "same_files": [
+    {
+     "sha": "a6bb5dbe2a9a49ae2813e281a95a5ae5033a439f",
+     "pr": 138817,
+     "hours_before": 15.6,
+     "title": "Add assistant filter to expose entities list command (#138817)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "90524e53ec90716ac5bfc2ff14dcbad6e21dd948",
+   "group": "revert",
+   "pr": 166543,
+   "time": 1774476921,
+   "title": "Revert \"Instruct copilot to place main comment in collapsible section\" (#166543)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fd7d936a0d0d0d5cd3160a046fd4f0cda9581804",
+     "pr": 166503,
+     "hours_before": 2.5,
+     "title": "Instruct copilot to place main comment in collapsible section (#166503)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "803654223a26e1688f726e16b82bec3209b08f80",
+   "group": "revert",
+   "pr": 150032,
+   "time": 1754389386,
+   "title": "Revert \"Do not create Tuya fan entities without control\" (#150032)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a6148b50cfa71eb103386e7a30afdceab909d3ad",
+     "pr": 149968,
+     "hours_before": 1.0,
+     "title": "Add Tuya snapshots tests for button and vacuum platform (#149968)"
+    },
+    {
+     "sha": "6b827dfc3304748ad1cdee0d6f1a3c926ea6cb9c",
+     "pr": 149976,
+     "hours_before": 2.5,
+     "title": "Do not create Tuya fan entities without control (#149976)"
+    },
+    {
+     "sha": "1fbce01e26d6e7db5163e94bdfaf0577f7ea9255",
+     "pr": 149676,
+     "hours_before": 14.9,
+     "title": "Add initial support for Tuya wg2 category (#149676)"
+    },
+    {
+     "sha": "fac5b2c09cac9fffc6dc682539124e0c22f05041",
+     "pr": 149959,
+     "hours_before": 19.4,
+     "title": "Add Tuya snapshots tests for camera platform (#149959)"
+    },
+    {
+     "sha": "8d8383e1c16d37c07f5c76f3fbb0bc23d4c4bb3e",
+     "pr": 149940,
+     "hours_before": 24.3,
+     "title": "Add extra Tuya snapshots for dc and dj category (lights) (#149940)"
+    },
+    {
+     "sha": "fe2bd8d09e896fbead01306d0d8e36b31647c09f",
+     "pr": 149948,
+     "hours_before": 24.3,
+     "title": "Add Tuya snapshots for ywcgq category (#149948)"
+    },
+    {
+     "sha": "5837f55205a4dc6979793c746838c7fd9d317091",
+     "pr": 149938,
+     "hours_before": 25.0,
+     "title": "Add extra Tuya snapshots for cz category (#149938)"
+    },
+    {
+     "sha": "e62e3778f3163fa6b002ea35fda3f58de7213a2f",
+     "pr": 149936,
+     "hours_before": 25.1,
+     "title": "Add Tuya snapshots for hps category (#149936)"
+    },
+    {
+     "sha": "aa8e4c1c1535c61052bfcbcad19a416b1d87fbb6",
+     "pr": 149933,
+     "hours_before": 25.2,
+     "title": "Add Tuya snapshots for sgbj, sp, wfcon and ywbj category (#149933)"
+    },
+    {
+     "sha": "3dda1685dc74ab4dfa1b4ec63715ad3c0d53f087",
+     "pr": 149931,
+     "hours_before": 25.2,
+     "title": "Add Tuya snapshots for pc and pir category (#149931)"
+    },
+    {
+     "sha": "551dcaa1695dd43047d13d86abb2db72e87ed8e7",
+     "pr": 149927,
+     "hours_before": 26.3,
+     "title": "Rename Tuya fixture files (#149927)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "d39ef523b85cf26c3e30e66d554ea48d353dc131",
+   "group": "revert",
+   "pr": 166583,
+   "time": 1774521934,
+   "title": "Revert: Create repair issue for legacy Z-Wave Door state sensors that are still in use (#166583)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bb6f739861a3c827f15c78e079ec35dd33c7df78",
+     "pr": 166461,
+     "hours_before": 23.9,
+     "title": "Fix AssertionError for Z-Wave opening state value on non-zero endpoint (#166461)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f93940bfa93651914fb5c0d6635153f886958f8d",
+   "group": "revert",
+   "pr": 155808,
+   "time": 1762322402,
+   "title": "Revert \"Make influxdb batch settings configurable\" (#155808)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0e2a4605fff8fc7745536229df6a9a5108ce533a",
+     "pr": 134758,
+     "hours_before": 22.4,
+     "title": "Make influxdb batch settings configurable (#134758)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "521733c4204b00f6a217b587eda03af799f21273",
+   "group": "revert",
+   "pr": 157713,
+   "time": 1764668721,
+   "title": "Revert integration type in Tessie (#157713)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "02a70123c19dfe999e943247c7bdbab68f780e80",
+     "pr": 157680,
+     "hours_before": 4.7,
+     "title": "Add integration_type to HomeWizard Energy manifest (#157680)"
+    },
+    {
+     "sha": "5f6d2f537a04eda56aff8e703d608e79463e3c47",
+     "pr": 157676,
+     "hours_before": 4.9,
+     "title": "Add integration_type to Tessie manifest (#157676)"
+    },
+    {
+     "sha": "a1fe2bf4fa2759dcdf362e97a340d2f45171ee92",
+     "pr": 157671,
+     "hours_before": 5.7,
+     "title": "Add integration_type to HomeKit Device manifest (#157671)"
+    },
+    {
+     "sha": "b8fa8efd91c410ea1542c5159afd6795a2fa5371",
+     "pr": 157664,
+     "hours_before": 5.7,
+     "title": "Add integration_type to Apple TV manifest (#157664)"
+    },
+    {
+     "sha": "d3c1c2860525a7053c9c93c7def3c9e784bf881a",
+     "pr": 157480,
+     "hours_before": 17.9,
+     "title": "Add integration fressnapf_tracker (#157480)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "ce234d69a72a2df8a6826ab3308513d48d7a8890",
+   "group": "revert",
+   "pr": 160694,
+   "time": 1768074450,
+   "title": "Revert bthome-ble back to 3.16.0 to fix missing data (#160694)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b2a198e23058535a91dd6d0195b5005a6b50f7cf",
+     "pr": 160688,
+     "hours_before": 0.1,
+     "title": "Update aioairzone to v1.0.5 (#160688)"
+    },
+    {
+     "sha": "538009d2df31ec329d30e9befe74b4a9bf3c2d65",
+     "pr": 160691,
+     "hours_before": 0.2,
+     "title": "Bump pysilero-vad to 3.2.0 (#160691)"
+    },
+    {
+     "sha": "99329851a2e02f5f886e13bd3f718e85614086bb",
+     "pr": 160683,
+     "hours_before": 0.9,
+     "title": "Bump greeclimate to 2.1.1 (#160683)"
+    },
+    {
+     "sha": "7b413e3fd309f3ef739dddb6da6054dedeb682fa",
+     "pr": 160657,
+     "hours_before": 7.8,
+     "title": "Bumb switchbot api to v2.10.0 (#160657)"
+    },
+    {
+     "sha": "00ca5473d484fa86cd3162d5f104aa62bf5cef05",
+     "pr": 160654,
+     "hours_before": 12.7,
+     "title": "Bump pyhik to 0.4.0 (#160654)"
+    },
+    {
+     "sha": "ad8f14fec10e540d32521dcf3df3a5e59b65f6b1",
+     "pr": 160626,
+     "hours_before": 24.6,
+     "title": "Bump pynintendoparental to 2.3.2 (#160626)"
+    },
+    {
+     "sha": "3bde4f606bc1d14388dad75ce08b3d2506b59df7",
+     "pr": 160561,
+     "hours_before": 28.1,
+     "title": "Bump google-air-quality-api to 2.1.2 (#160561)"
+    },
+    {
+     "sha": "afb635125cee47a75e1c6e77a5a9132ac479748a",
+     "pr": 156875,
+     "hours_before": 28.1,
+     "title": "Bump PyViCare to 2.55.1 (#156875)"
+    },
+    {
+     "sha": "78dd3aee10c935e628798cbfcba968fa93cf0133",
+     "pr": 160588,
+     "hours_before": 33.9,
+     "title": "Bump opower to 0.16.1 (#160588)"
+    },
+    {
+     "sha": "fc468b56c88c80a1427605593d4da452a47a5dd4",
+     "pr": 160583,
+     "hours_before": 34.6,
+     "title": "Bump pysma to 1.1.0 (#160583)"
+    },
+    {
+     "sha": "6b1ad8d2d1f92c96cde9ba6da1aefa1ad9f141a6",
+     "pr": 160545,
+     "hours_before": 44.6,
+     "title": "Bump serialx to v0.6.2 (#160545)"
+    },
+    {
+     "sha": "c1741237f4c0264ba542d286e1d445448f6db7bf",
+     "pr": 160554,
+     "hours_before": 44.6,
+     "title": "Bump pysilero-vad to 3.1.0 (#160554)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "d51c0e375286cd5f555a75d88557405994a81a41",
+   "group": "revert",
+   "pr": 152386,
+   "time": 1757960049,
+   "title": "Revert \"Add Matter service actions for vacuum area (#151467)\" (#152386)",
+   "files": 11,
+   "target": "410c3df6dd9797d3a835ce4fea1ce6a92d77c409",
+   "same_files": [
+    {
+     "sha": "410c3df6dd9797d3a835ce4fea1ce6a92d77c409",
+     "pr": 151467,
+     "hours_before": 6.4,
+     "title": "Add Matter service actions for vacuum area (#151467)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b5015faffef06cf4bc39309dc6cee9cf4c9fffc7",
+   "group": "revert",
+   "pr": 159076,
+   "time": 1765797469,
+   "title": "Revert \"Pin pycares to 4.11.0\" (#159076)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f640795de1cce2277e0e6c586d343cd7d1f10a12",
+     "pr": 159073,
+     "hours_before": 1.1,
+     "title": "Bump aiodns to 3.6.1 (#159073)"
+    },
+    {
+     "sha": "c1b512d50ab7a3e4c6ca33808006f3a15341a4cd",
+     "pr": 159044,
+     "hours_before": 1.1,
+     "title": "Bump uv to 0.9.17 (#159044)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5e665093c9cba31b533353c84ebd99315e728eed",
+   "group": "revert",
+   "pr": 165193,
+   "time": 1773060908,
+   "title": "Revert \"Add `number.changed` trigger\" (#165193)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a5d03505601176a9d7609baf481b11531bf46cf1",
+     "pr": 165144,
+     "hours_before": 2.2,
+     "title": "Add garage_door triggers (#165144)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "85ed1d2ac826fe0be41c20c0f88186d97e8adc5e",
+   "group": "revert",
+   "pr": 132715,
+   "time": 1733761150,
+   "title": "Revert \"Bump pyezviz to 0.2.2.3\" (#132715)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5b06acfabdab2caa6fba726a3ea921f6a43a899d",
+     "pr": 132729,
+     "hours_before": 0.1,
+     "title": "Update frontend to 20241127.7 (#132729)"
+    },
+    {
+     "sha": "241026ef675fd035a7f26ab15413f066d96d61e3",
+     "pr": 132684,
+     "hours_before": 0.2,
+     "title": "Bump yt-dlp to 2024.12.06 (#132684)"
+    },
+    {
+     "sha": "887f1621e586162883a8a23e098e9374975c2718",
+     "pr": 132726,
+     "hours_before": 0.2,
+     "title": "Bump intents to 2024.12.9 (#132726)"
+    },
+    {
+     "sha": "fa9ee2adc66f7d99a0d85a4901292d013a2690be",
+     "pr": 132673,
+     "hours_before": 4.9,
+     "title": "Bump plugwise to v1.6.3 (#132673)"
+    },
+    {
+     "sha": "eddb416f6d7961a4ad677ff2f5800fb9f61de0b9",
+     "pr": 132569,
+     "hours_before": 8.8,
+     "title": "Remove Stookalert integration (#132569)"
+    },
+    {
+     "sha": "ed938ba315794a4e8abe75fb7404011b620f4d74",
+     "pr": 132537,
+     "hours_before": 17.7,
+     "title": "Bump homematicip from 1.1.3 to 1.1.5 (#132537)"
+    },
+    {
+     "sha": "0b7447c562b23dad963321612f29eb9594d0df67",
+     "pr": 132608,
+     "hours_before": 17.7,
+     "title": "Bump plugwise to v1.6.2 and adapt (#132608)"
+    },
+    {
+     "sha": "be10d79c75ac569505da8040bbcf60692dd53700",
+     "pr": 132554,
+     "hours_before": 17.8,
+     "title": "Update twentemilieu to 2.2.0 (#132554)"
+    },
+    {
+     "sha": "d166e5fdcc1c58bc2fc08b8076f91d40c885089e",
+     "pr": 132596,
+     "hours_before": 17.8,
+     "title": "Bump nsapi to 3.1.2 (#132596)"
+    },
+    {
+     "sha": "2f0e6a6dc7bb53155ad8f537030bc8aaac33ca03",
+     "pr": 132630,
+     "hours_before": 19.8,
+     "title": "Bump ZHA dependencies (#132630)"
+    },
+    {
+     "sha": "a8713af8b8f226a691754d513fbb6b8906a2228a",
+     "pr": 132540,
+     "hours_before": 42.8,
+     "title": "Bump aiounifi to v81 to fix partitioned cookies on python 3.13 (#132540)"
+    },
+    {
+     "sha": "09908153f8cc31be5dccfb966a33e4750eba2c93",
+     "pr": 132565,
+     "hours_before": 45.9,
+     "title": "Bump uiprotect to 6.7.0 (#132565)"
+    }
+   ],
+   "same_files_total": 13
+  },
+  {
+   "sha": "cc1c5e788f103a4a6ef2648bdbbe02ab0c14220d",
+   "group": "revert",
+   "pr": 168820,
+   "time": 1776884089,
+   "title": "Revert Tuya camera quirk changes (#168820)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a2485960d8331758f8d0d1768e1e5d941cc23c5e",
+     "pr": 168636,
+     "hours_before": 29.7,
+     "title": "Move Tuya listener classes to separate module (#168636)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3c001bd6edda29395b750c4a2da3e2224758a9a8",
+   "group": "revert",
+   "pr": 154561,
+   "time": 1760558854,
+   "title": "Revert \"Expose the entity_id of an entity to LLMs\" (#154561)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e2c281549e360a14cc0035aa49f8444fa3af4a20",
+     "pr": 149428,
+     "hours_before": 0.7,
+     "title": "Expose the entity_id of an entity to LLMs (#149428)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5f98d5a65a7f6e8203fc3c9c1e74c64dbaff01c2",
+   "group": "revert",
+   "pr": 138948,
+   "time": 1740076931,
+   "title": "Revert Python 3.13.2 requirement for now (#138948)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b71d5737a5cf733250f00bd3d93791b0c8547e09",
+     "pr": 138746,
+     "hours_before": 45.1,
+     "title": "Update Home Assistant base image to 2025.02.1 (#138746)"
+    },
+    {
+     "sha": "df5086387272f93087415339466311f2a52d6d71",
+     "pr": 138790,
+     "hours_before": 47.2,
+     "title": "Bump uv to 0.6.1 (#138790)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "957dc96ce350de197aa89b3db4d20c5ce1ffb63f",
+   "group": "revert",
+   "pr": 185535,
+   "time": 1791576333,
+   "title": "Revert \"Resolve integration brand images before brand images\" (#185535)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9ee978436b4db37b161c8f6b2b4bf5bc8fb2fce",
+     "pr": 185001,
+     "hours_before": 24.6,
+     "title": "Add a Marketplace view to the brands integration (#185001)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f138bf2ef8ec84efd00475a414a97af0a7b87974",
+   "group": "revert",
+   "pr": 191698,
+   "time": 1794290950,
+   "title": "Revert \"Remove the door device class from Tessie trunks and charge port\" (#191698)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "48fbaffdd6f561dcfe3203da88b30e6923e463e3",
+     "pr": 191632,
+     "hours_before": 10.7,
+     "title": "Remove the door device class from Tessie trunks and charge port (#191632)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "73cdf7e067b695dab651aca9b1f538b6b8062508",
+   "group": "revert",
+   "pr": 174110,
+   "time": 1781680724,
+   "title": "Revert \"Add pyserial-asyncio and pyserial-asyncio-fast to deprecated packages\" (#174110)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c973bd90b29a1f325485a4ada1b67873e3b9dcfa",
+     "pr": 174013,
+     "hours_before": 12.4,
+     "title": "Add pyserial-asyncio and pyserial-asyncio-fast to deprecated packages (#174013)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b117651ef98b2aad73f99655ef1794b35805429",
+   "group": "revert",
+   "pr": 179496,
+   "time": 1787073513,
+   "title": "Revert \"Add Entity.async_get_recent_context helper\" (#179496)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3e085fb5105464eb127b0a5cc048dde8c533c4e4",
+     "pr": 178425,
+     "hours_before": 1.8,
+     "title": "Add Entity.async_get_recent_context helper (#178425)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "181a3d142e2c5f8a228d59b72dae928ec7492dfe",
+   "group": "revert",
+   "pr": 145739,
+   "time": 1748374611,
+   "title": "Revert \"squeezebox Better result for testing (#144622)\" (#145739)",
+   "files": 2,
+   "target": "987af8f7df2d027b27f69d49203bac57972703db",
+   "same_files": [
+    {
+     "sha": "987af8f7df2d027b27f69d49203bac57972703db",
+     "pr": 144622,
+     "hours_before": 24.3,
+     "title": "squeezebox Better result for testing (#144622)"
+    },
+    {
+     "sha": "8623d96deb5cf275eff0556a3dff21063dde4392",
+     "pr": 141055,
+     "hours_before": 27.9,
+     "title": "Squeezebox add alarms support - switch platform.  Part 1 (#141055)"
+    },
+    {
+     "sha": "c7745e0d0290c09d9e1e1cdd81d0e223caa7c85b",
+     "pr": 143261,
+     "hours_before": 30.6,
+     "title": "Add support for SEARCH_MEDIA feature (#143261)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "dca3583cbf40d78598073afea0b59d3835eadcdf",
+   "group": "revert",
+   "pr": 187624,
+   "time": 1792542193,
+   "title": "Revert \"Add flow_step decorator to infer step_id in data entry flow results\" (#187624)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "173445431493df2c912aca087ac8131693665f98",
+     "pr": 187460,
+     "hours_before": 14.2,
+     "title": "Revert \"Add conditional field visibility to config and options flows\" (#187460)"
+    },
+    {
+     "sha": "0585383b616bbae03787059c1f10c3aa17df656b",
+     "pr": 176703,
+     "hours_before": 14.8,
+     "title": "Add conditional field visibility to config and options flows (#176703)"
+    },
+    {
+     "sha": "7f18b3eb6ae0f264c8c4594f80820d28256bfb8b",
+     "pr": 187271,
+     "hours_before": 33.0,
+     "title": "Remove compatibility re-exports for pytest-home-assistant (#187271)"
+    },
+    {
+     "sha": "32d01ab27c56222c32fefd8c37b3efc8877cc4f5",
+     "pr": 186952,
+     "hours_before": 45.7,
+     "title": "Update ruff (#186952)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "3500f0a195a98e622712080e258a5cf46cd5ad53",
+   "group": "revert",
+   "pr": 168717,
+   "time": 1776788362,
+   "title": "Revert \"Add Broadlink infrared emitter support to native infrared platform\" (#168717)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af01b41e5239988771700f31018190f0d2ea5a69",
+     "pr": 168667,
+     "hours_before": 2.1,
+     "title": "Update infrared-protocols to 2.0.0 (#168667)"
+    },
+    {
+     "sha": "746846fa74d4fc8ae08d95ae76202dcaee9c3335",
+     "pr": 168385,
+     "hours_before": 45.4,
+     "title": "Add Broadlink infrared emitter support to native infrared platform (#168385)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "329b2c840d836a9576b5091be8727f6c7aee390d",
+   "group": "revert",
+   "pr": 160821,
+   "time": 1768313357,
+   "title": "Revert back to microVAD (#160821)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5f396332df875f1402c21bf348915b168ec4bfe1",
+     "pr": 160813,
+     "hours_before": 4.8,
+     "title": "Update xknx to 3.14.0 (#160813)"
+    },
+    {
+     "sha": "56e638e1702f03963903301191cb97561daa8bd6",
+     "pr": 160834,
+     "hours_before": 4.9,
+     "title": "accept leading zeros in sms_code for fressnapf_tracker (#160834)"
+    },
+    {
+     "sha": "51701cab7c9505fd6530be9af9a2dd619dbed4d1",
+     "pr": 160822,
+     "hours_before": 10.8,
+     "title": "Bump opower to 0.16.2 (#160822)"
+    },
+    {
+     "sha": "010e1f2d0dfb56e2cd8da3c3f9bd5e0d770575ed",
+     "pr": 160816,
+     "hours_before": 16.0,
+     "title": "Bump uiprotect to 8.1.1 (#160816)"
+    },
+    {
+     "sha": "90a28c95c894d6cc68b685c2e6fe68ec63881a75",
+     "pr": 160800,
+     "hours_before": 18.8,
+     "title": "Bump python-pooldose to 0.8.2 (#160800)"
+    },
+    {
+     "sha": "742230c7be5be780c7a5dc06b8e4ae8097a9320b",
+     "pr": 160788,
+     "hours_before": 19.3,
+     "title": "Bump hass-nabucasa from 1.8.0 to 1.9.0 (#160788)"
+    },
+    {
+     "sha": "0163a4d2893db51faabe7234989f8cdf1562fdd8",
+     "pr": 160775,
+     "hours_before": 23.4,
+     "title": "Bump hass-nabucasa from 1.7.0 to 1.8.0 (#160775)"
+    },
+    {
+     "sha": "6c1bf31a3cf0bdbddca64f2e15d93d76180b7c3d",
+     "pr": 160676,
+     "hours_before": 23.4,
+     "title": "Bump python-bsblan to version 4.1.0 (#160676)"
+    },
+    {
+     "sha": "798990fadcc79a54fd38e8ac3a08924e6bf743a6",
+     "pr": 160742,
+     "hours_before": 23.6,
+     "title": "Bump vallox-websocket-api to 6.0.0 (#160742)"
+    },
+    {
+     "sha": "7b9a5f897cb558a79ac68d8280d84af5a900cc9b",
+     "pr": 160736,
+     "hours_before": 28.2,
+     "title": "Bump python-homewizard-energy to 10.0.1 (#160736)"
+    },
+    {
+     "sha": "e5851b79203c19b7893edeae82dfbec7b9295606",
+     "pr": 160644,
+     "hours_before": 28.3,
+     "title": "Update frontend to 20260107.1 (#160644)"
+    },
+    {
+     "sha": "7f4063f91ec45647845221023c2b2c8e2541438a",
+     "pr": 160707,
+     "hours_before": 44.6,
+     "title": "Bump aiodns to 4.0.0 (#160707)"
+    }
+   ],
+   "same_files_total": 13
+  },
+  {
+   "sha": "933b15ce36dd5c39796f85619137fe53b6e6fedf",
+   "group": "revert",
+   "pr": 153777,
+   "time": 1759694704,
+   "title": "Revert \"AGENTS.md\" (#153777)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b2a2868afde601856d63c9b9d8f99c434c88dad0",
+     "pr": 153680,
+     "hours_before": 6.2,
+     "title": "AGENTS.md (#153680)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

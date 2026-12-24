@@ -1,0 +1,385 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "temporalio/temporal",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "a1d8c7249e8d4097d8903129fbb1f7432eb6773e",
+   "merge": "d3f19af9c1a50964fc61163335da28ec767a5e3f",
+   "pr": 8681,
+   "kind": "squash",
+   "base": "bcf3280180486010b7113050f391115ca6a1438a",
+   "head": "0f9a8387b5868e289d4c0fbea7909935c1b4f5a9",
+   "merge_base": "13ecbf7ceb6536ef3630001265465ca11d4591bb",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 450,
+   "findings": [
+    {
+     "path": "service/history/api/queryworkflow/api.go",
+     "kind": "both-edited",
+     "symbol": "Invoke",
+     "side": null,
+     "message": "both sides edited `Invoke`; the combined change was never seen by either side, review it",
+     "line": 33
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "3e01afd894bf1aa75c9d8ce2d8102364a0ea5158",
+   "merge": "0526ccbe85dd82f6018feb43350fbbe99ebf4c8b",
+   "pr": 10770,
+   "kind": "squash",
+   "base": "d07ba43d3ff9bf1941780e1f41faafc4a9f06190",
+   "head": "daa5a3137e6ca788a43c3f0a004fa4ea427b3fe8",
+   "merge_base": "0319516d4674cb2c7d392067af93b1b464ac92bd",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 522,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "899a0fbdb644c4c11d0dffa7bbd16433c59fef68",
+   "merge": "5ab79219a40dd2974767e104f57c78dfe7918354",
+   "pr": 8618,
+   "kind": "squash",
+   "base": "2cb8b30d2af0748bef85b61985af2da7a0d102f2",
+   "head": "c6c532c882bb6804de3299c6f7cf1276fbd1d971",
+   "merge_base": "d9d2f62bed13f61c421168c9967b222244e29f46",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 659,
+   "findings": [
+    {
+     "path": "chasm/lib/callback/executors_test.go",
+     "kind": "both-edited",
+     "symbol": "TestExecuteInvocationTaskChasm_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 355
+    },
+    {
+     "path": "chasm/lib/callback/executors_test.go",
+     "kind": "both-edited",
+     "symbol": "TestExecuteInvocationTaskNexus_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestExecuteInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 73
+    },
+    {
+     "path": "common/namespace/nsregistry/registry.go",
+     "kind": "both-edited",
+     "symbol": "registry.refreshNamespaces",
+     "side": null,
+     "message": "both sides edited `registry.refreshNamespaces`; the combined change was never seen by either side, review it",
+     "line": 174
+    },
+    {
+     "path": "components/callbacks/executors_test.go",
+     "kind": "both-edited",
+     "symbol": "TestProcessInvocationTaskChasm_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestProcessInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 298
+    },
+    {
+     "path": "components/callbacks/executors_test.go",
+     "kind": "both-edited",
+     "symbol": "TestProcessInvocationTaskNexus_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestProcessInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 69
+    },
+    {
+     "path": "service/worker/migration/activities_test.go",
+     "kind": "both-edited",
+     "symbol": "activitiesSuite.Test_verifyReplicationTasksSkipRetention",
+     "side": null,
+     "message": "both sides edited `activitiesSuite.Test_verifyReplicationTasksSkipRetention`; the combined change was never seen by either side, review it",
+     "line": 631
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "baa033892586df799bb48ceb03d947ac87c35a13",
+   "merge": "adf694f823cfedb05d78fb955df92f5ac9c5a48c",
+   "pr": 11623,
+   "kind": "squash",
+   "base": "19634d38e62b344a141fd75fe5645d9ed5b91c14",
+   "head": "05438bd0c769e159e9aeb3d033023fa3371f126f",
+   "merge_base": "9eadc90f60fd02fa2ee688bf5b29919b7fbb0dda",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 55,
+   "findings": [
+    {
+     "path": "tests/gethistory_test.go",
+     "kind": "arity-mismatch",
+     "symbol": "RegisterNamespace",
+     "side": "theirs",
+     "message": "theirs changed `RegisterNamespace` to take 6 arguments, but ours added 2 calls with 5 arguments that the merge kept",
+     "line": 803
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "280a0349228c432c892824069c9ddbb33b6086da",
+   "merge": "ed67aadf612b42d50347bb0bf3ec397229046984",
+   "pr": 10435,
+   "kind": "squash",
+   "base": "cde1c694c0dd8703cd005ebcdfaae9dd75afe483",
+   "head": "f2648b3c050098a6436c5e4990c60db2e13c95e1",
+   "merge_base": "c2c4bc1928c3606ebad477ae6c0bf3728115ef42",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "3277748d4bd690ecca329b82b6fb88b9292320e2",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "79666df482858aad8f65a64960427bc496f842d6",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "633096acc15cbaeb6f4d450a191717ed3837afb0",
+   "status": "ok",
+   "exit": 0,
+   "files": 905,
+   "findings": [
+    {
+     "path": "common/rpc/interceptor/logtags/workflow_service_server_gen.go",
+     "kind": "both-edited",
+     "symbol": "WorkflowTags.extractFromWorkflowServiceServerMessage",
+     "side": null,
+     "message": "both sides edited `WorkflowTags.extractFromWorkflowServiceServerMessage`; the combined change was never seen by either side, review it",
+     "line": 10
+    },
+    {
+     "path": "common/rpc/interceptor/redirection_test.go",
+     "kind": "both-edited",
+     "symbol": "redirectionInterceptorSuite.TestGlobalAPI",
+     "side": null,
+     "message": "both sides edited `redirectionInterceptorSuite.TestGlobalAPI`; the combined change was never seen by either side, review it",
+     "line": 101
+    },
+    {
+     "path": "service/history/configs/config.go",
+     "kind": "both-edited",
+     "symbol": "NewConfig",
+     "side": null,
+     "message": "both sides edited `NewConfig`; the combined change was never seen by either side, review it",
+     "line": 431
+    },
+    {
+     "path": "service/history/workflow/mutable_state_impl.go",
+     "kind": "both-edited",
+     "symbol": "NewMutableState",
+     "side": null,
+     "message": "both sides edited `NewMutableState`; the combined change was never seen by either side, review it",
+     "line": 287
+    }
+   ],
+   "conflicts": [
+    "chasm/context.go",
+    "chasm/context_mock.go",
+    "chasm/lib/nexusoperation/cancellation.go",
+    "chasm/lib/nexusoperation/config.go",
+    "chasm/lib/nexusoperation/frontend.go",
+    "chasm/lib/nexusoperation/fx.go",
+    "chasm/lib/nexusoperation/gen/nexusoperationpb/v1/operation.pb.go",
+    "chasm/lib/nexusoperation/gen/nexusoperationpb/v1/tasks.pb.go",
+    "chasm/lib/nexusoperation/library.go",
+    "chasm/lib/nexusoperation/operation.go",
+    "chasm/lib/nexusoperation/operation_executors.go",
+    "chasm/lib/nexusoperation/operation_statemachine.go",
+    "chasm/lib/nexusoperation/operation_statemachine_test.go",
+    "chasm/lib/nexusoperation/proto/v1/operation.proto",
+    "chasm/lib/nexusoperation/proto/v1/tasks.proto",
+    "chasm/lib/nexusoperation/workflow/commands.go",
+    "chasm/lib/nexusoperation/workflow/commands_test.go",
+    "chasm/lib/nexusoperation/workflow/fx.go",
+    "chasm/lib/workflow/workflow.go",
+    "chasm/node_backend_mock.go",
+    "common/api/metadata.go",
+    "common/rpc/interceptor/redirection.go",
+    "components/nexusoperations/workflow/commands.go",
+    "components/nexusoperations/workflow/commands_test.go",
+    "go.mod",
+    "service/frontend/configs/quotas.go",
+    "service/frontend/configs/quotas_test.go",
+    "service/frontend/fx.go",
+    "service/frontend/workflow_handler.go",
+    "service/frontend/workflow_handler_test.go",
+    "service/history/api/respondworkflowtaskcompleted/api.go",
+    "service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler.go",
+    "service/history/api/respondworkflowtaskcompleted/workflow_task_completed_handler_test.go",
+    "service/history/history_engine.go",
+    "service/history/history_engine_factory.go",
+    "service/history/shard/context_factory.go",
+    "service/history/shard/context_impl.go",
+    "service/history/workflow/command_handler.go"
+   ]
+  },
+  {
+   "merge": "fdba2677847aba90002375b540198f31f31dc014",
+   "status": "ok",
+   "exit": 0,
+   "files": 250,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "720505d527d06ff65aaa3758dde2bf6c58cc32cd",
+   "status": "ok",
+   "exit": 0,
+   "files": 73,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cdf09db14f9ad524ea377065aa75a71b19d4f2d7",
+   "status": "ok",
+   "exit": 0,
+   "files": 170,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a370f4dced0c128d5e155a905bc923543a708e18",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "daaccbcb4e558a94c9c30b6bfc8a32ec4f056b99",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9fcb27b76e4882e8ec5ebc1bfeff38ff17533482",
+   "status": "ok",
+   "exit": 0,
+   "files": 229,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4b5c135304d8368041b03fc712b17701fc16bcf5",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bfb7f63405d104ede2d2008fd524c83a928a038a",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b3ebf71b8a9feb896127df5c386fdea7efa0152a",
+   "status": "ok",
+   "exit": 0,
+   "files": 43,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3aec1dcef0c08a19868983c97f577eeeec3083fc",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "11c46ab9701204271a0a9e529cf6056801e1af3c",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3dafaf9d3218ce2dc3770ba48de01b788648436a",
+   "status": "ok",
+   "exit": 0,
+   "files": 202,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d175a77c544d3a2480d45ed8599df0f3f069ba54",
+   "status": "ok",
+   "exit": 0,
+   "files": 24,
+   "findings": [],
+   "conflicts": [
+    "chasm/lib/nexusoperation/validator_test.go"
+   ]
+  },
+  {
+   "merge": "92a8402adae63c692e1535f76394f3d78a3773cc",
+   "status": "ok",
+   "exit": 0,
+   "files": 361,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a5dde092b6d775022afe731950c8586163fd6516",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8fc8eedb3cf02dce19ab6b3d97734bfbdc0a6683",
+   "status": "ok",
+   "exit": 0,
+   "files": 173,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bed7fb1bd79108f5f47ef91c839576bd61183df6",
+   "status": "ok",
+   "exit": 0,
+   "files": 205,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

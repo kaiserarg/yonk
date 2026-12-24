@@ -598,6 +598,64 @@ mod non_utf8 {
         assert_eq!(files(&v), [("caf\u{fffd}.ts", "deleted", vec![])], "{v}");
     }
 
+    /// Two of them print the same, and each still gets its own line.
+    #[test]
+    fn status_lists_every_deleted_file_staged_or_not() {
+        let r = Repo::new("bytes-deleted-all");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.write_bytes(b"caf\xea.ts", PY);
+        r.write_bytes(b"d\xff/in.ts", GO);
+        r.write_bytes(b"gone\xe9.txt", "bye\n");
+        r.commit("bytes");
+        for staged in [&b"caf\xea.ts"[..], b"d\xff/in.ts"] {
+            std::fs::remove_file(r.at(staged)).unwrap();
+        }
+        r.git(&["add", "-A"]);
+        for unstaged in [&b"caf\xe9.ts"[..], b"gone\xe9.txt"] {
+            std::fs::remove_file(r.at(unstaged)).unwrap();
+        }
+
+        let v = r.json();
+        let mut got: Vec<_> = v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["path"].as_str().unwrap(),
+                    f["status"].as_str().unwrap(),
+                    f["staged"].as_bool().unwrap(),
+                    f["unstaged"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("caf\u{fffd}.ts", "deleted", false, true),
+                ("caf\u{fffd}.ts", "deleted", true, false),
+                ("d\u{fffd}/in.ts", "deleted", true, false),
+                ("gone\u{fffd}.txt", "deleted", false, true),
+            ],
+            "{v}"
+        );
+
+        let out = r.yonk(&["status"]);
+        let mut lines = out.lines();
+        assert!(lines.next().unwrap().ends_with(": 4 changed"), "{out}");
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            [
+                "D caf\u{fffd}.ts",
+                "D caf\u{fffd}.ts",
+                "D d\u{fffd}/in.ts",
+                "D gone\u{fffd}.txt",
+            ],
+            "{out}"
+        );
+    }
+
     #[test]
     fn status_keeps_files_that_print_the_same_apart() {
         let r = Repo::new("bytes-same");

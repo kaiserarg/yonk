@@ -1,0 +1,146 @@
+# One entry per finding on the sample merges, judged by hand from the code. For both-edited:
+# right means the two edits affect each other enough to be worth a look.
+
+[[finding]]
+repo = "temporalio/temporal"
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+index = 0
+kind = "both-edited"
+symbol = "WorkflowTags.extractFromWorkflowServiceServerMessage"
+verdict = "wrong"
+reason = "generated code; both sides added the same cases"
+
+[[finding]]
+repo = "temporalio/temporal"
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+index = 1
+kind = "both-edited"
+symbol = "redirectionInterceptorSuite.TestGlobalAPI"
+verdict = "wrong"
+reason = "both sides added entries to one list"
+
+[[finding]]
+repo = "temporalio/temporal"
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+index = 2
+kind = "both-edited"
+symbol = "NewConfig"
+verdict = "wrong"
+reason = "each side added its own settings"
+
+[[finding]]
+repo = "temporalio/temporal"
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+index = 3
+kind = "both-edited"
+symbol = "NewMutableState"
+verdict = "wrong"
+reason = "both sides added the same field; the other edits are apart from it"
+
+[[finding]]
+repo = "microsoft/vscode"
+merge = "7d32bacb97889f20a3c1b3887341e8ffeea4595f"
+index = 0
+kind = "broken-reference"
+symbol = "saved"
+verdict = "wrong"
+reason = "saved is a local constant declared a line above its uses; what was deleted is a field in a build script"
+
+[[finding]]
+repo = "kubernetes/kubernetes"
+merge = "b9e0f9d10ae94665d6fc1817f7310672a905ffd0"
+index = 0
+kind = "both-edited"
+symbol = "_"
+verdict = "wrong"
+reason = "one side added test cases, the other moved a repeated step into a helper"
+
+[[finding]]
+repo = "kubernetes/kubernetes"
+merge = "59d65dad343a451ff1109b040d333c9e3bc41ee6"
+index = 0
+kind = "both-edited"
+symbol = "TestGarbageCollectorSync"
+verdict = "wrong"
+reason = "one side wrapped the client, the other waits for goroutines"
+
+[[finding]]
+repo = "kubernetes/kubernetes"
+merge = "aad87f2ee9761326850347f29c034c451117737d"
+index = 0
+kind = "broken-reference"
+symbol = "Logf"
+verdict = "wrong"
+reason = "t.Logf is a method of testing.T; what was deleted is a struct field of that name in another package"
+
+[[finding]]
+repo = "kubernetes/kubernetes"
+merge = "289ca7eb1ce062133121cb10a70e014394c99dd6"
+index = 0
+kind = "both-edited"
+symbol = "TestAddAllEventHandlers"
+verdict = "wrong"
+reason = "one side changed expected types, the other how informers start"
+
+[[finding]]
+repo = "kubernetes/kubernetes"
+merge = "289ca7eb1ce062133121cb10a70e014394c99dd6"
+index = 1
+kind = "both-edited"
+symbol = "newTestDRAManager"
+verdict = "right"
+reason = "one side added an informer, the other changed how informers start; whether the new one starts deserves a look"
+
+[[finding]]
+repo = "backstage/backstage"
+merge = "4e581a66e58621a7f24dc05e98b93c1df0454da3"
+index = 0
+kind = "both-edited"
+symbol = "scaffolderTranslationRef"
+verdict = "wrong"
+reason = "each side added its own text key"
+
+[[finding]]
+repo = "mlflow/mlflow"
+merge = "1df2a4ed82b4763fb4c30e187763906fda5d254d"
+index = 0
+kind = "both-edited"
+symbol = "ChatAgentToolNode._parse_input"
+verdict = "wrong"
+reason = "one side renamed a call, the other only edited a comment"
+
+[[finding]]
+repo = "mlflow/mlflow"
+merge = "fd4399f1fc7077581b0d9f3bbc3380deb956fab2"
+index = 0
+kind = "both-edited"
+symbol = "spark_udf"
+verdict = "wrong"
+reason = "one side only edited the documentation text"
+
+[[finding]]
+repo = "mlflow/mlflow"
+merge = "79b4b08625a72db3a667b7d3cb8df9ec79a8022f"
+index = 0
+kind = "both-edited"
+symbol = "useEditEndpointForm"
+verdict = "right"
+reason = "both sides changed how the form handles the experiment; the combination deserves a look"
+
+[[finding]]
+repo = "mlflow/mlflow"
+merge = "2b786ceee473e8c6a9fd8920b66090941beec449"
+index = 0
+kind = "both-edited"
+symbol = "config"
+verdict = "wrong"
+reason = "each side edited its own redirect entries"
+
+[[finding]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+merge = "ab8022a4ba6bfa32e4ed0681c15b86dd5a86e3ad"
+index = 0
+kind = "broken-reference"
+symbol = "Errorf"
+verdict = "wrong"
+reason = "the file still imports fmt and calls fmt.Errorf; what was deleted is a test double's own method of that name"

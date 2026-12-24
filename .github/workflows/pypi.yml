@@ -16,8 +16,10 @@ name: PyPI
 # (pending) trusted publisher for the project `yonk-core` with owner
 # `kaiserarg`, repository `yonk`, workflow `pypi.yml` and environment `pypi`;
 # and create the `pypi` environment in the repository settings (Settings >
-# Environments; add required reviewers there if wanted). Until then the
-# publish job fails and nothing is uploaded; the builds still run.
+# Environments; add required reviewers there if wanted). Then set the
+# repository variable PYPI_TRUSTED_PUBLISHER to `true` (Settings > Secrets and
+# variables > Actions > Variables). Until it is set the publish job is skipped
+# and nothing is uploaded; the builds still run.
 #
 # This is its own workflow, not a job in release.yml, so it stays out of that
 # file's way. It does not wait for the GitHub Release.
@@ -159,8 +161,8 @@ jobs:
   publish:
     name: publish yonk-core to PyPI
     needs: [check-version, wheels, sdist]
-    # Stable tags only.
-    if: needs.check-version.outputs.prerelease == 'false'
+    # Stable tags only, and only once the one-time setup above is done.
+    if: needs.check-version.outputs.prerelease == 'false' && vars.PYPI_TRUSTED_PUBLISHER == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi

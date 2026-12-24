@@ -4,8 +4,7 @@ name: fuzz
 # for a short while on stable from the committed seeds. The main workspace
 # never builds it (`cargo test --workspace` must not need libFuzzer), so
 # without this job a core API change could break the target unnoticed.
-# CI (ci.yml) calls this workflow as its `fuzz` job, so it runs on every push,
-# pull request and dispatched run (swarm PRs) and gates merges. It can also be
+# CI (ci.yml) calls this workflow as its `fuzz` job on every push to main. It can also be
 # started on its own from the Actions tab, with a longer run time, and runs
 # nightly for 15 minutes per target (free on the public repo's runners; skipped in private).
 # Recipes and background: fuzz/README.md.
