@@ -639,6 +639,78 @@ fn a_default_import_that_was_already_broken_is_silent() {
     );
 }
 
+/// The using side changes how `K` is exported, and the import with it, but the
+/// `new K()` was in base.
+#[test]
+fn a_new_that_only_follows_a_changed_export_is_silent() {
+    let class = |export: &str, modifier: &str| {
+        format!("{export}class K {{\n  a = 1;\n  b = 2;\n  {modifier}constructor() {{}}\n}}\n")
+    };
+    for (name, before, after, old_use, new_use) in [
+        ("named to default", "export ", "export default ", USE, DEFAULT_USE),
+        ("default to named", "export default ", "export ", DEFAULT_USE, USE),
+        ("the export was missing", "", "export ", USE, USE),
+    ] {
+        assert_silent(
+            name,
+            &[
+                [
+                    "k.ts",
+                    &class(before, ""),
+                    &class(before, "private "),
+                    &class(after, ""),
+                    &class(after, "private "),
+                ],
+                used("b.ts", old_use, new_use),
+            ],
+        );
+        // The same change beside a `new` that is new.
+        let more = format!("{new_use}export const l = new K();\n");
+        let files = [
+            [
+                "k.ts",
+                &class(before, ""),
+                &class(before, "private "),
+                &class(after, ""),
+                &class(after, "private "),
+            ],
+            used("b.ts", old_use, &more),
+        ];
+        for (side, by, other) in SIDES {
+            let found = findings(name, &files, side);
+            assert_eq!(found.len(), 1, "{name}, {side:?}: {found:#?}");
+            assert_eq!(
+                found[0].message,
+                format!("{by} made the constructor of `K` private, but {other} added `new K()`"),
+            );
+        }
+    }
+}
+
+/// The using side stops exporting `K` and moves the `new K()` beside it.
+#[test]
+fn a_new_that_moves_to_the_class_as_its_export_goes_is_silent() {
+    let class = |export: &str, modifier: &str, rest: &str| {
+        format!("{export}class K {{\n  a = 1;\n  b = 2;\n  {modifier}constructor() {{}}\n}}\n{rest}")
+    };
+    let moved = "\nexport const k = new K();\n";
+    for (export, user) in [("export ", USE), ("export default ", DEFAULT_USE)] {
+        assert_silent(
+            export,
+            &[
+                [
+                    "k.ts",
+                    &class(export, "", ""),
+                    &class(export, "private ", ""),
+                    &class("", "", moved),
+                    &class("", "private ", moved),
+                ],
+                used("b.ts", user, "export const b = 1;\n"),
+            ],
+        );
+    }
+}
+
 /// A file that turns off type errors but has nothing to do with the class.
 #[test]
 fn an_unrelated_silenced_file_hides_nothing() {

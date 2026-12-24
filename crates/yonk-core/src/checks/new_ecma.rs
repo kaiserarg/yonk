@@ -170,12 +170,13 @@ fn is_private(member: Node, src: &str) -> bool {
     found
 }
 
-/// How the declaring file exports the class.
+/// How each version of the declaring file exports the class. A side can turn a
+/// named export into the default, or move the default to another class.
 struct Exported {
-    /// Under its own name, in the merge.
-    named: bool,
-    /// As the default, in each version: a side can move the default from one
-    /// class to another, and an import then means another class.
+    /// Under its own name. In base and on the closing side also if only the
+    /// merge does: a `new` counted there can only prevent a finding.
+    named: [bool; 4],
+    /// As the default.
     default: [bool; 4],
 }
 
@@ -198,14 +199,18 @@ impl Target<'_, '_> {
             return None;
         }
         let mut exported = Exported {
-            named: exports(&*f.tree(MERGED)?, f.src[MERGED], self.name),
+            named: [false; 4],
             default: [false; 4],
         };
-        for (v, default) in exported.default.iter_mut().enumerate() {
-            *default =
-                mentions(f.src[v], "default") && exports_default(&*f.tree(v)?, f.src[v], self.name);
+        for v in 0..4 {
+            let (tree, src) = (&*f.tree(v)?, f.src[v]);
+            exported.named[v] = exports(tree, src, self.name);
+            exported.default[v] = mentions(src, "default") && exports_default(tree, src, self.name);
         }
-        let importable = exported.named || exported.default.contains(&true);
+        for v in [BASE, x] {
+            exported.named[v] |= exported.named[MERGED];
+        }
+        let importable = exported.named.contains(&true) || exported.default.contains(&true);
         // Over all files, so that a use which only moved is not a new one.
         let (mut before, mut after) = (0, 0);
         let mut found = Vec::new();
@@ -277,7 +282,7 @@ impl Target<'_, '_> {
     fn uses(&self, i: usize, v: usize, closed: State, exported: &Exported) -> Option<usize> {
         let f = self.files.get(i)?;
         let src = f.src[v];
-        let default = exported.default[v];
+        let (named, default) = (exported.named[v], exported.default[v]);
         let named_here = mentions(src, self.name);
         if !is_typed(f.lang) || !(named_here || (default && mentions(src, "new"))) {
             return Some(0);
@@ -296,7 +301,7 @@ impl Target<'_, '_> {
             return count_new(tree, src, self.name, true, closed);
         }
         let mut count = 0;
-        for (local, source) in imports(tree, src, self.name, exported.named, default) {
+        for (local, source) in imports(tree, src, self.name, named, default) {
             if self.is_home(f.path, source) {
                 if silenced {
                     return None;
