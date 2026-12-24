@@ -2,14 +2,17 @@
 //! [`Backend`] that builds candidates with the yonk merge driver, tests them
 //! in a throwaway worktree and lands them by compare-and-swap.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::engine::{Backend, Build, Entry, Touch, Verdict};
 use super::error::{bail, Context, Result};
+use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
+use crate::{merge, packet, test_output};
 
 /// Identity for the commits the queue writes (state and merge commits), so
 /// it works on CI runners with no git identity configured.
@@ -205,13 +208,16 @@ fn temp_path(what: &str) -> PathBuf {
 
 /// Run `cmd` for at most `limit`: `None` if it took longer and was killed,
 /// with every process in its group. Without a limit it stays in our own
-/// process group, so Ctrl-C reaches it.
-fn run_limited(cmd: &mut Command, limit: Option<Duration>) -> std::io::Result<Option<ExitStatus>> {
-    let Some(limit) = limit else {
-        return cmd.status().map(Some);
-    };
+/// process group, so Ctrl-C reaches it. `tick` is called while it runs.
+fn run_limited(
+    cmd: &mut Command,
+    limit: Option<Duration>,
+    mut tick: impl FnMut(),
+) -> std::io::Result<Option<ExitStatus>> {
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    if limit.is_some() {
+        std::os::unix::process::CommandExt::process_group(cmd, 0);
+    }
     let mut child = cmd.spawn()?;
     // Not `start + limit`: that panics on a huge limit.
     let start = Instant::now();
@@ -224,13 +230,127 @@ fn run_limited(cmd: &mut Command, limit: Option<Duration>) -> std::io::Result<Op
                 return Err(e);
             }
         }
-        let left = limit.saturating_sub(start.elapsed());
-        if left.is_zero() {
-            kill_group(&mut child);
-            return Ok(None);
+        tick();
+        let mut pause = Duration::from_millis(20);
+        if let Some(limit) = limit {
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                kill_group(&mut child);
+                return Ok(None);
+            }
+            pause = pause.min(left);
         }
-        std::thread::sleep(left.min(Duration::from_millis(20)));
+        std::thread::sleep(pause);
     }
+}
+
+/// The most of a test log that is searched for failing tests, from its end.
+const LOG_READ: u64 = 64 * 1024 * 1024;
+/// The most of it that is shown at a time while the tests run, so that a
+/// command that never stops printing still meets its time limit.
+const LOG_ECHO: u64 = 1024 * 1024;
+
+/// The output of a test command: a file outside its worktree, removed on drop.
+/// Not a pipe: a background process that outlives the tests would hold it open
+/// and hang the reader.
+struct TestLog {
+    path: PathBuf,
+    /// Reads what was not shown yet.
+    unseen: File,
+}
+
+impl TestLog {
+    /// The log, and the handles for the command's stdout and stderr.
+    fn create() -> std::io::Result<(TestLog, File, File)> {
+        let path = temp_path("log");
+        let mut options = File::options();
+        options.append(true).create_new(true);
+        // Tests may print secrets.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let out = options.open(&path)?;
+        let opened = File::open(&path).and_then(|unseen| Ok((unseen, out.try_clone()?)));
+        match opened {
+            Ok((unseen, err)) => Ok((TestLog { path, unseen }, out, err)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                Err(e)
+            }
+        }
+    }
+
+    /// Copy at most `max` new bytes to our stderr. Only for people to watch,
+    /// so errors don't matter.
+    fn echo(&mut self, max: u64) {
+        let _ = std::io::copy(&mut (&mut self.unseen).take(max), &mut std::io::stderr());
+    }
+
+    /// Show the rest. What a surviving process prints from now on is left out.
+    fn finish(&mut self) {
+        let end = self.unseen.metadata().map_or(0, |m| m.len());
+        let at = self.unseen.stream_position().unwrap_or(end);
+        self.echo(end.saturating_sub(at));
+    }
+
+    /// The end of the log, from the start of a line.
+    fn text(&self) -> Option<String> {
+        let mut file = File::open(&self.path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let skipped = len.saturating_sub(LOG_READ);
+        file.seek(SeekFrom::Start(skipped)).ok()?;
+        let mut bytes = Vec::new();
+        file.take(LOG_READ).read_to_end(&mut bytes).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        Some(match text.split_once('\n') {
+            Some((_, rest)) if skipped > 0 => rest.to_string(),
+            _ => text.into_owned(),
+        })
+    }
+}
+
+impl Drop for TestLog {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// What the log of a failed test run says.
+fn log_report(stage: Stage, log: Option<&str>) -> Report {
+    let mut report = Report::new(stage);
+    let Some(log) = log else { return report };
+    let plain = strip_colors(log);
+    let lines: Vec<&str> = plain.lines().collect();
+    if let Some(found) = test_output::recognize(&lines, 3) {
+        for test in &found.failures {
+            report.add_test(&test.name, &test.lines.join("\n"));
+        }
+    }
+    report.set_log(log);
+    report
+}
+
+/// `text` without its well-formed color (`ESC[...m`) and erase (`ESC[...K`)
+/// codes, for the recognizers. Anything else stays for [`Report`] to clean: a
+/// greedier strip could eat the first letter of a secret, which hides it.
+fn strip_colors(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("\x1b[") {
+        out.push_str(before);
+        let args = after
+            .bytes()
+            .take_while(|b| b.is_ascii_digit() || matches!(b, b';' | b':'))
+            .count();
+        rest = match after.as_bytes().get(args) {
+            Some(b'm' | b'K') => &after[args + 1..],
+            _ => {
+                out.push_str("\x1b[");
+                after
+            }
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Kill `child`, the leader of its process group, and the whole group.
@@ -305,7 +425,11 @@ impl GitBackend<'_> {
 
     /// Merge `theirs` into `ours` with yonk as the merge driver, without a
     /// worktree: `Ok(Ok(tree))`, or `Ok(Err(paths))` when it conflicts.
-    fn merge_tree(&self, ours: &str, theirs: &str) -> Result<std::result::Result<String, String>> {
+    fn merge_tree(
+        &self,
+        ours: &str,
+        theirs: &str,
+    ) -> Result<std::result::Result<String, Vec<String>>> {
         let attrs = temp_path("attrs");
         std::fs::write(&attrs, "* merge=yonk\n").context("writing a temp attributes file")?;
         let driver = format!(
@@ -341,9 +465,12 @@ impl GitBackend<'_> {
         match out.status.code() {
             Some(0) => Ok(Ok(tree)),
             Some(1) => {
-                let mut files: Vec<&str> = lines.take_while(|l| !l.is_empty()).collect();
+                let mut files: Vec<String> = lines
+                    .take_while(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect();
                 files.dedup();
-                Ok(Err(files.join(", ")))
+                Ok(Err(files))
             }
             _ => bail!(
                 "git merge-tree failed: {}",
@@ -373,7 +500,7 @@ impl GitBackend<'_> {
             if let Some(check) = &self.strict_check {
                 if let Some(reason) = check(&self.git.repo, tip, &e.head)? {
                     return reject(match self.clashing_pr(check, tip, &e.head, &reason) {
-                        Some(pr) => format!("{reason} (clashes with PR #{pr})"),
+                        Some(pr) => clash_reason(&reason, pr),
                         None => reason,
                     });
                 }
@@ -388,8 +515,12 @@ impl GitBackend<'_> {
             let tree = match self.merge_tree(&cur, &e.head)? {
                 Ok(tree) => tree,
                 Err(files) => {
-                    let reason =
-                        format!("PR #{} conflicts with main + {}: {files}", e.pr, ids(batch));
+                    let reason = format!(
+                        "PR #{} conflicts with main + {}: {}",
+                        e.pr,
+                        ids(batch),
+                        files.join(", ")
+                    );
                     return Ok((Build::Conflict(reason), all, None));
                 }
             };
@@ -461,6 +592,135 @@ impl GitBackend<'_> {
         }
         commits[hi].1.filter(|_| found == reason)
     }
+
+    /// Why `entry` conflicts with `tip`: the first function both changed, and
+    /// the queued PR that landed the other change, as far as they are known.
+    fn explain_conflict(&self, tip: &str, entry: &Entry, reason: &str) -> Report {
+        /// Conflicted files to look for a function in.
+        const FILES: usize = 20;
+        /// Longest `path::function` a report shows whole.
+        const LONGEST: usize = 160;
+
+        let mut report = Report::new(Stage::Conflict);
+        // It names every conflicted file.
+        report.set_log(reason);
+        let Ok(Err(paths)) = self.merge_tree(tip, &entry.head) else {
+            return report;
+        };
+        let Ok(base) = self.git.run(&["merge-base", tip, &entry.head]) else {
+            return report;
+        };
+        let base = base.trim();
+        let named = paths.iter().take(FILES).find_map(|path| {
+            let name = self.conflicted_entity(base, tip, &entry.head, path)?;
+            Some((path, name))
+        });
+        let (path, name) = match (&named, &paths[..]) {
+            (Some((path, name)), _) => (*path, Some(name.as_str())),
+            (None, [path, ..]) => (path, None),
+            (None, []) => return report,
+        };
+        let function = name.map(|name| {
+            let full = format!("{path}::{name}");
+            match full.len() > LONGEST {
+                true => name.to_string(),
+                false => full,
+            }
+        });
+        report.set_clash(self.changed_by(base, tip, path, name), function.as_deref());
+        report
+    }
+
+    /// The first entity of `path` that conflicts when `theirs` is merged into
+    /// `ours`.
+    fn conflicted_entity(
+        &self,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+        path: &str,
+    ) -> Option<String> {
+        let read = |rev: &str| blob_text(self.git, &format!("{rev}:{path}"));
+        // Added by both: no base. Deleted by one: no function to name.
+        let (base, ours, theirs) = (read(base).unwrap_or_default(), read(ours)?, read(theirs)?);
+        let options = merge::MergeOptions::default();
+        let merged =
+            merge::merge_files_report(Path::new(path), &base, &ours, &theirs, &options).ok()?;
+        let input = packet::PacketInput {
+            path,
+            base: &base,
+            ours: &ours,
+            theirs: &theirs,
+            merged: merged.outcome.text(),
+            marker_size: 0,
+        };
+        let packet = packet::build(&input, packet::Intent::default());
+        packet.conflicts.into_iter().find_map(|c| c.entity)
+    }
+
+    /// The queued PR that changed `entity` of `path` (or the file, if no
+    /// entity is known) on main after `base`, if nothing else did.
+    fn changed_by(&self, base: &str, tip: &str, path: &str, entity: Option<&str>) -> Option<u64> {
+        /// More changes to one file than this are not looked at.
+        const COMMITS: usize = 200;
+        let log = self
+            .git
+            .run(&[
+                "rev-list",
+                "--first-parent",
+                "--no-commit-header",
+                "--format=%H %s",
+                &format!("--max-count={}", COMMITS + 1),
+                tip,
+                &format!("^{base}"),
+                "--",
+                // From the root: the repository path may be a subdirectory.
+                &format!(":(top,literal){path}"),
+            ])
+            .ok()?;
+        let commits: Vec<(&str, &str)> = log.lines().filter_map(|l| l.split_once(' ')).collect();
+        if commits.len() > COMMITS {
+            return None;
+        }
+        let changed = |commit: &str| {
+            let Some(name) = entity else { return true };
+            let read = |rev: &str| blob_text(self.git, &format!("{rev}:{path}"));
+            match (read(&format!("{commit}^1")), read(commit)) {
+                (Some(old), Some(new)) => diff_entities(path, &old, &new)
+                    .iter()
+                    .any(|c| c.entity.as_deref() == Some(name)),
+                // Added or deleted.
+                _ => true,
+            }
+        };
+        let mut by = commits.iter().filter(|(id, _)| changed(id));
+        match (by.next(), by.next()) {
+            (Some((_, subject)), None) => queue_merge_pr(subject),
+            _ => None,
+        }
+    }
+
+    /// Whether a rejection of `entry` on `tip` came from the strict check, not
+    /// from one of the reasons the queue has itself.
+    fn rejected_by_check(&self, tip: &str, entry: &Entry) -> bool {
+        self.strict_check.is_some()
+            && matches!(self.git.rev_parse(&entry.head), Ok(Some(_)))
+            && matches!(self.git.is_ancestor(&entry.head, tip), Ok(false))
+            && self.git.run(&["merge-base", tip, &entry.head]).is_ok()
+    }
+}
+
+/// `reason`, with the PR that caused it.
+fn clash_reason(reason: &str, pr: u64) -> String {
+    format!("{reason} (clashes with PR #{pr})")
+}
+
+/// The PR of a [`clash_reason`].
+fn clash_reason_pr(reason: &str) -> Option<u64> {
+    let (_, pr) = reason
+        .strip_suffix(')')?
+        .rsplit_once(" (clashes with PR #")?;
+    pr.parse().ok()
 }
 
 /// The subject of the commit that merges PR `pr` into a candidate.
@@ -509,6 +769,19 @@ impl Backend for GitBackend<'_> {
         self.test_within(tip, candidate, batch, None)
     }
 
+    fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
+        match build {
+            Build::Merged(_) => None,
+            Build::Conflict(reason) => Some(self.explain_conflict(tip, entry, reason)),
+            Build::Reject { reason, .. } => self.rejected_by_check(tip, entry).then(|| {
+                let mut report = Report::new(Stage::SemanticCheck);
+                report.set_log(reason);
+                report.set_clash(clash_reason_pr(reason), None);
+                report
+            }),
+        }
+    }
+
     fn test_within(
         &mut self,
         tip: &str,
@@ -516,6 +789,18 @@ impl Backend for GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<Verdict> {
+        Ok(self.test_report(tip, candidate, batch, timeout)?.0)
+    }
+
+    /// The verdict comes only from how the test command ended. Its output is
+    /// shown on stderr, and searched if a PR failed on its own.
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
         let dir = temp_path("worktree");
         let dir_s = dir.to_string_lossy().to_string();
         // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
@@ -524,6 +809,7 @@ impl Backend for GitBackend<'_> {
             .git
             .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
         let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
+        let mut log = None;
         let status = added.map(|_| {
             let mut cmd = Command::new("sh");
             cmd.arg("-c")
@@ -535,20 +821,42 @@ impl Backend for GitBackend<'_> {
                 .env_remove("GIT_DIR")
                 .env_remove("GIT_WORK_TREE")
                 .stdin(Stdio::null());
-            run_limited(&mut cmd, timeout)
+            // Without a log (a full disk?) the tests still run.
+            if let Ok((created, out, err)) = TestLog::create() {
+                cmd.stdout(out).stderr(err);
+                log = Some(created);
+            }
+            let status = run_limited(&mut cmd, timeout, || {
+                if let Some(log) = &mut log {
+                    log.echo(LOG_ECHO);
+                }
+            });
+            if let Some(log) = &mut log {
+                log.finish();
+            }
+            status
         });
         let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = self.git.run(&["worktree", "prune"]);
         let status = status?.context("running the test command")?;
-        Ok(match status {
-            Some(status) if status.success() => Verdict::Pass,
-            Some(status) => Verdict::Fail(format!("tests failed ({status})")),
-            None => Verdict::Fail(format!(
-                "tests timed out after {} s",
-                timeout.unwrap_or_default().as_secs_f64()
-            )),
-        })
+        let (stage, reason) = match status {
+            Some(status) if status.success() => return Ok((Verdict::Pass, None)),
+            Some(status) => (Stage::Tests, format!("tests failed ({status})")),
+            None => (
+                Stage::Timeout,
+                format!(
+                    "tests timed out after {} s",
+                    timeout.unwrap_or_default().as_secs_f64()
+                ),
+            ),
+        };
+        // A larger batch is split and tested again: no one is ejected yet.
+        let report = (batch.len() == 1).then(|| {
+            let text = log.as_ref().and_then(TestLog::text);
+            log_report(stage, text.as_deref())
+        });
+        Ok((Verdict::Fail(reason), report))
     }
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
@@ -607,6 +915,27 @@ mod tests {
             "",
         ] {
             assert_eq!(queue_merge_pr(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn clash_reasons() {
+        assert_eq!(clash_reason_pr(&clash_reason("a (b)", 12)), Some(12));
+        for s in ["a", "a (clashes with PR #x)", "a (clashes with PR #1) b"] {
+            assert_eq!(clash_reason_pr(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn only_whole_color_codes_are_stripped() {
+        for (text, want) in [
+            ("\x1b[1;31mFAIL\x1b[0m \x1b[2Kx\x1b[m", "FAIL x"),
+            ("\x1b[ghp_x", "\x1b[ghp_x"),
+            ("\x1b[31", "\x1b[31"),
+            ("a\x1b[", "a\x1b["),
+            ("\x1b[é", "\x1b[é"),
+        ] {
+            assert_eq!(strip_colors(text), want, "{text:?}");
         }
     }
 

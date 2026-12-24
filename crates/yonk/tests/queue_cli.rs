@@ -579,3 +579,325 @@ fn tests_within_the_timeout_land() {
     ));
     assert!(out.contains("landed #1"), "{out}");
 }
+
+/// `status --pr <n> --json`, only the part about the PR.
+fn pr_status(dir: &Path, n: u64) -> Value {
+    status(dir, &["--pr", &n.to_string()])["pr_status"].clone()
+}
+
+/// The stored failures as they are in the queue ref.
+fn raw_failures(dir: &Path) -> String {
+    show(dir, "refs/yonk/queue:failures.json")
+}
+
+fn has_failures(dir: &Path) -> bool {
+    git(dir, &["ls-tree", "--name-only", "refs/yonk/queue"]).contains("failures.json")
+}
+
+/// Queue one PR whose tests print `output` and fail; the repository.
+fn failed_with(name: &str, output: &[u8]) -> PathBuf {
+    let (dir, outside) = one_queued(name);
+    let file = outside.join("output.txt");
+    std::fs::write(&file, output).unwrap();
+    let cmd = format!("cat '{}'; exit 1", file.display());
+    let out = ok(yonk(&dir, &["run", "--test-cmd", &cmd]));
+    // The output is not mixed into ours.
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.starts_with("ejected #1: tests failed"), "{out}");
+    dir
+}
+
+#[test]
+fn a_failure_names_the_tests_and_their_first_error() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    );
+    let cases: [Case; 3] = [
+        (
+            "jest",
+            include_str!("fixtures/run/jest-fail.txt"),
+            &[(
+                "add › adds negatives",
+                "expect(received).toBe(expected) // Object.is equality",
+            )],
+        ),
+        (
+            "pytest",
+            include_str!("fixtures/run/pytest-fail.txt"),
+            &[
+                (
+                    "test_calc.py::test_negative",
+                    "E       AssertionError: negative sums",
+                ),
+                (
+                    "test_calc.py::TestCart::test_total",
+                    "E       assert 3 == 4",
+                ),
+            ],
+        ),
+        (
+            "go",
+            include_str!("fixtures/run/go-fail.txt"),
+            &[
+                (
+                    "TestAddNegative",
+                    "calc_test.go:15: Add(-2, -2) = -4, want -5",
+                ),
+                ("TestTable/two", "calc_test.go:23: got 4, want 5"),
+            ],
+        ),
+    ];
+    for (runner, output, tests) in cases {
+        let dir = failed_with(&format!("report-{runner}"), output.as_bytes());
+        let got = pr_status(&dir, 1);
+        assert_eq!(got["pr"], 1);
+        assert_eq!(got["queued"], false);
+        assert_eq!(got["event"]["event"], "ejected");
+        let failure = &got["failure"];
+        assert_eq!(failure["stage"], "tests");
+        let found = failure["tests"].as_array().unwrap();
+        assert_eq!(found.len(), tests.len(), "{runner}: {failure:#}");
+        for (found, (name, error)) in found.iter().zip(tests) {
+            assert_eq!(found["name"], *name, "{runner}");
+            assert_eq!(found["errors"][0], *error, "{runner}");
+        }
+        let rev = |r: &str| git(&dir, &["rev-parse", r]).trim().to_string();
+        assert_eq!(failure["main"], rev("main"));
+        assert_eq!(failure["head"], rev("pr1"));
+        let last = output.trim_end().lines().last().unwrap();
+        assert!(failure["log"].as_str().unwrap().ends_with(last));
+
+        let text = ok(yonk(&dir, &["status", "--pr", "1"]));
+        assert!(text.starts_with("ejected #1: tests failed"), "{text}");
+        for (name, _) in tests {
+            assert!(text.contains(&format!("- `{name}`")), "{text}");
+        }
+    }
+}
+
+#[test]
+fn status_of_one_pr() {
+    let (dir, _) = one_queued("status-pr");
+    let got = pr_status(&dir, 1);
+    let want = serde_json::json!({"pr": 1, "queued": true, "event": null, "failure": null});
+    assert_eq!(got, want);
+    let text = ok(yonk(&dir, &["status", "--pr", "1"]));
+    assert!(text.starts_with("#1 is queued at "), "{text}");
+    let out = yonk(&dir, &["status", "--pr", "2"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("#2 is not queued"));
+    // Without `--pr` nothing is new.
+    assert!(status(&dir, &[]).get("pr_status").is_none());
+    // Queued again after a failure: both are shown.
+    ok(yonk(&dir, &["run", "--test-cmd", "echo broken; false"]));
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", "pr1"]));
+    let got = pr_status(&dir, 1);
+    assert_eq!(got["queued"], true);
+    assert_eq!(got["failure"]["log"], "broken");
+    // Landed: the failure is history.
+    ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    let got = pr_status(&dir, 1);
+    assert_eq!(got["event"]["event"], "landed");
+    assert_eq!(got["failure"], Value::Null);
+    assert!(!has_failures(&dir));
+}
+
+#[test]
+fn help_says_who_can_read_the_log() {
+    let (dir, _) = one_queued("status-help");
+    let help = ok(yonk(&dir, &["status", "--help"]));
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("refs/yonk/queue"), "{help}");
+    assert!(help.contains("anyone who can read the repository"), "{help}");
+}
+
+/// Two PRs that make `edits` to `file`; the first lands, the second conflicts.
+fn conflicting(name: &str, file: &str, edits: [(&str, &str); 2]) -> (PathBuf, Value) {
+    let dir = repo(name);
+    for (n, (from, to)) in (1..).zip(edits) {
+        let edit = |s: &str| s.replace(from, to);
+        let head = pr(&dir, n, &[(file, &edit)]);
+        let n = n.to_string();
+        ok(yonk(&dir, &["enqueue", "--pr", &n, "--head", &head]));
+    }
+    let out = ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert!(
+        out.contains(&format!(
+            "ejected #2: PR #2 conflicts with main + #2: {file}"
+        )),
+        "{out}"
+    );
+    let failure = pr_status(&dir, 2)["failure"].clone();
+    assert_eq!(failure["stage"], "conflict");
+    assert!(failure["log"].as_str().unwrap().contains(file));
+    let main = git(&dir, &["rev-parse", "main"]);
+    assert_eq!(failure["main"], main.trim());
+    (dir, failure)
+}
+
+#[test]
+fn a_conflict_names_the_function_the_file_and_the_other_pr() {
+    let edits = [("return 1;", "return 10;"), ("return 1;", "return 11;")];
+    let (dir, failure) = conflicting("clash-entity", "app.ts", edits);
+    let want = serde_json::json!({"pr": 1, "function": "app.ts::f"});
+    assert_eq!(failure["clash"], want);
+    let text = ok(yonk(&dir, &["status", "--pr", "2"]));
+    assert!(text.contains("Clashes with PR #1 in `app.ts::f`"), "{text}");
+
+    // No functions in a text file.
+    let edits = [("three", "THREE"), ("three", "3")];
+    let (_, failure) = conflicting("clash-file", "notes.txt", edits);
+    assert_eq!(failure["clash"], serde_json::json!({"pr": 1}));
+}
+
+#[test]
+fn a_conflict_with_a_direct_push_blames_no_pr() {
+    let dir = repo("clash-direct");
+    let edit = |s: &str| s.replace("return 1;", "return 11;");
+    let head = pr(&dir, 2, &[("app.ts", &edit)]);
+    // PR 1 lands a change to the other function; someone pushes one to `f`.
+    let other = |s: &str| s.replace("return 2;", "return 20;");
+    let first = pr(&dir, 1, &[("app.ts", &other)]);
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &first]));
+    ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    git(&dir, &["checkout", "-q", "main"]);
+    let app = std::fs::read_to_string(dir.join("app.ts")).unwrap();
+    std::fs::write(dir.join("app.ts"), app.replace("return 1;", "return 10;")).unwrap();
+    git(&dir, &["commit", "-q", "-am", "direct"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    ok(yonk(&dir, &["enqueue", "--pr", "2", "--head", &head]));
+    ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    let clash = &pr_status(&dir, 2)["failure"]["clash"];
+    assert_eq!(*clash, serde_json::json!({"function": "app.ts::f"}));
+}
+
+#[test]
+fn a_rejection_that_is_no_clash_has_no_report() {
+    let (dir, _) = one_queued("on-main");
+    ok(yonk(&dir, &["run", "--test-cmd", "true"]));
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", "pr1"]));
+    let out = strict_run(&dir, &dir.parent().unwrap().join("tests.log"));
+    assert!(out.contains("ejected #1: already on main"), "{out}");
+    let got = pr_status(&dir, 1);
+    assert_eq!(got["event"]["reason"], "already on main");
+    assert_eq!(got["failure"], Value::Null);
+}
+
+#[test]
+fn a_semantic_clash_names_the_function_and_the_pr() {
+    let (dir, log) = clashing_pair("strict-report", [1, 2]);
+    strict_run(&dir, &log);
+    let failure = &pr_status(&dir, 2)["failure"];
+    assert_eq!(failure["stage"], "semantic-check");
+    assert_eq!(failure["clash"]["pr"], 1);
+    let function = failure["clash"]["function"].as_str().unwrap();
+    assert_eq!(function, "report.ts::total");
+    assert!(failure["log"].as_str().unwrap().contains("yonk check"));
+}
+
+#[test]
+fn a_huge_log_stores_only_its_end() {
+    let (dir, _) = one_queued("huge-log");
+    let cmd = "yes 'a line of the log' | head -c 10000000; echo; echo the end; exit 1";
+    ok(yonk(&dir, &["run", "--retries", "0", "--test-cmd", cmd]));
+    let failure = &pr_status(&dir, 1)["failure"];
+    let log = failure["log"].as_str().unwrap();
+    assert!(log.len() <= 4096 && log.len() > 4000, "{}", log.len());
+    assert!(log.ends_with("the end"));
+    assert_eq!(failure["log_cut"], true);
+    assert!(raw_failures(&dir).len() < 8192);
+}
+
+#[test]
+fn a_token_in_the_log_is_not_stored() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let (start, end) = token.split_at(12);
+    // Plain, coloured, cut by a colour code, and in a test's error line.
+    let output = format!(
+        "token {token}\n\x1b[31m{token}\x1b[0m\n{start}\x1b[1m{end}\n\
+         --- FAIL: TestLogin (0.00s)\n    login_test.go:3: got \x1b[31m{token}\x1b[0m\n\
+         FAIL\nFAIL\texample.com/login\t0.01s\n"
+    );
+    let dir = failed_with("token", output.as_bytes());
+    let failure = &pr_status(&dir, 1)["failure"];
+    assert_eq!(failure["tests"][0]["name"], "TestLogin", "{failure:#}");
+    for text in [
+        raw_failures(&dir),
+        show(&dir, "refs/yonk/queue:queue.json"),
+        ok(yonk(&dir, &["status", "--pr", "1"])),
+    ] {
+        assert!(!text.contains("a1B2"), "{text}");
+    }
+    assert!(raw_failures(&dir).contains("[redacted]"));
+}
+
+#[test]
+fn control_characters_and_broken_utf8_are_not_stored() {
+    let dir = failed_with("control", b"a\x07b\x1b[2Jc \xff d\r\nend\n");
+    let failure = &pr_status(&dir, 1)["failure"];
+    assert_eq!(failure["log"], "abc \u{fffd} d\nend");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_timeout_is_its_own_stage_and_keeps_the_log() {
+    let (dir, _) = one_queued("timeout-report");
+    let mut run = vec!["run", "--retries", "0", "--test-timeout", "1"];
+    run.extend(["--test-cmd", "echo started; yes stuck | head -c 3000; sleep 60"]);
+    ok(yonk(&dir, &run));
+    let failure = &pr_status(&dir, 1)["failure"];
+    assert_eq!(failure["stage"], "timeout");
+    let log = failure["log"].as_str().unwrap();
+    assert!(log.starts_with("started\nstuck"), "{log}");
+}
+
+#[test]
+fn a_flaky_landing_stores_no_failure() {
+    let (dir, outside) = one_queued("flaky-report");
+    let marker = outside.join("ran");
+    let cmd = format!("test -e '{0}' || {{ touch '{0}'; exit 3; }}", marker.display());
+    let out = ok(yonk(&dir, &["run", "--test-cmd", &cmd]));
+    assert!(out.contains("(flaky: "), "{out}");
+    assert!(!has_failures(&dir));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_background_process_that_holds_the_log_does_not_hang_the_queue() {
+    let (dir, _) = one_queued("background");
+    let start = std::time::Instant::now();
+    let cmd = "echo broken; sleep 30 & exit 1";
+    ok(yonk(&dir, &["run", "--retries", "0", "--test-cmd", cmd]));
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(25), "{took:?}");
+    assert_eq!(pr_status(&dir, 1)["failure"]["log"], "broken");
+}
+
+#[test]
+fn a_queue_changed_during_the_tests_keeps_the_right_report() {
+    let queue = |dir: &Path, pr: u64, rev: &str| {
+        format!(
+            "'{YONK}' queue -C '{}' enqueue --pr {pr} --head {rev}; exit 1",
+            dir.display()
+        )
+    };
+    // Another PR arrived: the failure is stored all the same.
+    let (dir, _) = one_queued("race-other");
+    pr(&dir, 2, &[("two.txt", &|_: &str| "2\n".into())]);
+    let cmd = queue(&dir, 2, "pr2");
+    let run = ["run", "--once", "--retries", "0", "--test-cmd"];
+    ok(yonk(&dir, &[&run[..], &[&cmd]].concat()));
+    assert_eq!(pr_status(&dir, 2)["queued"], true);
+    assert_eq!(pr_status(&dir, 1)["failure"]["stage"], "tests");
+
+    // The PR itself got a new head: that one was not tested.
+    let (dir, _) = one_queued("race-same");
+    pr(&dir, 3, &[("three.txt", &|_: &str| "3\n".into())]);
+    let cmd = queue(&dir, 1, "pr3");
+    ok(yonk(&dir, &[&run[..], &[&cmd]].concat()));
+    let got = pr_status(&dir, 1);
+    assert_eq!((&got["queued"], &got["failure"]), (&true.into(), &Value::Null));
+}

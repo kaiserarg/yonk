@@ -9,10 +9,11 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::Duration;
 
 use super::engine::{
-    apply, batch, step, step_with, Backend, Build, Entry, Event, Flaky, Options, Outcome, State,
-    Step, Touch, Verdict,
+    apply, batch, step, step_reported, step_with, Backend, Build, Entry, Event, Flaky, Options,
+    Outcome, State, Step, Touch, Verdict,
 };
 use super::error::{bail, Result};
+use crate::failure::{Report, Stage};
 
 /// Deterministic xorshift, so failures replay from the seed.
 struct Rng(u64);
@@ -772,4 +773,107 @@ fn an_impossible_batch_length_is_an_error() {
         assert_eq!(state, queued(3));
         assert_eq!((fake.runs.len(), fake.landed), (0, 0));
     }
+}
+
+/// Reports every failure: the log says which test run or build it was.
+struct Reporting(Scripted);
+
+fn report(log: &str) -> Report {
+    let mut report = Report::new(Stage::Tests);
+    report.set_log(log);
+    report
+}
+
+impl Backend for Reporting {
+    fn tip(&mut self) -> Result<String> {
+        self.0.tip()
+    }
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+        self.0.build(tip, batch)
+    }
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.0.test(tip, candidate, batch)
+    }
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        _: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        let verdict = self.test(tip, candidate, batch)?;
+        // Even for a pass, which the engine must then ignore.
+        Ok((verdict, Some(report(&format!("run {}", self.0.runs.len())))))
+    }
+    fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
+        Some(report(&format!("{build:?} of #{} on {tip}", entry.pr)))
+    }
+    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+        self.0.land(tip, candidate)
+    }
+}
+
+/// The report of one step over `prs` queued PRs, with one retry.
+fn reported(fake: Scripted, prs: u64) -> (Step, Option<Report>) {
+    let mut state = queued(prs);
+    let (outcome, report) =
+        step_reported(&mut state, &mut Reporting(fake), 8, &retries(1)).unwrap();
+    (outcome.step, report)
+}
+
+#[test]
+fn an_ejection_carries_the_report_of_the_last_run() {
+    let (step, report) = reported(Scripted::new([fail("a"), fail("b")]), 1);
+    assert!(matches!(step, Step::Ejected { .. }));
+    let report = report.unwrap();
+    assert_eq!(report.log(), "run 2");
+    assert_eq!((report.main(), report.head()), (Some("tip"), Some("h1")));
+}
+
+#[test]
+fn a_conflict_carries_the_backends_explanation() {
+    let mut fake = Scripted::new([]);
+    fake.conflict = true;
+    let (step, report) = reported(fake, 1);
+    assert!(matches!(step, Step::Ejected { .. }));
+    let report = report.unwrap();
+    assert_eq!(report.log(), "Conflict(\"conflict\") of #1 on tip");
+    assert_eq!((report.main(), report.head()), (Some("tip"), Some("h1")));
+}
+
+#[test]
+fn only_an_ejection_carries_a_report() {
+    let moved = |verdicts: Vec<Result<Verdict>>| {
+        let mut fake = Scripted::new(verdicts);
+        fake.main_moved = true;
+        fake
+    };
+    let mut conflict = Scripted::new([]);
+    conflict.conflict = true;
+    let pass = || Ok(Verdict::Pass);
+    for (what, fake, prs) in [
+        ("landed", Scripted::new([pass()]), 1),
+        ("flaky", Scripted::new([fail("a"), pass()]), 1),
+        ("main moved", moved(vec![fail("a"), pass()]), 1),
+        ("split", Scripted::new([fail("a")]), 2),
+        ("conflict split", conflict, 2),
+        ("idle", Scripted::new([]), 0),
+    ] {
+        let (step, report) = reported(fake, prs);
+        assert!(!matches!(step, Step::Ejected { .. }), "{what}: {step:?}");
+        assert_eq!(report, None, "{what}");
+    }
+}
+
+#[test]
+fn a_backend_without_reports_gives_none() {
+    let mut fake = Scripted::new([fail("a")]);
+    let (outcome, report) =
+        step_reported(&mut queued(1), &mut fake, 8, &Options::default()).unwrap();
+    assert!(matches!(outcome.step, Step::Ejected { .. }));
+    assert_eq!(report, None);
+    let mut fake = Scripted::new([]);
+    fake.conflict = true;
+    let (_, report) = step_reported(&mut queued(1), &mut fake, 8, &retries(0)).unwrap();
+    assert_eq!(report, None);
 }

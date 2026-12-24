@@ -41,6 +41,7 @@ use std::time::Duration;
 
 use super::error::bail;
 use super::Result;
+use crate::failure::Report;
 
 /// The most events [`State::log`] keeps.
 pub const LOG_LIMIT: usize = 100;
@@ -248,6 +249,24 @@ pub trait Backend {
         }
         self.test(tip, candidate, batch)
     }
+    /// Like [`Backend::test_within`], and say more about a failure if the
+    /// backend can. The report is only a note: the verdict alone decides. The
+    /// default has none.
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        Ok((self.test_within(tip, candidate, batch, timeout)?, None))
+    }
+    /// Say more about why `entry` can't be built on `tip`: `build` is the
+    /// conflict or rejection it is being ejected for. Called once that is
+    /// decided, so it can't change the outcome. The default says nothing.
+    fn explain_build(&mut self, _tip: &str, _entry: &Entry, _build: &Build) -> Option<Report> {
+        None
+    }
     /// Move main from `tip` to `candidate` if main is still at `tip`.
     /// Returns false (and changes nothing) if main moved.
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool>;
@@ -327,9 +346,21 @@ pub fn step_with(
     max_batch: usize,
     options: &Options,
 ) -> Result<Outcome> {
-    let outcome = decide(state, backend, max_batch, options)?;
+    Ok(step_reported(state, backend, max_batch, options)?.0)
+}
+
+/// Like [`step_with`], and why the PR failed if the step is
+/// [`Step::Ejected`] and the backend can tell. Store it with
+/// [`super::state::save_step`].
+pub fn step_reported(
+    state: &mut State,
+    backend: &mut dyn Backend,
+    max_batch: usize,
+    options: &Options,
+) -> Result<(Outcome, Option<Report>)> {
+    let (outcome, report) = decide(state, backend, max_batch, options)?;
     apply(state, &outcome.step);
-    Ok(outcome)
+    Ok((outcome, report))
 }
 
 fn decide(
@@ -337,20 +368,39 @@ fn decide(
     backend: &mut dyn Backend,
     max_batch: usize,
     options: &Options,
-) -> Result<Outcome> {
+) -> Result<(Outcome, Option<Report>)> {
     let prs = state.next_batch(max_batch);
     if prs.is_empty() {
-        return Ok(Step::Idle.into());
+        return Ok((Step::Idle.into(), None));
     }
     let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
     let tip = backend.tip()?;
     let (build, built) = backend.build_prefix(&tip, &entries)?;
-    let failure = match build {
-        Build::Reject { pr, reason } => {
-            let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
-            return Ok(Step::Ejected { pr, head, reason }.into());
+    let about = |report: Option<Report>, entry: &Entry| {
+        report.map(|mut report| {
+            report.set_main(&tip);
+            report.set_head(&entry.head);
+            report
+        })
+    };
+    let (failure, report) = match build {
+        Build::Reject { pr, ref reason } => {
+            let entry = state.entry(pr);
+            let report = entry.and_then(|e| about(backend.explain_build(&tip, e, &build), e));
+            let step = Step::Ejected {
+                pr,
+                head: entry.map(|e| e.head.clone()).unwrap_or_default(),
+                reason: reason.clone(),
+            };
+            return Ok((step.into(), report));
         }
-        Build::Conflict(reason) => reason,
+        Build::Conflict(ref reason) => {
+            let report = match entries[..] {
+                [one] => backend.explain_build(&tip, one, &build),
+                _ => None,
+            };
+            (reason.clone(), report)
+        }
         Build::Merged(candidate) => {
             if built == 0 || built > entries.len() {
                 bail!(
@@ -360,8 +410,8 @@ fn decide(
             }
             // From here on, only the PRs in the candidate count.
             entries.truncate(built);
-            let mut test = || backend.test_within(&tip, &candidate, &entries, options.test_timeout);
-            let mut verdict = test()?;
+            let mut test = || backend.test_report(&tip, &candidate, &entries, options.test_timeout);
+            let (mut verdict, mut report) = test()?;
             let mut flaky = None;
             // Only a PR about to be ejected is worth another run: a larger
             // batch is split, and its halves are tested again anyway.
@@ -371,41 +421,41 @@ fn decide(
                         break;
                     };
                     flaky.get_or_insert(Flaky { pr: one.pr, reason });
-                    verdict = test()?;
+                    (verdict, report) = test()?;
                 }
             }
             match verdict {
-                Verdict::Fail(reason) => reason,
+                Verdict::Fail(reason) => (reason, report),
                 Verdict::Pass => {
                     if !backend.land(&tip, &candidate)? {
-                        return Ok(Step::MainMoved.into());
+                        return Ok((Step::MainMoved.into(), None));
                     }
                     let step = Step::Landed {
                         prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
                         commit: candidate,
                         base: tip,
                     };
-                    return Ok(Outcome { step, flaky });
+                    return Ok((Outcome { step, flaky }, None));
                 }
             }
         }
     };
     if let [one] = entries[..] {
-        return Ok(Step::Ejected {
+        let step = Step::Ejected {
             pr: one.pr,
             head: one.head.clone(),
             reason: failure,
-        }
-        .into());
+        };
+        return Ok((step.into(), about(report, one)));
     }
     let prs: Vec<u64> = entries.iter().map(|e| e.pr).collect();
     let (left, right) = prs.split_at(prs.len() / 2);
-    Ok(Step::Split {
+    let step = Step::Split {
         left: left.to_vec(),
         right: right.to_vec(),
         reason: failure,
-    }
-    .into())
+    };
+    Ok((step.into(), None))
 }
 
 /// Record `outcome` in `state`. Works on a state reloaded after another
