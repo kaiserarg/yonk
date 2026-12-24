@@ -247,8 +247,11 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let steps = if once { 1 } else { max_steps };
             // A hold is only good for the tests that found main broken.
             let tests = format!("{:?} {}", options.test_timeout, backend.test_cmd);
-            let tests = git.run_stdin(&["hash-object", "--stdin"], tests.as_bytes())?;
-            let tests = tests.trim();
+            // Hashed only when a hold is read or saved: most runs have none.
+            let tests_id = || -> Result<String> {
+                let id = git.run_stdin(&["hash-object", "--stdin"], tests.as_bytes())?;
+                Ok(id.trim().to_string())
+            };
             let mut watch = MainWatch::default();
             for n in 0..steps {
                 let stored = state::load(&git, remote)?;
@@ -256,7 +259,9 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     let at = stored.commit.as_deref();
                     // Only saves work: never fail the run over it.
                     let hold = at.and_then(|at| state::last_hold(&git, at).ok().flatten());
-                    if let Some(hold) = hold.filter(|hold| hold.tests == tests) {
+                    let same_tests =
+                        |hold: &state::Hold| tests_id().is_ok_and(|id| id == hold.tests);
+                    if let Some(hold) = hold.filter(same_tests) {
                         watch = MainWatch::resume(hold.main, hold.held, &stored.state);
                     }
                 }
@@ -278,7 +283,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         }
                         let why = state::hold_message(&state::Hold {
                             main: main.clone(),
-                            tests: tests.to_string(),
+                            tests: tests_id()?,
                             held: watch.held().to_vec(),
                         });
                         let old = stored.commit.as_deref();
