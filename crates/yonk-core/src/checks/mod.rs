@@ -119,6 +119,7 @@ mod attrs_python;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
+mod const_ecma;
 pub mod crossfile_conflicts;
 mod dups_ecma;
 mod dups_go;
@@ -1378,6 +1379,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     arity::arity_mismatches(files, &context.go_modules, context.py_modules, &mut out);
     fields::missing_fields(files, &mut out);
     locals_ecma::run(files, opaque, &mut out);
+    const_ecma::run(files, opaque, &mut out);
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
