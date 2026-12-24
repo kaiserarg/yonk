@@ -452,6 +452,16 @@ fn a_function_that_returned_a_plain_value_is_reported() {
             "def load():\n    return asyncio.run(fetch())\n".to_string(),
             "async def load():\n    return await fetch()\n".to_string(),
         ),
+        (
+            "inlined a sync function",
+            both("", ""),
+            "def fetch():\n    return 1\n\n\nasync def load():\n    return 1\n".to_string(),
+        ),
+        (
+            "inlined and deleted a sync function",
+            both("", ""),
+            "async def load():\n    return 1\n".to_string(),
+        ),
     ] {
         let files = [
             declares("a.py", &before, &after, ""),
@@ -1144,6 +1154,100 @@ fn a_method_that_returned_a_plain_value_is_reported() {
         &text("", "", &added),
     );
     assert_method_broken("made async too", &[f]);
+
+    let fetch = "    def fetch(self):\n        return [1]\n\n";
+    for (what, kept) in [("inlined", fetch), ("inlined and deleted", "")] {
+        let f = file(
+            "a.py",
+            &fetching(fetch, "", "return self.fetch()", ""),
+            &fetching(kept, "async ", "return [1]", ""),
+            &fetching(fetch, "", "return self.fetch()", &added),
+        );
+        assert_method_broken(what, &[f]);
+    }
+}
+
+/// `class S` that starts with the method `fetch`, and has a `load` with the
+/// statement `body` and then `added`.
+fn fetching(fetch: &str, a: &str, body: &str, added: &str) -> String {
+    format!(
+        "class S:\n{fetch}    {a}def load(self, x):\n        {body}\n\n    \
+         def pad(self):\n        one()\n        two()\n        three()\n{added}"
+    )
+}
+
+#[test]
+fn a_function_that_returned_an_existing_coroutine_is_silent() {
+    const FETCH: &str = "async def fetch():\n    return [1]\n\n\n";
+    const GET: &str = "def get():\n    return fetch()\n\n\n";
+    const INLINED: &str = "return [1]";
+    const WAITS: &str = "return await asyncio.wait_for(fetch(), 5)";
+    let same = |head: &str| (head.to_string(), head.to_string());
+    let with_get = same(&format!("{FETCH}{GET}"));
+    let get_made_async = (
+        with_get.0.clone(),
+        format!("{FETCH}async def get():\n    return [1]\n\n\n"),
+    );
+    let decorated = same(&format!("@retry\n{FETCH}"));
+    let imported = same("from c import fetch\n\n\n");
+    let nested = "async def go():\n        return [1]\n    return go()";
+    let through = "r = fetch()\n    return r";
+    // What is above `load` before and after, then its body before and after.
+    for ((above, above_after), before, after) in [
+        (same(FETCH), "return fetch()", WAITS),
+        (same(FETCH), "return fetch()", INLINED),
+        (same(FETCH), through, WAITS),
+        (same(FETCH), through, INLINED),
+        (with_get.clone(), "return get()", "return await asyncio.wait_for(get(), 5)"),
+        (with_get.clone(), "return get()", WAITS),
+        (with_get, "return get()", INLINED),
+        (get_made_async, "return get()", "return await get()"),
+        (decorated, "return fetch()", INLINED),
+        (same(""), nested, INLINED),
+        (imported, "return fetch()", INLINED),
+        (
+            same(""),
+            "return client.get(1)",
+            "return await asyncio.wait_for(client.get(1), 5)",
+        ),
+    ] {
+        for body in ["return load()[0]", "r = load()\n    return r[0]"] {
+            let mut files = vec![
+                declares(
+                    "a.py",
+                    &format!("{above}def load():\n    {before}\n"),
+                    &format!("{above_after}async def load():\n    {after}\n"),
+                    "",
+                ),
+                user("b.py", IMPORT, &caller(body)),
+            ];
+            if above.contains("from c") {
+                files.push(file("c.py", FETCH, FETCH, FETCH));
+            }
+            assert_silent(&format!("{above}{before} -> {after}: {body}"), &files);
+        }
+    }
+}
+
+#[test]
+fn a_method_that_returned_an_existing_coroutine_is_silent() {
+    let fetch = "    async def fetch(self):\n        return [1]\n\n";
+    for before in ["return self.fetch()", "r = self.fetch()\n        return r"] {
+        for after in ["return await asyncio.wait_for(self.fetch(), 5)", "return [1]"] {
+            for body in [
+                "return self.load(3)[0]",
+                "r = self.load(3)\n        return r[0]",
+            ] {
+                let f = file(
+                    "a.py",
+                    &fetching(fetch, "", before, ""),
+                    &fetching(fetch, "async ", after, ""),
+                    &fetching(fetch, "", before, &last(body)),
+                );
+                assert_silent(&format!("{before} -> {after}: {body}"), &[f]);
+            }
+        }
+    }
 }
 
 #[test]

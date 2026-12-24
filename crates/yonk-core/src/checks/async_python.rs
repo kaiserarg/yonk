@@ -16,7 +16,9 @@
 //!   the class ([`is_on_self`]). No other class in the merge defines a method
 //!   of that name, and nothing assigns to it ([`method_may_differ`]).
 //! - Its sync version doesn't seem to return an awaitable, which a call
-//!   without `await` misused before the merge ([`may_return_awaitable`]).
+//!   without `await` misused before the merge ([`may_return_awaitable`]). So
+//!   it doesn't return the result of anything named like a function that a
+//!   file of the merge already defines with `async def`.
 //! - The result is used in a way no coroutine supports ([`is_misused`]):
 //!   arithmetic, an attribute, an index or iteration. `await`,
 //!   `return load()`, `g(load())` and anything unknown are not on the list.
@@ -147,7 +149,7 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Ve
         }
         if added.is_empty()
             || target.adds_overall(x) != Some(true)
-            || may_return_awaitable(f, x, y, full)
+            || may_return_awaitable(files, home, x, y, full)
             || (class.is_some() && method_may_differ(files, home, name))
         {
             continue;
@@ -182,16 +184,32 @@ fn is_async(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
     }
 }
 
-/// Whether the sync function `name` of version `y` may already return an
-/// awaitable, so that a call without `await` was broken before version `x`
-/// made it async. Its return type tells; without one, it does if it returns
-/// the result of one of [`GIVES_AWAITABLE`], or something that `x` awaits
-/// there, unless that is the result of a function `x` made async too. True if a definition can't be found.
-fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> bool {
+/// Whether the sync function `name` of version `y` of `files[home]` may
+/// already return an awaitable, so that a call without `await` was broken
+/// before version `x` made it async. Its return type tells. Without one, it
+/// does if it returns
+///
+/// - the result of one of [`GIVES_AWAITABLE`], or of a function that is
+///   already async in `y` ([`defined_async`]);
+/// - the result of a sync function of the file that may return an awaitable;
+/// - something that `x` awaits there, unless that is the result of a function
+///   `x` made async too.
+///
+/// True if a definition can't be found.
+fn may_return_awaitable(
+    files: &[FileAnalysis],
+    home: usize,
+    x: usize,
+    y: usize,
+    name: &str,
+) -> bool {
+    let Some(f) = files.get(home) else {
+        return true;
+    };
     let class = name.split_once('.').map(|(class, _)| class);
-    // The function, then those made async with it whose result it returns.
+    // The function, then the sync ones whose result it returns.
     let mut names = vec![name.to_string()];
-    // Indices into `names`, with something else that function returns.
+    // Indices into `names`, with something that function returns.
     let mut returned: Vec<(usize, Value)> = Vec::new();
     let src = f.src[y];
     {
@@ -210,19 +228,20 @@ fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> boo
                 }
             } else {
                 for value in values_under(def, "return_statement", src) {
-                    let made_async = match value {
-                        Value::ResultOf(callee) => entity_name(callee, class).filter(|name| {
-                            is_async(f, y, name) == Some(false)
-                                && is_async(f, x, name) == Some(true)
-                        }),
+                    if gives_awaitable(value) || defined_async(files, y, value) {
+                        return true;
+                    }
+                    let helper = match value {
+                        Value::ResultOf(callee) => entity_name(callee, class)
+                            .filter(|name| is_async(f, y, name) == Some(false)),
                         Value::Of(_) => None,
                     };
-                    match made_async {
-                        None if gives_awaitable(value) => return true,
-                        None => returned.push((at, value)),
-                        Some(name) if !names.contains(&name) => names.push(name),
-                        Some(_) => {}
+                    // `x` awaits what it made async itself.
+                    let made_async = |name: &String| is_async(f, x, name) == Some(true);
+                    if !helper.as_ref().is_some_and(made_async) {
+                        returned.push((at, value));
                     }
+                    names.extend(helper.filter(|name| !names.contains(name)));
                 }
             }
             at += 1;
@@ -236,11 +255,13 @@ fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> boo
         return true;
     };
     names.iter().enumerate().any(|(at, name)| {
-        definition(tree.root_node(), src, name).map_or(true, |def| {
-            values_under(def, "await", src)
-                .into_iter()
-                .any(|value| returned.contains(&(at, value)))
-        })
+        // Only an async function awaits, and `x` may have deleted a sync one.
+        is_async(f, x, name) == Some(true)
+            && definition(tree.root_node(), src, name).map_or(true, |def| {
+                values_under(def, "await", src)
+                    .into_iter()
+                    .any(|value| returned.contains(&(at, value)))
+            })
     })
 }
 
@@ -265,17 +286,44 @@ enum Value<'s> {
     Of(&'s str),
 }
 
+impl<'s> Value<'s> {
+    /// The last name of what is called, if this is the result of a call.
+    fn called(self) -> Option<&'s str> {
+        match self {
+            Value::ResultOf(callee) => callee.rsplit('.').next().map(str::trim),
+            Value::Of(_) => None,
+        }
+    }
+}
+
 /// Whether `value` is the result of one of [`GIVES_AWAITABLE`].
 fn gives_awaitable(value: Value) -> bool {
-    let Value::ResultOf(callee) = value else {
+    value
+        .called()
+        .is_some_and(|name| GIVES_AWAITABLE.contains(&name))
+}
+
+/// Whether `value` is the result of something named like a function that
+/// version `y` of any file defines with `async def`. Goes by the text, so that
+/// decorated, nested and imported functions count, and methods of any class.
+fn defined_async(files: &[FileAnalysis], y: usize, value: Value) -> bool {
+    let Some(name) = value.called().filter(|name| !name.is_empty()) else {
         return false;
     };
-    let name = callee.rsplit('.').next().unwrap_or(callee).trim();
-    GIVES_AWAITABLE.contains(&name)
+    files.iter().any(|f| {
+        f.lang == Language::Python
+            && f.src[y].split("async def ").skip(1).any(|def| {
+                def.trim_start()
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.trim_start().starts_with(['(', '[']))
+            })
+    })
 }
 
 /// What the nodes of `kind` in `def` return or await. A variable also stands
-/// for everything `def` assigns to it.
+/// for everything `def` assigns to it, and the result of one of
+/// [`GIVES_AWAITABLE`] for its arguments: `wait_for(c.get(), 5)` awaits
+/// `c.get()`.
 fn values_under<'s>(def: Node, kind: &str, src: &'s str) -> Vec<Value<'s>> {
     let mut nodes = Vec::new();
     let mut assigned = Vec::new();
@@ -314,6 +362,11 @@ fn values_under<'s>(def: Node, kind: &str, src: &'s str) -> Vec<Value<'s>> {
         values.push(value);
         if let Value::Of(text) = value {
             nodes.extend(assigned.iter().filter(|(n, _)| *n == text).map(|(_, v)| *v));
+        } else if gives_awaitable(value) {
+            if let Some(arguments) = node.child_by_field_name("arguments") {
+                let mut c = arguments.walk();
+                nodes.extend(arguments.named_children(&mut c));
+            }
         }
     }
     values
