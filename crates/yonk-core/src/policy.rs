@@ -283,12 +283,12 @@ impl Policy {
             let paths = spec
                 .paths
                 .iter()
-                .map(|p| Glob::path(p).map_err(&bad))
+                .map(|p| Glob::path(p).map_err(bad))
                 .collect::<Result<Vec<_>, _>>()?;
             let entities = spec
                 .entities
                 .iter()
-                .map(|p| Glob::entity(p).map_err(&bad))
+                .map(|p| Glob::entity(p).map_err(bad))
                 .collect::<Result<Vec<_>, _>>()?;
             rules.push(Rule {
                 name,
