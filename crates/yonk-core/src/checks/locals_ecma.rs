@@ -2,18 +2,17 @@
 //! removes or renames while the other adds a use of it: the texts merge clean
 //! and the merged code reads a name nothing binds (beads yonk-d4ds4,
 //! yonk-fctiv). A local one side moves into a narrower block breaks a use the
-//! other adds outside that block the same way (bead yonk-wjykr).
+//! other adds outside that block the same way (bead yonk-wjykr), and so does
+//! one moved between blocks of equal depth (bead yonk-zbz2e).
 //!
 //! Names are resolved by scope within one version, and functions are never
 //! matched between versions: a name is reported when the merged file has an
 //! unbound read of it, base and both sides have none, it is no global, and
-//! one side dropped a declaration of it: in one of the [`FORMS`], or a local
-//! at one depth of nested scopes. The merge itself reads these findings
-//! (`crate::validate`), so a wrong one can cost a needless conflict: a form
-//! not known here counts as a binding of the whole file, which hides reads.
-//!
-//! Not seen: a move between blocks of equal depth, and one that a new local
-//! of the same name and depth elsewhere makes up for.
+//! base and both sides declare it as a local or one side dropped a
+//! declaration of it in one of the [`FORMS`]. The merge itself reads these
+//! findings (`crate::validate`), so a wrong one can cost a needless conflict:
+//! a form not known here counts as a binding of the whole file, which hides
+//! reads.
 
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
@@ -21,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
-// The forms a name is declared in, counted apart (see [`removed`]).
+// The forms a name is declared in, counted apart (see [`candidates`]).
 const LOCAL: usize = 0;
 const PARAM: usize = 1;
 const LOOP: usize = 2;
@@ -37,12 +36,15 @@ struct Decls {
     depths: BTreeMap<usize, usize>,
 }
 
-/// How a declaration of a name was lost.
+/// How a use of a name may have lost its declaration.
 #[derive(Clone, Copy)]
-struct Lost {
-    side: MergeSide,
-    /// The side still declares it as often, but in another scope.
-    moved: bool,
+enum Lost {
+    /// The side declares it less often.
+    Removed(MergeSide),
+    /// The side declares it as often, but less often at one depth.
+    Narrowed(MergeSide),
+    /// No count shows a loss: only the scopes can (see [`mover`]).
+    Rescoped,
 }
 
 /// Names the language or a common host defines, sorted: without a binding
@@ -176,16 +178,16 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         else {
             continue;
         };
-        let removed = removed(
+        let candidates = candidates(
             &declared(&base, f.src[BASE]),
             &declared(&ours, f.src[OURS]),
             &declared(&theirs, f.src[THEIRS]),
         );
-        if removed.is_empty() {
+        if candidates.is_empty() {
             continue;
         }
-        let mut broken = removed.clone();
-        let found = resolve(&merged, f.src[MERGED], &removed);
+        let mut broken = candidates.clone();
+        let found = resolve(&merged, f.src[MERGED], &candidates);
         broken.retain(|n, _| found.get(n).is_some_and(|u| u.unbound(false)));
         for (tree, v) in [(&base, BASE), (&ours, OURS), (&theirs, THEIRS)] {
             if broken.is_empty() {
@@ -198,7 +200,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                     .map_or(true, |u| !u.file_level && !u.unbound(true))
             });
         }
-        for (name, Lost { side, moved }) in broken {
+        for (name, lost) in broken {
             // A top-level definition is the broken-reference check's.
             let reported = out.iter().any(|o| {
                 o.kind == FindingKind::BrokenReference
@@ -208,17 +210,27 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             if reported {
                 continue;
             }
+            let side = match lost {
+                Lost::Removed(side) | Lost::Narrowed(side) => side,
+                Lost::Rescoped => {
+                    let reads = found.get(name).map(|u| u.unbound_reads(false));
+                    mover(f, name, &reads.unwrap_or_default())
+                }
+            };
             let (by, other) = (side.name(), side.other().name());
-            let message = if moved {
-                format!(
-                    "the local `{name}` was moved into a narrower scope by {by}, but the merged \
-                     code still uses it outside that scope where {other} did"
-                )
-            } else {
-                format!(
+            let message = match lost {
+                Lost::Removed(_) => format!(
                     "the local `{name}` was renamed or removed by {by}, but the merged code still \
                      uses it where {other} did"
-                )
+                ),
+                Lost::Narrowed(_) => format!(
+                    "the local `{name}` was moved into a narrower scope by {by}, but the merged \
+                     code still uses it outside that scope where {other} did"
+                ),
+                Lost::Rescoped => format!(
+                    "the scope of the local `{name}` was changed by {by}, but the merged code \
+                     still uses it outside that scope where {other} did"
+                ),
             };
             out.push(Finding {
                 path: f.path.map(str::to_string),
@@ -231,12 +243,15 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
     }
 }
 
-/// The names one side declares less often than base while the other side
-/// still declares them, with the side that dropped more. Each form counts on
-/// its own, so that a new parameter `x` doesn't make up for a lost `const x`.
-/// If no form lost any, each depth of the locals does, which shows a move
-/// into another scope. That a candidate is really unbound is for [`run`].
-fn removed<'a>(
+/// The names a merge may have left unbound. First those one side declares
+/// less often than base while the other side still declares them, with the
+/// side that dropped more. Each form counts on its own, so that a new
+/// parameter `x` doesn't make up for a lost `const x`. If no form lost any,
+/// each depth of the locals does, which shows a move into another scope. A
+/// move between scopes of equal depth changes no count, so every other local
+/// of all three versions is a candidate too. That one is really unbound is
+/// for [`run`].
+fn candidates<'a>(
     base: &HashMap<&'a str, Decls>,
     ours: &HashMap<&'a str, Decls>,
     theirs: &HashMap<&'a str, Decls>,
@@ -253,13 +268,20 @@ fn removed<'a>(
                 .zip(o.forms.iter().zip(&t.forms))
                 .find_map(|(&b, (&o, &t))| dropped_by(b, o, t));
             if let Some(side) = dropped {
-                return Some((name, Lost { side, moved: false }));
+                return Some((name, Lost::Removed(side)));
             }
             let at = |side: &Decls, depth| side.depths.get(depth).copied().unwrap_or(0);
-            b.depths
+            let narrowed = b
+                .depths
                 .iter()
-                .find_map(|(depth, &b)| dropped_by(b, at(o, depth), at(t, depth)))
-                .map(|side| (name, Lost { side, moved: true }))
+                .find_map(|(depth, &b)| dropped_by(b, at(o, depth), at(t, depth)));
+            if let Some(side) = narrowed {
+                return Some((name, Lost::Narrowed(side)));
+            }
+            [b, o, t]
+                .iter()
+                .all(|d| d.forms[LOCAL] > 0)
+                .then_some((name, Lost::Rescoped))
         })
         .collect()
 }
@@ -274,6 +296,39 @@ fn dropped_by(b: usize, o: usize, t: usize) -> Option<MergeSide> {
         (true, _) => Some(MergeSide::Ours),
         (false, true) => Some(MergeSide::Theirs),
         (false, false) => None,
+    }
+}
+
+/// The side that changed the scope of `name`, given its unbound `reads` in the
+/// merged text: the other one added a read, so it has more lines like that
+/// read's than base. If no line tells, the side that uses the name less.
+fn mover(f: &FileAnalysis, name: &str, reads: &[usize]) -> MergeSide {
+    let merged = f.src[MERGED];
+    // Reads are in order: those of one line are looked at once.
+    let mut seen = 0;
+    for &at in reads {
+        if at < seen {
+            continue;
+        }
+        let (Some(before), Some(after)) = (merged.get(..at), merged.get(at..)) else {
+            continue;
+        };
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        seen = after.find('\n').map_or(merged.len(), |i| at + i);
+        let Some(line) = merged.get(start..seen).map(str::trim) else {
+            continue;
+        };
+        let [base, ours, theirs] =
+            [BASE, OURS, THEIRS].map(|v| f.src[v].lines().filter(|l| l.trim() == line).count());
+        match (ours > base, theirs > base) {
+            (true, false) => return MergeSide::Theirs,
+            (false, true) => return MergeSide::Ours,
+            _ => {}
+        }
+    }
+    match (f.refs(OURS, name), f.refs(THEIRS, name)) {
+        (Some(ours), Some(theirs)) if theirs < ours => MergeSide::Theirs,
+        _ => MergeSide::Ours,
     }
 }
 
@@ -386,10 +441,34 @@ struct Uses {
 impl Uses {
     /// Whether a read has no binding; `typeof name` only counts on request.
     fn unbound(&self, with_typeof: bool) -> bool {
-        !self.file_level
-            && self.reads.iter().any(|(at, is_typeof)| {
-                (with_typeof || !is_typeof) && !self.scopes.iter().any(|s| s.contains(at))
+        !self.unbound_reads(with_typeof).is_empty()
+    }
+
+    /// The offsets of the reads that have no binding, in order. A minified
+    /// file has many reads and scopes of one name, so each read is looked up
+    /// in the sorted union of the scopes.
+    fn unbound_reads(&self, with_typeof: bool) -> Vec<usize> {
+        if self.file_level {
+            return Vec::new();
+        }
+        let mut scopes = self.scopes.clone();
+        scopes.sort_unstable_by_key(|s| s.start);
+        scopes.dedup_by(|next, last| {
+            let overlap = next.start <= last.end;
+            if overlap {
+                last.end = last.end.max(next.end);
+            }
+            overlap
+        });
+        self.reads
+            .iter()
+            .filter(|(_, is_typeof)| with_typeof || !is_typeof)
+            .map(|&(at, _)| at)
+            .filter(|&at| {
+                let after = scopes.partition_point(|s| s.start <= at);
+                !scopes[..after].last().is_some_and(|s| at < s.end)
             })
+            .collect()
     }
 }
 

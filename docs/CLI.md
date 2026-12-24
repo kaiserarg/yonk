@@ -118,6 +118,7 @@ Options:
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
 - [`yonk queue dequeue`](#yonk-queue-dequeue): Take a PR out of the queue
 - [`yonk queue status`](#yonk-queue-status): Show the queue, the next batch and recent events
+- [`yonk queue wait`](#yonk-queue-wait): Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
 - [`yonk queue run`](#yonk-queue-run): Build, test and land batches until the queue is empty
 - [`yonk sync`](#yonk-sync): Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks
 - [`yonk sync-pr`](#yonk-sync-pr): For CI: merge the base into a PR branch with the yonk driver in a temp worktree, run `yonk check`, push only a clean merge (never forced). Exits 1 on conflicts (files listed) or breaks
@@ -1068,7 +1069,7 @@ Usage: yonk verify [OPTIONS]
 Options:
       --base <BASE>                Compare against the merge base of this ref and HEAD [default: origin/main, else main, else master]
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
-      --list                       Print the affected test ids, one per line, instead of running them
+      --list                       Print the affected test ids, one per line, instead of running them (with Vitest, Jest, Bun, pytest, go test, cargo test or JUnit)
       --why <TEST>                 Show the shortest dependency chain from each reaching change to a repo-relative test path or --list id. Runs nothing
       --json                       Print the selection as one JSON object (for harnesses), with known flaky tests under `flaky` (still selected). Runs nothing
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
@@ -1380,6 +1381,7 @@ Commands:
   enqueue  Add a PR to the queue (again, after a new push: it goes to the back)
   dequeue  Take a PR out of the queue
   status   Show the queue, the next batch and recent events
+  wait     Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
   run      Build, test and land batches until the queue is empty
   help     Print this message or the help of the given subcommand(s)
 
@@ -1476,6 +1478,33 @@ Example:
 yonk queue status --help
 ```
 
+## `yonk queue wait`
+
+Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
+
+```text
+Usage: yonk queue wait [OPTIONS] --pr <PR>
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --pr <PR>                    PR number
+      --timeout <SECS>             Stop waiting after this many seconds [default: no limit]
+      --json                       Print JSON
+  -C, --repo <REPO>                The repository (default: the current directory)
+      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
+      --main <MAIN>                The branch PRs land on [default: main]
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk queue wait --help
+```
+
 ## `yonk queue run`
 
 Build, test and land batches until the queue is empty
@@ -1489,12 +1518,12 @@ Options:
       --retries <N>                Test a PR that failed on its own up to this many more times before ejecting it; if a run passes, it lands and is reported as flaky [default: 1]
       --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running
       --max-batch <MAX_BATCH>      Most PRs in one batch [default: 8]
-  -C, --repo <REPO>                The repository (default: the current directory)
       --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
+  -C, --repo <REPO>                The repository (default: the current directory)
       --once                       Run one step only
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
-      --main <MAIN>                The branch PRs land on [default: main]
       --strict-check               Eject PRs that `yonk check` reports semantic findings for
+      --main <MAIN>                The branch PRs land on [default: main]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

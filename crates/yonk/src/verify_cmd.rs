@@ -54,7 +54,8 @@ pub struct VerifyArgs {
     /// [default: origin/main, else main, else master].
     #[arg(long)]
     pub base: Option<String>,
-    /// Print the affected test ids, one per line, instead of running them.
+    /// Print the affected test ids, one per line, instead of running them
+    /// (with Vitest, Jest, Bun, pytest, go test, cargo test or JUnit).
     #[arg(long)]
     pub list: bool,
     /// Show the shortest dependency chain from each reaching change to a
@@ -318,6 +319,10 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
             preview(&selection.unmapped)
         );
         return Ok(full(changed, selection.unmapped, reason));
+    }
+    if let Some(path) = map.reached_bun_preload(&changed) {
+        let reason = format!("changes reach the Bun preload {path}");
+        return Ok(full(changed, Vec::new(), reason));
     }
     if selection.tests.is_empty() && code_changed && !changed.is_empty() {
         match unreachable_tooling(root, &considered, map) {
@@ -796,7 +801,7 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
     let mut go_pkgs: BTreeMap<String, GoPackages> = BTreeMap::new();
     for t in &plan.tests {
         let markers: &[&str] = match t.framework {
-            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::Vitest | Framework::Jest | Framework::Bun => &["package.json"],
             Framework::GoTest => &["go.mod"],
             Framework::CargoTest => &["Cargo.toml"],
             Framework::JUnit => JAVA_BUILDS,
@@ -815,6 +820,8 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             },
             Framework::CargoTest => cargo_test_target(rel),
             Framework::JUnit => java_class(rel),
+            // A bare path is a name filter to Bun.
+            Framework::Bun => format!("./{rel}"),
             _ => rel.to_string(),
         };
         if t.framework == Framework::GoTest {
@@ -847,24 +854,28 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             let by_pattern =
                 framework == Framework::Pytest && items.iter().any(|i| i.contains('['));
             let exact = !full && !whole_package && !by_pattern;
+            let gradle: String;
             let (program, mut args): (&str, Vec<String>) = match framework {
                 // `--no-install`: never fetch a runner from the network.
                 Framework::Vitest => ("npx", strs(&["--no-install", "vitest", "run"])),
                 Framework::Jest => ("npx", strs(&["--no-install", "jest"])),
+                Framework::Bun => ("bun", strs(&["test"])),
                 Framework::Pytest => ("pytest", Vec::new()),
                 Framework::GoTest => ("go", strs(&["test"])),
                 Framework::CargoTest => ("cargo", strs(&["test"])),
                 Framework::JUnit if root.join(&dir).join("pom.xml").is_file() => {
                     ("mvn", strs(&["test"]))
                 }
-                Framework::JUnit if root.join(&dir).join("gradlew").is_file() => {
-                    ("./gradlew", strs(&["test"]))
+                Framework::JUnit => {
+                    gradle = gradle_program(root, &dir);
+                    (gradle.as_str(), strs(&["test"]))
                 }
-                Framework::JUnit => ("gradle", strs(&["test"])),
             };
             if full {
                 if framework == Framework::GoTest {
                     args.push("./...".into());
+                } else if framework == Framework::Bun && !bun_runs_only(&plan.tests, &dir, &items) {
+                    args.extend(items);
                 }
             } else if framework == Framework::CargoTest {
                 // Unit tests (an empty item) need the whole package; integration
@@ -904,6 +915,39 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             }]
         })
         .collect()
+}
+
+/// Whether a bare `bun test` in `dir` runs exactly `items` (its Bun tests, as
+/// `./path`), going by the JavaScript tests of the plan. It searches nested
+/// packages too, and takes files of other runners for its own.
+fn bun_runs_only(tests: &[TestFile], dir: &str, items: &[String]) -> bool {
+    let below = |path: &str| {
+        dir.is_empty()
+            || path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    // Distinct tests: `items` is a set, and one path may have two runners.
+    let js: BTreeSet<_> = tests
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.framework,
+                Framework::Vitest | Framework::Jest | Framework::Bun
+            ) && below(&t.path)
+        })
+        .map(|t| (t.framework, t.path.as_str()))
+        .collect();
+    js.len() == items.len() && items.iter().all(|item| bun_finds(item))
+}
+
+/// Whether Bun finds the test file at `path` by name.
+fn bun_finds(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let stem = file.rsplit_once('.').map_or("", |(stem, _)| stem);
+    [".test", "_test", ".spec", "_spec"]
+        .iter()
+        .any(|marker| stem.ends_with(marker))
 }
 
 /// Go package item (`.`, `./pkg`) -> (its selected repo-relative test
@@ -1218,6 +1262,16 @@ fn run_parallel(root: &Path, cmds: &[RunCmd]) -> Vec<io::Result<std::process::Ou
     })
 }
 
+/// The error for a runner that could not be started.
+fn not_started(program: &str, e: io::Error) -> anyhow::Error {
+    if program == "bun" && e.kind() == io::ErrorKind::NotFound {
+        return anyhow::anyhow!(
+            "bun is not installed or not on PATH; install it from https://bun.sh"
+        );
+    }
+    anyhow::Error::new(e).context(format!("starting {program} (is it installed?)"))
+}
+
 /// Run every runner command; the exit code is 0 only if all pass, flaky
 /// tests included. Each command's outcome goes into the flaky history.
 fn run_tests(
@@ -1262,7 +1316,7 @@ fn run_tests(
                 .args(&cmd.args)
                 .current_dir(root.join(&cmd.dir))
                 .status()
-                .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+                .map_err(|e| not_started(&cmd.program, e))?;
             note(cmd, status.success(), &mut log.history);
             continue;
         }
@@ -1278,10 +1332,7 @@ fn run_tests(
                     note(cmd, output.status.success(), &mut log.history);
                 }
                 Err(e) => {
-                    start_error.get_or_insert_with(|| {
-                        anyhow::Error::new(e)
-                            .context(format!("starting {} (is it installed?)", cmd.program))
-                    });
+                    start_error.get_or_insert_with(|| not_started(&cmd.program, e));
                 }
             }
         }
@@ -1494,6 +1545,27 @@ fn nearest_any(root: &Path, dir: &str, markers: &[&str]) -> String {
     }
 }
 
+/// The Gradle to run in `dir`: the nearest wrapper at or above it, as a path
+/// relative to `dir` (a build usually has one `gradlew`, at its root), else
+/// the system `gradle`. Never looks above the repository root.
+fn gradle_program(root: &Path, dir: &str) -> String {
+    let mut at = dir;
+    let mut up = 0;
+    loop {
+        if root.join(at).join("gradlew").is_file() {
+            return match up {
+                0 => "./gradlew".into(),
+                _ => "../".repeat(up) + "gradlew",
+            };
+        }
+        if at.is_empty() {
+            return "gradle".into();
+        }
+        at = parent(at);
+        up += 1;
+    }
+}
+
 /// The parent directory of a repo-relative path (`""` for the root).
 fn parent(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..i])
@@ -1517,6 +1589,7 @@ fn nearest(root: &Path, dir: &str, marker: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     fn tf(path: &str, framework: Framework) -> TestFile {
         TestFile {
@@ -1619,6 +1692,124 @@ mod tests {
             "tests/test_a.py"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bun_commands() {
+        use Framework::{Bun, Jest, Vitest};
+        let dir = TempDir::new("verify-bun-cmds");
+        for pkg in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(pkg)).unwrap();
+            std::fs::write(dir.join(pkg).join("package.json"), "{}").unwrap();
+        }
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, Framework)],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        // (tests, the selected commands, the full ones), as `dir: a|b|c`.
+        let cases: &[Case] = &[
+            (
+                "one package, a path with a space",
+                &[("src/x y.test.ts", Bun), ("z_test.ts", Bun)],
+                &[": bun|test|./src/x y.test.ts|./z_test.ts"],
+                &[": bun|test"],
+            ),
+            (
+                "Bun and Vitest packages side by side",
+                &[("a/a.test.ts", Bun), ("b/b.test.ts", Vitest)],
+                &[
+                    "b: npx|--no-install|vitest|run|b.test.ts",
+                    "a: bun|test|./a.test.ts",
+                ],
+                &["b: npx|--no-install|vitest|run", "a: bun|test"],
+            ),
+            (
+                "a bare run at the root would take in the nested packages",
+                &[("r.test.ts", Bun), ("a/a.test.ts", Bun)],
+                &[": bun|test|./r.test.ts", "a: bun|test|./a.test.ts"],
+                &[": bun|test|./r.test.ts", "a: bun|test"],
+            ),
+            (
+                "two runners in one package",
+                &[("a/v.test.ts", Vitest), ("a/b.test.ts", Bun)],
+                &[
+                    "a: npx|--no-install|vitest|run|v.test.ts",
+                    "a: bun|test|./b.test.ts",
+                ],
+                &["a: npx|--no-install|vitest|run", "a: bun|test|./b.test.ts"],
+            ),
+            (
+                "a file a bare run doesn't find",
+                &[("__tests__/t.ts", Bun)],
+                &[": bun|test|./__tests__/t.ts"],
+                &[": bun|test|./__tests__/t.ts"],
+            ),
+            (
+                "the same file twice counts once",
+                &[("z_test.ts", Bun), ("z_test.ts", Bun)],
+                &[": bun|test|./z_test.ts"],
+                &[": bun|test"],
+            ),
+            (
+                "brackets in a path need no escaping",
+                &[("app/[id]/p.test.ts", Bun)],
+                &[": bun|test|./app/[id]/p.test.ts"],
+                &[": bun|test"],
+            ),
+            (
+                "Jest is unchanged",
+                &[("j.test.js", Jest)],
+                &[": npx|--no-install|jest|--runTestsByPath|j.test.js"],
+                &[": npx|--no-install|jest"],
+            ),
+        ];
+        for (what, tests, selected, full) in cases {
+            for (mode, want) in [(Mode::Selected, selected), (Mode::Full, full)] {
+                let tests = tests.iter().map(|(p, f)| tf(p, *f)).collect();
+                let got: Vec<String> = commands(&dir, &plan_with(mode, tests))
+                    .iter()
+                    .map(|c| format!("{}: {}|{}", c.dir, c.program, c.args.join("|")))
+                    .collect();
+                assert_eq!(got, *want, "{what}, {mode:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_bun_test_is_recorded_under_its_path() {
+        let dir = TempDir::new("verify-bun-flaky");
+        let tests = vec![tf("src/a.test.ts", Framework::Bun)];
+        let cmds = commands(&dir, &plan_with(Mode::Selected, tests));
+        let mut history = History::new();
+        // The default policy wants two flips on the same code.
+        for passed in [false, true, false] {
+            assert_eq!(record_outcome(&mut history, &cmds[0], passed, "f1"), 1);
+        }
+        let ids = ["src/a.test.ts".to_string()];
+        let flaky = history.flaky_among(&ids, &FlakyPolicy::default());
+        assert_eq!(flaky.len(), 1, "{flaky:?}");
+        assert_eq!(flaky[0].id, ids[0]);
+    }
+
+    #[test]
+    fn a_missing_bun_is_named() {
+        let error = |program, kind: io::ErrorKind| not_started(program, kind.into()).to_string();
+        assert_eq!(
+            error("bun", io::ErrorKind::NotFound),
+            "bun is not installed or not on PATH; install it from https://bun.sh"
+        );
+        for (program, kind) in [
+            ("bun", io::ErrorKind::PermissionDenied),
+            ("npx", io::ErrorKind::NotFound),
+        ] {
+            assert_eq!(
+                error(program, kind),
+                format!("starting {program} (is it installed?)")
+            );
+        }
     }
 
     #[test]
@@ -1869,6 +2060,109 @@ mod tests {
         .map(|(d, c)| (d.to_string(), c.to_string()));
         assert_eq!(got, want);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gradle_wrapper_is_found_above_the_subproject() {
+        // (files, directories, build dir, program)
+        type Case<'a> = (&'a [&'a str], &'a [&'a str], &'a str, &'a str);
+        let cases: &[Case] = &[
+            (
+                &["sub/build.gradle", "sub/gradlew"],
+                &[],
+                "sub",
+                "./gradlew",
+            ),
+            (&["build.gradle", "gradlew"], &[], "", "./gradlew"),
+            (&["sub/build.gradle", "gradlew"], &[], "sub", "../gradlew"),
+            (
+                &["a/b/build.gradle.kts", "gradlew"],
+                &[],
+                "a/b",
+                "../../gradlew",
+            ),
+            // The nearest wrapper wins.
+            (
+                &["a/b/build.gradle", "a/gradlew", "gradlew"],
+                &[],
+                "a/b",
+                "../gradlew",
+            ),
+            // An included build shares its parent's wrapper.
+            (
+                &["sub/build.gradle", "sub/settings.gradle", "gradlew"],
+                &[],
+                "sub",
+                "../gradlew",
+            ),
+            (&["sub/build.gradle"], &[], "sub", "gradle"),
+            // A sibling's wrapper is not above the subproject.
+            (&["sub/build.gradle", "x/gradlew"], &[], "sub", "gradle"),
+            // A directory is not a wrapper.
+            (
+                &["sub/build.gradle"],
+                &["gradlew", "sub/gradlew"],
+                "sub",
+                "gradle",
+            ),
+            (&["sub/pom.xml", "gradlew"], &[], "sub", "mvn"),
+        ];
+        for (files, dirs, build, program) in cases {
+            // The repository is `repo`; the wrapper above it is never used.
+            let tmp = crate::test_support::TempDir::new("verify-gradlew");
+            std::fs::write(tmp.join("gradlew"), "").unwrap();
+            let root = tmp.join("repo");
+            for d in *dirs {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+            for f in *files {
+                std::fs::create_dir_all(root.join(parent(f))).unwrap();
+                std::fs::write(root.join(f), "").unwrap();
+            }
+            let sep = if build.is_empty() { "" } else { "/" };
+            let test = format!("{build}{sep}src/test/java/ATest.java");
+            let got = |mode| -> Vec<(String, String, Vec<String>)> {
+                let tests = vec![tf(&test, Framework::JUnit)];
+                commands(&root, &plan_with(mode, tests))
+                    .into_iter()
+                    .map(|c| (c.dir, c.program, c.args))
+                    .collect()
+            };
+            let want = |args: &[&str]| [(build.to_string(), program.to_string(), strs(args))];
+            let selected: &[&str] = match *program {
+                "mvn" => &[
+                    "test",
+                    "-Dtest=ATest",
+                    "-Dsurefire.failIfNoSpecifiedTests=false",
+                ],
+                _ => &["test", "--tests", "ATest"],
+            };
+            assert_eq!(got(Mode::Selected), want(selected), "{files:?}");
+            assert_eq!(got(Mode::Full), want(&["test"]), "{files:?}");
+        }
+    }
+
+    /// The wrapper's path starts from the subproject, where it runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_gradle_wrapper_runs_in_the_subproject() {
+        let root = crate::test_support::TempDir::new("verify-gradlew-run");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // A shell as the wrapper: `../gradlew test` runs the script `test`.
+        // (Running a script just written can fail with ETXTBSY.)
+        std::os::unix::fs::symlink("/bin/sh", root.join("gradlew")).unwrap();
+        std::fs::write(root.join("sub/build.gradle"), "").unwrap();
+        std::fs::write(root.join("sub/test"), "echo ran; pwd\n").unwrap();
+        let tests = vec![tf("sub/src/test/java/ATest.java", Framework::JUnit)];
+        let cmds = commands(&root, &plan_with(Mode::Full, tests));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].program, "../gradlew");
+        let out = run_parallel(&root, &cmds).remove(0).unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{out:?}");
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(lines[0], "ran");
+        assert!(lines[1].ends_with("/sub"), "{stdout}");
     }
 
     #[test]
@@ -2686,14 +2980,9 @@ mod property {
             java_segment: false,
         };
         let stem = || text("ab .+()[]{}^$é世*?|\\", 5);
-        let js = (stem(), any::<bool>()).prop_map(move |(s, jest)| {
-            let framework = if jest {
-                Framework::Jest
-            } else {
-                Framework::Vitest
-            };
-            test(framework, format!("{s}.test.ts"), None)
-        });
+        let runners = select(vec![Framework::Vitest, Framework::Jest, Framework::Bun]);
+        let js = (stem(), runners)
+            .prop_map(move |(s, framework)| test(framework, format!("{s}.test.ts"), None));
         let py = stem().prop_map(move |s| test(Framework::Pytest, format!("test_{s}.py"), None));
         let ident = select(vec!["api", "big_one", "main", "é"]);
         let cargo = (ident, 0..4).prop_map(move |(n, layout)| {
@@ -2767,26 +3056,37 @@ mod property {
     }
 
     /// The runner and un-narrowed arguments for `framework` in `dir`.
-    fn suite(
-        case: &Case,
-        framework: Framework,
-        dir: &str,
-    ) -> (&'static str, &'static [&'static str]) {
-        match framework {
+    fn suite(case: &Case, framework: Framework, dir: &str) -> (String, &'static [&'static str]) {
+        let (program, args): (&str, &[&str]) = match framework {
             Framework::Vitest => ("npx", &["--no-install", "vitest", "run"]),
             Framework::Jest => ("npx", &["--no-install", "jest"]),
+            Framework::Bun => ("bun", &["test"]),
             Framework::Pytest => ("pytest", &[]),
             Framework::GoTest => ("go", &["test"]),
             Framework::CargoTest => ("cargo", &["test"]),
             Framework::JUnit if case.has(dir, "pom.xml") => ("mvn", &["test"]),
-            Framework::JUnit if case.has(dir, "gradlew") => ("./gradlew", &["test"]),
-            Framework::JUnit => ("gradle", &["test"]),
+            Framework::JUnit => return (gradle(case, dir), &["test"]),
+        };
+        (program.to_string(), args)
+    }
+
+    /// The nearest wrapper at or above `dir`, relative to it.
+    fn gradle(case: &Case, dir: &str) -> String {
+        let wrappers = case.roots(dir, &["gradlew"]);
+        match wrappers.into_iter().max_by_key(|d| d.len()) {
+            None => "gradle".to_string(),
+            Some(at) if at == dir => "./gradlew".to_string(),
+            Some(at) => {
+                let mut path: Vec<&str> = relative(at, dir).split('/').map(|_| "..").collect();
+                path.push("gradlew");
+                path.join("/")
+            }
         }
     }
 
     fn root_markers(framework: Framework) -> &'static [&'static str] {
         match framework {
-            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::Vitest | Framework::Jest | Framework::Bun => &["package.json"],
             Framework::Pytest => &[],
             Framework::GoTest => &["go.mod"],
             Framework::CargoTest => &["Cargo.toml"],
@@ -2903,6 +3203,7 @@ mod property {
                 (Framework::Jest, _) => {
                     rest[0] == "--runTestsByPath" && rest[1..].iter().any(|a| a == rel)
                 }
+                (Framework::Bun, _) => rest.iter().any(|a| *a == format!("./{rel}")),
                 (Framework::CargoTest, Some(name)) if dir == t.dir => {
                     rest.is_empty() || flagged("--test", name)
                 }
@@ -2980,13 +3281,28 @@ mod property {
         Ok(())
     }
 
-    /// Full mode runs the whole suite wherever a test lives.
+    /// Full mode runs the whole suite wherever a test lives. Bun's is only
+    /// whole when no other JavaScript test lies below: then each is named.
     fn check_full(case: &Case, cmds: &[RunCmd]) -> Check {
         let mut frameworks = BTreeSet::new();
         for t in &case.tests {
             let dir = case.root_of(&t.dir, root_markers(t.framework));
             let (cmd, rest) = command_for(case, cmds, t.framework, dir)?;
-            prop_assert!(rest.is_empty(), "narrowed: {:?}", cmd);
+            if t.framework == Framework::Bun {
+                let js = [Framework::Vitest, Framework::Jest, Framework::Bun];
+                let others = case.tests.iter().any(|o| {
+                    js.contains(&o.framework)
+                        && (dir.is_empty() || o.dir == dir || o.dir.starts_with(&format!("{dir}/")))
+                        && (o.framework, case.root_of(&o.dir, &["package.json"]))
+                            != (t.framework, dir)
+                });
+                let path = join(&t.dir, &t.rest);
+                let named = rest.contains(&format!("./{}", relative(dir, &path)));
+                prop_assert_eq!(named, others, "{:?}", cmd);
+                prop_assert_eq!(rest.is_empty(), !others, "{:?}", cmd);
+            } else {
+                prop_assert!(rest.is_empty(), "narrowed: {:?}", cmd);
+            }
             prop_assert!(cmd.tests.contains(&join(&t.dir, &t.rest)), "{:?}", cmd);
             frameworks.insert(t.framework);
         }
@@ -3024,9 +3340,10 @@ mod property {
 
     #[test]
     fn selected_tests_are_all_run() {
-        const SEEN: [&str; 14] = [
+        const SEEN: [&str; 15] = [
             "vitest",
             "jest",
+            "bun",
             "pytest",
             "go",
             "cargo",
@@ -3041,8 +3358,11 @@ mod property {
             "a pytest path with a bracket",
         ];
         let seen: [Cell<u32>; SEEN.len()] = Default::default();
+        // Rarer than the shapes in `SEEN`, so it has a lower minimum.
+        let parent_wrapper = Cell::new(0u32);
         let config = config();
         let least = config.cases / 20;
+        let least_parent_wrapper = config.cases / 50;
         let result = TestRunner::new(config).run(&case(), |case| {
             let root = TempDir::new("verify-prop");
             case.write(&root);
@@ -3059,6 +3379,7 @@ mod property {
             let hits = [
                 uses(Framework::Vitest),
                 uses(Framework::Jest),
+                uses(Framework::Bun),
                 uses(Framework::Pytest),
                 uses(Framework::GoTest),
                 uses(Framework::CargoTest),
@@ -3075,6 +3396,8 @@ mod property {
             for (n, hit) in seen.iter().zip(hits) {
                 n.set(n.get() + u32::from(hit));
             }
+            let hit = cmds.iter().any(|c| c.program.starts_with("../"));
+            parent_wrapper.set(parent_wrapper.get() + u32::from(hit));
             Ok(())
         });
         if let Err(e) = result {
@@ -3083,6 +3406,11 @@ mod property {
         for (what, n) in SEEN.iter().zip(&seen) {
             assert!(n.get() >= least, "{what}: only {} cases", n.get());
         }
+        let n = parent_wrapper.get();
+        assert!(
+            n >= least_parent_wrapper,
+            "a parent's gradlew: only {n} cases"
+        );
     }
 
     proptest! {

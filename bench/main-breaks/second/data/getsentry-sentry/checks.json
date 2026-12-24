@@ -1,0 +1,561 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "getsentry/sentry",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [
+  {
+   "candidate": "3bc522ec5fdc0a23e548ea760656920e0e893396",
+   "merge": "39382465cef631972b74cc696747615eb7ca5365",
+   "pr": 110405,
+   "kind": "squash",
+   "base": "ee3fe073252c55bcd0331d1051dbffb8c6b7fba1",
+   "head": "a43327bd0a935bb0b7eff32453c1ba94187c7fed",
+   "merge_base": "0a5cd9971d1926ad28cb6bb94d56e745cb5805a5",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 5337,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "4fd2146aefbcb5480b0f2ff8eca51ab4c246f6bc",
+   "merge": "d098593b5aa6465c462636a541111cfaf8351835",
+   "pr": 129566,
+   "kind": "squash",
+   "base": "34c784bbdfa2dff0003c01a6d9a6e0f046f03839",
+   "head": "e7486dc12bece361f22e587685c98febc3d42975",
+   "merge_base": "8a8f66999e312602d82034d340eb32be57a0ec6a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 979,
+   "findings": [
+    {
+     "path": "static/app/components/events/autofix/v3/codeChangesCard.tsx",
+     "kind": "both-edited",
+     "symbol": "CodeChangesCard",
+     "side": null,
+     "message": "both sides edited `CodeChangesCard`; the combined change was never seen by either side, review it",
+     "line": 71
+    },
+    {
+     "path": "static/app/components/events/autofix/v3/rootCauseCard.tsx",
+     "kind": "both-edited",
+     "symbol": "RootCauseCard",
+     "side": null,
+     "message": "both sides edited `RootCauseCard`; the combined change was never seen by either side, review it",
+     "line": 43
+    },
+    {
+     "path": "static/app/views/seerExplorer/components/chat/chatWindow.stories.tsx",
+     "kind": "both-edited",
+     "symbol": "ChatWindow",
+     "side": null,
+     "message": "both sides edited `ChatWindow`; the combined change was never seen by either side, review it",
+     "line": 122
+    },
+    {
+     "path": "static/app/views/seerExplorer/components/seerExplorerContent.tsx",
+     "kind": "both-edited",
+     "symbol": "SeerExplorerContent",
+     "side": null,
+     "message": "both sides edited `SeerExplorerContent`; the combined change was never seen by either side, review it",
+     "line": 140
+    },
+    {
+     "path": "static/app/views/seerExplorer/components/seerExplorerContent.tsx",
+     "kind": "both-edited",
+     "symbol": "SeerExplorerTranscript",
+     "side": null,
+     "message": "both sides edited `SeerExplorerTranscript`; the combined change was never seen by either side, review it",
+     "line": 943
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "d844f56c67201ca0a017c05e86674da8a2b88405",
+   "merge": "190b8a49ba7e60e8bc986646441837d22a04561f",
+   "pr": 132783,
+   "kind": "squash",
+   "base": "9eb9a3a09d3bfd8dde2efaafa10d427f0e0feea8",
+   "head": "7df9cbd767bcd21240b38750246f387da4f1c370",
+   "merge_base": "626d01fc46166a13ca5f7e4a87b9eff3efd6e07b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "e2f1f1b56995614ce597d51f98921b7c98ad531b",
+   "merge": "b07d949f92896525f326a82ec184c92468130dfc",
+   "pr": 132724,
+   "kind": "squash",
+   "base": "e370772b76dc857e66a0105c92405346ac22edcd",
+   "head": "57c6b14d6b27a57eb61c284bd4960f66b9953e84",
+   "merge_base": "abdb6f01f1ace1db15940fc42ba6e4d8ca244605",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 165,
+   "findings": [
+    {
+     "path": "static/app/utils/discover/fields.tsx",
+     "kind": "both-edited",
+     "symbol": "prettifyParsedFunction",
+     "side": null,
+     "message": "both sides edited `prettifyParsedFunction`; the combined change was never seen by either side, review it",
+     "line": 1744
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "5e276392bf87dca499b815990f006e8c9901ec9d",
+   "merge": "7783aee2a80f5b0fe084147beccdbb36539ba876",
+   "pr": 88875,
+   "kind": "squash",
+   "base": "e78d86d327c4ee19651478c92c1dc97bfb23d8d7",
+   "head": "371ebe9de903403476eb11f7ecb847cbab4c0efb",
+   "merge_base": "54b7cc331fceb75443942657b9f88f848d98ea23",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 43,
+   "findings": [],
+   "conflicts": [
+    "static/app/gettingStartedDocs/react-native/react-native.tsx"
+   ]
+  },
+  {
+   "candidate": "f6a072c2d35af991dab9728781c1accf601c5ebb",
+   "merge": "2dc3e28e52eb65bf27d2dcf909ca137c09eaf158",
+   "pr": 126567,
+   "kind": "squash",
+   "base": "f9653c065ea21cbe7bf6b6fcb4ee1ff8ce5bf964",
+   "head": "7d66fa353cab3e6ddbfe93e36dd275cb1ead831a",
+   "merge_base": "3efe5e6aa9b96ea99b07ad3b0e7416a33830a90f",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 2561,
+   "findings": [
+    {
+     "path": "jest.config.ts",
+     "kind": "both-edited",
+     "symbol": "config",
+     "side": null,
+     "message": "both sides edited `config`; the combined change was never seen by either side, review it",
+     "line": 256
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "75921c10c6e1a8456bb4fe1567732643bb83899e",
+   "merge": "79909231058cc709ec3d831cf932209b2cc092f9",
+   "pr": 105873,
+   "kind": "squash",
+   "base": "a1243f2a0310d138df6ca616710b36cdd29c2b13",
+   "head": "d4f4c04d302ba6bf5dc402d27a85c0e40e2ed3f4",
+   "merge_base": "2db1a4c6122754bd7442018f63d4476d46b263de",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1316,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "a0a90e5881f4a86fef5b90eb9d6e49c93abf8d02",
+   "merge": "95c6af2b65c96aae0ac5c1506420949c98e0a66e",
+   "pr": 96898,
+   "kind": "squash",
+   "base": "b023999783af61c95e98199488feb822aff86215",
+   "head": "e2eda3b982db67df90d7f1b3473a3fc639c35fc5",
+   "merge_base": "4fc5339561d72b1d26b5cb0e3e8c843a651f2536",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 533,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "47382c246d631e89b8526fb94439772d9d43a74b",
+   "merge": "27785a282a9c2c233024103ff9f71f0561a5471a",
+   "pr": 96587,
+   "kind": "squash",
+   "base": "d45c0aaf4699badc2bf0d9b583002c33937fa1e4",
+   "head": "fac4c0399b6c0b7fdd08f4b113a81f899e150f8e",
+   "merge_base": "e78e601e2f3f1b59202754665ab78595ae1966f3",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 158,
+   "findings": [],
+   "conflicts": [
+    "src/sentry/hybridcloud/models/cacheversion.py"
+   ]
+  },
+  {
+   "candidate": "4a82a4dcde55bf80abffb5ca755111cdb5b4c9eb",
+   "merge": "4ae9830bfac0302366dbd28e9fcbcb3aeb414d3c",
+   "pr": 130073,
+   "kind": "squash",
+   "base": "a44aa48de51af0b5e6a1bf32903454fa149d6cd5",
+   "head": "06f0e6a50bf43c728c733efb09527cc0d17be67d",
+   "merge_base": "94ad5672084ea3afbb53a1f8387f638a535fb902",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1529,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "462f399c8155d3f9f733b8cd2527d33a51feaec0",
+   "merge": "3a07a935ec58d7b39e53a91a3a094a9df35b38e6",
+   "pr": 129473,
+   "kind": "squash",
+   "base": "b812df8c0c6156710997c7265ff1a925dd332dc7",
+   "head": "b3130412e05509e27432329f4e7d88edefc495c3",
+   "merge_base": "0b25668e343d2bb009d9cda8365b305d3054f773",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 3215,
+   "findings": [
+    {
+     "path": "tests/sentry/plugins/test_integration_repository.py",
+     "kind": "broken-reference",
+     "symbol": "call_count",
+     "side": "ours",
+     "message": "`call_count` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 342
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "30ae70ae9be41b2a9f8961edf12f40cc0f520956",
+   "merge": "0210bfc1ba405d89bf35a724fc0e5ba86fdb6ab6",
+   "pr": 110141,
+   "kind": "squash",
+   "base": "c3478b40fa867dc1cf9e2f38afcee67ac021be85",
+   "head": "de86ef357dcd2895036443fe0ae92de86359dfca",
+   "merge_base": "c86eb6ad5b4e6409646a24de9b80ff54c11cf653",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 3630,
+   "findings": [
+    {
+     "path": "tests/snuba/api/endpoints/test_organization_events_trace_metrics.py",
+     "kind": "broken-reference",
+     "symbol": "store_trace_metrics",
+     "side": "theirs",
+     "message": "`store_trace_metrics` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 737
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "f938d2d92e054d37cd8ce5e1d17489d28da428ef",
+   "merge": "1c875a339d97495dbd263b63cf455ae482e434bf",
+   "pr": 129459,
+   "kind": "squash",
+   "base": "9ac309dd1836cd25ad28cace5ec8add7303eff2e",
+   "head": "770df8fed7587da07e3474d3cf56d69ad64d0edf",
+   "merge_base": "448cfcd6f426eaa2a6e33b3e814b5f4e5c2abfb6",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 8577,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "dbe7c72d96d8bcbc07fff9b03264e7586932d2f3",
+   "merge": "87b1201dcbaae190cafb892daefdc68917129853",
+   "pr": 110219,
+   "kind": "squash",
+   "base": "b670dcf02a116db3127c9892833aa5727473bbf1",
+   "head": "d0bc11a3d26e16c36241d6253ffa17f134e74bfb",
+   "merge_base": "ea257ddfd83183e3b68242b81969eebd4880c822",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 296,
+   "findings": [
+    {
+     "path": "eslint.config.ts",
+     "kind": "both-edited",
+     "symbol": "default",
+     "side": null,
+     "message": "both sides edited `default`; the combined change was never seen by either side, review it",
+     "line": 80
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "de670630ee276e47c4b2cc6d301460f40ccc164c",
+   "status": "ok",
+   "exit": 0,
+   "files": 123,
+   "findings": [
+    {
+     "path": "src/sentry/features/temporary.py",
+     "kind": "both-edited",
+     "symbol": "register_temporary_features",
+     "side": null,
+     "message": "both sides edited `register_temporary_features`; the combined change was never seen by either side, review it",
+     "line": 13
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "c6b6382dbe0c0b9894c0dcca22bd10de0c21eeab",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fc87cc736e0ee257a31c38985f05b07d576df6e3",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ef922b6dab197f4fdd851477608ab879b37f5fc4",
+   "status": "ok",
+   "exit": 0,
+   "files": 435,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ddc7b00a8e094886b6764eb9240b88cc3ccdb62a",
+   "status": "ok",
+   "exit": 0,
+   "files": 113,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "66e2adafa71dbf5eae37df08d4d14c2a23a1df47",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5dbbd97a44b8910359d07866b972bcbc200f81f4",
+   "status": "ok",
+   "exit": 0,
+   "files": 39,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "56b02df5d7378c31d4c914e90cca12c08d55d86e",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1117c037e0114ee0b4cc91c719ccab83515eed58",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "233536c755e69d78a45e7434adccba82b0be3f6f",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ec321705a2724685547a9f40e378aee9b7b843c0",
+   "status": "ok",
+   "exit": 0,
+   "files": 76,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8d795007282e7e17d206a020ecbffb73802a0cd9",
+   "status": "ok",
+   "exit": 0,
+   "files": 1089,
+   "findings": [
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/ai/aiAgentsModels.ts",
+     "kind": "both-edited",
+     "symbol": "AI_AGENTS_MODELS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `AI_AGENTS_MODELS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 157
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/ai/aiAgentsTools.ts",
+     "kind": "both-edited",
+     "symbol": "AI_AGENTS_TOOLS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `AI_AGENTS_TOOLS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 94
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/ai/mcpPrompts.ts",
+     "kind": "both-edited",
+     "symbol": "MCP_PROMPTS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `MCP_PROMPTS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 123
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/ai/mcpResources.ts",
+     "kind": "both-edited",
+     "symbol": "MCP_RESOURCES_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `MCP_RESOURCES_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 123
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/ai/mcpTools.ts",
+     "kind": "both-edited",
+     "symbol": "MCP_TOOLS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `MCP_TOOLS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 123
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/mobileVitals/mobileVitals.ts",
+     "kind": "both-edited",
+     "symbol": "MOBILE_VITALS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `MOBILE_VITALS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 444
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/webVitals/pageSummary.ts",
+     "kind": "both-edited",
+     "symbol": "WEB_VITALS_SUMMARY_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `WEB_VITALS_SUMMARY_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 8
+    },
+    {
+     "path": "static/app/views/dashboards/utils/prebuiltConfigs/webVitals/webVitals.ts",
+     "kind": "both-edited",
+     "symbol": "WEB_VITALS_PREBUILT_CONFIG",
+     "side": null,
+     "message": "both sides edited `WEB_VITALS_PREBUILT_CONFIG`; the combined change was never seen by either side, review it",
+     "line": 20
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "611e810134a09a1d367a945b65df8a7077f72492",
+   "status": "ok",
+   "exit": 2,
+   "files": 22,
+   "findings": [
+    {
+     "path": "static/app/views/onboarding/components/scmPlatformFeaturesCore.spec.tsx",
+     "kind": "broken-reference",
+     "symbol": "render",
+     "side": "ours",
+     "message": "`render` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 5
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "32aac7b14ee9a205dd74c2b05ee608c460b5d502",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "55f418fa4b6cfc7b747475b564eab90734fc37da",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "207ed589b1e7c2e0462804f1f8144608c7b99e52",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c1a593a7116ee3821cbc53a43d6579d61d8bc35d",
+   "status": "ok",
+   "exit": 0,
+   "files": 252,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fbb115cc631b44b6361320f1ca8829cd46d471ae",
+   "status": "ok",
+   "exit": 0,
+   "files": 513,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c0bf011011897d29b6ee7074a96212a6e4c09f9d",
+   "status": "ok",
+   "exit": 0,
+   "files": 529,
+   "findings": [
+    {
+     "path": "src/sentry/scm/private/helpers.py",
+     "kind": "both-edited",
+     "symbol": "fetch_repository",
+     "side": null,
+     "message": "both sides edited `fetch_repository`; the combined change was never seen by either side, review it",
+     "line": 26
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "feef73b3751506ce7e5d4e3d2156126b8293c6e2",
+   "status": "ok",
+   "exit": 0,
+   "files": 1229,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

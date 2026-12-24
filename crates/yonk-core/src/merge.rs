@@ -453,7 +453,10 @@ fn entity_merge(
     // that the merge can't conflict unit by unit (bead yonk-ysd4). Its
     // result is checked like every other fallback's (bead yonk-bg5d).
     let form = lang.form_changed(&[&pb.entities, &po.entities, &pt.entities]);
-    let rivals = lang.rival_adds(&[&pb.entities, &po.entities, &pt.entities]);
+    let versions = [&pb.entities[..], &po.entities, &pt.entities];
+    let rivals = lang
+        .rival_adds(&versions)
+        .or_else(|| rivals_beside_shared_suites(lang, versions, ours, theirs));
     let early = form || rivals.is_none();
     let grouped = grouped.filter(|_| !early);
     // The merge folds copies of the entities into units.
@@ -815,9 +818,20 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         git = Some(lm);
     }
-    let merge = |force: &HashSet<usize>| {
+    let merge = |force: &HashSet<usize>, theirs_first: bool| {
         merge_units(
-            &changes, &b, &o, &t, src, nested, layout, lang, &opts.line, force, &joined,
+            &changes,
+            &b,
+            &o,
+            &t,
+            src,
+            nested,
+            layout,
+            lang,
+            &opts.line,
+            force,
+            &joined,
+            theirs_first,
         )
     };
     // A version split over constants, one part bumped by each side: those
@@ -825,7 +839,7 @@ fn entity_merge(
     let mut split_version = version_parts::split(&changes);
     // Folded comments can make a singly edited part appear edited by both.
     split_version.extend(&mixed);
-    let Some(merged) = merge(&split_version) else {
+    let Some(mut merged) = merge(&split_version, false) else {
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
@@ -841,6 +855,44 @@ fn entity_merge(
             return checked(git_fallback(FallbackReason::Ambiguous), &changes);
         }
         git = Some(lm);
+    }
+    // Never trust a clean entity merge unchecked.
+    let validated = |m: &Merged| {
+        let trusted = m.conflicts == 0 && !m.misplaced && !m.passed && !m.relocated;
+        trusted.then(|| {
+            let inputs = Inputs {
+                lang,
+                src,
+                loose: [&loose.0, &loose.1, &loose.2],
+                ours: &o,
+                theirs: &t,
+                changes: &changes,
+                parsed: parses,
+            };
+            let members = m.deep.then_some(m.members.as_slice());
+            validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)
+        })
+    };
+    let mut valid = validated(&merged);
+    // Both sides added members at the end of one block, ours' last one a
+    // nested block: its closer is in the block's own closer unit, so theirs'
+    // members landed inside it. With theirs' first they don't. Only a result
+    // that passes every check replaces the first one (bead yonk-jjwp).
+    let wrong_scope = match &valid {
+        Some(Err(why)) => matches!(why, Rejection::MisplacedCode | Rejection::ParseError),
+        Some(Ok(_)) => false,
+        None => merged.misplaced && merged.conflicts == 0 && !merged.passed && !merged.relocated,
+    };
+    if wrong_scope && layout == Layout::Unmoved && rival_units.is_empty() && !rehosted {
+        if let Some(other) = merge(&split_version, true) {
+            let other_valid = validated(&other);
+            if matches!(other_valid, Some(Ok(_)))
+                && !(kept && breaks_parsed(lang, src, parses, &other.text) > 0)
+            {
+                merged = other;
+                valid = other_valid;
+            }
+        }
     }
     // With rival units, only a merge that is clean and valid without
     // forcing them is trusted outside them (checked below): on any other
@@ -890,25 +942,11 @@ fn entity_merge(
     };
 
     if merged.conflicts == 0 {
-        // Never trust a clean entity merge unchecked: on any doubt, git's
-        // line merge (conflicted if it conflicts) is the answer.
-        let inputs = Inputs {
-            lang,
-            src,
-            loose: [&loose.0, &loose.1, &loose.2],
-            ours: &o,
-            theirs: &t,
-            changes: &changes,
-            parsed: parses,
+        // On any doubt, git's line merge (conflicted if it conflicts) is the
+        // answer.
+        let Some(valid) = valid else {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
         };
-        let members = merged.deep.then_some(merged.members.as_slice());
-        let valid = validate::validate(
-            &inputs,
-            &merged.text,
-            &merged.nested,
-            &merged.top_level,
-            members,
-        );
         // With groups kept, any doubt (a rejected result, or a statement
         // merged on its own that calls a definition the other side deleted,
         // which folded into a neighbour conflicted with that delete) means
@@ -936,7 +974,7 @@ fn entity_merge(
                 return rivals_fall_back();
             }
             line_conflicts = Some(lm.conflicts);
-            return match (&valid, merge(&rival_units)) {
+            return match (&valid, merge(&rival_units, false)) {
                 // The same merge with the rival units in conflict, and
                 // nothing else changed: never clean.
                 (Ok(_), Some(forced)) if forced.conflicts > 0 => {
@@ -1001,7 +1039,7 @@ fn entity_merge(
                     false,
                 ));
             }
-            let forced = match merge(&force).filter(|m| m.conflicts > 0) {
+            let forced = match merge(&force, false).filter(|m| m.conflicts > 0) {
                 Some(m) => {
                     if let Some(tr) = trace.as_deref_mut() {
                         tr.record(lang, &changes, [&b, &o, &t], src, &m.conflicted_at);
@@ -2681,6 +2719,62 @@ fn collapse_suites(v: &mut Vec<Entity>, src: &str, names: &HashSet<String>) {
     }
 }
 
+/// [`Language::rival_adds`] again, without the suites both sides added
+/// byte for byte the same (bead yonk-vy5v6, grafana #139233): each case of
+/// such a suite shares its title's words with its own copy, so the suite
+/// counted as its own rival and the whole file fell back.
+///
+/// Only an answer of "no rivals" is returned, as two empty lists. `None`,
+/// so the line merge still decides, when no suite is shared, when the sides
+/// order the shared ones differently, when any of them differs at all
+/// (then even the identical ones stay in doubt), or when what is left still
+/// has rivals.
+fn rivals_beside_shared_suites(
+    lang: Language,
+    [base, ours, theirs]: [&[Entity]; 3],
+    ours_src: &str,
+    theirs_src: &str,
+) -> Option<[Vec<String>; 2]> {
+    fn suites(v: &[Entity]) -> impl Iterator<Item = &str> {
+        v.iter()
+            .filter(|e| e.kind == EntityKind::Class)
+            .map(|e| e.name.as_str())
+    }
+    let old: HashSet<&str> = base.iter().map(|e| e.name.as_str()).collect();
+    let in_ours: HashSet<&str> = suites(ours).filter(|n| !old.contains(n)).collect();
+    let shared: HashSet<String> = suites(theirs)
+        .filter(|n| in_ours.contains(n))
+        .map(str::to_owned)
+        .collect();
+    if shared.is_empty() {
+        return None;
+    }
+    // Each side without its shared suites, and those suites' whole text
+    // (a split suite's own span is only its header). The collapsed span runs
+    // up to the next unit, so blank lines at its end say where the suite
+    // stands, not what it holds; code there still counts as a difference.
+    let split = |side: &[Entity], src: &str| {
+        let mut rest = side.to_vec();
+        collapse_suites(&mut rest, src, &shared);
+        let mut texts = Vec::with_capacity(shared.len());
+        rest.retain(|e| {
+            let cut = shared.contains(&e.name);
+            if cut {
+                texts.push(src.get(e.span.clone()).map(|s| s.trim_end().to_owned()));
+            }
+            !cut
+        });
+        (rest, texts)
+    };
+    let (o, o_texts) = split(ours, ours_src);
+    let (t, t_texts) = split(theirs, theirs_src);
+    if o_texts != t_texts || o_texts.iter().any(Option::is_none) {
+        return None;
+    }
+    lang.rival_adds(&[base, &o, &t])
+        .filter(|rivals| rivals.iter().all(Vec::is_empty))
+}
+
 /// A block left with no definitions in one version (`if FLAG:` after a
 /// side deleted its functions) that holds some in another. Python keys
 /// such a block as a statement (`if FLAG`, so `if __name__ ==
@@ -3267,7 +3361,8 @@ struct Merged {
     /// One side deleted a definition that the other kept in another scope
     /// (moved into or out of a block) and changed: that conflict
     /// stands even where git's line merge is clean, which keeps the moved
-    /// code the delete meant to remove.
+    /// code the delete meant to remove. So does the conflict of a unit whose
+    /// line merge holds one definition twice (see [`refuse_doubled`]).
     rescoped: bool,
     /// One side deleted a unit that the other side kept but swapped with
     /// one other unit: the line merge decides.
@@ -3539,6 +3634,7 @@ fn merge_units(
     opts: &line::MergeOptions,
     force: &HashSet<usize>,
     joined: &HashSet<usize>,
+    theirs_first: bool,
 ) -> Option<Merged> {
     let mut out = Merged {
         text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
@@ -3647,7 +3743,13 @@ fn merge_units(
     let mut prev_out: Option<(&str, EntityKind)> = None;
     // The last forced one-sided add's block (see `join_forced_add`).
     let mut forced_add: Option<ForcedAdd> = None;
-    for &i in &insertion_order(changes, nested) {
+    // The matcher's own layout has theirs' additions first.
+    let order = if theirs_first {
+        (0..changes.len()).collect()
+    } else {
+        insertion_order(changes, nested)
+    };
+    for &i in &order {
         let c = &changes[i];
         if let Some(&g) = parent_of.get(&i) {
             if parent_open.is_some_and(|open| open != g) {
@@ -3833,6 +3935,7 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
                 } else {
                     let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang);
+                    let (m, side) = refuse_doubled(&mut out, [bb, ob, tb], (m, side), opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     out.text.push_str(&m.text);
@@ -3849,6 +3952,7 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
                     let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
+                    let (m, side) = refuse_doubled(&mut out, [b, o, t], (m, side), opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     push(&mut out, &m.text);
@@ -4166,6 +4270,27 @@ fn unit_merge(
         return (m, None);
     }
     (m, side)
+}
+
+/// A clean [`unit_merge`] result that holds a definition both sides added
+/// twice (a function in a nested Rust `mod`, which is one unit) becomes a
+/// conflict, one that stands where git's clean line merge doubles it too.
+fn refuse_doubled(
+    out: &mut Merged,
+    [b, o, t]: [&str; 3],
+    (m, side): (line::LineMerge, Option<usize>),
+    opts: &line::MergeOptions,
+    lang: Language,
+) -> (line::LineMerge, Option<usize>) {
+    if !m.is_clean() || !split_end::doubled(lang, [o, t], &m.text) {
+        return (m, side);
+    }
+    out.rescoped = true;
+    let m = narrow::narrow(opts, b, o, t).unwrap_or_else(|| line::LineMerge {
+        text: object_keys::whole_conflict(b, o, t, opts),
+        conflicts: 1,
+    });
+    (m, None)
 }
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
@@ -5114,6 +5239,100 @@ mod tests {
             &format!("{}{}{EXTRA}{LAST}", add_y(&suites, 1), z(EXPIRES)),
             "it('y'",
         ));
+    }
+
+    // Suites both sides added, for the tests of bead yonk-vy5v6.
+    const SHARED_BASE: &str = "import { make } from './make';\n\ndescribe('make', () => {\n  test('starts empty', () => {\n    expect(make().size).toBe(0);\n  });\n\n  test('grows on push', () => {\n    expect(make('a').size).toBe(1);\n  });\n});\n";
+    const SHARED_X: &str = "\ndescribe('Draining', () => {\n  test('returns pending items', () => {\n    expect(make('a').drain()).toBe('a');\n  });\n\n  const helper = 1;\n\n  test('leaves nothing behind', () => {\n    expect(make(helper).left).toBe(0);\n  });\n});\n";
+    const SHARED_Y: &str = "\ndescribe('Priorities', () => {\n  test('serves urgent first', () => {\n    expect(make('b').shift()).toBe('b');\n  });\n\n  test('keeps insertion order', () => {\n    expect(make('c').shift()).toBe('c');\n  });\n});\n";
+    const SHARED_Z: &str = "\ndescribe('Capacity', () => {\n  test('rejects over the limit', () => {\n    expect(make('d').push('e')).toBe(false);\n  });\n\n  test('accepts after shifting', () => {\n    expect(make('f').push('g')).toBe(true);\n  });\n});\n";
+
+    #[test]
+    fn shared_suites_are_not_their_own_rivals() {
+        let two = format!("{SHARED_BASE}{SHARED_X}{SHARED_Y}");
+        for three in [
+            format!("{two}{SHARED_Z}"),
+            format!("{SHARED_BASE}{SHARED_X}{SHARED_Z}{SHARED_Y}"),
+            format!("{SHARED_BASE}{SHARED_Z}{SHARED_X}{SHARED_Y}"),
+        ] {
+            for crlf in [false, true] {
+                let eol = |s: &str| match crlf {
+                    true => s.replace('\n', "\r\n"),
+                    false => s.to_owned(),
+                };
+                let (base, two, three) = (eol(SHARED_BASE), eol(&two), eol(&three));
+                for (ours, theirs) in [(&two, &three), (&three, &two)] {
+                    let r = run("f.test.ts", &base, ours, theirs);
+                    assert_eq!(r.strategy, MergeStrategy::Entity);
+                    let MergeOutcome::Clean(merged) = r.outcome else {
+                        panic!("expected a clean merge")
+                    };
+                    assert_eq!(merged, three);
+                    for title in ["make", "Draining", "Priorities", "Capacity"] {
+                        let header = format!("describe('{title}'");
+                        assert_eq!(merged.matches(&header).count(), 1, "{merged}");
+                    }
+                    if crlf {
+                        assert!(!merged.replace("\r\n", "").contains('\n'));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_suites_that_differ_still_conflict() {
+        let edit = |s: &str, from: &str, to: &str| {
+            assert!(s.contains(from), "{from}");
+            s.replace(from, to)
+        };
+        let two = format!("{SHARED_BASE}{SHARED_X}{SHARED_Y}");
+        let three = format!("{two}{SHARED_Z}");
+        let other_z = "\ndescribe('Capacity', () => {\n  test('drops the oldest over the limit', () => {\n    expect(make('h').shift()).toBe('i');\n  });\n\n  test('reports its size', () => {\n    expect(make('j').max).toBe(3);\n  });\n});\n";
+        let rival = |title: &str, body: &str| {
+            let case = format!("\n  test('{title}', () => {{\n    {body}\n  }});\n}});\n");
+            let base = SHARED_BASE.strip_suffix("});\n").unwrap();
+            format!("{base}{case}{SHARED_X}")
+        };
+        for (what, a, b) in [
+            (
+                "a test body differs",
+                edit(&two, "toBe('a')", "toBe('z')"),
+                three.clone(),
+            ),
+            (
+                "a line between the tests differs",
+                edit(&two, "helper = 1", "helper = 2"),
+                three.clone(),
+            ),
+            (
+                "third suites of one title",
+                three.clone(),
+                format!("{two}{other_z}"),
+            ),
+            (
+                "opposite orders",
+                two.clone(),
+                format!("{SHARED_BASE}{SHARED_Y}{SHARED_X}"),
+            ),
+            (
+                "rival cases in the base suite",
+                rival(
+                    "should set maxAge when passed",
+                    "expect(make('k').age).toBe(1);",
+                ),
+                rival("should ignore maxAge", "expect(make('k').age).toBe(0);"),
+            ),
+        ] {
+            for (ours, theirs) in [(&a, &b), (&b, &a)] {
+                let r = run("f.test.ts", SHARED_BASE, ours, theirs);
+                assert!(
+                    matches!(r.outcome, MergeOutcome::Conflict { .. }),
+                    "{what}: {:?}",
+                    r.outcome
+                );
+            }
+        }
     }
 
     #[test]

@@ -31,6 +31,9 @@
 //! bind to different items. Re-exported modules (`use crate::m; m::E::A`) are
 //! not followed.
 //!
+//! `crate::` leads nowhere in a file without a path or outside `src` (or under
+//! `src/bin`): the file may be any module of its crate.
+//!
 //! # Cost
 //!
 //! One walk of each version whose text has the word `enum`. Only when one side

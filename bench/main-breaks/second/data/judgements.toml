@@ -1,0 +1,371 @@
+# One entry per finding on the sample merges, judged by hand from the code. For both-edited:
+# right means the two edits affect each other enough to be worth a look.
+
+[[finding]]
+repo = "langfuse/langfuse"
+merge = "f0cf0ce774e3e4f35405e8cd6910652c33afc115"
+index = 0
+kind = "both-edited"
+symbol = "ExperimentsTable"
+verdict = "wrong"
+reason = "one side changed the markup of a panel, the other the table columns"
+
+[[finding]]
+repo = "cline/cline"
+merge = "fa840c741c3fc2eb49e7e0a4484895a99dae5cc5"
+index = 0
+kind = "both-edited"
+symbol = "ChatThreadPane"
+verdict = "wrong"
+reason = "one side changed a style, the other where a title comes from"
+
+[[finding]]
+repo = "cline/cline"
+merge = "521258239ae1e17d1e26d570f3a8462fd0966a19"
+index = 0
+kind = "both-edited"
+symbol = "Task.presentAssistantMessage"
+verdict = "wrong"
+reason = "edits in different cases of one long switch"
+
+[[finding]]
+repo = "cline/cline"
+merge = "ac81aeaf4e9348d8cc9f55dccdfbb32769ad3c1e"
+index = 0
+kind = "lockfile-mismatch"
+symbol = "cline"
+verdict = "wrong"
+reason = "the lock file is out of date, as the finding says, but it already was on main; the branch did not touch either file"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "de670630ee276e47c4b2cc6d301460f40ccc164c"
+index = 0
+kind = "both-edited"
+symbol = "register_temporary_features"
+verdict = "wrong"
+reason = "each side changed other entries of one list of feature flags"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 0
+kind = "both-edited"
+symbol = "AI_AGENTS_MODELS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title and filters, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 1
+kind = "both-edited"
+symbol = "AI_AGENTS_TOOLS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title and filters, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 2
+kind = "both-edited"
+symbol = "MCP_PROMPTS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title and filters, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 3
+kind = "both-edited"
+symbol = "MCP_RESOURCES_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title and filters, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 4
+kind = "both-edited"
+symbol = "MCP_TOOLS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title and filters, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 5
+kind = "both-edited"
+symbol = "MOBILE_VITALS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the title, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 6
+kind = "both-edited"
+symbol = "WEB_VITALS_SUMMARY_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side wrapped a description in another call, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "8d795007282e7e17d206a020ecbffb73802a0cd9"
+index = 7
+kind = "both-edited"
+symbol = "WEB_VITALS_PREBUILT_CONFIG"
+verdict = "wrong"
+reason = "one side changed the columns of a table, the other added a new key"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "611e810134a09a1d367a945b65df8a7077f72492"
+index = 0
+kind = "broken-reference"
+symbol = "render"
+verdict = "wrong"
+reason = "the file still imports render from the test library"
+
+[[finding]]
+repo = "getsentry/sentry"
+merge = "c0bf011011897d29b6ee7074a96212a6e4c09f9d"
+index = 0
+kind = "both-edited"
+symbol = "fetch_repository"
+verdict = "wrong"
+reason = "one side changed what the function returns, the other how it gets the integration"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "c0574832126357dd554b14f1d0120b717edaec2e"
+index = 0
+kind = "broken-reference"
+symbol = "initialState"
+verdict = "wrong"
+reason = "the uses are local variables of the tests; another file's initialState was deleted"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "d0ee5744217db6ffe374530058d156b913db1fa2"
+index = 0
+kind = "both-edited"
+symbol = "FeatureToggles"
+verdict = "wrong"
+reason = "generated code; each side added its own option"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "d0ee5744217db6ffe374530058d156b913db1fa2"
+index = 1
+kind = "both-edited"
+symbol = "\"@openfeature/core\""
+verdict = "wrong"
+reason = "generated code; each side added its own name"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "d0ee5744217db6ffe374530058d156b913db1fa2"
+index = 2
+kind = "both-edited"
+symbol = "FlagKeys"
+verdict = "wrong"
+reason = "generated code; each side added its own name"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "d0ee5744217db6ffe374530058d156b913db1fa2"
+index = 3
+kind = "both-edited"
+symbol = "standardFeatureFlags"
+verdict = "wrong"
+reason = "each side added its own entries to one list"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "0e4f06d4528d52516ef1b6cf259f3adb0918ef39"
+index = 0
+kind = "both-edited"
+symbol = "AccordianLogs"
+verdict = "wrong"
+reason = "one side translated a label, the other removed a property"
+
+[[finding]]
+repo = "grafana/grafana"
+merge = "0e4f06d4528d52516ef1b6cf259f3adb0918ef39"
+index = 1
+kind = "both-edited"
+symbol = "SpanDetail"
+verdict = "wrong"
+reason = "one side translated labels, the other changed how links are made"
+
+[[finding]]
+repo = "microsoft/typescript-go"
+merge = "de4267a77abb87a0a5be8d9a836982ff658c2392"
+index = 0
+kind = "both-edited"
+symbol = "getQuickInfoAndDeclarationAtLocation"
+verdict = "wrong"
+reason = "edits in different cases of one function"
+
+[[finding]]
+repo = "microsoft/typescript-go"
+merge = "e783fa39d039b67271cc91f75af42a0b70d401c6"
+index = 0
+kind = "both-edited"
+symbol = "TestEmit"
+verdict = "wrong"
+reason = "both sides changed other entries of one list"
+
+[[finding]]
+repo = "n8n-io/n8n"
+merge = "4aba06d78e23cac40a662cc15cffe93fc0a51502"
+index = 0
+kind = "both-edited"
+symbol = "useBuilderStore"
+verdict = "wrong"
+reason = "edits in different functions of one large store"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "55dcce91df150f576c28520d987eaf1498fcb0bd"
+index = 0
+kind = "both-edited"
+symbol = "BaseMultiModalItemTracker._placeholder_str"
+verdict = "wrong"
+reason = "each side added a model name to another list"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "5c08d2c72aae7527a94f6b2281270ef8ad0e833b"
+index = 0
+kind = "both-edited"
+symbol = "get_rope"
+verdict = "wrong"
+reason = "one side removed an option, the other added a case that does not use it"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 0
+kind = "both-edited"
+symbol = "NixlBaseConnectorWorker.get_transfer_results"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 1
+kind = "both-edited"
+symbol = "NixlPullConnectorWorker._read_blocks"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 2
+kind = "both-edited"
+symbol = "LoRAModel.__init__"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 3
+kind = "both-edited"
+symbol = "LoRAModel.clone"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 4
+kind = "both-edited"
+symbol = "LoRAModel.from_local_checkpoint"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 5
+kind = "both-edited"
+symbol = "LoRAModelManager.__init__"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 6
+kind = "both-edited"
+symbol = "LoRAModelManager._get_punica_wrapper"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 7
+kind = "both-edited"
+symbol = "PEFTHelper._validate_features"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 8
+kind = "both-edited"
+symbol = "parse_fine_tuned_lora_name"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 9
+kind = "both-edited"
+symbol = "warmup_qsa_sparse_paged_attention"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "vllm-project/vllm"
+merge = "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce"
+index = 10
+kind = "both-edited"
+symbol = "OutputProcessor.process_outputs"
+verdict = "wrong"
+reason = "one side changed only the docstring and blank lines"
+
+[[finding]]
+repo = "pingcap/tidb"
+merge = "c2588e15644e09660f370730ef3e3fcbe6ee3f9b"
+index = 0
+kind = "both-edited"
+symbol = "generatePiTRTaskInfo"
+verdict = "wrong"
+reason = "one side sets a new field, the other passes a new argument to a check"
+
+[[finding]]
+repo = "pingcap/tidb"
+merge = "78c20a04ac04275b299512a93c0381d08fb85d71"
+index = 0
+kind = "both-edited"
+symbol = "runSnapshotRestore"
+verdict = "wrong"
+reason = "edits far apart in one long function"
+
+[[finding]]
+repo = "istio/istio"
+merge = "d271248a7f966d6e47669e1ad5414d00ad777763"
+index = 0
+kind = "both-edited"
+symbol = "meshDataplane.addPodToHostNSIpset"
+verdict = "wrong"
+reason = "one side changed log lines, the other the call between them"
