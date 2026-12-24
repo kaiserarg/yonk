@@ -170,6 +170,32 @@ fn a_type_parameter_is_no_struct() {
     assert_added(CONST, "p/use.go", &base, code, true);
 }
 
+/// So does one that a method's receiver binds, whose generic type is declared
+/// in another file.
+#[test]
+fn a_type_parameter_of_a_receiver_is_no_struct() {
+    let with = format!("package p\n\n{CONST}\n");
+    let types = format!("package p\n\n{T}type R[T map[int]int] struct{{ a T }}\n\ntype P[K any, T map[int]int] struct{{ a T }}\n");
+    let changed = format!("{types}\nfunc h() {{}}\n");
+    for (receiver, reported) in [
+        ("r *R[T]", true),
+        ("r R[T]", true),
+        ("R[T]", true),
+        ("r *P[_, T]", true),
+        // Binds another name, so `T` is the struct.
+        ("r *R[M]", false),
+    ] {
+        let adding = format!("{USE}func ({receiver}) g() any {{ return T{{Slug: 1}} }}\n");
+        let files = [
+            ("p/def.go", with.as_str(), "package p\n", with.as_str()),
+            ("p/types.go", &types, &types, &changed),
+            ("p/use.go", USE, USE, &adding),
+        ];
+        let paths: &[&str] = if reported { &["p/use.go"] } else { &[] };
+        assert_broken(&files, "Slug", paths);
+    }
+}
+
 #[test]
 fn a_use_from_another_package_is_reported() {
     let base = "package q\n\nimport \"example.com/m/p\"\n\nvar o = p.Other\n\n";

@@ -232,8 +232,29 @@ fn struct_types<'n>(
                 // It may declare any of them as anything.
                 return HashMap::new();
             };
+            // The receiver of the method last entered, and the end of its type
+            // arguments: `func (r *R[T]) f()` binds a type parameter `T`.
+            let mut receiver = 0..0;
+            let mut arguments_end = 0;
             walk(&tree, |node| {
+                let at = node.start_byte();
                 let parameter = match node.kind() {
+                    "method_declaration" if std::ptr::addr_eq(g, f) => {
+                        receiver = node
+                            .child_by_field_name("receiver")
+                            .map_or(0..0, |r| r.byte_range());
+                        return;
+                    }
+                    "type_arguments" if receiver.contains(&at) => {
+                        arguments_end = arguments_end.max(node.end_byte());
+                        return;
+                    }
+                    "type_identifier" if at < arguments_end => {
+                        if let Some(t) = src.get(node.byte_range()).and_then(|n| out.get_mut(n)) {
+                            t.only_structs = false;
+                        }
+                        return;
+                    }
                     "type_spec" | "type_alias" => false,
                     "type_parameter_declaration" if std::ptr::addr_eq(g, f) => true,
                     _ => return,
