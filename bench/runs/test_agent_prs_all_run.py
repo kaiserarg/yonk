@@ -237,6 +237,32 @@ class RunTest(unittest.TestCase):
         self.assertIn("fixed on main", row)
         self.assertNotIn("#agent-prs-17-repos-305-merges", self.comparison)
 
+    def test_agent_prose_is_this_run(self):
+        """The agent-PR bullet and the "Many agents" paragraph, which the table test does not read."""
+        totals = self.run_json["tools"]["totals"]
+        removed = {t: totals[t]["conflicts_removed"] for t in pairs.TOOLS}
+        read_, bad = ({t: sum(c["tool"] == t and want(c) for c in self.checks) for t in pairs.TOOLS}
+                      for want in (lambda c: True, lambda c: c["verdict"] == "false_clean"))
+        repos = len({base_name(m["repo"]) for m in self.entries})
+
+        def bullet(title, start):
+            (b,) = [b for b in re.split(r"\n(?=- )|\n\s*\n", section(self.comparison, title)) if b.startswith(start)]
+            return re.sub(r"\s+", " ", b)
+
+        lose = bullet("Benchmark", "- **Agent PRs**")
+        self.assertIn(f"Of the {totals['yonk']['git_conflicts']} conflicted files, Mergiraf removes "
+                      f"{removed['mergiraf']}, weave {removed['weave']} and Yonk {removed['yonk']} ", lose)
+        self.assertIn(f"Mergiraf has {bad['mergiraf']} false clean merges among the {read_['mergiraf']} results read, "
+                      f"weave {bad['weave']} among {read_['weave']} and Yonk {bad['yonk']} among {read_['yonk']}", lose)
+        self.assertIn(f"The run covers {repos} of the corpus's 19 repos", lose)
+        many = bullet("Which one should I use?", "- **Many agents working")
+        self.assertIn(f"On {self.run_json['totals']['merges']:,} agent-PR entries, Yonk had {bad['yonk']} among "
+                      f"{removed['yonk']} removed conflicts and Mergiraf {bad['mergiraf']} among the "
+                      f"{read_['mergiraf']} read", many)
+        self.assertIn(f"{removed['mergiraf']} to Yonk's {removed['yonk']} and weave's {removed['weave']}", many)
+        (row,) = [l for l in self.comparison.split("\n") if l.startswith("| Agent PRs")]
+        self.assertIn(f" of {repos} repos ", row)
+
     # What to merge next.
 
     def test_next_shapes_have_a_fixture_and_a_merge_yonk_leaves(self):
