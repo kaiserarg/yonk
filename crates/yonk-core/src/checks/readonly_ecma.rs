@@ -1,6 +1,1023 @@
-//! A new write to a TypeScript property the other side made `readonly`. Not
-//! built yet: it reports nothing.
+//! A new write to a TypeScript property the other side made `readonly` (bead
+//! yonk-jls5j): `k.n = 2`, `k.n += 1` or `k.n++`, which no longer compiles.
+//!
+//! A finding here can make the merge driver refuse a clean merge, so every
+//! doubt means no finding:
+//!
+//! - The class is the only thing of its name in its file, and the property is
+//!   declared once per version, as a public field or a parameter property,
+//!   without `static`, `abstract`, `accessor` or a decorator ([`declared`]).
+//! - The receiver is a parameter or a `const` or `let` variable annotated with
+//!   exactly the class, and nothing in its scope may rebind its name
+//!   ([`is_read`]) or, before the write, narrow it to a subclass, which may
+//!   make the property writable again ([`narrows`]).
+//! - The class's name means the class everywhere in the using file
+//!   ([`is_class_use`]), which declares it or imports it by name through a
+//!   relative path that fits no other file of the merge.
+//! - The side that made the property `readonly` has no such write itself, and
+//!   the file has no `@ts-ignore` or the like.
+//!
+//! Limits: `this.n` outside the constructor, receivers without a written type,
+//! destructuring targets (`[k.n] = a`), `delete`, interfaces, generic classes,
+//! a field that became a parameter property, barrel files, namespace and
+//! default imports and path aliases are not reported. Files the merge did not
+//! change are not seen.
+//!
+//! The kind is [`FindingKind::MissingField`], the one for code out of step
+//! with a changed declaration: the merge acts on a `BrokenReference` as if the
+//! name were gone, and `--fix` on an `ArityMismatch`.
+//!
+//! Cost: candidates come from the entities alone. Only when a side did add a
+//! `readonly`, and the other side changed a file that names the class, is a
+//! syntax tree read, one at a time.
 
-use super::{FileAnalysis, Finding};
+use super::keys_ecma::resolves_to;
+use super::{
+    count, mentions, node_field, plain_string, uses_ts, walk, FileAnalysis, Finding, FindingKind,
+    MergeSide, BASE, MERGED,
+};
+use crate::{EntityKind, Language};
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::ops::Range;
+use tree_sitter::{Node, Tree};
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// The longest write a message shows in full, in characters.
+const MAX_SNIPPET: usize = 60;
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for home in 0..files.len() {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            for (class, member) in changed_members(files, home, side) {
+                let target = Target {
+                    files,
+                    home,
+                    class,
+                    member,
+                };
+                if let Some(found) = target.check(opaque, side) {
+                    out.extend(found);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `f` is a file this check reads: only TypeScript has the types.
+fn is_typescript(f: &FileAnalysis) -> bool {
+    matches!(f.lang, Language::TypeScript | Language::Tsx)
+}
+
+/// The class and name of each property of `files[home]` that `side` may have
+/// made `readonly`, judged by the entities; [`Target::confirm`] makes sure.
+fn changed_members<'f>(
+    files: &'f [FileAnalysis],
+    home: usize,
+    side: MergeSide,
+) -> Vec<(&'f str, &'f str)> {
+    let (x, y) = (side.version(), side.other().version());
+    let mut out = Vec::new();
+    let Some(f) = files.get(home) else {
+        return out;
+    };
+    if !is_typescript(f)
+        || f.src[x] == f.src[BASE]
+        || f.src[y] == f.src[MERGED]
+        || f.path.is_some_and(|p| p.contains(".d."))
+        || !mentions(f.src[x], "readonly")
+    {
+        return out;
+    }
+    // Of a repeated name any one does: `once` wants exactly one.
+    let members = |v: usize| -> HashMap<&'f str, &'f str> {
+        f.entities[v]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Method)
+            .filter_map(|e| Some((e.name.as_str(), f.src[v].get(e.span.clone())?)))
+            .collect()
+    };
+    // The other versions are only listed once a member may have changed.
+    let mut others = None;
+    for e in f.entities[x].iter() {
+        let Some(text) = f.src[x].get(e.span.clone()) else {
+            continue;
+        };
+        let Some((class, member)) = e.name.split_once('.') else {
+            continue;
+        };
+        if e.kind != EntityKind::Method
+            || !text.contains("readonly")
+            || !is_identifier(class)
+            || !is_identifier(member)
+            || ![BASE, x, y, MERGED].iter().all(|&v| {
+                count(&f.defs[v], class) == 1
+                    && count(&f.defs[v], &e.name) == 1
+                    && count(&f.defs[v], &format!("{class}.get {member}")) == 0
+                    && count(&f.defs[v], &format!("{class}.set {member}")) == 0
+            })
+        {
+            continue;
+        }
+        let [base, using, merged] =
+            others.get_or_insert_with(|| [members(BASE), members(y), members(MERGED)]);
+        let name = e.name.as_str();
+        let (Some(base), Some(using), Some(merged)) =
+            (base.get(name), using.get(name), merged.get(name))
+        else {
+            continue;
+        };
+        if member == "constructor" {
+            let words = |text: &str| text.matches("readonly").count();
+            if words(text) > words(base)
+                && words(merged) > words(using)
+                && files.iter().any(|f| may_use(f, x, y, class))
+            {
+                let names = readonly_parameters(f, x, class).unwrap_or_default();
+                out.extend(names.into_iter().map(|n| (class, n)));
+            }
+        } else if field_readonly(text) == Some(true)
+            && field_readonly(base) == Some(false)
+            && field_readonly(using) == Some(false)
+            && field_readonly(merged) == Some(true)
+        {
+            out.push((class, member));
+        }
+    }
+    out
+}
+
+/// Whether version `y` may have added a use of `class` to `f` that the merge
+/// has and `x` has not.
+fn may_use(f: &FileAnalysis, x: usize, y: usize, class: &str) -> bool {
+    is_typescript(f)
+        && f.src[y] != f.src[BASE]
+        && f.src[MERGED] != f.src[x]
+        && mentions(f.src[MERGED], class)
+}
+
+/// The names of the `readonly` parameter properties of `class` in version `v`.
+fn readonly_parameters<'a>(f: &FileAnalysis<'a>, v: usize, class: &str) -> Option<Vec<&'a str>> {
+    if !f.tree_ok(v) {
+        return None;
+    }
+    let tree = &*f.tree(v)?;
+    let src: &'a str = f.src[v];
+    let (class, _) = top_level_class(tree, src, class)?;
+    let mut out = Vec::new();
+    for p in constructor_parameters(class, src) {
+        let name = p.child_by_field_name("pattern");
+        if let Some(name) = name.filter(|n| n.kind() == "identifier" && has_child(p, "readonly")) {
+            out.extend(src.get(name.byte_range()));
+        }
+    }
+    Some(out)
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn is_identifier(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+        && name.chars().all(is_ident_char)
+}
+
+/// `text` without the whitespace and comments it starts with; `None` if one
+/// doesn't end.
+fn skip_comments(text: &str) -> Option<&str> {
+    let mut rest = text.trim_start();
+    loop {
+        rest = if let Some(line) = rest.strip_prefix("//") {
+            line.split_once('\n').map_or("", |(_, r)| r)
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            block.split_once("*/")?.1
+        } else {
+            return Some(rest);
+        }
+        .trim_start();
+    }
+}
+
+/// Whether the public field whose source is `text` is `readonly`. `None` for a
+/// method, a member this check leaves alone (`static`, not public, decorated,
+/// ..), and anything that can't be read.
+fn field_readonly(text: &str) -> Option<bool> {
+    let mut rest = skip_comments(text)?;
+    let mut readonly = false;
+    loop {
+        let end = rest.find(|c| !is_ident_char(c)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        if word.is_empty() {
+            return None;
+        }
+        let after = skip_comments(after)?;
+        // A modifier only if a name follows: `readonly = 1` is a name.
+        if after.starts_with(|c| is_ident_char(c) || matches!(c, '*' | '[' | '\'' | '"' | '#')) {
+            match word {
+                "public" | "override" | "declare" => {}
+                "readonly" => readonly = true,
+                _ => return None,
+            }
+            rest = after;
+            continue;
+        }
+        let after = skip_comments(after.strip_prefix(['?', '!']).unwrap_or(after))?;
+        return matches!(after.chars().next(), Some(':' | '=' | ';') | None).then_some(readonly);
+    }
+}
+
+/// The property `member` of `class`, which `files[home]` declares.
+struct Target<'f, 'a> {
+    files: &'f [FileAnalysis<'a>],
+    home: usize,
+    class: &'f str,
+    member: &'f str,
+}
+
+/// What the home file's trees say of the class.
+#[derive(Clone, Copy)]
+struct Confirmed {
+    /// The merged file exports the class by name.
+    exported: bool,
+    /// A method of the class may be a type guard (`this is L`).
+    guards: bool,
+}
+
+/// What one version of a file does with the property.
+#[derive(Default)]
+struct Uses<'a> {
+    /// Each write to it on a receiver that is certainly of the class.
+    bad: Vec<&'a str>,
+    /// How many writes to a property of that name there are, on anything.
+    all: usize,
+}
+
+/// A variable or parameter annotated with the class.
+struct Receiver<'a> {
+    name: &'a str,
+    /// The id of the node that declares it.
+    declared: usize,
+    scope: Range<usize>,
+    /// Nothing in its scope may rebind the name.
+    known: bool,
+    /// Something before this point may have narrowed its type.
+    narrowed: bool,
+    writes: Vec<&'a str>,
+}
+
+impl<'a> Target<'_, 'a> {
+    /// The findings, one per file; `None` if in doubt.
+    fn check(&self, opaque: &[&str], side: MergeSide) -> Option<Vec<Finding>> {
+        let (class, member) = (self.class, self.member);
+        let (x, y) = (side.version(), side.other().version());
+        let users: Vec<usize> = (0..self.files.len())
+            .filter(|&i| {
+                self.files.get(i).is_some_and(|f| {
+                    may_use(f, x, y, class)
+                        && mentions(f.src[MERGED], member)
+                        && !["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
+                            .iter()
+                            .any(|comment| f.src[MERGED].contains(comment))
+                })
+            })
+            .collect();
+        if users.is_empty()
+            || opaque.iter().any(|text| mentions(text, class))
+            || self.files.iter().any(|f| {
+                let text = f.src[MERGED];
+                (text.contains("declare module") || text.contains("declare global"))
+                    && mentions(text, class)
+            })
+        {
+            return None;
+        }
+        let confirmed = self.confirm(x, y)?;
+        let mut found = Vec::new();
+        for i in users {
+            if i != self.home && !confirmed.exported {
+                continue;
+            }
+            if let Some(write) = self.added(i, x, y, confirmed.guards) {
+                found.push(self.finding(i, side, write));
+            }
+        }
+        // With such a write of its own, that side was broken before the merge.
+        let clean = |(i, f): (usize, &FileAnalysis)| {
+            !is_typescript(f)
+                || !mentions(f.src[x], class)
+                || !mentions(f.src[x], member)
+                || self
+                    .uses(i, x, confirmed.guards)
+                    .is_some_and(|u| u.bad.is_empty())
+        };
+        (!found.is_empty() && self.files.iter().enumerate().all(clean)).then_some(found)
+    }
+
+    fn finding(&self, i: usize, side: MergeSide, write: &str) -> Finding {
+        let name = format!("{}.{}", self.class, self.member);
+        Finding {
+            path: self.files.get(i).and_then(|f| f.path).map(str::to_string),
+            kind: FindingKind::MissingField,
+            side: Some(side),
+            message: format!(
+                "{} made `{name}` readonly, but {} added `{}`",
+                side.name(),
+                side.other().name(),
+                snippet(write),
+            ),
+            symbol: name,
+        }
+    }
+
+    /// Check the class and the property in the home file's trees; `None` if in
+    /// doubt.
+    fn confirm(&self, x: usize, y: usize) -> Option<Confirmed> {
+        let f = self.files.get(self.home)?;
+        if !(0..4).all(|v| f.tree_ok(v)) {
+            return None;
+        }
+        let mut confirmed = None;
+        // The last one is the merged file.
+        for v in [BASE, y, x, MERGED] {
+            let tree = &*f.tree(v)?;
+            let src = f.src[v];
+            let (node, exported) = top_level_class(tree, src, self.class)?;
+            if declared(node, src, self.member)? != (v == x || v == MERGED) {
+                return None;
+            }
+            confirmed = Some(Confirmed {
+                exported,
+                guards: may_guard(node, src),
+            });
+        }
+        confirmed
+    }
+
+    /// A write that version `y` added to file `i` and the merge has. `None` if
+    /// there is none or it is unknown.
+    fn added(&self, i: usize, x: usize, y: usize, guards: bool) -> Option<&'a str> {
+        let merged = self.uses(i, MERGED, guards).filter(|u| !u.bad.is_empty())?;
+        // An annotation added to an old write doesn't make the write new.
+        if merged.all <= self.uses(i, x, guards)?.all {
+            return None;
+        }
+        let (base, using) = (self.uses(i, BASE, guards)?, self.uses(i, y, guards)?);
+        if using.all <= base.all {
+            return None;
+        }
+        let times = |uses: &Uses, write: &str| uses.bad.iter().filter(|w| **w == write).count();
+        merged
+            .bad
+            .into_iter()
+            .find(|write| times(&using, write) > times(&base, write))
+    }
+
+    /// The writes in version `v` of file `i`; `None` if it can't be judged.
+    fn uses(&self, i: usize, v: usize, guards: bool) -> Option<Uses<'a>> {
+        let (class, member) = (self.class, self.member);
+        let f = self.files.get(i)?;
+        let src: &'a str = f.src[v];
+        if !mentions(src, member) {
+            return Some(Uses::default());
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        // What the class is called here, and the id of the import that says so.
+        let (local, import) = if i == self.home {
+            (class, None)
+        } else {
+            let mut imports = imports(tree, src, class)
+                .into_iter()
+                .filter(|(_, _, source)| self.is_home(f.path, source));
+            match (imports.next(), imports.next()) {
+                (Some((id, local, _)), None) => (local, Some(id)),
+                (None, _) => (class, None),
+                _ => return None,
+            }
+        };
+        let mut all = 0;
+        let mut known = true;
+        let mut receivers: Vec<Receiver<'a>> = Vec::new();
+        walk(tree, |node| match node.kind() {
+            "member_expression" => {
+                all += usize::from(self.write_of(node, src).is_some());
+            }
+            "required_parameter" | "optional_parameter" | "variable_declarator" => {
+                receivers.extend(receiver(node, src, local));
+            }
+            "identifier"
+            | "type_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+                if known && src.get(node.byte_range()) == Some(local) =>
+            {
+                known = match import {
+                    // Without an import any mention is of something unknown.
+                    None if i != self.home => false,
+                    _ => is_class_use(node, import),
+                };
+            }
+            _ => {}
+        });
+        if !known {
+            return None;
+        }
+        let bad = if receivers.is_empty() || all == 0 {
+            Vec::new()
+        } else {
+            self.bad(tree, src, receivers, guards)
+        };
+        Some(Uses { bad, all })
+    }
+
+    /// Whether `source`, imported in the file at `importer`, is the declaring
+    /// file and no other file of the merge.
+    fn is_home(&self, importer: Option<&str>, source: &str) -> bool {
+        let names = |f: &FileAnalysis| {
+            uses_ts(f.lang) && resolves_to(importer, source, f.path) == Some(true)
+        };
+        self.files.get(self.home).is_some_and(names)
+            && self.files.iter().filter(|f| names(f)).count() == 1
+    }
+
+    /// The writes to the property on one of `receivers`.
+    fn bad(
+        &self,
+        tree: &Tree,
+        src: &'a str,
+        mut receivers: Vec<Receiver<'a>>,
+        guards: bool,
+    ) -> Vec<&'a str> {
+        // Nodes come in the order they start in, so the receivers in scope are
+        // a stack, the innermost last.
+        receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
+        let mut next = 0;
+        let mut active: Vec<usize> = Vec::new();
+        walk(tree, |node| {
+            if !matches!(
+                node.kind(),
+                "identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            ) {
+                return;
+            }
+            let at = node.start_byte();
+            while receivers.get(next).is_some_and(|r| r.scope.start <= at) {
+                active.push(next);
+                next += 1;
+            }
+            active.retain(|&r| receivers.get(r).is_some_and(|r| at < r.scope.end));
+            let Some(name) = src.get(node.byte_range()) else {
+                return;
+            };
+            let mut innermost = true;
+            for &r in active.iter().rev() {
+                let Some(r) = receivers.get_mut(r).filter(|r| r.name == name) else {
+                    continue;
+                };
+                if r.declared != node.id() {
+                    r.known = r.known && is_read(node, src);
+                    r.narrowed = r.narrowed || narrows(node, src, guards);
+                    if innermost && !r.narrowed {
+                        let write = node
+                            .parent()
+                            .filter(|p| is_field(*p, "object", node))
+                            .and_then(|access| self.write_of(access, src));
+                        r.writes.extend(write.and_then(|w| src.get(w.byte_range())));
+                    }
+                }
+                innermost = false;
+            }
+        });
+        receivers
+            .into_iter()
+            .filter(|r| r.known)
+            .flat_map(|r| r.writes)
+            .collect()
+    }
+
+    /// The assignment or update that writes the property, if `access` is the
+    /// `k.n` it writes to.
+    fn write_of<'t>(&self, access: Node<'t>, src: &str) -> Option<Node<'t>> {
+        if access.kind() != "member_expression"
+            || node_field(access, "property", src) != Some(self.member)
+            || is_optional(access)
+        {
+            return None;
+        }
+        let (target, parent) = outermost(access);
+        parent.filter(|p| match p.kind() {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                is_field(*p, "left", target)
+            }
+            "update_expression" => is_field(*p, "argument", target),
+            _ => false,
+        })
+    }
+}
+
+/// A write as a message shows it: on one line, and cut if it is long.
+fn snippet(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(MAX_SNIPPET) {
+        Some((end, _)) => format!("{}...", line.get(..end).unwrap_or_default()),
+        None => line,
+    }
+}
+
+/// Whether `class` declares the property `name` as `readonly`. `None` unless
+/// it is declared exactly once, as a public instance property.
+fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
+    let body = class.child_by_field_name("body")?;
+    let mut c = body.walk();
+    let mut found: Vec<Node> = Vec::new();
+    for m in body.named_children(&mut c) {
+        if node_field(m, "name", src) == Some(name) {
+            found.push(m);
+        }
+    }
+    found.extend(constructor_parameters(class, src).into_iter().filter(|p| {
+        node_field(*p, "pattern", src) == Some(name)
+            && ["accessibility_modifier", "override_modifier", "readonly"]
+                .iter()
+                .any(|kind| has_child(*p, kind))
+    }));
+    let [property] = found[..] else {
+        return None;
+    };
+    let mut c = property.walk();
+    let plain = property.children(&mut c).all(|n| match n.kind() {
+        "accessibility_modifier" => src.get(n.byte_range()) == Some("public"),
+        "static" | "abstract" | "accessor" | "decorator" => false,
+        _ => true,
+    });
+    let property_kind = matches!(
+        property.kind(),
+        "public_field_definition" | "required_parameter" | "optional_parameter"
+    );
+    (plain && property_kind).then(|| has_child(property, "readonly"))
+}
+
+/// The parameters of the constructor of `class`, also of its overloads.
+fn constructor_parameters<'t>(class: Node<'t>, src: &str) -> Vec<Node<'t>> {
+    let mut out = Vec::new();
+    let Some(body) = class.child_by_field_name("body") else {
+        return out;
+    };
+    let mut c = body.walk();
+    for m in body.named_children(&mut c) {
+        if node_field(m, "name", src) != Some("constructor") {
+            continue;
+        }
+        if let Some(parameters) = m.child_by_field_name("parameters") {
+            let mut c = parameters.walk();
+            out.extend(parameters.named_children(&mut c));
+        }
+    }
+    out
+}
+
+/// Whether a method of `class` may be a type guard for its receiver: one says
+/// `this is`, or the class inherits methods from elsewhere.
+fn may_guard(class: Node, src: &str) -> bool {
+    let mut c = class.walk();
+    let extends = class
+        .children(&mut c)
+        .any(|n| n.kind() == "class_heritage" && has_child(n, "extends_clause"));
+    let mut this = false;
+    extends
+        || src
+            .get(class.byte_range())
+            .unwrap_or_default()
+            .split_whitespace()
+            .any(|word| {
+                let guard = this && word == "is";
+                this = word.ends_with("this");
+                guard
+            })
+}
+
+/// Whether `node`, a receiver, is used in a way that may narrow its type from
+/// there on: `k instanceof L`, `k === l`, `k.constructor === L`, `isL(k)` or,
+/// if its class may have such methods (`guards`), `k.isL()`.
+fn narrows(node: Node, src: &str, guards: bool) -> bool {
+    let (node, Some(parent)) = outermost(node) else {
+        return false;
+    };
+    match parent.kind() {
+        // Any call may be of a type guard or an assertion function.
+        "arguments" => parent
+            .parent()
+            .is_some_and(|call| call.kind() == "call_expression"),
+        "binary_expression" => match node_field(parent, "operator", src) {
+            Some("instanceof") => is_field(parent, "left", node),
+            Some("===" | "!==" | "==" | "!=") => {
+                let other = if is_field(parent, "left", node) {
+                    "right"
+                } else {
+                    "left"
+                };
+                !matches!(node_field(parent, other, src), Some("null" | "undefined"))
+            }
+            _ => false,
+        },
+        "member_expression" => {
+            node_field(parent, "property", src) == Some("constructor") || (guards && called(parent))
+        }
+        "subscript_expression" => guards && called(parent),
+        _ => false,
+    }
+}
+
+/// Whether `node` is what a call calls.
+fn called(node: Node) -> bool {
+    let (node, parent) = outermost(node);
+    parent.is_some_and(|p| p.kind() == "call_expression" && is_field(p, "function", node))
+}
+
+/// The class declaration `name` at the top level of a file, and whether it is
+/// exported by that name. `None` unless every mention of the name in the file
+/// is of that class.
+fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t>, bool)> {
+    let root = tree.root_node();
+    let mut found = None;
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        let (declaration, exported) = if statement.kind() == "export_statement" {
+            let declaration = statement.child_by_field_name("declaration");
+            (declaration, !has_child(statement, "default"))
+        } else {
+            (Some(statement), false)
+        };
+        let class =
+            declaration.filter(|d| is_class(*d) && node_field(*d, "name", src) == Some(name));
+        if let Some(class) = class {
+            if found.replace((class, exported)).is_some() {
+                return None;
+            }
+        }
+    }
+    let found = found?;
+    let mut known = true;
+    walk(tree, |node| {
+        if known
+            && matches!(
+                node.kind(),
+                "identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            )
+            && src.get(node.byte_range()) == Some(name)
+        {
+            known = is_class_use(node, None);
+        }
+    });
+    known.then_some(found)
+}
+
+fn is_class(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "class_declaration" | "abstract_class_declaration"
+    )
+}
+
+/// Whether `node`, spelled like the class, is the class: its import (the
+/// specifier with id `import`), its declaration at the top level when it is not
+/// imported, or a place that can only use the name. Anything else, such as a
+/// type parameter, may give the name another meaning.
+fn is_class_use(node: Node, import: Option<usize>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match node.kind() {
+        "shorthand_property_identifier" => true,
+        "type_identifier" => match parent.kind() {
+            "class_declaration" | "abstract_class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none() && around.is_some_and(|p| p.kind() == "program")
+            }
+            "type_alias_declaration" => is_field(parent, "value", node),
+            "type_annotation"
+            | "type_arguments"
+            | "array_type"
+            | "union_type"
+            | "intersection_type"
+            | "parenthesized_type"
+            | "readonly_type"
+            | "optional_type"
+            | "rest_type"
+            | "tuple_type"
+            | "generic_type"
+            | "lookup_type"
+            | "index_type_query"
+            | "conditional_type"
+            | "function_type"
+            | "constraint"
+            | "default_type"
+            | "as_expression"
+            | "satisfies_expression"
+            | "implements_clause"
+            | "extends_type_clause" => true,
+            "type_predicate" => is_field(parent, "type", node),
+            _ => false,
+        },
+        "identifier" => match parent.kind() {
+            "import_specifier" => {
+                import == Some(parent.id())
+                    // `{ U as V }` of another module binds only `V`.
+                    || (is_field(parent, "name", node)
+                        && parent.child_by_field_name("alias").is_some())
+            }
+            // JavaScript's grammar names a class with an identifier.
+            "class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none()
+                    && is_field(parent, "name", node)
+                    && around.is_some_and(|p| p.kind() == "program")
+            }
+            "new_expression" => is_field(parent, "constructor", node),
+            "member_expression" => is_field(parent, "object", node),
+            "variable_declarator" | "pair" => is_field(parent, "value", node),
+            "extends_clause"
+            | "class_heritage"
+            | "binary_expression"
+            | "arguments"
+            | "array"
+            | "return_statement"
+            | "ternary_expression"
+            | "parenthesized_expression"
+            | "export_specifier"
+            | "export_statement"
+            | "type_query" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The type in the annotation that is `node`'s field `field`.
+fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
+    node.child_by_field_name(field)
+        .filter(|a| a.kind() == "type_annotation" && a.named_child_count() == 1)
+        .and_then(|a| a.named_child(0))
+}
+
+/// Each `import { class }` or `import { class as local }`: the specifier's id,
+/// the local name and the module.
+fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for named in clause.named_children(&mut c) {
+                let mut c = named.walk();
+                for spec in named.named_children(&mut c) {
+                    if spec.kind() != "import_specifier"
+                        || node_field(spec, "name", src) != Some(class)
+                    {
+                        continue;
+                    }
+                    let local =
+                        node_field(spec, "alias", src).or_else(|| node_field(spec, "name", src));
+                    out.extend(local.map(|l| (spec.id(), l, source)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The receiver that the parameter or declarator `node` declares, if it is a
+/// plain name annotated with exactly `class`.
+fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
+    let class = annotated(node, "type")
+        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
+    class?;
+    let (name, scope) = if node.kind() == "variable_declarator" {
+        // Not `var`, which outlives its block.
+        let declaration = node
+            .parent()
+            .filter(|d| d.kind() == "lexical_declaration")?;
+        let around = match declaration.parent()? {
+            e if e.kind() == "export_statement" => e.parent()?,
+            around => around,
+        };
+        (
+            node.child_by_field_name("name")?,
+            Some(around).filter(|a| matches!(a.kind(), "statement_block" | "program"))?,
+        )
+    } else {
+        let function = node.parent()?.parent().filter(|f| {
+            matches!(
+                f.kind(),
+                "function_declaration"
+                    | "function_expression"
+                    | "generator_function_declaration"
+                    | "generator_function"
+                    | "arrow_function"
+                    | "method_definition"
+            )
+        })?;
+        (node.child_by_field_name("pattern")?, function)
+    };
+    (name.kind() == "identifier").then_some(())?;
+    Some(Receiver {
+        name: src.get(name.byte_range())?,
+        declared: name.id(),
+        scope: scope.byte_range(),
+        known: true,
+        narrowed: false,
+        writes: Vec::new(),
+    })
+}
+
+/// Whether `node`, spelled like a receiver, certainly only reads a variable:
+/// it neither declares another one of that name nor assigns to it.
+fn is_read(node: Node, src: &str) -> bool {
+    match node.kind() {
+        "shorthand_property_identifier" => return true,
+        // A type of that name is no variable, a class is.
+        "type_identifier" => {
+            return node
+                .parent()
+                .is_some_and(|p| !is_class(p) && p.kind() != "class");
+        }
+        "identifier" => {}
+        _ => return false,
+    }
+    let (node, Some(parent)) = outermost(node) else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" | "subscript_expression" => true,
+        "variable_declarator" | "pair" => is_field(parent, "value", node),
+        "assignment_expression" | "for_in_statement" => is_field(parent, "right", node),
+        "arrow_function" => is_field(parent, "body", node),
+        "unary_expression" => node_field(parent, "operator", src) != Some("delete"),
+        "arguments"
+        | "array"
+        | "as_expression"
+        | "await_expression"
+        | "binary_expression"
+        | "expression_statement"
+        | "if_statement"
+        | "jsx_expression"
+        | "return_statement"
+        | "satisfies_expression"
+        | "spread_element"
+        | "template_substitution"
+        | "ternary_expression"
+        | "type_query"
+        | "while_statement" => true,
+        _ => false,
+    }
+}
+
+/// `node` with the parentheses and `!` around it, and the parent of that.
+fn outermost(mut node: Node) -> (Node, Option<Node>) {
+    loop {
+        match node.parent() {
+            Some(p) if matches!(p.kind(), "parenthesized_expression" | "non_null_expression") => {
+                node = p;
+            }
+            parent => return (node, parent),
+        }
+    }
+}
+
+fn is_optional(node: Node) -> bool {
+    has_child(node, "?.") || has_child(node, "optional_chain")
+}
+
+fn has_child(node: Node, kind: &str) -> bool {
+    let mut c = node.walk();
+    let found = node.children(&mut c).any(|n| n.kind() == kind);
+    found
+}
+
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    parent
+        .child_by_field_name(field)
+        .is_some_and(|n| n.id() == node.id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    #[test]
+    fn fields_are_read_from_the_text() {
+        for (text, want) in [
+            ("n = 1;", Some(false)),
+            ("n: number;", Some(false)),
+            ("n?: number", Some(false)),
+            ("n!: number;", Some(false)),
+            ("n", Some(false)),
+            ("public n = 1;", Some(false)),
+            ("readonly = 1;", Some(false)),
+            ("readonly;", Some(false)),
+            ("n = 'readonly';", Some(false)),
+            ("// readonly\n  n = 1;", Some(false)),
+            ("readonly n = 1;", Some(true)),
+            ("readonly /* a */ n?: number;", Some(true)),
+            ("public override readonly n = 1;", Some(true)),
+            ("declare readonly n: number;", Some(true)),
+            ("readonly readonly = 1;", Some(true)),
+            ("n() {}", None),
+            ("n<T>() {}", None),
+            ("get n() {}", None),
+            ("set n(v) {}", None),
+            ("async n() {}", None),
+            ("*n() {}", None),
+            ("static readonly n = 1;", None),
+            ("private readonly n = 1;", None),
+            ("protected n = 1;", None),
+            ("abstract readonly n: number;", None),
+            ("accessor n = 1;", None),
+            ("@dec readonly n = 1;", None),
+            ("readonly #n = 1;", None),
+            ("readonly 'n' = 1;", None),
+            ("readonly [n] = 1;", None),
+            ("/* never closed", None),
+            ("", None),
+        ] {
+            assert_eq!(field_readonly(text), want, "{text}");
+        }
+    }
+
+    /// The most source bytes parsed again at once while the check runs, and
+    /// its findings.
+    fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        let files: Vec<_> = files
+            .iter()
+            .map(|f| analyze_file(f, false).unwrap())
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (peak, out)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_property_became_readonly() {
+        const BEFORE: &str = "export class K {\n  n = 1;\n  constructor(public m: number) {}\n}\n";
+        const VALUE: &str = "export class K {\n  n = 2;\n  constructor(public m: string) {}\n}\n";
+        const FIELD: &str =
+            "export class K {\n  readonly n = 1;\n  constructor(public m: number) {}\n}\n";
+        const PARAMETER: &str =
+            "export class K {\n  n = 1;\n  constructor(public readonly m: number) {}\n}\n";
+        const USER: &str =
+            "import { K } from './k';\n\nexport function f(k: K) {\n  k.n = 2;\n  k.m = 2;\n}\n";
+        let k = |after: &'static str| FileVersions {
+            path: "k.ts",
+            base: BEFORE,
+            ours: after,
+            theirs: BEFORE,
+            merged: after,
+        };
+        let b = |added: &'static str| FileVersions {
+            path: "b.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost(&[k(VALUE), b(USER)]);
+        assert_eq!((peak, found.len()), (0, 0), "no `readonly` added");
+        for after in [FIELD, PARAMETER] {
+            // Nor when the other side adds nothing that names the class.
+            let (peak, found) = cost(&[k(after), b("export const g = 1;\n")]);
+            assert_eq!((peak, found.len()), (0, 0), "no possible use");
+            // The counter does see this check's trees, one at a time.
+            let (peak, found) = cost(&[k(after), b(USER)]);
+            assert_eq!(found.len(), 1);
+            assert_eq!(peak, after.len().max(USER.len()));
+        }
+    }
+}

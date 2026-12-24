@@ -1392,6 +1392,23 @@ mod tests {
     }
 
     #[test]
+    fn shares_without_a_total_are_none() {
+        for (selected, total, want) in [(0, 0, None), (1, 2, Some(0.5))] {
+            let mut row = full("r", &[]);
+            let Ok(r) = &mut row.outcome else {
+                unreachable!("`full` is a replayed commit");
+            };
+            (r.selected, r.total) = (selected, total);
+            assert_eq!(r.share(), want, "{selected} of {total}");
+        }
+
+        let dir = crate::test_support::TempDir::new("history-no-durations");
+        let units = Units::new(&dir, vec![]);
+        let skipped = Durations::new(vec![]).skipped(&units, &BTreeSet::new());
+        assert_eq!(skipped.timed_share, None);
+    }
+
+    #[test]
     fn seconds_are_averaged_over_the_commits_that_have_them() {
         let timed = |seconds, unknown, share| {
             let mut row = full("r", &[]);

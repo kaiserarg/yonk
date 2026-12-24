@@ -378,6 +378,66 @@ fn kill_group(child: &mut Child) {
 /// was.
 pub type Check = Box<dyn Fn(&Path, &str, &str) -> Result<Option<String>> + Send + Sync>;
 
+/// A throwaway git directory for one `git merge-tree`, removed on drop. It
+/// shares everything with the repository except `HEAD`, which is the commit
+/// merged into: a merge driver takes that side from `HEAD`, and the
+/// repository's own is whatever is checked out.
+struct MergeDir {
+    dir: PathBuf,
+    /// The top of the work tree; `None` in a bare repository.
+    top: Option<String>,
+    /// The full id of the commit being merged.
+    theirs: String,
+}
+
+impl Drop for MergeDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The [`MergeDir`] for merging `theirs` into `ours`. `None` if it can't be
+/// made, or if the commits have several merge bases: a driver reads what each
+/// side did since *the* merge base.
+fn merge_dir(git: &Git, ours: &str, theirs: &str) -> Option<MergeDir> {
+    let ours = git.rev_parse(ours).ok()??;
+    let theirs = git.rev_parse(theirs).ok()??;
+    let bases = git.run(&["merge-base", "--all", &ours, &theirs]).ok()?;
+    if bases.lines().count() != 1 {
+        return None;
+    }
+    let path = |args: &[&str]| {
+        let mut all = vec!["rev-parse", "--path-format=absolute"];
+        all.extend(args);
+        let out = git.run(&all).ok()?;
+        out.strip_suffix('\n').map(str::to_string)
+    };
+    let common = path(&["--git-common-dir"])?;
+    let worktree_config = path(&["--git-path", "config.worktree"])?;
+    let top = path(&["--show-toplevel"]);
+
+    let dir = temp_path("gitdir");
+    std::fs::create_dir(&dir).ok()?;
+    let made = MergeDir { dir, top, theirs };
+    std::fs::write(made.dir.join("HEAD"), format!("{ours}\n")).ok()?;
+    std::fs::write(made.dir.join("commondir"), format!("{common}\n")).ok()?;
+    // Settings of this work tree alone (`extensions.worktreeConfig`).
+    match std::fs::read(worktree_config) {
+        Ok(config) => std::fs::write(made.dir.join("config.worktree"), config).ok()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    // Git must read it as meant, whatever the repository's format.
+    let head = git
+        .command(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .env("GIT_DIR", &made.dir)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let read = head.status.success() && String::from_utf8_lossy(&head.stdout).trim() == ours;
+    read.then_some(made)
+}
+
 /// The real backend.
 pub struct GitBackend<'a> {
     pub git: &'a Git,
@@ -389,7 +449,10 @@ pub struct GitBackend<'a> {
     /// Shell command that tests a candidate (run in its worktree).
     pub test_cmd: String,
     /// The program used as the merge driver: the yonk binary, or any program
-    /// that supports `<program> merge %O %A %B %P` as `yonk merge` does.
+    /// that supports `<program> merge %O %A %B %P` as `yonk merge` does. As in
+    /// a `git merge`, `HEAD` is the commit merged into and a
+    /// `GITHEAD_<commit>` variable names the one being merged; if that can't
+    /// be arranged (or there are several merge bases), no such variable is set.
     pub yonk: PathBuf,
     /// Reject PRs this check has a reason against; `None` checks nothing.
     pub strict_check: Option<Check>,
@@ -433,6 +496,12 @@ impl GitBackend<'_> {
 
     /// Merge `theirs` into `ours` with yonk as the merge driver, without a
     /// worktree: `Ok(Ok(tree))`, or `Ok(Err(paths))` when it conflicts.
+    ///
+    /// The driver learns both commits as in a `git merge` (see [`MergeDir`]):
+    /// `yonk merge` needs them to replay recorded refactors and to check new
+    /// imports against `package.json`. A merge that fails or conflicts with
+    /// them is never retried without them: that could turn a refusal into a
+    /// wrong clean merge.
     fn merge_tree(
         &self,
         ours: &str,
@@ -446,25 +515,39 @@ impl GitBackend<'_> {
             sh_quote(&self.yonk.to_string_lossy()).replace('%', "%%")
         );
         let attrs_cfg = format!("core.attributesFile={}", attrs.display());
-        let out = self
-            .git
-            .command(&[
-                "-c",
-                "merge.yonk.name=yonk",
-                "-c",
-                &driver,
-                "-c",
-                &attrs_cfg,
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "--no-messages",
-                ours,
-                theirs,
-            ])
+        let mut cmd = self.git.command(&[
+            "-c",
+            "merge.yonk.name=yonk",
+            "-c",
+            &driver,
+            "-c",
+            &attrs_cfg,
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            ours,
+            theirs,
+        ]);
+        // Set if a `git merge` started this queue: not the merge made here.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GITHEAD_") {
+                cmd.env_remove(&key);
+            }
+        }
+        let commits = merge_dir(self.git, ours, theirs);
+        if let Some(m) = &commits {
+            cmd.env("GIT_DIR", &m.dir)
+                .env(format!("GITHEAD_{}", m.theirs), &m.theirs);
+            if let Some(top) = &m.top {
+                cmd.env("GIT_WORK_TREE", top);
+            }
+        }
+        let out = cmd
             .stdin(Stdio::null())
             .output()
             .context("running git merge-tree (needs git 2.38 or later)");
+        drop(commits);
         let _ = std::fs::remove_file(&attrs);
         let out = out?;
         let text = String::from_utf8_lossy(&out.stdout);
@@ -1270,5 +1353,95 @@ mod tests {
         let tip = backend.tip().unwrap();
         let err = backend.build_prefix(&tip, &[&one, &two]).unwrap_err();
         assert_eq!(err.to_string(), "check crashed");
+    }
+
+    /// Git runs `sh merge %O %A %B %P` at the top of the work tree, so this
+    /// file there is the driver: it logs what it is told, then merges lines.
+    #[cfg(unix)]
+    const DRIVER: &str = r#"{
+  echo "dir=$GIT_DIR"
+  env | sed -n 's/^\(GITHEAD_[^=]*\)=.*/\1/p'
+  echo "head=$(git rev-parse HEAD)"
+} >> driver.log
+git merge-file "$2" "$1" "$3"
+"#;
+
+    #[cfg(unix)]
+    impl Repo {
+        /// Commit `text` as `f.txt` on top of `parents`.
+        fn commit_text(&self, text: &str, parents: &[&str]) -> String {
+            let git = &self.0;
+            let blob = git
+                .run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())
+                .unwrap();
+            let entry = format!("100644 blob {}\tf.txt\n", blob.trim());
+            let tree = git.run_stdin(&["mktree"], entry.as_bytes()).unwrap();
+            let mut args = vec!["commit-tree", tree.trim(), "-m", "x"];
+            for p in parents {
+                args.extend(["-p", p]);
+            }
+            git.run(&args).unwrap().trim().to_string()
+        }
+
+        /// Merge with [`DRIVER`], git running in `at`: the merged `f.txt` and
+        /// the driver's log.
+        fn merge_logged(&self, at: &Path, ours: &str, theirs: &str) -> (String, String) {
+            let top = &self.0.repo;
+            std::fs::write(top.join("merge"), DRIVER).unwrap();
+            let git = Git { repo: at.into() };
+            let backend = GitBackend {
+                git: &git,
+                yonk: "/bin/sh".into(),
+                strict_check: None,
+                ..self.backend(Box::new(|_, _, _| Ok(None)))
+            };
+            let tree = backend.merge_tree(ours, theirs).unwrap().unwrap();
+            let log = std::fs::read_to_string(top.join("driver.log")).unwrap();
+            std::fs::remove_file(top.join("driver.log")).unwrap();
+            let text = self.0.run(&["show", &format!("{tree}:f.txt")]).unwrap();
+            (text, log)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_driver_is_told_both_commits() {
+        let repo = Repo::new("commits");
+        let head = repo.0.commit("HEAD").unwrap();
+        let base = repo.commit_text("1\n2\n3\n4\n5\n6\n7\n", &[&head]);
+        let ours = repo.commit_text("one\n2\n3\n4\n5\n6\n7\n", &[&base]);
+        let theirs = repo.commit_text("1\n2\n3\n4\n5\n6\nseven\n", &[&base]);
+        let sub = repo.0.repo.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        for at in [&repo.0.repo, &sub] {
+            let (text, log) = repo.merge_logged(at, &ours, &theirs);
+            assert_eq!(text, "one\n2\n3\n4\n5\n6\nseven\n");
+            let lines: Vec<&str> = log.lines().collect();
+            let [dir, githead, driver_head] = lines[..] else {
+                panic!("{log}");
+            };
+            assert_eq!(githead, format!("GITHEAD_{theirs}"));
+            assert_eq!(driver_head, format!("head={ours}"));
+            let dir = Path::new(dir.strip_prefix("dir=").unwrap());
+            assert!(dir.is_absolute() && !dir.exists(), "{log}");
+            assert_eq!(repo.0.commit("HEAD").unwrap(), head);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn several_merge_bases_merge_without_the_commits() {
+        let repo = Repo::new("criss-cross");
+        let head = repo.0.commit("HEAD").unwrap();
+        let base = repo.commit_text("1\n2\n3\n4\n5\n6\n7\n", &[&head]);
+        let a = repo.commit_text("one\n2\n3\n4\n5\n6\n7\n", &[&base]);
+        let b = repo.commit_text("1\n2\n3\n4\n5\n6\nseven\n", &[&base]);
+        let ours = repo.commit_text("ONE\n2\n3\n4\n5\n6\nseven\n", &[&a, &b]);
+        let theirs = repo.commit_text("one\n2\n3\n4\n5\n6\nSEVEN\n", &[&b, &a]);
+        assert!(merge_dir(&repo.0, &ours, &theirs).is_none());
+        let (text, log) = repo.merge_logged(&repo.0.repo, &ours, &theirs);
+        assert_eq!(text, "ONE\n2\n3\n4\n5\n6\nSEVEN\n");
+        assert!(!log.contains("GITHEAD_"), "{log}");
+        assert!(log.contains(&format!("head={head}")), "{log}");
     }
 }
