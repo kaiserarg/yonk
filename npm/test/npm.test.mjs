@@ -276,7 +276,7 @@ test("release.yml's npm staging step matches the PLATFORMS table", () => {
   const step = next === -1 ? rest : rest.slice(0, next);
 
   // Every Rust triple the step extracts and passes to stage.mjs.
-  const triples = [...step.matchAll(/for t in ([^;]+);/g)].flatMap((m) => m[1].replace(/\\\n/g, " ").trim().split(/\s+/));
+  const triples = [...step.matchAll(/for t in ([^;]+);/g)].flatMap((m) => m[1].replace(/\\\r?\n/g, " ").trim().split(/\s+/));
   assert.ok(triples.length > 0, "no `for t in ...;` target loops found in the staging step");
   const keys = triples.map((t) => platformKey(t));
   assert.equal(new Set(keys).size, keys.length, `duplicate targets in release.yml: ${triples.join(", ")}`);
