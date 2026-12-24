@@ -103,7 +103,6 @@ at the same version.
 | You have | Install | Notes |
 | --- | --- | --- |
 | Node 18+ | `npx yonk-cli setup` | or `npm i -g yonk-cli`; the command is `yonk` |
-| Homebrew | `brew install kaiserarg/yonk/yonk` | macOS and Linux |
 | a shell | `curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh \| sh` | checksum-verified, into `~/.local/bin` |
 | Windows PowerShell | `irm https://raw.githubusercontent.com/kaiserarg/yonk/main/install.ps1 \| iex` | checksum-verified, into `%LOCALAPPDATA%\yonk\bin`; Scoop and winget manifests are [in `packaging/`](packaging/README.md#windows), not yet in a bucket |
 | cargo-binstall | `cargo binstall yonk` | downloads the release binary; `cargo install yonk` builds from source |
@@ -118,8 +117,8 @@ nix run github:kaiserarg/yonk
 ```
 
 Release binaries cover Linux, macOS and Windows, each on x64 and ARM64. The
-Homebrew formula and the npm package install shell completions; anywhere
-else, `yonk completions bash|zsh|fish|powershell` prints the script.
+npm package installs shell completions; anywhere else,
+`yonk completions bash|zsh|fish|powershell` prints the script.
 
 Packaging details: [`packaging/README.md`](packaging/README.md). Then, inside
 any git repository:
