@@ -1050,7 +1050,7 @@ mod tests {
         ];
         for (what, o, t, want) in cases {
             let got = merge_front_matter(&base, &fm(o), &fm(t));
-            assert_eq!(got, want.map(&fm), "{what}");
+            assert_eq!(got, want.map(fm), "{what}");
         }
         // Different closing delimiters: a conflict.
         let dots = "---\ntitle: A\nanchor: b\nlayout: doc\n...\n";
