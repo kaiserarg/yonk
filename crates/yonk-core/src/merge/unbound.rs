@@ -16,11 +16,14 @@
 //! (`jsonCodec.encode`, bead yonk-1a81) or a plain value read (`[foo]`,
 //! `f(foo)`, bead yonk-7l79), and (bead yonk-6xidi) the methods one side
 //! deleted or renamed while the other side added a use through `self` or
-//! `this` in the same class (see [`members`]). The merge emits those
+//! `this` in the same class (see [`members`]), and (bead yonk-n2pow) the
+//! units that hold a whole class one side deleted a private name from while
+//! the other side used it there (see [`privates`]). The merge emits those
 //! as conflicts, so the person merging sees the removal next to the kept
 //! version and decides.
 
 use super::mentions;
+use crate::checks::privates_ecma::{has_privates, Privates};
 use crate::checks::{check_parsed, check_parsed_strict, FindingKind, MergeSide};
 use crate::matching::{Change, EntityChange, Sources};
 use crate::parse::Parsed;
@@ -210,7 +213,8 @@ pub(super) fn lost<'a>(
 /// it, a read through a member or a plain value read (beads yonk-pxp6,
 /// yonk-1a81 and yonk-7l79, see [`definitions`]), and the methods a side
 /// deleted or renamed while their class gained a use of them through `self`
-/// or `this` (bead yonk-6xidi, see [`members`]). A lost definition whose
+/// or `this` (bead yonk-6xidi, see [`members`]), and the units around a class
+/// that lost a private name (bead yonk-n2pow, see [`privates`]). A lost definition whose
 /// only new uses the rules there do not count (a Go deletion the file never
 /// used, a read the other side's own local shadows) leaves git's clean
 /// result standing, flagged (bead yonk-7f1z). `parsed` are base's, ours'
@@ -245,7 +249,72 @@ pub(super) fn units(
         lang, changes, units, parsed, src, names, merged,
     ));
     out.extend(members(lang, changes, units, parsed, src, names));
+    out.extend(privates(lang, changes, units, parsed, src, names));
     out
+}
+
+/// The units of [`units`] that hold a whole class (bead yonk-n2pow): a class
+/// expression, or a class in a function, a method or a field, is part of the
+/// unit around it, so deleting its private `#k` modifies that unit and
+/// deletes none. One side's version of the unit no longer declares the name
+/// in the same classes, and the other side changed the unit and uses the
+/// name in it. The members of a top-level class are units of their own, for
+/// [`members`]: its body is not inside one unit.
+fn privates(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    parsed: [&Parsed; 3],
+    src: Sources,
+    names: &Unresolved,
+) -> Vec<usize> {
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| n.starts_with('#'))
+        .collect();
+    if names.is_empty() || !has_privates(lang) {
+        return Vec::new();
+    }
+    let texts = [src.base, src.ours, src.theirs];
+    let scans = [0, 1, 2].map(|v| Privates::new(&parsed[v].tree, texts[v]));
+    let unit = |v: usize, i: Option<usize>| units[v].get(i?);
+    // For each class body inside `e`, in order: does it declare `name`?
+    let declares = |v: usize, e: &Entity, name: &str| -> Vec<bool> {
+        scans[v]
+            .bodies
+            .iter()
+            .filter(|(at, _)| e.span.start <= at.start && at.end <= e.span.end)
+            .map(|(_, names)| names.contains(name))
+            .collect()
+    };
+    let lost = |c: &EntityChange, name: &str| {
+        let Some(was) = unit(0, c.base) else {
+            return false;
+        };
+        let before = declares(0, was, name);
+        if !before.contains(&true) {
+            return false;
+        }
+        let index = [c.base, c.ours.index, c.theirs.index];
+        [(1, 2), (2, 1)].into_iter().any(|(x, y)| {
+            let removed = !unit(x, index[x]).is_some_and(|e| declares(x, e, name) == before);
+            removed
+                && unit(y, index[y]).is_some_and(|e| {
+                    texts[y].get(e.span.clone()) != texts[0].get(was.span.clone())
+                        && scans[y]
+                            .uses
+                            .iter()
+                            .any(|&(at, n)| n == name && e.span.contains(&at))
+                })
+        })
+    };
+    changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| names.iter().any(|n| lost(c, n)))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The side (1 ours, 2 theirs) that deleted or renamed the unit of `c` while

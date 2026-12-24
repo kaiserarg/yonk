@@ -764,7 +764,8 @@ fn entity_merge(
             .any(|c| c.ours.change == Change::Modified && c.theirs.change == Change::Modified);
         if lm.is_clean()
             && mixed.is_empty()
-            && !(validate::removes_names(&changes) && !unbound(&lm.text).is_empty())
+            && !(validate::may_lose_names(lang, src, parses, &changes)
+                && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
             && !(both_changed
                 && entity_caught(
@@ -953,20 +954,21 @@ fn entity_merge(
             // reference in git's clean result), counted for stats. A lost
             // binding no unit is forced for (see `unbound::units`) leaves
             // git's clean result standing, flagged: still counted.
-            let (force, dangling) = match lm.is_clean() && validate::removes_names(&changes) {
-                true => {
-                    let names = unbound::unresolved(lang, src, parses, &lm.text);
-                    let units = [&b[..], &o[..], &t[..]];
-                    let imports = unbound::lost(lang, units, src, parses, &names, false);
-                    (
-                        unbound::units(
-                            lang, &changes, units, parses, src, &names, &imports, &lm.text,
-                        ),
-                        unbound::lost(lang, units, src, parses, &names, true).len(),
-                    )
-                }
-                false => (HashSet::new(), 0),
-            };
+            let (force, dangling) =
+                match lm.is_clean() && validate::may_lose_names(lang, src, parses, &changes) {
+                    true => {
+                        let names = unbound::unresolved(lang, src, parses, &lm.text);
+                        let units = [&b[..], &o[..], &t[..]];
+                        let imports = unbound::lost(lang, units, src, parses, &names, false);
+                        (
+                            unbound::units(
+                                lang, &changes, units, parses, src, &names, &imports, &lm.text,
+                            ),
+                            unbound::lost(lang, units, src, parses, &names, true).len(),
+                        )
+                    }
+                    false => (HashSet::new(), 0),
+                };
             if force.is_empty() {
                 return Ok(check_parents(
                     MergeReport {
@@ -2044,7 +2046,7 @@ fn unbound_fallback(
     let MergeOutcome::Clean(text) = &r.outcome else {
         return r;
     };
-    if !validate::removes_names(changes) {
+    if !validate::may_lose_names(lang, src, parses, changes) {
         return r;
     }
     let names = unbound::unresolved(lang, src, parses, text);

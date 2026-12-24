@@ -131,7 +131,7 @@ mod locals_python;
 mod locals_rust;
 pub mod npm_deps;
 mod npm_lock;
-mod privates_ecma;
+pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
