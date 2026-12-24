@@ -1,6 +1,7 @@
 //! A Go map key, struct field or import name both sides add on different
 //! lines: git merges it clean and the result doesn't compile (bead
-//! yonk-1wc7u). Every case runs in both side orders.
+//! yonk-1wc7u). The same for a `:=` that declares nothing new after the merge
+//! (bead yonk-z9wn5.14). Every case runs in both side orders.
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
@@ -36,6 +37,15 @@ const IMPORT: Case = Case {
     theirs: "\tz \"y2\"",
 };
 
+/// The shape of temporal's break: each change added its own `err :=` to one
+/// test function.
+const SHORT: Case = Case {
+    name: "short var",
+    text: "package p\n\nfunc TestK(t *testing.T) {\n\ta()\n{1}\n\tb()\n\tc()\n{2}\n\td()\n}\n",
+    ours: "\terr := f()\n\tcheck(err)",
+    theirs: "\terr := g()\n\tcheck(err)",
+};
+
 fn fill(text: &str, one: &str, two: &str) -> String {
     let line = |s: &str| match s {
         "" => String::new(),
@@ -50,13 +60,17 @@ fn versions(case: &Case) -> [[String; 4]; 2] {
     let base = fill(case.text, "", "");
     let ours = fill(case.text, case.ours, "");
     let theirs = fill(case.text, "", case.theirs);
-    [(&ours, &theirs), (&theirs, &ours)].map(|(o, t)| {
-        let merged = merge_lines(&base, o, t, &Labels::default());
-        assert!(merged.is_clean(), "{}: {}", case.name, merged.text);
-        let all = [base.clone(), o.clone(), t.clone(), merged.text];
+    merged_both_ways(case.name, &base, &ours, &theirs)
+}
+
+fn merged_both_ways(name: &str, base: &str, ours: &str, theirs: &str) -> [[String; 4]; 2] {
+    [(ours, theirs), (theirs, ours)].map(|(o, t)| {
+        let merged = merge_lines(base, o, t, &Labels::default());
+        assert!(merged.is_clean(), "{name}: {}", merged.text);
+        let all = [base.into(), o.into(), t.into(), merged.text];
         for text in &all {
             let parsed = parse_entities(Language::Go, text);
-            assert!(parsed.is_ok(), "{}: {parsed:?}\n{text}", case.name);
+            assert!(parsed.is_ok(), "{name}: {parsed:?}\n{text}");
         }
         all
     })
@@ -70,10 +84,14 @@ fn duplicates(found: Vec<Finding>) -> Vec<Finding> {
 }
 
 fn assert_symbols(case: &Case, want: &[&str]) {
-    for [base, ours, theirs, merged] in versions(case) {
+    assert_found(case.name, versions(case), want);
+}
+
+fn assert_found(name: &str, orders: [[String; 4]; 2], want: &[&str]) {
+    for [base, ours, theirs, merged] in orders {
         let found = duplicates(check(Language::Go, &base, &ours, &theirs, &merged));
         let got: Vec<&str> = found.iter().map(|f| f.symbol.as_str()).collect();
-        assert_eq!(got, want, "{}: {found:?}\n{merged}", case.name);
+        assert_eq!(got, want, "{name}: {found:?}\n{merged}");
     }
 }
 
@@ -133,6 +151,80 @@ fn a_name_both_sides_add_is_reported_once() {
             },
             "z",
         ),
+        (SHORT, "err"),
+        (
+            Case {
+                name: "blank and err",
+                ours: "\t_, err := f()",
+                theirs: "\t_, err := g()",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "two names, then one of them",
+                ours: "\tx, err := f()",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "var, then short var",
+                ours: "\tvar err error",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "var group, then short var",
+                ours: "\tvar (\n\t\tx   int\n\t\ty, err = f()\n\t)",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "const, then short var",
+                ours: "\tconst err = 1",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "under a label",
+                theirs: "L:\n\terr := g()\n\tgoto L",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "under two labels and a comment",
+                theirs: "L:\nM: // why\n\terr := g()\n\tgoto L",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "one closure",
+                text: "package p\n\nfunc k() {\n\tt.Run(\"x\", func(t *testing.T) {\n\t\ta()\n{1}\n\t\tb()\n\t\tc()\n{2}\n\t\td()\n\t})\n}\n",
+                ..SHORT
+            },
+            "err",
+        ),
+        (
+            Case {
+                name: "one case body",
+                text: "package p\n\nfunc k() {\n\tswitch v {\n\tcase 1:\n\t\ta()\n{1}\n\t\tb()\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+                ..SHORT
+            },
+            "err",
+        ),
     ];
     for (case, symbol) in &cases {
         assert_symbols(case, &[symbol]);
@@ -155,6 +247,114 @@ fn check_merge_names_the_file() {
             found[0].message,
             "the merged file has the map key `\"z\"` 2 times in one literal, which doesn't compile"
         );
+    }
+}
+
+#[test]
+fn check_merge_names_the_line_of_the_second_short_var() {
+    for [base, ours, theirs, merged] in versions(&SHORT) {
+        let found = duplicates(check_merge(&[FileVersions {
+            path: "x_test.go",
+            base: &base,
+            ours: &ours,
+            theirs: &theirs,
+            merged: &merged,
+        }]));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path.as_deref(), Some("x_test.go"));
+        assert_eq!(found[0].side, None);
+        assert_eq!(
+            found[0].message,
+            "line 9 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile"
+        );
+    }
+}
+
+/// One side changes the line `before` to `after`; the other adds
+/// `err := g()` to the body, further down.
+#[test]
+fn a_short_var_can_repeat_a_parameter_of_its_own_function_only() {
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        ("parameter", "func k() {", "func k(err error) {", &["err"]),
+        (
+            "second name",
+            "func k() {",
+            "func k(x, err error) {",
+            &["err"],
+        ),
+        ("variadic", "func k() {", "func k(err ...error) {", &["err"]),
+        (
+            "named result",
+            "func k() {",
+            "func k() (err error) {",
+            &["err"],
+        ),
+        (
+            "receiver",
+            "func (t T) k() {",
+            "func (err T) k() {",
+            &["err"],
+        ),
+        (
+            "closure",
+            "var k = func() {",
+            "var k = func(err error) {",
+            &["err"],
+        ),
+        ("blank parameter", "func k() {", "func k(_ error) {", &[]),
+        ("unnamed result", "func k() {", "func k() err {", &[]),
+        ("parameter type", "func k() {", "func k(x err) {", &[]),
+        (
+            "function type",
+            "func k() {",
+            "func k(x func(err error)) {",
+            &[],
+        ),
+        ("type parameter", "func k() {", "func k[err any]() {", &[]),
+    ];
+    for &(name, before, after, want) in cases {
+        let text =
+            |head: &str, add: &str| format!("package p\n\n{head}\n\ta()\n\tb()\n{add}\tc()\n}}\n");
+        let base = text(before, "");
+        let ours = text(after, "");
+        let theirs = text(before, "\terr := g()\n\tcheck(err)\n");
+        assert_found(name, merged_both_ways(name, &base, &ours, &theirs), want);
+    }
+}
+
+/// These names are declared outside the block that has the `:=`.
+#[test]
+fn a_short_var_may_shadow_an_outer_name() {
+    let cases = [
+        (
+            "outer parameter, closure",
+            ["func k() {", "\trun(func() {", "\t})"],
+            "func k(err error) {",
+        ),
+        (
+            "outer parameter, if",
+            ["func k() {", "\tif c {", "\t}"],
+            "func k(err error) {",
+        ),
+        (
+            "type switch alias",
+            ["func k() {\n\tswitch v.(type) {", "\tcase int:", "\t}"],
+            "func k() {\n\tswitch err := v.(type) {",
+        ),
+        (
+            "for header",
+            ["func k() {\n\tfor range v {", "\t\tz()", "\t}"],
+            "func k() {\n\tfor err := range v {",
+        ),
+    ];
+    for (name, [before, open, close], after) in cases {
+        let text = |head: &str, add: &str| {
+            format!("package p\n\n{head}\n{open}\n\t\ta()\n\t\tb()\n{add}\t\tc()\n{close}\n}}\n")
+        };
+        let base = text(before, "");
+        let ours = text(after, "");
+        let theirs = text(before, "\t\terr := g()\n\t\tcheck(err)\n");
+        assert_found(name, merged_both_ways(name, &base, &ours, &theirs), &[]);
     }
 }
 
@@ -221,6 +421,85 @@ fn correct_merges_are_not_reported() {
             theirs: "\ty \"y2\"",
             ..IMPORT
         },
+        Case {
+            name: "a new name in the second",
+            theirs: "\tx, err := g()",
+            ..SHORT
+        },
+        Case {
+            name: "a new name in each",
+            ours: "\tx, err := f()",
+            theirs: "\ty, err := g()",
+            ..SHORT
+        },
+        Case {
+            name: "inside an if",
+            text: "package p\n\nfunc k() {\n\ta()\n{1}\n\tb()\n\tif c {\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "inside an else",
+            text: "package p\n\nfunc k() {\n\tif c {\n\t\ta()\n{1}\n\t\tb()\n\t} else {\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "inside a bare block",
+            text: "package p\n\nfunc k() {\n\ta()\n{1}\n\tb()\n\t{\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "inside a for",
+            text: "package p\n\nfunc k() {\n\ta()\n{1}\n\tb()\n\tfor {\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "inside a closure",
+            text: "package p\n\nfunc k() {\n\ta()\n{1}\n\tb()\n\trun(func() {\n\t\tc()\n{2}\n\t\td()\n\t})\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "if header",
+            theirs: "\tif err := g(); err != nil {\n\t\tcheck(err)\n\t}",
+            ..SHORT
+        },
+        Case {
+            name: "two if headers",
+            ours: "\tif err := f(); err != nil {\n\t\tcheck(err)\n\t}",
+            theirs: "\tif err := g(); err != nil {\n\t\tcheck(err)\n\t}",
+            ..SHORT
+        },
+        Case {
+            name: "two case bodies",
+            text: "package p\n\nfunc k() {\n\tswitch v {\n\tcase 1:\n\t\ta()\n{1}\n\t\tb()\n\tcase 2:\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "two select cases",
+            text: "package p\n\nfunc k() {\n\tselect {\n\tcase <-p:\n\t\ta()\n{1}\n\t\tb()\n\tcase <-q:\n\t\tc()\n{2}\n\t\td()\n\t}\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "two functions",
+            text: "package p\n\nfunc k() {\n\ta()\n{1}\n\tb()\n}\n\nfunc l() {\n\tc()\n{2}\n\td()\n}\n",
+            ..SHORT
+        },
+        Case {
+            name: "plain assignment",
+            theirs: "\terr = g()",
+            ..SHORT
+        },
+        Case {
+            name: "blank and different names",
+            ours: "\t_, a := f()",
+            theirs: "\t_, b := g()",
+            ..SHORT
+        },
+        Case {
+            name: "only blanks",
+            ours: "\t_ := f()",
+            theirs: "\t_ := g()",
+            ..SHORT
+        },
     ];
     for case in &cases {
         assert_symbols(case, &[]);
@@ -254,6 +533,18 @@ fn a_duplicate_the_merge_did_not_cause_is_not_reported() {
             theirs: "\t\"y\": 9,",
             ..MAP
         },
+        Case {
+            name: "short var repeated in base",
+            text: "package p\n\nfunc k() {\n\terr := f()\n{1}\n\tb()\n\terr := g()\n{2}\n\td()\n}\n",
+            ours: "\tx()",
+            theirs: "\ty()",
+        },
+        Case {
+            name: "short var repeated by one side",
+            ours: "\terr := f()\n\terr := g()",
+            theirs: "\ty()",
+            ..SHORT
+        },
     ];
     for case in &cases {
         assert_symbols(case, &[]);
@@ -262,7 +553,7 @@ fn a_duplicate_the_merge_did_not_cause_is_not_reported() {
 
 #[test]
 fn a_merged_text_that_does_not_parse_is_not_reported() {
-    for case in [MAP, STRUCT, IMPORT] {
+    for case in [MAP, STRUCT, IMPORT, SHORT] {
         for [base, ours, theirs, merged] in versions(&case) {
             let broken = format!("{merged}\nfunc (((\n");
             assert!(parse_entities(Language::Go, &broken).is_err());
