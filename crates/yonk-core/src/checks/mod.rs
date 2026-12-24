@@ -143,6 +143,7 @@ mod locals_python;
 mod locals_rust;
 mod member_kind_ecma;
 mod moved_import_ecma;
+mod moved_import_go;
 mod moved_import_python;
 pub mod npm_deps;
 mod npm_lock;
@@ -1412,6 +1413,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
+    moved_import_go::run(files, opaque, &context.go_modules, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
     out.sort();
