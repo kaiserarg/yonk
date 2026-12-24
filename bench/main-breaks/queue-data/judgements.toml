@@ -282,3 +282,8 @@ follow_up = "Don't report a JSX attribute or a key of another object as a use of
 what = "Both PRs landed, but the tree depends on the order: in order 2-1 yonk puts a blank line of the import block one line lower than git does. No code differs, so it is not a false clean merge"
 where = "real pair a1d8c7249e, order 2-1, tests/pause_workflow_execution_test.go"
 follow_up = "Keep blank lines between Go import groups where git's merge has them, in either merge order"
+
+[[surprise]]
+what = "Landing one pair took 434 seconds, nearly all of it CPU time of yonk queue run itself: the queue checks each PR against main, and that check covers 7,712 files here"
+where = "ordinary pair 86898f9111 (home-assistant/core)"
+follow_up = "Make the check in yonk queue --strict-check fast for a PR thousands of files behind main"

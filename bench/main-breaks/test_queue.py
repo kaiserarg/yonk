@@ -290,6 +290,21 @@ class SavedData(unittest.TestCase):
             else:
                 self.assertTrue(s["follow_up"])
 
+    def test_the_headline_has_the_numbers_of_the_tables(self):
+        head = " ".join(self.text.split(mbq.tables.START)[0].split())
+        pairs = self.entries("real")
+        for i in range(len(mbq.ORDERS)):
+            n = mbq.collections.Counter(mbq.real_result(self.d, e, i) for e in pairs)
+            self.assertIn(f"{n['check'] + n['conflict']} of {len(pairs)} broken pairs", head)
+            self.assertIn(f"{n['check']} by the check and {n['conflict']} by a conflict", head)
+            self.assertIn(f"{n['other']} more pairs", head)
+            self.assertIn(f"The other {n['landed']} land", head)
+            self.assertEqual(n["error"], 0)
+        verdicts = [self.d["ordinary"][e["id"], x["pr"]]["verdict"] for _, e, x in mbq.ordinary_ejections(self.d)]
+        self.assertIn(f"Of {2 * len(self.entries('ordinary'))} ordinary pull requests, the queue wrongly rejects "
+                      f"{verdicts.count('wrong')}, all for `both-edited` alone", head)
+        self.assertTrue(all(mbq.soft(e["runs"][0], x) for _, e, x in mbq.ordinary_ejections(self.d)))
+
     def test_the_tables_quote_nobody(self):
         self.assertNotIn("@", self.text.split(mbq.tables.START)[1].split(mbq.tables.END)[0])
 

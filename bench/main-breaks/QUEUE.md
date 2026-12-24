@@ -33,15 +33,15 @@ The same yonk without a queue, `yonk check` on the base the second change really
 | vercel/next.js | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | backstage/backstage | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | supabase/supabase | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| home-assistant/core | 6 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| home-assistant/core | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | apache/airflow | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | mlflow/mlflow | 10 | 20 | 0 | 2 | 0 | 2 | 2 | 0 | 0 |
 | kubernetes/kubernetes | 10 | 20 | 0 | 2 | 0 | 2 | 2 | 0 | 0 |
 | open-telemetry/opentelemetry-collector-contrib | 10 | 20 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | temporalio/temporal | 10 | 20 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
-| **All** | 96 | 192 | 0 | 5 | 0 | 5 | 4 | 0 | 0 |
+| **All** | 100 | 200 | 0 | 5 | 0 | 5 | 4 | 0 | 0 |
 
-Wrong ejections: **4 of 192 PRs**, in 4/96 (4%) of the pairs.
+Wrong ejections: **4 of 200 PRs**, in 4/100 (4%) of the pairs.
 
 ## Every real pair
 
@@ -93,6 +93,7 @@ Wrong ejections: **4 of 192 PRs**, in 4/96 (4%) of the pairs.
 | The reason of a conflict names the rejected PR itself: PR #2 conflicts with main + #2 | real pairs f92b159e57 and cd7fe836b0, both orders | to file: Name only the PRs ahead of it when yonk queue rejects a PR for a conflict |
 | Four wrong broken-reference findings next to the two right ones: disabled (a JSX attribute), name and slug (keys of other objects) count as uses of deleted things of the same name | real pair bf31670412, both orders | to file: Don't report a JSX attribute or a key of another object as a use of a deleted name |
 | Both PRs landed, but the tree depends on the order: in order 2-1 yonk puts a blank line of the import block one line lower than git does. No code differs, so it is not a false clean merge | real pair a1d8c7249e, order 2-1, tests/pause_workflow_execution_test.go | to file: Keep blank lines between Go import groups where git's merge has them, in either merge order |
+| Landing one pair took 434 seconds, nearly all of it CPU time of yonk queue run itself: the queue checks each PR against main, and that check covers 7,712 files here | ordinary pair 86898f9111 (home-assistant/core) | to file: Make the check in yonk queue --strict-check fast for a PR thousands of files behind main |
 
 <!-- tables:end -->
 
@@ -155,6 +156,7 @@ python3 -I bench/main-breaks/queue.py report --check   # are they up to date?
 python3 -m unittest discover -s bench/main-breaks
 ```
 
-The runs here used yonk `d303a45ec871cc8ad738fa84af7f76a3935eb3f6`. Each repo is cloned without file contents and the
-clone is deleted when its pairs are done. `run --retry` keeps the good results of the
-same yonk and does only the rest. New ejections need a judgement before `report` works.
+The runs here used yonk `d303a45ec871cc8ad738fa84af7f76a3935eb3f6`. Each repo is cloned
+without file contents, and the clone is deleted when its pairs are done. `run --retry`
+keeps the good results of the same yonk and does only the rest. A run with other
+ejections needs its own `queue-data/judgements.toml` before `report` works.
