@@ -12,8 +12,11 @@
 use super::{
     node_field, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
+use crate::matching::Sources;
+use crate::parse::Parsed;
 use crate::Language;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -23,12 +26,40 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
     }
 }
 
+/// Whether `lang` has private names (`#k`).
+pub(crate) fn has_privates(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    )
+}
+
+/// Whether a side changed which private names the classes of base declare:
+/// the way one can go missing with no entity deleted, as when its class is
+/// inside a function or an expression and so part of a larger unit (bead
+/// yonk-n2pow). The classes' declarations are compared in source order, not
+/// counted: a name that moves to another class keeps its count.
+pub(crate) fn declarations_changed(lang: Language, src: Sources, parsed: [&Parsed; 3]) -> bool {
+    if !has_privates(lang) || !src.base.contains('#') {
+        return false;
+    }
+    let base = Privates::new(&parsed[0].tree, src.base);
+    if base.declared.is_empty() {
+        return false;
+    }
+    [(1, src.ours), (2, src.theirs)]
+        .into_iter()
+        .any(|(v, text)| {
+            let side = Privates::new(&parsed[v].tree, text);
+            let declares = side.bodies.iter().map(|(_, names)| names);
+            !declares.eq(base.bodies.iter().map(|(_, names)| names))
+        })
+}
+
 fn check_file(f: &FileAnalysis, out: &mut Vec<Finding>) {
     let text = f.src[MERGED];
-    if !matches!(
-        f.lang,
-        Language::TypeScript | Language::Tsx | Language::JavaScript
-    ) || !text.contains('#')
+    if !has_privates(f.lang)
+        || !text.contains('#')
         || [BASE, OURS, THEIRS].iter().any(|&v| f.src[v] == text)
     {
         return;
@@ -116,16 +147,20 @@ struct Body<'s> {
 
 /// The private names of one version of a file.
 #[derive(Default)]
-struct Privates<'s> {
+pub(crate) struct Privates<'s> {
     /// (class, `#name`) of each declaration.
     declared: HashSet<(&'s str, &'s str)>,
     /// How many classes declare each `#name`.
     counts: HashMap<&'s str, usize>,
     unresolved: Vec<Use<'s>>,
+    /// Each class body and the names it declares, in source order.
+    pub(crate) bodies: Vec<(Range<usize>, HashSet<&'s str>)>,
+    /// Each use, resolved or not: its offset and name.
+    pub(crate) uses: Vec<(usize, &'s str)>,
 }
 
 impl<'s> Privates<'s> {
-    fn new(tree: &Tree, src: &'s str) -> Self {
+    pub(crate) fn new(tree: &Tree, src: &'s str) -> Self {
         let mut out = Self::default();
         if !src.contains('#') {
             return out;
@@ -144,6 +179,7 @@ impl<'s> Privates<'s> {
                         out.declared.insert((class, name));
                         *out.counts.entry(name).or_insert(0) += 1;
                     }
+                    out.bodies.push((node.byte_range(), declares.clone()));
                     around.push(Body {
                         end: node.end_byte(),
                         class,
@@ -155,6 +191,7 @@ impl<'s> Privates<'s> {
                     let Some(name) = src.get(node.byte_range()) else {
                         return;
                     };
+                    out.uses.push((node.start_byte(), name));
                     if !around.iter().any(|b| b.declares.contains(name)) {
                         let classes = around.iter().rev().map(|b| b.class).collect();
                         out.unresolved.push(Use { name, classes });
@@ -435,6 +472,47 @@ mod tests {
                 f.message,
                 "`#k` was renamed or deleted by ours, but theirs added 2 uses of it that the \
                  merge kept"
+            );
+        }
+    }
+
+    #[test]
+    fn declaration_changes_are_seen_in_every_class() {
+        let base = "f(class { #k() {} }, class { z() {} });\n";
+        let deleted = "f(class { }, class { z() {} });\n";
+        let moved = "f(class { }, class { #k() {} z() {} });\n";
+        let edited = "f(class { #k() { g(); } p() { this.#k(); } }, class { z() {} });\n";
+        let js = Language::JavaScript;
+        for (what, lang, base, side, want) in [
+            ("deleted", js, base, deleted, true),
+            ("moved between unnamed classes", js, base, moved, true),
+            ("unchanged", js, base, base, false),
+            ("edited", js, base, edited, false),
+            ("no private name in base", js, deleted, base, false),
+            ("# in a string only", js, "f('#k');\n", base, false),
+            ("python", Language::Python, "x = 1  # k\n", "x = 2\n", false),
+        ] {
+            let parse = |s| crate::parse::parse_with_tree(lang, s).expect("parses");
+            let (b, s) = (parse(base), parse(side));
+            let ours = Sources {
+                base,
+                ours: side,
+                theirs: base,
+            };
+            assert_eq!(
+                declarations_changed(lang, ours, [&b, &s, &b]),
+                want,
+                "{what}"
+            );
+            let theirs = Sources {
+                base,
+                ours: base,
+                theirs: side,
+            };
+            assert_eq!(
+                declarations_changed(lang, theirs, [&b, &b, &s]),
+                want,
+                "{what}"
             );
         }
     }
