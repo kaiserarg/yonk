@@ -215,6 +215,27 @@ fn a_name_something_else_binds_is_not_reported() {
         ("", "", "assert!(h().all(|x| x > 1));"),
         ("", "", "println!(\"{x} {}\", a.x, x = 1);"),
         ("", "", "println!(\"{}\", T { x: 1 });"),
+        // The name of a logging field.
+        ("", "", "info!(x = 1);"),
+        ("", "", "info!(x.y = 1);"),
+        ("", "", "info!(a.x = 1);"),
+        ("", "", "info!({ x = 1 }, \"m\");"),
+        // No plain use in a logging macro.
+        ("", "", "info!(\"{}\", s.x);"),
+        ("", "", "log::info!(x:?; \"m\");"),
+        ("", "", "info!(\"{}\", x(1));"),
+        // A logging macro whose arguments bind the name, or may.
+        ("", "", "info!(a = h().all(|x| x > 1));"),
+        ("", "", "info!(a = { let x = 1; x });"),
+        ("", "", "info!(a = matches!(h(), Some(x) if x > 1));"),
+        // Not known to be a logging macro.
+        ("", "", "span!(x);"),
+        ("", "", "event!(x);"),
+        (
+            "macro_rules! info { ($i:ident) => { let $i = 1; } }",
+            "",
+            "info!(x); four(x);",
+        ),
         // Its own binding.
         ("", "", "let x = 1; four(x);"),
         ("", "", "h(|x| four(x));"),
@@ -241,6 +262,60 @@ fn a_name_something_else_binds_is_not_reported() {
             let found = run(&all);
             assert!(found.is_empty(), "{found:?}\n{}", all[3]);
         }
+    }
+}
+
+#[test]
+fn a_use_in_a_logging_macro_is_reported() {
+    let adds = [
+        // Shorthand fields.
+        "info!(x);",
+        "info!(?x, \"m\");",
+        "warn!(%x);",
+        "debug!(x.id);",
+        // Field values.
+        "info!(a = x);",
+        "error!(a.b = ?x, \"m\");",
+        "info!(target: \"t\", a = %x.id, \"m\");",
+        "info!({ a = x }, \"m\");",
+        "info!(x = x);",
+        "info!(a = x == 1);",
+        // Format arguments.
+        "trace!(\"m {}\", x);",
+        "tracing::info!(\"{}\", format!(\"{}\", x));",
+        // `log`.
+        "log::info!(a = x; \"m\");",
+        "log::info!(x; \"m\");",
+        "log::log!(log::Level::Info, \"{}\", x);",
+        // Spans and events.
+        "let s = info_span!(\"s\", x);",
+        "event!(Level::INFO, x);",
+        "tracing::span!(tracing::Level::INFO, \"s\", a = x);",
+        // A logging macro doesn't bind its fields.
+        "info!(x = 1); four(x);",
+    ];
+    for add in adds {
+        let text = BEAD.text.replace("four(x);", add);
+        let [base, renames, adds] =
+            [(false, false), (true, false), (false, true)].map(|(r, a)| version(&text, r, a));
+        for (all, side) in merges(add, &base, &renames, &adds) {
+            let found = run(&all);
+            assert_eq!(found.len(), 1, "{add}: {found:?}\n{}", all[3]);
+            assert_eq!(found[0].symbol, "x", "{add}");
+            assert_eq!(found[0].side, Some(side), "{add}");
+            assert!(found[0].message.contains("1 use of it"), "{found:?}");
+        }
+    }
+}
+
+#[test]
+fn a_field_name_in_another_version_does_not_hide_a_break() {
+    let cases = [
+        case("the side that renames", "fn f() {\n    let <x|y> = g();\n    info!(<x|x = y>);\n    two();\n    three();\n+    four(x);\n}\n"),
+        case("every version", "fn e() {\n    info!(x = 1);\n}\nfn f() {\n    let <x|y> = g();\n    one(<x|y>);\n    two();\n    three();\n+    four(x);\n}\n"),
+    ];
+    for case in &cases {
+        assert_one(case, "x");
     }
 }
 

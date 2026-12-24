@@ -526,3 +526,39 @@ fn unchanged_decorator_module_is_read_from_the_repository() {
         assert_eq!(v["files"], 1, "only views.py changed");
     }
 }
+
+/// One branch adds an abstract method to a class in `base.py`, the other a
+/// subclass without it in `t.py`. Git merges the two files cleanly.
+#[test]
+fn flags_a_python_subclass_missing_an_abstract_method_of_an_imported_base() {
+    let r = Repo::new("pyabc");
+    let base = "from abc import ABC, abstractmethod\n\n\nclass I(ABC):\n    @abstractmethod\n    def a(self): ...\n";
+    let user = "from base import I\n\nx = 1\n";
+    r.write("base.py", base);
+    r.write("t.py", user);
+    r.commit("base");
+    r.git(&["checkout", "-q", "-b", "subclass"]);
+    r.write(
+        "t.py",
+        &format!("{user}\n\nclass T(I):\n    def a(self):\n        return 1\n\n\nt = T()\n"),
+    );
+    r.commit("subclass");
+    r.git(&["checkout", "-q", "main"]);
+    r.write(
+        "base.py",
+        &format!("{base}\n    @abstractmethod\n    def b(self): ...\n"),
+    );
+    r.commit("abstract method");
+    r.git(&["merge", "-q", "--no-edit", "subclass"]);
+
+    let out = r.check(&["--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
+    let v = json(&out);
+    assert_eq!(v["clear"], false);
+    let findings = v["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{v}");
+    assert_eq!(findings[0]["path"], "t.py");
+    assert_eq!(findings[0]["kind"], "missing-field");
+    assert_eq!(findings[0]["symbol"], "T");
+    assert_eq!(findings[0]["side"], "ours");
+}

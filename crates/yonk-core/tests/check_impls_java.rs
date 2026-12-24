@@ -430,6 +430,7 @@ fn a_type_that_has_or_may_have_the_method_is_not_reported() {
 fn a_problem_the_merge_did_not_cause_is_not_reported() {
     let broken = BASE.replacen(A, &format!("{A}    void b();\n"), 1);
     let old = format!("{BASE}{}", NEW_CLASS.replace("class T", "class Old"));
+    let marked = |text: &str| text.replace("implements I", "implements I, Serializable");
     no_finding(vec![
         (
             "the same problem in base",
@@ -442,6 +443,13 @@ fn a_problem_the_merge_did_not_cause_is_not_reported() {
         (
             "the method's own side left a class behind",
             vec![file(&old, NEW_CLASS)],
+        ),
+        (
+            "the same through Serializable",
+            vec![file(
+                &format!("import java.io.Serializable;\n\n{}", marked(&old)),
+                &marked(NEW_CLASS),
+            )],
         ),
         (
             "the class's side has the problem too",
@@ -503,4 +511,172 @@ fn an_old_class_that_starts_to_implement_the_interface_is_reported() {
         messages,
         ["`I` gained method `b` in ours, but class `P` doesn't implement it"]
     );
+}
+
+/// `NEW_CLASS` that implements `list`.
+fn implements(list: &str) -> String {
+    NEW_CLASS.replace("implements I", &format!("implements {list}"))
+}
+
+/// The bead's interface under `imports`, and this class.
+fn importing(imports: &str, added: &str) -> Vec<File> {
+    vec![file(&format!("{imports}\n\n{BASE}"), added)]
+}
+
+const SERIALIZABLE: &str = "import java.io.Serializable;";
+
+#[test]
+fn a_jdk_interface_without_methods_is_seen_through() {
+    let t = "class `T`";
+    for (name, files, message) in [
+        (
+            "import",
+            importing(SERIALIZABLE, &implements("I, Serializable")),
+            t,
+        ),
+        (
+            "glob import",
+            importing("import java.io.*;", &implements("I, Serializable")),
+            t,
+        ),
+        (
+            "other order",
+            importing(SERIALIZABLE, &implements("Serializable, I")),
+            t,
+        ),
+        (
+            "written path of Serializable",
+            class(&implements("I, java.io.Serializable")),
+            t,
+        ),
+        (
+            "written path of Cloneable",
+            class(&implements("I, java.lang.Cloneable")),
+            t,
+        ),
+        ("Cloneable", class(&implements("I, Cloneable")), t),
+        (
+            "both",
+            importing(SERIALIZABLE, &implements("I, Serializable, Cloneable")),
+            t,
+        ),
+        (
+            "the interface extends it",
+            vec![file(
+                &format!(
+                    "{SERIALIZABLE}\n\n{}",
+                    BASE.replace("interface I", "interface I extends Serializable")
+                ),
+                NEW_CLASS,
+            )],
+            t,
+        ),
+        (
+            "a superclass implements it",
+            vec![file(
+                &format!("{SERIALIZABLE}\n\n{BASE}\nclass S implements Serializable {{}}\n"),
+                &NEW_CLASS.replace("class T", "class T extends S"),
+            )],
+            t,
+        ),
+        (
+            "record",
+            importing(
+                SERIALIZABLE,
+                "\nrecord R(int x) implements I, Serializable {\n    public void a() {}\n}\n",
+            ),
+            "record `R`",
+        ),
+        (
+            "enum",
+            importing(
+                SERIALIZABLE,
+                "\nenum E implements I, Serializable {\n    X, Y;\n    public void a() {}\n}\n",
+            ),
+            "enum `E`",
+        ),
+        (
+            "type around it",
+            class(&format!("\nclass Q implements Cloneable {{{NEW_CLASS}}}\n")),
+            t,
+        ),
+    ] {
+        let messages = assert_found(name, &files, &["X.java"]);
+        assert!(messages[0].contains(message), "{name}: {messages:?}");
+    }
+    assert_found(
+        "another file",
+        &two_files(
+            "package p;\n\nimport java.io.Serializable;\n",
+            &implements("I, Serializable"),
+        ),
+        &["T.java"],
+    );
+}
+
+#[test]
+fn a_name_that_may_not_be_the_jdk_interface_is_not_reported() {
+    let serializable = implements("I, Serializable");
+    let cloneable = implements("I, Cloneable");
+    no_finding(vec![
+        ("no import", class(&serializable)),
+        (
+            "glob import of another package",
+            importing("import other.*;", &serializable),
+        ),
+        (
+            "import of another Serializable",
+            importing("import other.Serializable;", &serializable),
+        ),
+        (
+            "import of another Cloneable",
+            importing("import other.Cloneable;", &cloneable),
+        ),
+        (
+            "import beats glob",
+            importing(
+                "import other.Serializable;\nimport java.io.*;",
+                &serializable,
+            ),
+        ),
+        (
+            "written path of another Serializable",
+            class(&implements("I, other.Serializable")),
+        ),
+        (
+            "superclass",
+            class(&NEW_CLASS.replace("class T", "class T extends Cloneable")),
+        ),
+        (
+            "superclass of the type around it",
+            class(&format!("\nclass Q extends Cloneable {{{NEW_CLASS}}}\n")),
+        ),
+        (
+            "declared in the merge",
+            vec![file(
+                &format!(
+                    "{BASE}\ninterface Cloneable extends I {{\n    default void b() {{}}\n}}\n"
+                ),
+                &cloneable,
+            )],
+        ),
+        (
+            "type parameter",
+            vec![file(
+                &format!("{BASE}\nclass G<Cloneable> {{}}\n"),
+                &cloneable,
+            )],
+        ),
+        (
+            "another interface is unseen",
+            importing(SERIALIZABLE, &implements("I, Serializable, K")),
+        ),
+        (
+            "it has the method",
+            importing(
+                SERIALIZABLE,
+                &serializable.replace("a() {}\n", "a() {}\n    public void b() {}\n"),
+            ),
+        ),
+    ]);
 }

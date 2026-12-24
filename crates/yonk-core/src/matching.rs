@@ -19,8 +19,12 @@
 //! The output follows the "ours" layout. Entities that ours lacks (added or
 //! kept by theirs only, or deleted on both sides) follow their nearest
 //! preceding anchor: the closest earlier entity, in that version's order, that
-//! ours also has.
+//! ours also has. A top-level addition skips an anchor that ours renamed and
+//! moved: the rename may be a guess (one definition deleted, a look-alike
+//! added elsewhere), and the addition belongs where its side put it.
 
+use crate::merge::COMMENT;
+use crate::parse::BLOCK_SEP;
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -256,7 +260,7 @@ pub fn match_entities_with(
     let ours_moved = moved_groups(&groups, &ours_group, base, ours, SideSel::Ours);
     let theirs_moved = moved_groups(&groups, &theirs_group, base, theirs, SideSel::Theirs);
 
-    let order = layout(&groups, &ours_group, &theirs_group, base.len());
+    let order = layout(&groups, &ours_group, &theirs_group, base, ours, theirs);
 
     order
         .into_iter()
@@ -643,7 +647,7 @@ fn rescoped(base: &Entity, side: &Entity) -> bool {
         )
     };
     fn scope(e: &Entity) -> Option<&str> {
-        e.name.rsplit_once(crate::parse::BLOCK_SEP).map(|(b, _)| b)
+        e.name.rsplit_once(BLOCK_SEP).map(|(b, _)| b)
     }
     definition(base)
         && definition(side)
@@ -856,11 +860,17 @@ fn longest_increasing(xs: &[usize]) -> Vec<bool> {
 
 /// Output order: the ours layout, with every group ours lacks inserted after
 /// its nearest preceding anchor (theirs order first, then base order).
+///
+/// A run of theirs' additions (up to the next entity ours has) that starts at
+/// the top level skips anchors that are a [`crossed_rename`]. The run stays
+/// together, so a class keeps its members and a comment the definition under it.
 fn layout(
     groups: &[Group],
     ours_group: &[usize],
     theirs_group: &[usize],
-    base_len: usize,
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
 ) -> Vec<usize> {
     // Position in ours of each group ours has.
     let mut ours_pos: Vec<Option<usize>> = vec![None; groups.len()];
@@ -872,19 +882,37 @@ fn layout(
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); ours_group.len() + 1];
     let mut placed = vec![false; groups.len()];
     let mut anchor = 0;
-    for &g in theirs_group {
-        match ours_pos[g] {
-            Some(p) => anchor = p + 1,
-            None => {
-                after[anchor].push(g);
-                placed[g] = true;
+    // The last anchor that is not a crossed rename, and the slot the current
+    // run of additions goes to.
+    let mut kept = 0;
+    let mut run: Option<usize> = None;
+    for (ti, &g) in theirs_group.iter().enumerate() {
+        if let Some(p) = ours_pos[g] {
+            anchor = p + 1;
+            if !crossed_rename(groups, g, base, ours) {
+                kept = anchor;
             }
+            run = None;
+            continue;
         }
+        let slot = if groups[g].base.is_some() {
+            anchor
+        } else {
+            *run.get_or_insert_with(|| {
+                if theirs.get(ti).is_some_and(is_top_level) {
+                    kept
+                } else {
+                    anchor
+                }
+            })
+        };
+        after[slot].push(g);
+        placed[g] = true;
     }
     // Base groups that neither ours nor theirs placed: deleted on both
     // sides, or deleted by ours with theirs not reaching here.
     let mut anchor = 0;
-    for g in 0..base_len {
+    for g in 0..base.len() {
         match ours_pos[g] {
             Some(p) => anchor = p + 1,
             None if !placed[g] => after[anchor].push(g),
@@ -898,6 +926,41 @@ fn layout(
         order.append(&mut after[oi + 1]);
     }
     order
+}
+
+/// Whether ours renamed the top-level function or constant `g` and put it on
+/// the other side of an entity it shares with base. Its old neighbours are
+/// then no longer next to it. Classes, types and members are left out: a
+/// neighbouring unit can hold their closer.
+fn crossed_rename(groups: &[Group], g: usize, base: &[Entity], ours: &[Entity]) -> bool {
+    // The named entity of a group, as its positions in base and ours.
+    let at = |g: &Group| {
+        let (b, o) = (g.base?, g.ours?);
+        (is_named(base.get(b)?) && is_named(ours.get(o)?)).then_some((b, o))
+    };
+    if !groups[g].ours_renamed {
+        return false;
+    }
+    let Some((b, o)) = at(&groups[g]) else {
+        return false;
+    };
+    matches!(base[b].kind, EntityKind::Function | EntityKind::Constant)
+        && !base[b].name.contains(BLOCK_SEP)
+        && !ours[o].name.contains(BLOCK_SEP)
+        && groups
+            .iter()
+            .filter_map(at)
+            .any(|(b2, o2)| b2 != b && (b2 < b) != (o2 < o))
+}
+
+/// Whether an added entity stands on its own at the top level of the file: a
+/// section comment, or a definition that is no member and in no block.
+fn is_top_level(e: &Entity) -> bool {
+    match e.kind {
+        EntityKind::Interstitial => e.name.starts_with(COMMENT),
+        EntityKind::Method => false,
+        _ => !e.name.contains(BLOCK_SEP),
+    }
 }
 
 /// Classify one side's change to a matched entity.
@@ -1418,6 +1481,42 @@ class C {
             ["theirs_first", "f", "g", "ours_new", "h", "theirs_new", "i"]
         );
         assert_eq!(change_of(&out, "theirs_new").ours.change, Change::Absent);
+    }
+
+    /// An addition of theirs (`o`, after `c`) when ours renamed or moved `c`.
+    #[test]
+    fn an_addition_skips_only_an_anchor_that_was_renamed_and_moved() {
+        let file = |names: &str| {
+            let defs: Vec<_> = names
+                .split_whitespace()
+                .map(|n| format!("def {n}():\n    return \"{n}\"\n"))
+                .collect();
+            defs.join("\n\n")
+        };
+        // (ours, order)
+        for (ours, want) in [
+            // `c` deleted and a look-alike `u` added at the top.
+            ("u a b d", "u a b o d"),
+            // Renamed in place: `o` stays right after it.
+            ("a b u d", "a b u o d"),
+            // Moved under its own name: `o` follows it.
+            ("c a b d", "c o a b d"),
+        ] {
+            let (base, ours, theirs) = (file("a b c d"), file(ours), file("a b c o d"));
+            // The merge folds the blank lines between definitions into them.
+            let [b, o, t] = [&base, &ours, &theirs].map(|s| {
+                let mut v = parse_entities(Language::Python, s).unwrap();
+                v.retain(is_named);
+                v
+            });
+            let src = Sources {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+            };
+            let out = match_entities(&b, &o, &t, src);
+            assert_eq!(named(&out).join(" "), want);
+        }
     }
 
     #[test]

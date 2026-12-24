@@ -86,13 +86,39 @@
 //! changing side fits the new one; and the merged file has more literals
 //! that fit the old shape but not the new one than the changing side had.
 //!
+//! # A lost embedded lock (Go)
+//!
+//! A Go struct also gets the methods of its embedded fields. When one side
+//! removes an embedded `sync.Mutex` or `sync.RWMutex`, whose methods are
+//! known, and the other side uses one of them on the struct (`t.Lock()`), the
+//! merge does not compile. That is a [`FindingKind::BrokenReference`]
+//! (`T.Lock`), bead yonk-z9wn5.17. It needs all of these:
+//!
+//! - the variable is a parameter or the receiver, declared `T`, `*T`, `pkg.T`
+//!   or `*pkg.T`, and its function binds that name only once and has no type
+//!   parameters;
+//! - `pkg` is imported from a path that ends with the directory (two elements
+//!   or more) of exactly one package of the merge;
+//! - `T` is declared once in each version, as a struct that is not generic,
+//!   embeds nothing but the lock, and has no field or method named like any
+//!   lock method;
+//! - the side that removed the lock has no such use of `T` left;
+//! - the files of the struct and of the use parse, and no build constraint
+//!   applies to them.
+//!
+//! Two things stay unseen: a file outside the merge, or one too large or
+//! broken to analyze, may declare `T.Lock`, and the module of the use may pin
+//! an older release of the struct's package.
+//!
 //! # Cost
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
 //! already hold. The merged trees are only walked when some shape changed
-//! on exactly one side.
+//! on exactly one side. The lock check walks base only when a base file has
+//! `sync.` and a merged one `ock`, and the rest only when the merge lost a
+//! lock.
 
-use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
@@ -277,7 +303,8 @@ type Key<'a> = (Family, String, &'a str);
 /// Report struct literals the merge kept that are written for fields one
 /// side changed.
 pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
-    // (file, family, collected base / ours / theirs)
+    let _ = go_lost_embeds(files, out); // `None`: nothing to report.
+                                        // (file, family, collected base / ours / theirs)
     let mut scanned = Vec::new();
     for f in files {
         let Some(fam) = family(f.lang) else { continue };
@@ -1616,6 +1643,473 @@ fn is_ident(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
         && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+// ------------------------------------------------- Go: a lost embedded lock
+
+/// The methods of `sync.RWMutex`; the first three are those of `sync.Mutex`.
+const GO_LOCKS: &[&str] = &[
+    "Lock", "Unlock", "TryLock", "RLock", "RUnlock", "TryRLock", "RLocker",
+];
+
+/// `GOOS` and `GOARCH` values that constrain a file by its name
+/// (`x_linux.go`), from Go's `internal/syslist`.
+const GO_PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios js linux nacl \
+    netbsd openbsd plan9 solaris wasip1 windows zos 386 amd64 amd64p32 arm armbe arm64 arm64be \
+    loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv riscv64 \
+    s390 s390x sparc sparc64 wasm";
+
+/// A Go package of the merge: its directory and its `package` clause's name.
+type GoPackage<'a> = (&'a str, &'a str);
+
+/// A type of the merge: its package and its name.
+type GoType<'a> = (GoPackage<'a>, &'a str);
+
+/// The lock a struct embeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoLock {
+    None,
+    Mutex,
+    RwMutex,
+}
+
+impl GoLock {
+    fn methods(self) -> &'static [&'static str] {
+        match self {
+            GoLock::None => &[],
+            GoLock::Mutex => GO_LOCKS.get(..3).unwrap_or_default(),
+            GoLock::RwMutex => GO_LOCKS,
+        }
+    }
+}
+
+/// A use `v.Lock` in a function where `v` is a parameter or the receiver.
+#[derive(Debug)]
+struct GoLockUse<'a> {
+    file: usize,
+    /// The type of `v`.
+    ty: GoType<'a>,
+    method: &'a str,
+}
+
+/// The type of a parameter: its package as written, if any, and its name.
+type GoParamType<'a> = (Option<&'a str>, &'a str);
+
+/// What one version of the merge's Go files says about embedded locks. Files
+/// are indices.
+#[derive(Debug, Default)]
+struct GoLocks<'a> {
+    packages: BTreeSet<GoPackage<'a>>,
+    /// Every top-level declaration of a type, with the lock it embeds: `None`
+    /// if it is not a plain struct, embeds something else, or has a field
+    /// named like a lock method.
+    types: BTreeMap<GoType<'a>, Vec<(usize, Option<GoLock>)>>,
+    /// The receivers, as written, of the methods named like a lock method.
+    receivers: Vec<(GoPackage<'a>, &'a str)>,
+    uses: Vec<GoLockUse<'a>>,
+}
+
+impl<'a> GoLocks<'a> {
+    /// Version `v` of `files`; `None` if a file can't be read.
+    fn collect(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
+        let mut out = Self::default();
+        // Resolved once every package is known.
+        let mut uses: Vec<(usize, GoPackage<'a>, GoParamType<'a>, &'a str)> = Vec::new();
+        let mut imports = BTreeMap::new();
+        for (i, f) in files.iter().enumerate() {
+            let (path, src) = (f.path?, f.src[v]);
+            let tree = f.tree(v)?;
+            let decls = go_children(tree.root_node());
+            let Some(name) = decls
+                .iter()
+                .find(|n| n.kind() == "package_clause")
+                .and_then(|&n| text(go_inner(n)?, src))
+            else {
+                continue; // No such file in this version.
+            };
+            let package = (path.rsplit_once('/').map_or("", |(dir, _)| dir), name);
+            out.packages.insert(package);
+            let imported = go_imports(&decls, src);
+            let has_sync = imported.contains(&(None, "sync"));
+            // A dot import may bring in any type name.
+            let dot = imported.iter().any(|(alias, _)| *alias == Some("."));
+            for decl in decls {
+                match decl.kind() {
+                    "type_declaration" => {
+                        for spec in go_children(decl) {
+                            let name = spec.child_by_field_name("name");
+                            if let Some(name) = name.and_then(|n| text(n, src)) {
+                                let lock = go_embedded_lock(spec, has_sync, src);
+                                out.types
+                                    .entry((package, name))
+                                    .or_default()
+                                    .push((i, lock));
+                            }
+                        }
+                    }
+                    "function_declaration" | "method_declaration" => {
+                        let field = |name| text(decl.child_by_field_name(name)?, src);
+                        if let Some(receiver) = field("receiver") {
+                            if field("name").is_some_and(|n| GO_LOCKS.contains(&n)) {
+                                out.receivers.push((package, receiver));
+                            }
+                        }
+                        let found = go_lock_uses(decl, src);
+                        uses.extend(
+                            found
+                                .into_iter()
+                                .filter(|((qualifier, _), _)| qualifier.is_some() || !dot)
+                                .map(|(ty, method)| (i, package, ty, method)),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            imports.insert(i, imported);
+        }
+        for (file, own, (qualifier, name), method) in uses {
+            let package = match qualifier {
+                None => Some(own),
+                Some(q) => imports.get(&file).and_then(|i| out.imported(i, q)),
+            };
+            if let Some(package) = package {
+                let ty = (package, name);
+                out.uses.push(GoLockUse { file, ty, method });
+            }
+        }
+        Some(out)
+    }
+
+    /// The package of the merge that `name` stands for in a file with these
+    /// `imports`: its directory is a whole-element suffix, of two elements or
+    /// more, of the import path, and no other directory is.
+    fn imported(&self, imports: &[GoImport<'a>], name: &str) -> Option<GoPackage<'a>> {
+        imports.iter().find_map(|(alias, path)| {
+            let mut targets = self.packages.iter().filter(|(dir, package)| {
+                dir.contains('/')
+                    && !package.ends_with("_test")
+                    && path
+                        .strip_suffix(dir)
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+            });
+            let target = *targets.next()?;
+            (targets.next().is_none() && alias.unwrap_or(target.1) == name).then_some(target)
+        })
+    }
+
+    /// The file of the only declaration of `ty`, if it can be read, and the
+    /// lock it embeds.
+    fn lock(&self, ty: &GoType<'a>) -> Option<(usize, GoLock)> {
+        match self.types.get(ty)?.as_slice() {
+            [(file, lock)] => Some((*file, (*lock)?)),
+            _ => None,
+        }
+    }
+
+    /// Whether a method named like a lock method may be declared on `ty`.
+    fn declares_method(&self, ty: &GoType<'a>) -> bool {
+        self.receivers
+            .iter()
+            .any(|(package, receiver)| *package == ty.0 && mentions(receiver, ty.1))
+    }
+
+    /// The lock methods that `file` uses on `ty`.
+    fn used(&self, file: usize, ty: &GoType<'a>) -> BTreeSet<&'a str> {
+        self.uses
+            .iter()
+            .filter(|u| u.file == file && u.ty == *ty)
+            .map(|u| u.method)
+            .collect()
+    }
+}
+
+/// Report uses of `Lock` and the like on a Go struct whose embedded
+/// `sync.Mutex` or `sync.RWMutex` the other side removed (see the module
+/// docs). `None`: unknown, nothing to report.
+fn go_lost_embeds(files: &[FileAnalysis], out: &mut Vec<Finding>) -> Option<()> {
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang == Language::Go && f.path.is_some())
+        .collect();
+    let any_has = |v: usize, word: &str| files.iter().any(|f| f.src[v].contains(word));
+    if !any_has(BASE, "sync.") || !any_has(MERGED, "ock") {
+        return None;
+    }
+    // A file that can't be read may declare anything.
+    if !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
+        return None;
+    }
+    // The other versions are only read when the merge lost an embedded lock.
+    let base = GoLocks::collect(&files, BASE)?;
+    let mut lost: Vec<_> = base
+        .types
+        .keys()
+        .filter(|ty| base.lock(ty).is_some_and(|(_, l)| l != GoLock::None))
+        .collect();
+    if lost.is_empty() {
+        return None;
+    }
+    let merged = GoLocks::collect(&files, MERGED)?;
+    lost.retain(|ty| {
+        merged.lock(ty).is_some_and(|(_, l)| l == GoLock::None)
+            && merged.uses.iter().any(|u| u.ty == **ty)
+    });
+    if lost.is_empty() {
+        return None;
+    }
+    let ours = GoLocks::collect(&files, OURS)?;
+    let theirs = GoLocks::collect(&files, THEIRS)?;
+    let versions = [&base, &ours, &theirs, &merged];
+    for ty in lost {
+        let (Some((_, in_ours)), Some((_, in_theirs))) = (ours.lock(ty), theirs.lock(ty)) else {
+            continue;
+        };
+        let (side, lock) = match (in_ours, in_theirs) {
+            (GoLock::None, lock) if lock != GoLock::None => (MergeSide::Ours, lock),
+            (lock, GoLock::None) if lock != GoLock::None => (MergeSide::Theirs, lock),
+            _ => continue,
+        };
+        let (remover, user) = match side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        let constrained = |i: usize| files.get(i).map_or(true, |f| go_constrained(f));
+        // A remover that still locks it has the methods from somewhere unseen.
+        if remover.uses.iter().any(|u| u.ty == *ty)
+            || versions.iter().any(|v| v.declares_method(ty))
+            || versions
+                .iter()
+                .filter_map(|v| v.lock(ty))
+                .any(|(file, _)| constrained(file))
+        {
+            continue;
+        }
+        for (i, f) in files.iter().enumerate() {
+            let theirs = user.used(i, ty);
+            let methods: Vec<&str> = merged
+                .used(i, ty)
+                .into_iter()
+                .filter(|m| theirs.contains(m) && lock.methods().contains(m))
+                .collect();
+            let Some(first) = methods.first().filter(|_| !constrained(i)) else {
+                continue;
+            };
+            let name = ty.1;
+            let embed = match lock {
+                GoLock::RwMutex => "sync.RWMutex",
+                _ => "sync.Mutex",
+            };
+            let list: Vec<String> = methods.iter().map(|m| format!("`{m}`")).collect();
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: format!("{name}.{first}"),
+                side: Some(side),
+                message: format!(
+                    "{} removed the embedded `{embed}` of `{name}`, but {} uses {} on it, \
+                     which the merge kept",
+                    side.name(),
+                    side.other().name(),
+                    list.join(", "),
+                ),
+            });
+        }
+    }
+    Some(())
+}
+
+/// Whether some builds leave the file out, in any version: by a build
+/// constraint, or by its name (`x_linux.go`, `_x.go`).
+fn go_constrained(f: &FileAnalysis) -> bool {
+    let Some(path) = f.path else { return true };
+    let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
+    let stem = name.strip_suffix(".go").unwrap_or(name);
+    let stem = stem.strip_suffix("_test").unwrap_or(stem);
+    name.starts_with(['_', '.'])
+        || stem
+            .rsplit_once('_')
+            .is_some_and(|(_, last)| GO_PLATFORMS.split(' ').any(|p| p == last))
+        || f.src.iter().flat_map(|s| s.lines()).any(|l| {
+            l.trim_start()
+                .strip_prefix("//")
+                .is_some_and(|l| l.starts_with("go:build") || l.trim_start().starts_with("+build"))
+        })
+}
+
+/// The named children, without comments.
+fn go_children(node: Node) -> Vec<Node> {
+    let mut c = node.walk();
+    node.named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+/// An import: its alias (`.` and `_` too), if any, and its path.
+type GoImport<'a> = (Option<&'a str>, &'a str);
+
+/// The imports among a file's top-level declarations.
+fn go_imports<'a>(decls: &[Node], src: &'a str) -> Vec<GoImport<'a>> {
+    decls
+        .iter()
+        .filter(|n| n.kind() == "import_declaration")
+        .flat_map(|&n| go_children(n))
+        .flat_map(|n| match n.kind() {
+            "import_spec_list" => go_children(n),
+            _ => vec![n],
+        })
+        .filter_map(|spec| {
+            let path = text(spec.child_by_field_name("path")?, src)?;
+            let alias = spec.child_by_field_name("name").and_then(|n| text(n, src));
+            Some((alias, path.trim_matches(['"', '`'])))
+        })
+        .collect()
+}
+
+/// The lock that the type of a `type_spec` embeds (see [`GoLocks::types`]).
+/// `has_sync`: the file imports `sync` under its own name.
+fn go_embedded_lock(spec: Node, has_sync: bool, src: &str) -> Option<GoLock> {
+    let ty = spec.child_by_field_name("type")?;
+    let plain = spec.kind() == "type_spec"
+        && ty.kind() == "struct_type"
+        && spec.child_by_field_name("type_parameters").is_none();
+    if !plain {
+        return None;
+    }
+    let mut lock = GoLock::None;
+    for list in go_children(ty) {
+        for member in go_struct_members(list, src) {
+            if member.name.map_or(true, |n| GO_LOCKS.contains(&n)) {
+                return None;
+            }
+            if !member.embedded {
+                continue;
+            }
+            let embedded = member.node.child_by_field_name("type")?;
+            let found = match text(embedded, src)? {
+                "sync.Mutex" => GoLock::Mutex,
+                "sync.RWMutex" => GoLock::RwMutex,
+                _ => return None,
+            };
+            if !has_sync || lock != GoLock::None {
+                return None;
+            }
+            lock = found;
+        }
+    }
+    Some(lock)
+}
+
+/// The uses `v.Lock` of a lock method in a top-level function, where `v` is a
+/// parameter or the receiver and nothing else in the function has that name:
+/// the type of `v`, and the method.
+fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a str)> {
+    // Type parameters (`func f[T any]`, `func (s *S[T]) f`) may hide a type.
+    let generic = function.child_by_field_name("type_parameters").is_some()
+        || function
+            .child_by_field_name("receiver")
+            .and_then(|r| text(r, src))
+            .is_some_and(|r| r.contains('['));
+    if generic || !text(function, src).is_some_and(|t| t.contains("ock")) {
+        return Vec::new();
+    }
+    let mut types: HashMap<&str, GoParamType> = HashMap::new();
+    for list in ["receiver", "parameters"] {
+        let Some(list) = function.child_by_field_name(list) else {
+            continue;
+        };
+        for param in go_children(list) {
+            if param.kind() != "parameter_declaration" {
+                continue;
+            }
+            let ty = param.child_by_field_name("type");
+            let Some(ty) = ty.and_then(|t| go_param_type(t, src)) else {
+                continue;
+            };
+            let mut c = param.walk();
+            for name in param.children_by_field_name("name", &mut c) {
+                types.extend(text(name, src).map(|n| (n, ty)));
+            }
+        }
+    }
+    if types.is_empty() {
+        return Vec::new();
+    }
+
+    let mut bound: HashMap<&str, usize> = HashMap::new();
+    let mut uses = Vec::new();
+    // Iterative walk: deep trees must not overflow the stack.
+    let mut cursor = function.walk();
+    'walk: loop {
+        let node = cursor.node();
+        // What the node binds: identifiers in one of its fields.
+        let binder = match node.kind() {
+            "parameter_declaration"
+            | "variadic_parameter_declaration"
+            | "var_spec"
+            | "const_spec"
+            | "type_spec"
+            | "type_alias" => Some("name"),
+            "short_var_declaration" | "range_clause" | "receive_statement" => Some("left"),
+            "type_switch_statement" => Some("alias"),
+            "selector_expression" => {
+                uses.extend(go_lock_selector(node, src));
+                None
+            }
+            _ => None,
+        };
+        if let Some(field) = binder {
+            let mut c = node.walk();
+            for n in node.children_by_field_name(field, &mut c) {
+                let names = match n.kind() {
+                    "expression_list" => go_children(n),
+                    _ => vec![n],
+                };
+                for name in names.into_iter().filter_map(|n| text(n, src)) {
+                    *bound.entry(name).or_default() += 1;
+                }
+            }
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    uses.into_iter()
+        .filter(|(v, _)| bound.get(v) == Some(&1))
+        .filter_map(|(v, method)| Some((*types.get(v)?, method)))
+        .collect()
+}
+
+/// `v` and the method of a selector `v.Lock`.
+fn go_lock_selector<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+    let method = text(node.child_by_field_name("field")?, src)?;
+    let operand = node.child_by_field_name("operand")?;
+    (operand.kind() == "identifier" && GO_LOCKS.contains(&method))
+        .then(|| text(operand, src))?
+        .map(|v| (v, method))
+}
+
+/// The type of a parameter declared `T`, `*T`, `pkg.T` or `*pkg.T`.
+fn go_param_type<'a>(ty: Node, src: &'a str) -> Option<GoParamType<'a>> {
+    let mut ty = go_unparen(ty)?;
+    if ty.kind() == "pointer_type" {
+        ty = go_unparen(go_inner(ty)?)?;
+    }
+    match ty.kind() {
+        "type_identifier" => Some((None, text(ty, src)?)),
+        "qualified_type" => Some((
+            Some(text(ty.child_by_field_name("package")?, src)?),
+            text(ty.child_by_field_name("name")?, src)?,
+        )),
+        _ => None,
+    }
 }
 
 // ------------------------------------------------------------ TypeScript
