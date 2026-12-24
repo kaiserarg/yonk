@@ -99,6 +99,10 @@
 //!   git's line merge, but a clean one that defines a key more often than
 //!   base and both sides do is a whole-file conflict whose opening marker
 //!   names the key.
+//! - **`*.proto`, `*.graphql` and `*.gql`, `*.tf`, `*.prisma`** (the private
+//!   `added_twice_*` modules): git's line merge. Each module may refuse a
+//!   clean one that repeats a name in a block, as for `.env`, but their
+//!   checks are still empty, so git's result is always kept.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -149,6 +153,11 @@
 //! clean line merge is refused when it leaves a key both sides added in it
 //! twice, and so is that of a `.env` or `.properties` file.
 
+// `.graphql`, `.prisma`, `.proto` and `.tf`: only a check, as for `.env`.
+mod added_twice_graphql;
+mod added_twice_prisma;
+mod added_twice_proto;
+mod added_twice_terraform;
 mod blocks;
 pub mod bump;
 pub mod changelog;
@@ -500,9 +509,9 @@ pub fn with_bump_policy<R>(
 /// repeats a key more often than the inputs explain, and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
-/// YAML files without a format of their own, `.env` and `.properties` files
-/// are line-merged here too, to refuse a clean result that holds a key twice
-/// (`plain_yaml_report`, `dotenv_report`).
+/// YAML files without a format of their own, `.env` and `.properties` files,
+/// and the files of [`NamedFile`] are line-merged here too, to refuse a clean
+/// result that holds a key twice (`plain_yaml_report`, `checked_line_report`).
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -511,19 +520,23 @@ pub(crate) fn merge_report(
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
     let format = format_for(path);
-    let dotenv = match format {
-        None if !is_yaml_name(path) => Some(dotenv::flavor(path)?),
-        _ => None,
-    };
     let limit = opts.max_file_bytes.saturating_mul(8);
     if [base, ours, theirs].iter().any(|s| s.len() > limit) {
         return None;
     }
     let Some(format) = format else {
-        return match dotenv {
-            Some(flavor) => dotenv_report(path, flavor, base, ours, theirs, opts),
-            None => plain_yaml_report(path, base, ours, theirs, opts),
-        };
+        if is_yaml_name(path) {
+            return plain_yaml_report(path, base, ours, theirs, opts);
+        }
+        if let Some(flavor) = dotenv::flavor(path) {
+            return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
+                dotenv::added_twice(flavor, sides, merged)
+            });
+        }
+        let file = NamedFile::for_path(path)?;
+        return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
+            file.added_twice(sides, merged)
+        });
     };
     // Bumps count only when this merge is clean: a conflict writes the line
     // merge's text, where nothing was resolved.
@@ -709,28 +722,68 @@ fn plain_yaml_report(
     })
 }
 
-/// The merge of a `.env` or `.properties` file: git's line merge, unless it
-/// is clean and holds a key twice that both sides added
-/// ([`dotenv::added_twice`]). Then one whole-file conflict whose opening
-/// marker names the key.
-fn dotenv_report(
+/// A kind of file that merges by lines, with its own module checking a clean
+/// result for a name both sides added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NamedFile {
+    /// `*.proto`.
+    Proto,
+    /// `*.graphql`, `*.gql`.
+    Graphql,
+    /// `*.tf`.
+    Terraform,
+    /// `*.prisma`.
+    Prisma,
+}
+
+impl NamedFile {
+    /// The kind for a path, from its extension; `None` for any other file and
+    /// for one a language claims.
+    fn for_path(path: &Path) -> Option<Self> {
+        let file = match path.extension()?.to_str()? {
+            "proto" => Self::Proto,
+            "graphql" | "gql" => Self::Graphql,
+            "tf" => Self::Terraform,
+            "prisma" => Self::Prisma,
+            _ => return None,
+        };
+        crate::Language::from_path(path).is_none().then_some(file)
+    }
+
+    /// The first name `merged` repeats in a block more often than each of
+    /// `sides` (base, ours, theirs) does, from the file's own module.
+    fn added_twice(self, sides: [&str; 3], merged: &str) -> Option<String> {
+        match self {
+            Self::Proto => added_twice_proto::added_twice(sides, merged),
+            Self::Graphql => added_twice_graphql::added_twice(sides, merged),
+            Self::Terraform => added_twice_terraform::added_twice(sides, merged),
+            Self::Prisma => added_twice_prisma::added_twice(sides, merged),
+        }
+    }
+}
+
+/// The merge of a file that has only a check ([`dotenv`], [`NamedFile`]):
+/// git's line merge, unless it is clean and `added_twice`, given base, ours
+/// and theirs and the merged text, names a key that both sides added. Then
+/// one whole-file conflict whose opening marker names the key.
+fn checked_line_report(
     path: &Path,
-    flavor: dotenv::Flavor,
     base: &str,
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
+    added_twice: impl FnOnce([&str; 3], &str) -> Option<String>,
 ) -> Option<MergeReport> {
     let mut labels = line::Labels::default();
     let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
     let twice = lm
         .is_clean()
-        .then(|| dotenv::added_twice(flavor, [base, ours, theirs], &lm.text))
+        .then(|| added_twice([base, ours, theirs], &lm.text))
         .flatten();
     let Some(key) = twice else {
         return line_kept(path, lm, None);
     };
-    labels.ours = dotenv_twice_label(&labels.ours, &key);
+    labels.ours = key_twice_label(&labels.ours, &key);
     Some(MergeReport {
         outcome: MergeOutcome::Conflict {
             merged: whole_file_conflict(base, ours, theirs, &labels, &opts.line),
@@ -797,9 +850,9 @@ fn yaml_twice_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge defines YAML key `{key}` twice)")
 }
 
-/// [`yaml_twice_label`] for a `.env` or `.properties` key. A decoded `\n` in
-/// it must not break the marker line.
-fn dotenv_twice_label(ours: &str, key: &str) -> String {
+/// [`yaml_twice_label`] for a key [`checked_line_report`] names. A decoded
+/// `\n` in it must not break the marker line.
+fn key_twice_label(ours: &str, key: &str) -> String {
     let key: String = key
         .chars()
         .take(MAX_CLASH_KEY_CHARS)
@@ -1704,6 +1757,138 @@ mod tests {
         let theirs = "{\n  \"c\": 3,\n  \"a\": 1\n}\n";
         assert!(merge_report(Path::new("package.json"), base, ours, theirs, &tiny).is_none());
         assert!(merge_report(Path::new("package.json"), base, ours, theirs, &o).is_some());
+        let proto = Path::new("a.proto");
+        assert!(merge_report(proto, base, ours, theirs, &tiny).is_none());
+        assert!(merge_report(proto, base, ours, theirs, &o).is_some());
+    }
+
+    #[test]
+    fn named_files_by_extension() {
+        let cases = [
+            ("a.proto", Some(NamedFile::Proto)),
+            ("api/v1/a.proto", Some(NamedFile::Proto)),
+            ("a.graphql", Some(NamedFile::Graphql)),
+            ("a.gql", Some(NamedFile::Graphql)),
+            ("main.tf", Some(NamedFile::Terraform)),
+            ("schema.prisma", Some(NamedFile::Prisma)),
+            ("a.tfvars", None),
+            ("a.tf.json", None),
+            ("a.proto.bak", None),
+            ("a.PROTO", None),
+            ("proto", None),
+            (".proto", None),
+            ("a.ts", None),
+        ];
+        for (path, want) in cases {
+            let path = Path::new(path);
+            assert_eq!(NamedFile::for_path(path), want, "{path:?}");
+            if want.is_some() {
+                assert_eq!(format_for(path), None, "{path:?}");
+            }
+        }
+        assert_eq!(format_for(Path::new("a.tf.json")), Some(Format::JsonConfig));
+    }
+
+    /// Both sides add `n` at opposite ends of a block: clean for git.
+    const ADDED_TWICE: [&str; 3] = [
+        "T {\n  a\n  b\n  c\n}\n",
+        "T {\n  n 1\n  a\n  b\n  c\n}\n",
+        "T {\n  a\n  b\n  c\n  n 2\n}\n",
+    ];
+    /// Both sides change the same line.
+    const CLASH: [&str; 3] = ["T {\n  a\n}\n", "T {\n  b\n}\n", "T {\n  c\n}\n"];
+
+    /// The checks of these files are empty: the result is git's line merge,
+    /// clean or in conflict, reported as the caller's line fallback would.
+    #[test]
+    fn named_files_merge_as_git_does() {
+        let crlf = ADDED_TWICE.map(|s| s.replace('\n', "\r\n"));
+        let cases = [
+            ADDED_TWICE,
+            CLASH,
+            [&crlf[0], &crlf[1], &crlf[2]],
+            ADDED_TWICE.map(str::trim_end),
+            CLASH.map(str::trim_end),
+            ["", "T {\n  a\n}\n", "U {\n  a\n}\n"],
+        ];
+        for path in ["a.proto", "a.graphql", "a.gql", "a.tf", "a.prisma"] {
+            for alg in [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram] {
+                let opts = with_diff(alg);
+                for (i, [base, x, y]) in cases.into_iter().enumerate() {
+                    for (ours, theirs) in [(x, y), (y, x)] {
+                        let at = format!("{path} {alg:?} case {i}, ours {ours:?}");
+                        let labels = line::Labels::default();
+                        let git =
+                            line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+                        let r = crate::merge::merge_files_report(
+                            Path::new(path),
+                            base,
+                            ours,
+                            theirs,
+                            &opts,
+                        )
+                        .unwrap();
+                        assert_eq!(r.outcome.text(), git.text, "{at}");
+                        assert_eq!(r.outcome.conflicts(), git.conflicts, "{at}");
+                        assert_eq!(r.line_conflicts, Some(git.conflicts), "{at}");
+                        assert_eq!(
+                            r.strategy,
+                            MergeStrategy::Line(FallbackReason::UnsupportedLanguage),
+                            "{at}"
+                        );
+                        assert!(!r.refused_clean, "{at}");
+                        match i {
+                            0 => {
+                                assert!(git.is_clean(), "{at}");
+                                assert!(git.text.contains("  n 1\n"), "{at}");
+                                assert!(git.text.contains("  n 2\n"), "{at}");
+                            }
+                            1 => assert!(!git.is_clean(), "{at}"),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a module's check does once it names a key, with a stand-in.
+    #[test]
+    fn a_refused_line_merge_is_a_whole_file_conflict() {
+        let o = MergeOptions::default();
+        let path = Path::new("a.proto");
+        let [base, ours, theirs] = ADDED_TWICE;
+        let r = checked_line_report(path, base, ours, theirs, &o, |sides, merged| {
+            assert_eq!(sides, ADDED_TWICE);
+            assert!(merged.contains("  n 1\n") && merged.contains("  n 2\n"));
+            Some("T.n".to_owned())
+        })
+        .unwrap();
+        let first = "<<<<<<< ours (yonk: git's line merge defines key `T.n` twice)";
+        let labels = line::Labels {
+            ours: first["<<<<<<< ".len()..].to_owned(),
+            ..line::Labels::default()
+        };
+        let merged = whole_file_conflict(base, ours, theirs, &labels, &o.line);
+        assert_eq!(merged.lines().next(), Some(first));
+        let conflicts = 1;
+        assert_eq!(r.outcome, MergeOutcome::Conflict { merged, conflicts });
+        assert_eq!(r.strategy, MergeStrategy::Entity);
+        assert_eq!(r.line_conflicts, Some(0));
+        assert_eq!((r.breaks, r.refused_clean), (0, true));
+
+        // Git's own conflict is kept, and never reaches the check.
+        let [base, ours, theirs] = CLASH;
+        let git =
+            line::merge_lines_with_options(base, ours, theirs, &line::Labels::default(), &o.line);
+        let r = checked_line_report(path, base, ours, theirs, &o, |_, _| {
+            panic!("checked a conflicted line merge")
+        })
+        .unwrap();
+        assert!(git.conflicts > 0);
+        assert_eq!(r.outcome.text(), git.text);
+        assert_eq!(r.outcome.conflicts(), git.conflicts);
+        assert!(!r.refused_clean);
     }
 
     #[test]
