@@ -8,8 +8,8 @@
 //! know, such as a parameter or a local that may shadow the import, makes the
 //! name unknown, and an unknown name gives no finding.
 //!
-//! Known limits: `typeof K` and other unary expressions, `await K`, and a
-//! computed key `[K.x]` are not reported.
+//! Known limits: `typeof K` and other unary expressions, `await K`, a computed
+//! key `[K.x]`, and a use in an enum's body are not reported.
 
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
 use crate::Language;
@@ -318,6 +318,11 @@ fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {
     }
     let mut above = Some(parent);
     while let Some(node) = above {
+        // A bare name in an enum may be a member of that enum, or of another
+        // declaration it merges with, and not the import.
+        if node.kind() == "enum_body" {
+            return Use::Unknown;
+        }
         if matches!(
             node.kind(),
             // `typeof K.x` in a type has a `member_expression` in it.

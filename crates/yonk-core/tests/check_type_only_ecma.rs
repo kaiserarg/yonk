@@ -262,6 +262,11 @@ fn an_uncertain_name_or_file_is_left_alone() {
         "function g({ K }: any) {\n  return new K();\n}",
         "for (const K of all) {\n  new K();\n}",
         "function g() {\n  enum K { A }\n  return new K();\n}",
+        // In an enum, `K` is the member.
+        "export enum E { K, B = K | 1 }",
+        "enum E { K = 1, B = f(K) }",
+        "enum E { \"K\", B = K | 1 }",
+        "enum E { K }\nenum E { B = K | 1 }",
         "try {\n  f();\n} catch (K) {\n  new K();\n}",
         "export const g = (K: any) => new K();",
         "declare class X extends K {}",
