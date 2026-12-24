@@ -9,7 +9,8 @@
 //! blocks merge as described in `structured::blocks`, with the array sub-merge
 //! on, so a crate that gained a different dependency on each side merges, as
 //! does a package that gained files on each side (uv's `wheels` and poetry's
-//! `files` merge by file name),
+//! `files` merge by file name) and one whose `[package.dependencies]` entries
+//! changed for a different dependency on each side (poetry),
 //! and grouped by name, so a package (or the project itself) moved to a
 //! different version on each side is a conflict, not two packages.
 //!
@@ -319,19 +320,11 @@ fn new_reference(
     name: &str,
 ) -> bool {
     let uv_pat = format!("name = \"{name}\"");
-    let norm = |s: &str| -> String {
-        s.chars()
-            .map(|c| match c {
-                '_' | '.' => '-',
-                c => c.to_ascii_lowercase(),
-            })
-            .collect()
-    };
-    let poetry_name = norm(name);
+    let poetry_name = blocks::pep503(name);
     let mentions = |l: &str, in_sub: bool| match flavor {
         Flavor::Cargo => l.starts_with([' ', '\t']) && cargo_ref(l).is_some_and(|r| r.name == name),
         Flavor::Uv => !l.starts_with("name = ") && l.contains(&uv_pat),
-        Flavor::Poetry => in_sub && norm(l).contains(&poetry_name),
+        Flavor::Poetry => in_sub && blocks::pep503(l).contains(&*poetry_name),
     };
     d.blocks.iter().enumerate().any(|(i, blk)| {
         if i == skip {
@@ -342,11 +335,30 @@ fn new_reference(
             return false;
         }
         let mut in_sub = false;
+        // The head of the poetry array we are in, if it names the package:
+        // its items (`    {version = "<3", markers = "..."},`) do not.
+        let mut head: Option<&str> = None;
         blk.text.lines().skip(1).any(|l| {
             in_sub |= l.starts_with('[');
-            mentions(l, in_sub) && !old.is_some_and(|o| o.lines().any(|x| x == l))
+            if let Some(head) = head.filter(|_| l.starts_with([' ', '\t', ']'])) {
+                return !old.is_some_and(|o| in_array(o, head, l));
+            }
+            let mentioned = mentions(l, in_sub);
+            head = (flavor == Flavor::Poetry && mentioned && l.ends_with(" = [")).then_some(l);
+            mentioned && !old.is_some_and(|o| o.lines().any(|x| x == l))
         })
     })
+}
+
+/// `line` is in the multi-line array of `block` that starts with the line
+/// `head` (its closing `]` included).
+fn in_array(block: &str, head: &str, line: &str) -> bool {
+    block
+        .lines()
+        .skip_while(|&l| l != head)
+        .skip(1)
+        .take_while(|l| l.starts_with([' ', '\t', ']']))
+        .any(|l| l == line)
 }
 
 /// The first top-level table header in `text` (`[metadata]` -> `metadata`).
@@ -646,25 +658,11 @@ type Index<'a> = HashMap<Cow<'a, str>, Vec<Key<'a>>>;
 /// 503 normalized for poetry, whose dependency keys keep the requirement's
 /// spelling (`Jinja2`, `typing_extensions`).
 fn index_name(flavor: Flavor, name: &str) -> Cow<'_, str> {
-    if flavor != Flavor::Poetry
-        || !name
-            .bytes()
-            .any(|b| matches!(b, b'_' | b'.') || b.is_ascii_uppercase())
-    {
-        return Cow::Borrowed(name);
+    if flavor == Flavor::Poetry {
+        blocks::pep503(name)
+    } else {
+        Cow::Borrowed(name)
     }
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        match c {
-            '-' | '_' | '.' => {
-                if !out.ends_with('-') {
-                    out.push('-');
-                }
-            }
-            c => out.push(c.to_ascii_lowercase()),
-        }
-    }
-    Cow::Owned(out)
 }
 
 fn index<'a>(flavor: Flavor, d: &Doc<'a, Key<'a>>) -> Index<'a> {
@@ -955,6 +953,7 @@ mod tests {
             ("typing_extensions", "typing-extensions"),
             ("zope.interface", "zope-interface"),
             ("a._-b", "a-b"),
+            ("a--b", "a-b"),
         ] {
             assert_eq!(index_name(Flavor::Poetry, raw), want, "{raw}");
         }
@@ -1159,6 +1158,8 @@ mod tests {
             poetry_p(&format!("numpy = [\n{items}]\nz = \"*\"\n"))
         };
         let kept = (">=1.26", "new");
+        let deps = |lines: &[&str]| poetry_p(&lines.concat());
+        let (a, z_any) = ("a = \"*\"\n", "z = \"*\"\n");
         let cases = [
             (
                 "uv, removed and changed",
@@ -1212,6 +1213,34 @@ mod tests {
                     array(&[(">=1.23", "old"), kept]),
                 ],
             ),
+            (
+                "poetry marker array, a different entry changed on each side",
+                Flavor::Poetry,
+                [
+                    array(&[(">=1.22", "old"), kept]),
+                    array(&[(">=1.23", "old"), kept]),
+                    array(&[(">=1.22", "old"), (">=1.27", "new")]),
+                ],
+            ),
+            (
+                "poetry, added with two ranges",
+                Flavor::Poetry,
+                [deps(&[z_any]), line(">=1"), line(">=2")],
+            ),
+            (
+                "poetry, added with two spellings",
+                Flavor::Poetry,
+                [
+                    deps(&[z_any]),
+                    deps(&["\"x.y\" = \"*\"\n", z_any]),
+                    deps(&["X_y = \"*\"\n", z_any]),
+                ],
+            ),
+            (
+                "poetry, each side removes one of the only two",
+                Flavor::Poetry,
+                [deps(&[a, z_any]), deps(&[a]), deps(&[z_any])],
+            ),
         ];
         for (case, flavor, [base, ours, theirs]) in &cases {
             for (o, t) in [(ours, theirs), (theirs, ours)] {
@@ -1226,6 +1255,26 @@ mod tests {
     fn different_dependency_changes_merge() {
         let uv = |deps: &[(&str, &str)]| uv_p("dependencies", deps);
         let (a, z) = (("a", "m1"), ("z", "m1"));
+        let deps = |lines: &[&str]| poetry_p(&lines.concat());
+        let (a1, a2) = ("a = \">=1\"\n", "a = \">=2\"\n");
+        let (z1, z2) = ("z = \">=1\"\n", "z = \">=2\"\n");
+        let numpy = |v: &str| {
+            format!("numpy = [\n    {{version = \"{v}\", markers = \"m1\"}},\n    {{version = \">=1\", markers = \"m2\"}},\n]\n")
+        };
+        let (n1, n2) = (numpy(">=1.22"), numpy(">=1.26"));
+        let (jinja, typing, zope) = (
+            "Jinja2 = \"*\"\n",
+            "typing-extensions = \"*\"\n",
+            "\"zope.interface\" = {version = \"*\", optional = true}\n",
+        );
+        let more_files = |lock: String| {
+            let file = "    {file = \"p-1.0.whl\", hash = \"sha256:p1.0\"},\n";
+            assert_eq!(lock.matches(file).count(), 1);
+            lock.replace(
+                file,
+                &format!("{file}    {{file = \"p-1.1.whl\", hash = \"sha256:x\"}},\n"),
+            )
+        };
         let cases = [
             (
                 "uv, different additions",
@@ -1259,10 +1308,108 @@ mod tests {
                 ],
                 cargo_p(&["z 2.0.0"]),
             ),
+            (
+                "poetry, different additions",
+                Flavor::Poetry,
+                [deps(&[&n1]), deps(&[a1, &n1]), deps(&[&n1, z1])],
+                deps(&[a1, &n1, z1]),
+            ),
+            (
+                "poetry, one removed, another changed",
+                Flavor::Poetry,
+                [deps(&[a1, z1]), deps(&[z1]), deps(&[a1, z2])],
+                deps(&[z2]),
+            ),
+            (
+                "poetry, two ranges changed",
+                Flavor::Poetry,
+                [deps(&[a1, z1]), deps(&[a2, z1]), deps(&[a1, z2])],
+                deps(&[a2, z2]),
+            ),
+            (
+                "poetry, a marker array and a line changed",
+                Flavor::Poetry,
+                [
+                    deps(&[a1, &n1, z1]),
+                    deps(&[a1, &n2, z1]),
+                    deps(&[a2, &n1, z1]),
+                ],
+                deps(&[a2, &n2, z1]),
+            ),
+            (
+                "poetry, mixed spelling in normalized order",
+                Flavor::Poetry,
+                [
+                    deps(&[a1, typing]),
+                    deps(&[a1, jinja, typing]),
+                    deps(&[a1, typing, zope]),
+                ],
+                deps(&[a1, jinja, typing, zope]),
+            ),
+            (
+                "poetry, files on one side, dependencies on the other",
+                Flavor::Poetry,
+                [deps(&[a1]), more_files(deps(&[a1])), deps(&[a1, z1])],
+                more_files(deps(&[a1, z1])),
+            ),
         ];
         for (case, flavor, [base, ours, theirs], want) in cases {
             for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
                 let got = merge(flavor, &base, o, t);
+                assert_eq!(got, Structured::Clean(want.clone()), "{case}");
+            }
+        }
+    }
+
+    /// Merging `p`'s dependencies keeps the checks across blocks.
+    #[test]
+    fn merged_poetry_dependencies_keep_reference_checks() {
+        let c = || poetry_pkg("c", "1.0", "");
+        let p = |deps: &str| poetry_pkg("p", "1.0", deps);
+        let (a, z) = (poetry_pkg("a", "1.0", ""), poetry_pkg("z", "1.0", ""));
+        let lock = |c: Option<String>, deps: &str| {
+            let blocks = [Some(a.clone()), c, Some(p(deps)), Some(z.clone())];
+            poetry(&blocks.into_iter().flatten().collect::<Vec<_>>())
+        };
+        let base = lock(Some(c()), "a = \"*\"\n");
+        let adds = lock(Some(c()), "a = \"*\"\nc = \"*\"\n");
+        let drops = lock(None, "a = \"*\"\nz = \"*\"\n");
+        for (o, t) in [(&adds, &drops), (&drops, &adds)] {
+            let got = merge(Flavor::Poetry, &base, o, t);
+            assert_eq!(got.clash_key(), Some("package.p"), "{got:?}");
+        }
+
+        // Both sides bump numpy. The lower side also changes what `p` needs
+        // of it, only on an array item, which does not name numpy.
+        let item = |v: &str| format!("    {{version = \"{v}\", markers = \"m\"}},\n");
+        let lock = |v: &str, other: &str, numpy: &str, z: &str| {
+            let deps = format!("a = [\n{}]\nnumpy = [\n{numpy}]\n{z}", item(other));
+            let numpy = poetry_pkg("numpy", v, "").replace(".whl", "-py3.whl");
+            poetry(&[
+                poetry_pkg("a", "1.0", ""),
+                numpy,
+                p(&deps),
+                poetry_pkg("z", "1.0", ""),
+            ])
+        };
+        let (old, tight, z) = (item(">=1"), item("<3"), "z = \"*\"\n");
+        for (other, case) in [
+            (">=1", "tightened"),
+            ("<3", "tightened to a line `a` already has"),
+        ] {
+            let base = lock("1.0", other, &old, "");
+            let low = lock("2.0", other, &tight, "");
+            let high = lock("3.0", other, &old, z);
+            for (o, t) in [(&low, &high), (&high, &low)] {
+                let got = merge(Flavor::Poetry, &base, o, t);
+                assert_eq!(got.clash_key(), Some("package.numpy"), "{case}: {got:?}");
+            }
+            // The higher side may change it: its numpy is the one kept.
+            let low = lock("2.0", other, &old, z);
+            let high = lock("3.0", other, &tight, "");
+            let want = lock("3.0", other, &tight, z);
+            for (o, t) in [(&low, &high), (&high, &low)] {
+                let got = merge(Flavor::Poetry, &base, o, t);
                 assert_eq!(got, Structured::Clean(want.clone()), "{case}");
             }
         }
