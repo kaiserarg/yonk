@@ -638,11 +638,35 @@ fn entity_merge(
     // Whether a clean result has a key both sides added twice in one object
     // literal, wherever that is (see `local_literal`).
     let doubles = |text: &str| local_literal::doubled(lang, [base, ours, theirs], text);
+    // Whether a definition both sides changed gets such a key when merged by
+    // itself. Git's line merge of the file can hide that: it may put one of
+    // the entries in a similar literal that a side added elsewhere.
+    let unit_doubles = |changes: &[EntityChange]| {
+        changes.iter().any(|c| {
+            if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
+                return false;
+            }
+            fn text<'a>(units: &[Entity], from: &'a str, i: Option<usize>) -> Option<&'a str> {
+                from.get(units.get(i?)?.span.clone())
+            }
+            let (Some(b), Some(o), Some(t)) = (
+                text(&b, base, c.base),
+                text(&o, ours, c.ours.index),
+                text(&t, theirs, c.theirs.index),
+            ) else {
+                return false;
+            };
+            let m = line_merge(b, o, t, &opts.line);
+            m.is_clean() && doubled_key(lang, c.kind, [b, o, t], &m.text)
+        })
+    };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
         r.map(|r| {
             let r = unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r);
             let mixed = match &r.outcome {
-                MergeOutcome::Clean(text) => !mixed_units(changes).is_empty() || doubles(text),
+                MergeOutcome::Clean(text) => {
+                    !mixed_units(changes).is_empty() || doubles(text) || unit_doubles(changes)
+                }
                 MergeOutcome::Conflict { .. } => false,
             };
             check_parents(r, changes, mixed)
@@ -798,6 +822,7 @@ fn entity_merge(
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
             && !(both_changed
                 && (doubles(&lm.text)
+                    || unit_doubles(&changes)
                     || entity_caught(
                         lang,
                         &changes,
@@ -1048,7 +1073,7 @@ fn entity_merge(
                 false => (HashSet::new(), 0),
             };
             if force.is_empty() {
-                let doubled = lm.is_clean() && doubles(&lm.text);
+                let doubled = lm.is_clean() && (doubles(&lm.text) || unit_doubles(&changes));
                 return Ok(check_parents(
                     MergeReport {
                         breaks: dangling,
@@ -1143,6 +1168,7 @@ fn entity_merge(
             if caught == 0 {
                 if mixed.is_empty()
                     && !doubles(&text)
+                    && !unit_doubles(&changes)
                     && !entity_caught(
                         lang,
                         &changes,
@@ -1172,7 +1198,13 @@ fn entity_merge(
         // this line merge anyway when `line_conflicts` is unknown.
         let lm = git.unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
         line_conflicts = Some(lm.conflicts);
-        refused = git_clean(lm, base, ours, theirs, &opts.line).is_some();
+        if let Some(text) = git_clean(lm, base, ours, theirs, &opts.line) {
+            refused = true;
+            // A key doubled in git's result is a break caught.
+            if doubles(&text) {
+                caught = breaks_parsed(lang, src, parses, &text);
+            }
+        }
     }
     if let Some(tr) = trace {
         tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
@@ -3518,7 +3550,8 @@ struct Merged {
     /// (moved into or out of a block) and changed: that conflict
     /// stands even where git's line merge is clean, which keeps the moved
     /// code the delete meant to remove. So does the conflict of a unit whose
-    /// line merge holds one definition twice (see [`refuse_doubled`]).
+    /// line merge holds one definition, or one key of an object literal,
+    /// twice (see [`refuse_doubled`]).
     rescoped: bool,
     /// One side deleted a unit that the other side kept but swapped with
     /// one other unit: the line merge decides.
@@ -4098,7 +4131,8 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
                 } else {
                     let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang);
-                    let (m, side) = refuse_doubled(&mut out, [bb, ob, tb], (m, side), opts, lang);
+                    let (m, side) =
+                        refuse_doubled(&mut out, [bb, ob, tb], (m, side), c.kind, opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     out.text.push_str(&m.text);
@@ -4115,7 +4149,8 @@ fn merge_units(
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
                     let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
-                    let (m, side) = refuse_doubled(&mut out, [b, o, t], (m, side), opts, lang);
+                    let (m, side) =
+                        refuse_doubled(&mut out, [b, o, t], (m, side), c.kind, opts, lang);
                     reindented = side;
                     out.conflicts += m.conflicts;
                     push(&mut out, &m.text);
@@ -4433,8 +4468,8 @@ fn join_forced_add(
 /// loses an item of a top-level list (see `list_append::misplaced`) becomes
 /// one conflict over the whole unit, whichever merge made it. So does one
 /// that puts two different insertions at one place in a guessed order (see
-/// `slid_insert`), and one that has a key both sides added twice in an object
-/// literal (see `local_literal`), both narrowed to the lines that differ.
+/// `slid_insert`), narrowed to the lines that differ. [`refuse_doubled`]
+/// checks the result further.
 fn unit_merge(
     texts: [&str; 3],
     names: [&str; 3],
@@ -4449,11 +4484,7 @@ fn unit_merge(
         let text = object_keys::whole_conflict(b, o, t, opts);
         return (line::LineMerge { text, conflicts: 1 }, None);
     }
-    if m.is_clean()
-        && (slid_insert::clashes(lang, kind, texts, opts)
-            // Imports hold no literals: save the parse.
-            || (kind != EntityKind::Import && local_literal::doubled(lang, texts, &m.text)))
-    {
+    if m.is_clean() && slid_insert::clashes(lang, kind, texts, opts) {
         let [b, o, t] = texts;
         let m = narrow::narrow(opts, b, o, t).unwrap_or_else(|| line::LineMerge {
             text: object_keys::whole_conflict(b, o, t, opts),
@@ -4465,16 +4496,22 @@ fn unit_merge(
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
-/// twice (a function in a nested Rust `mod`, which is one unit) becomes a
-/// conflict, one that stands where git's clean line merge doubles it too.
+/// twice (a function in a nested Rust `mod`, which is one unit), or a key both
+/// added twice in one object literal (see `local_literal`), becomes a
+/// conflict, one that stands where git's line merge is clean: git doubles it
+/// too, or puts one side's copy in similar code elsewhere.
 fn refuse_doubled(
     out: &mut Merged,
     [b, o, t]: [&str; 3],
     (m, side): (line::LineMerge, Option<usize>),
+    kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
 ) -> (line::LineMerge, Option<usize>) {
-    if !m.is_clean() || !split_end::doubled(lang, [o, t], &m.text) {
+    if !m.is_clean()
+        || !(split_end::doubled(lang, [o, t], &m.text)
+            || doubled_key(lang, kind, [b, o, t], &m.text))
+    {
         return (m, side);
     }
     out.rescoped = true;
@@ -4485,8 +4522,14 @@ fn refuse_doubled(
     (m, None)
 }
 
+/// [`local_literal::doubled`] for one unit of `kind`. Imports hold no
+/// literals: save the parse.
+fn doubled_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
+    kind != EntityKind::Import && local_literal::doubled(lang, texts, merged)
+}
+
 /// [`unit_merge`] before its result is checked for misplaced list items and
-/// slid insertions and doubled keys.
+/// slid insertions.
 fn unit_merge_unchecked(
     texts: [&str; 3],
     names: [&str; 3],

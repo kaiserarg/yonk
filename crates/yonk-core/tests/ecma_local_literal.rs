@@ -256,3 +256,92 @@ fn line_merge_fallbacks_are_checked_too() {
         &["n1", "n9"],
     );
 }
+
+/// Where the other side adds a similar definition below, git's line merge can
+/// put one entry in that new literal: clean, with no key repeated.
+const PAIRS: &[(&str, &str, &str)] = &[
+    (
+        "function",
+        FUNCTION,
+        "\nexport function g() {\n  return {\n$\n  };\n}\n",
+    ),
+    (
+        "class field",
+        "class C {\n  m = {\n$\n  };\n}\n",
+        "\nclass D {\n  m = {\n$\n  };\n}\n",
+    ),
+    (
+        "method",
+        "class C {\n  m() {\n    return {\n$\n    };\n  }\n}\n",
+        "\nclass D {\n  m() {\n    return {\n$\n    };\n  }\n}\n",
+    ),
+    (
+        "argument at top level",
+        "export const x = g({\n$\n});\n",
+        "\nexport const y = g({\n$\n});\n",
+    ),
+];
+
+#[test]
+fn an_entry_never_moves_to_a_similar_literal_the_other_side_added() {
+    for (name, shell, similar) in PAIRS {
+        let base = fill(shell, "", "");
+        let added = fill(similar, "", "");
+        for (one, two) in [("n1", "n9"), ("n1", "n1")] {
+            let (one, two) = (format!("n: \"{one}\""), format!("n: \"{two}\""));
+            let last = fill(shell, "", &one);
+            let first = fill(shell, &two, "");
+            for (ours, theirs) in [
+                (last.clone(), format!("{first}{added}")),
+                (first.clone(), format!("{last}{added}")),
+                (last.clone(), format!("{added}\n{first}")),
+                (first.clone(), format!("{added}\n{last}")),
+            ] {
+                assert_conflict(name, BOTH, [&base, &ours, &theirs], &[&one, &two]);
+            }
+        }
+        // One entry only.
+        let small = |text: String| {
+            ["b: \"b2\"", "c: \"c3\"", "d: \"d4\""]
+                .iter()
+                .fold(text, |t, e| t.replace(&format!("    {e},\n"), ""))
+        };
+        let ours = small(fill(shell, "", "n: \"n1\""));
+        let theirs = small(format!("{}{added}", fill(shell, "n: \"n9\"", "")));
+        assert_conflict(name, BOTH, [&small(base), &ours, &theirs], &["n1", "n9"]);
+    }
+}
+
+/// The same where the units are not merged one by one: the function shares a
+/// line with another one, or two others swapped places.
+#[test]
+fn an_entry_never_moves_to_a_similar_literal_in_a_fallback() {
+    let base = fill(FUNCTION, "", "");
+    let last = fill(FUNCTION, "", "n: \"n1\"");
+    let first = fill(FUNCTION, "n: \"n9\"", "");
+    let added = fill(PAIRS[0].2, "", "");
+    let shared = |text: &str| format!("{} export function h() {{}}\n", text.trim_end());
+    assert_conflict(
+        "shared line",
+        BOTH,
+        [
+            &shared(&base),
+            &shared(&last),
+            &format!("{}{added}", shared(&first)),
+        ],
+        &["n1", "n9"],
+    );
+    let one = "it('x', () => {\n  a();\n});\n\n";
+    let two = "it('x', () => {\n  b();\n  c();\n});\n\n";
+    let three = "it('z', () => {\n  d();\n});\n\n";
+    assert_conflict(
+        "moved duplicates",
+        BOTH,
+        [
+            &format!("{one}{two}{three}{base}"),
+            &format!("{three}{one}{two}{last}"),
+            &format!("{one}{two}{three}{first}{added}"),
+        ],
+        &["n1", "n9"],
+    );
+}
