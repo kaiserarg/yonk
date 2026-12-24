@@ -326,6 +326,78 @@ fn use_that_reads_like_an_import_line() {
     );
 }
 
+/// One side drops a whole multi-line import statement, the other adds code
+/// with a line that reads just like a line of it: still a use.
+#[test]
+fn use_that_reads_like_a_line_of_a_dropped_statement() {
+    let base =
+        "import { a } from \"./a\";\nimport {\n  b,\n} from \"./b\";\n\nexport const k = 1;\n";
+    let ours = base.replace("import {\n  b,\n} from \"./b\";\n", "");
+    let mut clean = Vec::new();
+    for code in ["\nexport const l = [\n  b,\n];\n", "\nlog(\n  b,\n);\n"] {
+        let theirs = base.replace(
+            "} from \"./b\";\n",
+            "} from \"./b\";\nimport { c } from \"./c\";\n",
+        ) + code;
+        for (way, o, t) in [("", &ours, &theirs), (", swapped", &theirs, &ours)] {
+            if let Some(text) = merge_block([base, o, t]) {
+                clean.push(format!("{code:?}{way}, block alone: {text}"));
+            }
+            if let Some(text) = merge(base, o, t) {
+                clean.push(format!("{code:?}{way}: {text}"));
+            }
+        }
+    }
+    assert!(clean.is_empty(), "{}", clean.join("\n"));
+}
+
+/// The dropped statement's own lines are not uses, nor is a code line that
+/// reads like one of them but was there in base.
+#[test]
+fn lines_of_a_dropped_statement_are_not_uses() {
+    let want = Some("import { a } from \"./a\";\nimport { c } from \"./c\";\n");
+    let imports = "import { a } from \"./a\";\nimport {\n  b,\n} from \"./b\";\n";
+    let dropped = "import { a } from \"./a\";\n";
+    let added = format!("{imports}import {{ c }} from \"./c\";\n");
+    let code = "\nexport const k = 1;\n";
+    let empty = "\nexport const l = [\n];\n";
+    let array = "\nexport const l = [\n  b,\n];\n";
+    // (the code after the imports in base, ours and theirs)
+    for (b, o, t) in [
+        (code.to_string(), code, format!("{code}{empty}")),
+        (format!("{code}{array}"), code, format!("{code}{array}")),
+    ] {
+        let base = format!("{imports}{b}");
+        let ours = format!("{dropped}{o}");
+        let theirs = format!("{added}{t}");
+        assert_eq!(merge_block([&base, &ours, &theirs]).as_deref(), want);
+        assert_eq!(merge_block([&base, &theirs, &ours]).as_deref(), want);
+    }
+}
+
+/// The same for a parenthesized Python import.
+#[test]
+fn python_use_that_reads_like_a_line_of_a_dropped_statement() {
+    let base = "import a\nfrom m import (\n    b,\n)\n";
+    let ours = "import a\n";
+    let theirs = format!("{base}import c\n");
+    let file = format!("{theirs}\nprint(\n    b,\n)\n");
+    let py = Language::Python;
+    assert_eq!(
+        merge_imports(py, base, ours, &theirs, [base, ours, &file]),
+        None
+    );
+    assert_eq!(
+        merge_imports(py, base, &theirs, ours, [base, &file, ours]),
+        None
+    );
+    // Without that code the same imports merge.
+    assert_eq!(
+        merge_imports(py, base, ours, &theirs, [base, ours, &theirs]).as_deref(),
+        Some("import a\nimport c\n")
+    );
+}
+
 /// One side points a local at another name, the other uses it in new code.
 /// The names merge refuses; `merge/header.rs` then reads the import as a
 /// signature and merges it cleanly (as before this merge existed), so the
