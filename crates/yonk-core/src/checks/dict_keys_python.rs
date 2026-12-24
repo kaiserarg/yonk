@@ -1,6 +1,702 @@
-//! A Python read of a key the other side removed from a module-level dict. Not
-//! built yet: it reports nothing.
+//! Part of check 1, [`FindingKind::BrokenReference`]: one side removes a key
+//! from a module-level Python dict, the other adds a read of it
+//! (`CFG["port"]`). Git merges this cleanly, but the read raises a `KeyError`
+//! (bead yonk-mzdqv). `keys_ecma` does the same for constant objects.
+//!
+//! # What counts
+//!
+//! The dict is a top-level `CFG = {..}`, with or without an annotation, that
+//! is the only binding of the name in its file, the *home*. The key is a plain
+//! string that is in the dict in base and on the reading side, and neither on
+//! the removing side nor in the merge. The read is in the home or in another
+//! Python file of the merge with one top-level `from M import CFG`, where only
+//! the home can be `M`. It is reported when the removing side reads the key
+//! nowhere, and the reading side and the merge read it more often than base.
+//!
+//! The finding can reject a clean entity merge, so [`uses`] knows the few uses
+//! that leave a dict as it is, and any other use of the name, in any file of
+//! the merge and in any version, drops the key:
+//!
+//! - a dict that is written to, updated, passed on, returned or given another
+//!   name, or that has a `**` entry or a key that is not a plain literal;
+//! - a parameter, a local or a second assignment of the same name in the home
+//!   or in a file that imports it, an import with an alias, a star import;
+//! - the name as a string (`patch.dict("a.CFG")`), but for `__all__`, and a
+//!   file that names the dict and mentions `globals`, `setattr` or the like;
+//! - a file that names the dict and has a syntax error or a conflict.
+//!
+//! A read is left out if it may be there to fail or never run: in a `try`, a
+//! lambda or a `with` that expects an exception, or in a file that tests
+//! `in CFG` or calls `CFG.get` with this key or an unknown one.
+//!
+//! # Limits
+//!
+//! Not seen: files the merge did not change, a read through the module
+//! (`m.CFG["port"]`), through a file that exports the dict again or through
+//! another variable, `from a import CFG` in another directory than `a.py`, and
+//! a key whose text is still a key somewhere in the dict, as in a nested one.
+//!
+//! # Cost
+//!
+//! No tree is read, and so none is parsed again, until the text of a dict lost
+//! a key and the text of a file the other side changed has both the dict's
+//! name and the key.
 
-use super::{FileAnalysis, Finding};
+use super::arity::py_module_paths;
+use super::{count, mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
+use crate::{Entity, EntityKind, Language};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use tree_sitter::Node;
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// Names that may bind or change a variable of a module unseen.
+const DYNAMIC: &[&str] = &[
+    "globals",
+    "locals",
+    "vars",
+    "setattr",
+    "__setattr__",
+    "__dict__",
+    "exec",
+    "eval",
+    "reload",
+];
+
+/// A dict's name and one of its keys.
+type Key<'a> = (&'a str, &'a str);
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for home in files.iter().filter(|f| is_module(f)) {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let (x, y) = (side.version(), side.other().version());
+            for key in lost_candidates(&home.src, &home.entities, &home.defs, x, y) {
+                check_key(files, opaque, home, side, key, out);
+            }
+        }
+    }
+}
+
+/// Whether `f` is Python code, not a stub.
+fn is_module(f: &FileAnalysis) -> bool {
+    f.lang == Language::Python && f.path.map_or(true, |p| p.ends_with(".py"))
+}
+
+/// The keys that version `x` seems to have removed from a constant of the file
+/// while `y` kept them, when the merge has `x`'s change. It gets no tree, so
+/// that a merge without such a change costs nothing more.
+fn lost_candidates<'a>(
+    src: &[&'a str; 4],
+    entities: &'a [Cow<[Entity]>; 4],
+    defs: &[HashMap<String, usize>; 4],
+    x: usize,
+    y: usize,
+) -> Vec<Key<'a>> {
+    if src[x] == src[BASE] || src[MERGED] == src[y] {
+        return Vec::new();
+    }
+    let constants = |v: usize| -> HashMap<&'a str, &'a str> {
+        entities[v]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Constant && !e.name.contains(['.', '/', '#']))
+            .filter_map(|e| Some((e.name.as_str(), src[v].get(e.span.clone())?)))
+            .collect()
+    };
+    let [base, new, kept, merged] = [BASE, x, y, MERGED].map(constants);
+    let mut out = Vec::new();
+    for (&name, &before) in &base {
+        let texts = (new.get(name), kept.get(name), merged.get(name));
+        let (Some(&new), Some(&kept), Some(&merged)) = texts else {
+            continue;
+        };
+        if new == before || merged == kept || (0..4).any(|v| count(&defs[v], name) != 1) {
+            continue;
+        }
+        let [new, kept, merged] = [new, kept, merged].map(quoted_keys);
+        out.extend(
+            quoted_keys(before)
+                .into_iter()
+                .filter(|k| kept.contains(k) && !new.contains(k) && !merged.contains(k))
+                .map(|k| (name, k)),
+        );
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Every text between two equal quotes of one line that a `:` follows. Each
+/// quote is tried as the first one, so that an apostrophe hides no key; the
+/// trees tell later which ones are keys. Lines that are only a comment are
+/// left out, as that is a way to remove a key.
+fn quoted_keys(text: &str) -> HashSet<&str> {
+    let mut keys = HashSet::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let offset = start;
+        start += line.len();
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        for (at, quote) in line.match_indices(['"', '\'']) {
+            let Some(rest) = line.get(at + 1..) else {
+                continue;
+            };
+            let Some(len) = rest.find(quote) else {
+                continue;
+            };
+            // The `:` may be on a later line.
+            let after = text.get(offset + at + len + 2..).unwrap_or_default();
+            if after.trim_start().starts_with(':') {
+                keys.extend(rest.get(..len));
+            }
+        }
+    }
+    keys
+}
+
+/// Report the files where the merge kept a read of the key that the other side
+/// than `side`, which removed it, added.
+fn check_key<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    side: MergeSide,
+    key: Key,
+    out: &mut Vec<Finding>,
+) {
+    let (name, text) = key;
+    let (x, y) = (side.version(), side.other().version());
+    let has_both = |src: &str| src.contains(text) && mentions(src, name);
+    let read = files.iter().any(|f| {
+        is_module(f) && f.src[y] != f.src[BASE] && has_both(f.src[y]) && has_both(f.src[MERGED])
+    });
+    if !read || opaque.iter().any(|o| mentions(o, name)) {
+        return;
+    }
+    let has_key = |v: usize| dict_keys(home, v, name).map(|keys| keys.contains(text));
+    let lost = [(BASE, true), (y, true), (x, false), (MERGED, false)];
+    if lost.iter().any(|&(v, has)| has_key(v) != Some(has)) {
+        return;
+    }
+    let read = |v: usize| uses(files, home, v, key);
+    let Some(removed) = read(x) else {
+        return;
+    };
+    if removed.other || removed.reads.iter().any(|&n| n > 0) {
+        return;
+    }
+    let (Some(base), Some(new), Some(merged)) = (read(BASE), read(y), read(MERGED)) else {
+        return;
+    };
+    let counts = base.reads.iter().zip(&new.reads).zip(&merged.reads);
+    for (f, ((base, new), merged)) in files.iter().zip(counts) {
+        if new <= base || merged <= base {
+            continue;
+        }
+        let quote = if text.contains('"') { '\'' } else { '"' };
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: text.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} removed `{quote}{text}{quote}` from `{name}`, \
+                 but {} added `{name}[{quote}{text}{quote}]`.",
+                side.name(),
+                side.other().name(),
+            ),
+        });
+    }
+}
+
+/// The string keys of the one top-level dict `name` in version `v` of `home`.
+/// `None` if there is no such dict, or it may have keys that can't be read.
+fn dict_keys<'a>(home: &FileAnalysis<'a>, v: usize, name: &str) -> Option<HashSet<&'a str>> {
+    let src = home.src[v];
+    let tree = home.tree(v).filter(|_| home.tree_ok(v))?;
+    let mut dicts = children(tree.root_node())
+        .into_iter()
+        .filter(|n| n.kind() == "expression_statement")
+        .filter_map(|n| n.named_child(0))
+        .filter(|n| n.kind() == "assignment" && field(*n, "left", src) == Some(name));
+    let (Some(dict), None) = (dicts.next(), dicts.next()) else {
+        return None;
+    };
+    let dict = dict.child_by_field_name("right")?;
+    if dict.kind() != "dictionary" {
+        return None;
+    }
+    let mut keys = HashSet::new();
+    for pair in children(dict) {
+        if pair.kind() != "pair" {
+            return None;
+        }
+        let key = pair.child_by_field_name("key")?;
+        if key.kind() == "string" {
+            keys.insert(plain_text(key, src)?);
+        } else if !is_plain_value(key) {
+            return None;
+        }
+    }
+    Some(keys)
+}
+
+/// The text of a string without a prefix, triple quotes or a backslash.
+fn plain_text<'a>(string: Node, src: &'a str) -> Option<&'a str> {
+    let (first, last) = (
+        string.child(0)?,
+        string.child(string.child_count().checked_sub(1)? as u32)?,
+    );
+    let plain = first.kind() == "string_start"
+        && last.kind() == "string_end"
+        && matches!(src.get(first.byte_range()), Some("\"" | "'"));
+    src.get(first.end_byte()..last.start_byte())
+        .filter(|text| plain && !text.contains('\\'))
+}
+
+/// Whether `node` is a literal that equals no string.
+fn is_plain_value(node: Node) -> bool {
+    matches!(node.kind(), "integer" | "float" | "true" | "false" | "none")
+}
+
+/// What the files do with a key in one version.
+struct Uses {
+    /// The reads of the key in each file that surely are of the dict.
+    reads: Vec<usize>,
+    /// There is a use of the key that may be of the dict, or that expects it
+    /// to be missing.
+    other: bool,
+}
+
+/// The uses of a key of `home`'s dict in version `v`. `None` if a file may
+/// change the dict or bind its name in a way that can't be told.
+fn uses<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    v: usize,
+    key: Key,
+) -> Option<Uses> {
+    let mut all = Uses {
+        reads: vec![0; files.len()],
+        other: false,
+    };
+    for (f, reads) in files.iter().zip(&mut all.reads) {
+        if f.lang == Language::Python && mentions(f.src[v], key.0) {
+            let (n, other) = uses_in(files, f, home, v, key)?;
+            *reads = n;
+            all.other |= other;
+        }
+    }
+    Some(all)
+}
+
+/// [`uses`] of one file that mentions the dict's name.
+fn uses_in<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    (name, key): Key,
+) -> Option<(usize, bool)> {
+    let src = f.src[v];
+    if !f.tree_ok(v) || DYNAMIC.iter().any(|word| mentions(src, word)) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    // `CFG` itself, and `m.CFG`.
+    let (mut bare, mut member) = (Seen::default(), Seen::default());
+    let (mut defs, mut binds) = (0, 0);
+    let mut imports = Vec::new();
+    let mut unsure = false;
+    walk(&tree, |node| match node.kind() {
+        "wildcard_import" => unsure = true,
+        "string_content" => unsure |= names_dict(node, name, src),
+        "identifier" if src.get(node.byte_range()) == Some(name) => match role(node) {
+            Role::Use => bare.add(use_of(node, key, src)),
+            Role::Member(node) => member.add(use_of(node, key, src)),
+            Role::Define => defs += 1,
+            Role::Bind => binds += 1,
+            Role::Import(module) => imports.push(module),
+            Role::Unsure => unsure = true,
+        },
+        _ => {}
+    });
+    if unsure || member.unsure {
+        return None;
+    }
+    let mut other = member.guarded || member.reads > 0;
+    let is_home = std::ptr::eq(f, home);
+    let ours = match (defs, binds, imports.as_slice()) {
+        (1, 0, []) if is_home => true,
+        (0, 0, [module]) if !is_home => reaches(files, f, home, v, *module)?,
+        // Only `m.CFG`, or a comment.
+        (0, 0, []) if !is_home && !bare.any => return Some((0, other)),
+        // A name of its own.
+        (_, _, []) if !is_home && defs + binds > 0 => return Some((0, other)),
+        _ => return None,
+    };
+    if bare.unsure {
+        return None;
+    }
+    other |= bare.guarded || (!ours && bare.reads > 0);
+    let sure = ours && !bare.guarded && !member.guarded;
+    // A read that may fail makes `other` true, but hides no other read.
+    Some((
+        if sure { bare.reads } else { 0 },
+        other || bare.may_fail || member.may_fail,
+    ))
+}
+
+/// The uses of one spelling of the dict in a file.
+#[derive(Default)]
+struct Seen {
+    any: bool,
+    /// Reads of the key.
+    reads: usize,
+    /// There is a read of the key that may be there to fail.
+    may_fail: bool,
+    /// The file tests whether the dict has the key, or may.
+    guarded: bool,
+    /// There is a use that may change the dict or pass it on.
+    unsure: bool,
+}
+
+impl Seen {
+    fn add(&mut self, found: Use) {
+        self.any = true;
+        match found {
+            Use::Harmless => {}
+            Use::Read => self.reads += 1,
+            Use::MayFail => self.may_fail = true,
+            Use::Guard => self.guarded = true,
+            Use::Unsure => self.unsure = true,
+        }
+    }
+}
+
+/// What an identifier with the dict's name is.
+enum Role<'t> {
+    /// The variable, not bound here.
+    Use,
+    /// The attribute of this node (`m.CFG`).
+    Member(Node<'t>),
+    /// The target of a top-level assignment.
+    Define,
+    /// Bound in another way: a parameter, a local, a function.
+    Bind,
+    /// A top-level `from module import` binds it, without an alias.
+    Import(Node<'t>),
+    /// An import that can't be followed, or a keyword (`f(CFG=1)`).
+    Unsure,
+}
+
+fn role(node: Node) -> Role {
+    let Some(parent) = node.parent() else {
+        return Role::Unsure;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    let binds = match parent.kind() {
+        "attribute" if is("attribute") => return Role::Member(parent),
+        "dotted_name" => return imported(parent).map_or(Role::Unsure, Role::Import),
+        "aliased_import" => return Role::Unsure,
+        "keyword_argument" if is("name") => return Role::Unsure,
+        "assignment" if is("left") => {
+            let statement = parent
+                .parent()
+                .filter(|s| s.kind() == "expression_statement");
+            let top = statement
+                .and_then(|s| s.parent())
+                .is_some_and(|m| m.kind() == "module");
+            return if top { Role::Define } else { Role::Bind };
+        }
+        "for_statement" | "for_in_clause" => is("left"),
+        "default_parameter" | "typed_default_parameter" | "named_expression" => is("name"),
+        "function_definition" | "class_definition" => is("name"),
+        "parameters"
+        | "lambda_parameters"
+        | "typed_parameter"
+        | "as_pattern_target"
+        | "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern" => true,
+        _ => false,
+    };
+    if binds {
+        Role::Bind
+    } else {
+        Role::Use
+    }
+}
+
+/// The module of the top-level `from M import name` that `name`, a
+/// `dotted_name`, is imported by without an alias.
+fn imported(name: Node) -> Option<Node> {
+    let statement = name.parent()?;
+    if statement.kind() != "import_from_statement"
+        || name.named_child_count() != 1
+        || statement.parent()?.kind() != "module"
+    {
+        return None;
+    }
+    let module = statement.child_by_field_name("module_name")?;
+    (module != name).then_some(module)
+}
+
+/// What an expression does with the dict it names.
+enum Use {
+    /// It neither changes the dict nor reads the key by name.
+    Harmless,
+    /// It reads the key.
+    Read,
+    /// It reads the key where a `KeyError` may be expected, or never.
+    MayFail,
+    /// It tests whether the dict has the key, or may.
+    Guard,
+    /// It changes the dict or passes it on, or may.
+    Unsure,
+}
+
+/// The use of the dict that `node`, `CFG` or `m.CFG`, names.
+fn use_of(node: Node, key: &str, src: &str) -> Use {
+    let Some(parent) = node.parent() else {
+        return Use::Unsure;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "subscript" if is("value") => {
+            let index = children(parent);
+            if is_written(parent) {
+                Use::Unsure
+            } else if !matches!(index.as_slice(), [_, i] if string(*i, src) == Some(key)) {
+                Use::Harmless
+            } else if may_fail(parent, src) {
+                Use::MayFail
+            } else {
+                Use::Read
+            }
+        }
+        "attribute" if is("object") => method_use(parent, key, src).unwrap_or(Use::Unsure),
+        "comparison_operator" if is_membership(parent, node, src) => Use::Guard,
+        // The names it binds are the left side, see `role`.
+        "for_statement" if is("right") => Use::Harmless,
+        "for_in_clause" if !is("left") => Use::Harmless,
+        "argument_list" => {
+            let len = parent.parent().is_some_and(|call| {
+                call.kind() == "call" && field(call, "function", src) == Some("len")
+            });
+            if len && children(parent).len() == 1 {
+                Use::Harmless
+            } else {
+                Use::Unsure
+            }
+        }
+        _ => Use::Unsure,
+    }
+}
+
+/// The use of the dict in `CFG.get(..)` and other calls that only read it.
+/// `None` for any other attribute.
+fn method_use(attribute: Node, key: &str, src: &str) -> Option<Use> {
+    let call = attribute.parent()?;
+    if call.kind() != "call" || call.child_by_field_name("function") != Some(attribute) {
+        return None;
+    }
+    let guard = match field(attribute, "attribute", src)? {
+        "get" => {
+            let arguments = children(call.child_by_field_name("arguments")?);
+            let first = arguments.first();
+            let another = first.is_some_and(|a| {
+                is_plain_value(*a) || string(*a, src).is_some_and(|text| text != key)
+            });
+            !another
+        }
+        // `"port" in CFG.keys()`; only a loop surely tests no key.
+        "keys" | "values" | "items" => !call
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), "for_statement" | "for_in_clause")),
+        _ => return None,
+    };
+    Some(if guard { Use::Guard } else { Use::Harmless })
+}
+
+/// Whether `comparison` is `x in dict` or `x not in dict`.
+fn is_membership(comparison: Node, dict: Node, src: &str) -> bool {
+    let operator = field(comparison, "operators", src).unwrap_or_default();
+    let is_in = matches!(
+        operator.split_whitespace().collect::<Vec<_>>().as_slice(),
+        ["in"] | ["not", "in"]
+    );
+    is_in && matches!(children(comparison).as_slice(), [_, right] if *right == dict)
+}
+
+/// Whether a statement assigns to or deletes `subscript`, alone or in a list
+/// of targets.
+fn is_written(subscript: Node) -> bool {
+    let mut node = subscript;
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "tuple"
+            | "list"
+            | "expression_list"
+            | "parenthesized_expression"
+            | "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat"
+            | "list_splat_pattern" => {
+                node = parent;
+            }
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                return parent.child_by_field_name("left") == Some(node);
+            }
+            kind => return matches!(kind, "delete_statement" | "as_pattern_target"),
+        }
+    }
+    false
+}
+
+/// Whether the read may be there to fail, or never run.
+fn may_fail(read: Node, src: &str) -> bool {
+    let mut above = read.parent();
+    while let Some(n) = above {
+        match n.kind() {
+            "try_statement" | "lambda" => return true,
+            // `pytest.raises`, `assertRaises`, `contextlib.suppress`
+            "with_statement"
+                if src
+                    .get(n.byte_range())
+                    .map_or(true, |t| t.contains("aises") || t.contains("suppress")) =>
+            {
+                return true;
+            }
+            _ => above = n.parent(),
+        }
+    }
+    false
+}
+
+/// Whether the text of a string names the dict (`"CFG"`, `"a.CFG"`), but not
+/// in `__all__`.
+fn names_dict(content: Node, name: &str, src: &str) -> bool {
+    let names = src
+        .get(content.byte_range())
+        .and_then(|text| text.strip_suffix(name))
+        .is_some_and(|before| before.is_empty() || before.ends_with('.'));
+    let exported = || {
+        let list = content.parent()?.parent()?;
+        let assignment = list.parent()?;
+        Some(
+            matches!(list.kind(), "list" | "tuple")
+                && matches!(assignment.kind(), "assignment" | "augmented_assignment")
+                && field(assignment, "left", src) == Some("__all__"),
+        )
+    };
+    names && !exported().unwrap_or(false)
+}
+
+/// Whether `module`, which `f` imports from, is `home` in version `v`. `None`
+/// if it can't be read or may be one of two files.
+fn reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> Option<bool> {
+    let path = f.path?;
+    let paths = py_module_paths(module, path, f.src[v])?;
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path.is_some_and(|p| paths.iter().any(|c| c == p))
+    });
+    let only = match (present.next(), present.next()) {
+        (Some(only), None) => only,
+        (None, _) => return Some(false),
+        _ => return None,
+    };
+    // `from a import CFG` in `p/b.py` may mean a `p/a.py` the merge left alone.
+    let dir = |path: &'_ str| path.rsplit_once('/').map_or(0, |(dir, _)| dir.len());
+    let beside = |other: &str| path.get(..dir(path)) == other.get(..dir(other));
+    let short = module.kind() == "dotted_name" && module.named_child_count() == 1;
+    Some(std::ptr::eq(only, home) && (!short || home.path.is_some_and(beside)))
+}
+
+/// The text of `node` if it is a plain string.
+fn string<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    (node.kind() == "string")
+        .then(|| plain_text(node, src))
+        .flatten()
+}
+
+/// The text of a field of `node`.
+fn field<'a>(node: Node, name: &str, src: &'a str) -> Option<&'a str> {
+    src.get(node.child_by_field_name(name)?.byte_range())
+}
+
+/// The named children of `node` without comments.
+fn children(node: Node) -> Vec<Node> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .filter(|n| !n.is_extra())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze, OURS, THEIRS};
+    use super::*;
+
+    const BOTH: &str = "CFG = {\n    \"host\": 1,\n    \"port\": 2,\n}\n";
+    const HOST: &str = "CFG = {\n    \"host\": 1,\n}\n";
+
+    /// What [`lost_candidates`] finds, which can't reach a tree.
+    fn found(src: [&str; 4]) -> [Vec<(String, String)>; 2] {
+        let f = analyze(Language::Python, None, src).unwrap();
+        [(OURS, THEIRS), (THEIRS, OURS)].map(|(x, y)| {
+            lost_candidates(&f.src, &f.entities, &f.defs, x, y)
+                .into_iter()
+                .map(|(name, key)| (name.to_string(), key.to_string()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_removed_key_is_found_on_its_side() {
+        let port = vec![("CFG".to_string(), "port".to_string())];
+        assert_eq!(found([BOTH, HOST, BOTH, HOST]), [port.clone(), Vec::new()]);
+        assert_eq!(found([BOTH, BOTH, HOST, HOST]), [Vec::new(), port.clone()]);
+        let commented = BOTH.replace("    \"port\"", "    # \"port\"");
+        let out = found([BOTH, &commented, BOTH, &commented]);
+        assert_eq!(out, [port, Vec::new()]);
+    }
+
+    #[test]
+    fn nothing_is_found_without_a_removed_key() {
+        let read = format!("{BOTH}\nX = CFG[\"port\"]\n");
+        let changed = BOTH.replace('2', "3");
+        let requoted = BOTH.replace("\"port\"", "'port'");
+        for src in [
+            [BOTH; 4],
+            [BOTH, &read, BOTH, &read],
+            [HOST, BOTH, HOST, BOTH],
+            [BOTH, &changed, BOTH, &changed],
+            [BOTH, &requoted, BOTH, &requoted],
+            [BOTH, HOST, HOST, HOST],
+            [BOTH, HOST, BOTH, BOTH],
+            [BOTH, "", BOTH, ""],
+        ] {
+            assert_eq!(found(src), [Vec::new(), Vec::new()], "{src:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_keys_tries_every_quote() {
+        let text = "{\n    'a': 1,  # it's\n    \"b\"\n    : 'c', \"é\" : \"d,\n# \"e\": 1\n}";
+        let mut keys: Vec<&str> = quoted_keys(text).into_iter().collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["a", "b", "é"]);
+    }
+}
