@@ -1,0 +1,243 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "vercel/next.js",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
+ "real": [
+  {
+   "start": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+   "heads": [
+    "c7a1c2ae6b5a6967d87e65744e7e2336c7f129bf",
+    "7d3c5fe1ce827cdad6ddfbace37156e0f2be79ae"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "da6d34c708e4b126f51b761c3159a4b1e5123196"
+     },
+     "output": [
+      "landed #1 as eb525019d2",
+      "ejected #2: yonk check: 1 finding(s), first: ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "eb525019d226c9ea6afc2e715423e282893d9eab",
+       "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "eb525019d226c9ea6afc2e715423e282893d9eab",
+     "final_tree": "b040fc7348f606df667309a00584b96a39507329",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "eb525019d226c9ea6afc2e715423e282893d9eab",
+        "status": "ok",
+        "exit": 2,
+        "files": 23,
+        "findings": [
+         {
+          "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+          "kind": "missing-field",
+          "symbol": "TraceRow::MemorySample",
+          "side": "ours",
+          "message": "ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+          "line": 67
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+        "status": "ok",
+        "exit": 0,
+        "files": 5,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 23
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "da6d34c708e4b126f51b761c3159a4b1e5123196"
+     },
+     "output": [
+      "landed #2 as 06d5adc265",
+      "ejected #1: yonk check: 1 finding(s), first: theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "06d5adc2653891f9f93901961ec439ce924f3cea",
+       "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "06d5adc2653891f9f93901961ec439ce924f3cea",
+     "final_tree": "6673c10d6d21484ba90b261c06caafca35b6b760",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "06d5adc2653891f9f93901961ec439ce924f3cea",
+        "status": "ok",
+        "exit": 2,
+        "files": 531,
+        "findings": [
+         {
+          "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+          "kind": "missing-field",
+          "symbol": "TraceRow::MemorySample",
+          "side": "theirs",
+          "message": "theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+          "line": 67
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+        "status": "ok",
+        "exit": 0,
+        "files": 526,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 119
+    }
+   ],
+   "check_now": {
+    "base": "aaf0a16f530f097548a9256133f5bad0e9098794",
+    "status": "error",
+    "error": "67 objects missing"
+   },
+   "id": "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+  },
+  {
+   "error": "4381 objects missing",
+   "runs": [],
+   "id": "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+  },
+  {
+   "error": "4416 objects missing",
+   "runs": [],
+   "id": "2293d650f544881c36907a1f92881439096acff9"
+  },
+  {
+   "error": "7208 objects missing",
+   "runs": [],
+   "id": "f92b159e57845db7a269817e04fc51dacf3e7689"
+  },
+  {
+   "error": "2051 objects missing",
+   "runs": [],
+   "id": "00161ce1a3bc7d609afa30236d643d6fb98994ec"
+  },
+  {
+   "error": "120 objects missing",
+   "runs": [],
+   "id": "596443802d3f8616b46dca2007a8c5393110f6fb"
+  }
+ ],
+ "ordinary": [
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "f4932f357edf065537f69bc5ecb72d53281b5bff"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "828221d0dfdf49c70c8b85b5c01f72730ef62539"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "5e59617d5478080e392f6c2eee9fb7298e803b54"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "40a51ed3591fa9818f69f9acb88edbb46d0c6391"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "2d37f0702c7ce8d5b21035dd48597d835e521f83"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "808d2ba3e083930561fdd5071ffe0a78fa361da9"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "115eff7201191fcc1d2f10bbc4c69f5359897311"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "4e67ca6117b10691ca425c0275b91742c0124a74"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "b77356a67df6f78ee0a21be35aafe6e348ab33cb"
+  },
+  {
+   "error": "no pull request head",
+   "runs": [],
+   "id": "640d7bc5097c2327d30f63a288d2afa2f488d518"
+  }
+ ]
+}

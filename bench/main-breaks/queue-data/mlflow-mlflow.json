@@ -1,0 +1,108 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "mlflow/mlflow",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
+ "real": [],
+ "ordinary": [
+  {
+   "start": "2aca0aae423fc8d2742ec11dca1a50557ebffc53",
+   "heads": [
+    "0ba31551a83c7b5028b0ac9ac8e7af5db4384e02",
+    "b155e83c11dccb6297ede1e0b2d855375e49ecc5"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "771e859fa80e5cb3b65d78592446f656760c9f35"
+     },
+     "output": [
+      "landed #1 #2 as 2393ef5191",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "2393ef5191d0ac7b6124271a14291ce18f470a63",
+       "base": "2aca0aae423fc8d2742ec11dca1a50557ebffc53"
+      }
+     ],
+     "left": [],
+     "final": "2393ef5191d0ac7b6124271a14291ce18f470a63",
+     "final_tree": "771e859fa80e5cb3b65d78592446f656760c9f35",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "ee0778fe46937055801daa680ff236fa31762511"
+  },
+  {
+   "start": "21a531c5328605ffc4446b32eae18a71331916a0",
+   "heads": [
+    "3f296a4b5de3296fd48fa12358d6059ec4c81208",
+    "1f1946b1be4deda3d21787b69d367a345d08c038"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5178164e3dd9de6e0088143675a1a32e67892f99"
+     },
+     "output": [
+      "landed #1 #2 as a22967111d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a22967111d8d27bab9546a27d387711daf65c8bf",
+       "base": "21a531c5328605ffc4446b32eae18a71331916a0"
+      }
+     ],
+     "left": [],
+     "final": "a22967111d8d27bab9546a27d387711daf65c8bf",
+     "final_tree": "5178164e3dd9de6e0088143675a1a32e67892f99",
+     "checks": [],
+     "seconds": 25
+    }
+   ],
+   "id": "e0189fa1ab4f58b2a6d2190139a3bb6bb4a1029c"
+  }
+ ]
+}

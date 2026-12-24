@@ -124,12 +124,14 @@ Wrong ejections: **4 of 200 PRs**, in 4/100 (4%) of the pairs.
   finding is not `both-edited`, and it names the break recorded in
   `data/verdicts.toml` (or the file that breaks is left in conflict). It is the rule
   the README uses for "flagged".
-- **`--strict-check` rejects a PR for any finding, also `both-edited`**, which
-  `yonk check` prints but lets pass. That keeps some broken pairs off main for a reason
-  that has nothing to do with the break. They are counted apart, because a queue that
-  rejects a PR at random would do that too.
+- **`--strict-check` lets a `both-edited` note pass** since yonk-1lp83.23, as `yonk check`
+  does. In the first run it did not, and most of what changed for the ordinary pull
+  requests comes from that.
 - **Rejected "without the other PR"** means that the finding was there already on the
-  main both PRs started from. The other PR has no part in it.
+  main both PRs started from. The other PR has no part in it. `queue.py` also counts a
+  `both-edited` note there, though that no longer rejects a PR, so these words can be
+  wrong: in `899a0fbdb6` the starting main has only such notes, and the finding that
+  rejects the PR does need the other one.
 - **The queue is not simply better than the check.** The totals show what the same yonk
   says without a queue, on the base the second PR really had. Two of those findings are
   missing here. In `9222c8f8fc` the finding is about a third change, which landed between
@@ -156,7 +158,8 @@ python3 -I bench/main-breaks/queue.py report --check   # are they up to date?
 python3 -m unittest discover -s bench/main-breaks
 ```
 
-The runs here used yonk `d303a45ec871cc8ad738fa84af7f76a3935eb3f6`. Each repo is cloned
+The runs here used yonk `b095838d43d4d5988a0a8195090879b6b1a3dede`; the first run, whose
+numbers are quoted as the old ones, used `d303a45ec871cc8ad738fa84af7f76a3935eb3f6`. Each repo is cloned
 without file contents, and the clone is deleted when its pairs are done. `run --retry`
 keeps the good results of the same yonk and does only the rest. A run with other
 ejections needs its own `queue-data/judgements.toml` before `report` works.
