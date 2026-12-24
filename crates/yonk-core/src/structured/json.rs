@@ -119,11 +119,21 @@ struct Doc<'a> {
 /// changed on both sides merges as lines when every element of the result is
 /// one that base, ours and theirs account for; otherwise it is a conflict.
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
+    merge_with(base, ours, theirs, crate::line::DiffAlgorithm::default())
+}
+
+/// [`merge`] with the caller's line diff for arrays changed on both sides.
+pub fn merge_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: crate::line::DiffAlgorithm,
+) -> Structured {
     let Some((b, mut o, mut t)) = parse_all(base, ours, theirs) else {
         return Structured::Unsupported;
     };
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
-    let lines = ArrayLines::package_json(o.indent);
+    let lines = ArrayLines::package_json(o.indent, diff_algorithm);
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
 
@@ -174,11 +184,12 @@ pub fn merge_config_with(
 /// `(root)`), in ours' order, then keys only theirs has. `settled` is true
 /// when the bump rule (`resolve_bumps`) takes the higher version there, so
 /// [`merge`] does not conflict on it. An array [`merge`] merges as lines is
-/// not listed. `None` when [`merge`] would return
-/// [`Structured::Unsupported`] (a layout it does not handle).
+/// not listed; this is what [`merge`] sees with the default line diff
+/// (Myers), not [`merge_with`] another one. `None` when [`merge`] would
+/// return [`Structured::Unsupported`] (a layout it does not handle).
 pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
     let (b, o, t) = parse_all(base, ours, theirs)?;
-    let lines = ArrayLines::package_json(o.indent);
+    let lines = ArrayLines::package_json(o.indent, crate::line::DiffAlgorithm::default());
     let mut raw = Vec::new();
     collect_clashes(
         Some(&b.root),
@@ -507,18 +518,19 @@ struct RefusedArray {
 }
 
 impl<'i> ArrayLines<'i> {
-    /// The rule for `package.json`, shared by [`merge`] and [`clashes`].
-    fn package_json(indent: &'i str) -> Self {
+    /// The rule for `package.json`, shared by [`merge_with`], [`clashes`] and
+    /// [`merge_marking_arrays`].
+    fn package_json(indent: &'i str, alg: crate::line::DiffAlgorithm) -> Self {
         ArrayLines {
             indent,
-            alg: crate::line::DiffAlgorithm::default(),
+            alg,
             whole_items: true,
             refused: None,
         }
     }
 }
 
-/// [`merge`] for a `package.json` whose only clashes are arrays both sides
+/// [`merge_with`] for a `package.json` whose only clashes are arrays both sides
 /// changed that can't merge as lines: everything else merged by key, with one
 /// conflict around each such array, and the number of conflicts. A conflict
 /// holds whole lines, the array's key and closing bracket included, so either
@@ -526,7 +538,9 @@ impl<'i> ArrayLines<'i> {
 ///
 /// `None` when no array was refused, when anything else clashes, or when
 /// [`merge`] would not vouch for the rest of the file: the caller then marks
-/// the whole file. Never a clean merge.
+/// the whole file. Never a clean merge. Arrays merge with
+/// `opts.diff_algorithm`, which must be the one [`merge_with`] ran with, or
+/// the two could disagree on which arrays are refused.
 pub(super) fn merge_marking_arrays(
     base: &str,
     ours: &str,
@@ -546,7 +560,7 @@ pub(super) fn merge_marking_arrays(
     let refused = RefCell::new(Vec::new());
     let lines = ArrayLines {
         refused: Some(&refused),
-        ..ArrayLines::package_json(o.indent)
+        ..ArrayLines::package_json(o.indent, opts.diff_algorithm)
     };
     let cap = ours.len() + theirs.len() / 8;
     let Structured::Clean(text) = merge_docs(&b, &o, &t, cap, Some(lines)) else {
