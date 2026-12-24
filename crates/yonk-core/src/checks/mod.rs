@@ -189,6 +189,7 @@ mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod proto_numbers;
+mod py_deps;
 mod py_pins;
 mod readonly_ecma;
 mod receiver_go;
@@ -553,6 +554,7 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    py_deps::removed_requirements(files, repo, &analyses, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     out.sort();
