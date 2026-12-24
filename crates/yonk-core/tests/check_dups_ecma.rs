@@ -3,6 +3,7 @@
 //! clean and the result doesn't compile (beads yonk-wxhgh, yonk-z9wn5.21). Every case runs in both side orders.
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind};
 use yonk_core::line::{merge_lines, Labels};
+use yonk_core::merge::{merge_files_report, MergeOptions};
 use yonk_core::{parse::parse_entities, Language};
 
 /// `text` has `{1}` and `{2}`, each alone on a line. Ours puts `ours` in the
@@ -712,5 +713,85 @@ fn a_local_does_not_hide_a_key() {
         ));
         let got: Vec<&str> = found.iter().map(|f| f.symbol.as_str()).collect();
         assert_eq!(got, ["z", "z"], "{found:?}");
+    }
+}
+
+const TOP_LEVEL: &str =
+    "export const x = {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n};\n";
+
+/// A top-level literal is one the merge judges as well; the check still
+/// reports it to every caller but the merge, with a path or without.
+#[test]
+fn a_key_of_a_top_level_literal_is_reported_once() {
+    let ts = [
+        TOP_LEVEL,
+        "const x = {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n};\n",
+        "const x = {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n} as const;\n",
+        "const x = {\n  o: {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  },\n};\n",
+        "const x = go({\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n});\n",
+        "const x = [{\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n}];\n",
+        "export default {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n};\n",
+    ];
+    for text in ts {
+        for (base, path) in [(OBJECT, "x.ts"), (OBJECT_JS, "x.js")] {
+            if path == "x.js" && text.contains("as const") {
+                continue;
+            }
+            let case = Case { text, ..base };
+            assert_symbols(&case, &["z"]);
+            for [base, ours, theirs, merged] in versions(&case) {
+                let found = duplicates(check_merge(&[FileVersions {
+                    path,
+                    base: &base,
+                    ours: &ours,
+                    theirs: &theirs,
+                    merged: &merged,
+                }]));
+                assert_eq!(found.len(), 1, "{path}: {found:?}\n{merged}");
+                assert_eq!(found[0].symbol, "z");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_merge_counts_a_repeated_key_once() {
+    let nested = "export const x = {\n  o: {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n  },\n};\n";
+    let both = format!("{TOP_LEVEL}\n{}", OBJECT.text);
+    for (text, breaks) in [(TOP_LEVEL, 1), (nested, 1), (&both, 2)] {
+        // `fill` replaces every mark, so `both` clashes in each literal.
+        let [base, ours, theirs] = [("", ""), ("    z: 8,", ""), ("", "    z: 9,")]
+            .map(|(one, two)| fill(text, one, two));
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let opts = MergeOptions::default();
+            let r = merge_files_report("x.ts".as_ref(), &base, o, t, &opts).unwrap();
+            assert!(r.outcome.conflicts() > 0, "{r:?}");
+            assert_eq!(r.breaks, breaks, "{r:?}");
+        }
+    }
+}
+
+/// The merge's own count tells these entries apart, so the check must not
+/// leave them to it. A second literal clashes to make the merge ask at all.
+#[test]
+fn a_repeat_the_merge_does_not_count_is_still_counted() {
+    let y = "\nexport const y = {\n    a: 1,\n{1}\n    b: 2,\n    c: 3,\n{2}\n    d: 4,\n};\n";
+    for (name, one, two) in [
+        ("getter and pair", "    get z() { return 1; },", "    z: 9,"),
+        ("setter and pair", "    set z(v) {},", "    z: 9,"),
+        ("quote in a key", "    \"z${\": 8,", "    'z${': 9,"),
+    ] {
+        let text = |ours: bool, theirs: bool| {
+            let mark = |on: bool, s: &'static str| if on { s } else { "" };
+            fill(TOP_LEVEL, mark(ours, one), mark(theirs, two))
+                + &fill(y, mark(ours, "    w: 8,"), mark(theirs, "    w: 9,"))
+        };
+        let (base, ours, theirs) = (text(false, false), text(true, false), text(false, true));
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let opts = MergeOptions::default();
+            let r = merge_files_report("x.ts".as_ref(), &base, o, t, &opts).unwrap();
+            assert!(r.outcome.conflicts() > 0, "{name}: {r:?}");
+            assert_eq!(r.breaks, 2, "{name}: {r:?}");
+        }
     }
 }

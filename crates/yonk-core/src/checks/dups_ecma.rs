@@ -13,6 +13,10 @@
 //! its setter is no repeat. Computed and escaped keys, `__proto__` and keys
 //! inside `{...spread}` don't count.
 //!
+//! The merge driver counts a clash in a top-level literal by itself, so when
+//! it runs this check on git's result those literals are left to it (see
+//! [`merge_counts`]). Every other caller gets them reported here.
+//!
 //! Not reported: a clash with something that may itself repeat (`var`, a
 //! function, a parameter), and top-level definitions, which
 //! [`super::duplicate_definitions`] compares.
@@ -21,8 +25,8 @@ use super::{
     enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
     Finding, FindingKind, BASE, MERGED, OURS, THEIRS,
 };
-use crate::parse::parse_with_tree;
-use crate::Language;
+use crate::{EntityKind, Language};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use tree_sitter::{Node, Tree};
 
@@ -61,8 +65,10 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
-        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v]));
-        let Some(mut found) = repeats(MERGED) else {
+        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v], |_| false));
+        let merged = f.tree(MERGED);
+        let Some(mut found) = merged.map(|t| repeated(&t, f.src[MERGED], |n| merge_counts(f, n)))
+        else {
             continue;
         };
         // Only here: a side's harmless repeat still silences the name.
@@ -138,24 +144,71 @@ fn key_finding(lang: Language, path: Option<&str>, name: &str, n: usize) -> Find
     }
 }
 
-/// The findings, without a path, that [`run`] has for the keys repeated in
-/// `code`, a definition of the merged file, if no version repeated them
-/// before. The merge counts a clashing literal by itself and leaves these out.
-pub(crate) fn repeated_keys(lang: Language, code: &str) -> Vec<Finding> {
-    if !uses_ts(lang) {
-        return Vec::new();
+/// Whether the merge itself counts a key repeated in the literal `object` of
+/// the merged file (`literal_clashes` in `merge.rs`), so that reporting it
+/// here would count one break twice. True only for a plain literal of a
+/// top-level `const x = {...}`, or one nested in it by plain `key: {...}`
+/// pairs, that every version has. When unsure this is false: a break counted
+/// twice is a wrong statistic, one counted by nobody a false clean merge.
+fn merge_counts(f: &FileAnalysis, object: Node) -> bool {
+    // Only the merge has the inputs parsed already. Other callers without a
+    // path (`check`, git's line fallback) count no literals of their own.
+    let parsed = |v: usize| matches!(f.entities[v], Cow::Borrowed(_));
+    if ![BASE, OURS, THEIRS].into_iter().all(parsed) {
+        return false;
     }
-    let Ok(parsed) = parse_with_tree(lang, code) else {
-        return Vec::new();
+    // The merge tells a getter from a value of the same name, and one quoted
+    // key from another by its text if it holds a quote or `${`.
+    let mut c = object.walk();
+    let plain = object.named_children(&mut c).all(|entry| {
+        role(entry) == Role::Value
+            && object_key(entry, f.src[MERGED])
+                .map_or(true, |k| !k.contains(['\'', '"']) && !k.contains("${"))
+    });
+    if !plain {
+        return false;
+    }
+    let Some(name) = top_level_name(object, f.src[MERGED]) else {
+        return false;
     };
-    repeated(&parsed.tree, code)
-        .into_iter()
-        .filter(|(k, r)| loses(lang, k, r))
-        .filter_map(|(k, r)| match k {
-            Key::Property(name) => Some(key_finding(lang, None, name, r.count)),
-            _ => None,
-        })
-        .collect()
+    [BASE, OURS, THEIRS].into_iter().all(|v| {
+        f.entities[v]
+            .iter()
+            .any(|e| e.kind == EntityKind::Constant && e.name == name)
+    })
+}
+
+/// The `x` of the top-level `const x = {...}` whose literal is `object` or
+/// holds it by `key: {...}` pairs alone.
+fn top_level_name<'a>(object: Node, src: &'a str) -> Option<&'a str> {
+    let is_value = |parent: Node, n: Node| parent.child_by_field_name("value") == Some(n);
+    let mut node = object;
+    let mut parent = node.parent()?;
+    while parent.kind() == "pair" && is_value(parent, node) {
+        node = parent.parent().filter(|o| o.kind() == "object")?;
+        parent = node.parent()?;
+    }
+    while matches!(parent.kind(), "as_expression" | "satisfies_expression")
+        && parent.named_child(0) == Some(node)
+    {
+        node = parent;
+        parent = node.parent()?;
+    }
+    if parent.kind() != "variable_declarator" || !is_value(parent, node) {
+        return None;
+    }
+    let name = parent
+        .child_by_field_name("name")
+        .filter(|n| n.kind() == "identifier")?;
+    let declaration = parent.parent().filter(|d| {
+        matches!(d.kind(), "lexical_declaration" | "variable_declaration")
+            && d.named_child_count() == 1
+    })?;
+    let mut above = declaration.parent()?;
+    if above.kind() == "export_statement" {
+        above = above.parent()?;
+    }
+    (above.kind() == "program").then(|| src.get(name.byte_range()))?
 }
 
 /// Whether the entity name `symbol` (`if (X)/Z`, `K.Z`, `K.'Z'`) is `key`.
@@ -176,8 +229,12 @@ fn names(symbol: &str, key: Key) -> bool {
 
 /// The names `tree` has more than once in one container (an enum body, a
 /// block, the cases of a `switch`, an object literal), with their highest
-/// count.
-fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, Repeat> {
+/// count. Object literals that `skip` holds for are left out.
+fn repeated<'a>(
+    tree: &Tree,
+    src: &'a str,
+    skip: impl Fn(Node) -> bool,
+) -> BTreeMap<Key<'a>, Repeat> {
     let mut out = BTreeMap::new();
     walk(tree, |node| {
         let mut owner = None;
@@ -217,7 +274,7 @@ fn repeated<'a>(tree: &Tree, src: &'a str) -> BTreeMap<Key<'a>, Repeat> {
                 }
             }
             // Not `object_pattern`, which binds and may read a key twice.
-            "object" => return object_repeats(node, src, &mut out),
+            "object" => return object_repeats(node, src, &skip, &mut out),
             _ => return,
         }
         if found.len() < 2 {
@@ -247,7 +304,12 @@ fn add<'a>(out: &mut BTreeMap<Key<'a>, Repeat>, key: Key<'a>, count: usize, valu
 
 /// Add the keys the object literal `object` itself has more than once, not
 /// those of literals inside it.
-fn object_repeats<'a>(object: Node, src: &'a str, out: &mut BTreeMap<Key<'a>, Repeat>) {
+fn object_repeats<'a>(
+    object: Node,
+    src: &'a str,
+    skip: impl Fn(Node) -> bool,
+    out: &mut BTreeMap<Key<'a>, Repeat>,
+) {
     if object.named_child_count() < 2 {
         return;
     }
@@ -258,7 +320,11 @@ fn object_repeats<'a>(object: Node, src: &'a str, out: &mut BTreeMap<Key<'a>, Re
             by_key.entry(key).or_default().push(entry);
         }
     }
-    for (key, entries) in by_key.into_iter().filter(|(_, e)| e.len() > 1) {
+    by_key.retain(|_, entries| entries.len() > 1);
+    if by_key.is_empty() || skip(object) {
+        return;
+    }
+    for (key, entries) in by_key {
         // A getter with its setter is one property.
         let accessors = |a: Role, b: Role| {
             matches!(
