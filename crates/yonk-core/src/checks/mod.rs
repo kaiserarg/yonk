@@ -147,6 +147,7 @@ pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
+mod unused_import_go;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1388,6 +1389,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
+    unused_import_go::run(files, &mut out);
     out.sort();
     out.dedup();
     out
