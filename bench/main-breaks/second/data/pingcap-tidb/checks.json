@@ -1,0 +1,186 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "pingcap/tidb",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "f1434df8b00d09fdcd5eee34b6b7db32a1fe6812",
+   "status": "ok",
+   "exit": 0,
+   "files": 113,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "579d0c569dda65faa53124fa5542da6dd8a94fdd",
+   "status": "ok",
+   "exit": 0,
+   "files": 320,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "221d76f9ebd32bb4853e6f7d019bb8a7048875d7",
+   "status": "ok",
+   "exit": 0,
+   "files": 80,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "25e31b84fda0418f8ef74187af4da55fa3ae89e7",
+   "status": "ok",
+   "exit": 0,
+   "files": 34,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c2588e15644e09660f370730ef3e3fcbe6ee3f9b",
+   "status": "ok",
+   "exit": 0,
+   "files": 195,
+   "findings": [
+    {
+     "path": "br/pkg/task/stream.go",
+     "kind": "both-edited",
+     "symbol": "generatePiTRTaskInfo",
+     "side": null,
+     "message": "both sides edited `generatePiTRTaskInfo`; the combined change was never seen by either side, review it",
+     "line": 1322
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "3a5407df20048b6061763ee999bd1f6bfdd3929d",
+   "status": "ok",
+   "exit": 0,
+   "files": 690,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cf9095a53684db53e3c2f92a30d9366605f1a760",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f21e3942794089f0d787814e778e62d8ba283356",
+   "status": "ok",
+   "exit": 0,
+   "files": 154,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bd29228a42a842fbc1a58368f1466f4852a0f8ea",
+   "status": "ok",
+   "exit": 0,
+   "files": 257,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3b69f59094f7b3cb1fb4f9763de94fff54a4de0f",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "75172b9519cb62f33f3a586a48bf150e53080311",
+   "status": "ok",
+   "exit": 0,
+   "files": 240,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4b98d4e74c0db18eb34ed18cfa055e269141dddf",
+   "status": "ok",
+   "exit": 0,
+   "files": 638,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3b0df600a5f8b001b9d8f3fb21c1b69e418b4963",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "381ac705f95701562d0e598ac068e3e3ef09dc3e",
+   "status": "ok",
+   "exit": 0,
+   "files": 356,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d5973687617a13572e0bc2d98a40cbd64245649b",
+   "status": "ok",
+   "exit": 0,
+   "files": 286,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e8ae09d88e8b990e999f3474152c2d642de9bf61",
+   "status": "ok",
+   "exit": 0,
+   "files": 163,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "78c20a04ac04275b299512a93c0381d08fb85d71",
+   "status": "ok",
+   "exit": 0,
+   "files": 673,
+   "findings": [
+    {
+     "path": "br/pkg/task/restore.go",
+     "kind": "both-edited",
+     "symbol": "runSnapshotRestore",
+     "side": null,
+     "message": "both sides edited `runSnapshotRestore`; the combined change was never seen by either side, review it",
+     "line": 825
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "e53ec591b2c601755b63b6be0242fe4eb990313d",
+   "status": "ok",
+   "exit": 0,
+   "files": 173,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4240ce4acc90cef2ba3f624aefd5f660dc6abeb6",
+   "status": "ok",
+   "exit": 0,
+   "files": 606,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "57e57c75e727ab7f349ca2db261ba642d075f770",
+   "status": "ok",
+   "exit": 0,
+   "files": 138,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

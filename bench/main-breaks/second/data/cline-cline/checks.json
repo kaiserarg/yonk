@@ -1,0 +1,195 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "cline/cline",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "554e4d1b9451304c3614f51d4c9cad62d0afdc08",
+   "status": "ok",
+   "exit": 0,
+   "files": 31,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "edc93f35f126b4d094539df1584e38d52b1802e7",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7645f6a3d460632e57b7df68fd802f63f2ab8e7a",
+   "status": "ok",
+   "exit": 0,
+   "files": 45,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "dd7042fc7b4d5cd77e18be616855c75a83bbb092",
+   "status": "ok",
+   "exit": 0,
+   "files": 1715,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d69fb10cfdc886ae8f0d12a63d46b9795af5dd83",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cb0515d5f46dc0a9b9f6e1be9f6a5a81e23709e4",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fa840c741c3fc2eb49e7e0a4484895a99dae5cc5",
+   "status": "ok",
+   "exit": 0,
+   "files": 56,
+   "findings": [
+    {
+     "path": "apps/examples/desktop-app/webview/app/page.tsx",
+     "kind": "both-edited",
+     "symbol": "ChatThreadPane",
+     "side": null,
+     "message": "both sides edited `ChatThreadPane`; the combined change was never seen by either side, review it",
+     "line": 963
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "943d6284ccc43521637a6d5bf9d51d052c36e1fc",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0e5cb433b0e6c78cb05cf932b060bb41a766ac0e",
+   "status": "ok",
+   "exit": 0,
+   "files": 85,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "724c7c778c3668aea1f85b34bc8349c2b388a4a3",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2a3f0e9418e9c151e775d395f5426f903b97cfc2",
+   "status": "ok",
+   "exit": 0,
+   "files": 72,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b77398390b6cb6da09dd7815dd40b362089ddbe9",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "331da0f802b1d732e3484223550a62e79b508baa",
+   "status": "ok",
+   "exit": 0,
+   "files": 34,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7e7280d7c5d34ba86ca0e5d17cbc8def319d277e",
+   "status": "ok",
+   "exit": 0,
+   "files": 28,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "521258239ae1e17d1e26d570f3a8462fd0966a19",
+   "status": "ok",
+   "exit": 0,
+   "files": 123,
+   "findings": [
+    {
+     "path": "src/core/task/index.ts",
+     "kind": "both-edited",
+     "symbol": "Task.presentAssistantMessage",
+     "side": null,
+     "message": "both sides edited `Task.presentAssistantMessage`; the combined change was never seen by either side, review it",
+     "line": 1354
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "dace684afa130c2bdfeb6ce23d7cfdc0918c9c36",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "677e544c51ce4630c962a232bd7c9b52c0155d8e",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9cb04102539c81bed220561406a2c0564622cd4c",
+   "status": "ok",
+   "exit": 0,
+   "files": 58,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1530cfe034b63a0dc489f39ac4b52e7c87245b60",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ac81aeaf4e9348d8cc9f55dccdfbb32769ad3c1e",
+   "status": "ok",
+   "exit": 2,
+   "files": 269,
+   "findings": [
+    {
+     "path": "evals/package-lock.json",
+     "kind": "lockfile-mismatch",
+     "symbol": "cline",
+     "side": null,
+     "message": "packages[\"\"] still records dependencies `cline` (`^1.0.1`), which is gone from evals/package.json; `npm ci` rejects this lockfile: regenerate it from the merged evals/package.json (`yonk lock fix evals/package-lock.json` prints the command)",
+     "line": 2
+    }
+   ],
+   "conflicts": []
+  }
+ ]
+}

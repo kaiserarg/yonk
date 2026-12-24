@@ -1,0 +1,208 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "n8n-io/n8n",
+ "pool": 15768,
+ "merges": [
+  {
+   "merge": "f2e35869c143d15ea79017ec103370c4aa92a92f",
+   "pr": 13174,
+   "kind": "squash",
+   "base": "7ee6ce7ed2cbbbd784634ef9990fa9cc6f7efb28",
+   "head": "ba59409465a6992549ae93f837ba37bc68150971",
+   "merge_base": "5dddf772cf1704f65ed86cea1f4640e3b274b14e",
+   "title": "fix(Airtable Node): Use item at correct index in base/getSchema (#13174)",
+   "same_tree": true
+  },
+  {
+   "merge": "2735ebd8ab2056ee52f061f9ce584a8b472f62ca",
+   "pr": 22766,
+   "kind": "squash",
+   "base": "eb3b77146f3cf1a85ffaf468a5fe0e2b01361112",
+   "head": "4cd5aa197fbd386928946ad12d962ca079f9e6e9",
+   "merge_base": "84573738b5021661f133fe3a36ea2d67bba0bd9f",
+   "title": "refactor(editor): Replace N8nPopover with N8nPopoverReka (and rename) for consistency and improved functionality across components (#22766)",
+   "same_tree": true
+  },
+  {
+   "merge": "f150f79ad6c7d43e036688b1de8d6c2c8140aca9",
+   "pr": 13035,
+   "kind": "squash",
+   "base": "7ca6a796b953c114b5a65c10d17ba69162a729d8",
+   "head": "6504cf13c20e5ca588f7e99731267061a91cbcd8",
+   "merge_base": "65ec6ae0c890e57e5a4f51cb32679c406e623689",
+   "title": "fix(Google Cloud Firestore Node): Fix potential prototype pollution vulnerability (#13035)",
+   "same_tree": true
+  },
+  {
+   "merge": "4582daeb9a2932dfc99b8aa1e06282ff62d1a4b6",
+   "pr": 44693,
+   "kind": "squash",
+   "base": "a5ac48dc776574fcb828f975c5315b01a94eb997",
+   "head": "0257fbd9752a1f38f6475f02f7554017b1bf7a27",
+   "merge_base": "de3be2ea150a327e27d39d9063072611a80d574a",
+   "title": "feat(core): Add DurableLeaseService to the durable-leases module (no-changelog) (#44693)",
+   "same_tree": true
+  },
+  {
+   "merge": "3e9f24ddf462349145d89fe183313c95512c699b",
+   "pr": 12753,
+   "kind": "squash",
+   "base": "b4d27c49e32bfacbd2690bf1c07194562f6a4a61",
+   "head": "3b09629aa780e96d14d999e42c462b5ce6ce30f8",
+   "merge_base": "114ed88368d137443b9c6605d4fe11b02053549d",
+   "title": "feat: Add timeout options to sendAndWait operations (#12753)",
+   "same_tree": true
+  },
+  {
+   "merge": "35d110fbc76307b08fc74c7f3bfc6cdde5ebb687",
+   "pr": 23737,
+   "kind": "squash",
+   "base": "3aeb0402ff8663c6a62c4550da221a0e2491e676",
+   "head": "925858d419c17360b873eab0755e8df64b484029",
+   "merge_base": "9339d14f6fb4c039c9973719a1da63794b2f4da2",
+   "title": "fix(core):  Modify path validation to work cross platforms (#23737)",
+   "same_tree": true
+  },
+  {
+   "merge": "acaa281c5461757ae703d359be6fd978885c027b",
+   "pr": 38704,
+   "kind": "squash",
+   "base": "37c160eec08b976f153918f3df9871ebb71896de",
+   "head": "9fe97285390cae8ada86f8c30ccaebc0598d7670",
+   "merge_base": "8ff280ed3d0bbc7013961bcde8f5395d19a27d0f",
+   "title": "feat(editor): Manage the empty-group placeholder lifecycle (no-changelog) (#38704)",
+   "same_tree": false
+  },
+  {
+   "merge": "478d4998a8055a3d5f81b93120d67282546f125a",
+   "pr": 30032,
+   "kind": "squash",
+   "base": "5cbd2dd1e9a66cb1d00d89191395f2b417c7a08b",
+   "head": "5b4b368952d54fa305a81572bb87fa17b2a0245f",
+   "merge_base": "1a270f2f3539b34fffa47649ddb2e93bbfa911f5",
+   "title": "fix(editor): Fix Agents styling issues from merge regression (#30032)",
+   "same_tree": true
+  },
+  {
+   "merge": "e85fe4abec30e3c27a2570dcfd9b09263bc89aa8",
+   "pr": 12897,
+   "kind": "squash",
+   "base": "dc85b022d111d1e8b038ca1a9f6a1041f19cf2b0",
+   "head": "6453a02ddc20481c98100f600f6b5ea0c5e9edb5",
+   "merge_base": "d7dda3f5de52925e554455f9f10e51bd173ea856",
+   "title": "chore: Fix failing e2e tests (no-changelog) (#12897)",
+   "same_tree": true
+  },
+  {
+   "merge": "c1f55776edc6d552190fa9978fb45611284f9986",
+   "pr": 35239,
+   "kind": "squash",
+   "base": "2d61b0fa65c7ada7eb7cbc38e9b46dd19af71448",
+   "head": "fb9f16ba19f1401379941582e224a352698d22e3",
+   "merge_base": "50789b15530bec62074eecbcfb88ca672b33699a",
+   "title": "fix(MCP Server Trigger Node): Save execution data only after tool call completes (#35239)",
+   "same_tree": true
+  },
+  {
+   "merge": "6ab84e8d7b377956b07d752ee920f136e765335b",
+   "pr": 38605,
+   "kind": "squash",
+   "base": "53cbe9700d1e548c6b137dc8736c4e7f6e2ee2e0",
+   "head": "9c3875dadd54cebdbb3ee7fd41bb8d1c3e695429",
+   "merge_base": "11cc12043b28d5b1a70408b38d91f3625a3521f7",
+   "title": "build: Migrate base eslint rules to oxlint (#38605)",
+   "same_tree": true
+  },
+  {
+   "merge": "3bf5fbef5e3ebe200de1beedef0cda86a4e91f2b",
+   "pr": 43660,
+   "kind": "squash",
+   "base": "c2caa11e26494d102271f8ac22b4d8c0e22e364f",
+   "head": "484016bec20598b1c3309318e4db622f9ed328aa",
+   "merge_base": "0ab1817ba41c63f76a949d9b2aab9c33ec1c424a",
+   "title": "feat: Publish attach resources with the App (#43660)",
+   "same_tree": true
+  },
+  {
+   "merge": "6ef8882a108c672ab097c9dd1c590d4e9e7f3bcc",
+   "pr": 12645,
+   "kind": "squash",
+   "base": "216d5ed243a578cd8a63e4ba1a82b5c977c1af4e",
+   "head": "7ee4fc640d04d11bbc3bb8289d47cf267a364118",
+   "merge_base": "7ae1483792717cf6ca06535b99bc71b2429a2251",
+   "title": "feat: Add credential only node for Microsoft Azure Monitor (#12645)",
+   "same_tree": true
+  },
+  {
+   "merge": "b4a92f32f607394788be5f389371f1e8020d0ed2",
+   "pr": 20982,
+   "kind": "squash",
+   "base": "3f9866e8f69c7ac69e5d7713d7967baa29feef99",
+   "head": "6eb7bfa4770eafff5296b78bd10095ed35c5a335",
+   "merge_base": "04438f8f97312573dcb1335f0284e82b26662371",
+   "title": "fix(ai-builder): AI builder memory consumption issue (#20982)",
+   "same_tree": true
+  },
+  {
+   "merge": "f69aea389909b742dbb1c225b840abd40943b059",
+   "pr": 29674,
+   "kind": "squash",
+   "base": "fdceec21b996a1456ceb44389e760a80d75d49a1",
+   "head": "536fd89fcfcc02702b89b4db5e2f2ff2cd9d1d29",
+   "merge_base": "8c0faa27c4f660eb2ed84147f8950311c25b76ae",
+   "title": "refactor(core): Use the common SSRF service on instance AI and harden web fetch (#29674)",
+   "same_tree": true
+  },
+  {
+   "merge": "9ac2daebb227cf43a10678e9e31477bb90f184f3",
+   "pr": 42702,
+   "kind": "squash",
+   "base": "08f1733f0897a7fbd04d31a2914391126ae8aa51",
+   "head": "6650ab8110257948b30120e637c30762c2b45b2f",
+   "merge_base": "e1121309e1e23e8dc594d4b1688b54b47622c51b",
+   "title": "test(core): Move the base error tests into n8n/errors (#42702)",
+   "same_tree": true
+  },
+  {
+   "merge": "0254343de3c716537373ac572c9e6338e94819fb",
+   "pr": 39190,
+   "kind": "squash",
+   "base": "34bec9c119fc7ed0a8144c35d5bff99d5898bd26",
+   "head": "5f085516e584c12221c7f474b1f7137ab7aa0089",
+   "merge_base": "27627bc7938bd5793744d29a5af8c289cc225c1d",
+   "title": "feat(core): Track n8n Assistant workflow setup (no-changelog) (#39190)",
+   "same_tree": true
+  },
+  {
+   "merge": "4aba06d78e23cac40a662cc15cffe93fc0a51502",
+   "pr": 27343,
+   "kind": "squash",
+   "base": "91202830094e4de6a9298dcc8ec140c4c01fd102",
+   "head": "6f8be7d7f63d2f2f47e7f5fce8521d4e38084f29",
+   "merge_base": "a1f68f03a7cb9bfb4c63f433af8c15e693355479",
+   "title": "refactor(editor): Migrate workflow name to workflowDocument store (#27343)",
+   "same_tree": true
+  },
+  {
+   "merge": "a625a183f063b1b0fe929fd9b299feaf58edff6d",
+   "pr": 39083,
+   "kind": "squash",
+   "base": "4bec6886482d6f71d16c440be20bc792cf262c3f",
+   "head": "6b546e7b8b769c5ccd0fbb2c951acda086a4c998",
+   "merge_base": "85b3be35260306a4ac24f4855b0f6a5af2581871",
+   "title": "chore: Make eslint config changes require qa-dx review (#39083)",
+   "same_tree": true
+  },
+  {
+   "merge": "00b01195c4075c7549cfa55d50df871e154480bc",
+   "pr": 44061,
+   "kind": "squash",
+   "base": "8a4f8cb3b6cc14556982e4559c4c7bfedd95033d",
+   "head": "453074ff5f06a05a2f3e9e339ef98cc5813732f2",
+   "merge_base": "d0d67add1bd8e250ecad017d4023b0895802b652",
+   "title": "feat(editor): Report QuickJS shadow error origins (no-changelog) (#44061)",
+   "same_tree": true
+  }
+ ],
+ "skipped": []
+}
