@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::engine::{Backend, Build, Entry, Touch, Verdict};
+use super::engine::{Backend, Build, Entry, Touch, Verdict, QUICK_FAILED};
 use super::error::{bail, Context, Result};
 use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
@@ -395,6 +395,14 @@ pub struct GitBackend<'a> {
     pub strict_check: Option<Check>,
 }
 
+/// A command to test a commit with.
+#[derive(Clone, Copy)]
+struct TestCommand<'a> {
+    cmd: &'a str,
+    /// The quick check, not the full tests: a failure says so.
+    quick: bool,
+}
+
 impl GitBackend<'_> {
     fn main_ref(&self) -> String {
         format!("refs/heads/{}", self.main)
@@ -479,11 +487,19 @@ impl GitBackend<'_> {
         }
     }
 
-    /// Run the test command in a throwaway worktree of `candidate`. The verdict
+    fn full_tests(&self) -> TestCommand<'_> {
+        TestCommand {
+            cmd: &self.test_cmd,
+            quick: false,
+        }
+    }
+
+    /// Run `test` in a throwaway worktree of `candidate`. The verdict
     /// comes only from how the command ended. Its output is shown on stderr,
     /// and searched for the report of a failure if `want_report`.
     fn run_tests(
         &self,
+        test: TestCommand,
         base: &str,
         candidate: &str,
         prs: &str,
@@ -501,7 +517,7 @@ impl GitBackend<'_> {
         let status = added.map(|_| {
             let mut cmd = Command::new("sh");
             cmd.arg("-c")
-                .arg(&self.test_cmd)
+                .arg(test.cmd)
                 .current_dir(&dir)
                 .env("YONK_QUEUE_BASE", base)
                 .env("YONK_QUEUE_CANDIDATE", candidate)
@@ -528,15 +544,15 @@ impl GitBackend<'_> {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = self.git.run(&["worktree", "prune"]);
         let status = status?.context("running the test command")?;
-        let (stage, reason) = match status {
-            Some(status) if status.success() => return Ok((Verdict::Pass, None)),
-            Some(status) => (Stage::Tests, format!("tests failed ({status})")),
-            None => (
+        let limit = timeout.unwrap_or_default().as_secs_f64();
+        let (stage, reason) = match (status, test.quick) {
+            (Some(status), _) if status.success() => return Ok((Verdict::Pass, None)),
+            (Some(status), false) => (Stage::Tests, format!("tests failed ({status})")),
+            (Some(status), true) => (Stage::Quick, format!("{QUICK_FAILED} ({status})")),
+            (None, false) => (Stage::Timeout, format!("tests timed out after {limit} s")),
+            (None, true) => (
                 Stage::Timeout,
-                format!(
-                    "tests timed out after {} s",
-                    timeout.unwrap_or_default().as_secs_f64()
-                ),
+                format!("{QUICK_FAILED}: timed out after {limit} s"),
             ),
         };
         let report = want_report.then(|| {
@@ -544,6 +560,39 @@ impl GitBackend<'_> {
             log_report(stage, text.as_deref())
         });
         Ok((Verdict::Fail(reason), report))
+    }
+
+    /// Run `test` on `candidate`, built on `tip` from `batch`.
+    fn test_batch(
+        &self,
+        test: TestCommand,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
+        // A larger batch is split and tested again: no one is ejected yet.
+        let want_report = batch.len() == 1;
+        self.run_tests(test, tip, candidate, &prs.join(" "), timeout, want_report)
+    }
+
+    /// Run `test` on a commit with main's exact tree whose merge base with
+    /// `YONK_QUEUE_BASE` is an empty commit, so that a test command that looks
+    /// at what changed (`yonk verify`) sees every file of main as changed.
+    fn run_on_main(
+        &self,
+        test: TestCommand,
+        tip: &str,
+        timeout: Option<Duration>,
+    ) -> Result<Verdict> {
+        let commit = |args: &[&str]| Ok(self.git.run(args)?.trim().to_string());
+        let no_files = self.git.run_stdin(&["mktree"], b"")?;
+        let empty = commit(&["commit-tree", no_files.trim(), "-m", "empty (yonk queue)"])?;
+        let tree = format!("{tip}^{{tree}}");
+        let msg = "Test main (yonk queue)";
+        let main = commit(&["commit-tree", &tree, "-p", tip, "-p", &empty, "-m", msg])?;
+        Ok(self.run_tests(test, &empty, &main, "", timeout, false)?.0)
     }
 
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
@@ -866,24 +915,11 @@ impl Backend for GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<(Verdict, Option<Report>)> {
-        let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
-        // A larger batch is split and tested again: no one is ejected yet.
-        let want_report = batch.len() == 1;
-        self.run_tests(tip, candidate, &prs.join(" "), timeout, want_report)
+        self.test_batch(self.full_tests(), tip, candidate, batch, timeout)
     }
 
-    /// Tests a commit with main's exact tree whose merge base with
-    /// `YONK_QUEUE_BASE` is an empty commit, so that a test command that looks
-    /// at what changed (`yonk verify`) sees every file of main as changed.
     fn test_main(&mut self, tip: &str, timeout: Option<Duration>) -> Result<Option<Verdict>> {
-        let commit = |args: &[&str]| Ok(self.git.run(args)?.trim().to_string());
-        let no_files = self.git.run_stdin(&["mktree"], b"")?;
-        let empty = commit(&["commit-tree", no_files.trim(), "-m", "empty (yonk queue)"])?;
-        let tree = format!("{tip}^{{tree}}");
-        let msg = "Test main (yonk queue)";
-        let main = commit(&["commit-tree", &tree, "-p", tip, "-p", &empty, "-m", msg])?;
-        let (verdict, _) = self.run_tests(&empty, &main, "", timeout, false)?;
-        Ok(Some(verdict))
+        Ok(Some(self.run_on_main(self.full_tests(), tip, timeout)?))
     }
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
@@ -909,6 +945,90 @@ impl Backend for GitBackend<'_> {
                 }
             }
         }
+    }
+}
+
+/// [`GitBackend`] with a quick check: a shell command that runs like the test
+/// command, before it. Without a command it is the same as the inner backend.
+pub struct QuickBackend<'a> {
+    pub inner: GitBackend<'a>,
+    pub quick_cmd: Option<String>,
+}
+
+impl QuickBackend<'_> {
+    fn quick(&self) -> Result<TestCommand<'_>> {
+        let cmd = self.quick_cmd.as_deref().context("no quick check is set")?;
+        Ok(TestCommand { cmd, quick: true })
+    }
+}
+
+/// Forwards every method: one left out would silently get its default.
+impl Backend for QuickBackend<'_> {
+    fn tip(&mut self) -> Result<String> {
+        self.inner.tip()
+    }
+
+    fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+        self.inner.build(tip, batch)
+    }
+
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
+        self.inner.build_prefix(tip, batch)
+    }
+
+    fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.inner.test(tip, candidate, batch)
+    }
+
+    fn test_within(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Verdict> {
+        self.inner.test_within(tip, candidate, batch, timeout)
+    }
+
+    fn test_main(&mut self, tip: &str, timeout: Option<Duration>) -> Result<Option<Verdict>> {
+        self.inner.test_main(tip, timeout)
+    }
+
+    fn test_report(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        self.inner.test_report(tip, candidate, batch, timeout)
+    }
+
+    fn quick_enabled(&self) -> bool {
+        self.quick_cmd.is_some()
+    }
+
+    fn quick_test(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
+        self.inner
+            .test_batch(self.quick()?, tip, candidate, batch, timeout)
+    }
+
+    fn quick_test_main(&mut self, tip: &str, timeout: Option<Duration>) -> Result<Option<Verdict>> {
+        Ok(Some(self.inner.run_on_main(self.quick()?, tip, timeout)?))
+    }
+
+    fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
+        self.inner.explain_build(tip, entry, build)
+    }
+
+    fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
+        self.inner.land(tip, candidate)
     }
 }
 
