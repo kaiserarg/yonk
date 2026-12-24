@@ -21,6 +21,13 @@
 //!   or trailing commas (JSONC, as `tsconfig.json` allows), go to the
 //!   private `jsonc` module: the same rules on the shared `keyed` core,
 //!   comments kept with the key after them.
+//! - **Old duplicate keys in strict JSON** (all the JSON files above): a key
+//!   that base already holds more than once does not stop the key-wise merge
+//!   when both sides kept every copy, unchanged and in the same order. The
+//!   copies are printed back as they are and the rest merges by key. A
+//!   duplicate key a side added, removed, moved or edited is still
+//!   [`Structured::Unsupported`] in [`json`]. The `jsonc` module accepts no
+//!   duplicate keys in the objects it merges by key.
 //! - **TOML config files** (any `*.toml` but the lockfiles:
 //!   `pyproject.toml`, `Cargo.toml`, `ruff.toml`; [`toml::merge`]): tables
 //!   and their keys merge key by key (the shared `keyed` core), keeping ours'
@@ -114,8 +121,9 @@
 //!
 //! Fallback is sacred: every format returns [`Structured::Unsupported`] on
 //! anything it does not fully understand (a parse error, a layout it cannot
-//! reproduce byte for byte, duplicate keys, an unknown line), and the caller
-//! then runs the ordinary line merge. A structural conflict
+//! reproduce byte for byte, duplicate keys other than the old JSON ones
+//! described above, an unknown line), and the caller then runs the ordinary
+//! line merge. A structural conflict
 //! ([`Structured::Conflict`]) is never turned into a clean merge: the caller
 //! writes the line merge's conflicts, or one whole-file conflict when the line
 //! merge would have been clean. In `package.json`, where the only clashes are
