@@ -1,0 +1,212 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "kubernetes/kubernetes",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "b9e0f9d10ae94665d6fc1817f7310672a905ffd0",
+   "status": "ok",
+   "exit": 0,
+   "files": 1400,
+   "findings": [
+    {
+     "path": "test/e2e_node/cpu_manager_test.go",
+     "kind": "both-edited",
+     "symbol": "_",
+     "side": null,
+     "message": "both sides edited `_`; the combined change was never seen by either side, review it",
+     "line": 118
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "8766e51555ed89e80d4aa91fdf8ef947ef0b1f0d",
+   "status": "ok",
+   "exit": 0,
+   "files": 424,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "101ee1bc9c6c276090c9708abfd5db52eaea2657",
+   "status": "ok",
+   "exit": 0,
+   "files": 455,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d36460703bc7febccb44dc30e963ecbae38f6563",
+   "status": "ok",
+   "exit": 0,
+   "files": 148,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "30905afc242e7018cc4cd0342453b33fe73b398b",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "49bbe194605dd7468b7db07cc803bbdcdbb8c276",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8d7db1d19e6fb80a8d56936de504c326baeef835",
+   "status": "ok",
+   "exit": 0,
+   "files": 74,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6e1d5e310ae1c37667a20655720b3cecc62b50ef",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "59d65dad343a451ff1109b040d333c9e3bc41ee6",
+   "status": "ok",
+   "exit": 0,
+   "files": 960,
+   "findings": [
+    {
+     "path": "pkg/controller/garbagecollector/garbagecollector_test.go",
+     "kind": "both-edited",
+     "symbol": "TestGarbageCollectorSync",
+     "side": null,
+     "message": "both sides edited `TestGarbageCollectorSync`; the combined change was never seen by either side, review it",
+     "line": 829
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "fb7cf88e48beb80c7ff371b2c452c7e0cb15287c",
+   "status": "ok",
+   "exit": 0,
+   "files": 168,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d0bd636b3e3c1ea7e7d732cb2c20616b0052829c",
+   "status": "ok",
+   "exit": 0,
+   "files": 116,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ccd2b4e8a719dabe8605b1e6b2e74bb5352696e1",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "57144b592ddabb9638ab4027fd4782eb30c5a75f",
+   "status": "ok",
+   "exit": 0,
+   "files": 2467,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ac968f40def37869475cecb65cbeef6f0e371928",
+   "status": "ok",
+   "exit": 0,
+   "files": 4806,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7f7deb8c7ffac552e0a7dea80075b41c2e24a61e",
+   "status": "ok",
+   "exit": 0,
+   "files": 117,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9ac30b9c2925e791e10e3e1a6fb2bbcd74abf50c",
+   "status": "ok",
+   "exit": 0,
+   "files": 122,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3f1255dd5fc332de16e920c3b92168002841e545",
+   "status": "ok",
+   "exit": 0,
+   "files": 740,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "aad87f2ee9761326850347f29c034c451117737d",
+   "status": "ok",
+   "exit": 2,
+   "files": 228,
+   "findings": [
+    {
+     "path": "staging/src/k8s.io/apimachinery/pkg/util/validation/field/testing/match.go",
+     "kind": "broken-reference",
+     "symbol": "Logf",
+     "side": "ours",
+     "message": "`Logf` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 53
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "758ef0ffbce5cbca7a893d839dde892d79c2738f",
+   "status": "ok",
+   "exit": 0,
+   "files": 64,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "289ca7eb1ce062133121cb10a70e014394c99dd6",
+   "status": "ok",
+   "exit": 0,
+   "files": 732,
+   "findings": [
+    {
+     "path": "pkg/scheduler/eventhandlers_test.go",
+     "kind": "both-edited",
+     "symbol": "TestAddAllEventHandlers",
+     "side": null,
+     "message": "both sides edited `TestAddAllEventHandlers`; the combined change was never seen by either side, review it",
+     "line": 278
+    },
+    {
+     "path": "pkg/scheduler/framework/plugins/noderesources/resource_allocation_test.go",
+     "kind": "both-edited",
+     "symbol": "newTestDRAManager",
+     "side": null,
+     "message": "both sides edited `newTestDRAManager`; the combined change was never seen by either side, review it",
+     "line": 558
+    }
+   ],
+   "conflicts": []
+  }
+ ]
+}

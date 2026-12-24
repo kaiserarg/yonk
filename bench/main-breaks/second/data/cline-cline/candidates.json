@@ -1,0 +1,2130 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "cline/cline",
+ "head": "9989d14323e87ca176c90916100e9437751b9129",
+ "first_parent_commits": 5771,
+ "matched": {
+  "repair": 31,
+  "revert": 75
+ },
+ "dropped": {
+  "old_target": 17,
+  "nothing_in_window": 18
+ },
+ "repair": [
+  {
+   "sha": "03f47045f338dcb6ac45b1ac1d6279a78be2b118",
+   "group": "repair",
+   "pr": 10652,
+   "time": 1778554070,
+   "title": "Fix bun run lint (#10652)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6363b4ff6e6c1d96556d9d2bead97bd6a4a047ca",
+     "pr": 10647,
+     "hours_before": 1.7,
+     "title": "Add Root False to the sdk biome config (#10647)"
+    },
+    {
+     "sha": "17728dfc7c9e5ffdffa3733e4c943c664f0b2fcf",
+     "pr": 10641,
+     "hours_before": 2.5,
+     "title": "Migrate from the Clinebot to the Cline org"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "38e5b7c26b39eeefed3127112ecbf9f5813c0052",
+   "group": "repair",
+   "pr": 11236,
+   "time": 1780505907,
+   "title": "Fix VSCode CI (#11236)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "845970ba7d7852b2918d9934a2a6e525ff30f4df",
+     "pr": 11242,
+     "hours_before": 0.3,
+     "title": "improve cline provider migration (#11242)"
+    },
+    {
+     "sha": "444a9be6ec12080a895926cbfcb342b5f5a21955",
+     "pr": 11227,
+     "hours_before": 13.9,
+     "title": "allow baseUrl field for anthropic vendor-type providers (#11227)"
+    },
+    {
+     "sha": "220a21bdcf686baf5661eab2c21f047b0e685822",
+     "pr": 11200,
+     "hours_before": 17.1,
+     "title": "Move `sdk/apps/` to `apps/` (#11200)"
+    },
+    {
+     "sha": "af2454f8d9e4b4004d74876e6bd82da7484ddf65",
+     "pr": 11211,
+     "hours_before": 23.7,
+     "title": "chore: bump version and update changelog (v3.87.0) (#11211)"
+    },
+    {
+     "sha": "386ded5126f27a2d71e1de26683930d129bd3e81",
+     "pr": 11195,
+     "hours_before": 40.4,
+     "title": "feat(cli): bundle and serve Cline Hub dashboard with cline dashboard (#11195)"
+    },
+    {
+     "sha": "d7cc9b61557aa0efd962512c16d183f49aa6bf20",
+     "pr": 11104,
+     "hours_before": 44.5,
+     "title": "Move bun from the `sdk/` to root (#11104)"
+    },
+    {
+     "sha": "dc2c662de60a69458898b79770473fbb67f372b7",
+     "pr": 11145,
+     "hours_before": 47.7,
+     "title": "[Aikido] Fix 53 security issues in xmldom/xmldom, basic-ftp, axios and 14 more (#11145)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "a702270e8568a228d7717c6a0e107f6c9be02aa1",
+   "group": "repair",
+   "pr": null,
+   "time": 1758776250,
+   "title": "Fix import linter error",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "95cca05f5ea16e3197b8c4bf9372d4fe7e305133",
+     "pr": 5471,
+     "hours_before": 0.1,
+     "title": "Add CLI tools detection to environment details (#5471)"
+    },
+    {
+     "sha": "3c1b670b73bedd0dcf78f3b67250b27cefe02218",
+     "pr": 6443,
+     "hours_before": 6.4,
+     "title": "fix: cline not knowing plan/act mode if compact mode is enabled (#6443)"
+    },
+    {
+     "sha": "08365b3e0bb931456b354d1b2cf8655de58b3d4d",
+     "pr": 6391,
+     "hours_before": 39.2,
+     "title": "feat: add configurable auto-condense threshold setting (#6391)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "82486434b3706b14926063c10af814cce9e1f819",
+   "group": "repair",
+   "pr": 15206,
+   "time": 1792453651,
+   "title": "fix(cli): make build:platforms:single work on Windows (#15206)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2377a209731967b9fc5a8e35d332faa87120fbe9",
+     "pr": 15080,
+     "hours_before": 1.2,
+     "title": "fix(core): load embedded plugin and dashboard resources (#15080)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8caf37600bae3eeae42a923495d9b71efa534fa5",
+   "group": "repair",
+   "pr": 6498,
+   "time": 1759003649,
+   "title": "Fix problem compiling integration tests (#6498)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b831100f20b2773de659d1550425437afa52f4cf",
+     "pr": 6495,
+     "hours_before": 6.8,
+     "title": "feat: preserve reasoning traces for cline/openrouter/anthropic providers to maintain conversation integrity (#6495)"
+    },
+    {
+     "sha": "0762e6406d05f6c279211e17c6354bb13dbab3d1",
+     "pr": null,
+     "hours_before": 12.2,
+     "title": "fix: sending message during interactive command would show double checkpoints"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "80f67c3c89ee54f8d24243a933d0da1dd8b5b61d",
+   "group": "repair",
+   "pr": 3942,
+   "time": 1748656381,
+   "title": "Fix linter warning for Protobus ServiceClient calls using object literals. (#3942)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8336831d8fba104216aeaaa802a7e13c21841cac",
+     "pr": 3925,
+     "hours_before": 5.6,
+     "title": "read tool + write tool + webfetch tool + question tool + usemcp tool + list code definition names tool + access MCP resource tool + load mcp documentation tool + attempt completion tool + browser tool + new task tool (#3925)"
+    },
+    {
+     "sha": "8f72bf11f718b646e912e43d21b055006bc77f35",
+     "pr": 3860,
+     "hours_before": 20.1,
+     "title": "optionsResponse protobus migration/removal (#3860)"
+    },
+    {
+     "sha": "915cf76f853e8c328c7d68e1b052c1a2aacbd9c6",
+     "pr": 3894,
+     "hours_before": 22.7,
+     "title": "Pashpashpash/bash tool (#3894)"
+    },
+    {
+     "sha": "cc9fc9bd1fb5ed46cca9d83c072ad0ae02367274",
+     "pr": 3868,
+     "hours_before": 29.5,
+     "title": "update chat box ui (#3868)"
+    },
+    {
+     "sha": "5c3e7a38d4eec2a3ea4f9915cc347f8a58ca22a2",
+     "pr": 3890,
+     "hours_before": 42.1,
+     "title": "Scroll to message onclick from task timeline (#3890)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8f0978111fd5acc1187ae06b472b93c53db36021",
+   "group": "repair",
+   "pr": 14262,
+   "time": 1789764458,
+   "title": "fix(desktop): build Linux x64 helpers for pre-AVX2 CPUs (#14262)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8872d81661ff65bc91edb302824d924d698e57e2",
+     "pr": 14249,
+     "hours_before": 15.7,
+     "title": "ci(desktop): boot the packaged sidecar against an isolated Hub before publishing (#14249)"
+    },
+    {
+     "sha": "706ceac669e39b9713e3326b869a0d3e3b2e6399",
+     "pr": 14244,
+     "hours_before": 20.1,
+     "title": "feat(ci): add nightly desktop publish workflow (#14244)"
+    },
+    {
+     "sha": "d6ede1a89c6de6b64c00f7581fe1536ad156a8c5",
+     "pr": null,
+     "hours_before": 23.6,
+     "title": "fix(desktop): seed Bun's cache so the Windows publish job can cross-compile the Linux SSH helpers"
+    },
+    {
+     "sha": "419829e9d09e6d573a74f51e8fac55f61786f8b6",
+     "pr": 14117,
+     "hours_before": 27.5,
+     "title": "feat(desktop): integrate SSH remote environments (#14117)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "aff78bda7c04e6f64ef95ad7eb98b961b0053cbf",
+   "group": "repair",
+   "pr": 3670,
+   "time": 1747783815,
+   "title": "Fix build-protos script on windows (#3670)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "086879d149d72618a1fe500e2306228de96e6886",
+     "pr": 3648,
+     "hours_before": 3.3,
+     "title": "[PROTOBUS] Move scrollToSetting to protobus (#3648)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b8a65a446a9396c5ddbaa1a75e5c0a1993d37460",
+   "group": "repair",
+   "pr": 3943,
+   "time": 1748659047,
+   "title": "Fix linter warnings in the webview (part 2) (#3943)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "da12437251ecc6aeddeb1cbb62837bd9147d0742",
+     "pr": 3882,
+     "hours_before": 5.1,
+     "title": "fix: update the model list when the client requests a refresh (#3882)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "095385b985893b3f8a29219c50e45e84f1d2f90c",
+   "group": "repair",
+   "pr": 13553,
+   "time": 1787673503,
+   "title": "fix(desktop): unblock sdk-test lint on the voice-input model picker (#13553)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a6c6f8afee81d8791641e35ef32d8725ac1c3ab",
+     "pr": 13531,
+     "hours_before": 9.1,
+     "title": "Redesign desktop Model Providers page and split voice input into its own settings page (#13531)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e685ebfd04bad252ec9b260c9ef8cc9b9554cd90",
+   "group": "repair",
+   "pr": 13428,
+   "time": 1787257562,
+   "title": "fix(core): stop Windows CI worker crashes from the agenda spec watcher (#13428)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ff14ab601f2032215272d24b563fe3d4edd9eee5",
+     "pr": 13331,
+     "hours_before": 20.7,
+     "title": "feat: allow agents to create scheduled tasks (#13331)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f676f2be78b5c324a24f15e0fa252276ec50eaf7",
+   "group": "repair",
+   "pr": 5673,
+   "time": 1755594764,
+   "title": "Fix: Prevent lint-staged from reverting staged changes on error (#5673)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d75a311f4b1c8d557dc98b7d1ad1653bc6f615e",
+     "pr": 5423,
+     "hours_before": 12.6,
+     "title": "dev: migrate to Biome for linting/formatting (#5423)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "eae28f1cee74c45bb880df88bd69758593ecaf92",
+   "group": "repair",
+   "pr": 3700,
+   "time": 1747858295,
+   "title": "Fixing Typescript type errors in MCP hub (#3700)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8356e058c1c2efcb0c8ec13bec624bed55b1f155",
+     "pr": 3413,
+     "hours_before": 2.9,
+     "title": "feat: support streameable http transport (#3413)"
+    },
+    {
+     "sha": "78c3c5eff2f133c0b9167e7a49868568e8566ba3",
+     "pr": 3614,
+     "hours_before": 21.8,
+     "title": "Migrate toggle tool auto approve protobus (#3614)"
+    },
+    {
+     "sha": "5efbf77f7c02f7a4ea39e1151cad92e934009399",
+     "pr": 3612,
+     "hours_before": 40.9,
+     "title": "Migrate delete mcp server protobus (#3612)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e82597e069260b061b0f6945ff72a9630fbcaec4",
+   "group": "repair",
+   "pr": 6249,
+   "time": 1758073474,
+   "title": "move apihandler secrets to own type and fix some type errors related to the handlers (#6249)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "81299d26d8e038a2658cdad1ad8f447340229715",
+     "pr": 6251,
+     "hours_before": 3.8,
+     "title": "refactor: move favorited model IDs to dedicated state management (#6251)"
+    },
+    {
+     "sha": "f8a7a1cc58ba26beddecba7509703b1a0b12ae12",
+     "pr": 6196,
+     "hours_before": 8.5,
+     "title": "[Cleanup] Remove API Configuration Conversion in updateSettings (#6196)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b2a113a2a5da635edf0f250fdd0b8efccc631fd7",
+   "group": "repair",
+   "pr": 11132,
+   "time": 1780076781,
+   "title": "test(sdk): fix Windows CI test failures (#11132)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b87f61f9e4ef8191db88cdfa382d5ab6c7895a74",
+     "pr": 11125,
+     "hours_before": 18.1,
+     "title": "fix(cli): stabilize core tests on Windows (#11125)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c39a74048a96c42ed467a937b63afc3c2f3ab4e4",
+   "group": "repair",
+   "pr": 4270,
+   "time": 1750206329,
+   "title": "Fix windows build (#4270)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "97838fe349c970877924f3975629c54f6e90dadd",
+     "pr": 4259,
+     "hours_before": 26.2,
+     "title": "Generate promise-based TS clients with nice-grpc. (#4259)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d6935623f9e2660ab7b3700176f4e16ab4ee191d",
+   "group": "repair",
+   "pr": 5675,
+   "time": 1755599464,
+   "title": "fix: enable auto-formatting in postprotos script to prevent build failures (#5675)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d75a311f4b1c8d557dc98b7d1ad1653bc6f615e",
+     "pr": 5423,
+     "hours_before": 13.9,
+     "title": "dev: migrate to Biome for linting/formatting (#5423)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "8fb7b94297db3c88b6724f3928809c65aae72b2f",
+   "group": "revert",
+   "pr": 9292,
+   "time": 1770965647,
+   "title": "Revert \"Jose/thinking and flicker fix (#9148)\" (#9292)",
+   "files": 24,
+   "target": "d8397c71b2b1aa6a90b69c4dd13064e76717261e",
+   "same_files": [
+    {
+     "sha": "d8397c71b2b1aa6a90b69c4dd13064e76717261e",
+     "pr": 9148,
+     "hours_before": 0.4,
+     "title": "Jose/thinking and flicker fix (#9148)"
+    },
+    {
+     "sha": "3ea393a5e9adbf0569da7ca4c87b6f894322abe6",
+     "pr": 9272,
+     "hours_before": 8.5,
+     "title": "fix: openai native provider token usage mapping (#9272)"
+    },
+    {
+     "sha": "ff36cbcb87a0ac0896892a5944112af0258e7ee5",
+     "pr": 9270,
+     "hours_before": 12.9,
+     "title": "feat: implement response chaining for Responses API (#9270)"
+    },
+    {
+     "sha": "8133babf41680a328514ffdb15d6514aa95c2e93",
+     "pr": 9266,
+     "hours_before": 19.1,
+     "title": "fix(chat): keep focus chain placeholder visible to prevent layout jump (#9266)"
+    },
+    {
+     "sha": "d3918dd7dfbc4d353b60f52b80e57d3eb7be0231",
+     "pr": 9262,
+     "hours_before": 24.3,
+     "title": "fix(task): canonicalize attempt_completion result parameter (#9262)"
+    },
+    {
+     "sha": "0e524ffc3ab285fe327c89e51fc23d35df9e07cf",
+     "pr": 9254,
+     "hours_before": 32.8,
+     "title": "feat(zai): add glm-5 pricing and make it default (#9254)"
+    },
+    {
+     "sha": "12603d4be10d1af108c9a7b6b4c94ce2e6b73fd3",
+     "pr": 9208,
+     "hours_before": 44.6,
+     "title": "feat: replace legacy CLI subagents with native use_subagents tool (#9208)"
+    },
+    {
+     "sha": "b514f18e4f22d54e6f81806cd08b2683b3057a8a",
+     "pr": 9235,
+     "hours_before": 47.2,
+     "title": "fix(task): prevent duplicate streamed text rows after completion (#9235)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "bdb216c110ed934ea7c3f47d56b19c2b32e34d93",
+   "group": "revert",
+   "pr": 12407,
+   "time": 1784653378,
+   "title": "Revert \"docs: add Kimi K3 to ClinePass documentation (#12380)\" (#12407)",
+   "files": 1,
+   "target": "cc29955c2d82773e8d12b63e0bd32fdd0db88d07",
+   "same_files": [
+    {
+     "sha": "cc29955c2d82773e8d12b63e0bd32fdd0db88d07",
+     "pr": 12380,
+     "hours_before": 24.7,
+     "title": "docs: add Kimi K3 to ClinePass documentation (#12380)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "eef04542d24ce23748c34b3085167c8ba313cbc6",
+   "group": "revert",
+   "pr": null,
+   "time": 1740710437,
+   "title": "Revert package-lock",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a229b8ce9d8095254daed9684e689adaf7fe87f9",
+     "pr": 1885,
+     "hours_before": 20.2,
+     "title": "feat(vertex): Add prompt caching support for Claude on Vertex AI (#1885)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9c8254cf9251f2f497e0512afad01d46e2cba253",
+   "group": "revert",
+   "pr": null,
+   "time": 1739248181,
+   "title": "Revert context progress bar removal",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fce7f1bea3ad95a12e0e2b8a45c53a2d938cf87c",
+     "pr": null,
+     "hours_before": 41.4,
+     "title": "Use more visual checkpoints tracking"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "852f307268720f76108f9ce809eecfcf4d418ba2",
+   "group": "revert",
+   "pr": 7909,
+   "time": 1764877090,
+   "title": "Revert \"feat(prompt): add command output limiting guidance to capabilities (#…\" (#7909)",
+   "files": 43,
+   "target": "7a523fbaf65561fde9252ac387bd92ca0d01357a",
+   "same_files": [
+    {
+     "sha": "7a523fbaf65561fde9252ac387bd92ca0d01357a",
+     "pr": 7884,
+     "hours_before": 14.5,
+     "title": "feat(prompt): add command output limiting guidance to capabilities (#7884)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f3344b8d2be2897ff3575414edcea9fec619cbd7",
+   "group": "revert",
+   "pr": null,
+   "time": 1737933864,
+   "title": "Revert \"Remove CODEOWNERS\"",
+   "files": 1,
+   "target": "c1f188ff5b6f55adad7de27ea69bd7c193fbc31a",
+   "same_files": [
+    {
+     "sha": "c1f188ff5b6f55adad7de27ea69bd7c193fbc31a",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "Remove CODEOWNERS"
+    },
+    {
+     "sha": "cc360baf0925c9f4b0878ce61f8c212ee8861e18",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "Move CODEOWNERS"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fea8313695f72e8566bc1120f1402240af245f93",
+   "group": "revert",
+   "pr": 6323,
+   "time": 1758235441,
+   "title": "Revert \"fix: configure HeroUI setup (#6279)\" (#6323)",
+   "files": 7,
+   "target": "5c2d93617f43b160eb81597edefa90861d38973e",
+   "same_files": [
+    {
+     "sha": "5c2d93617f43b160eb81597edefa90861d38973e",
+     "pr": 6279,
+     "hours_before": 25.1,
+     "title": "fix: configure HeroUI setup (#6279)"
+    },
+    {
+     "sha": "e8ba3c34fb980b119bdebd41b614f1c0eba9108d",
+     "pr": 6256,
+     "hours_before": 46.3,
+     "title": "feat: add Storybook configuration (#6256)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6da887754c9247d99c2921181fcf9c3f21a56b46",
+   "group": "revert",
+   "pr": null,
+   "time": 1738138536,
+   "title": "Revert \"chore: add changesets\"",
+   "files": 4,
+   "target": "cb3e278695c5985f9d4689abb1fcb534ded33913",
+   "same_files": [
+    {
+     "sha": "cb3e278695c5985f9d4689abb1fcb534ded33913",
+     "pr": null,
+     "hours_before": 2.6,
+     "title": "chore: add changesets"
+    },
+    {
+     "sha": "142029b09f85f42b7472139276b402d2867706e5",
+     "pr": 1521,
+     "hours_before": 9.7,
+     "title": "Chore: Add OVSX to the pre-release"
+    },
+    {
+     "sha": "e8c649a21562172ce98b9ce803af684a96009746",
+     "pr": null,
+     "hours_before": 28.7,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "bb967128b825aa478be350cb0a67a58dac47ea7c",
+     "pr": null,
+     "hours_before": 29.0,
+     "title": "Fix copy for mcp settings"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "14ed98ae8729a17a2675e94383de3e06db8560a1",
+   "group": "revert",
+   "pr": 4446,
+   "time": 1750873050,
+   "title": "Revert \"simplify is (#4404)\" (#4446)",
+   "files": 1,
+   "target": "1dd164f482de4c167c86a38293b54c080c0c7d92",
+   "same_files": [
+    {
+     "sha": "1dd164f482de4c167c86a38293b54c080c0c7d92",
+     "pr": 4404,
+     "hours_before": 40.1,
+     "title": "simplify is (#4404)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e0b90b2ea552a2b53ffd3bb4677aea17a01c6d64",
+   "group": "revert",
+   "pr": null,
+   "time": 1736455583,
+   "title": "Revert \"Fix the chat context menu removing UTF8 characters causing pure UTF8 character filenames not to display in the menu (#1145)\"",
+   "files": 3,
+   "target": "1f2acc519bc71bd8f38f4df87af0e07876cba0f6",
+   "same_files": [
+    {
+     "sha": "1f2acc519bc71bd8f38f4df87af0e07876cba0f6",
+     "pr": 1145,
+     "hours_before": 42.7,
+     "title": "Fix the chat context menu removing UTF8 characters causing pure UTF8 character filenames not to display in the menu (#1145)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ad1e35a4252a469ff0cf9ff6072fd4f59cd0dd67",
+   "group": "revert",
+   "pr": 8922,
+   "time": 1769634568,
+   "title": "Revert \"chore: extract storage migrations to extension layer (#8843)\" (#8922)",
+   "files": 2,
+   "target": "2e2239b13856560d03c0efb5172df8cbf4c54817",
+   "same_files": [
+    {
+     "sha": "2e2239b13856560d03c0efb5172df8cbf4c54817",
+     "pr": 8843,
+     "hours_before": 2.2,
+     "title": "chore: extract storage migrations to extension layer (#8843)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "34e52757fffc5adce2f8a2e2a4f08ad9cca308c6",
+   "group": "revert",
+   "pr": 5768,
+   "time": 1755928334,
+   "title": "Revert \"Build package per commit (#4570)\" (#5768)",
+   "files": 3,
+   "target": "fe8ab85e1a6d647d3a196f8245d279e28364c041",
+   "same_files": [
+    {
+     "sha": "55b1b4c1255aed454391c1cbe8e223263b8e1dc9",
+     "pr": 5759,
+     "hours_before": 5.5,
+     "title": "v3.26.3 Release Notes (#5759)"
+    },
+    {
+     "sha": "fe8ab85e1a6d647d3a196f8245d279e28364c041",
+     "pr": 4570,
+     "hours_before": 5.7,
+     "title": "Build package per commit (#4570)"
+    },
+    {
+     "sha": "7640ae11ec315ed3ba6729b78ecdeaa311da9f94",
+     "pr": 5736,
+     "hours_before": 30.4,
+     "title": "v3.26.2 Release Notes (#5736)"
+    },
+    {
+     "sha": "b45168f6a39003f281a99ed53eb3d7ca26f678cf",
+     "pr": 5711,
+     "hours_before": 36.6,
+     "title": "Scenario Test Workflow (#5711)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "131b24502377bbe598658bcfe5ea5b971d9e2820",
+   "group": "revert",
+   "pr": null,
+   "time": 1740449391,
+   "title": "Revert \"Anthropic: Bump it up! (#1938)\"",
+   "files": 10,
+   "target": "c2809491b45f1be3fdca1f9003e51ebc634b9770",
+   "same_files": [
+    {
+     "sha": "c2809491b45f1be3fdca1f9003e51ebc634b9770",
+     "pr": 1938,
+     "hours_before": 1.1,
+     "title": "Anthropic: Bump it up! (#1938)"
+    },
+    {
+     "sha": "a2749782ff7b7527e3824245c04cd9bbc0607114",
+     "pr": null,
+     "hours_before": 7.0,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "1127e2a33c2fa04c52fdb512020bed0d047cdcfb",
+     "pr": null,
+     "hours_before": 7.0,
+     "title": "Add Claude 3.7 Sonnet"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f14542d61f0ac4be5ebb2cbe7f3634679e2e2588",
+   "group": "revert",
+   "pr": null,
+   "time": 1740449639,
+   "title": "Revert \"Everyone Gets a Timeout (#1889)\"",
+   "files": 8,
+   "target": "87670a37b89dcd39d9ece7e3fc59a3abfbece1d2",
+   "same_files": [
+    {
+     "sha": "87670a37b89dcd39d9ece7e3fc59a3abfbece1d2",
+     "pr": 1889,
+     "hours_before": 4.3,
+     "title": "Everyone Gets a Timeout (#1889)"
+    },
+    {
+     "sha": "0f1240063c52b06ec0ac4d8af0eb029db03f8542",
+     "pr": 1901,
+     "hours_before": 5.6,
+     "title": "MCP Marketplace server installation prompt adjustment (#1901)"
+    },
+    {
+     "sha": "1127e2a33c2fa04c52fdb512020bed0d047cdcfb",
+     "pr": null,
+     "hours_before": 7.1,
+     "title": "Add Claude 3.7 Sonnet"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "12dbf1556bde549d998c11af17e5ff7a36e44eb3",
+   "group": "revert",
+   "pr": 2027,
+   "time": 1740793762,
+   "title": "Revert Policy changes and TOS addition (#2027)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cee959eeec499b256ee08aadcc2a3995016bbb6f",
+     "pr": 2019,
+     "hours_before": 0.7,
+     "title": "Merge dev into main"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b54e2043fe31811a43381ffa7f016f731fa58533",
+   "group": "revert",
+   "pr": null,
+   "time": 1759166791,
+   "title": "Revert \"Add Claude Sonnet 4.5 (#6544)\"",
+   "files": 18,
+   "target": "98e5ccc5479788ab386fc1cabe9998f4a8453491",
+   "same_files": [
+    {
+     "sha": "98e5ccc5479788ab386fc1cabe9998f4a8453491",
+     "pr": 6544,
+     "hours_before": 0.3,
+     "title": "Add Claude Sonnet 4.5 (#6544)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "499c7dfb9f61fe4877c69f4b4941ffd24b66a12d",
+   "group": "revert",
+   "pr": null,
+   "time": 1740830612,
+   "title": "Revert to legacy checkpoint tracking",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f5b6f6e3334d0735586db3c27acca20bb8ce7ab",
+     "pr": null,
+     "hours_before": 2.4,
+     "title": "Fix changelog"
+    },
+    {
+     "sha": "0959438db8b7ca2b65a56d7d93d3530b67204a9f",
+     "pr": null,
+     "hours_before": 2.5,
+     "title": "Add thinking budget slider to OpenRouter"
+    },
+    {
+     "sha": "a838cf9a61890664be89ac060ed1520e7fddc321",
+     "pr": null,
+     "hours_before": 3.1,
+     "title": "Fix changelog"
+    },
+    {
+     "sha": "4e1dab8d4bbe5c845ea40294f35d2fa0b2d670ff",
+     "pr": null,
+     "hours_before": 3.2,
+     "title": "Fix changelog"
+    },
+    {
+     "sha": "93b6c937a5b7ad521b189827948b9aa82c1e6fec",
+     "pr": null,
+     "hours_before": 3.2,
+     "title": "Improve thinking budget slider animation; revert budget when switching plan/act modes"
+    },
+    {
+     "sha": "21d4ec13e1b4bbe40444f0ad8dea4ba35abee886",
+     "pr": null,
+     "hours_before": 5.2,
+     "title": "Fix CHANGELOG"
+    },
+    {
+     "sha": "38e51bcf73554dc4e39b7225e655347b3fd9e600",
+     "pr": null,
+     "hours_before": 5.2,
+     "title": "Update changelog"
+    },
+    {
+     "sha": "682fce458e9db0a701535e44e6516c22b1b395a1",
+     "pr": null,
+     "hours_before": 5.5,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "eaa76512fca1c2dc0331c563620c103e08cb453f",
+     "pr": null,
+     "hours_before": 5.7,
+     "title": "Remove requesty polling; fix deepseek cost calculation changes; fix preferred language parsing"
+    },
+    {
+     "sha": "df7b458229c20e249ad234f589e8ad3a41b25c6a",
+     "pr": 1961,
+     "hours_before": 9.8,
+     "title": "Sonnet, Give Me a Reason (#1961)"
+    },
+    {
+     "sha": "560cefeccad1c15d3050a8eb48829aa99ecf6924",
+     "pr": 2028,
+     "hours_before": 10.1,
+     "title": "Only requesting requesty models if requesty api key is set (#2028)"
+    },
+    {
+     "sha": "cee959eeec499b256ee08aadcc2a3995016bbb6f",
+     "pr": 2019,
+     "hours_before": 10.9,
+     "title": "Merge dev into main"
+    }
+   ],
+   "same_files_total": 13
+  },
+  {
+   "sha": "d422ebbb27ba655973b2f72d809d79390d7beb29",
+   "group": "revert",
+   "pr": 8528,
+   "time": 1768097931,
+   "title": "Revert \"fix: normalize file paths with spaces before extensions from VS Code …\" (#8528)",
+   "files": 1,
+   "target": "362429a317e721a83e160c19ce989177849c7730",
+   "same_files": [
+    {
+     "sha": "362429a317e721a83e160c19ce989177849c7730",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix: normalize file paths with spaces before extensions from VS Code LM API"
+    },
+    {
+     "sha": "66a81a6efaf762a75f17c16721ae500a2517b954",
+     "pr": 8474,
+     "hours_before": 27.3,
+     "title": "remove unused param from pushToolResult (#8474)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9e802b11da9af3ffa51a2893aa7fc826ddc6bcf3",
+   "group": "revert",
+   "pr": null,
+   "time": 1764236705,
+   "title": "Revert \"Add Claude Code GitHub Workflow (#7717)\"",
+   "files": 2,
+   "target": "afb77c5a8d56547061db08ae25198212dff2f9a2",
+   "same_files": [
+    {
+     "sha": "afb77c5a8d56547061db08ae25198212dff2f9a2",
+     "pr": 7717,
+     "hours_before": 5.7,
+     "title": "Add Claude Code GitHub Workflow (#7717)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a3fa8cf7b909078720bea00cfaa7cdcc926b4048",
+   "group": "revert",
+   "pr": null,
+   "time": 1756408096,
+   "title": "Revert \"Modify workflow to publish to release to OVSX\"",
+   "files": 1,
+   "target": "3d5605f5d767991cb3e200a9d2d91d9a3c606946",
+   "same_files": [
+    {
+     "sha": "3d5605f5d767991cb3e200a9d2d91d9a3c606946",
+     "pr": null,
+     "hours_before": 16.5,
+     "title": "Modify workflow to publish to release to OVSX"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a9d5411bf07845b97d93e9a39334b059ef91e0b5",
+   "group": "revert",
+   "pr": null,
+   "time": 1746705438,
+   "title": "Revert \"Update deployer team name (#3377)\"",
+   "files": 1,
+   "target": "96048d5ac530c865f15cec2bd5ffb4872dec77da",
+   "same_files": [
+    {
+     "sha": "16af9125ecf44eaa9c5d4bf3a5106b8c57ab6182",
+     "pr": 3384,
+     "hours_before": 0.1,
+     "title": "Update variable name (#3384)"
+    },
+    {
+     "sha": "20f19917d3e50d3efa1eed56effbba889aa5fa17",
+     "pr": 3380,
+     "hours_before": 6.9,
+     "title": "Add org to team affiliation check (#3380)"
+    },
+    {
+     "sha": "96048d5ac530c865f15cec2bd5ffb4872dec77da",
+     "pr": 3377,
+     "hours_before": 7.3,
+     "title": "Update deployer team name (#3377)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "65a860e75e43b88075eab3d12347587044d20f37",
+   "group": "revert",
+   "pr": null,
+   "time": 1738119045,
+   "title": "Revert localization",
+   "files": 28,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ac53dbb12209e0eb66c0036865273bf4694bc50a",
+     "pr": 1525,
+     "hours_before": 3.4,
+     "title": "Persist provider/model between plan/act mode (#1525)"
+    },
+    {
+     "sha": "d5fc9d7eb2b4aba82156a1d034d2ba4aa8326466",
+     "pr": 1513,
+     "hours_before": 8.3,
+     "title": "un-translate version \"v\" (#1513)"
+    },
+    {
+     "sha": "b181007509282482dfb06960444dfa61dc1acd18",
+     "pr": null,
+     "hours_before": 22.5,
+     "title": "Remove log"
+    },
+    {
+     "sha": "971489990cc310904ad51d6a01c684ae460d63e5",
+     "pr": null,
+     "hours_before": 22.6,
+     "title": "Fix language persistence across sessions; update system prompt for non-english languages"
+    },
+    {
+     "sha": "bb967128b825aa478be350cb0a67a58dac47ea7c",
+     "pr": null,
+     "hours_before": 23.6,
+     "title": "Fix copy for mcp settings"
+    },
+    {
+     "sha": "7380d77ef321979b062ef5b8e831c243a2a4aa59",
+     "pr": null,
+     "hours_before": 25.1,
+     "title": "Revert OpenAI model picker"
+    },
+    {
+     "sha": "57a4f2be0ecdcbfa147139b7a960a500fadc1bf0",
+     "pr": 1497,
+     "hours_before": 25.6,
+     "title": "Add email subscription field to welcome page (#1497)"
+    },
+    {
+     "sha": "e506f48da82f62b73bf58cefd2c8958f47d9f819",
+     "pr": 1495,
+     "hours_before": 26.7,
+     "title": "Uncomment i18n Feature + Add to Welcome Page"
+    },
+    {
+     "sha": "32069f2882ba69249a758104c3c88aa9bda127da",
+     "pr": 1494,
+     "hours_before": 27.1,
+     "title": "Additional i18n-l10n for Welcome/Home/Chat/History + Spanish language translations (#1494)"
+    },
+    {
+     "sha": "cb1fd31e3662ad436c51cd6d9bfabf188bd233bd",
+     "pr": 1489,
+     "hours_before": 31.0,
+     "title": "disable language dropdown until i18n fully integrated (#1489)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "8cc64f5e7e0fe8bcd43357f3e65901e0fbc32e48",
+   "group": "revert",
+   "pr": null,
+   "time": 1744192085,
+   "title": "Revert \"split user text during task resumption (#2699)\"",
+   "files": 2,
+   "target": "fdd04bc94202396b90feb17808b177d838458f04",
+   "same_files": [
+    {
+     "sha": "a4412e801429aeadb9fdcdb2c045f038316f69c8",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Update new task tool component styles"
+    },
+    {
+     "sha": "080a79bd7df825a3d5f813ae537a2851bf58ca5d",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "Remove mcp docs tool"
+    },
+    {
+     "sha": "e37f6e3b88bbde780bf0afafc520651104e2ac46",
+     "pr": 2745,
+     "hours_before": 8.9,
+     "title": "Context in context (#2745)"
+    },
+    {
+     "sha": "4c72bd96ab5bc199b2592d60bf3fc777e2e5ef88",
+     "pr": 2747,
+     "hours_before": 9.5,
+     "title": "New Horizons (#2747)"
+    },
+    {
+     "sha": "fdd04bc94202396b90feb17808b177d838458f04",
+     "pr": 2699,
+     "hours_before": 10.6,
+     "title": "split user text during task resumption (#2699)"
+    },
+    {
+     "sha": "867a69777aa3b3d10962610dc5fbc79fe4fc69c0",
+     "pr": 2731,
+     "hours_before": 16.6,
+     "title": "context management (#2731)"
+    },
+    {
+     "sha": "521258239ae1e17d1e26d570f3a8462fd0966a19",
+     "pr": 2677,
+     "hours_before": 28.5,
+     "title": "ENG-315/Add execute all commands toggle nested under \"safe commands\" (#2677)"
+    },
+    {
+     "sha": "0b95ad3bae8d6492f48e1900982b956119f849bf",
+     "pr": 2703,
+     "hours_before": 28.6,
+     "title": "Add load_mcp_documentation tool (#2703)"
+    },
+    {
+     "sha": "95120bb050be4439996f4ef459c77d5f60489267",
+     "pr": 2423,
+     "hours_before": 28.8,
+     "title": "Remote browser control using devtools protocol (#2423)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "f555b83c7c2726ddd5f0f58413cf6ca36166b528",
+   "group": "revert",
+   "pr": null,
+   "time": 1740812660,
+   "title": "Revert \"Sonnet: Make Separate Thinking Model (#2031)\"",
+   "files": 6,
+   "target": "29c01eb7d30ce0083db6e05fefd94b47ac6efbc1",
+   "same_files": [
+    {
+     "sha": "29c01eb7d30ce0083db6e05fefd94b47ac6efbc1",
+     "pr": 2031,
+     "hours_before": 0.5,
+     "title": "Sonnet: Make Separate Thinking Model (#2031)"
+    },
+    {
+     "sha": "682fce458e9db0a701535e44e6516c22b1b395a1",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "eaa76512fca1c2dc0331c563620c103e08cb453f",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "Remove requesty polling; fix deepseek cost calculation changes; fix preferred language parsing"
+    },
+    {
+     "sha": "df7b458229c20e249ad234f589e8ad3a41b25c6a",
+     "pr": 1961,
+     "hours_before": 4.8,
+     "title": "Sonnet, Give Me a Reason (#1961)"
+    },
+    {
+     "sha": "cee959eeec499b256ee08aadcc2a3995016bbb6f",
+     "pr": 2019,
+     "hours_before": 5.9,
+     "title": "Merge dev into main"
+    },
+    {
+     "sha": "3525592c61a783eb73c2d864ea99d4e49ab0ee3d",
+     "pr": null,
+     "hours_before": 28.2,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "1913b69ca522205603542ac293a9649af72f7f35",
+     "pr": null,
+     "hours_before": 28.3,
+     "title": "Move GPT-4.5"
+    },
+    {
+     "sha": "aa714f28e1be70a602271c2bc436989cb0bb58ad",
+     "pr": null,
+     "hours_before": 28.3,
+     "title": "Add GPT-4.5"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "860f544ab8b72bd0eb3d136ecbb3cf7267fd45af",
+   "group": "revert",
+   "pr": 11608,
+   "time": 1781667224,
+   "title": "Revert \"Make sections expandable and add ClinePass models (#11582)\" (#11608)",
+   "files": 11,
+   "target": "2fd944cb84f5782eaf4c5389320f21d1482e6eda",
+   "same_files": [
+    {
+     "sha": "2fd944cb84f5782eaf4c5389320f21d1482e6eda",
+     "pr": 11582,
+     "hours_before": 1.5,
+     "title": "Make sections expandable and add ClinePass models (#11582)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "64c5e48edbc4067ef73c67835bc5d444c130c102",
+   "group": "revert",
+   "pr": 11684,
+   "time": 1781918849,
+   "title": "Revert \"fix(cli): resolve Cline model display names by just model name (#11668)\" (#11684)",
+   "files": 9,
+   "target": "c497698beb5d25c963b391739b480af1ed761f51",
+   "same_files": [
+    {
+     "sha": "c497698beb5d25c963b391739b480af1ed761f51",
+     "pr": 11668,
+     "hours_before": 6.1,
+     "title": "fix(cli): resolve Cline model display names by just model name (#11668)"
+    },
+    {
+     "sha": "8110cc46d8ab37f29e6f40dc64e7277a3b68257f",
+     "pr": 11590,
+     "hours_before": 32.5,
+     "title": "Add the ClinePass onboarding flow (#11590)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "56a7b53ed92ab7899868085087b0113dd9e2f627",
+   "group": "revert",
+   "pr": 1478,
+   "time": 1737935814,
+   "title": "Revert \"Added more exclusions to checkpoints\" (#1478)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5f3885c625d2228748afd92427dc335676afd9f2",
+     "pr": 1461,
+     "hours_before": 2.9,
+     "title": "Added more exclusions to checkpoints"
+    },
+    {
+     "sha": "4f0e3a6f878908f16bf429cc5869473937e991df",
+     "pr": 1450,
+     "hours_before": 23.3,
+     "title": "Add disable checkpoints setting  (#1450)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5f90018ab5c3e3187a20a8900aacb0c73a6e9464",
+   "group": "revert",
+   "pr": 4677,
+   "time": 1751825130,
+   "title": "Revert \"remove blur (#4664)\" (#4677)",
+   "files": 1,
+   "target": "e84f2ff962f708a68390bc855cf9cd07228a3637",
+   "same_files": [
+    {
+     "sha": "e84f2ff962f708a68390bc855cf9cd07228a3637",
+     "pr": 4664,
+     "hours_before": 12.9,
+     "title": "remove blur (#4664)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4759586a17cb8310a3139440a710dc7759eb8097",
+   "group": "revert",
+   "pr": null,
+   "time": 1741448464,
+   "title": "Revert \"Fix Token Count when API incorrectly returns token count per chunk. (#2145)\"",
+   "files": 1,
+   "target": "ca4fdcf3c4e6462ac7807a362c933d0883a66f56",
+   "same_files": [
+    {
+     "sha": "7eaf1a7cbcf7a5e26ea6321ea822d22f9bd43f40",
+     "pr": null,
+     "hours_before": 10.8,
+     "title": "Modify diff edit error warning and prompt response"
+    },
+    {
+     "sha": "8f938b34aba68e94ecc22f43775ecdc9084122a8",
+     "pr": 2147,
+     "hours_before": 12.2,
+     "title": "Replace branching strategy with one repo per workspace (#2147)"
+    },
+    {
+     "sha": "ca4fdcf3c4e6462ac7807a362c933d0883a66f56",
+     "pr": 2145,
+     "hours_before": 14.2,
+     "title": "Fix Token Count when API incorrectly returns token count per chunk. (#2145)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "53a46c309b1c45363e5d1e953ccd13d0df59c200",
+   "group": "revert",
+   "pr": 12669,
+   "time": 1785280525,
+   "title": "Revert \"Add a built-in cline-settings skill and broaden the legacy resume war…\" (#12669)",
+   "files": 12,
+   "target": "36c78267c6cbbd37398645923643c03cde14fb36",
+   "same_files": [
+    {
+     "sha": "36c78267c6cbbd37398645923643c03cde14fb36",
+     "pr": 12660,
+     "hours_before": 0.1,
+     "title": "Add a built-in cline-settings skill and broaden the legacy resume warning (#12660)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6449c36849ea37096b5e420ed554144f46d9d29a",
+   "group": "revert",
+   "pr": 5898,
+   "time": 1756539336,
+   "title": "Revert \"Adding frequency penalty for gemini models (#5893)\" (#5898)",
+   "files": 2,
+   "target": "10cfd8ba1ecf1bc2ce49d93bd173b9bb502968b9",
+   "same_files": [
+    {
+     "sha": "35f08731f645683eeca8e60aa9599c8702f4b08f",
+     "pr": 5205,
+     "hours_before": 3.6,
+     "title": "fix: Improve Gemini Rate Limit handling (#5205)"
+    },
+    {
+     "sha": "2c866c9265c737ee01ff144c193c772953e4a512",
+     "pr": 5705,
+     "hours_before": 6.1,
+     "title": "Refactor posthog service providers and centralize distinct ID management (#5705)"
+    },
+    {
+     "sha": "10cfd8ba1ecf1bc2ce49d93bd173b9bb502968b9",
+     "pr": 5893,
+     "hours_before": 7.2,
+     "title": "Adding frequency penalty for gemini models (#5893)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8014a05088ab2feac25b229fcc0f3346ccb4a5c8",
+   "group": "revert",
+   "pr": 12799,
+   "time": 1785538683,
+   "title": "Revert \"fix(cli): don't crash when no browser opener binary exists (#12782)\" (#12799)",
+   "files": 12,
+   "target": "c7850423f1160a03442ce1fc5c6fa3b53eb6f486",
+   "same_files": [
+    {
+     "sha": "c7850423f1160a03442ce1fc5c6fa3b53eb6f486",
+     "pr": 12782,
+     "hours_before": 1.5,
+     "title": "fix(cli): don't crash when no browser opener binary exists (#12782)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "19ef843d4fb3534ed603e7340f4fb72aee5ed030",
+   "group": "revert",
+   "pr": 5194,
+   "time": 1753555986,
+   "title": "Revert \"feat: update Gemini models - remove deprecated and add 2.5 Flash-Lite…\" (#5194)",
+   "files": 2,
+   "target": "f6273e066147c945f37c3081f99aad0e46a87e56",
+   "same_files": [
+    {
+     "sha": "f6273e066147c945f37c3081f99aad0e46a87e56",
+     "pr": 4681,
+     "hours_before": 4.1,
+     "title": "feat: update Gemini models - remove deprecated and add 2.5 Flash-Lite (#4681)"
+    },
+    {
+     "sha": "dfbac3eefd9ea88985315d1a46829196ed7b1594",
+     "pr": 5183,
+     "hours_before": 6.1,
+     "title": "Support for Deepseek R1 0528 (#3903) (#5183)"
+    },
+    {
+     "sha": "5da75af6167fe11c1dcc86f73dcf5a678b6815ac",
+     "pr": 5162,
+     "hours_before": 24.6,
+     "title": "Fix Qwen API options inconsistency (#5162)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "80dd10d8152800885be0135c29422177c15aa227",
+   "group": "revert",
+   "pr": 2883,
+   "time": 1744653288,
+   "title": "Revert \"chore: prompt cache up to the third-to-last message in the conversati…\" (#2883)",
+   "files": 3,
+   "target": "359f77c2e3de5c6ac3d5264d6e364022bda0b2ab",
+   "same_files": [
+    {
+     "sha": "359f77c2e3de5c6ac3d5264d6e364022bda0b2ab",
+     "pr": 2847,
+     "hours_before": 1.2,
+     "title": "chore: prompt cache up to the third-to-last message in the conversation history for claude (#2847)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "397e8bda1fff64d7362e080063634cd195ec5655",
+   "group": "revert",
+   "pr": null,
+   "time": 1737853576,
+   "title": "Revert \"add esbuild linux dependancy (#1448)\"",
+   "files": 2,
+   "target": "7752d349479aab0c96a086eb4615578fe2ca8055",
+   "same_files": [
+    {
+     "sha": "7752d349479aab0c96a086eb4615578fe2ca8055",
+     "pr": 1448,
+     "hours_before": 0.4,
+     "title": "add esbuild linux dependancy (#1448)"
+    },
+    {
+     "sha": "67ac1fd339cf53d7f80c4d2c52ead76f948eb854",
+     "pr": 1317,
+     "hours_before": 31.0,
+     "title": "Adding react-i18next (preliminary support for en, de, zh, ja)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "af8b51b18914900ceecaea27f0c143d9f3f01392",
+   "group": "revert",
+   "pr": 8197,
+   "time": 1766099554,
+   "title": "Revert \"fix(hooks): Fix the underlying Windows detection logic [#8703] (#8168)\" (#8197)",
+   "files": 6,
+   "target": "3e6b3f252bd157257ef8270ecfde7ffe718a4a10",
+   "same_files": [
+    {
+     "sha": "3e6b3f252bd157257ef8270ecfde7ffe718a4a10",
+     "pr": 8168,
+     "hours_before": 1.3,
+     "title": "fix(hooks): Fix the underlying Windows detection logic [#8703] (#8168)"
+    },
+    {
+     "sha": "57b72519aeccbb7ccbd20c3994714a0de0c8948b",
+     "pr": 8156,
+     "hours_before": 32.5,
+     "title": "fix(ui): improve model picker and popup modal styling (#8156)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7380d77ef321979b062ef5b8e831c243a2a4aa59",
+   "group": "revert",
+   "pr": null,
+   "time": 1738028771,
+   "title": "Revert OpenAI model picker",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "32069f2882ba69249a758104c3c88aa9bda127da",
+     "pr": 1494,
+     "hours_before": 2.0,
+     "title": "Additional i18n-l10n for Welcome/Home/Chat/History + Spanish language translations (#1494)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57c8b8120dafcae2f400412bea3e102566742917",
+   "group": "revert",
+   "pr": 4905,
+   "time": 1752549499,
+   "title": "Revert \"pass linter errors with read_file (#4159)\" (#4905)",
+   "files": 2,
+   "target": "5e2b199377f1aca26ca4d6e5490e094265b1c205",
+   "same_files": [
+    {
+     "sha": "5e2b199377f1aca26ca4d6e5490e094265b1c205",
+     "pr": 4159,
+     "hours_before": 3.5,
+     "title": "pass linter errors with read_file (#4159)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "67bab94911d238b1b8c386fbfc8e3ce17cf697de",
+   "group": "revert",
+   "pr": 5359,
+   "time": 1754350204,
+   "title": "Revert \"Add getCallUri to the HostProvider (#5322)\" (#5359)",
+   "files": 7,
+   "target": "b8227c19c3604ffb4f7e9442f3c0ee0f99244ffc",
+   "same_files": [
+    {
+     "sha": "b8227c19c3604ffb4f7e9442f3c0ee0f99244ffc",
+     "pr": 5322,
+     "hours_before": 0.4,
+     "title": "Add getCallUri to the HostProvider (#5322)"
+    },
+    {
+     "sha": "ef4d11df19d61c2e3b71619d4d7c9a9569f46156",
+     "pr": 5317,
+     "hours_before": 23.9,
+     "title": "fix: circular dependency that affect the github workflow Tests / test (pull_request) (#5317)"
+    },
+    {
+     "sha": "07ab6b19b8b212a66b7bf29eb94981bc2f99aa6b",
+     "pr": 5325,
+     "hours_before": 24.2,
+     "title": "check auth after initialize cacheservice (#5325)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9b6b1c376c58eaab185b1753232c3c3155ae5793",
+   "group": "revert",
+   "pr": 6441,
+   "time": 1758750630,
+   "title": "Revert focus chain design changes (#6441)",
+   "files": 1,
+   "target": "e5e26f45faf0a8ca220b5823f75dee64196e5eef",
+   "same_files": [
+    {
+     "sha": "e5e26f45faf0a8ca220b5823f75dee64196e5eef",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "Decrease focus chain height"
+    },
+    {
+     "sha": "b794583b7a60bd132eb4e18e9c8e5fd0efe4be8f",
+     "pr": 6437,
+     "hours_before": 1.1,
+     "title": "Update colors and width of focus chain (#6437)"
+    },
+    {
+     "sha": "011b19225ea4ee848481fdd1b3764ddcdf93cd98",
+     "pr": 6415,
+     "hours_before": 12.7,
+     "title": "Update task header and focus chain UI design (#6415)"
+    },
+    {
+     "sha": "b3aee3857c930f43030c50c64d070b14913c6161",
+     "pr": 6049,
+     "hours_before": 29.5,
+     "title": "feat: new Task Header UI with configurable auto condense threshold (#6049)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "c606894cb14dd4ce5b76e26fa8625edecad25548",
+   "group": "revert",
+   "pr": 15058,
+   "time": 1791901892,
+   "title": "Revert \"fix(vscode): preserve attachments in pending question responses (#14986)\" (#15058)",
+   "files": 20,
+   "target": "f8997dac23aa4b190a14847ed567f65c3c0d2998",
+   "same_files": [
+    {
+     "sha": "f8997dac23aa4b190a14847ed567f65c3c0d2998",
+     "pr": 14986,
+     "hours_before": 1.4,
+     "title": "fix(vscode): preserve attachments in pending question responses (#14986)"
+    },
+    {
+     "sha": "12a4c6bfe263bcbd25f5ac56de6481e759ea2522",
+     "pr": 14957,
+     "hours_before": 9.0,
+     "title": "feat(core): load plugins in the hub process and surface plugin errors (#14957)"
+    },
+    {
+     "sha": "d3c82673ed585361a928307f911f2ddead1d0f46",
+     "pr": 14716,
+     "hours_before": 15.4,
+     "title": "feat(sdk): allow host-authenticated Composio requests (#14716)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "359dac9f20052116210a2037d37a49e7ebdeee22",
+   "group": "revert",
+   "pr": null,
+   "time": 1741494543,
+   "title": "Revert version change",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "867f36dabe91d07a5998d61ef37e070f08df51aa",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "Update changelog"
+    },
+    {
+     "sha": "d92292e405fe28f78c7e597ce4f70bbe6c62c3a1",
+     "pr": null,
+     "hours_before": 2.9,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "daf88ba19e60b1f000d6364a1be335b92ca7398e",
+     "pr": null,
+     "hours_before": 12.8,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "9fa8a7a7a8437a5b7e636ebb50980f0e2dd1bb34",
+     "pr": null,
+     "hours_before": 23.3,
+     "title": "Prepare for release"
+    },
+    {
+     "sha": "60cd10eec69926e1a452b7493d02fe192ca4bf43",
+     "pr": 2148,
+     "hours_before": 24.2,
+     "title": "Bump axios from 1.7.4 to 1.8.2 in the npm_and_yarn group (#2148)"
+    },
+    {
+     "sha": "209d0830c6f0d39237a51dba2069d1bd6f0a8b40",
+     "pr": null,
+     "hours_before": 24.9,
+     "title": "Prepare for release"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "efd28b3eebb33d21a15330ae3817a9b150f1683d",
+   "group": "revert",
+   "pr": 2422,
+   "time": 1742877403,
+   "title": "Revert \"ContextManager Tests (#2415)\" (#2422)",
+   "files": 1,
+   "target": "19c4439877d31563ae65ef4d3bd24d4b3cf912bc",
+   "same_files": [
+    {
+     "sha": "19c4439877d31563ae65ef4d3bd24d4b3cf912bc",
+     "pr": 2415,
+     "hours_before": 4.6,
+     "title": "ContextManager Tests (#2415)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0cd2e695512e27e11d5365509e2cecbc563ec252",
+   "group": "revert",
+   "pr": null,
+   "time": 1742688936,
+   "title": "Revert \"Revert \"Fix bug where OpenRouter/Cline providers generation endpoint failed (#2262)\"\"",
+   "files": 5,
+   "target": "2ca4738b59a5a3c4c0b5b5e38b9adfb2ec1e0ce4",
+   "same_files": [
+    {
+     "sha": "4b19010d56fd2e3d9784ed1c2d4f20a38c3d5ab1",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"Use OpenRouter's new usage flag for more reliable pricing responses\""
+    },
+    {
+     "sha": "a29689dfd35ba5594086b133b10640a9d2073332",
+     "pr": null,
+     "hours_before": 2.6,
+     "title": "Use OpenRouter's new usage flag for more reliable pricing responses"
+    },
+    {
+     "sha": "2ca4738b59a5a3c4c0b5b5e38b9adfb2ec1e0ce4",
+     "pr": null,
+     "hours_before": 2.6,
+     "title": "Revert \"Fix bug where OpenRouter/Cline providers generation endpoint failed (#2262)\""
+    },
+    {
+     "sha": "4919424fafb6f5bd59d84875ec2e3a393a87c4be",
+     "pr": 2375,
+     "hours_before": 21.2,
+     "title": "Handle Openrouter Input Too Large (#2375)"
+    },
+    {
+     "sha": "935a68fedcce5209306519093152e90b52727f3a",
+     "pr": null,
+     "hours_before": 26.6,
+     "title": "Add provider sorting option to openrouter/cline"
+    },
+    {
+     "sha": "5c78f64978f1eb03b84febfcde06f9b4964d17a1",
+     "pr": null,
+     "hours_before": 27.9,
+     "title": "Revert \"[cline.ts] Refactor out ensureTaskDirectoryExists [1/8] (#2356)\""
+    },
+    {
+     "sha": "0f7c0205b615b4d886d1bd30cb889fb6aba92a3f",
+     "pr": 2198,
+     "hours_before": 46.9,
+     "title": "LLM Observability (#2198)"
+    },
+    {
+     "sha": "af0cd9bdff3903d36829b569217cdd5fe958e5bd",
+     "pr": 2356,
+     "hours_before": 47.1,
+     "title": "[cline.ts] Refactor out ensureTaskDirectoryExists [1/8] (#2356)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "a28465151f616624f150e504f5cb4f3c5feac9ae",
+   "group": "revert",
+   "pr": 7412,
+   "time": 1762894398,
+   "title": "Revert \"feat: migrate terminal execution mode default to background\" (#7412)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f1967bc3a1cbb74ac0a0ee39ae1f06732c0e4fe2",
+     "pr": 7376,
+     "hours_before": 0.3,
+     "title": "feat: Add OAuth 2.1 authentication support for remote MCP servers (#7376)"
+    },
+    {
+     "sha": "cc258339638524764cbf57ccf0bc0cadf286e633",
+     "pr": 7141,
+     "hours_before": 2.2,
+     "title": "Add Nous Research provider (#7141)"
+    },
+    {
+     "sha": "121066f93884129a8613a66a832266ce7230eab9",
+     "pr": 7368,
+     "hours_before": 22.8,
+     "title": "feat: migrate terminal execution mode default to background (#7368)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f873a515218957e037eaeefcb08f3a43367b1ebc",
+   "group": "revert",
+   "pr": null,
+   "time": 1735323872,
+   "title": "Revert to using batched file watcher to fix crash when many files would be created at once",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "164d5eac7b8d6a6e73cb43968af03fe0427e51ca",
+     "pr": null,
+     "hours_before": 39.5,
+     "title": "Remove onDidChange listener"
+    },
+    {
+     "sha": "2b5ffa149330b96d1a54c3f92aca52c056f4da87",
+     "pr": null,
+     "hours_before": 39.6,
+     "title": "Remove comments"
+    },
+    {
+     "sha": "5b1c68337da1ae7fd39dd5c28fc2703e84ed41d4",
+     "pr": null,
+     "hours_before": 39.6,
+     "title": "Fix formatting"
+    },
+    {
+     "sha": "f87b70f5bac3d260da00adfe5783814f06b0a18e",
+     "pr": 1012,
+     "hours_before": 41.8,
+     "title": "Use createFileSystemWatcher to more reliably watch for file system changes (#1012)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "5c78f64978f1eb03b84febfcde06f9b4964d17a1",
+   "group": "revert",
+   "pr": null,
+   "time": 1742588462,
+   "title": "Revert \"[cline.ts] Refactor out ensureTaskDirectoryExists [1/8] (#2356)\"",
+   "files": 3,
+   "target": "af0cd9bdff3903d36829b569217cdd5fe958e5bd",
+   "same_files": [
+    {
+     "sha": "0f7c0205b615b4d886d1bd30cb889fb6aba92a3f",
+     "pr": 2198,
+     "hours_before": 19.0,
+     "title": "LLM Observability (#2198)"
+    },
+    {
+     "sha": "af0cd9bdff3903d36829b569217cdd5fe958e5bd",
+     "pr": 2356,
+     "hours_before": 19.2,
+     "title": "[cline.ts] Refactor out ensureTaskDirectoryExists [1/8] (#2356)"
+    },
+    {
+     "sha": "58305dd6b3d1be0ce3f53c2a50a8659655b4c338",
+     "pr": 2353,
+     "hours_before": 25.3,
+     "title": "move global file names to constants (#2353)"
+    },
+    {
+     "sha": "88c33ee96d502c28cdc137a429e1d97f8ca9b824",
+     "pr": 2337,
+     "hours_before": 34.5,
+     "title": "encapsulate ContextManager (#2337)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ed3107f9ec4a62978b931429e3d2884df0365f0d",
+   "group": "revert",
+   "pr": 12185,
+   "time": 1783564356,
+   "title": "Revert \"docs: add Cline free models page (#12183)\" (#12185)",
+   "files": 2,
+   "target": "6bce48aad46c6540a473617e9c052c6dd1cd6b6d",
+   "same_files": [
+    {
+     "sha": "6bce48aad46c6540a473617e9c052c6dd1cd6b6d",
+     "pr": 12183,
+     "hours_before": 0.2,
+     "title": "docs: add Cline free models page (#12183)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "974f698e54a5e4d3787d85b84e1c85c63783dbdc",
+   "group": "revert",
+   "pr": 2341,
+   "time": 1742440327,
+   "title": "Revert \"Added option for skipping diff animation. Useful when diff animation …\" (#2341)",
+   "files": 5,
+   "target": "12f16a47e3548c00909f9758eeb6527971dfb196",
+   "same_files": [
+    {
+     "sha": "12f16a47e3548c00909f9758eeb6527971dfb196",
+     "pr": 1765,
+     "hours_before": 3.6,
+     "title": "Added option for skipping diff animation. Useful when diff animation … (#1765)"
+    },
+    {
+     "sha": "1c491bf719293ed1db8a138637a2c81e3e0ba2ed",
+     "pr": null,
+     "hours_before": 47.1,
+     "title": "Prepare for release"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "67f4caf2fef6bf7fc266fffaa10deeac2e2d2efa",
+   "group": "revert",
+   "pr": 3760,
+   "time": 1747967652,
+   "title": "Revert package version to 3.17.2 in package.json (#3760)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9b248ad6c2e912d7f5cc3838d51c62b42dded001",
+     "pr": 3758,
+     "hours_before": 0.1,
+     "title": "Update package version (#3758)"
+    },
+    {
+     "sha": "cdf368c21c2a1960cd8cfec60e7ac3394367ffaa",
+     "pr": null,
+     "hours_before": 3.9,
+     "title": "v3.17.2 Release Notes"
+    },
+    {
+     "sha": "a718cc950efc165c9d7f841fa8c151da2e291159",
+     "pr": null,
+     "hours_before": 4.2,
+     "title": "v3.17.1 Release Notes"
+    },
+    {
+     "sha": "cea93d9e98734b8b0fdd96e40e09f49fb38eee59",
+     "pr": 3738,
+     "hours_before": 6.6,
+     "title": "Update package script (#3738)"
+    },
+    {
+     "sha": "a22fc10a722ecd0ec95a9856c6f0774e5263dde6",
+     "pr": null,
+     "hours_before": 8.5,
+     "title": "v3.17.0 Release Notes"
+    },
+    {
+     "sha": "efb6ae1529cdfd01bd1320af21e07c28f94066e5",
+     "pr": 3712,
+     "hours_before": 19.9,
+     "title": "Changing Title wording for cline extension (#3712)"
+    },
+    {
+     "sha": "cd927ae279a84bb2c33a3ba3e2b358c7720c1352",
+     "pr": 3661,
+     "hours_before": 28.9,
+     "title": "gitignore protobuf generated files & git rm (#3661)"
+    },
+    {
+     "sha": "e2da226c10959f63f021f7a82d168234cb53d1bd",
+     "pr": null,
+     "hours_before": 30.1,
+     "title": "v3.16.3 Release Notes"
+    },
+    {
+     "sha": "8356e058c1c2efcb0c8ec13bec624bed55b1f155",
+     "pr": 3413,
+     "hours_before": 33.3,
+     "title": "feat: support streameable http transport (#3413)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "1c9da770a84e28aec1f1c18f15bf878a689079b0",
+   "group": "revert",
+   "pr": null,
+   "time": 1740449733,
+   "title": "Revert \"Temporarily revert default openrouter model until API is fixed\"",
+   "files": 1,
+   "target": "45b13dd775ad31e8a20b601a1d1ee518b28e76ac",
+   "same_files": [
+    {
+     "sha": "45b13dd775ad31e8a20b601a1d1ee518b28e76ac",
+     "pr": null,
+     "hours_before": 7.0,
+     "title": "Temporarily revert default openrouter model until API is fixed"
+    },
+    {
+     "sha": "1127e2a33c2fa04c52fdb512020bed0d047cdcfb",
+     "pr": null,
+     "hours_before": 7.1,
+     "title": "Add Claude 3.7 Sonnet"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b218b25e0b83619570fc31d8ca6a52da0b1ab294",
+   "group": "revert",
+   "pr": null,
+   "time": 1766956697,
+   "title": "Revert \"feat: add stale PR detection to PR review workflow\"",
+   "files": 1,
+   "target": "bf27aa53efe312b727f4ca17765c368677981f74",
+   "same_files": [
+    {
+     "sha": "bf27aa53efe312b727f4ca17765c368677981f74",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "feat: add stale PR detection to PR review workflow"
+    },
+    {
+     "sha": "4644a7159a60c546fa2b0e583a9091d5e3f85a53",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "feat: add For Maintainers section to PR review workflow"
+    },
+    {
+     "sha": "63c63f38f58570072c44dd4d0199595f15ae324b",
+     "pr": null,
+     "hours_before": 1.3,
+     "title": "fix: skip draft PRs, trigger on ready_for_review"
+    },
+    {
+     "sha": "f1d8ca423daa453d6fb5fe136ebaa0226d97e1c0",
+     "pr": null,
+     "hours_before": 2.5,
+     "title": "fix: make PR review one-time response with comprehensive explanation"
+    },
+    {
+     "sha": "16b8ce7e4408d7214e7ada0fad19bbc25f989747",
+     "pr": null,
+     "hours_before": 3.1,
+     "title": "fix: make review comment freeform with warm intro, remove Claude branding"
+    },
+    {
+     "sha": "0bbb4299bac5dcae4d2bca625e8799ae31be0a6f",
+     "pr": null,
+     "hours_before": 3.4,
+     "title": "fix: only auto-run PR review on opened, manual re-runs for updates"
+    },
+    {
+     "sha": "197b17b3bd4eb85984a069d838a14f4e9fdbb77e",
+     "pr": null,
+     "hours_before": 3.6,
+     "title": "fix: simplify PR review contributing guidelines checks"
+    },
+    {
+     "sha": "591b8405318b758537a0e6938fb13009c66c91f1",
+     "pr": null,
+     "hours_before": 3.7,
+     "title": "feat: add automated PR review workflow"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "4b19010d56fd2e3d9784ed1c2d4f20a38c3d5ab1",
+   "group": "revert",
+   "pr": null,
+   "time": 1742688926,
+   "title": "Revert \"Use OpenRouter's new usage flag for more reliable pricing responses\"",
+   "files": 3,
+   "target": "a29689dfd35ba5594086b133b10640a9d2073332",
+   "same_files": [
+    {
+     "sha": "a29689dfd35ba5594086b133b10640a9d2073332",
+     "pr": null,
+     "hours_before": 2.6,
+     "title": "Use OpenRouter's new usage flag for more reliable pricing responses"
+    },
+    {
+     "sha": "2ca4738b59a5a3c4c0b5b5e38b9adfb2ec1e0ce4",
+     "pr": null,
+     "hours_before": 2.6,
+     "title": "Revert \"Fix bug where OpenRouter/Cline providers generation endpoint failed (#2262)\""
+    },
+    {
+     "sha": "935a68fedcce5209306519093152e90b52727f3a",
+     "pr": null,
+     "hours_before": 26.6,
+     "title": "Add provider sorting option to openrouter/cline"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6712d43c69f4590204cdff10a93bb7abb83ad05c",
+   "group": "revert",
+   "pr": 12950,
+   "time": 1785903093,
+   "title": "Revert \"fix(llms): flatten top-level tool schema unions before sending to pro…\" (#12950)",
+   "files": 2,
+   "target": "21edad82a6279a782b94db564a3762ca019bdc1a",
+   "same_files": [
+    {
+     "sha": "21edad82a6279a782b94db564a3762ca019bdc1a",
+     "pr": 12948,
+     "hours_before": 0.2,
+     "title": "fix(llms): flatten top-level tool schema unions before sending to providers (#12948)"
+    },
+    {
+     "sha": "d1462cf919244bdf885d96abb13f0575fe969848",
+     "pr": 12927,
+     "hours_before": 0.6,
+     "title": "fix(llms): retry empty model turns on all providers, not just Ollama (#12927)"
+    },
+    {
+     "sha": "9b5dcc640528f78d9cac71b566eb52542a83ba45",
+     "pr": 12928,
+     "hours_before": 1.2,
+     "title": "Fix Bedrock prompt caching: emit Converse cachePoint markers instead of anthropic cache_control (#12928)"
+    },
+    {
+     "sha": "64993e78d5623920e1fb549fb20b6d15ed9b710a",
+     "pr": 12903,
+     "hours_before": 3.6,
+     "title": "fix(llms): substitute image content for models without image support (#12903)"
+    },
+    {
+     "sha": "1ae2f71a0ff38efbf3216a20d1c59e93f6480cdf",
+     "pr": 12931,
+     "hours_before": 4.8,
+     "title": "fix(telemetry): dedupe sdk.error across layers and rate-limit repeated failures (#12931)"
+    },
+    {
+     "sha": "8f0ff70215a4d8d8c69851621ef6cf38416ed8f8",
+     "pr": 12891,
+     "hours_before": 28.0,
+     "title": "chore(llms): upgrade to AI SDK 7 (#12891)"
+    },
+    {
+     "sha": "cdcaa744223465a9bf5beb4d5b5a5316d4a4ea65",
+     "pr": 12804,
+     "hours_before": 45.1,
+     "title": "feat(sdk): detect and recover from context-window overflow errors (#12804)"
+    }
+   ],
+   "same_files_total": 7
+  }
+ ]
+}

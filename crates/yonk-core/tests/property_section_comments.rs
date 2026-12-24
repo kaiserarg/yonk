@@ -287,6 +287,42 @@ fn cases() -> impl Strategy<Value = Case> {
     })
 }
 
+/// Cases around two adjacent comments with the same first line: ours adds a
+/// definition between them, theirs adds one before both and deletes or edits
+/// a definition after them, and each side may do one thing more. Myers often
+/// pairs the first comment with the second and puts ours' addition above
+/// both, a clean merge only the histogram check in `contested_line_report`
+/// (`merge.rs`) stops. [`cases`] gets there about once in 2000 cases.
+fn twin_comments() -> impl Strategy<Value = Case> {
+    let defs = || prop::collection::vec(any::<bool>(), 1..3);
+    let base = (defs(), 0..TITLES.len(), any::<[bool; 2]>(), defs());
+    let extra = || prop::option::of(op());
+    let kinds = any::<[bool; 2]>();
+    let ops = (kinds, 0usize..2, any::<bool>(), extra(), extra());
+    (any::<bool>(), base, ops).prop_map(|(import, base, ops)| {
+        let (before, title, two, after) = base;
+        let ([o, t], at, delete, more_ours, more_theirs) = ops;
+        let def = |(n, constant): (usize, &bool)| Item::def(&format!("b{n}"), *constant);
+        let mut base: Vec<_> = before.iter().chain(&after).enumerate().map(def).collect();
+        let twins = [("c0", two[0]), ("c1", two[1])].map(|(id, two)| Item::comment(id, title, two));
+        base.splice(before.len()..before.len(), twins);
+        let below = before.len() + 2 + at % after.len();
+        let change = if delete { Op::Delete(below) } else { Op::Edit(below) };
+        let ours: Vec<_> = [Op::Beside(0, true, o)].into_iter().chain(more_ours).collect();
+        let theirs = [Op::Beside(0, false, t), change];
+        let theirs: Vec<_> = theirs.into_iter().chain(more_theirs).collect();
+        let sides = [
+            Side::apply(&base, &ours, 'o', false),
+            Side::apply(&base, &theirs, 't', false),
+        ];
+        Case {
+            import,
+            base,
+            sides,
+        }
+    })
+}
+
 /// Whether `side` purely deleted base comment `at`: it sits between two
 /// definitions that are unchanged and now adjacent (`comments::stable`).
 fn pure_delete(base: &[Item], side: &Side, at: usize) -> bool {
@@ -591,11 +627,151 @@ fn moved_across(base: &[Item], side: &Side, id: &str) -> bool {
             })
 }
 
+/// A file whose definitions differ in nothing but their name, so the matcher
+/// pairs a deleted one with an added one as a rename.
+#[derive(Clone, Debug)]
+struct LookAlikes {
+    base: Vec<Item>,
+    /// Base plus `o`.
+    ours: Vec<Item>,
+    /// Base without one definition, plus `u`, with the comment maybe moved.
+    theirs: Vec<Item>,
+}
+
+impl LookAlikes {
+    fn files(&self, path: &str) -> [String; 3] {
+        [&self.base, &self.ours, &self.theirs].map(|v| {
+            // `Item::render` prefixes a function's name with `f_`.
+            let v: Vec<_> = v
+                .iter()
+                .cloned()
+                .map(|mut x| {
+                    if let Body::Func(v) = &mut x.body {
+                        *v = format!("f_{}", x.id);
+                    }
+                    x
+                })
+                .collect();
+            render(path, false, &v)
+        })
+    }
+}
+
+fn look_alikes() -> impl Strategy<Value = LookAlikes> {
+    let at = || 0usize..16;
+    let comment = prop::option::of((at(), 0..TITLES.len()));
+    let moved = prop::option::of(at());
+    (3usize..7, comment, at(), at(), at(), moved).prop_map(|(n, comment, o, gone, u, moved)| {
+        let mut base: Vec<_> = (0..n).map(|k| Item::def(&format!("b{k}"), false)).collect();
+        if let Some((at, title)) = comment {
+            base.insert(at % (n + 1), Item::comment("c", title, false));
+        }
+        let mut ours = base.clone();
+        ours.insert(o % (ours.len() + 1), Item::def("o", false));
+        let mut theirs = base.clone();
+        theirs.retain(|x| x.id != format!("b{}", gone % n));
+        theirs.insert(u % (theirs.len() + 1), Item::def("u", false));
+        let at = theirs.iter().position(Item::is_comment);
+        if let (Some(at), Some(to)) = (at, moved) {
+            let c = theirs.remove(at);
+            theirs.insert(to % (theirs.len() + 1), c);
+        }
+        LookAlikes { base, ours, theirs }
+    })
+}
+
+/// Check that a clean merge of `case` has every kept definition, `o` and `u`
+/// once, with `o` on the side of each kept definition where ours put it.
+/// Returns how many of the merges were clean.
+///
+/// `o` may differ only where theirs moved the comment and the result is git's
+/// own clean text: base `a X b c`, ours `a o X b c`, theirs `u X a c` give
+/// `u o X a c`, as a line merge keeps `X` in place and `o` right before it.
+fn check_look_alikes(case: &LookAlikes) -> Result<usize, String> {
+    let mut clean = 0;
+    for path in PATHS {
+        let [b, o, t] = &case.files(path);
+        for (o, t) in [(o, t), (t, o)] {
+            let Some(merged) = merge(path, b, o, t) else {
+                continue;
+            };
+            clean += 1;
+            let fail = |why: String| {
+                format!("{path}: {why}\nbase {b:?}\nours {o:?}\ntheirs {t:?}\nmerged {merged:?}")
+            };
+            let out = blocks(&merged);
+            // Where the definition `id` starts, if it is there once.
+            let find = |id: &str| {
+                let name = format!(" f_{id}()");
+                let mut all = (0..out.len()).filter(|&k| out[k].contains(&name));
+                match (all.next(), all.next()) {
+                    (Some(k), None) => Ok(k),
+                    (k, _) => Err(fail(format!(
+                        "{id} is there {}",
+                        if k.is_some() { "twice" } else { "never" }
+                    ))),
+                }
+            };
+            let added = find("o")?;
+            find("u")?;
+            let moved_comment = || {
+                let order = |v: &[Item]| {
+                    let kept = |x: &&Item| case.base.contains(x) && case.theirs.contains(x);
+                    v.iter()
+                        .filter(kept)
+                        .map(|x| x.id.clone())
+                        .collect::<Vec<_>>()
+                };
+                order(&case.base) != order(&case.theirs)
+            };
+            let as_git = || {
+                let files = [b, o, t].map(String::clone);
+                [line::DiffAlgorithm::Histogram, line::DiffAlgorithm::Myers]
+                    .into_iter()
+                    .any(|diff| git_clean(&files, diff).as_deref() == Some(merged.as_str()))
+            };
+            let in_ours = case.ours.iter().position(|x| x.id == "o").unwrap();
+            for (k, x) in case.ours.iter().enumerate() {
+                let kept = case.theirs.iter().any(|y| y.id == x.id);
+                if x.is_comment() || !kept {
+                    continue;
+                }
+                let same_side = (find(&x.id)? < added) == (k < in_ours);
+                if !same_side && !(moved_comment() && as_git()) {
+                    return Err(fail(format!("o moved across {}", x.id)));
+                }
+            }
+        }
+    }
+    Ok(clean)
+}
+
+/// The property below says nothing about a conflict, so a fixed sample must
+/// hold clean merges.
+#[test]
+fn look_alike_additions_do_merge_clean() {
+    let mut runner = TestRunner::new(config());
+    let clean: usize = (0..64)
+        .map(|_| look_alikes().new_tree(&mut runner).unwrap().current())
+        .map(|case| check_look_alikes(&case).unwrap_or_else(|why| panic!("{why}")))
+        .sum();
+    // Of 64 cases in 3 languages and 2 side orders.
+    assert!(clean >= 64, "only {clean} clean merges");
+}
+
 proptest! {
     #![proptest_config(config())]
+    /// Bead yonk-7cm46.
     #[test]
-    fn clean_keeps_comments_and_definitions(case in cases()) {
-        for path in PATHS {
+    fn an_addition_stays_between_the_kept_definitions(case in look_alikes()) {
+        if let Err(why) = check_look_alikes(&case) {
+            prop_assert!(false, "{why}");
+        }
+    }
+
+    #[test]
+    fn clean_keeps_comments_and_definitions(case in cases(), twins in twin_comments()) {
+        for (case, path) in [&case, &twins].into_iter().flat_map(|c| PATHS.map(|p| (c, p))) {
             let files = case.files(path);
             let [b, o, t] = &files;
             identities(path, b, o);
@@ -606,7 +782,7 @@ proptest! {
             let swapped = [b, t, o].map(String::clone);
             for (files, merged) in [(&files, left), (&swapped, right)] {
                 let Some(merged) = merged else { continue };
-                if let Err(why) = check(path, &case, files, &merged) {
+                if let Err(why) = check(path, case, files, &merged) {
                     prop_assert!(false, "{path}: {why}\nbase {b:?}\nours {o:?}\ntheirs {t:?}\nmerged {merged:?}");
                 }
             }
@@ -852,6 +1028,27 @@ fn generator_reaches_the_split() {
         let [b, o, t] = delete_and_insert(path, false, &items, 1, true, false);
         assert!(merge(path, &b, &o, &t).is_some(), "{path}");
     }
+}
+
+/// [`twin_comments`] gives enough files that Myers merges cleanly into a text
+/// [`check`] refuses that `clean_keeps_comments_and_definitions` fails if
+/// `contested_line_report` takes Myers' word for it.
+#[test]
+fn generator_reaches_the_histogram_check() {
+    let mut runner = TestRunner::new(config());
+    let strategy = twin_comments();
+    let wrong = (0..256)
+        .map(|_| strategy.new_tree(&mut runner).unwrap().current())
+        .filter(|case| {
+            PATHS.into_iter().any(|path| {
+                let files = case.files(path);
+                let myers = git_clean(&files, line::DiffAlgorithm::Myers);
+                myers.is_some_and(|m| check(path, case, &files, &m).is_err())
+            })
+        })
+        .count();
+    // About 30, most of them TypeScript.
+    assert!(wrong >= 10, "only {wrong} wrong Myers merges");
 }
 
 /// Cases that drop the split while both sides add an item: how a comment

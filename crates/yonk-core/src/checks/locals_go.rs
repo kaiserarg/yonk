@@ -2,7 +2,8 @@
 //! function's local (`x := g()`, a parameter, a loop variable, a label, ...)
 //! while the other side added a use of it in the same function. The edits
 //! don't touch, so the merge is clean, and the result doesn't compile. It is
-//! reported as a [`FindingKind::BrokenReference`].
+//! reported as a [`FindingKind::BrokenReference`]. So is a local whose
+//! declaration one side moved below a use the other side added.
 //!
 //! # What counts
 //!
@@ -12,9 +13,13 @@
 //! in the whole body of its function or function literal, and only there.
 //!
 //! A finding needs the name to be unbound in the merged function only, not
-//! in base or either side, and exactly one side to have fewer bindings of it
-//! than base. The rest is unknown, and reports nothing:
+//! in base or either side. It also needs a side to blame: either exactly one
+//! side has fewer bindings of it than base, or a scope around the read binds
+//! the name further down and only one side added the line of the read, so the
+//! other side moved the declaration. The rest is unknown, and reports nothing:
 //!
+//! - a use above the declaration that was only moved there, or whose line both
+//!   sides or neither added;
 //! - a name any version of any Go file of the merge declares at package
 //!   level, or that a file that could not be analyzed mentions;
 //! - a name some version of the file reads unbound anywhere: it is declared
@@ -149,9 +154,18 @@ fn lost_locals(
                     .copied()
                     .unwrap_or(0)
             };
-            let side = match (binds(OURS) < binds(BASE), binds(THEIRS) < binds(BASE)) {
-                (true, false) => MergeSide::Ours,
-                (false, true) => MergeSide::Theirs,
+            let fewer = (binds(OURS) < binds(BASE), binds(THEIRS) < binds(BASE));
+            let (side, moved) = match (fewer, name) {
+                ((true, false), _) => (MergeSide::Ours, false),
+                ((false, true), _) => (MergeSide::Theirs, false),
+                (_, Name::Var(n)) => {
+                    let late = versions[MERGED].late.iter();
+                    let late = late.filter(|l| (l.0, l.1) == (merged, n)).map(|l| l.2);
+                    match moved_below(f, &entities, late) {
+                        Some(side) => (side, true),
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             let (what, symbol) = match name {
@@ -183,27 +197,66 @@ fn lost_locals(
             if known {
                 continue;
             }
+            let function = &entities[MERGED].name;
+            let (by, other) = (side.name(), side.other().name());
+            let message = if moved {
+                format!(
+                    "{what} `{symbol}` of `{function}` was moved by {by} below a use of it that \
+                     {other} added"
+                )
+            } else {
+                format!(
+                    "{what} `{symbol}` of `{function}` was removed or renamed by {by}, but the \
+                     merge kept a use of it from {other}"
+                )
+            };
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::BrokenReference,
                 symbol: symbol.to_string(),
                 side: Some(side),
-                message: format!(
-                    "{what} `{symbol}` of `{}` was removed or renamed by {}, but the merge kept a \
-                     use of it from {}",
-                    entities[MERGED].name,
-                    side.name(),
-                    side.other().name(),
-                ),
+                message,
             });
         }
     }
     Some(())
 }
 
+/// The side that moved a declaration below one of the reads at `late` (bytes
+/// of the merged text): the one that did not add the line of that read.
+fn moved_below(
+    f: &FileAnalysis,
+    entities: &[&Entity; 4],
+    late: impl Iterator<Item = usize>,
+) -> Option<MergeSide> {
+    let mut late: Vec<usize> = late.collect();
+    late.sort_unstable();
+    for at in late {
+        let (before, after) = f.src[MERGED].split_at_checked(at)?;
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        let end = at + after.find('\n').unwrap_or(after.len());
+        let line = f.src[MERGED].get(start..end)?.trim();
+        let count = |v: usize| {
+            let text = f.src[v].get(entities[v].span.clone())?;
+            Some(text.lines().filter(|l| l.trim() == line).count())
+        };
+        let base = count(BASE)?;
+        match (count(OURS)? > base, count(THEIRS)? > base) {
+            (false, true) => return Some(MergeSide::Ours),
+            (true, false) => return Some(MergeSide::Theirs),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The four versions of the function `merged` is, if both sides changed it,
 /// the merge took something of each, and its name is unique.
-fn edited_by_both<'f>(f: &'f FileAnalysis, merged: &'f Entity) -> Option<[&'f Entity; 4]> {
+/// Shared with the Python check (`locals_python`).
+pub(super) fn edited_by_both<'f>(
+    f: &'f FileAnalysis,
+    merged: &'f Entity,
+) -> Option<[&'f Entity; 4]> {
     if !matches!(merged.kind, EntityKind::Function | EntityKind::Method) {
         return None;
     }
@@ -283,6 +336,9 @@ struct Names<'a> {
     reads: Vec<(usize, Name<'a>, usize)>,
     /// Reads in a function declaration that no scope up to it binds.
     unbound: HashSet<(usize, Name<'a>)>,
+    /// The unbound reads of variables that a scope around them binds only
+    /// further down: function declaration, name, start byte.
+    late: Vec<(usize, &'a str, usize)>,
     /// Variables read anywhere in the file that nothing around them binds.
     free: HashSet<&'a str>,
 }
@@ -517,11 +573,14 @@ impl<'a> Names<'a> {
     fn resolve(&mut self) {
         for &(scope, name, pos) in &self.reads {
             let top = self.scopes[scope].top;
-            let binds = |at: usize| self.bound.get(&(at, name)).is_some_and(|from| *from <= pos);
             let mut at = scope;
+            let mut late = false;
             let bound = loop {
-                if binds(at) {
-                    break true;
+                match self.bound.get(&(at, name)) {
+                    Some(from) if *from <= pos => break true,
+                    // An outer scope may still bind it.
+                    Some(_) => late = true,
+                    None => {}
                 }
                 // A label is only looked up in its function.
                 if matches!(name, Name::Label(_)) || at == FILE || Some(at) == top {
@@ -536,6 +595,9 @@ impl<'a> Names<'a> {
                 self.unbound.insert((top, name));
             }
             if let Name::Var(n) = name {
+                if let (true, Some(top)) = (late, top) {
+                    self.late.push((top, n, pos));
+                }
                 self.free.insert(n);
             }
         }

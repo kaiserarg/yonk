@@ -1,9 +1,15 @@
 //! A Python keyword argument one side renames or removes while the other side
-//! adds a call that passes it (bead yonk-mqph9). Git merges these clean.
+//! adds a call that passes it (bead yonk-mqph9), also for constructors and
+//! `self.method(..)` calls (bead yonk-7oo9h) and calls through a module
+//! (`x.k(..)`, bead yonk-fsoae), and functions whose decorator comes from an
+//! unchanged module (bead yonk-uaol5). Git merges these clean.
+use std::cell::RefCell;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::{merge_files, parse::parse_entities, Language, MergeOptions, MergeOutcome};
 
 /// Git's line merge of the three texts, which must be clean.
@@ -35,9 +41,9 @@ fn found(findings: Vec<Finding>) -> Vec<Found> {
         .collect()
 }
 
-fn mismatch(path: Option<&str>, side: MergeSide) -> Found {
+fn mismatch(path: Option<&str>, symbol: &str, side: MergeSide) -> Found {
     let path = path.map(str::to_string);
-    (path, FindingKind::ArityMismatch, "k".into(), Some(side))
+    (path, FindingKind::ArityMismatch, symbol.into(), Some(side))
 }
 
 /// A template with `{A}`, which one side changes, and `{B}`, which the other
@@ -60,8 +66,9 @@ impl Case {
     }
 
     /// Run `check` on git's merge in both side orders; the whole output must
-    /// be one finding blamed on the side that made the `a` change, or empty.
-    fn assert_finds(&self, one: bool) {
+    /// be one finding for each of `symbols`, blamed on the side that made the
+    /// `a` change.
+    fn assert_finds(&self, symbols: &[&str]) {
         let name = self.name;
         let [base, changed, called] = self.versions();
         for (side, ours, theirs) in [
@@ -73,7 +80,7 @@ impl Case {
                 let parsed = parse_entities(Language::Python, src);
                 assert!(parsed.is_ok(), "{name}: {parsed:?}\n{src}");
             }
-            let want: Vec<Found> = one.then(|| mismatch(None, side)).into_iter().collect();
+            let want: Vec<Found> = symbols.iter().map(|s| mismatch(None, s, side)).collect();
             assert_eq!(
                 found(check(Language::Python, &base, ours, theirs, &merged)),
                 want,
@@ -133,7 +140,7 @@ fn reports_a_lost_keyword_argument() {
         ),
     ];
     for c in cases {
-        c.assert_finds(true);
+        c.assert_finds(&["k"]);
     }
 }
 
@@ -264,7 +271,7 @@ fn quiet_when_unsure_or_not_caused_by_the_merge() {
         ),
     ];
     for c in cases {
-        c.assert_finds(false);
+        c.assert_finds(&[]);
     }
 }
 
@@ -282,33 +289,98 @@ fn quiet_when_both_sides_make_the_change() {
 /// that the other side changes from `old` to `new`, in both side orders.
 fn two_files(path: &str, old: &str, new: &str, expected: Option<&str>) {
     let [base, changed, _] = case("", K, RENAME, CALL).versions();
-    for side in [MergeSide::Ours, MergeSide::Theirs] {
+    two_files_of(
+        [&base, &changed],
+        path,
+        [old, new],
+        expected.map(|p| (p, "k")),
+    );
+}
+
+/// `check_merge` on `x.py`, changed by one side, and the file at `path`,
+/// changed by the other, each as [old, new], in both side orders. The finding
+/// is `expected`, as (path, symbol).
+fn two_files_of(
+    versions: [&str; 2],
+    path: &str,
+    caller: [&str; 2],
+    expected: Option<(&str, &str)>,
+) {
+    let found = files_of("x.py", versions, path, caller, &[]);
+    for (side, findings) in found {
+        let want: Vec<Found> = expected
+            .map(|(p, symbol)| mismatch(Some(p), symbol, side))
+            .into_iter()
+            .collect();
+        assert_eq!(self::found(findings), want, "{path}, {side:?}\n{}", caller[1]);
+    }
+}
+
+/// The findings of `check_merge` on the file at `home`, changed by one side,
+/// the file at `path`, changed by the other, each as [old, new], and the
+/// `extra` unchanged files, as (path, text). Once with each side making the
+/// change to `home`, which is the one named.
+fn files_of(
+    home: &str,
+    [base, changed]: [&str; 2],
+    path: &str,
+    [old, new]: [&str; 2],
+    extra: &[(&str, &str)],
+) -> [(MergeSide, Vec<Finding>); 2] {
+    files_in(home, [base, changed], path, [old, new], extra, None)
+}
+
+/// [`files_of`], with `check_merge_in` if there is a repository.
+fn files_in(
+    home: &str,
+    [base, changed]: [&str; 2],
+    path: &str,
+    [old, new]: [&str; 2],
+    extra: &[(&str, &str)],
+    repo: Option<&Repo>,
+) -> [(MergeSide, Vec<Finding>); 2] {
+    [MergeSide::Ours, MergeSide::Theirs].map(|side| {
         let ours_changed = side == MergeSide::Ours;
         let pick = |a, b| if ours_changed { (a, b) } else { (b, a) };
-        let (ours, theirs) = pick(changed.as_str(), base.as_str());
+        let (ours, theirs) = pick(changed, base);
         let (caller_ours, caller_theirs) = pick(old, new);
-        let files = [
+        let merged = git_merge(home, base, ours, theirs);
+        let caller_merged = git_merge(path, old, caller_ours, caller_theirs);
+        let mut files = vec![
             FileVersions {
-                path: "x.py",
-                base: &base,
+                path: home,
+                base,
                 ours,
                 theirs,
-                merged: &git_merge(path, &base, ours, theirs),
+                merged: &merged,
             },
             FileVersions {
                 path,
                 base: old,
                 ours: caller_ours,
                 theirs: caller_theirs,
-                merged: &git_merge(path, old, caller_ours, caller_theirs),
+                merged: &caller_merged,
             },
         ];
-        let want: Vec<Found> = expected
-            .map(|p| mismatch(Some(p), side))
-            .into_iter()
-            .collect();
-        assert_eq!(found(check_merge(&files)), want, "{path}, {side:?}\n{new}");
-    }
+        files.extend(extra.iter().map(|&(path, text)| FileVersions {
+            path,
+            base: text,
+            ours: text,
+            theirs: text,
+            merged: text,
+        }));
+        for f in &files {
+            for src in [f.base, f.ours, f.theirs, f.merged] {
+                let parsed = parse_entities(Language::Python, src);
+                assert!(parsed.is_ok(), "{}: {parsed:?}\n{src}", f.path);
+            }
+        }
+        let findings = match repo {
+            Some(repo) => check_merge_in(&files, repo),
+            None => check_merge(&files),
+        };
+        (side, findings)
+    })
 }
 
 #[test]
@@ -351,11 +423,538 @@ fn quiet_when_the_merged_text_does_not_parse() {
 /// The finding makes no conflict git doesn't have: `yonk check` reports it.
 #[test]
 fn merge_stays_as_clean_as_git() {
-    let [base, changed, called] = case("", K, RENAME, CALL).versions();
-    for (ours, theirs) in [(&changed, &called), (&called, &changed)] {
-        let git = git_merge("merge", &base, ours, theirs);
-        let path = Path::new("x.py");
-        let merged = merge_files(path, &base, ours, theirs, &MergeOptions::default()).unwrap();
-        assert_eq!(merged, MergeOutcome::Clean(git));
+    let cases = [
+        case("function", K, RENAME, CALL),
+        case("constructor", CLASS, INIT, NEW),
+        case("method", METHOD, INIT, SELF),
+    ];
+    for c in cases {
+        let [base, changed, called] = c.versions();
+        for (ours, theirs) in [(&changed, &called), (&called, &changed)] {
+            let git = git_merge(c.name, &base, ours, theirs);
+            let path = Path::new("x.py");
+            let merged = merge_files(path, &base, ours, theirs, &MergeOptions::default()).unwrap();
+            assert_eq!(merged, MergeOutcome::Clean(git), "{}", c.name);
+        }
     }
+}
+
+// Constructors.
+
+const CLASS: &str =
+    "class K:\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}";
+/// Renames `b` of a constructor or method.
+const INIT: (&str, &str) = ("self, a, b=1", "self, a, c=1");
+const NEW: (&str, &str) = ("", "\n\ndef h():\n    return K(1, b=2)\n");
+
+// Methods.
+
+const METHOD: &str =
+    "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}";
+const SELF: (&str, &str) = ("", "\n    def h(self):\n        return self.k(1, b=2)\n");
+
+#[rustfmt::skip]
+#[test]
+fn reports_a_lost_keyword_argument_of_a_constructor() {
+    for c in [
+        case("renamed", CLASS, INIT, NEW),
+        case("removed", CLASS, ("self, a, b=1", "self, a"), NEW),
+        case("made positional-only", CLASS, ("self, a, b=1", "self, a, b=1, /"), NEW),
+        case("keyword-only renamed", CLASS, ("self, a, *, b=1", "self, a, *, c=1"), NEW),
+        case("no arguments before", CLASS, ("self, b=1", "self, c=1"), ("", "\n\ndef h():\n    return K(b=2)\n")),
+        case("self in *args", CLASS, ("*r, b=1", "*r, c=1"), NEW),
+        case("Exception", "class K(Exception):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("Exception that is also caught", "try:\n    import x\nexcept Exception:\n    pass\n\n\nclass K(Exception):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("ABC", "from abc import ABC, abstractmethod\n\n\nclass K(ABC):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("a plain local class", "__all__ = [\"B\", \"K\"]\n\n\nclass B(object):\n    \"\"\"B has an __init__.\"\"\"\n\n    def __init__(self):\n        pass\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("cyclic bases, all of this file", "class B(K):\n    pass\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("annotations", "class K:\n    def __init__({A}):\n        pass\n\n\nx: K = None\n\n\ndef g(x: K, y: K = None) -> K:\n    pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("a method calls it", CLASS, INIT, ("", "\n\nclass F:\n    def make(self):\n        return K(1, b=2)\n")),
+    ] {
+        c.assert_finds(&["K"]);
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_a_constructor_is_unsure() {
+    for c in [
+        case("**kwargs", CLASS, ("self, a, b=1, **kw", "self, a, c=1, **kw"), NEW),
+        case("__new__", "class K:\n    def __new__(cls, *a, **kw):\n        return object.__new__(cls)\n\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("__new__ in a base", "class B:\n    def __new__(cls, *a, **kw):\n        return object.__new__(cls)\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("metaclass", "class K(metaclass=M):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("metaclass of a base", "class B(metaclass=M):\n    pass\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("external base", "from lib import B\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("base of a module", "import lib\n\n\nclass K(lib.B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("another module's ABC", "from lib import ABC\n\n\nclass K(ABC):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("cyclic bases, one external", "class A(B):\n    pass\n\n\nclass B(A, z.C):\n    pass\n\n\nclass K(A):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("rebound base", "class B:\n    pass\n\n\nB = wrap(B)\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("decorated base", "@deco\nclass B:\n    pass\n\n\nclass K(B):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("rebound Exception", "Exception = wrap()\n\n\nclass K(Exception):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("decorated class", "@deco\nclass K:\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("dataclass", "@dataclass\nclass K:\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("decorated __init__", "class K:\n    @inject\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("two __init__", "class K:\n    def __init__({A}):\n        pass\n\n    def __init__(self, a, b=1):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("__init__ under a condition", "class K:\n    def __init__({A}):\n        pass\n\n    if old:\n\n        def __init__(self, a, b=1):\n            pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("wrapped class", "class K:\n    def __init__({A}):\n        pass\n\n\nK = wrap(K)\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("assigned __init__", "class K:\n    def __init__({A}):\n        pass\n\n\nK.__init__ = f\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("setattr", "class K:\n    def __init__({A}):\n        pass\n\n\nsetattr(K, name, f)\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("same name as a function", "class K:\n    def __init__({A}):\n        pass\n\n\ndef K(a, b=1):\n    pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("defined twice", "class K:\n    def __init__({A}):\n        pass\n\n\nclass K:\n    pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+        case("a parameter hides it", CLASS, INIT, ("", "\n\ndef h(K):\n    return K(1, b=2)\n")),
+        case("a local hides it", CLASS, INIT, ("", "\n\ndef h():\n    K = pick()\n    return K(1, b=2)\n")),
+        case("a local class hides it", CLASS, INIT, ("", "\n\ndef h():\n    class K(J):\n        pass\n\n    return K(1, b=2)\n")),
+        case("a type parameter hides it", CLASS, INIT, ("", "\n\ndef h[K](x):\n    return K(1, b=2)\n")),
+        case("a type alias hides it", CLASS, INIT, ("", "\n\ntype K = J\nx = K(1, b=2)\n")),
+        case("*args call", CLASS, INIT, ("", "\n\ndef h(*xs):\n    return K(*xs, b=2)\n")),
+        case("TypeError is expected", CLASS, INIT, ("", "\n\ndef h():\n    with pytest.raises(TypeError):\n        K(1, b=2)\n")),
+        case("new required parameter: a known gap", CLASS, ("self, a, b=1", "self, a, c, b=1"), NEW),
+        case("the changing side left a bad call", "class K:\n    def __init__({A}):\n        pass\n\n\ndef g():\n    return K(1, b=2)\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, NEW),
+    ] {
+        c.assert_finds(&[]);
+    }
+}
+
+#[test]
+fn follows_an_import_of_the_class() {
+    let [base, changed, _] = case("", CLASS, INIT, NEW).versions();
+    let old = "from x import K\n\n\ndef g():\n    return K(1)\n";
+    let new = format!("{old}{}", NEW.1);
+    let want = Some(("y.py", "K"));
+    two_files_of([&base, &changed], "y.py", [old, &new], want);
+    let other = |s: &str| s.replace("from x", "from z");
+    two_files_of([&base, &changed], "y.py", [&other(old), &other(&new)], None);
+}
+
+#[rustfmt::skip]
+#[test]
+fn reports_a_lost_keyword_argument_of_a_method() {
+    for c in [
+        case("renamed", METHOD, INIT, SELF),
+        case("removed", METHOD, ("self, a, b=1", "self, a"), SELF),
+        case("new required parameter", METHOD, ("self, a, b=1", "self, a, c, b=1"), SELF),
+        case("async", "class C:\n    async def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, ("", "\n    async def h(self):\n        return await self.k(1, b=2)\n")),
+        case("staticmethod", "class C:\n    @staticmethod\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", RENAME, SELF),
+        case("classmethod", "class C:\n    @classmethod\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", ("cls, a, b=1", "cls, a, c=1"), SELF),
+        case("override", "from typing import override\n\n\nclass C:\n    @override\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("functools.cache", "import functools\n\n\nclass C:\n    @functools.cache\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("dataclass", "@dataclass(frozen=True)\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("in a closure", METHOD, INIT, ("", "\n    def h(self):\n        def g(x):\n            return self.k(x, b=2)\n\n        return g\n")),
+        case("in a lambda", METHOD, INIT, ("", "\n    def h(self):\n        return lambda: self.k(1, b=2)\n")),
+        case("in a property", METHOD, INIT, ("", "\n    @property\n    def h(self):\n        return self.k(1, b=2)\n")),
+        case("external base", "class C(lib.Base):\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("a subclass that doesn't override it", "class D(C):\n    def j(self):\n        pass\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("another class's k", "class D:\n    def k(self):\n        pass\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+    ] {
+        c.assert_finds(&["k"]);
+    }
+}
+
+#[test]
+fn two_classes_with_the_same_method_are_two_findings() {
+    const TWO: &str = "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n\n    def h(self):\n        return self.k({B})\n\n    def end(self):\n        one()\n        two()\n\n\nclass D:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n\n    def h(self):\n        return self.k({B})\n";
+    case("C.k and D.k", TWO, INIT, ("1", "1, b=2")).assert_finds(&["k", "k"]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_a_method_is_unsure() {
+    for c in [
+        case("**kwargs", METHOD, ("self, a, b=1, **kw", "self, a, c=1, **kw"), SELF),
+        case("another object's k", METHOD, INIT, ("", "\n    def h(self, other):\n        return other.k(1, b=2)\n")),
+        case("an attribute's k", METHOD, INIT, ("", "\n    def h(self):\n        return self.x.k(1, b=2)\n")),
+        case("self.k in another class", METHOD, INIT, ("", "\n\nclass D(Base):\n    def h(self):\n        return self.k(1, b=2)\n")),
+        case("self.k in a function", METHOD, INIT, ("", "\n\ndef h(self):\n    return self.k(1, b=2)\n")),
+        case("assigned to the instance", "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        self.k = f\n        two()\n{B}", INIT, SELF),
+        case("assigned in a tuple", "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        self.j, self.k = f\n        two()\n{B}", INIT, SELF),
+        case("assigned to the class", "def f(c):\n    c.k = f\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("setattr", "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        setattr(self, n, f)\n        two()\n{B}", INIT, SELF),
+        case("__getattribute__", "class C:\n    def __getattribute__(self, n):\n        return f\n\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("property", "class C:\n    @property\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("unknown decorator", "class C:\n    @deco\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("wrapped in the class", "class C:\n    def k({A}):\n        return a\n\n    k = wrap(k)\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("defined twice", "class C:\n    def k({A}):\n        return a\n\n    def k(self, a, b=1):\n        return b\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("class defined twice", "class C:\n    pass\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("decorated class", "@deco\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("metaclass", "class C(metaclass=M):\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("overriding subclass", "class D(C):\n    def k(self, a, b=1):\n        return b\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("subclass with a mixin", "class M:\n    def k(self, a, b=1):\n        return b\n\n\nclass D(M, C):\n    pass\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("subclass that assigns it", "class D(C):\n    k = f\n\n\nclass C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{B}", INIT, SELF),
+        case("a nested def has its own self", METHOD, INIT, ("", "\n    def h(self):\n        def g(self):\n            return self.k(1, b=2)\n\n        return g\n")),
+        case("a lambda has its own self", METHOD, INIT, ("", "\n    def h(self):\n        return lambda self: self.k(1, b=2)\n")),
+        case("a nested class", METHOD, INIT, ("", "\n    def h(self):\n        class D:\n            def g(this):\n                return self.k(1, b=2)\n\n        return D\n")),
+        case("self is rebound", METHOD, INIT, ("", "\n    def h(self):\n        self = other()\n        return self.k(1, b=2)\n")),
+        case("self is rebound by a loop", METHOD, INIT, ("", "\n    def h(self):\n        for self in xs:\n            self.k(1, b=2)\n")),
+        case("the calling method is static", METHOD, INIT, ("", "\n    @staticmethod\n    def h(self):\n        return self.k(1, b=2)\n")),
+        case("the calling method is a classmethod", METHOD, INIT, ("", "\n    @classmethod\n    def h(self):\n        return self.k(1, b=2)\n")),
+        case("self is not the first parameter", METHOD, INIT, ("", "\n    def h(this, self):\n        return self.k(1, b=2)\n")),
+        case("*args call", METHOD, INIT, ("", "\n    def h(self, *xs):\n        return self.k(*xs, b=2)\n")),
+        case("TypeError is handled", METHOD, INIT, ("", "\n    def h(self):\n        try:\n            return self.k(1, b=2)\n        except TypeError:\n            return None\n")),
+        case("the changing side left a bad call", "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        self.k(1, b=2)\n        two()\n{B}", INIT, SELF),
+        case("the same problem in base", "class C:\n    def k({A}):\n        return a\n\n    def pad(self):\n        self.k(1, b=2)\n        two()\n{B}", ("self, a, c=1", "self, a, d=1"), SELF),
+    ] {
+        c.assert_finds(&[]);
+    }
+}
+
+#[test]
+fn quiet_when_a_subclass_in_another_file_may_override_the_method() {
+    let [base, changed, called] = case("", METHOD, INIT, SELF).versions();
+    let sub = |import: &str, base: &str, method: &str| {
+        format!("{import}\n\n\nclass D({base}):\n    def {method}(self, a, b=1):\n        pass\n")
+    };
+    for (file, found_one) in [
+        (sub("from x import C", "C", "k"), false),
+        (sub("from x import C as B", "B", "k"), false),
+        (sub("import x", "x.C", "k"), false),
+        (sub("from x import C", "C", "j"), true),
+        (sub("from x import E", "E", "k"), true),
+    ] {
+        let edited = format!("{file}\n\ny = 1\n");
+        for (side, ours, theirs) in [
+            (MergeSide::Ours, &changed, &called),
+            (MergeSide::Theirs, &called, &changed),
+        ] {
+            let files = [
+                FileVersions {
+                    path: "x.py",
+                    base: &base,
+                    ours,
+                    theirs,
+                    merged: &git_merge("subclass", &base, ours, theirs),
+                },
+                FileVersions {
+                    path: "y.py",
+                    base: &file,
+                    ours: &edited,
+                    theirs: &file,
+                    merged: &edited,
+                },
+            ];
+            let want: Vec<Found> = found_one
+                .then(|| mismatch(Some("x.py"), "k", side))
+                .into_iter()
+                .collect();
+            assert_eq!(found(check_merge(&files)), want, "{side:?}\n{file}");
+        }
+    }
+}
+
+#[test]
+fn quiet_when_both_sides_change_the_class() {
+    for (c, call) in [
+        (case("constructor", CLASS, INIT, NEW), NEW.1),
+        (case("method", METHOD, INIT, SELF), SELF.1),
+    ] {
+        let [base, ours, _] = c.versions();
+        let theirs = format!("{ours}{}", call.replace("b=2", "c=2"));
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = git_merge(c.name, &base, o, t);
+            assert_eq!(found(check(Language::Python, &base, o, t, &merged)), []);
+        }
+    }
+}
+
+#[test]
+fn message_names_the_class_of_a_method() {
+    for (c, shown) in [
+        (case("constructor", CLASS, INIT, NEW), "`K`"),
+        (case("method", METHOD, INIT, SELF), "`C.k`"),
+    ] {
+        let [base, ours, theirs] = c.versions();
+        let merged = git_merge(c.name, &base, &ours, &theirs);
+        let found = check(Language::Python, &base, &ours, &theirs, &merged);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].message,
+            format!(
+                "ours changed the parameters of {shown}, but theirs added 1 call with keyword \
+                 arguments it no longer accepts (`b`), and the merge kept it"
+            )
+        );
+    }
+}
+
+// Calls through a module.
+
+/// Asserts on the findings in `y.py`, to which one side adds `call`, below
+/// `head`, while the other renames `b` of `k` in `home`: one if `finds`.
+fn module_case(home: &str, head: &str, call: &str, extra: &[(&str, &str)], finds: bool) {
+    let [base, changed, _] = case("", K, RENAME, CALL).versions();
+    let old = format!("{head}\n\ndef g():\n    one()\n    two()\n");
+    let new = format!("{old}\n\n{call}");
+    for (side, findings) in files_of(home, [&base, &changed], "y.py", [&old, &new], extra) {
+        let want: Vec<Found> = finds
+            .then(|| mismatch(Some("y.py"), "k", side))
+            .into_iter()
+            .collect();
+        assert_eq!(found(findings), want, "{home}, {side:?}\n{new}");
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn follows_a_call_through_a_module() {
+    for (home, head, call) in [
+        ("x.py", "import x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("x.py", "import x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("x.py", "import os, x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("x/__init__.py", "import x\n", "def h():\n    return x.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("src/pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        ("src/pkg/x.py", "import pkg.x as m\n", "def h():\n    return m.k(1, b=2)\n"),
+        ("pkg/x.py", "import pkg.x\nimport pkg.z\n", "def h():\n    return pkg.x.k(1, b=2)\n"),
+        // The bare name `k` is unsure in these two.
+        ("x.py", "import x\n", "class C:\n    def k(self):\n        return x.k(1, b=2)\n"),
+        ("x.py", "import x\n", "k = x.k(1, b=2)\n"),
+        // Uses of the name `x` that leave the module alone.
+        ("x.py", "import x\nfrom x import j\nfrom z import x as w\n", "def h(p):\n    p.x = f(x=1)\n    return x.k(1, b=2)\n"),
+        ("x.py", "import x\n", "def h():\n    x.j = 1\n    return x.k(1, b=2)\n"),
+    ] {
+        module_case(home, head, call, &[], true);
+    }
+    // An `__init__.py` that doesn't mention the module.
+    let init = [("pkg/__init__.py", "from .z import j\n")];
+    module_case("pkg/x.py", "import pkg.x\n", "def h():\n    return pkg.x.k(1, b=2)\n", &init, true);
+    // A file the other side adds.
+    two_files("y.py", "", "import x\n\n\ndef h():\n    return x.k(1, b=2)\n", Some("y.py"));
+}
+
+#[test]
+fn follows_a_call_of_a_class_through_a_module() {
+    let old = "import x\n\n\ndef g():\n    return x.K(1)\n";
+    let new = format!("{old}\n\ndef h():\n    return x.K(1, b=2)\n");
+    let [base, changed, _] = case("", CLASS, INIT, NEW).versions();
+    let want = Some(("y.py", "K"));
+    two_files_of([&base, &changed], "y.py", [old, &new], want);
+    // `__new__` decides what the call accepts.
+    let with_new = |s: &str| {
+        let new = "class K:\n    def __new__(cls, *a, **kw):\n        return object.__new__(cls)\n\n";
+        s.replace("class K:\n", new)
+    };
+    let versions = [&*with_new(&base), &with_new(&changed)];
+    two_files_of(versions, "y.py", [old, &new], None);
+    // The caller replaces the constructor.
+    let assigns = |s: &str| s.replace("import x\n", "import x\n\nx.K.__init__ = f\n");
+    let caller = [&*assigns(old), &assigns(&new)];
+    two_files_of([&base, &changed], "y.py", caller, None);
+}
+
+#[test]
+fn both_ways_to_call_make_one_finding() {
+    let [base, changed, _] = case("", K, RENAME, CALL).versions();
+    let old = "import x\nfrom x import k\n";
+    let new = format!("{old}\n\ndef h():\n    return k(1, b=2) + x.k(1, b=2)\n");
+    for (side, findings) in files_of("x.py", [&base, &changed], "y.py", [old, &new], &[]) {
+        assert_eq!(findings.len(), 1, "{side:?}: {findings:?}");
+        let message = &findings[0].message;
+        assert!(message.contains("added 2 calls with"), "{message}");
+        assert!(message.contains("(`b`)"), "{message}");
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_a_module_call_is_unsure() {
+    const H: &str = "def h():\n    return x.k(1, b=2)\n";
+    for (head, call) in [
+        // Another target.
+        ("import other\n", "def h():\n    return other.k(1, b=2)\n"),
+        ("import x\n", "class C:\n    def h(self):\n        return self.x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    return x.y.k(1, b=2)\n"),
+        // The name is bound to something else.
+        ("import x\n", "def h(x):\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    x = make()\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    for x in xs:\n        x.k(1, b=2)\n"),
+        ("import x\n", "h = [x.k(1, b=2) for x in xs]\n"),
+        ("import x\n", "h = lambda x: x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    with f() as x:\n        x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    global x\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    from z import x\n\n    return x.k(1, b=2)\n"),
+        ("import x\n", "def h():\n    import z as x\n\n    return x.k(1, b=2)\n"),
+        ("import x\nfrom z import x\n", H),
+        ("import x\nimport z as x\n", H),
+        ("import x\nfrom z import *\n", H),
+        // The import may not run.
+        ("", "def h():\n    import x\n\n    return x.k(1, b=2)\n"),
+        ("try:\n    import x\nexcept ImportError:\n    pass\n", H),
+        ("if old:\n    import x\n", H),
+        // Not followed.
+        ("from . import x\n", H),
+        // `x.k` may be replaced.
+        ("import x\n\nx.k = f\n", H),
+        ("import x\n\ndel x.k\n", H),
+        ("import x\n\nx.j, x.k = f\n", H),
+        ("import x\n", "def h(monkeypatch):\n    monkeypatch.setattr(x, \"k\", f)\n    x.k(1, b=2)\n"),
+        ("import x\n", "@patch(\"x.k\")\ndef h(m):\n    x.k(1, b=2)\n"),
+        ("import sys\nimport x\n\nsys.modules[\"x\"] = f\n", H),
+        ("import x\n\nuse(x)\n", H),
+        // The call.
+        ("import x\n", "def h(*xs):\n    return x.k(*xs, b=2)\n"),
+        ("import x\n", "def h(**kw):\n    return x.k(1, b=2, **kw)\n"),
+        ("import x\n", "def h():\n    try:\n        return x.k(1, b=2)\n    except TypeError:\n        return None\n"),
+        ("import x\n", "def h():\n    return x.k(a=1)\n"),
+    ] {
+        module_case("x.py", head, call, &[], false);
+    }
+    // Two files may be the module.
+    let package = [("x/__init__.py", "one()\n")];
+    module_case("x.py", "import x\n", H, &package, false);
+    // The package may bind `x` to something else, or the caller does.
+    let call = "def h():\n    return pkg.x.k(1, b=2)\n";
+    let init = [("pkg/__init__.py", "from .x import x\n")];
+    module_case("pkg/x.py", "import pkg.x\n", call, &init, false);
+    module_case("pkg/x.py", "import pkg.x\n\npkg.x = f\n", call, &[], false);
+    module_case("pkg/x.py", "import pkg.x\nimport z as pkg\n", call, &[], false);
+}
+
+#[test]
+fn quiet_when_the_module_call_was_already_there() {
+    let old = "import x\n\n\ndef g():\n    return x.k(1, b=2)\n";
+    let new = format!("{old}\n\ndef h():\n    return x.k(1, b=3)\n");
+    two_files("y.py", old, &new, None);
+}
+
+// Decorators from modules the merge does not change.
+
+/// The unchanged files of a repository, as (path, text), and the paths each
+/// `read` asked for.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: RefCell<Vec<Vec<String>>>,
+}
+
+impl<'a> Repo<'a> {
+    fn new(files: &'a [(&'a str, &'a str)]) -> Self {
+        let reads = RefCell::default();
+        Repo { files, reads }
+    }
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.borrow_mut().push(paths.to_vec());
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+const LOGGED: &str = "import functools\n\n\ndef logged(fn):\n    @functools.wraps(fn)\n    def w(*args, **kwargs):\n        return fn(*args, **kwargs)\n\n    return w\n";
+/// The same name, but it passes one more argument.
+const SHIFTS: &str = "def logged(fn):\n    return lambda *a: fn(1, *a)\n";
+const FROM: &str = "from deco import logged";
+
+/// Asserts on the findings when one side renames `b` of `k` in `x.py`, which
+/// starts with `import` and decorates `k` with `@{decorator}`, and the other
+/// adds `x.k(1, b=2)` to `y.py`: one if `finds`.
+fn decorated_case(
+    import: &str,
+    decorator: &str,
+    extra: &[(&str, &str)],
+    repo: Option<&[(&str, &str)]>,
+    finds: bool,
+) {
+    let home = |params: &str| {
+        format!("{import}\n\n\n@{decorator}\ndef k({params}):\n    return a\n\n\ndef pad():\n    one()\n    two()\n")
+    };
+    let (base, changed) = (home(RENAME.0), home(RENAME.1));
+    let old = "import x\n\n\ndef g():\n    one()\n    two()\n";
+    let new = format!("{old}\n\ndef h():\n    return x.k(1, b=2)\n");
+    let repo = repo.map(Repo::new);
+    let runs = files_in(
+        "x.py",
+        [&base, &changed],
+        "y.py",
+        [old, &new],
+        extra,
+        repo.as_ref(),
+    );
+    for (side, findings) in runs {
+        let want: Vec<Found> = finds
+            .then(|| mismatch(Some("y.py"), "k", side))
+            .into_iter()
+            .collect();
+        assert_eq!(found(findings), want, "{side:?}\n{base}");
+    }
+    if let Some(repo) = repo {
+        // At most one read for each of the two side orders.
+        let reads = repo.reads.borrow();
+        assert!(reads.len() <= 2, "{reads:?}");
+    }
+}
+
+#[test]
+fn reads_an_unchanged_decorator_module() {
+    let module: &[(&str, &str)] = &[("deco.py", LOGGED)];
+    let package: &[(&str, &str)] = &[("deco/__init__.py", LOGGED)];
+    for (import, decorator, repo) in [
+        (FROM, "logged", module),
+        ("from .deco import logged", "logged", module),
+        ("from deco import logged as l", "l", module),
+        (FROM, "logged", package),
+    ] {
+        decorated_case(import, decorator, &[], Some(repo), true);
+    }
+}
+
+#[test]
+fn reads_an_unchanged_decorator_module_for_a_method() {
+    let home = |params: &str, added: &str| {
+        format!("{FROM}\n\n\nclass C:\n    @logged\n    def k(self, {params}):\n        return a\n\n    def pad(self):\n        one()\n        two()\n{added}")
+    };
+    let call = "\n    def h(self):\n        return self.k(1, b=2)\n";
+    let base = home(RENAME.0, "");
+    let changed = home(RENAME.1, "");
+    let called = home(RENAME.0, call);
+    for (deco, finds) in [(LOGGED, true), (SHIFTS, false)] {
+        let files = [("deco.py", deco)];
+        for (side, ours, theirs) in [
+            (MergeSide::Ours, &changed, &called),
+            (MergeSide::Theirs, &called, &changed),
+        ] {
+            let merged = git_merge("method", &base, ours, theirs);
+            let versions = FileVersions {
+                path: "x.py",
+                base: &base,
+                ours,
+                theirs,
+                merged: &merged,
+            };
+            let want: Vec<Found> = finds
+                .then(|| mismatch(Some("x.py"), "k", side))
+                .into_iter()
+                .collect();
+            let findings = check_merge_in(&[versions], &Repo::new(&files));
+            assert_eq!(found(findings), want, "{side:?}\n{merged}");
+        }
+    }
+}
+
+#[test]
+fn quiet_when_the_decorator_module_is_unsure() {
+    let repos: [&[(&str, &str)]; 4] = [
+        &[("deco.py", SHIFTS)],
+        &[("deco.py", "def logged(fn:\n    return fn\n")],
+        &[],
+        // Either may be the module.
+        &[("deco.py", LOGGED), ("src/deco.py", LOGGED)],
+    ];
+    for repo in repos {
+        decorated_case(FROM, "logged", &[], Some(repo), false);
+    }
+}
+
+#[test]
+fn the_merge_wins_over_the_repository() {
+    let repo = [("deco.py", LOGGED)];
+    decorated_case(FROM, "logged", &[("deco.py", SHIFTS)], Some(&repo), false);
+}
+
+#[test]
+fn quiet_without_a_repository() {
+    decorated_case(FROM, "logged", &[], None, false);
 }

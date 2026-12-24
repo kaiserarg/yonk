@@ -56,16 +56,19 @@
 //!
 //! A finding needs all of these, so the name heuristic stays quiet on
 //! unrelated code: the signature is known in base, ours, theirs and the
-//! merged result; exactly one side changed it, and the merged result kept
-//! that side's version; every call to the name in base and in the unchanged
-//! side fits the old signature, and every call in the changing side fits the
-//! new one; and the merged file has more calls that fit the old signature
-//! but not the new one than the changing side had.
+//! merged result; exactly one side changed it (for Python functions that
+//! both changed, see below), and the merged result kept that side's version;
+//! every call to the name in base and in the unchanged side fits the old
+//! signature, and every call in the changing side fits the new one; and the
+//! merged file has more calls that fit the old signature but not the new one
+//! than the changing side had.
 //!
 //! Only TypeScript, JavaScript, Python, Go, Java and Rust are checked; other
 //! languages yield no findings. Definitions and calls in files outside the
-//! merge are invisible. A Go function is keyed by its package: a bare call
-//! `F(..)` reaches the `F` of its own file's package, and a call `pkg.F(..)`
+//! merge are invisible. A Go function is keyed by its package, which is a
+//! directory and a `package` name: `cmd/a` and `cmd/b` may both be `package
+//! main`, and `util` may hold `package util_test` too. A bare call `F(..)`
+//! reaches the `F` of its own file's package, and a call `pkg.F(..)`
 //! through an import reaches the `F` of the package of the merge whose
 //! directory ends that import path (`example.com/m/internal/util` names
 //! `internal/util`); a call through an import of a package outside the
@@ -102,6 +105,8 @@
 //! - `new K(..)`, `this(..)` and enum constants to the constructors of the
 //!   type: the declared ones, a record's components, or the implicit one
 //!   without parameters. They are unknown when a Lombok annotation adds some.
+//!   `super(..)` and `o.super(..)` go to those of the direct superclass, if
+//!   it is in the merge.
 //! - A simple type name is the one type of that name in the file, if in
 //!   scope there, else the one a single-type import names, else the one of
 //!   the file's own package. Types of a file without a `package` are matched
@@ -110,37 +115,90 @@
 //!   class inherits from outside the merge is not seen.
 //!
 //! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
-//! known), `super.k(..)`, `super(..)`, `o.new K(..)`, qualified type names
-//! (`a.K`) and method references. A syntax error in any Java file of the
-//! merge turns the Java check off.
+//! known), `super.k(..)`, `o.new K(..)`, qualified type names (`a.K`), method
+//! references, and the implicit `super()` of a constructor or class that
+//! writes none. A syntax error in any Java file of the merge turns the Java
+//! check off.
 //!
 //! # Rust
 //!
 //! Rust has no defaults and no overloads, so a function takes one exact
-//! count ([`RustSig`]). Each file is checked on its own, and a call is
-//! matched to a function of its module, type or trait, not just a name:
+//! count ([`RustSig`]). A call is matched to a function of its module, type
+//! or trait, not just a name, across all Rust files of the merge:
 //!
-//! - `k(..)` to the free function `k` of the module around it, or of the
-//!   parent module if it says `use super::k` or `use super::*`.
-//! - `T::k(..)` and `Self::k(..)` to the `k` of an `impl` of the type `T`, or
-//!   of the trait `T`, where `T` is declared once in the file and found like
-//!   a function. `self` is an argument of such a call.
+//! - `k(..)` to the free function `k` of the module around it, or to the one
+//!   a `use` of that module names (`use crate::m::k`, `use super::*`), also
+//!   through a re-export.
+//! - `m::k(..)`, `crate::m::k(..)`, `self::k(..)` and `super::k(..)` to the
+//!   `k` of that module, where `m` is found like a function.
+//! - `T::k(..)`, `m::T::k(..)` and `Self::k(..)` to the `k` of an `impl` of
+//!   the type `T`, or of the trait `T`, where `T` is declared once in its
+//!   module. `self` is an argument of such a call.
+//! - `k(..)` and `m::k(..)` also to the tuple struct `k`, `Self(..)` to that
+//!   of the `impl` around it, and `T::V(..)`, `m::T::V(..)` and `Self::V(..)`
+//!   to the tuple variant `V` of the enum `T`: each field is a parameter.
 //! - `x.k(..)` to the `k` of the type of `x`, for `self` and for a variable
 //!   that the function binds once, by a parameter or a `let` with the type
 //!   `T`, `&T` or `&mut T`, or by `let x = T { .. }` or `let x = T::f(..)`
 //!   where `f` returns `Self`.
 //!
+//! A file is the module its path below `src/` tells ([`rust_place`]), if the
+//! file of the parent module plainly declares it (`mod m;`) or is not in the
+//! merge. Any other file is a module tree of its own, in which `crate::` is
+//! known only for a crate root, such as `tests/x.rs`.
+//!
 //! A function is unknown when it is defined twice (as under two `#[cfg]`s),
 //! is variadic, or it, its `impl`, trait or module has an attribute that is
-//! not in [`RUST_KEEPS_SIGNATURE`]: a macro may rewrite it. A call is skipped
-//! when an argument has an attribute, or when the function around it binds,
+//! not in [`RUST_KEEPS_SIGNATURE`]: a macro may rewrite it. So is a tuple
+//! struct or variant, for the attributes of the struct or enum, and when a
+//! field is under a `#[cfg]` or `#[cfg_attr]`. A call is skipped when
+//! an argument has an attribute, or when the function around it binds,
 //! declares or imports the name (see [`rust_bindings`]).
 //!
 //! Not followed: calls in the arguments of a macro (they have no syntax
-//! tree), any other path (`m::k(..)`, `crate::k(..)`, `<T>::k(..)`) or
-//! receiver (`self.x.k(..)`), a method a type takes from a trait's default,
-//! a tuple struct or variant, and functions declared in a function body. A
-//! syntax error turns the check off for the file.
+//! tree), names a `use` renames (`as`), imports by any glob but `super::*` or
+//! by a `use` in a function body, modules with a `#[path]`, names of other
+//! crates (`::m::k(..)`, also those of the same workspace), `<T>::k(..)`,
+//! any other receiver (`self.x.k(..)`, or an `x` whose type is written as a
+//! path, `x: m::T`), a method a type takes from a trait's default, a
+//! variant called by an imported name (`use T::*; V(1)`), patterns
+//! (`V(a) =>`), functions declared in a function body, and modules that files
+//! of `tests/` share. A file with a syntax error in any version is left out.
+//!
+//! # Python base constructors
+//!
+//! `super().__init__(..)`, and `Base.__init__(self, ..)` with the one base
+//! the class names, written in the `__init__` of a top-level class, run the
+//! first `__init__` up the chain of bases ([`PyBases::target`]). They are
+//! matched to that class (by file and name), not just to a name, so the base
+//! may be in the same file or imported by name from another one of the merge.
+//!
+//! The whole chain must be plain, up to a class without a base, `object`,
+//! `Exception` or `abc.ABC`: one base per class, no metaclass, decorator,
+//! type parameter, `__new__` or `__init_subclass__`, and nothing that may
+//! rebind a class or its `__init__`, in their files or, in the merge, any
+//! other. A signature with `*args` or `**kwargs` is unknown. Not judged: a call with a keyword or splat argument, one in a
+//! `try` or `with` (the `TypeError` may be caught), and one in a class that a
+//! class of the merge with several bases descends from, as `super()` may
+//! then reach another class.
+//!
+//! Each version of a file with such a call, or with a class of a chain, is
+//! read once ([`py_module_facts`]) and each class resolved once, so the cost
+//! is linear in the size of the files.
+//!
+//! # Python required parameters
+//!
+//! When both sides changed the parameters of a top-level Python function,
+//! neither signature is the merged one. [`python_required_mismatches`] then
+//! looks for a required parameter only one side added, and for calls the
+//! other side added that would fit the merged parameters without it, but
+//! don't fit them with it. Keyword arguments and keyword-only parameters
+//! count here. The four parameter lists must be known, without `*args` or
+//! `**kwargs`, and every call in base, ours and theirs must fit its own
+//! version. A call counts in the function's own file, or in one that imports
+//! it by `from M import name`, if the name can mean nothing else there
+//! ([`py_calls_to`]). Not judged: a call with `*` or `**`, one in a `try` or
+//! `with`, methods, constructors, and calls through a module (`m.f(..)`).
 //!
 //! # Cost
 //!
@@ -230,10 +288,21 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
+/// A Go package: neither its name nor its directory alone tells it from the
+/// others. Two directories may hold packages of one name (`main`), and one
+/// directory a package and its external tests (`util` and `util_test`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Package<'a> {
+    /// The name in the `package` clause.
+    name: &'a str,
+    /// The directory of its files (see [`go_dir`]).
+    dir: &'a str,
+}
+
 /// How a definition is called, the package it is called in or through
-/// (Go functions only: the file's `package` name; empty otherwise), and its
-/// name.
-type Key<'a> = (Callee, &'a str, &'a str);
+/// (Go functions only: directory and `package` name; the default, empty one
+/// otherwise), and its name.
+type Key<'a> = (Callee, Package<'a>, &'a str);
 
 /// What one version of one file defines and calls.
 #[derive(Debug, Default)]
@@ -267,6 +336,19 @@ pub(super) fn arity_mismatches(
 ) {
     java_mismatches(files, out);
     rust_mismatches(files, out);
+    python_super_mismatches(files, out);
+    counted_mismatches(files, go_mods, py_repo, out);
+    python_required_mismatches(files, out);
+}
+
+/// [`arity_mismatches`] for the calls and definitions [`collect`] reads:
+/// TypeScript, JavaScript, Python and Go, matched by name.
+fn counted_mismatches(
+    files: &[FileAnalysis],
+    go_mods: &GoModules,
+    py_repo: &[(&str, &str)],
+    out: &mut Vec<Finding>,
+) {
     // Go packages in the merge, per version, so `pkg.F(..)` reaches `F`.
     let packages = [BASE, OURS, THEIRS, MERGED].map(|v| GoPackages {
         dirs: go_packages(files, v),
@@ -294,7 +376,7 @@ pub(super) fn arity_mismatches(
                     path: f.path,
                     modules: Some(&modules[v]),
                 };
-                collect(fam, &t, f.src[v], true, &packages[v], py)
+                collect(fam, &t, f.src[v], f.path, true, &packages[v], py)
             }) else {
                 return; // A version can't be read: report nothing.
             };
@@ -327,7 +409,7 @@ pub(super) fn arity_mismatches(
         }
         // `new K(..)` may run a function `K` as well as the class.
         let (fam, (callee, _, name)) = fk;
-        let function = (fam, (Callee::Function, "", name));
+        let function = (fam, (Callee::Function, Package::default(), name));
         if callee == Callee::New && sigs.iter().any(|s| s.contains_key(&function)) {
             continue;
         }
@@ -350,7 +432,7 @@ pub(super) fn arity_mismatches(
                 path: f.path,
                 modules: Some(&modules[MERGED]),
             };
-            collect(*fam, &t, f.src[MERGED], true, &packages[MERGED], py)
+            collect(*fam, &t, f.src[MERGED], f.path, true, &packages[MERGED], py)
         }) else {
             return;
         };
@@ -489,14 +571,16 @@ fn merge_sig<'a>(map: &mut HashMap<(Family, Key<'a>), Sig>, fk: (Family, Key<'a>
         .or_insert(sig);
 }
 
-/// Walk `tree` (parsed from `src`) for definitions and calls. `None` if the
-/// tree has a syntax error: its calls can't be trusted. `packages` are the
-/// Go packages of the merge (see [`GoPackages`]); `py` is what the file's
-/// Python decorators resolve against.
+/// Walk `tree` (parsed from `src`, the file at `path`) for definitions
+/// and calls. `None` if the tree has a syntax error: its calls can't be
+/// trusted. `packages` are the Go packages of the merge (see
+/// [`GoPackages`]); `py` is what the file's Python decorators resolve
+/// against.
 fn collect<'a>(
     fam: Family,
     tree: &Tree,
     src: &'a str,
+    path: Option<&'a str>,
     defs: bool,
     packages: &GoPackages<'a, '_>,
     py: PyScope,
@@ -506,7 +590,7 @@ fn collect<'a>(
         return None;
     }
     let go = match fam {
-        Family::Go => go_file(root, src, packages),
+        Family::Go => go_file(root, src, path, packages),
         _ => GoFile::default(),
     };
     let mut out = Collected::default();
@@ -1112,7 +1196,8 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
             };
             let Some(name) = text(key.1, src) else { return };
             if let Some(n) = js_arg_count(args) {
-                out.calls.push(((key.0, "", name), n, key.1.start_byte()));
+                out.calls
+                    .push(((key.0, Package::default(), name), n, key.1.start_byte()));
             }
         }
         "new_expression" => {
@@ -1128,8 +1213,11 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
                 None => Some(0), // `new K;`
             };
             if let (Some(name), Some(n)) = (text(class, src), count) {
-                out.calls
-                    .push(((Callee::New, "", name), n, class.start_byte()));
+                out.calls.push((
+                    (Callee::New, Package::default(), name),
+                    n,
+                    class.start_byte(),
+                ));
             }
         }
         _ if !defs => {}
@@ -1179,7 +1267,11 @@ fn js_define<'a>(
     out: &mut Collected<'a>,
 ) {
     if let Some(name) = name.and_then(|n| text(n, src)) {
-        define(&mut out.defs, (callee, "", name), js_sig(func, src));
+        define(
+            &mut out.defs,
+            (callee, Package::default(), name),
+            js_sig(func, src),
+        );
     }
 }
 
@@ -1239,7 +1331,7 @@ fn js_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     if sig != Sig::Unknown {
         out.classes.insert(name);
     }
-    define(&mut out.defs, (Callee::New, "", name), sig);
+    define(&mut out.defs, (Callee::New, Package::default(), name), sig);
 }
 
 /// The one `constructor` of the class at `node`; `None` if it has none (it
@@ -1479,7 +1571,8 @@ fn py_node<'a>(node: Node, src: &'a str, defs: bool, py: PyScope, out: &mut Coll
                 }
                 _ => return,
             };
-            out.calls.push(((key.0, "", name), n, key.1.start_byte()));
+            out.calls
+                .push(((key.0, Package::default(), name), n, key.1.start_byte()));
         }
         "function_definition" if defs => py_define(node, src, py, out),
         "class_definition" if defs => py_class(node, src, out),
@@ -1503,7 +1596,11 @@ fn py_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     if sig != Sig::Unknown {
         out.classes.insert(name);
     }
-    define(&mut out.defs, (Callee::Function, "", name), sig);
+    define(
+        &mut out.defs,
+        (Callee::Function, Package::default(), name),
+        sig,
+    );
 }
 
 /// The `__init__` that alone decides what calling the class at `node` takes.
@@ -1654,22 +1751,7 @@ fn py_class_imports<'t>(root: Node<'t>, name: &str, src: &str) -> Option<Vec<Nod
             return None;
         }
         if n.kind() == "identifier" && text(n, src) == Some(name) {
-            let (child, parent) = py_out_of_pattern(n)?;
-            let from = parent.parent().filter(|s| {
-                parent.kind() == "dotted_name"
-                    && s.kind() == "import_from_statement"
-                    && is_field(*s, "name", parent)
-            });
-            if let Some(from) = from {
-                modules.push(from.child_by_field_name("module_name")?);
-            } else if parent.kind() == "global_statement" {
-                return None;
-            } else if parent.kind() != "class_definition" && py_statement_binds(parent, child) {
-                let import = matches!(parent.kind(), "aliased_import" | "dotted_name");
-                if import || py_body_around(parent).is_none() {
-                    return None;
-                }
-            }
+            modules.extend(py_class_import(n)?);
         }
         if c.goto_first_child() {
             continue;
@@ -1680,6 +1762,31 @@ fn py_class_imports<'t>(root: Node<'t>, name: &str, src: &str) -> Option<Vec<Nod
             }
         }
     }
+}
+
+/// What [`py_class_imports`] makes of the identifier `n`: the `module_name`
+/// if `from M import n` binds it, `Some(None)` if nothing at module or class
+/// level does, and `None` if anything else does.
+fn py_class_import(n: Node) -> Option<Option<Node>> {
+    let (child, parent) = py_out_of_pattern(n)?;
+    let from = parent.parent().filter(|s| {
+        parent.kind() == "dotted_name"
+            && s.kind() == "import_from_statement"
+            && is_field(*s, "name", parent)
+    });
+    if let Some(from) = from {
+        return from.child_by_field_name("module_name").map(Some);
+    }
+    if parent.kind() == "global_statement" {
+        return None;
+    }
+    if parent.kind() != "class_definition" && py_statement_binds(parent, child) {
+        let import = matches!(parent.kind(), "aliased_import" | "dotted_name");
+        if import || py_body_around(parent).is_none() {
+            return None;
+        }
+    }
+    Some(None)
 }
 
 fn py_define<'a>(node: Node, src: &'a str, py: PyScope, out: &mut Collected<'a>) {
@@ -1728,7 +1835,7 @@ fn py_define<'a>(node: Node, src: &'a str, py: PyScope, out: &mut Collected<'a>)
         Some(params) if !opaque => py_params(params, in_class && !is_static),
         _ => Sig::Unknown,
     };
-    define(&mut out.defs, (callee, "", name), sig);
+    define(&mut out.defs, (callee, Package::default(), name), sig);
 }
 
 /// Decorators of the standard library and pytest that return a function
@@ -2474,6 +2581,1178 @@ pub(crate) fn py_param_list(params: Node) -> Vec<Param> {
     out
 }
 
+// --------------------------------------------- Python base constructors
+
+/// A class of the merge: the index of its file, and its name.
+type PyClassId<'a> = (usize, &'a str);
+
+/// A call of an inherited `__init__` in the `__init__` of `class`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct PySuperCall<'a> {
+    class: PyClassId<'a>,
+    /// The class whose `__init__` it runs.
+    target: PyClassId<'a>,
+    /// Its arguments, without `self`.
+    args: usize,
+}
+
+/// A constructor whose signature exactly one side changed.
+#[derive(Debug, Clone, Copy)]
+struct PyInitChange {
+    side: MergeSide,
+    old: Sig,
+    new: Sig,
+}
+
+/// [`arity_mismatches`] for the calls a Python class makes to the `__init__`
+/// it inherits.
+fn python_super_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang == Language::Python)
+        .collect();
+    let versions = [BASE, OURS, THEIRS, MERGED];
+    if files
+        .iter()
+        .any(|f| versions.iter().any(|&v| !f.tree_ok(v)))
+    {
+        return; // A version can't be read: report nothing.
+    }
+    let mut changed: BTreeMap<PyClassId, PyInitChange> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
+        if let Some(inits) = py_changed_inits(f) {
+            changed.extend(inits.into_iter().map(|(name, c)| ((i, name), c)));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let mut bases = versions.map(|v| PyBases::new(&files, v));
+    let calls = bases.each_mut().map(|b| py_super_calls(b, &changed));
+    let [Some(base), Some(ours), Some(theirs), Some(merged)] = calls else {
+        return;
+    };
+
+    // Every existing call must fit the signature its author saw.
+    for (calls, side) in [
+        (&base, None),
+        (&ours, Some(MergeSide::Ours)),
+        (&theirs, Some(MergeSide::Theirs)),
+    ] {
+        for call in calls {
+            let misfit = changed.get(&call.target).is_some_and(|c| {
+                let sig = if side == Some(c.side) { c.new } else { c.old };
+                !sig.accepts(call.args)
+            });
+            if misfit {
+                changed.remove(&call.target);
+            }
+        }
+    }
+
+    // (calling file, target) -> its stale calls.
+    let mut stale: BTreeMap<(usize, PyClassId), usize> = BTreeMap::new();
+    let [ours, theirs] = [&ours, &theirs].map(|calls| calls.iter().collect::<HashSet<_>>());
+    let mut forked = None; // Read for the first stale call only.
+    for call in &merged {
+        let Some(c) = changed.get(&call.target) else {
+            continue;
+        };
+        if !c.old.accepts(call.args) || c.new.accepts(call.args) {
+            continue;
+        }
+        let caller = match c.side {
+            MergeSide::Ours => &theirs,
+            MergeSide::Theirs => &ours,
+        };
+        if !caller.contains(call) {
+            continue;
+        }
+        let Some(forked) = forked.get_or_insert_with(|| py_forked(&files, MERGED)) else {
+            return;
+        };
+        let [.., in_merge] = &mut bases;
+        if in_merge.straight(call, forked) {
+            *stale.entry((call.class.0, call.target)).or_default() += 1;
+        }
+    }
+    for ((file, target), n) in stale {
+        let (Some(f), Some(c)) = (files.get(file), changed.get(&target)) else {
+            continue;
+        };
+        let symbol = format!("{}.__init__", target.1);
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::ArityMismatch,
+            side: Some(c.side),
+            message: format!(
+                "{} changed `{symbol}` to take {}, but {} added {n} call{} with {} that the \
+                 merge kept",
+                c.side.name(),
+                c.new.describe("argument"),
+                c.side.other().name(),
+                plural(n),
+                c.old.describe("argument"),
+            ),
+            symbol,
+        });
+    }
+}
+
+/// The top-level classes of `f` whose `__init__` exactly one side changed to
+/// take other argument counts, which the merge kept.
+fn py_changed_inits<'a>(f: &FileAnalysis<'a>) -> Option<Vec<(&'a str, PyInitChange)>> {
+    let [base, ours, theirs, _] = f.src;
+    if (ours == base && theirs == base) || !base.contains("__init__") {
+        return None;
+    }
+    let old = py_inits(f, BASE)?;
+    let (ours, theirs) = (py_inits(f, OURS)?, py_inits(f, THEIRS)?);
+    let merged = py_inits(f, MERGED)?;
+    let changes = old.into_iter().filter_map(|(name, old)| {
+        let old = old?;
+        let (o, t) = ((*ours.get(name)?)?, (*theirs.get(name)?)?);
+        let (side, new) = match (o != old, t != old) {
+            (true, false) => (MergeSide::Ours, o),
+            (false, true) => (MergeSide::Theirs, t),
+            _ => return None,
+        };
+        (*merged.get(name)? == Some(new)).then_some((name, PyInitChange { side, old, new }))
+    });
+    Some(changes.collect())
+}
+
+/// What the `__init__` of each undecorated top-level class of version `v`
+/// takes; `None` for a class without a plain one, or defined twice.
+fn py_inits<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<HashMap<&'a str, Option<Sig>>> {
+    let tree = f.tree(v)?;
+    let src = f.src[v];
+    let root = tree.root_node();
+    let mut out = HashMap::new();
+    let mut c = root.walk();
+    for class in root.named_children(&mut c) {
+        if class.kind() != "class_definition" {
+            continue;
+        }
+        let name = text(class.child_by_field_name("name")?, src)?;
+        let sig = py_plain_class(class, src).flatten().and_then(py_init_sig);
+        out.entry(name).and_modify(|s| *s = None).or_insert(sig);
+    }
+    Some(out)
+}
+
+/// The arguments the `__init__` at `init` takes after `self`; `None` with
+/// `*args` or `**kwargs`, which may be passed on or checked by hand.
+fn py_init_sig(init: Node) -> Option<Sig> {
+    let params = init.child_by_field_name("parameters")?;
+    let open = py_param_list(params).iter().any(|p| {
+        matches!(
+            p.role,
+            ParamRole::Variadic | ParamRole::KeywordSplat | ParamRole::Unknown
+        )
+    });
+    let sig = py_params(params, true);
+    (!open && sig != Sig::Unknown).then_some(sig)
+}
+
+/// What one version of a Python file says about its top-level classes and the
+/// names their bases go by. Read in a fixed number of walks, whatever the
+/// number of classes, and kept without the tree.
+#[derive(Debug, Default)]
+struct PyModuleFacts<'a> {
+    /// It may replace the `__init__` of a class from outside it, or has a
+    /// `from .. import *`: none of its classes is certain.
+    unclear: bool,
+    /// `import abc` is what binds `abc`.
+    imports_abc: bool,
+    names: HashMap<&'a str, PyName<'a>>,
+    /// Its calls of an inherited `__init__`: the calling class, and the
+    /// number of arguments after `self`.
+    calls: Vec<(&'a str, usize)>,
+}
+
+/// What a Python file makes of one name.
+#[derive(Debug, Default)]
+struct PyName<'a> {
+    /// The last top-level class of that name.
+    class: Option<PyClassFacts<'a>>,
+    /// The top level binds it, other than by one class.
+    bound: bool,
+    /// A top-level `if`, `try`, .. mentions it.
+    unsure: bool,
+    /// An import under another name, a statement at module or class level or
+    /// a `global` binds it.
+    rebound: bool,
+    /// Every `from M import name`.
+    imports: Vec<PyClassImport>,
+    /// How many classes and functions, at any depth, are called so.
+    definitions: usize,
+}
+
+/// A `from M import name`.
+#[derive(Debug)]
+struct PyClassImport {
+    top_level: bool,
+    /// It is `from abc import ABC`.
+    abc: bool,
+    /// Where `M` may live.
+    paths: Vec<String>,
+}
+
+/// A top-level class.
+#[derive(Debug, Clone, Copy)]
+struct PyClassFacts<'a> {
+    /// Nothing in it but its bases may change what its `__init__` takes.
+    plain: bool,
+    /// It defines its own `__init__`.
+    own: bool,
+    base: PyBase<'a>,
+}
+
+/// The base a class names.
+#[derive(Debug, Clone, Copy)]
+enum PyBase<'a> {
+    None,
+    Named(&'a str),
+    /// `abc.ABC`
+    Abc,
+    /// Several, or one that isn't a plain name, or a metaclass.
+    Unclear,
+}
+
+/// The words of `text`: `name` is one exactly when `mentions(text, name)`.
+fn py_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|w| !w.is_empty())
+}
+
+fn py_class_facts<'a>(class: Node, src: &'a str) -> Option<PyClassFacts<'a>> {
+    let init = py_plain_class(class, src);
+    let plain = init.is_some()
+        && class.child_by_field_name("type_parameters").is_none()
+        && !mentions(text(class, src)?, "__init_subclass__");
+    let base = match class.child_by_field_name("superclasses") {
+        None => PyBase::None,
+        Some(list) => match only_named_children(list)?.as_slice() {
+            [] => PyBase::None,
+            [base] => match (base.kind(), text(*base, src)?) {
+                ("identifier", name) => PyBase::Named(name),
+                ("attribute", "abc.ABC") => PyBase::Abc,
+                // `metaclass=M`, `*bases`, `Generic[T]`.
+                _ => PyBase::Unclear,
+            },
+            _ => PyBase::Unclear,
+        },
+    };
+    Some(PyClassFacts {
+        plain,
+        own: init.flatten().is_some(),
+        base,
+    })
+}
+
+/// The facts of version `v` of `f`; `None` if it can't be read.
+fn py_module_facts<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<PyModuleFacts<'a>> {
+    let src = f.src[v];
+    let tree = f.tree(v)?;
+    let root = tree.root_node();
+    let mut out = PyModuleFacts {
+        unclear: mentions(src, "setattr"),
+        imports_abc: py_import_binding(root, "abc", src).as_deref() == Some("abc"),
+        ..PyModuleFacts::default()
+    };
+    if out.unclear {
+        return Some(out);
+    }
+
+    // The names to look out for: `super`, each class and its base.
+    let names = &mut out.names;
+    names.insert("super", PyName::default());
+    let mut c = root.walk();
+    for stmt in root.named_children(&mut c) {
+        if stmt.kind() != "class_definition" {
+            continue;
+        }
+        let name = text(stmt.child_by_field_name("name")?, src)?;
+        let class = py_class_facts(stmt, src)?;
+        if let PyBase::Named(base) = class.base {
+            names.entry(base).or_default();
+        }
+        let entry = names.entry(name).or_default();
+        entry.bound |= entry.class.is_some();
+        entry.class = Some(class);
+    }
+    // As [`py_top_level`], for all of them at once.
+    let mut c = root.walk();
+    for stmt in root.named_children(&mut c) {
+        let mut bind = |n: Option<Node>| {
+            for word in n.and_then(|n| text(n, src)).into_iter().flat_map(py_words) {
+                if let Some(name) = names.get_mut(word) {
+                    name.bound = true;
+                }
+            }
+        };
+        match stmt.kind() {
+            "comment" | "class_definition" => {}
+            "function_definition" => bind(stmt.child_by_field_name("name")),
+            "decorated_definition" => bind(
+                stmt.child_by_field_name("definition")
+                    .and_then(|d| d.child_by_field_name("name")),
+            ),
+            "import_statement" | "import_from_statement" => bind(Some(stmt)),
+            "expression_statement" => {
+                let mut at = stmt.named_child(0);
+                while let Some(a) = at.filter(|a| a.kind() == "assignment") {
+                    bind(a.child_by_field_name("left"));
+                    at = a.child_by_field_name("right");
+                }
+            }
+            _ => {
+                for word in py_words(text(stmt, src)?) {
+                    if let Some(name) = names.get_mut(word) {
+                        name.unsure = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // (class, `super` or the base, arguments, start byte)
+    let mut found: Vec<(&str, &str, usize, usize)> = Vec::new();
+    let mut unclear = false;
+    walk(&tree, |n| match n.kind() {
+        "wildcard_import" => unclear = true,
+        "attribute" => unclear |= py_uncalled_init(n, src),
+        "call" => {
+            if let Some((class, through, args)) = py_super_call(n, src) {
+                found.push((class, through, args, n.start_byte()));
+            }
+        }
+        "class_definition" | "function_definition" => {
+            let name = n.child_by_field_name("name").and_then(|id| text(id, src));
+            if let Some(name) = name.and_then(|name| names.get_mut(name)) {
+                name.definitions += 1;
+            }
+        }
+        "identifier" => {
+            let Some(id) = text(n, src) else { return };
+            let Some(name) = names.get_mut(id) else {
+                return;
+            };
+            match py_class_import(n) {
+                Some(Some(module)) => name.imports.push(PyClassImport {
+                    top_level: module
+                        .parent()
+                        .and_then(|s| s.parent())
+                        .is_some_and(|p| p.kind() == "module"),
+                    abc: id == "ABC" && text(module, src) == Some("abc"),
+                    paths: f
+                        .path
+                        .and_then(|p| py_module_paths(module, p, src))
+                        .unwrap_or_default(),
+                }),
+                Some(None) => {}
+                None => name.rebound = true,
+            }
+        }
+        _ => {}
+    });
+    out.unclear = unclear;
+    if unclear || found.is_empty() {
+        return Some(out);
+    }
+
+    // The calls whose `super` or base is the one the module sees.
+    let builtin = out.names.get("super").is_some_and(|s| {
+        !s.bound && !s.rebound && s.class.is_none() && s.imports.is_empty() && s.definitions == 0
+    });
+    let through: HashSet<&str> = found.iter().map(|c| c.1).collect();
+    let hidden = shadows(Family::Python, &tree, src, &through);
+    out.calls = found
+        .into_iter()
+        .filter(|(_, through, _, at)| {
+            (*through != "super" || builtin) && !hidden.get(through).is_some_and(|s| s.hides(*at))
+        })
+        .map(|(class, _, args, _)| (class, args))
+        .collect();
+    Some(out)
+}
+
+/// Whether the attribute at `n` is an `x.__init__` that isn't called: it may
+/// be replaced there.
+fn py_uncalled_init(n: Node, src: &str) -> bool {
+    n.child_by_field_name("attribute")
+        .and_then(|a| text(a, src))
+        == Some("__init__")
+        && !n
+            .parent()
+            .is_some_and(|p| p.kind() == "call" && is_field(p, "function", n))
+}
+
+/// The classes of the merge in version `v`, and the `__init__` each inherits.
+/// Every file is read at most once, on first use, and every class resolved
+/// once.
+struct PyBases<'f, 'a> {
+    files: &'f [&'f FileAnalysis<'a>],
+    v: usize,
+    /// The file at each path; `None` for two at one path.
+    homes: HashMap<&'a str, Option<usize>>,
+    /// The facts of each file: not read yet, or unreadable.
+    modules: Vec<Option<Option<PyModuleFacts<'a>>>>,
+    /// See [`reach`](Self::reach).
+    reached: HashMap<PyClassId<'a>, Option<Option<PyClassId<'a>>>>,
+}
+
+impl<'f, 'a> PyBases<'f, 'a> {
+    fn new(files: &'f [&'f FileAnalysis<'a>], v: usize) -> Self {
+        let mut homes = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            if let Some(path) = f.path.filter(|_| !f.src[v].is_empty()) {
+                homes
+                    .entry(path)
+                    .and_modify(|h| *h = None)
+                    .or_insert(Some(i));
+            }
+        }
+        PyBases {
+            files,
+            v,
+            homes,
+            modules: files.iter().map(|_| None).collect(),
+            reached: HashMap::new(),
+        }
+    }
+
+    fn module(&mut self, file: usize) -> Option<&PyModuleFacts<'a>> {
+        let f = self.files.get(file)?;
+        let v = self.v;
+        self.modules
+            .get_mut(file)?
+            .get_or_insert_with(|| py_module_facts(f, v))
+            .as_ref()
+    }
+
+    /// Whether the class `id` has its own `__init__`, and its one base, a
+    /// class of the merge: no base for one that ends the chain and changes
+    /// nothing (`object`, `Exception`, `abc.ABC`). `None` when either is
+    /// unclear, or another binding of its name may take its place.
+    fn class(&mut self, id: PyClassId<'a>) -> Option<(bool, Option<PyClassId<'a>>)> {
+        let (file, name) = id;
+        self.module(file)?;
+        let module = self.modules.get(file)?.as_ref()?.as_ref()?;
+        if module.unclear {
+            return None;
+        }
+        let known = module.names.get(name)?;
+        let alone = !known.bound && !known.unsure && !known.rebound;
+        if !alone || !known.imports.is_empty() || known.definitions != 1 {
+            return None;
+        }
+        let class = known.class.filter(|c| c.plain)?;
+        let base = match class.base {
+            PyBase::None => return Some((class.own, None)),
+            PyBase::Abc => return module.imports_abc.then_some((class.own, None)),
+            PyBase::Unclear => return None,
+            PyBase::Named(base) => base,
+        };
+        let known = module.names.get(base)?;
+        if known.rebound {
+            return None;
+        }
+        let import = match known.imports.as_slice() {
+            [] if known.bound => return None,
+            [] if known.class.is_some() => return Some((class.own, Some((file, base)))),
+            [] => {
+                let builtin = matches!(base, "object" | "Exception") && known.definitions == 0;
+                return builtin.then_some((class.own, None));
+            }
+            [import] if import.top_level && known.definitions == 0 => import,
+            _ => return None,
+        };
+        if import.abc {
+            return Some((class.own, None));
+        }
+        let mut homes = import.paths.iter().filter_map(|p| self.homes.get(&**p));
+        match (homes.next(), homes.next()) {
+            (Some(Some(home)), None) => Some((class.own, Some((*home, base)))),
+            _ => None,
+        }
+    }
+
+    /// The first class with its own `__init__` from `id` up, if any. The
+    /// chain is followed to its root, as a base out of sight there may bring
+    /// a metaclass: `None` when anything on it is unclear.
+    fn reach(&mut self, id: PyClassId<'a>) -> Option<Option<PyClassId<'a>>> {
+        let mut chain = Vec::new();
+        let mut next = Some(id);
+        let mut above = Some(None);
+        while let Some(id) = next {
+            if let Some(known) = self.reached.get(&id) {
+                above = *known;
+                break;
+            }
+            // Until the chain above is known, so that a cycle is unclear.
+            self.reached.insert(id, None);
+            let Some((own, base)) = self.class(id) else {
+                above = None;
+                break;
+            };
+            chain.push((id, own));
+            next = base;
+        }
+        for (id, own) in chain.into_iter().rev() {
+            if own && above.is_some() {
+                above = Some(Some(id));
+            }
+            self.reached.insert(id, above);
+        }
+        above
+    }
+
+    /// The class whose `__init__` the class `id` inherits: the first one
+    /// above it that defines its own. `None` when anything is unclear.
+    fn target(&mut self, id: PyClassId<'a>) -> Option<PyClassId<'a>> {
+        let (_, base) = self.class(id)?;
+        self.reach(base?)?
+    }
+
+    /// Whether neither the calling class nor one between it and the target
+    /// is among `forked`.
+    fn straight(&mut self, call: &PySuperCall<'a>, forked: &HashSet<&str>) -> bool {
+        let mut at = call.class;
+        while at != call.target {
+            if forked.contains(at.1) {
+                return false;
+            }
+            match self.class(at) {
+                Some((_, Some(base))) => at = base,
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// The calls in the version of `bases` that run an inherited `__init__` of
+/// `changed`. `None` if a file can't be read.
+fn py_super_calls<'a>(
+    bases: &mut PyBases<'_, 'a>,
+    changed: &BTreeMap<PyClassId<'a>, PyInitChange>,
+) -> Option<Vec<PySuperCall<'a>>> {
+    let mut out = Vec::new();
+    for (file, f) in bases.files.iter().enumerate() {
+        if !f.src[bases.v].contains(".__init__(") {
+            continue;
+        }
+        let calls = bases.module(file)?.calls.clone();
+        for (class, args) in calls {
+            let class = (file, class);
+            let target = bases.target(class);
+            if let Some(target) = target.filter(|t| changed.contains_key(t)) {
+                out.push(PySuperCall {
+                    class,
+                    target,
+                    args,
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The call at `node` if it is `super().__init__(..)` or `Base.__init__(self,
+/// ..)` in the `__init__` of a top-level class whose one base is `Base`: that
+/// class, `super` or `Base`, and the number of arguments after `self`.
+fn py_super_call<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str, usize)> {
+    if node.kind() != "call" {
+        return None;
+    }
+    let func = node
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "attribute")?;
+    if text(func.child_by_field_name("attribute")?, src)? != "__init__" {
+        return None;
+    }
+    let args = py_plain_args(node.child_by_field_name("arguments")?)?;
+
+    // The `__init__` around it, and its class.
+    let mut child = node;
+    let init = loop {
+        let parent = child.parent()?;
+        match parent.kind() {
+            "function_definition" => break parent,
+            // Another scope, or the `TypeError` may be caught.
+            "lambda"
+            | "class_definition"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+            | "try_statement"
+            | "with_statement" => return None,
+            _ => child = parent,
+        }
+    };
+    if !is_field(init, "body", child) || text(init.child_by_field_name("name")?, src)? != "__init__"
+    {
+        return None;
+    }
+    // A decorated one is not directly in the block.
+    let class = init.parent().filter(|b| b.kind() == "block")?.parent()?;
+    if class.kind() != "class_definition" || class.parent()?.kind() != "module" {
+        return None;
+    }
+    let name = text(class.child_by_field_name("name")?, src)?;
+
+    let object = func.child_by_field_name("object")?;
+    match object.kind() {
+        "call" => {
+            let callee = object.child_by_field_name("function")?;
+            let through = text(callee, src).filter(|&t| t == "super")?;
+            let bare = py_plain_args(object.child_by_field_name("arguments")?)?.is_empty();
+            bare.then_some((name, through, args.len()))
+        }
+        "identifier" => {
+            let through = text(object, src)?;
+            let bases = only_named_children(class.child_by_field_name("superclasses")?)?;
+            let [base] = bases.as_slice() else {
+                return None;
+            };
+            let params = py_param_list(init.child_by_field_name("parameters")?);
+            let this = params.first().map(|p| p.node)?;
+            let this = match this.kind() {
+                "identifier" => this,
+                "typed_parameter" => this.named_child(0)?,
+                _ => return None,
+            };
+            let (first, rest) = args.split_first()?;
+            let bound = first.kind() == "identifier" && text(*first, src) == text(this, src);
+            (bound && text(*base, src) == Some(through)).then_some((name, through, rest.len()))
+        }
+        _ => None,
+    }
+}
+
+/// The arguments of a call, if all are plain positional ones.
+fn py_plain_args(args: Node) -> Option<Vec<Node>> {
+    match args.kind() {
+        "generator_expression" => Some(vec![args]),
+        "argument_list" => only_named_children(args).filter(|list| {
+            !list.iter().any(|a| {
+                matches!(
+                    a.kind(),
+                    "keyword_argument" | "list_splat" | "dictionary_splat"
+                )
+            })
+        }),
+        _ => None,
+    }
+}
+
+/// The names, in version `v`, of every class that one with several bases
+/// descends from: `super()` in it may then reach a class beside its own base.
+/// `None` if a file can't be read, or may replace the `__init__` of a class
+/// of another file.
+fn py_forked<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<HashSet<&'a str>> {
+    // The words in the bases of each class with one base, and in the name of
+    // each import under another one.
+    let mut above: HashMap<&str, Vec<&'a str>> = HashMap::new();
+    let mut todo: Vec<&'a str> = Vec::new();
+    for f in files {
+        let src = f.src[v];
+        if mentions(src, "setattr") && (src.contains("\"__init__\"") || src.contains("'__init__'"))
+        {
+            return None;
+        }
+        let tree = f.tree(v)?;
+        let mut patches = false;
+        walk(&tree, |n| {
+            let (name, bases) = match n.kind() {
+                "class_definition" => ("name", "superclasses"),
+                "aliased_import" => ("alias", "name"),
+                "attribute" => {
+                    patches |= py_uncalled_init(n, src)
+                        && py_out_of_pattern(n).is_some_and(|(c, p)| py_statement_binds(p, c));
+                    return;
+                }
+                _ => return,
+            };
+            let (Some(name), Some(bases)) =
+                (n.child_by_field_name(name), n.child_by_field_name(bases))
+            else {
+                return;
+            };
+            let (Some(name), Some(words)) = (text(name, src), text(bases, src)) else {
+                return;
+            };
+            let mut c = bases.walk();
+            let several = n.kind() == "class_definition"
+                && bases
+                    .named_children(&mut c)
+                    .filter(|b| !matches!(b.kind(), "comment" | "keyword_argument"))
+                    .map(|b| if b.kind() == "list_splat" { 2 } else { 1 })
+                    .sum::<usize>()
+                    > 1;
+            if several {
+                todo.extend(py_words(words));
+            } else {
+                above.entry(name).or_default().extend(py_words(words));
+            }
+        });
+        if patches {
+            return None;
+        }
+    }
+    let mut forked = HashSet::new();
+    while let Some(name) = todo.pop() {
+        if forked.insert(name) {
+            todo.extend(above.remove(name).into_iter().flatten());
+        }
+    }
+    Some(forked)
+}
+
+// ----------------------------------------- Python required parameters
+
+/// One parameter of a Python function, as a call can pass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PyArg<'a> {
+    name: &'a str,
+    required: bool,
+    /// By position: not after `*`.
+    positional: bool,
+    /// By name: not before `/`.
+    keyword: bool,
+}
+
+/// The arguments of one call.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PyArgs<'a> {
+    positional: usize,
+    /// Sorted.
+    keywords: Vec<&'a str>,
+}
+
+/// A top-level `def` whose parameters are known.
+#[derive(Debug)]
+struct PyDef<'t, 'a> {
+    /// The `function_definition`, or the `decorated_definition` around it.
+    outer: Node<'t>,
+    params: Vec<PyArg<'a>>,
+}
+
+/// The calls to one function in one file, per version.
+type PyFileCalls<'f, 'a> = (&'f FileAnalysis<'a>, [Vec<PyArgs<'a>>; 4]);
+
+/// [`arity_mismatches`] for a Python function whose parameters both sides
+/// changed: calls one side added without a required parameter the other did.
+fn python_required_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    let earlier = out.len();
+    // Built only once a call no longer fits.
+    let mut modules: Option<[PyModules; 4]> = None;
+    let versions = [BASE, OURS, THEIRS, MERGED];
+    for home in files.iter().filter(|f| py_readable(f)) {
+        let [base, ours, theirs, _] = home.src;
+        if ours == base || theirs == base {
+            continue;
+        }
+        // Held for this file only: the definitions point into them.
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] = versions.map(|v| home.tree(v))
+        else {
+            continue;
+        };
+        let base = py_defs(&base, home.src[BASE]);
+        let ours = py_defs(&ours, home.src[OURS]);
+        let theirs = py_defs(&theirs, home.src[THEIRS]);
+        let merged = py_defs(&merged, home.src[MERGED]);
+        for (&name, b) in &base {
+            let (Some(o), Some(t), Some(m)) = (ours.get(name), theirs.get(name), merged.get(name))
+            else {
+                continue;
+            };
+            if o.params == b.params || t.params == b.params {
+                continue; // For the checks of one-sided changes.
+            }
+            let added = [
+                (MergeSide::Ours, py_added(b, o, t, m)),
+                (MergeSide::Theirs, py_added(b, t, o, m)),
+            ];
+            if added.iter().all(|(_, names)| names.is_empty()) {
+                continue;
+            }
+            let defs = [b, o, t, m];
+            let Some(calls) = py_calls_that_fit(files, home, name, defs) else {
+                continue;
+            };
+            let modules =
+                modules.get_or_insert_with(|| versions.map(|v| PyModules::new(files, v, &[])));
+            let plain = defs.iter().zip(versions).zip(&*modules).all(|((d, v), m)| {
+                let scope = PyScope {
+                    path: home.path,
+                    modules: Some(m),
+                };
+                let mut c = d.outer.walk();
+                let mut children = d.outer.named_children(&mut c);
+                children
+                    .all(|n| n.kind() != "decorator" || py_keeps_signature(n, home.src[v], scope))
+            });
+            if !plain {
+                continue;
+            }
+            for (side, names) in added.iter().filter(|(_, names)| !names.is_empty()) {
+                // The merged parameters as the calling side could know them.
+                let known: Vec<PyArg> = m
+                    .params
+                    .iter()
+                    .filter(|p| !names.contains(&p.name))
+                    .copied()
+                    .collect();
+                for (f, [base, ours, theirs, merged]) in &calls {
+                    let caller = match side {
+                        MergeSide::Ours => theirs,
+                        MergeSide::Theirs => ours,
+                    };
+                    let broken: BTreeSet<&PyArgs> = merged
+                        .iter()
+                        .filter(|c| py_fits(&known, c) && !py_fits(&m.params, c))
+                        .collect();
+                    let count: usize = broken
+                        .into_iter()
+                        .map(|call| {
+                            let n = |calls: &[PyArgs]| calls.iter().filter(|c| *c == call).count();
+                            n(merged).min(n(caller).saturating_sub(n(base)))
+                        })
+                        .sum();
+                    let repeated = out.iter().take(earlier).any(|x| {
+                        x.kind == FindingKind::ArityMismatch
+                            && x.path.as_deref() == f.path
+                            && x.symbol == name
+                    });
+                    if count > 0 && !repeated {
+                        out.push(Finding {
+                            path: f.path.map(str::to_string),
+                            kind: FindingKind::ArityMismatch,
+                            symbol: name.to_string(),
+                            side: Some(*side),
+                            message: py_required_message(*side, name, names, count),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn py_required_message(side: MergeSide, name: &str, added: &[&str], count: usize) -> String {
+    let quoted: Vec<String> = added.iter().map(|p| format!("`{p}`")).collect();
+    let list = match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    };
+    let them = if added.len() == 1 { "it" } else { "them" };
+    let calls = if count == 1 {
+        "a call".to_string()
+    } else {
+        format!("{count} calls")
+    };
+    format!(
+        "{} added the required parameter{} {list} to `{name}`, but {} added {calls} without {them}",
+        side.name(),
+        plural(added.len()),
+        side.other().name(),
+    )
+}
+
+/// Whether `f` is a Python file whose four versions all parse.
+fn py_readable(f: &FileAnalysis) -> bool {
+    f.lang == Language::Python && (0..4).all(|v| f.tree_ok(v))
+}
+
+/// The required parameters of `side` that the merge kept and that neither
+/// `base` nor the `other` side has.
+fn py_added<'a>(base: &PyDef, side: &PyDef<'_, 'a>, other: &PyDef, merged: &PyDef) -> Vec<&'a str> {
+    let has = |def: &PyDef, name: &str| def.params.iter().any(|p| p.name == name);
+    side.params
+        .iter()
+        .filter(|p| p.required && !has(base, p.name) && !has(other, p.name))
+        .filter(|p| merged.params.iter().any(|m| m.required && m.name == p.name))
+        .map(|p| p.name)
+        .collect()
+}
+
+/// The top-level functions with known parameters. One defined twice is told
+/// by [`py_calls_to`].
+fn py_defs<'t, 'a>(tree: &'t Tree, src: &'a str) -> BTreeMap<&'a str, PyDef<'t, 'a>> {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    root.named_children(&mut c)
+        .filter_map(|outer| {
+            let def = match outer.kind() {
+                "decorated_definition" => outer.child_by_field_name("definition")?,
+                _ => outer,
+            };
+            if def.kind() != "function_definition" {
+                return None;
+            }
+            let name = text(def.child_by_field_name("name")?, src)?;
+            let params = py_args(def.child_by_field_name("parameters")?, src)?;
+            Some((name, PyDef { outer, params }))
+        })
+        .collect()
+}
+
+/// The parameters of a `parameters` node; `None` with `*args`, `**kwargs`, a
+/// form that can't be read, or a list Python rejects.
+fn py_args<'a>(params: Node, src: &'a str) -> Option<Vec<PyArg<'a>>> {
+    let mut out: Vec<PyArg> = Vec::new();
+    for p in py_param_list(params) {
+        let positional = match p.role {
+            ParamRole::Required | ParamRole::Optional => true,
+            ParamRole::KeywordOnly => false,
+            ParamRole::Separator => {
+                if p.node.kind() == "positional_separator" {
+                    out.iter_mut().for_each(|p| p.keyword = false);
+                }
+                continue;
+            }
+            ParamRole::Variadic
+            | ParamRole::KeywordSplat
+            | ParamRole::NotArgument
+            | ParamRole::Unknown => return None,
+        };
+        let (name, required) = match p.node.kind() {
+            "identifier" => (p.node, true),
+            "typed_parameter" => (p.node.named_child(0)?, true),
+            "default_parameter" | "typed_default_parameter" => {
+                (p.node.child_by_field_name("name")?, false)
+            }
+            _ => return None,
+        };
+        if name.kind() != "identifier" {
+            return None;
+        }
+        let name = text(name, src)?;
+        let after_optional = positional && required && out.iter().any(|p| !p.required);
+        if after_optional || out.iter().any(|p| p.name == name) {
+            return None;
+        }
+        out.push(PyArg {
+            name,
+            required,
+            positional,
+            keyword: true,
+        });
+    }
+    Some(out)
+}
+
+/// Whether a function with `params` accepts `call`.
+fn py_fits(params: &[PyArg], call: &PyArgs) -> bool {
+    // Those passed by position come first.
+    let filled = |i: usize, p: &PyArg| p.positional && i < call.positional;
+    let by_name = |p: &PyArg, k: &str| p.keyword && p.name == k;
+    let places = params.iter().filter(|p| p.positional).count();
+    let repeated = call.keywords.windows(2).any(|w| w.first() == w.last());
+    let takes = |k: &str| {
+        let mut open = params.iter().enumerate().filter(|&(i, p)| !filled(i, p));
+        open.any(|(_, p)| by_name(p, k))
+    };
+    call.positional <= places
+        && !repeated
+        && call.keywords.iter().all(|k| takes(k))
+        && params.iter().enumerate().all(|(i, p)| {
+            !p.required || filled(i, p) || call.keywords.iter().any(|k| by_name(p, k))
+        })
+}
+
+/// The calls to the function `name` of `home`, defined as `defs` in the four
+/// versions, for each file where all are known. `None` if there is nothing
+/// to report: `home` is unknown, every merged call fits, or a call in base,
+/// ours or theirs does not fit its own version.
+fn py_calls_that_fit<'f, 'a>(
+    files: &'f [FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    name: &str,
+    defs: [&PyDef; 4],
+) -> Option<Vec<PyFileCalls<'f, 'a>>> {
+    let [base, ours, theirs, new] = defs;
+    let mut merged = Vec::new();
+    for f in files.iter().filter(|f| py_readable(f)) {
+        let calls = py_calls_to(files, f, home, MERGED, name);
+        if calls.is_none() && std::ptr::eq(f, home) {
+            return None;
+        }
+        merged.push((f, calls));
+    }
+    let mut all = merged.iter().flat_map(|(_, calls)| calls.iter().flatten());
+    if all.all(|c| py_fits(&new.params, c)) {
+        return None; // Before the other versions are read.
+    }
+    let mut out = Vec::new();
+    for (f, merged) in merged {
+        let read = [(BASE, base), (OURS, ours), (THEIRS, theirs)]
+            .map(|(v, def)| (py_calls_to(files, f, home, v, name), def));
+        for (calls, def) in &read {
+            match calls {
+                Some(calls) if calls.iter().all(|c| py_fits(&def.params, c)) => {}
+                None if !std::ptr::eq(f, home) => {} // Silences only `f`.
+                _ => return None,
+            }
+        }
+        let [(base, _), (ours, _), (theirs, _)] = read;
+        if let (Some(base), Some(ours), Some(theirs), Some(merged)) = (base, ours, theirs, merged) {
+            out.push((f, [base, ours, theirs, merged]));
+        }
+    }
+    Some(out)
+}
+
+/// The calls in version `v` of `f` to `name`, a top-level function of `home`,
+/// by its bare name, without those whose arguments are unknown or whose
+/// `TypeError` may be caught. `None` when the name may mean something else
+/// there. The rules of `kwargs_python`.
+fn py_calls_to<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<PyArgs<'a>>> {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v)?;
+    let mut unsure = false;
+    let mut defs = 0;
+    let mut imports = Vec::new();
+    let mut found = Vec::new();
+    walk(&tree, |node| {
+        if node.kind() == "wildcard_import" {
+            unsure = true;
+        }
+        if unsure || node.kind() != "identifier" || text(node, src) != Some(name) {
+            return;
+        }
+        let Some(parent) = node.parent() else {
+            unsure = true;
+            return;
+        };
+        match parent.kind() {
+            "call" => found.push(parent),
+            "argument_list" | "keyword_argument" | "attribute" | "decorator"
+            | "return_statement" => {}
+            "function_definition" | "class_definition" if py_is_top_level(parent) => defs += 1,
+            // An annotation, but not a type parameter or `type K = ..`.
+            "type"
+                if parent.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "typed_parameter"
+                            | "typed_default_parameter"
+                            | "assignment"
+                            | "function_definition"
+                    )
+                }) => {}
+            "dotted_name" if parent.named_child_count() == 1 => match py_imported_from(parent) {
+                Some(module) => imports.push(module),
+                None => unsure = true,
+            },
+            _ => unsure = true,
+        }
+    });
+    if unsure {
+        return None;
+    }
+    let reached = match (defs, imports.as_slice()) {
+        (1, []) if std::ptr::eq(f, home) => true,
+        _ if std::ptr::eq(f, home) => return None,
+        (_, []) => false, // A function of its own.
+        (0, [module]) => py_reaches(files, f, home, v, *module),
+        _ => return None,
+    };
+    if !reached {
+        return Some(Vec::new());
+    }
+    Some(
+        found
+            .into_iter()
+            .filter_map(|call| py_call_args(call, src))
+            .collect(),
+    )
+}
+
+/// Whether a `function_definition` or `class_definition` is a statement of
+/// the module itself.
+fn py_is_top_level(def: Node) -> bool {
+    let parent = match def.parent() {
+        Some(p) if p.kind() == "decorated_definition" => p.parent(),
+        p => p,
+    };
+    parent.is_some_and(|p| p.kind() == "module")
+}
+
+/// The module of the `from M import name` that `name`, a `dotted_name`, is
+/// imported by without an alias.
+fn py_imported_from(name: Node) -> Option<Node> {
+    let statement = name.parent()?;
+    if statement.kind() != "import_from_statement" {
+        return None;
+    }
+    let module = statement.child_by_field_name("module_name")?;
+    (module.id() != name.id()).then_some(module)
+}
+
+/// Whether `module`, the name of a module that `f` imports from, is `home` in
+/// version `v` and no other file of the merge.
+fn py_reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// The arguments of a `call`; `None` if their number or names are unknown,
+/// or it is in a `try` or `with`, which may handle the `TypeError`.
+fn py_call_args<'a>(call: Node, src: &'a str) -> Option<PyArgs<'a>> {
+    if ancestor(call, &["try_statement", "with_statement"]).is_some() {
+        return None;
+    }
+    // `f(x for x in xs)` has a `generator_expression` instead.
+    let args = call
+        .child_by_field_name("arguments")
+        .filter(|a| a.kind() == "argument_list")?;
+    let mut out = PyArgs {
+        positional: 0,
+        keywords: Vec::new(),
+    };
+    for arg in args.named_children(&mut args.walk()) {
+        match arg.kind() {
+            "comment" => {}
+            "list_splat" | "dictionary_splat" | "parenthesized_list_splat" => return None,
+            "keyword_argument" => out
+                .keywords
+                .push(text(arg.child_by_field_name("name")?, src)?),
+            _ => out.positional += 1,
+        }
+    }
+    out.keywords.sort_unstable();
+    Some(out)
+}
+
 // ------------------------------------------------------------------- Go
 
 fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut Collected<'a>) {
@@ -2536,20 +3815,21 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             }
         }
         "method_declaration" | "method_elem" if defs => {
-            go_define(node, (Callee::Method, ""), src, out);
+            go_define(node, (Callee::Method, Package::default()), src, out);
         }
         _ => {}
     }
 }
 
-/// What the `function` of a Go call names: how it is called, its package,
+/// What the `function` of a Go call names: how it is called, its package
+/// (directory and name; the empty one for a method, matched by name only),
 /// and the node of its name. `None` for a form not matched to definitions,
 /// and for a function of a package outside the merge.
 fn go_callee<'a, 't>(
     func: Node<'t>,
     src: &str,
     go: &GoFile<'a>,
-) -> Option<(Callee, &'a str, Node<'t>)> {
+) -> Option<(Callee, Package<'a>, Node<'t>)> {
     match func.kind() {
         "identifier" => Some((Callee::Function, go.package, func)),
         "selector_expression" => {
@@ -2563,7 +3843,7 @@ fn go_callee<'a, 't>(
                 Some(&Some(package)) => Some((Callee::Function, package, field)),
                 // A package outside the merge: nothing to match.
                 Some(None) => None,
-                None => Some((Callee::Method, "", field)),
+                None => Some((Callee::Method, Package::default(), field)),
             }
         }
         _ => None,
@@ -2678,6 +3958,13 @@ fn go_mod_module(text: &str) -> Option<&str> {
     })
 }
 
+/// The directory of the Go file at `path`: `""` at the root and for a file
+/// without a path (a one-file check).
+fn go_dir(path: Option<&str>) -> &str {
+    path.and_then(|p| p.rsplit_once('/'))
+        .map_or("", |(dir, _)| dir)
+}
+
 /// The Go packages of the merge in version `v`, by directory. Files
 /// without a path (a one-file check) are left out; files at the root have
 /// the directory `""`, which only a `go.mod` can name (see
@@ -2685,10 +3972,10 @@ fn go_mod_module(text: &str) -> Option<&str> {
 fn go_packages<'a>(files: &[FileAnalysis<'a>], v: usize) -> Packages<'a> {
     let mut out: Packages = HashMap::new();
     for f in files.iter().filter(|f| family(f.lang) == Some(Family::Go)) {
-        let Some(path) = f.path else {
+        if f.path.is_none() {
             continue;
-        };
-        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        }
+        let dir = go_dir(f.path);
         let Some(tree) = f.tree(v) else {
             out.insert(dir, None); // It may be any package.
             continue;
@@ -2720,18 +4007,26 @@ fn go_package_name<'a>(root: Node, src: &'a str) -> Option<&'a str> {
     text(name, src)
 }
 
-/// What a Go file's calls resolve against: its own package's name, and the
-/// names its imports bind, each with the package of the merge it imports
+/// What a Go file's calls resolve against: its own package (its directory
+/// and `package` name), and the names its imports bind, each with the package of the merge it imports
 /// (`None`: a package outside the merge).
 #[derive(Debug, Default)]
 struct GoFile<'a> {
-    package: &'a str,
-    imports: HashMap<&'a str, Option<&'a str>>,
+    package: Package<'a>,
+    imports: HashMap<&'a str, Option<Package<'a>>>,
 }
 
-fn go_file<'a>(root: Node, src: &'a str, packages: &GoPackages<'a, '_>) -> GoFile<'a> {
+fn go_file<'a>(
+    root: Node,
+    src: &'a str,
+    path: Option<&'a str>,
+    packages: &GoPackages<'a, '_>,
+) -> GoFile<'a> {
     let mut out = GoFile {
-        package: go_package_name(root, src).unwrap_or(""),
+        package: Package {
+            name: go_package_name(root, src).unwrap_or(""),
+            dir: go_dir(path),
+        },
         imports: HashMap::new(),
     };
     let mut c = root.walk();
@@ -2770,7 +4065,7 @@ fn go_file<'a>(root: Node, src: &'a str, packages: &GoPackages<'a, '_>) -> GoFil
                 Some(n) if n.kind() == "package_identifier" => text(n, src),
                 // `.` and `_` imports bind no name.
                 Some(_) => None,
-                None => package.or_else(|| go_import_name(path)),
+                None => package.map(|p| p.name).or_else(|| go_import_name(path)),
             };
             if let Some(local) = local {
                 out.imports.insert(local, package);
@@ -2798,7 +4093,7 @@ fn go_import_name(path: &str) -> Option<&str> {
 /// at the root names `internal/util`); a path outside every such module
 /// names no package of the merge (bead yonk-pb2m). Without a `go.mod`, the
 /// one package whose directory is a whole-element suffix of the path.
-fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a str> {
+fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<Package<'a>> {
     if !packages.modules.is_empty() {
         let (dir, module) = packages
             .modules
@@ -2814,10 +4109,11 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
             (false, true) => (*dir).to_owned(),
             (false, false) => format!("{dir}/{rest}"),
         };
-        return packages.dirs.get(target.as_str()).copied().flatten();
+        let (&dir, &name) = packages.dirs.get_key_value(target.as_str())?;
+        return Some(Package { name: name?, dir });
     }
     let mut found = None;
-    for (&dir, &package) in &packages.dirs {
+    for (&dir, &name) in &packages.dirs {
         let tail = !dir.is_empty()
             && path.len() >= dir.len()
             && path.ends_with(dir)
@@ -2826,7 +4122,7 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
             if found.is_some() {
                 return None; // Two directories match: ambiguous.
             }
-            found = Some(package?);
+            found = Some(Package { name: name?, dir });
         }
     }
     found
@@ -2834,7 +4130,7 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
 
 fn go_define<'a>(
     node: Node,
-    (callee, package): (Callee, &'a str),
+    (callee, package): (Callee, Package<'a>),
     src: &'a str,
     out: &mut Collected<'a>,
 ) {
@@ -3033,6 +4329,12 @@ impl<'a> JavaType<'a> {
             _ => member.counts = None,
         }
     }
+
+    /// The first supertype named, `None` for a form not read. The grammar
+    /// puts `extends` first; an interface has no constructor to match.
+    fn superclass(&self) -> Option<&'a str> {
+        *self.supers.first()?
+    }
 }
 
 /// What a Java call names.
@@ -3048,6 +4350,8 @@ enum JavaCallee<'a> {
     New(&'a str),
     /// `this(..)`, or an enum constant: a constructor of the type around it.
     Own,
+    /// `super(..)`: a constructor of the superclass of the type around it.
+    Super,
 }
 
 #[derive(Debug)]
@@ -3224,6 +4528,12 @@ impl<'a> JavaVersion<'a> {
             }
             JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
             JavaCallee::Own => ((file, call.within), JAVA_INIT),
+            JavaCallee::Super => {
+                // As the `extends` clause sees it: a type nested in the
+                // subclass is not in scope there.
+                let ty = self.ty((file, call.within))?;
+                (self.resolve(file, ty.superclass()?, ty.at)?, JAVA_INIT)
+            }
         };
         match self.owner(start, member) {
             JavaOwner::Found(id) => Some((id, member)),
@@ -3251,6 +4561,7 @@ impl<'a> JavaVersion<'a> {
                     | JavaCallee::Static(_, name)
                     | JavaCallee::New(name) => Some(name),
                     JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
+                    JavaCallee::Super => f.types.get(call.within).and_then(JavaType::superclass),
                 };
                 symbol.is_some_and(|s| symbols.contains(s))
             })
@@ -3598,8 +4909,12 @@ fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
             java_simple_type(node.child_by_field_name("type")?, src).map(JavaCallee::New)
         }
         "explicit_constructor_invocation" => {
-            let own = node.child_by_field_name("constructor")?.kind() == "this";
-            own.then_some(JavaCallee::Own)
+            match node.child_by_field_name("constructor")?.kind() {
+                "this" => Some(JavaCallee::Own),
+                // `o.super(..)` too: it runs the same constructor.
+                "super" => Some(JavaCallee::Super),
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -3742,8 +5057,8 @@ fn java_import<'a>(node: Node, src: &'a str, out: &mut JavaFile<'a>) {
 
 // ----------------------------------------------------------------- Rust
 
-/// Attributes that leave the parameters of a function alone. Any other may
-/// be a macro that rewrites them.
+/// Attributes that leave the parameters of a function and the fields of a
+/// type alone. Any other may be a macro that rewrites them.
 const RUST_KEEPS_SIGNATURE: &[&str] = &[
     "inline",
     "must_use",
@@ -3763,9 +5078,14 @@ const RUST_KEEPS_SIGNATURE: &[&str] = &[
     "should_panic",
     "target_feature",
     "async_trait",
+    "derive",
+    "repr",
+    "non_exhaustive",
+    "serde",
 ];
 
-/// The parameters of a Rust function.
+/// The parameters of a Rust function, or the fields of a tuple struct or
+/// variant.
 #[derive(Debug, Clone, Copy)]
 struct RustSig {
     /// Without `self`.
@@ -3822,29 +5142,63 @@ enum RustArgs {
 }
 
 /// A function: its module (an index), the type or trait it belongs to (empty
-/// for a free function), and its name.
+/// for a free function or a tuple struct), and its name.
 type RustKey<'a> = (usize, &'a str, &'a str);
 
-/// [`RustKey`] with the path of the module, which all versions share.
-type RustPath<'a> = (String, &'a str, &'a str);
+/// [`RustKey`] with the file of the module and its path in that file, which
+/// all versions share however their files are linked.
+type RustPath<'a> = (usize, String, &'a str, &'a str);
 
-/// What one module of a file declares and imports.
+/// What one module declares and imports.
 #[derive(Debug, Default)]
 struct RustModule<'a> {
-    /// `::a::b`; empty for the file itself.
+    /// The file it is in; `None` for a placeholder: a module whose file is
+    /// not in the merge, so nothing but its linked children is known.
+    file: Option<usize>,
+    /// `::a::b` for a module inside a file; empty for the file itself.
     path: String,
     parent: Option<usize>,
+    /// Whether `crate::` means this module.
+    is_root: bool,
+    /// The modules inside the file, and the linked ones of other files.
     children: HashMap<&'a str, usize>,
+    /// Names of `mod m;` and `mod m {}` without an attribute that may change
+    /// what they mean.
+    mods: HashSet<&'a str>,
     /// Declarations per type name; an alias or a module counts twice, as it
     /// is no type to look methods up on.
     types: HashMap<&'a str, usize>,
     /// Names of functions, constants, statics and structs.
     values: HashSet<&'a str>,
-    /// Imported names: whether it is the parent's item of that name.
-    uses: HashMap<&'a str, bool>,
+    /// Imported names: the whole path, or `None` if it can't be followed.
+    uses: HashMap<&'a str, Option<Vec<&'a str>>>,
     /// `use super::*`.
     globs_super: bool,
 }
+
+impl RustModule<'_> {
+    /// Whether it declares the module `name` exactly once, and nothing else
+    /// of that name.
+    fn declares_mod(&self, name: &str) -> bool {
+        self.mods.contains(name)
+            && self.types.get(name) == Some(&2)
+            && !self.uses.contains_key(name)
+    }
+}
+
+/// Where a file is in its crate.
+#[derive(Debug, PartialEq)]
+enum RustPlace<'a> {
+    /// The `lib.rs` or `main.rs` of the crate in this directory.
+    Root(&'a str),
+    /// The root of a crate whose other files are not followed.
+    OwnRoot,
+    /// The module of this path, in the crate in this directory.
+    Module(&'a str, Vec<&'a str>),
+}
+
+/// The steps one lookup may take: imports can form a cycle.
+const RUST_LOOKUP_STEPS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RustSpace {
@@ -3852,16 +5206,21 @@ enum RustSpace {
     Value,
 }
 
-/// One version of a Rust file.
-struct RustFile<'a> {
-    tree: &'a Tree,
-    src: &'a str,
+/// A function or variant in a type, trait or `impl`: the module around it,
+/// its container, its name, and its signature.
+type RustMember<'a> = (usize, &'a str, &'a str, Option<RustSig>);
+
+/// One version of all Rust files of the merge.
+#[derive(Default)]
+struct RustVersion<'a> {
     modules: Vec<RustModule<'a>>,
     /// `None` for a function whose parameters can't be read, or that is
     /// defined more than once.
     defs: HashMap<RustKey<'a>, Option<RustSig>>,
-    /// The functions of all traits of the file.
+    /// The functions of all traits of the merge.
     trait_fns: HashSet<&'a str>,
+    /// The module of each file; `None` if the version lacks the file.
+    roots: Vec<Option<usize>>,
 }
 
 /// What surrounds a node, for resolving a call in it.
@@ -3886,24 +5245,29 @@ struct RustScope<'t> {
 type RustBindings<'t> = Option<Vec<(Node<'t>, Range<usize>)>>;
 
 /// Resolves the calls of one version of a file.
-struct RustCalls<'f, 'a> {
-    file: &'f RustFile<'a>,
-    scopes: Vec<RustScope<'a>>,
+struct RustCalls<'f, 't, 'a> {
+    version: &'f RustVersion<'a>,
+    src: &'a str,
+    scopes: Vec<RustScope<'t>>,
     /// [`rust_bindings`] by region and name.
-    bindings: HashMap<(usize, &'a str), RustBindings<'a>>,
+    bindings: HashMap<(usize, &'a str), RustBindings<'t>>,
 }
 
-/// [`arity_mismatches`] for the Rust files of the merge, each on its own.
+/// [`arity_mismatches`] for the Rust files of the merge.
 fn rust_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
-    for f in files.iter().filter(|f| f.lang.name() == "rust") {
-        rust_file_mismatches(f, out);
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang.name() == "rust")
+        .filter(|f| [BASE, OURS, THEIRS, MERGED].iter().all(|&v| f.tree_ok(v)))
+        .collect();
+    if files.is_empty() {
+        return;
     }
-}
-
-fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
-    let trees = [BASE, OURS, THEIRS].map(|v| f.tree(v));
-    let read = |v: usize| rust_file(trees.get(v)?.as_ref()?, f.src[v]);
-    let (Some(base), Some(ours), Some(theirs)) = (read(BASE), read(OURS), read(THEIRS)) else {
+    let (Some(base), Some(ours), Some(theirs)) = (
+        RustVersion::new(&files, BASE),
+        RustVersion::new(&files, OURS),
+        RustVersion::new(&files, THEIRS),
+    ) else {
         return; // A version can't be read: report nothing.
     };
 
@@ -3924,49 +5288,60 @@ fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
     if changed.is_empty() {
         return;
     }
-    let Some(merged_tree) = f.tree(MERGED) else {
-        return;
-    };
-    let Some(merged) = rust_file(&merged_tree, f.src[MERGED]) else {
+    let Some(merged) = RustVersion::new(&files, MERGED) else {
         return;
     };
     let in_merged = merged.signatures();
     changed.retain(|key, (_, _, new)| in_merged.get(key).is_some_and(|m| m.same(*new)));
-    let names: HashSet<&str> = changed.keys().map(|k| k.2).collect();
+    let names: HashSet<&str> = changed.keys().map(|k| k.3).collect();
     if names.is_empty() {
         return;
     }
 
-    // Every existing call must fit the signature its author saw.
-    for (version, side) in [
-        (&base, None),
-        (&ours, Some(MergeSide::Ours)),
-        (&theirs, Some(MergeSide::Theirs)),
+    // Every existing call, in any file, must fit the signature its author saw.
+    for (version, v, side) in [
+        (&base, BASE, None),
+        (&ours, OURS, Some(MergeSide::Ours)),
+        (&theirs, THEIRS, Some(MergeSide::Theirs)),
     ] {
-        for (key, args) in version.calls_to(&names) {
-            let misfit = changed.get(&key).is_some_and(|&(changer, old, new)| {
-                let sig = if side == Some(changer) { new } else { old };
-                !sig.accepts(args)
-            });
-            if misfit {
-                changed.remove(&key);
+        for (i, f) in files.iter().enumerate() {
+            let Some(calls) = version.calls_to(i, f, v, &names) else {
+                return;
+            };
+            for (key, args) in calls {
+                let misfit = changed.get(&key).is_some_and(|&(changer, old, new)| {
+                    let sig = if side == Some(changer) { new } else { old };
+                    !sig.accepts(args)
+                });
+                if misfit {
+                    changed.remove(&key);
+                }
             }
         }
+    }
+    if changed.is_empty() {
+        return;
     }
 
-    let mut stale: BTreeMap<RustPath, usize> = BTreeMap::new();
-    for (key, args) in merged.calls_to(&names) {
-        if let Some((_, old, new)) = changed.get(&key) {
-            if old.accepts(args) && !new.accepts(args) {
-                *stale.entry(key).or_default() += 1;
+    // By the file of the calls and the function.
+    let mut stale: BTreeMap<(usize, RustPath), usize> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
+        let Some(calls) = merged.calls_to(i, f, MERGED, &names) else {
+            return;
+        };
+        for (key, args) in calls {
+            if let Some((_, old, new)) = changed.get(&key) {
+                if old.accepts(args) && !new.accepts(args) {
+                    *stale.entry((i, key)).or_default() += 1;
+                }
             }
         }
     }
-    for (key, extra) in stale {
-        let Some(&(side, old, new)) = changed.get(&key) else {
+    for ((caller, key), extra) in stale {
+        let (Some(&(side, old, new)), Some(f)) = (changed.get(&key), files.get(caller)) else {
             continue;
         };
-        let name = key.2;
+        let name = key.3;
         out.push(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::ArityMismatch,
@@ -3985,119 +5360,166 @@ fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
     }
 }
 
-/// Read what one version of a Rust file declares outside function bodies;
-/// `None` if it has a syntax error.
-fn rust_file<'a>(tree: &'a Tree, src: &'a str) -> Option<RustFile<'a>> {
-    if tree.root_node().has_error() {
-        return None;
-    }
-    let mut file = RustFile {
-        tree,
-        src,
-        modules: vec![RustModule::default()],
-        defs: HashMap::new(),
-        trait_fns: HashSet::new(),
+/// Where the file `path` is in its crate; `None` if that is not certain.
+fn rust_place(path: &str) -> Option<RustPlace<'_>> {
+    let mut dirs: Vec<&str> = path.strip_suffix(".rs")?.split('/').collect();
+    let name = dirs.pop()?;
+    let Some(src) = dirs.iter().rposition(|d| *d == "src") else {
+        let own =
+            name == "build" || matches!(dirs.last(), Some(&("tests" | "benches" | "examples")));
+        return own.then_some(RustPlace::OwnRoot);
     };
-    // Functions and variants in a type, trait or `impl`, whose name can only
-    // be resolved once every module is read: module, container, name, sig.
-    let mut members: Vec<(usize, &str, &str, Option<RustSig>)> = Vec::new();
-    // Bodies to read: the node, its module, the `impl` or trait it is of, and
-    // whether the attributes around it keep signatures.
-    let mut bodies: Vec<(Node, usize, Option<Node>, bool)> =
-        vec![(tree.root_node(), 0, None, true)];
-    while let Some((body, module, container, kept)) = bodies.pop() {
-        let owner = container.map(|c| rust_container(c, src));
-        let inherent = container
-            .is_some_and(|c| c.kind() == "impl_item" && c.child_by_field_name("trait").is_none());
-        let in_trait = container.is_some_and(|c| c.kind() == "trait_item");
-        // The attributes before an item are its siblings.
-        let mut attributes_keep = true;
-        let mut cursor = body.walk();
-        for item in body.named_children(&mut cursor) {
-            if item.kind() == "attribute_item" {
-                attributes_keep &= rust_attribute_keeps(item, src);
-                continue;
-            }
-            if c_comment(item) {
-                continue;
-            }
-            let kept = kept && std::mem::replace(&mut attributes_keep, true);
-            let inner = item.child_by_field_name("body");
-            let name = item.child_by_field_name("name").and_then(|n| text(n, src));
-            match (item.kind(), name) {
-                ("function_item" | "function_signature_item", Some(name)) => {
-                    let sig = rust_sig(item, src, owner.flatten(), inherent).filter(|_| kept);
-                    if in_trait {
-                        file.trait_fns.insert(name);
-                    }
-                    match owner {
-                        Some(Some(owner)) => members.push((module, owner, name, sig)),
-                        Some(None) => {}
-                        None => file.define((module, "", name), sig),
-                    }
-                }
-                ("const_item" | "static_item", Some(name)) => match owner {
-                    Some(Some(owner)) => members.push((module, owner, name, None)),
-                    Some(None) => {}
-                    None => file.define((module, "", name), None),
-                },
-                ("mod_item", Some(name)) => {
-                    file.declare_type(module, name, 2);
-                    if let Some(inner) = inner {
-                        let child = file.child_module(module, name)?;
-                        bodies.push((inner, child, None, kept));
-                    }
-                }
-                ("foreign_mod_item", _) => {
-                    bodies.extend(inner.map(|b| (b, module, None, kept)));
-                }
-                ("impl_item", _) => {
-                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
-                }
-                ("trait_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
-                }
-                ("struct_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    // A tuple struct is a function too.
-                    file.define((module, "", name), None);
-                }
-                ("union_item", Some(name)) => file.declare_type(module, name, 1),
-                ("enum_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    let Some(inner) = inner else { continue };
-                    let mut cursor = inner.walk();
-                    members.extend(
-                        inner
-                            .named_children(&mut cursor)
-                            .filter(|v| v.kind() == "enum_variant")
-                            .filter_map(|v| text(v.child_by_field_name("name")?, src))
-                            .map(|variant| (module, name, variant, None)),
-                    );
-                }
-                ("type_item", Some(name)) => file.declare_type(module, name, 2),
-                ("use_declaration", _) => file.import(module, item),
-                ("extern_crate_declaration", _) => {
-                    let alias = item.child_by_field_name("alias");
-                    let bound = alias.and_then(|n| text(n, src)).or(name);
-                    if let (Some(m), Some(bound)) = (file.modules.get_mut(module), bound) {
-                        m.uses.insert(bound, false);
-                    }
-                }
-                _ => {}
-            }
-        }
+    let mut module = dirs.split_off(src + 1);
+    dirs.pop();
+    // The directory of `src`, with its slash.
+    let krate = path.get(..dirs.iter().map(|d| d.len() + 1).sum())?;
+    match (module.as_slice(), name) {
+        ([], "lib" | "main") => return Some(RustPlace::Root(krate)),
+        (["bin"], _) | (["bin", _], "main") => return Some(RustPlace::OwnRoot),
+        (["bin", ..], _) | (_, "lib" | "main") | ([], "mod") => return None,
+        (_, "mod") => {}
+        _ => module.push(name),
     }
-    for (module, owner, name, sig) in members {
-        if let Some(home) = file.type_home(module, owner) {
-            file.define((home, owner, name), sig);
-        }
-    }
-    Some(file)
+    Some(RustPlace::Module(krate, module))
 }
 
-impl<'a> RustFile<'a> {
+impl<'a> RustVersion<'a> {
+    /// Read version `v` of all `files`; `None` if one has no tree.
+    fn new(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
+        let mut version = RustVersion::default();
+        // Their containers can only be resolved once every file is linked.
+        let mut members: Vec<RustMember> = Vec::new();
+        for (i, f) in files.iter().enumerate() {
+            let src = f.src[v];
+            let root = if src.trim().is_empty() {
+                None // The version may lack the file.
+            } else {
+                // One tree at a time: it may have been parsed just for this.
+                Some(version.read(i, &*f.tree(v)?, src, &mut members)?)
+            };
+            version.roots.push(root);
+        }
+        version.link(files);
+        for (module, owner, name, sig) in members {
+            if let Some(home) = version.type_home(module, owner, &mut { RUST_LOOKUP_STEPS }) {
+                version.define((home, owner, name), sig);
+            }
+        }
+        Some(version)
+    }
+
+    /// Read what a file declares outside function bodies; its module.
+    fn read(
+        &mut self,
+        file: usize,
+        tree: &Tree,
+        src: &'a str,
+        members: &mut Vec<RustMember<'a>>,
+    ) -> Option<usize> {
+        let root = self.modules.len();
+        self.modules.push(RustModule {
+            file: Some(file),
+            ..RustModule::default()
+        });
+        // Bodies to read: the node, its module, the `impl` or trait it is of, and
+        // whether the attributes around it keep signatures.
+        let mut bodies: Vec<(Node, usize, Option<Node>, bool)> =
+            vec![(tree.root_node(), root, None, true)];
+        while let Some((body, module, container, kept)) = bodies.pop() {
+            let owner = container.map(|c| rust_container(c, src));
+            let inherent = container.is_some_and(|c| {
+                c.kind() == "impl_item" && c.child_by_field_name("trait").is_none()
+            });
+            let in_trait = container.is_some_and(|c| c.kind() == "trait_item");
+            // The attributes before an item are its siblings.
+            let mut attributes_keep = true;
+            let mut cursor = body.walk();
+            for item in body.named_children(&mut cursor) {
+                if item.kind() == "attribute_item" {
+                    attributes_keep &= rust_attribute_keeps(item, src);
+                    continue;
+                }
+                if c_comment(item) {
+                    continue;
+                }
+                let kept = kept && std::mem::replace(&mut attributes_keep, true);
+                let inner = item.child_by_field_name("body");
+                let name = item.child_by_field_name("name").and_then(|n| text(n, src));
+                match (item.kind(), name) {
+                    ("function_item" | "function_signature_item", Some(name)) => {
+                        let sig = rust_sig(item, src, owner.flatten(), inherent).filter(|_| kept);
+                        if in_trait {
+                            self.trait_fns.insert(name);
+                        }
+                        match owner {
+                            Some(Some(owner)) => members.push((module, owner, name, sig)),
+                            Some(None) => {}
+                            None => self.define((module, "", name), sig),
+                        }
+                    }
+                    ("const_item" | "static_item", Some(name)) => match owner {
+                        Some(Some(owner)) => members.push((module, owner, name, None)),
+                        Some(None) => {}
+                        None => self.define((module, "", name), None),
+                    },
+                    ("mod_item", Some(name)) => {
+                        self.declare_type(module, name, 2);
+                        if let Some(m) = self.modules.get_mut(module).filter(|_| kept) {
+                            m.mods.insert(name);
+                        }
+                        if let Some(inner) = inner {
+                            let child = self.child_module(module, name)?;
+                            bodies.push((inner, child, None, kept));
+                        }
+                    }
+                    ("foreign_mod_item", _) => {
+                        bodies.extend(inner.map(|b| (b, module, None, kept)));
+                    }
+                    ("impl_item", _) => {
+                        bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                    }
+                    ("trait_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                    }
+                    ("struct_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        // A tuple struct is a function too.
+                        let sig = rust_constructor_sig(item, src).filter(|_| kept);
+                        self.define((module, "", name), sig);
+                    }
+                    ("union_item", Some(name)) => self.declare_type(module, name, 1),
+                    ("enum_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        let Some(inner) = inner else { continue };
+                        let mut cursor = inner.walk();
+                        members.extend(
+                            inner
+                                .named_children(&mut cursor)
+                                .filter(|v| v.kind() == "enum_variant")
+                                .filter_map(|v| {
+                                    let variant = text(v.child_by_field_name("name")?, src)?;
+                                    let sig = rust_constructor_sig(v, src).filter(|_| kept);
+                                    Some((module, name, variant, sig))
+                                }),
+                        );
+                    }
+                    ("type_item", Some(name)) => self.declare_type(module, name, 2),
+                    ("use_declaration", _) => self.import(module, item, src),
+                    ("extern_crate_declaration", _) => {
+                        let alias = item.child_by_field_name("alias");
+                        let bound = alias.and_then(|n| text(n, src)).or(name);
+                        if let (Some(m), Some(bound)) = (self.modules.get_mut(module), bound) {
+                            m.uses.insert(bound, None);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(root)
+    }
+
     /// Record a definition; a second one of the same function, as under two
     /// `#[cfg]`s, makes it unknown even if it is equal.
     fn define(&mut self, key: RustKey<'a>, sig: Option<RustSig>) {
@@ -4124,8 +5546,9 @@ impl<'a> RustFile<'a> {
             return Some(child);
         }
         m.children.insert(name, next);
-        let path = format!("{}::{name}", m.path);
+        let (file, path) = (m.file, format!("{}::{name}", m.path));
         self.modules.push(RustModule {
+            file,
             path,
             parent: Some(parent),
             ..RustModule::default()
@@ -4133,45 +5556,201 @@ impl<'a> RustFile<'a> {
         Some(next)
     }
 
-    fn import(&mut self, module: usize, declaration: Node) {
+    fn import(&mut self, module: usize, declaration: Node, src: &'a str) {
         let Some(m) = self.modules.get_mut(module) else {
             return;
         };
-        rust_imports(declaration, self.src, |name, from_super| match name {
+        rust_imports(declaration, src, |name, path| match name {
             Some(name) => {
+                let path = path.filter(|p| p.len() > 1);
                 m.uses
                     .entry(name)
-                    .and_modify(|s| *s &= from_super)
-                    .or_insert(from_super);
+                    .and_modify(|p| {
+                        if *p != path {
+                            *p = None;
+                        }
+                    })
+                    .or_insert(path);
             }
-            None => m.globs_super |= from_super,
+            None => m.globs_super |= path.is_some_and(|p| p == ["super"]),
         });
     }
 
-    /// The module whose own item `name` is in `module`: that one, or a parent
-    /// it imports the name from. `None` if it is not known.
-    fn home(&self, mut module: usize, name: &str, space: RustSpace) -> Option<usize> {
+    /// Make the files modules of each other, as their paths and `mod` items
+    /// tell. A file whose place is not certain stays on its own.
+    fn link(&mut self, files: &[&FileAnalysis<'a>]) {
+        let mut crates: HashMap<&str, Vec<usize>> = HashMap::new();
+        // The files that claim a place, parents first.
+        let mut claims: BTreeMap<(usize, &str, Vec<&'a str>), Vec<usize>> = BTreeMap::new();
+        for (f, root) in files.iter().zip(&self.roots) {
+            let (Some(place), &Some(root)) = (f.path.and_then(rust_place), root) else {
+                continue;
+            };
+            if let RustPlace::Module(krate, path) = place {
+                let claim = claims.entry((path.len(), krate, path)).or_default();
+                claim.push(root);
+                continue;
+            }
+            if let Some(m) = self.modules.get_mut(root) {
+                m.is_root = true;
+            }
+            if let RustPlace::Root(krate) = place {
+                crates.entry(krate).or_default().push(root);
+            }
+        }
+        for ((_, krate, path), claim) in claims {
+            let &[file] = claim.as_slice() else { continue };
+            let roots = crates.entry(krate).or_insert_with(|| {
+                self.modules.push(RustModule {
+                    is_root: true,
+                    ..RustModule::default()
+                });
+                vec![self.modules.len() - 1]
+            });
+            let mut parents = roots.iter().filter(|r| self.has_room(**r, &path));
+            if let (Some(&root), None) = (parents.next(), parents.next()) {
+                self.attach(root, &path, file);
+            }
+        }
+    }
+
+    /// Whether a file can be the module `path` below `root`: every module on
+    /// the way that is known declares the next one, and the place is free.
+    fn has_room(&self, root: usize, path: &[&str]) -> bool {
+        let mut at = Some(root);
+        for name in path {
+            let Some(m) = at.and_then(|i| self.modules.get(i)) else {
+                return true;
+            };
+            if m.file.is_some() && !m.declares_mod(name) {
+                return false;
+            }
+            at = m.children.get(name).copied();
+        }
+        at.is_none()
+    }
+
+    /// Make `file` the module `path` below `root`, with placeholders for
+    /// the missing ones on the way.
+    fn attach(&mut self, root: usize, path: &[&'a str], file: usize) {
+        let Some((&last, way)) = path.split_last() else {
+            return;
+        };
+        let mut at = root;
+        for &name in way {
+            let next = self.modules.len();
+            let Some(m) = self.modules.get_mut(at) else {
+                return;
+            };
+            let child = *m.children.entry(name).or_insert(next);
+            if child == next {
+                self.modules.push(RustModule {
+                    parent: Some(at),
+                    ..RustModule::default()
+                });
+            }
+            at = child;
+        }
+        if let Some(m) = self.modules.get_mut(at) {
+            m.children.insert(last, file);
+        }
+        if let Some(m) = self.modules.get_mut(file) {
+            m.parent = Some(at);
+        }
+    }
+
+    /// The module that `path` means in the module `from`; `None` if it is
+    /// not known. Every lookup takes its steps from `steps`.
+    fn module_at(&self, from: usize, path: &[&str], steps: &mut usize) -> Option<usize> {
+        let mut at = from;
+        for &name in path {
+            *steps = steps.checked_sub(1)?;
+            at = match name {
+                "" => return None,
+                "self" => at,
+                "super" => self.modules.get(at)?.parent?,
+                "crate" => {
+                    while let Some(parent) = self.modules.get(at)?.parent {
+                        at = parent;
+                    }
+                    self.modules.get(at)?.is_root.then_some(at)?
+                }
+                _ => self.module_named(at, name, steps)?,
+            };
+        }
+        Some(at)
+    }
+
+    /// The module that the name `name` means in `module`.
+    fn module_named(&self, mut module: usize, name: &str, steps: &mut usize) -> Option<usize> {
         loop {
+            *steps = steps.checked_sub(1)?;
+            let m = self.modules.get(module)?;
+            if m.file.is_none() || m.declares_mod(name) {
+                return m.children.get(name).copied();
+            }
+            if m.types.contains_key(name) {
+                return None;
+            }
+            match m.uses.get(name) {
+                Some(path) => return self.module_at(module, path.as_ref()?, steps),
+                None if m.globs_super => module = m.parent?,
+                None => return None,
+            }
+        }
+    }
+
+    /// The module whose own item `name` is in `module`: that one, or one it
+    /// imports the name from. `None` if it is not known.
+    fn home(
+        &self,
+        mut module: usize,
+        name: &str,
+        space: RustSpace,
+        steps: &mut usize,
+    ) -> Option<usize> {
+        loop {
+            *steps = steps.checked_sub(1)?;
             let m = self.modules.get(module)?;
             let declared = match space {
                 RustSpace::Type => m.types.contains_key(name),
                 RustSpace::Value => m.values.contains(name),
             };
-            match (declared, m.uses.get(name)) {
+            module = match (declared, m.uses.get(name)) {
                 (true, None) => return Some(module),
-                (false, Some(true)) => {}
-                (false, None) if m.globs_super => {}
+                // An import that renames is not followed, so the path ends
+                // in `name`.
+                (false, Some(Some(path))) => {
+                    let (_, prefix) = path.split_last()?;
+                    self.module_at(module, prefix, steps)?
+                }
+                (false, None) if m.globs_super => m.parent?,
                 _ => return None,
-            }
-            module = m.parent?;
+            };
         }
     }
 
     /// [`home`](Self::home) of a struct, enum, union or trait that is
     /// declared once.
-    fn type_home(&self, module: usize, name: &str) -> Option<usize> {
-        let home = self.home(module, name, RustSpace::Type)?;
+    fn type_home(&self, module: usize, name: &str, steps: &mut usize) -> Option<usize> {
+        let home = self.home(module, name, RustSpace::Type, steps)?;
         (self.modules.get(home)?.types.get(name) == Some(&1)).then_some(home)
+    }
+
+    /// What `path::name` is, seen from `module`: the function of a type or
+    /// trait, else of a module.
+    fn function_at(&self, module: usize, path: &[&'a str], name: &'a str) -> Option<RustKey<'a>> {
+        let steps = &mut { RUST_LOOKUP_STEPS };
+        let (&last, prefix) = path.split_last()?;
+        if !rust_path_keyword(last) {
+            let around = self.module_at(module, prefix, steps)?;
+            if let Some(home) = self.type_home(around, last, steps) {
+                return Some((home, last, name));
+            }
+        }
+        let around = self.module_at(module, path, steps)?;
+        let home = self.home(around, name, RustSpace::Value, steps)?;
+        Some((home, "", name))
     }
 
     /// The known signature of a function.
@@ -4180,7 +5759,8 @@ impl<'a> RustFile<'a> {
     }
 
     fn path(&self, (module, container, name): RustKey<'a>) -> Option<RustPath<'a>> {
-        Some((self.modules.get(module)?.path.clone(), container, name))
+        let m = self.modules.get(module)?;
+        Some((m.file?, m.path.clone(), container, name))
     }
 
     /// Every function with a known signature.
@@ -4191,15 +5771,29 @@ impl<'a> RustFile<'a> {
             .collect()
     }
 
-    /// The calls that reach a function of the file with one of `names`, and
-    /// their arguments.
-    fn calls_to(&self, names: &HashSet<&str>) -> Vec<(RustPath<'a>, RustArgs)> {
+    /// The calls in version `v` of the file `f`, the `file`th, that reach a
+    /// function with one of `names`, and their arguments. `None` if the file
+    /// has no tree.
+    fn calls_to(
+        &self,
+        file: usize,
+        f: &FileAnalysis<'a>,
+        v: usize,
+        names: &HashSet<&str>,
+    ) -> Option<Vec<(RustPath<'a>, RustArgs)>> {
+        let src = f.src[v];
+        let root = self.roots.get(file).copied().flatten();
+        if root.is_none() || !names.iter().any(|name| mentions(src, name)) {
+            return Some(Vec::new());
+        }
+        let tree = f.tree(v)?;
         let mut calls = RustCalls {
-            file: self,
+            version: self,
+            src,
             scopes: vec![RustScope {
                 node: None,
                 parent: None,
-                module: Some(0),
+                module: root,
                 region: None,
                 function: None,
                 container: None,
@@ -4207,7 +5801,7 @@ impl<'a> RustFile<'a> {
             bindings: HashMap::new(),
         };
         let mut out = Vec::new();
-        let mut stack = vec![(self.tree.root_node(), 0)];
+        let mut stack = vec![(tree.root_node(), 0)];
         while let Some((node, scope)) = stack.pop() {
             if node.kind() == "call_expression" {
                 let call = calls.resolve(node, scope, names);
@@ -4217,13 +5811,13 @@ impl<'a> RustFile<'a> {
             let mut cursor = node.walk();
             stack.extend(node.named_children(&mut cursor).map(|c| (c, scope)));
         }
-        out
+        Some(out)
     }
 }
 
-impl<'a> RustCalls<'_, 'a> {
+impl<'t, 'a> RustCalls<'_, 't, 'a> {
     /// The scope of the children of `node`, which is itself in `outer`.
-    fn enter(&mut self, node: Node<'a>, outer: usize) -> usize {
+    fn enter(&mut self, node: Node<'t>, outer: usize) -> usize {
         let Some(&around) = self.scopes.get(outer) else {
             return outer;
         };
@@ -4240,8 +5834,8 @@ impl<'a> RustCalls<'_, 'a> {
                     node: None,
                     parent: None,
                     module: module.and_then(|m| {
-                        let name = text(name?, self.file.src)?;
-                        self.file.modules.get(m)?.children.get(name).copied()
+                        let name = text(name?, self.src)?;
+                        self.version.modules.get(m)?.children.get(name).copied()
                     }),
                     region: None,
                     function: None,
@@ -4260,21 +5854,29 @@ impl<'a> RustCalls<'_, 'a> {
         self.scopes.len() - 1
     }
 
-    /// The function of the file that `call` reaches, if its name is one of
+    /// The function of the merge that `call` reaches, if its name is one of
     /// `names`; `None` if that is not certain.
     fn resolve(
         &mut self,
-        call: Node<'a>,
+        call: Node<'t>,
         scope: usize,
         names: &HashSet<&str>,
     ) -> Option<(RustKey<'a>, RustArgs)> {
-        let src = self.file.src;
+        let src = self.src;
         let callee = rust_callee(call)?;
         let named = |field: &str| {
             let name = text(callee.child_by_field_name(field)?, src)?;
             names.contains(name).then_some(name)
         };
         match callee.kind() {
+            "identifier" if text(callee, src) == Some("Self") => {
+                let container = self.scopes.get(scope)?.container?;
+                rust_container(container, src)
+                    .filter(|n| container.kind() == "impl_item" && names.contains(n))?;
+                let args = RustArgs::Path(rust_arg_count(call)?);
+                let (home, ty) = self.type_at("Self", scope)?;
+                Some(((home, "", ty), args))
+            }
             "identifier" => {
                 let name = text(callee, src).filter(|n| names.contains(n))?;
                 let args = RustArgs::Path(rust_arg_count(call)?);
@@ -4286,15 +5888,26 @@ impl<'a> RustCalls<'_, 'a> {
                         return None;
                     }
                 }
-                let home = self.file.home(module?, name, RustSpace::Value)?;
+                let steps = &mut { RUST_LOOKUP_STEPS };
+                let home = self.version.home(module?, name, RustSpace::Value, steps)?;
                 Some(((home, "", name), args))
             }
             "scoped_identifier" => {
                 let name = named("name")?;
                 let args = RustArgs::Path(rust_arg_count(call)?);
-                let ty = rust_type_name(callee.child_by_field_name("path")?, src)?;
-                let (home, ty) = self.type_at(ty, scope)?;
-                Some(((home, ty, name), args))
+                let path = rust_segments(callee.child_by_field_name("path")?, src)?;
+                let first = *path.first()?;
+                if first == "Self" {
+                    // `Self::T::k(..)` is an associated type's.
+                    let (home, ty) = self.type_at(first, scope).filter(|_| path.len() == 1)?;
+                    return Some(((home, ty, name), args));
+                }
+                let module = if rust_path_keyword(first) {
+                    self.scopes.get(scope)?.module?
+                } else {
+                    self.module_seeing(first, scope)?
+                };
+                Some((self.version.function_at(module, &path, name)?, args))
             }
             "field_expression" => {
                 let name = named("field")?;
@@ -4303,33 +5916,36 @@ impl<'a> RustCalls<'_, 'a> {
                 let (home, ty) = self.type_at(ty, scope)?;
                 let key = (home, ty, name);
                 // A trait method may be found before an inherent one.
-                let sig = self.file.sig(key)?;
-                let ambiguous = sig.inherent && self.file.trait_fns.contains(name);
+                let sig = self.version.sig(key)?;
+                let ambiguous = sig.inherent && self.version.trait_fns.contains(name);
                 (!ambiguous).then_some((key, args))
             }
             _ => None,
         }
     }
 
-    /// The type of the file that `name` (or `Self`) means in a scope: its
+    /// The type of the merge that `name` (or `Self`) means in a scope: its
     /// module and its name.
     fn type_at(&mut self, name: &'a str, scope: usize) -> Option<(usize, &'a str)> {
-        let RustScope {
-            module,
-            region,
-            container,
-            ..
-        } = *self.scopes.get(scope)?;
         let name = if name == "Self" {
-            rust_container(container?, self.file.src)?
+            rust_container(self.scopes.get(scope)?.container?, self.src)?
         } else {
             name
         };
-        // A type parameter around it.
+        let module = self.module_seeing(name, scope)?;
+        let steps = &mut { RUST_LOOKUP_STEPS };
+        Some((self.version.type_home(module, name, steps)?, name))
+    }
+
+    /// The module around a scope, if the type or module `name` means the same
+    /// in the scope as in that module: no type parameter and no item or
+    /// import of a function body hides it.
+    fn module_seeing(&mut self, name: &'a str, scope: usize) -> Option<usize> {
+        let RustScope { module, region, .. } = *self.scopes.get(scope)?;
         let mut around = Some(scope);
         while let Some(s) = around.and_then(|i| self.scopes.get(i)) {
             if s.node
-                .is_some_and(|n| rust_has_type_param(n, name, self.file.src))
+                .is_some_and(|n| rust_has_type_param(n, name, self.src))
             {
                 return None;
             }
@@ -4338,13 +5954,13 @@ impl<'a> RustCalls<'_, 'a> {
         if let Some(region) = region {
             self.bindings(region, name).as_ref()?;
         }
-        Some((self.file.type_home(module?, name)?, name))
+        module
     }
 
     /// The name of the type of `x` in `x.k(..)`, for `self` and for a
     /// variable whose only binding in the function tells it.
-    fn receiver(&mut self, value: Node<'a>, scope: usize) -> Option<&'a str> {
-        let src = self.file.src;
+    fn receiver(&mut self, value: Node<'t>, scope: usize) -> Option<&'a str> {
+        let src = self.src;
         let function = self.scopes.get(scope)?.function?;
         if value.kind() == "self" {
             let params = function.child_by_field_name("parameters")?;
@@ -4382,7 +5998,7 @@ impl<'a> RustCalls<'_, 'a> {
                         let ty = rust_type_name(field("path")?, src)?;
                         let maker = text(field("name")?, src)?;
                         let (home, own) = self.type_at(ty, scope)?;
-                        let sig = self.file.sig((home, own, maker))?;
+                        let sig = self.version.sig((home, own, maker))?;
                         sig.returns_own.then_some(ty)
                     }
                     _ => None,
@@ -4392,8 +6008,8 @@ impl<'a> RustCalls<'_, 'a> {
         }
     }
 
-    fn bindings(&mut self, region: Node<'a>, name: &'a str) -> &RustBindings<'a> {
-        let src = self.file.src;
+    fn bindings(&mut self, region: Node<'t>, name: &'a str) -> &RustBindings<'t> {
+        let src = self.src;
         self.bindings
             .entry((region.id(), name))
             .or_insert_with(|| rust_bindings(region, name, src))
@@ -4462,52 +6078,97 @@ fn rust_bindings<'t>(region: Node<'t>, name: &str, src: &str) -> RustBindings<'t
     Some(out)
 }
 
-/// Call `bind` for every name a `use` binds, with whether it is exactly
-/// `super::name`; for a glob import, with no name and whether it is
-/// `super::*`.
-fn rust_imports<'a>(declaration: Node, src: &'a str, mut bind: impl FnMut(Option<&'a str>, bool)) {
-    // The path in front of a list: whether it is `super`, and its last name.
-    type Prefix<'a> = Option<(bool, Option<&'a str>)>;
+/// Call `bind` for every name a `use` binds, with its whole path (`None` if it
+/// is renamed or can't be read); for a glob import, with no name and the path
+/// before the `*`.
+fn rust_imports<'a>(
+    declaration: Node,
+    src: &'a str,
+    mut bind: impl FnMut(Option<&'a str>, Option<Vec<&'a str>>),
+) {
     let Some(argument) = declaration.child_by_field_name("argument") else {
         return;
     };
-    let last = |path: Node| match path.kind() {
-        "scoped_identifier" => text(path.child_by_field_name("name")?, src),
-        _ => text(path, src),
+    // `path` behind the path in front of a list.
+    let join = |prefix: &[&'a str], path: Node| {
+        let path = rust_segments(path, src)?;
+        Some([prefix, path.as_slice()].concat())
     };
-    let mut stack: Vec<(Node, Prefix)> = vec![(argument, None)];
+    let mut stack: Vec<(Node, Vec<&'a str>)> = vec![(argument, Vec::new())];
     while let Some((node, prefix)) = stack.pop() {
-        let under_super = prefix.is_some_and(|p| p.0);
-        let is_super = |path: Option<Node>| match path {
-            Some(path) => prefix.is_none() && path.kind() == "super",
-            None => under_super,
-        };
         match node.kind() {
-            "identifier" => bind(text(node, src), under_super),
             // `use a::k::{self}` binds `k`.
             "self" => {
-                if let Some(name) = prefix.and_then(|p| p.1) {
-                    bind(Some(name), false);
+                if let Some(&name) = prefix.last() {
+                    bind(Some(name), Some(prefix));
                 }
             }
-            "scoped_identifier" => bind(last(node), is_super(node.child_by_field_name("path"))),
+            "identifier" | "scoped_identifier" => {
+                let path = join(&prefix, node);
+                bind(path.as_ref().and_then(|p| p.last().copied()), path);
+            }
             "use_as_clause" => {
                 let alias = node.child_by_field_name("alias");
-                bind(alias.and_then(|n| text(n, src)), false);
+                bind(alias.and_then(|n| text(n, src)), None);
             }
-            "use_wildcard" => bind(None, is_super(node.named_child(0))),
+            "use_wildcard" => {
+                let path = match node.named_child(0) {
+                    Some(path) => join(&prefix, path),
+                    None => Some(prefix),
+                };
+                bind(None, path);
+            }
             "use_list" => {
                 let mut cursor = node.walk();
-                stack.extend(node.named_children(&mut cursor).map(|c| (c, prefix)));
+                stack.extend(
+                    node.named_children(&mut cursor)
+                        .map(|c| (c, prefix.clone())),
+                );
             }
             "scoped_use_list" => {
+                // Without a path it is `::{..}`; what can't be read is as
+                // unknown as another crate.
                 let path = node.child_by_field_name("path");
-                let inner = Some((is_super(path), path.and_then(last)));
+                let inner = path.and_then(|p| join(&prefix, p));
+                let inner = inner.unwrap_or_else(|| vec![""]);
                 stack.extend(node.child_by_field_name("list").map(|l| (l, inner)));
             }
             _ => {}
         }
     }
+}
+
+/// The names of a path such as `crate::m::T`, without the type arguments of
+/// the last. A leading `::` gives an empty first name, which no module has.
+/// `None` for a path with anything else in it.
+fn rust_segments<'a>(path: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let mut node = match path.kind() {
+        "generic_type" | "generic_type_with_turbofish" => path.child_by_field_name("type")?,
+        _ => path,
+    };
+    let mut names = Vec::new();
+    // A loop, as a path may be long.
+    while matches!(node.kind(), "scoped_identifier" | "scoped_type_identifier") {
+        names.push(text(node.child_by_field_name("name")?, src)?);
+        let Some(path) = node.child_by_field_name("path") else {
+            names.push("");
+            names.reverse();
+            return Some(names);
+        };
+        node = path;
+    }
+    let plain = matches!(
+        node.kind(),
+        "identifier" | "type_identifier" | "crate" | "self" | "super"
+    );
+    names.push(text(node, src).filter(|_| plain)?);
+    names.reverse();
+    Some(names)
+}
+
+/// Whether a name in a path means a module by its position.
+fn rust_path_keyword(name: &str) -> bool {
+    matches!(name, "crate" | "self" | "super")
 }
 
 /// The signature of a function of the type or trait `owner`; `None` if a
@@ -4543,6 +6204,35 @@ fn rust_sig(function: Node, src: &str, owner: Option<&str>, inherent: bool) -> O
     })
 }
 
+/// The fields of a `struct_item` or `enum_variant`, as the parameters of its
+/// constructor; `None` unless it has a tuple body whose fields are certain.
+fn rust_constructor_sig(item: Node, src: &str) -> Option<RustSig> {
+    let body = item
+        .child_by_field_name("body")
+        .filter(|b| b.kind() == "ordered_field_declaration_list")?;
+    let mut params = 0;
+    let mut cursor = body.walk();
+    for field in body.named_children(&mut cursor) {
+        match field.kind() {
+            "attribute_item" => {
+                // Any other is for a derive, and can't change the count.
+                if matches!(rust_attribute_name(field, src)?, "cfg" | "cfg_attr") {
+                    return None;
+                }
+            }
+            "visibility_modifier" => {}
+            _ if c_comment(field) => {}
+            _ => params += 1,
+        }
+    }
+    Some(RustSig {
+        params,
+        has_self: false,
+        returns_own: false,
+        inherent: false,
+    })
+}
+
 /// Whether a parameter is `self`, `&mut self` or `self: ..`.
 fn rust_is_self(param: Node) -> bool {
     param.kind() == "self_parameter"
@@ -4551,11 +6241,13 @@ fn rust_is_self(param: Node) -> bool {
             .is_some_and(|p| p.kind() == "self")
 }
 
+/// The path of an `attribute_item`: `a::b` for `#[a::b(..)]`.
+fn rust_attribute_name<'a>(item: Node, src: &'a str) -> Option<&'a str> {
+    text(item.named_child(0)?.named_child(0)?, src)
+}
+
 fn rust_attribute_keeps(item: Node, src: &str) -> bool {
-    item.named_child(0)
-        .and_then(|attribute| attribute.named_child(0))
-        .and_then(|path| text(path, src))
-        .is_some_and(|name| RUST_KEEPS_SIGNATURE.contains(&name))
+    rust_attribute_name(item, src).is_some_and(|name| RUST_KEEPS_SIGNATURE.contains(&name))
 }
 
 /// The name of the type of an `impl`, or of a trait; `None` for a type that
@@ -4655,6 +6347,32 @@ mod tests {
                 }
                 None => assert!(arity.is_empty(), "{}: {findings:#?}", c.name),
             }
+        }
+    }
+
+    #[test]
+    fn a_rust_file_has_a_place_in_its_crate() {
+        let module = |krate, path: &[&'static str]| Some(RustPlace::Module(krate, path.to_vec()));
+        for (path, place) in [
+            ("src/lib.rs", Some(RustPlace::Root(""))),
+            ("crates/x/src/main.rs", Some(RustPlace::Root("crates/x/"))),
+            ("src/a.rs", module("", &["a"])),
+            ("/w/src/a/b.rs", module("/w/", &["a", "b"])),
+            ("src/x/src/a/b/mod.rs", module("src/x/", &["a", "b"])),
+            ("src/bin/x.rs", Some(RustPlace::OwnRoot)),
+            ("src/bin/x/main.rs", Some(RustPlace::OwnRoot)),
+            ("x/tests/a.rs", Some(RustPlace::OwnRoot)),
+            ("benches/a.rs", Some(RustPlace::OwnRoot)),
+            ("examples/a.rs", Some(RustPlace::OwnRoot)),
+            ("build.rs", Some(RustPlace::OwnRoot)),
+            ("src/bin/x/a.rs", None),
+            ("src/a/lib.rs", None),
+            ("src/mod.rs", None),
+            ("tests/common/mod.rs", None),
+            ("a.rs", None),
+            ("src/a", None),
+        ] {
+            assert_eq!(rust_place(path), place, "{path}");
         }
     }
 
@@ -5480,6 +7198,7 @@ mod tests {
                 fam,
                 &parsed.tree,
                 src,
+                None,
                 true,
                 &GoPackages {
                     dirs: HashMap::new(),
@@ -5488,11 +7207,11 @@ mod tests {
                 PyScope::default(),
             )
             .expect(src);
-            // Go functions are keyed by their package (`package p`).
+            // Go functions are keyed by their package (`package p`, no path).
             let package = if lang == Language::Go && callee == Callee::Function {
-                "p"
+                Package { name: "p", dir: "" }
             } else {
-                ""
+                Package::default()
             };
             assert_eq!(got.defs.get(&(callee, package, name)), Some(&want), "{src}");
         }
@@ -6078,16 +7797,20 @@ mod tests {
             ("x", Some("x")),
         ]);
         for (path, want) in [
-            ("example.com/m/internal/util", Some("util")),
+            (
+                "example.com/m/internal/util",
+                Some(("util", "internal/util")),
+            ),
             ("example.com/m/notinternal/util", None),
             ("example.com/m/pkg/a", None),
-            ("x", Some("x")),
+            ("x", Some(("x", "x"))),
             ("example.com/m/xx", None),
         ] {
             let packages = GoPackages {
                 dirs: packages.clone(),
                 modules: &[],
             };
+            let want = want.map(|(name, dir)| Package { name, dir });
             assert_eq!(go_import_target(path, &packages), want, "{path}");
         }
     }
@@ -6298,10 +8021,13 @@ mod tests {
             modules: &modules,
         };
         for (path, want) in [
-            ("example.com/m", Some("m")),
-            ("example.com/m/internal/util", Some("util")),
-            ("example.com/m/tools", Some("tools")),
-            ("example.com/m/tools/gen", Some("gen")),
+            ("example.com/m", Some(("m", ""))),
+            (
+                "example.com/m/internal/util",
+                Some(("util", "internal/util")),
+            ),
+            ("example.com/m/tools", Some(("tools", "tools"))),
+            ("example.com/m/tools/gen", Some(("gen", "tools/gen"))),
             // A directory that is no package of the merge, or whose files
             // disagree on the package name.
             ("example.com/m/util", None),
@@ -6311,6 +8037,7 @@ mod tests {
             ("internal/util", None),
             ("example.com/mx", None),
         ] {
+            let want = want.map(|(name, dir)| Package { name, dir });
             assert_eq!(go_import_target(path, &packages), want, "{path}");
         }
     }

@@ -368,8 +368,12 @@ fn change(style: Style, base: &[Node], side: &mut Vec<Node>, delete: bool, sel: 
 
 #[derive(Clone, Copy, Debug)]
 enum Both {
+    /// One operation per side, or the same insertion on both.
     Shared,
+    /// Two different definitions of one name at one place.
     Rival,
+    /// One to three operations per side, and maybe a shared insertion.
+    Many,
 }
 
 #[derive(Debug)]
@@ -412,51 +416,10 @@ fn styles() -> impl Strategy<Value = Style> {
         )
 }
 
-// These merge.rs failures depend on the pair of edits. Identify them from
-// the inputs alone, so even a clean line fallback must satisfy the oracle.
-fn known_boundary_bug(c: &Case) -> bool {
-    let [b, o, t] = &c.versions;
-    let suite = c.style.layout.suite();
-    for root in b.iter().filter(|n| n.kids.is_some()) {
-        fn children(n: &Node) -> &[Node] {
-            n.kids.as_deref().unwrap()
-        }
-        let locate = |v: &[Node]| v.iter().position(|n| n.id == root.id).unwrap();
-        let (i, j) = (locate(o), locate(t));
-        let (a, z) = (children(&o[i]), children(&t[j]));
-        // A new nested class/suite and a leaf appended at the same
-        // boundary can give Line(Ambiguous) in just one order.
-        if (suite || c.style.layout == Layout::Java)
-            && !c.style.joined
-            && a.last().is_some_and(|n| n.id == 100)
-            && z.last().is_some_and(|n| n.id == 200)
-            && a.last().unwrap().kids.is_some() != z.last().unwrap().kids.is_some()
-        {
-            return true;
-        }
-        for (kids, other, k) in [(a, t, j), (z, o, i)] {
-            if !other.get(k + 1).is_some_and(|n| n.id >= 100) {
-                continue;
-            }
-            // Adding after an unterminated suite while extending its
-            // body can also change conflict status on swap.
-            if suite
-                && c.style.unterminated
-                && !c.style.joined
-                && b.last() == Some(root)
-                && kids.last().is_some_and(|n| n.id >= 100)
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn cases(both: Both) -> impl Strategy<Value = Case> {
-    // Isolate one operation per side. Adjacent edits plus an insertion
-    // can make Git align unrelated closers and duplicate the insertion.
     let op = (0u8..6, any::<bool>(), any::<usize>());
+    let most = if matches!(both, Both::Many) { 3 } else { 1 };
+    let ops = prop::collection::vec(op, 1..=most);
 
     // One root: the leaves at each level, and a leaf after the root.
     let root = (
@@ -465,14 +428,14 @@ fn cases(both: Both) -> impl Strategy<Value = Case> {
     );
     let extra = (any::<bool>(), any::<bool>(), any::<usize>());
     let with_extra = match both {
-        Both::Shared => prop::option::weighted(0.25, extra).boxed(),
+        Both::Shared | Both::Many => prop::option::weighted(0.25, extra).boxed(),
         Both::Rival => extra.prop_map(Some).boxed(),
     };
     (
         styles(),
         prop::collection::vec(root, 1..4),
-        op.clone(),
-        op,
+        ops.clone(),
+        ops,
         with_extra,
     )
         .prop_map(move |(style, shape, ours, theirs, extra)| {
@@ -500,20 +463,21 @@ fn cases(both: Both) -> impl Strategy<Value = Case> {
                     base.push(leaf(id(), 'b'));
                 }
             }
-            let [o, t] =
-                [(ours, 100, 'o'), (theirs, 200, 't')].map(|((kind, block, sel), id, ver)| {
-                    let mut side = base.clone();
-                    if extra.is_some() {
-                        return side;
-                    }
+            let [mut o, mut t] = [(ours, 100, 'o'), (theirs, 200, 't')].map(|(ops, id, ver)| {
+                let mut side = base.clone();
+                if extra.is_some() && !matches!(both, Both::Many) {
+                    return side;
+                }
+                for (n, (kind, block, sel)) in ops.into_iter().enumerate() {
+                    let id = id + 10 * n;
                     match kind {
                         0 | 1 => add(layout, &base, &mut side, (false, block, sel), id, ver),
                         2 | 3 => add(layout, &base, &mut side, (true, block, sel), id, ver),
                         kind => change(style, &base, &mut side, kind == 5, sel, ver),
                     }
-                    side
-                });
-            let (mut o, mut t) = (o, t);
+                }
+                side
+            });
             if let Some(place) = extra {
                 let (id, vers) = match both {
                     Both::Rival => (400, ['o', 't']),
@@ -527,7 +491,6 @@ fn cases(both: Both) -> impl Strategy<Value = Case> {
                 versions: [base, o, t],
             }
         })
-        .prop_filter("known boundary bugs", |c| !known_boundary_bug(c))
 }
 
 fn merge(layout: Layout, b: &str, o: &str, t: &str) -> MergeReport {
@@ -549,6 +512,11 @@ proptest! {
     #[test]
     fn members_stay_in_their_block(c in cases(Both::Shared)) {
         check_members(c)?;
+    }
+
+    #[test]
+    fn many_edits_stay_in_their_block(c in cases(Both::Many)) {
+        check_many(c)?;
     }
 
     #[test]
@@ -624,6 +592,64 @@ fn check_members(c: Case) -> Result<(), TestCaseError> {
             "{}",
             ctx
         );
+    }
+    Ok(())
+}
+
+/// Whether `text` is git's own clean line merge, by either of its diffs.
+fn is_git_text([b, o, t]: [&str; 3], text: &str) -> bool {
+    [line::DiffAlgorithm::Myers, line::DiffAlgorithm::Histogram]
+        .into_iter()
+        .any(|diff_algorithm| {
+            let opts = line::MergeOptions {
+                diff_algorithm,
+                ..Default::default()
+            };
+            let git = line::merge_lines_with_options(b, o, t, &line::Labels::default(), &opts);
+            git.is_clean() && git.text == text
+        })
+}
+
+/// What [`check_many`] found in one side order.
+#[derive(Debug, PartialEq)]
+enum Found {
+    Conflict,
+    Right,
+    /// The one exclusion left: git's line merge itself is clean and wrong
+    /// here. With several edits per side it can line up unrelated closers and
+    /// insert twice what both sides added. A line fallback returns git's text
+    /// byte for byte; the entity merge must never make this mistake.
+    WrongInGitToo,
+    Wrong,
+}
+
+fn many(c: &Case) -> [(Found, String); 2] {
+    let [b, o, t] = c.files();
+    let [vb, vo, vt] = &c.versions;
+    let want = expected(vb, vo, vt).map(|v| model_facts(c.style, &v));
+    [(&o, &t), (&t, &o)].map(|(o, t)| {
+        let r = merge(c.style.layout, &b, o, t);
+        let text = r.outcome.text();
+        let found = if r.outcome.conflicts() > 0 {
+            Found::Conflict
+        } else if want.is_some() && facts(text) == want {
+            Found::Right
+        } else if r.strategy != MergeStrategy::Entity && is_git_text([&b, o, t], text) {
+            Found::WrongInGitToo
+        } else {
+            Found::Wrong
+        };
+        let ctx = format!(
+            "{:?}\nbase\n{b}\nours\n{o}\ntheirs\n{t}\nmerged {:?}\n{text}\nwant {want:?}",
+            c.style, r.strategy
+        );
+        (found, ctx)
+    })
+}
+
+fn check_many(c: Case) -> Result<(), TestCaseError> {
+    for (found, ctx) in many(&c) {
+        prop_assert!(found != Found::Wrong, "{}", ctx);
     }
     Ok(())
 }
@@ -731,7 +757,7 @@ fn generator_reaches_split_end() {
         }
     }
     eprintln!("rescued by shape {rescued:?}, by layout {layouts:?}");
-    // Fixed sample gives [26, 24, 4] and [32, 24, 11, 9, 22].
+    // Fixed sample gives [41, 32, 3] and [31, 32, 8, 23, 24].
     let at_least = |got: &[usize], min: &[usize]| got.iter().zip(min).all(|(g, m)| g >= m);
     assert!(at_least(&layouts, &[16, 12, 5, 4, 11]), "{layouts:?}");
     assert!(at_least(&rescued, &[13, 12, 2]), "{rescued:?}");
@@ -891,5 +917,150 @@ fn emptied_nested_class_with_a_sibling_after_it() {
             let at = records.iter().find(|(n, _)| n == "m200").unwrap();
             assert_eq!(at.1, "K1", "{}", r.text());
         }
+    }
+}
+
+/// The exclusion in [`many`] stays rare, so `many_edits_stay_in_their_block`
+/// can't pass by skipping.
+#[test]
+fn many_edits_rarely_excluded() {
+    let mut runner = TestRunner::new(Config {
+        rng_seed: RngSeed::Fixed(0x594f_4e4b),
+        ..config()
+    });
+    let strategy = cases(Both::Many);
+    let (mut right, mut excluded) = (0, 0);
+    for _ in 0..512 {
+        let c = strategy.new_tree(&mut runner).unwrap().current();
+        for (found, ctx) in many(&c) {
+            assert_ne!(found, Found::Wrong, "{ctx}");
+            right += usize::from(found == Found::Right);
+            excluded += usize::from(found == Found::WrongInGitToo);
+        }
+    }
+    eprintln!("right {right}, excluded {excluded} of 1024");
+    assert!(right >= 300 && excluded <= 100, "{right} {excluded}");
+}
+
+fn block(id: usize, ver: char, kids: Vec<Node>) -> Node {
+    Node {
+        id,
+        ver,
+        kids: Some(kids),
+    }
+}
+
+/// A new leaf, or a new block with one leaf.
+fn new_node(id: usize, ver: char, nested: bool) -> Node {
+    if nested {
+        block(id, ver, vec![leaf(id + 1, ver)])
+    } else {
+        leaf(id, ver)
+    }
+}
+
+/// Both side orders, checked against the model.
+fn both_orders(c: Case) -> [bool; 2] {
+    let [b, o, t] = c.files();
+    let path = c.style.layout.path();
+    let clean = [(&o, &t), (&t, &o)].map(|(o, t)| {
+        let opts = MergeOptions::default();
+        let r = yonk_core::merge_files(path, &b, o, t, &opts).unwrap();
+        r.conflicts() == 0
+    });
+    check_members(c).unwrap_or_else(|e| panic!("{e}"));
+    clean
+}
+
+const PLAIN: Style = Style {
+    layout: Layout::Java,
+    semi: false,
+    blank: false,
+    trailing: false,
+    unterminated: false,
+    joined: false,
+};
+
+/// One side appends a nested block and the other a leaf at the end of the
+/// same block: once a conflict in one side order only (bead yonk-jjwp).
+#[test]
+fn nested_block_and_leaf_at_one_block_end() {
+    for layout in [Layout::Java, Layout::Js, Layout::Spec] {
+        for bits in 0..16 {
+            let on = |bit: usize| bits >> bit & 1 == 1;
+            let style = Style {
+                layout,
+                semi: on(0),
+                blank: on(1),
+                unterminated: on(2),
+                ..PLAIN
+            };
+            let file = |new: Option<Node>| {
+                let mut kids = vec![leaf(2, 'b')];
+                kids.extend(new);
+                let mut roots = vec![block(1, 'b', kids)];
+                roots.extend(on(3).then(|| leaf(3, 'b')));
+                roots
+            };
+            let ours = file(Some(new_node(100, 'o', false)));
+            let theirs = file(Some(new_node(200, 't', true)));
+            let versions = [file(None), ours, theirs];
+            assert_eq!(both_orders(Case { style, versions }), [true; 2], "{style:?}");
+        }
+    }
+}
+
+/// A side adds a definition after the last block of a file without a final
+/// newline, and the other extends that block: the same status in both orders.
+#[test]
+fn definition_after_an_unterminated_block() {
+    for layout in [Layout::Java, Layout::Js, Layout::Spec, Layout::Rust] {
+        for bits in 0..16 {
+            let on = |bit: usize| bits >> bit & 1 == 1;
+            let style = Style {
+                layout,
+                semi: on(0),
+                blank: on(1),
+                unterminated: true,
+                ..PLAIN
+            };
+            let (nested_member, nested_follower) = (on(2), on(3));
+            let base = vec![block(1, 'b', vec![leaf(2, 'b')])];
+            let member = new_node(100, 'o', nested_member);
+            let ours = vec![block(1, 'b', vec![leaf(2, 'b'), member])];
+            let mut theirs = base.clone();
+            theirs.push(new_node(200, 't', nested_follower));
+            let versions = [base, ours, theirs];
+            // A nested block's closers look like the file's last ones: git
+            // conflicts there, and so does Yonk, whichever side is ours.
+            let want = !nested_member || layout == Layout::Rust;
+            assert_eq!(both_orders(Case { style, versions }), [want; 2], "{style:?}");
+        }
+    }
+}
+
+/// Both sides add one function to a nested Rust `mod`, one also edits the
+/// function before it, and the other adds one after the `mod`: the entity
+/// merge held the shared function twice (bead yonk-jjwp).
+#[test]
+fn shared_function_in_a_nested_mod_is_not_doubled() {
+    let file = |ver, shared: bool, after: bool| {
+        let mut inner = vec![leaf(2, ver)];
+        inner.extend(shared.then(|| leaf(300, 's')));
+        let mut outer = vec![leaf(4, 'b'), block(1, 'b', inner)];
+        outer.extend(after.then(|| leaf(100, 'o')));
+        vec![block(3, 'b', outer)]
+    };
+    let style = Style {
+        layout: Layout::Rust,
+        ..PLAIN
+    };
+    let versions = [
+        file('b', false, false),
+        file('b', true, true),
+        file('t', true, false),
+    ];
+    for (found, ctx) in many(&Case { style, versions }) {
+        assert!(matches!(found, Found::Conflict | Found::Right), "{ctx}");
     }
 }

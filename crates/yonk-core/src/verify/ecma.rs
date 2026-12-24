@@ -1,10 +1,10 @@
-//! TypeScript / JavaScript: Vitest and Jest test discovery, ES module and
+//! TypeScript / JavaScript: Vitest, Jest and Bun test discovery, ES module and
 //! CommonJS imports, relative specifier resolution (`ecma_resolve.rs` resolves
-//! the names of workspace packages).
+//! the names of workspace packages, and aliases).
 
 use super::ecma_config::{self, ConfigRef, Rules};
-use super::ecma_resolve::Packages;
-use super::scan::{unquote, Import, ImportScan, ANY_MEMBER};
+use super::ecma_resolve::{is_net, Packages};
+use super::scan::{unquote, FileScan, Import, ImportScan, ANY_MEMBER};
 use super::{Framework, LangSupport, Repo, TestMap, MAX_FILE_BYTES};
 use crate::parse::{field_text, named_children, text};
 use crate::Language;
@@ -58,11 +58,41 @@ impl LangSupport for Ecma {
                 if text.contains("\"jest\"") {
                     return Framework::Jest;
                 }
+                if runs_bun_test(&text) {
+                    return Framework::Bun;
+                }
             }
             if dir.is_empty() {
                 return Framework::Jest;
             }
             dir = parent(dir);
+        }
+    }
+
+    /// A file that imports `bun:test` is Bun's, whatever its package runs:
+    /// one repo can mix runners. Without the import, `package.json` decides.
+    ///
+    /// Bun also runs `*_test.*` and `*_spec.*`, which are source files to the
+    /// other runners. It only finds files by name, so one without a marker
+    /// (a helper that imports `bun:test`) is no test, except under
+    /// `__tests__/`, where running a helper does no harm.
+    fn test_framework(
+        &self,
+        path: &str,
+        scan: Option<&FileScan>,
+        repo: &Repo,
+    ) -> Option<Framework> {
+        let named = self.is_test(path) || self.config_test(path, repo);
+        let marked = bun_marker(path);
+        if !named && !marked {
+            return None;
+        }
+        if imports_bun(scan, path, repo) {
+            return Some(Framework::Bun);
+        }
+        match self.framework(path, repo) {
+            Framework::Bun => marked.then_some(Framework::Bun),
+            other => named.then_some(other),
         }
     }
 
@@ -125,26 +155,178 @@ pub(super) fn has_test_marker(path: &str) -> bool {
             .any(|p| *p == "test" || *p == "spec")
 }
 
-/// The files `spec`, written in `from`, names: a relative path, or a package
-/// of this repo by its name.
+/// Whether the name of `path` marks a Bun test: `*.test.*`, `*.spec.*`,
+/// `*_test.*` or `*_spec.*`, in any case.
+fn bun_marker(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let stem = file
+        .rsplit_once('.')
+        .map_or(file.as_str(), |(stem, _)| stem);
+    has_test_marker(&file) || stem.ends_with("_test") || stem.ends_with("_spec")
+}
+
+/// Whether the file at `path` imports `bun:test`. A file without a scan is
+/// searched for the quoted name.
+fn imports_bun(scan: Option<&FileScan>, path: &str, repo: &Repo) -> bool {
+    const BUN: &str = "bun:test";
+    let Some(scan) = scan else {
+        return repo
+            .read(path)
+            .is_some_and(|t| t.contains("\"bun:test\"") || t.contains("'bun:test'"));
+    };
+    scan.imports.iter().any(|import| match import {
+        Import::Named { spec, .. }
+        | Import::Namespace { spec, .. }
+        | Import::Star { spec }
+        | Import::Opaque { spec }
+        | Import::SideEffect { spec }
+        | Import::ReExport { spec, .. }
+        | Import::ReExportAll { spec } => spec == BUN,
+        Import::Alias { .. } | Import::ModPath { .. } => false,
+    })
+}
+
+/// Whether a script of the `package.json` `text` runs `bun test` and none
+/// names Vitest or Jest.
+fn runs_bun_test(text: &str) -> bool {
+    if !text.contains("bun") {
+        return false;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let Some(scripts) = json.get("scripts").and_then(|s| s.as_object()) else {
+        return false;
+    };
+    let scripts = || scripts.values().filter_map(|s| s.as_str());
+    let names_other = |script: &str| {
+        script
+            .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.'))
+            .any(|word| word == "vitest" || word == "jest")
+    };
+    scripts().any(script_runs_bun_test) && !scripts().any(names_other)
+}
+
+/// Whether a shell `script` runs `bun test`, with or without flags between
+/// the two. `bun run test` and `bun test:unit` run a script instead.
+fn script_runs_bun_test(script: &str) -> bool {
+    let mut after_bun = false;
+    for token in script
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '"' | '\''))
+        .filter(|t| !t.is_empty())
+    {
+        if after_bun && token == "test" {
+            return true;
+        }
+        after_bun = token == "bun" || (after_bun && token.starts_with('-'));
+    }
+    false
+}
+
+/// The indexed files the `bunfig.toml` in `dir` preloads.
+pub(super) fn bun_preload_files(dir: &str, repo: &Repo) -> Vec<String> {
+    let config = join(dir, "bunfig.toml");
+    let text = repo.read(&config).unwrap_or_default();
+    let mut files = Vec::new();
+    for spec in bun_preloads(&text) {
+        files.extend(Ecma.resolve(&spec, &config, repo));
+        if !is_relative(&spec) {
+            // `setup.ts` may be meant as `./setup.ts`.
+            files.extend(resolve_relative(&spec, &config, |c| repo.has_file(c)));
+        }
+    }
+    files
+}
+
+/// Every string a `preload` key of the `bunfig.toml` `text` holds, in any
+/// table: Bun reads `[test]`'s for tests, and one more only widens. Not a
+/// TOML parser: malformed text gives what can be read.
+fn bun_preloads(text: &str) -> Vec<String> {
+    #[derive(PartialEq)]
+    enum Token {
+        Str(String),
+        Word(String),
+        Punct(char),
+    }
+    let mut tokens = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '#' => while chars.next_if(|c| *c != '\n').is_some() {},
+            '"' | '\'' => {
+                let mut s = String::new();
+                while let Some(d) = chars.next_if(|d| *d != '\n') {
+                    if d == c {
+                        break;
+                    }
+                    // Only basic strings have escapes.
+                    let escaped = (d == '\\' && c == '"').then(|| chars.next()).flatten();
+                    s.push(escaped.unwrap_or(d));
+                }
+                tokens.push(Token::Str(s));
+            }
+            c if c.is_whitespace() => {}
+            c if c.is_alphanumeric() || matches!(c, '_' | '-' | '.') => {
+                let mut word = String::from(c);
+                while let Some(d) =
+                    chars.next_if(|d| d.is_alphanumeric() || matches!(d, '_' | '-' | '.'))
+                {
+                    word.push(d);
+                }
+                tokens.push(Token::Word(word));
+            }
+            c => tokens.push(Token::Punct(c)),
+        }
+    }
+    let mut out = Vec::new();
+    let mut rest = tokens.into_iter().peekable();
+    while let Some(token) = rest.next() {
+        // `preload`, `"preload"` or `test.preload`.
+        let is_key = match &token {
+            Token::Str(s) | Token::Word(s) => s.rsplit('.').next() == Some("preload"),
+            Token::Punct(_) => false,
+        };
+        if !is_key || rest.next_if(|t| *t == Token::Punct('=')).is_none() {
+            continue;
+        }
+        let array = rest.next_if(|t| *t == Token::Punct('[')).is_some();
+        while let Some(value) = rest.next_if(|t| *t != Token::Punct(']')) {
+            if let Token::Str(s) = value {
+                out.push(s);
+            }
+            if !array {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The files `spec`, written in `from`, names: a relative path, a package of
+/// this repo by its name, or an alias.
 fn resolve(
     spec: &str,
     from: &str,
     packages: &Packages,
     exists: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
+    let mut files = packages.resolve_from(spec, from, exists);
     if is_relative(spec) {
-        resolve_relative(spec, from, exists).into_iter().collect()
-    } else {
-        packages.resolve(spec, exists)
+        files.extend(resolve_relative(spec, from, exists).filter(|f| !files.contains(f)));
     }
+    files
 }
 
 pub(super) fn is_relative(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == ".."
 }
 
-fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+pub(super) fn resolve_relative(
+    spec: &str,
+    from: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
     let base = normalize(&join(parent(from), spec))?;
     candidates(&base).into_iter().find(|c| exists(c))
 }
@@ -223,7 +405,8 @@ impl TestMap {
         let mut barrels: HashMap<u32, Vec<u32>> = HashMap::new();
         let names: HashSet<_> = removed.iter().map(|&(_, name)| name).collect();
         for (i, f) in self.files.iter().enumerate() {
-            if !supports(f.lang) {
+            // The safety net's files are on no disk and name nothing.
+            if !supports(f.lang) || is_net(&f.path) {
                 continue;
             }
             let id = i as u32;
@@ -946,4 +1129,265 @@ pub(super) fn normalize(path: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+#[cfg(test)]
+mod bun_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use crate::verify::ChangedEntity;
+
+    const BUN_PKG: &str = r#"{"scripts":{"test":"bun test"}}"#;
+    const VITEST_PKG: &str = r#"{"devDependencies":{"vitest":"^3"}}"#;
+    const JEST_PKG: &str = r#"{"devDependencies":{"jest":"^29"}}"#;
+    const IMPORT: &str = "import { test } from 'bun:test';\ntest('x', () => {});\n";
+    const GLOBAL: &str = "test('x', () => {});\n";
+
+    fn map(files: &[(&str, &str)]) -> (TempDir, TestMap) {
+        let dir = TempDir::new("verify-bun");
+        for (path, text) in files {
+            let full = dir.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        }
+        let map = TestMap::build(&dir, None).unwrap();
+        (dir, map)
+    }
+
+    fn found(files: &[(&str, &str)]) -> Vec<(String, Framework)> {
+        let tests = map(files).1.tests();
+        tests.into_iter().map(|t| (t.path, t.framework)).collect()
+    }
+
+    #[test]
+    fn detects_the_runner_of_each_test() {
+        use Framework::{Bun, Jest, Vitest};
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, &'a str)],
+            &'a [(&'a str, Framework)],
+        );
+        let cases: &[Case] = &[
+            (
+                "import only",
+                &[("package.json", "{}"), ("src/a.test.ts", IMPORT)],
+                &[("src/a.test.ts", Bun)],
+            ),
+            (
+                "script only",
+                &[("package.json", BUN_PKG), ("src/a.test.ts", GLOBAL)],
+                &[("src/a.test.ts", Bun)],
+            ),
+            (
+                "a Bun package and a Vitest package, one of whose tests is Bun's",
+                &[
+                    ("package.json", "{}"),
+                    ("a/package.json", BUN_PKG),
+                    ("a/a.test.ts", GLOBAL),
+                    ("b/package.json", VITEST_PKG),
+                    ("b/b.test.ts", GLOBAL),
+                    ("b/bun.test.ts", IMPORT),
+                ],
+                &[
+                    ("a/a.test.ts", Bun),
+                    ("b/b.test.ts", Vitest),
+                    ("b/bun.test.ts", Bun),
+                ],
+            ),
+            (
+                "a Jest repo is unchanged",
+                &[
+                    ("package.json", JEST_PKG),
+                    ("src/a.test.js", GLOBAL),
+                    ("src/a_test.ts", GLOBAL),
+                    ("src/__tests__/b.js", GLOBAL),
+                ],
+                &[("src/__tests__/b.js", Jest), ("src/a.test.js", Jest)],
+            ),
+            (
+                "no runner named: still Jest",
+                &[("package.json", "{}"), ("a.test.js", GLOBAL)],
+                &[("a.test.js", Jest)],
+            ),
+            (
+                "a package without scripts takes the root's",
+                &[
+                    ("package.json", BUN_PKG),
+                    ("p/package.json", "{}"),
+                    ("p/a.test.ts", GLOBAL),
+                ],
+                &[("p/a.test.ts", Bun)],
+            ),
+            (
+                "the nearest package that names a runner wins",
+                &[
+                    ("package.json", JEST_PKG),
+                    ("a.test.ts", GLOBAL),
+                    ("p/package.json", BUN_PKG),
+                    ("p/b.test.ts", GLOBAL),
+                ],
+                &[("a.test.ts", Jest), ("p/b.test.ts", Bun)],
+            ),
+            (
+                "Bun's names, and helpers that are no tests",
+                &[
+                    ("package.json", BUN_PKG),
+                    ("a.test.ts", GLOBAL),
+                    ("b_test.tsx", GLOBAL),
+                    ("c.spec.mjs", GLOBAL),
+                    ("d_spec.cts", GLOBAL),
+                    ("e.Test.js", GLOBAL),
+                    ("helper.ts", IMPORT),
+                    ("latest.ts", GLOBAL),
+                    ("__tests__/util.ts", GLOBAL),
+                ],
+                &[
+                    ("a.test.ts", Bun),
+                    ("b_test.tsx", Bun),
+                    ("c.spec.mjs", Bun),
+                    ("d_spec.cts", Bun),
+                    ("e.Test.js", Bun),
+                ],
+            ),
+            (
+                "an underscore name needs only the import",
+                &[("package.json", JEST_PKG), ("a_test.ts", IMPORT)],
+                &[("a_test.ts", Bun)],
+            ),
+        ];
+        for (what, files, want) in cases {
+            let want: Vec<_> = want.iter().map(|(p, f)| (p.to_string(), *f)).collect();
+            assert_eq!(found(files), want, "{what}");
+        }
+    }
+
+    #[test]
+    fn every_form_of_import_counts() {
+        for src in [
+            "import * as t from 'bun:test';",
+            "import 'bun:test';",
+            "const { test } = require('bun:test');",
+            "const t = await import(\"bun:test\");",
+            "export * from 'bun:test';",
+        ] {
+            let tests = found(&[("a.test.ts", src)]);
+            assert_eq!(tests, [("a.test.ts".to_string(), Framework::Bun)], "{src}");
+        }
+        // Without a scan, the text is searched.
+        let repo_files = [
+            (
+                "a.test.ts",
+                "import { test } from 'bun:test';\ntest('x', () => {",
+            ),
+            ("b.test.ts", "test('x', () => {"),
+        ];
+        let (_dir, map) = map(&repo_files);
+        assert!(map.files.iter().all(|f| f.scan.is_none()));
+        let runners: Vec<_> = map.tests().iter().map(|t| t.framework).collect();
+        assert_eq!(runners, [Framework::Bun, Framework::Jest]);
+    }
+
+    #[test]
+    fn package_scripts_that_run_bun_test() {
+        for (script, want) in [
+            ("bun test", true),
+            ("bun  --bun test --coverage", true),
+            ("tsc && NODE_ENV=test bun test ./src", true),
+            ("(bun test;echo)", true),
+            ("concurrently \"bun test\" \"tsc -w\"", true),
+            ("bun test --preload ./jest.setup.ts", true),
+            ("bun run test", false),
+            ("bun test:unit", false),
+            ("bunx jest", false),
+            ("bun test && vitest run", false),
+            ("bun test && node_modules/.bin/jest", false),
+            ("xbun test", false),
+            ("bun build; test -f x", false),
+            ("", false),
+        ] {
+            let json = serde_json::json!({ "scripts": { "test": script, "n": 1 } });
+            assert_eq!(runs_bun_test(&json.to_string()), want, "{script}");
+        }
+        for text in ["", "bun test", "[]", r#"{"scripts":"bun test"}"#] {
+            assert!(!runs_bun_test(text), "{text}");
+        }
+        assert!(runs_bun_test(&format!("\u{feff}{BUN_PKG}")));
+    }
+
+    #[test]
+    fn preload_scanner_table() {
+        for (text, want) in [
+            (
+                "[test]\npreload = \"./a.ts\"\nroot = \"src\"",
+                &["./a.ts"][..],
+            ),
+            (
+                "[test]\npreload = ['./a.ts', \"./b.ts\"]\nx = ['c']",
+                &["./a.ts", "./b.ts"],
+            ),
+            (
+                "[test]\npreload = [ # \"no\"\n  \"./a#1.ts\", # it's\n  \"./b.ts\",\n]\n",
+                &["./a#1.ts", "./b.ts"],
+            ),
+            ("# preload = \"./no.ts\"\n", &[]),
+            ("preload = \"./top.ts\"", &["./top.ts"]),
+            ("test.preload = \"./dotted.ts\"", &["./dotted.ts"]),
+            ("test = { \"preload\" = \"./in.ts\" }", &["./in.ts"]),
+            ("nopreload = \"x\"\nroot = \"preload\"", &[]),
+            (r#"preload = "./a\"b.ts""#, &["./a\"b.ts"]),
+            ("preload", &[]),
+            ("preload =", &[]),
+            ("preload = [", &[]),
+            ("preload = [\"./a.ts\", \"./b", &["./a.ts", "./b"]),
+            ("preload = \"\\", &["\\"]),
+            ("preload = \"é", &["é"]),
+        ] {
+            assert_eq!(bun_preloads(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_reaches_a_preload_selects_every_test() {
+        let (_dir, map) = map(&[
+            ("package.json", BUN_PKG),
+            ("bunfig.toml", "[test]\npreload = [\"./setup.ts\", \"bare.ts\"]\n"),
+            (
+                "setup.ts",
+                "import { start } from './lib/env';\nimport { mock } from 'bun:test';\nstart(mock);\n",
+            ),
+            ("bare.ts", "globalThis.x = 1;\n"),
+            (
+                "lib/env.ts",
+                "export function start(m) { return m; }\nexport function other() {}\n",
+            ),
+            ("src/a.ts", "export const a = 1;\n"),
+            ("src/a.test.ts", "import { a } from './a';\ntest('a', () => a);\n"),
+            ("src/b.test.ts", GLOBAL),
+        ]);
+        let all = ["src/a.test.ts", "src/b.test.ts"];
+        for (change, tests, preload) in [
+            (ChangedEntity::file("setup.ts"), &all[..], Some("setup.ts")),
+            (ChangedEntity::file("bare.ts"), &all, Some("bare.ts")),
+            (
+                ChangedEntity::entity("lib/env.ts", "start"),
+                &all,
+                Some("setup.ts"),
+            ),
+            (ChangedEntity::entity("lib/env.ts", "other"), &[], None),
+            (ChangedEntity::file("src/a.ts"), &all[..1], None),
+        ] {
+            let changes = [change];
+            let got: Vec<_> = map.affected(&changes).tests;
+            let got: Vec<_> = got.iter().map(|t| t.path.as_str()).collect();
+            assert_eq!(got, tests, "{changes:?}");
+            assert_eq!(
+                map.reached_bun_preload(&changes).as_deref(),
+                preload,
+                "{changes:?}"
+            );
+        }
+        // The config itself is not in the map, so callers run everything.
+        let sel = map.affected(&[ChangedEntity::file("bunfig.toml")]);
+        assert_eq!(sel.unmapped, ["bunfig.toml"]);
+    }
 }

@@ -15,17 +15,39 @@
 //! out: a match with a catch-all, a macro, a tuple, a `#[cfg]` or a bare name
 //! (a binding, or a variant after `use E::*`); an enum name defined twice, or
 //! with `#[cfg]` variants; an added variant that looks uninhabited (a match
-//! may omit it); and an enum path that does not lead to the enum through the
-//! file's own modules or one `use`. Re-exports are not followed.
+//! may omit it); and an enum path that does not lead to the enum.
+//!
+//! # Paths
+//!
+//! A path is first tried with [`Resolver`], which goes through a file's own
+//! modules or one `use`. Where that leads nowhere, [`Follow`] goes through the
+//! modules of the merge's files, by name (`use`, `pub use .. as ..`) and
+//! through globs (`use m::*`), for a bounded number of steps. It gives up when
+//! a step is unclear: an import under `#[cfg]`, a name bound twice, an import
+//! its reader can't see, a module that no file of the merge or more than one
+//! holds, a crate root that does not declare the module the path comes from,
+//! or a macro call that may define the name a glob would bring in. A glob that
+//! can't be followed is skipped instead: rustc rejects a name that two globs
+//! bind to different items. Re-exported modules (`use crate::m; m::E::A`) are
+//! not followed.
+//!
+//! `crate::` leads nowhere in a file without a path or outside `src` (or under
+//! `src/bin`): the file may be any module of its crate.
 //!
 //! # Cost
 //!
-//! One walk of each version whose text has the word `enum`. Matches are only
-//! looked for when one side added a variant, and in the merged text first.
+//! One walk of each version whose text has the word `enum`. Only when one side
+//! added a variant: one walk of each file with the word `match`, in the merged
+//! text first and in the other versions only if a match there is bad. A version
+//! with a match that [`Resolver`] can't place, on variants such an enum has,
+//! takes one more walk of every file to collect its imports.
 
-use super::{
-    walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS, THEIRS,
+use super::paths_rust::{
+    children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
+    RustFile, Target, Versions,
 };
+use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tree_sitter::Node;
 
@@ -45,14 +67,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     if enums.is_empty() {
         return;
     }
-    let merge = Merge {
-        // A `#[path]` module is not where its file's path says.
-        moved: files
-            .iter()
-            .any(|f| f.src.iter().any(|s| s.contains("#[path"))),
-        files: &files,
-        enums: &enums,
-    };
+    let merge = Merge::new(&files, &enums);
 
     // By enum and file: how many matches miss a variant ours or theirs added.
     let mut broken: BTreeMap<(&str, usize), [usize; 2]> = BTreeMap::new();
@@ -124,117 +139,13 @@ fn message(name: &str, side: MergeSide, added: &BTreeSet<&str>, count: usize) ->
     )
 }
 
-// ---------------------------------------------------------------- Files
-
-/// A Rust file of the merge and where it sits in its crate.
-struct RustFile<'t, 'a> {
-    path: Option<&'a str>,
-    src: [&'a str; 4],
-    trees: [LazyTree<'t>; 4],
-    /// The path up to `src`, or the file itself when it is a crate root of
-    /// its own (`tests/x.rs`, `src/bin/x.rs`); empty without a path.
-    krate: String,
-    /// The module path in that crate (`src/a/b.rs` -> `[a, b]`).
-    module: Vec<&'a str>,
-}
-
-impl<'t, 'a> RustFile<'t, 'a> {
-    /// `None` when a version has no usable tree.
-    fn new(f: &'t FileAnalysis<'a>) -> Option<Self> {
-        let versions = [BASE, OURS, THEIRS, MERGED];
-        if !versions.iter().all(|&v| f.tree_ok(v)) {
-            return None;
-        }
-        let (krate, module) = place(f.path.unwrap_or_default());
-        Some(RustFile {
-            path: f.path,
-            src: f.src,
-            trees: versions.map(|v| f.lazy_tree(v)),
-            krate,
-            module,
-        })
-    }
-
-    /// The full path of inline module `scope` of this file.
-    fn full(&self, scope: &[&'a str]) -> Vec<&'a str> {
-        [self.module.as_slice(), scope].concat()
-    }
-}
-
-/// The crate and module path of the file at `path`.
-fn place(path: &str) -> (String, Vec<&str>) {
-    let own_crate = (path.to_string(), Vec::new());
-    let comps: Vec<&str> = path
-        .split(['/', '\\'])
-        .filter(|c| !c.is_empty() && *c != ".")
-        .collect();
-    let Some(i) = comps.iter().rposition(|c| *c == "src") else {
-        return own_crate;
-    };
-    let mut module = comps[i + 1..].to_vec();
-    if module.is_empty() || (module.len() > 1 && module[0] == "bin") {
-        return own_crate;
-    }
-    if let Some(last) = module.last_mut() {
-        *last = last.strip_suffix(".rs").unwrap_or(last);
-    }
-    match module.as_slice() {
-        ["lib" | "main"] => module.clear(),
-        [.., "mod"] => {
-            module.pop();
-        }
-        _ => {}
-    }
-    (comps[..=i].join("/"), module)
-}
-
-fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
-    src.get(n.byte_range())
-}
-
-fn field_text<'a>(n: Node, field: &str, src: &'a str) -> Option<&'a str> {
-    text(n.child_by_field_name(field)?, src)
-}
-
-/// The segments of a written path. One that is no plain name (`<T as X>`,
-/// `E::<T>`, or empty for a leading `::`) matches no module or enum.
-fn segments(path: &str) -> Vec<&str> {
-    path.split("::").map(str::trim).collect()
-}
-
-/// The children of `n` without comments, anonymous nodes included.
-fn children(n: Node) -> Vec<Node> {
-    let mut c = n.walk();
-    n.children(&mut c).filter(|n| !n.is_extra()).collect()
-}
-
-/// The inline `mod`s around `node`, outermost first, and whether it sits in
-/// some other item of the innermost one (a function, an `impl`). `None` for a
-/// `mod` inside such an item: no path leads there.
-fn scope<'a>(node: Node, src: &'a str) -> Option<(Vec<&'a str>, bool)> {
-    let mut mods = Vec::new();
-    let mut nested = false;
-    let mut parent = node.parent();
-    while let Some(n) = parent {
-        match n.kind() {
-            "mod_item" => mods.push(field_text(n, "name", src)?),
-            "source_file" | "declaration_list" => {}
-            _ if mods.is_empty() => nested = true,
-            _ => return None,
-        }
-        parent = n.parent();
-    }
-    mods.reverse();
-    Some((mods, nested))
-}
-
 // ---------------------------------------------------------------- Enums
 
 /// An enum in one version.
 struct Def<'a> {
-    file: usize,
-    /// The inline `mod`s around it.
-    scope: Vec<&'a str>,
+    home: Home<'a>,
+    /// The whole crate can see it ([`is_public`]).
+    public: bool,
     /// Each variant's name and body (`(u8)`, or empty).
     variants: Vec<(&'a str, &'a str)>,
 }
@@ -250,6 +161,12 @@ struct Enum<'a> {
     defs: [Def<'a>; 4],
     /// The variants only ours, and only theirs, added and the merge kept.
     added: [BTreeSet<&'a str>; 2],
+}
+
+impl<'a> Versions<'a> for Enum<'a> {
+    fn home(&self, v: usize) -> &Home<'a> {
+        &self.defs[v].home
+    }
 }
 
 /// The enums that every version defines once, in the same file, and to which
@@ -268,7 +185,7 @@ fn grown_enums<'a>(
             }
             walk(&*f.trees[v].get()?, |node| {
                 if node.kind() == "enum_item" {
-                    if let Some(name) = field_text(node, "name", src) {
+                    if let Some(name) = name(node, "name", src) {
                         found.entry(name).or_default()[v].push(definition(node, src, file));
                     }
                 }
@@ -287,7 +204,7 @@ fn grown_enums<'a>(
         };
         if [&ours, &theirs, &merged]
             .iter()
-            .any(|d| d.file != base.file)
+            .any(|d| d.home.file != base.home.file)
         {
             continue;
         }
@@ -306,8 +223,7 @@ fn grown_enums<'a>(
         if added.iter().all(BTreeSet::is_empty) {
             continue;
         }
-        let written = format!("enum {name}");
-        if opaque.iter().any(|t| t.contains(&written)) {
+        if may_define(opaque, "enum", name) {
             continue;
         }
         let defs = [base, ours, theirs, merged];
@@ -328,15 +244,8 @@ fn only(mut defs: Vec<Option<Def>>) -> Option<Def> {
 /// decides whether it or a variant exists.
 fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
     let (scope, nested) = scope(node, src)?;
-    if nested {
+    if nested || has_cfg(node, src) {
         return None;
-    }
-    let mut above = node.prev_sibling();
-    while let Some(n) = above.filter(|n| n.is_extra() || n.kind() == "attribute_item") {
-        if is_cfg(n, src) {
-            return None;
-        }
-        above = n.prev_sibling();
     }
     let mut variants = Vec::new();
     for n in children(node.child_by_field_name("body")?) {
@@ -345,14 +254,39 @@ fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
         }
         if n.kind() == "enum_variant" {
             let body = field_text(n, "body", src).unwrap_or_default();
-            variants.push((field_text(n, "name", src)?, body));
+            variants.push((name(n, "name", src)?, body));
         }
     }
     Some(Def {
-        file,
-        scope,
+        home: Home { file, scope },
+        public: is_public(node, src),
         variants,
     })
+}
+
+/// Whether the whole crate can see an item, as written: `pub(super)` and
+/// `pub(in ..)` count as private.
+fn is_public(item: Node, src: &str) -> bool {
+    children(item)
+        .into_iter()
+        .find(|n| n.kind() == "visibility_modifier")
+        .and_then(|n| text(n, src))
+        .is_some_and(|t| {
+            let t: String = t.split_whitespace().collect();
+            matches!(t.as_str(), "pub" | "pub(crate)" | "crate")
+        })
+}
+
+/// Whether an attribute above `item` is a [`is_cfg`].
+fn has_cfg(item: Node, src: &str) -> bool {
+    let mut above = item.prev_sibling();
+    while let Some(n) = above.filter(|n| n.is_extra() || n.kind() == "attribute_item") {
+        if is_cfg(n, src) {
+            return true;
+        }
+        above = n.prev_sibling();
+    }
+    false
 }
 
 /// Whether `n` is a `#[cfg(..)]` or `#[cfg_attr(..)]`.
@@ -373,20 +307,41 @@ fn uninhabited(body: &str, empty: &HashSet<&str>) -> bool {
             .any(|w| matches!(w, "Infallible" | "Never" | "Void") || empty.contains(w))
 }
 
-// ---------------------------------------------------------------- Names
+// ---------------------------------------------------------------- Imports
 
-/// What one version of a file binds, as far as enum paths need it.
+/// What one version of a file binds, as far as [`Follow`] needs it.
 #[derive(Default)]
-struct Names<'a> {
+struct Imports<'a> {
     /// Types, traits, type parameters and modules, wherever they are.
     others: HashSet<&'a str>,
+    /// Enums, wherever they are.
+    enum_names: HashSet<&'a str>,
     uses: Vec<Use<'a>>,
-    /// The inline modules with a `use super::*`.
-    super_globs: Vec<Vec<&'a str>>,
+    /// Each `use module::*` outside functions.
+    globs: Vec<Glob<'a>>,
     /// A `use module::*` inside a function: it may shadow any name.
     local_glob: bool,
-    /// Each `mod`: the inline modules around it, and its name.
-    mods: Vec<(Vec<&'a str>, &'a str)>,
+    mods: Vec<Mod<'a>>,
+    /// The inline modules around each macro call that may define items.
+    macros: Vec<Vec<&'a str>>,
+}
+
+/// A `mod` outside functions.
+struct Mod<'a> {
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    name: &'a str,
+    /// It has a body (`mod m { .. }`).
+    inline: bool,
+}
+
+/// A `use path::*`.
+struct Glob<'a> {
+    path: Vec<&'a str>,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    public: bool,
+    cfg: bool,
 }
 
 /// One name a `use` binds.
@@ -395,37 +350,70 @@ struct Use<'a> {
     path: Vec<&'a str>,
     /// The inline modules around it; `None` inside a function.
     scope: Option<Vec<&'a str>>,
+    public: bool,
+    cfg: bool,
 }
 
-impl<'a> Names<'a> {
+impl<'a> Imports<'a> {
+    /// Whether this file has inline module `scope`, written once: of two
+    /// (under `#[cfg]`) a path may mean either. The file itself is `[]`.
+    fn has_module(&self, scope: &[&'a str]) -> bool {
+        (0..scope.len()).all(|i| {
+            let (above, rest) = scope.split_at(i);
+            let same = |m: &&Mod| m.scope == above && rest.first() == Some(&m.name);
+            let mut mods = self.mods.iter().filter(same);
+            mods.next().is_some_and(|m| m.inline) && mods.next().is_none()
+        })
+    }
+
+    /// Whether inline module `scope` has a `mod name`, with a body or not.
+    fn declares(&self, scope: &[&'a str], name: &str) -> bool {
+        self.mods.iter().any(|m| m.scope == scope && m.name == name)
+    }
+
     fn add(&mut self, node: Node, src: &'a str) {
         match node.kind() {
             "struct_item" | "union_item" | "type_item" | "trait_item" | "associated_type"
-            | "type_parameter" => self.others.extend(field_text(node, "name", src)),
+            | "type_parameter" => self.others.extend(name(node, "name", src)),
             "extern_crate_declaration" => {
-                self.others.extend(field_text(node, "name", src));
-                self.others.extend(field_text(node, "alias", src));
+                self.others.extend(name(node, "name", src));
+                self.others.extend(name(node, "alias", src));
             }
             "mod_item" => {
-                let Some(name) = field_text(node, "name", src) else {
+                let Some(name) = name(node, "name", src) else {
                     return;
                 };
                 self.others.insert(name);
                 if let Some((scope, false)) = scope(node, src) {
-                    self.mods.push((scope, name));
+                    self.mods.push(Mod {
+                        scope,
+                        name,
+                        inline: node.child_by_field_name("body").is_some(),
+                    });
                 }
             }
-            "use_declaration" => {
-                let scope = scope(node, src).and_then(|(s, nested)| (!nested).then_some(s));
-                if let Some(arg) = node.child_by_field_name("argument") {
-                    self.add_use(arg, src, scope);
+            "enum_item" => self.enum_names.extend(name(node, "name", src)),
+            "macro_invocation" => {
+                // `m!();` at the top of a file is an expression.
+                let item = node
+                    .parent()
+                    .filter(|p| p.kind() == "expression_statement")
+                    .unwrap_or(node);
+                if let Some((scope, false)) = scope(item, src) {
+                    self.macros.push(scope);
                 }
             }
+            "use_declaration" => self.add_use(node, src),
             _ => {}
         }
     }
 
-    fn add_use(&mut self, arg: Node, src: &'a str, scope: Option<Vec<&'a str>>) {
+    fn add_use(&mut self, item: Node, src: &'a str) {
+        let Some(arg) = item.child_by_field_name("argument") else {
+            return;
+        };
+        let scope = scope(item, src).and_then(|(s, nested)| (!nested).then_some(s));
+        let (public, cfg) = (is_public(item, src), has_cfg(item, src));
         let mut todo = vec![(arg, Vec::new())];
         while let Some((node, prefix)) = todo.pop() {
             let joined = |n: Option<Node>| {
@@ -444,8 +432,12 @@ impl<'a> Names<'a> {
                 "use_wildcard" => {
                     let path = joined(node.named_child(0));
                     match &scope {
-                        Some(s) if path == ["super"] => self.super_globs.push(s.clone()),
-                        Some(_) => {}
+                        Some(s) => self.globs.push(Glob {
+                            path,
+                            scope: s.clone(),
+                            public,
+                            cfg,
+                        }),
                         // `use E::*` only brings in variants.
                         None => {
                             self.local_glob |= !path
@@ -455,7 +447,7 @@ impl<'a> Names<'a> {
                     }
                 }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
-                    let alias = field_text(node, "alias", src);
+                    let alias = name(node, "alias", src);
                     let mut path = joined(match node.kind() {
                         "use_as_clause" => node.child_by_field_name("path"),
                         _ => Some(node),
@@ -468,6 +460,8 @@ impl<'a> Names<'a> {
                             alias,
                             path,
                             scope: scope.clone(),
+                            public,
+                            cfg,
                         });
                     }
                 }
@@ -477,151 +471,108 @@ impl<'a> Names<'a> {
     }
 }
 
-// ---------------------------------------------------------------- Matches
+// ---------------------------------------------------------------- Re-exports
 
-struct Merge<'m, 't, 'a> {
-    files: &'m [RustFile<'t, 'a>],
-    enums: &'m BTreeMap<&'a str, Enum<'a>>,
-    /// Whether some file may be a module its path does not show.
-    moved: bool,
+/// Where a file sits in its crate, as [`RustFile`] has it.
+struct Place<'a> {
+    /// The path up to `src`, or the file itself when it is a crate root of
+    /// its own (`tests/x.rs`, `src/bin/x.rs`); empty without a path.
+    krate: String,
+    /// The module path in that crate (`src/a/b.rs` -> `[a, b]`).
+    module: Vec<&'a str>,
 }
 
-/// Where a path is written: version `v` of a file, in inline module `scope`.
-struct At<'n, 'a> {
-    v: usize,
-    file: usize,
-    names: &'n Names<'a>,
-    scope: Vec<&'a str>,
-}
-
-impl<'a> Merge<'_, '_, 'a> {
-    /// Call `bad` with the file, the enum and the covered variants of each
-    /// match in version `v` that misses a variant the enum has there. `None`
-    /// when a file can't be parsed again: some match may be missed.
-    fn bad_matches(
-        &self,
-        v: usize,
-        mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>),
-    ) -> Option<()> {
-        for (file, f) in self.files.iter().enumerate() {
-            let src = f.src[v];
-            if !src.contains("match") {
-                continue;
-            }
-            let mut names = Names::default();
-            let mut matches = Vec::new();
-            let tree = f.trees[v].get()?;
-            walk(&tree, |node| match node.kind() {
-                "match_expression" => matches.push(node),
-                _ => names.add(node, src),
-            });
-            for node in matches {
-                let Some((name, covered)) = self.read(node, v, file, &names) else {
-                    continue;
-                };
-                let all = self.enums.get(name).map(|e| &e.defs[v]);
-                if all.is_some_and(|d| d.names().any(|n| !covered.contains(n))) {
-                    bad(file, name, &covered);
-                }
-            }
-        }
-        Some(())
+/// The crate and module path of the file at `path`.
+fn place(path: &str) -> Place<'_> {
+    let own_crate = || Place {
+        krate: path.to_string(),
+        module: Vec::new(),
+    };
+    let comps: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    let Some(i) = comps.iter().rposition(|c| *c == "src") else {
+        return own_crate();
+    };
+    let (krate, module) = comps.split_at(i + 1);
+    let mut module = module.to_vec();
+    if module.is_empty() || (module.len() > 1 && module.first() == Some(&"bin")) {
+        return own_crate();
     }
-
-    /// The enum a match is on and the variants its arms cover; `None` for a
-    /// match to leave out.
-    fn read(
-        &self,
-        node: Node,
-        v: usize,
-        file: usize,
-        names: &Names<'a>,
-    ) -> Option<(&'a str, HashSet<&'a str>)> {
-        let src = self.files[file].src[v];
-        let mut arms = Vec::new();
-        for arm in children(node.child_by_field_name("body")?) {
-            match arm.kind() {
-                "{" | "}" => {}
-                "match_arm" => read_arm(arm, src, &mut arms)?,
-                _ => return None,
-            }
+    if let Some(last) = module.last_mut() {
+        *last = last.strip_suffix(".rs").unwrap_or(last);
+    }
+    match module.as_slice() {
+        ["lib" | "main"] => module.clear(),
+        [.., "mod"] => {
+            module.pop();
         }
-        if arms.is_empty() {
+        _ => {}
+    }
+    Place {
+        krate: krate.join("/"),
+        module,
+    }
+}
+
+/// How many modules' imports one path may lead through. It also bounds the
+/// recursion and ends a cycle of re-exports.
+const MAX_HOPS: usize = 64;
+
+/// Follows one path of version `v` through re-exports and globs. Every step
+/// that is unclear leads nowhere: a wrong enum would be a false finding.
+/// A module is given as a [`Home`]: a file, and the inline modules in it.
+struct Follow<'n, 'a> {
+    merge: &'n Merge<'n, 'n, 'a>,
+    v: usize,
+    /// What each file of the merge binds in version `v`.
+    all: &'n [Imports<'a>],
+    /// The modules looked into so far, up to [`MAX_HOPS`].
+    hops: usize,
+}
+
+impl<'a> Follow<'_, 'a> {
+    /// The enum that `path`, written at a match in module `at`, leads to.
+    fn path(&mut self, path: &[&'a str], at: &Home<'a>) -> Option<&'a str> {
+        let [name] = path else {
+            return self.through_modules(path, at);
+        };
+        let names = self.all.get(at.file)?;
+        // Something in a function may shadow the name.
+        let local = |u: &Use| u.scope.is_none() && u.alias == *name;
+        if names.local_glob || names.uses.iter().any(local) {
             return None;
         }
-        let (scope, _) = scope(node, src)?;
-        let at = At {
-            v,
-            file,
-            names,
-            scope,
-        };
-        let mut on = None;
-        let mut last = "";
-        let mut covered = HashSet::new();
-        for arm in arms {
-            if on.is_none() || arm.path != last {
-                let path = match arm.path {
-                    "Self" => self_type(node, src)?,
-                    path => path,
-                };
-                let name = self.resolve(&segments(path), &at)?;
-                if on.is_some_and(|n| n != name) {
+        self.bound(name, at, &[])
+    }
+
+    /// [`path`](Self::path) for a path through modules (`crate::m::E`).
+    fn through_modules(&mut self, path: &[&'a str], at: &Home<'a>) -> Option<&'a str> {
+        let (name, mods) = path.split_last()?;
+        let module = self.module_of(mods, at)?;
+        self.bound(name, &self.home(&module, at)?, &[])
+    }
+
+    /// The full path of the module that `path`, written in `at`, leads to.
+    fn module_of(&self, path: &[&'a str], at: &Home<'a>) -> Option<Vec<&'a str>> {
+        let (first, rest) = path.split_first()?;
+        let mut module = self.merge.full(at)?;
+        match *first {
+            "crate" => {
+                // A file outside `src` may be any module of its crate.
+                let path = self.merge.resolver.files.get(at.file)?.path?;
+                if self.merge.places.get(at.file)?.krate == path {
                     return None;
                 }
-                on = Some(name);
-                last = arm.path;
+                module.clear();
             }
-            let def = &self.enums.get(on?)?.defs[v];
-            if !def.names().any(|n| n == arm.variant) {
-                return None; // An associated constant, say.
-            }
-            if !arm.guarded {
-                covered.insert(arm.variant);
-            }
-        }
-        Some((on?, covered))
-    }
-
-    /// The enum of [`Merge::enums`] that `path` leads to.
-    fn resolve(&self, path: &[&'a str], at: &At<'_, 'a>) -> Option<&'a str> {
-        let [name] = path else {
-            return self.resolve_modules(path, at);
-        };
-        if at.names.local_glob || at.names.others.contains(name) {
-            return None;
-        }
-        let mut uses = at.names.uses.iter().filter(|u| u.alias == *name);
-        if let Some(u) = uses.next() {
-            let here = u.scope.as_ref() == Some(&at.scope);
-            return (here && uses.next().is_none())
-                .then(|| self.resolve_modules(&u.path, at))
-                .flatten();
-        }
-        let (name, e) = self.enums.get_key_value(name)?;
-        let def = &e.defs[at.v];
-        let above = || {
-            at.scope.split_last().is_some_and(|(_, up)| def.scope == up)
-                && at.names.super_globs.contains(&at.scope)
-        };
-        (def.file == at.file && (def.scope == at.scope || above())).then_some(*name)
-    }
-
-    /// [`resolve`](Self::resolve) for a path through modules (`crate::m::E`).
-    fn resolve_modules(&self, path: &[&'a str], at: &At<'_, 'a>) -> Option<&'a str> {
-        let (name, mods) = path.split_last()?;
-        let (first, rest) = mods.split_first()?;
-        let file = &self.files[at.file];
-        let mut module = file.full(&at.scope);
-        match *first {
-            "crate" => module.clear(),
             "self" => {}
             "super" => {
                 module.pop()?;
             }
             child => {
-                let declared = |(s, n): &(Vec<&str>, &str)| *s == at.scope && *n == child;
-                if !at.names.mods.iter().any(declared) {
+                if !self.all.get(at.file)?.declares(&at.scope, child) {
                     return None; // Another crate, or an import.
                 }
                 module.push(child);
@@ -635,14 +586,307 @@ impl<'a> Merge<'_, '_, 'a> {
                 seg => module.push(seg),
             }
         }
-        let (name, e) = self.enums.get_key_value(name)?;
-        let def = &e.defs[at.v];
-        let home = &self.files[def.file];
-        // `lib.rs` and `main.rs` are roots of two crates.
-        let reachable = def.file == at.file
-            || (!self.moved && !(file.module.is_empty() && home.module.is_empty()));
-        (reachable && home.krate == file.krate && home.full(&def.scope) == module).then_some(*name)
+        Some(module)
     }
+
+    /// The one place that holds `module` of the crate of `at`: the file of
+    /// `at` if it can.
+    fn home(&self, module: &[&'a str], at: &Home<'a>) -> Option<Home<'a>> {
+        let places = &self.merge.places;
+        let holds = |file: usize| {
+            let scope = module.strip_prefix(places.get(file)?.module.as_slice())?;
+            let scope = self
+                .all
+                .get(file)?
+                .has_module(scope)
+                .then(|| scope.to_vec())?;
+            Some(Home { file, scope })
+        };
+        if let Some(home) = holds(at.file) {
+            return Some(home);
+        }
+        if self.merge.moved {
+            return None;
+        }
+        let from = places.get(at.file)?;
+        let mut homes = self
+            .merge
+            .resolver
+            .files
+            .iter()
+            .zip(places)
+            .enumerate()
+            .filter(|(_, (f, p))| p.krate == from.krate && !f.src[self.v].is_empty())
+            .filter_map(|(file, _)| holds(file));
+        let home = homes.next()?;
+        if homes.next().is_some() {
+            return None;
+        }
+        // `lib.rs` and `main.rs` are roots of two crates. The root in the
+        // merge is that of `at` only if it declares the module `at` is in.
+        if places.get(home.file)?.module.is_empty() {
+            let top = from.module.first()?;
+            if !self.all.get(home.file)?.declares(&[], top) {
+                return None;
+            }
+        }
+        Some(home)
+    }
+
+    /// The enum that `name` means in module `at`, if each module in `from`,
+    /// the globs that led here, can see it.
+    fn bound(&mut self, name: &str, at: &Home<'a>, from: &[Vec<&'a str>]) -> Option<&'a str> {
+        self.hops += 1;
+        let all = self.all;
+        let names = all.get(at.file)?;
+        if names.others.contains(name) || !names.has_module(&at.scope) {
+            return None;
+        }
+        let here = self.merge.full(at)?;
+        let visible = |public: bool| public || from.iter().all(|m| m.starts_with(&here));
+
+        if let Some((found, e)) = self.merge.resolver.items.get_key_value(name) {
+            let def = &e.defs[self.v];
+            if def.home.file == at.file && def.home.scope == at.scope {
+                return visible(def.public).then_some(*found);
+            }
+        }
+        // Only now: a cycle of globs may use up the steps before the glob
+        // that leads to the enum itself gets its turn.
+        if self.hops > MAX_HOPS {
+            return None;
+        }
+
+        let mut uses = names
+            .uses
+            .iter()
+            .filter(|u| u.alias == name && u.scope.as_ref() == Some(&at.scope));
+        let found = if let Some(u) = uses.next() {
+            // It shadows every glob, wherever it leads.
+            if uses.next().is_some() || u.cfg || !visible(u.public) {
+                return None;
+            }
+            self.through_modules(&u.path, at)?
+        } else {
+            // A macro may define `name`, which shadows the globs.
+            if names.macros.contains(&at.scope) {
+                return None;
+            }
+            let importers = [from, std::slice::from_ref(&here)].concat();
+            let mut found = None;
+            for g in names.globs.iter().filter(|g| g.scope == at.scope) {
+                if g.cfg || !visible(g.public) {
+                    continue;
+                }
+                let home = self
+                    .module_of(&g.path, at)
+                    .and_then(|module| self.home(&module, at));
+                let hit = home.and_then(|home| self.bound(name, &home, &importers));
+                if found.is_some() && hit.is_some() && found != hit {
+                    return None;
+                }
+                found = found.or(hit);
+            }
+            found?
+        };
+        // An enum in a function here may shadow an alias of another one.
+        (found == name || !names.enum_names.contains(name)).then_some(found)
+    }
+}
+
+// ---------------------------------------------------------------- Matches
+
+/// The matches of the merge's files, and the enums their paths lead to.
+struct Merge<'m, 't, 'a> {
+    resolver: Resolver<'m, 't, 'a, Enum<'a>>,
+    /// Where each file sits in its crate.
+    places: Vec<Place<'a>>,
+    /// Whether some file may be a module its path does not show.
+    moved: bool,
+}
+
+/// A match whose arms can all be read, without its syntax tree.
+struct Candidate<'a> {
+    arms: Vec<Alternative<'a>>,
+    /// The inline modules around it, and whether it is in a function there.
+    scope: Vec<&'a str>,
+    nested: bool,
+    /// What `Self` means there.
+    self_type: Option<&'a str>,
+}
+
+/// What each file binds in one version, collected on first use; `None` when a
+/// file can't be parsed again.
+type AllImports<'a> = OnceCell<Option<Vec<Imports<'a>>>>;
+
+impl<'m, 't, 'a> Merge<'m, 't, 'a> {
+    fn new(files: &'m [RustFile<'t, 'a>], enums: &'m BTreeMap<&'a str, Enum<'a>>) -> Self {
+        Merge {
+            resolver: Resolver::new(files, enums),
+            places: files
+                .iter()
+                .map(|f| place(f.path.unwrap_or_default()))
+                .collect(),
+            // A `#[path]` module is not where its file's path says.
+            moved: files
+                .iter()
+                .any(|f| f.src.iter().any(|s| s.contains("#[path"))),
+        }
+    }
+
+    /// The full path of module `at` in its crate.
+    fn full(&self, at: &Home<'a>) -> Option<Vec<&'a str>> {
+        let module = self.places.get(at.file)?.module.as_slice();
+        Some([module, at.scope.as_slice()].concat())
+    }
+
+    /// Call `bad` with the file, the enum and the covered variants of each
+    /// match in version `v` that misses a variant the enum has there. `None`
+    /// when a file can't be parsed again: some match may be missed.
+    fn bad_matches(
+        &self,
+        v: usize,
+        mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>),
+    ) -> Option<()> {
+        let imports = AllImports::new();
+        for (file, f) in self.resolver.files.iter().enumerate() {
+            let src = f.src[v];
+            if !src.contains("match") {
+                continue;
+            }
+            let mut names = Names::new(Target::Enum);
+            let mut matches = Vec::new();
+            {
+                // Dropped before `read`, which may parse other files again.
+                let tree = f.trees[v].get()?;
+                walk(&tree, |node| match node.kind() {
+                    "match_expression" => matches.extend(candidate(node, src)),
+                    _ => names.add(node, src),
+                });
+            }
+            for m in matches {
+                let read = self.read(m, v, file, &names, &imports);
+                if matches!(imports.get(), Some(None)) {
+                    return None;
+                }
+                let Some((name, covered)) = read else {
+                    continue;
+                };
+                let all = self.resolver.items.get(name).map(|e| &e.defs[v]);
+                if all.is_some_and(|d| d.names().any(|n| !covered.contains(n))) {
+                    bad(file, name, &covered);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// What each file binds in version `v`, one syntax tree at a time.
+    fn imports(&self, v: usize) -> Option<Vec<Imports<'a>>> {
+        self.resolver
+            .files
+            .iter()
+            .map(|f| {
+                let mut names = Imports::default();
+                if !f.src[v].is_empty() {
+                    walk(&*f.trees[v].get()?, |node| names.add(node, f.src[v]));
+                }
+                Some(names)
+            })
+            .collect()
+    }
+
+    /// The enum a match is on and the variants its arms cover; `None` for a
+    /// match to leave out.
+    fn read(
+        &self,
+        m: Candidate<'a>,
+        v: usize,
+        file: usize,
+        names: &Names<'a>,
+        imports: &AllImports<'a>,
+    ) -> Option<(&'a str, HashSet<&'a str>)> {
+        // Most matches are on other enums: don't follow their paths.
+        let fits = self.resolver.items.values().any(|e| {
+            let has = |a: &Alternative| e.defs[v].names().any(|n| n == a.variant);
+            m.arms.iter().all(has)
+        });
+        if !fits {
+            return None;
+        }
+        let home = Home {
+            file,
+            scope: m.scope.clone(),
+        };
+        let at = At {
+            v,
+            file,
+            names,
+            scope: m.scope,
+            nested: m.nested,
+        };
+        let follow = |path: &[&'a str]| {
+            let all = imports.get_or_init(|| self.imports(v)).as_deref()?;
+            let mut follow = Follow {
+                merge: self,
+                v,
+                all,
+                hops: 0,
+            };
+            follow.path(path, &home)
+        };
+        let mut on = None;
+        let mut last = "";
+        let mut covered = HashSet::new();
+        for arm in m.arms {
+            if on.is_none() || arm.path != last {
+                let path = segments(match arm.path {
+                    "Self" => m.self_type?,
+                    path => path,
+                });
+                let name = self
+                    .resolver
+                    .resolve(&path, &at)
+                    .or_else(|| follow(&path))?;
+                if on.is_some_and(|n| n != name) {
+                    return None;
+                }
+                on = Some(name);
+                last = arm.path;
+            }
+            let def = &self.resolver.items.get(on?)?.defs[v];
+            if !def.names().any(|n| n == arm.variant) {
+                return None; // An associated constant, say.
+            }
+            if !arm.guarded {
+                covered.insert(arm.variant);
+            }
+        }
+        Some((on?, covered))
+    }
+}
+
+/// Read a `match_expression`; `None` for one to leave out.
+fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
+    let mut arms = Vec::new();
+    for arm in children(node.child_by_field_name("body")?) {
+        match arm.kind() {
+            "{" | "}" => {}
+            "match_arm" => read_arm(arm, src, &mut arms)?,
+            _ => return None,
+        }
+    }
+    if arms.is_empty() {
+        return None;
+    }
+    let (scope, nested) = scope(node, src)?;
+    let of_self = arms.iter().any(|a| a.path == "Self");
+    Some(Candidate {
+        arms,
+        scope,
+        nested,
+        self_type: of_self.then(|| self_type(node, src)).flatten(),
+    })
 }
 
 /// The type of the `impl` around `node`, as written, without its generics.
@@ -710,7 +954,7 @@ fn read_arm<'a>(arm: Node, src: &'a str, out: &mut Vec<Alternative<'a>>) -> Opti
         };
         out.push(Alternative {
             path: field_text(variant, "path", src)?,
-            variant: field_text(variant, "name", src)?,
+            variant: name(variant, "name", src)?,
             guarded,
         });
     }

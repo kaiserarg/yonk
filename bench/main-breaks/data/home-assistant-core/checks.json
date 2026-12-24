@@ -1,0 +1,380 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "home-assistant/core",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "cd7fe836b0278fb8a818d058009ab96ef6968b54",
+   "merge": "7cf3cba27bec95fc6dfeaeb68b79471ddaaee1b7",
+   "pr": 170457,
+   "kind": "squash",
+   "base": "de70d9ed82de3e548a37630a435ac04f51f868b1",
+   "head": "8c55b2f748b347c031ef375c18217d4cacbefc0d",
+   "merge_base": "894ee88033f36c58a14d21481920c3d2309e1eca",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 3866,
+   "findings": [],
+   "conflicts": [
+    "tests/components/solaredge/test_sensor.py"
+   ]
+  },
+  {
+   "candidate": "4866c775cec1d02fbd487eb6dd0547bd97b7155b",
+   "merge": "49842379872c514db2f65333956a6f135e6b4e2b",
+   "pr": 154468,
+   "kind": "squash",
+   "base": "3839573151144dcf6d3ad2ba1d5d475c4bee307a",
+   "head": "e7a4563508ca60bade3e2ac0715abae2227ad721",
+   "merge_base": "b6337c07d6dd86394eb266d524f97073ecd4c2bb",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 3298,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "39c73cbbbd38b0d82ea30dfeef9395f874c45b75",
+   "merge": "ca7332f597b35158bc94bf89880b6a3be8b9854e",
+   "pr": 154383,
+   "kind": "squash",
+   "base": "eafedeb12af2d075513d390ed6c572b720843896",
+   "head": "91d9fb10668f319eb72422600732594f33773f86",
+   "merge_base": "256615644c837ca38d87dedee85c22bd8fbbb9b8",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1416,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "bf9788b9c4724b46a0289342d6122477df2d883e",
+   "merge": "d79dc8d22f73346ee406b95be32cc266cc686283",
+   "pr": 130392,
+   "kind": "squash",
+   "base": "839f06b2dc1f39ec9785888645c8a262723f4f7b",
+   "head": "a85f25ed04b6e7bf188192cfc046073e25f11719",
+   "merge_base": "e388e9f3964ee763c73aef37a3a035daf8c4350d",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 2853,
+   "findings": [
+    {
+     "path": "homeassistant/components/russound_rio/media_player.py",
+     "kind": "both-edited",
+     "symbol": "RussoundZoneDevice.source_list",
+     "side": null,
+     "message": "both sides edited `RussoundZoneDevice.source_list`; the combined change was never seen by either side, review it",
+     "line": 158
+    },
+    {
+     "path": "tests/components/russound_rio/conftest.py",
+     "kind": "both-edited",
+     "symbol": "mock_russound_client",
+     "side": null,
+     "message": "both sides edited `mock_russound_client`; the combined change was never seen by either side, review it",
+     "line": 37
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba",
+   "merge": "2fe8e772733a1290e7757191fd6df7981fe20467",
+   "pr": 177772,
+   "kind": "squash",
+   "base": "82dab75ec5ffddb0677e52184e64bcd1f0df7627",
+   "head": "94774ba3d75cfbbd78fca36ad2e77375d4d6d0ed",
+   "merge_base": "efe74a3b68c62fad436794ed8efc62774541a130",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 4255,
+   "findings": [
+    {
+     "path": "homeassistant/components/nobo_hub/switch.py",
+     "kind": "broken-reference",
+     "symbol": "via_device",
+     "side": "ours",
+     "message": "`via_device` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 70
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "4aade14c9ef30ae90afb0af0c1d0ec03f77db965",
+   "merge": "cdd3ce428fcd5ca5aaed7d5576ca34f115d3ce55",
+   "pr": 140849,
+   "kind": "squash",
+   "base": "b17d62177c836fb7ab921f67451fb3e22b9a1399",
+   "head": "2a6ebd71f55d78e9fabccfc116c45bf10142179a",
+   "merge_base": "9f801e77859fb2497a9f09084e664162edc0ef93",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 4984,
+   "findings": [
+    {
+     "path": "homeassistant/components/lg_thinq/select.py",
+     "kind": "both-edited",
+     "symbol": "DEVICE_TYPE_SELECT_MAP",
+     "side": null,
+     "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+     "line": 86
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "845572927c0ec960caca32476b807f8072de6fe6",
+   "merge": "a7fd763570ef0c6b9612eb9458348f4eac14663c",
+   "pr": 158511,
+   "kind": "squash",
+   "base": "65491372c2bade20996b0aac3930f2f62eee2dea",
+   "head": "67876f19426315303e92877a715f6e0638ed3d00",
+   "merge_base": "597d9a2ada1339c629cabe2bba2645467a341fec",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 444,
+   "findings": [
+    {
+     "path": "homeassistant/generated/config_flows.py",
+     "kind": "both-edited",
+     "symbol": "FLOWS",
+     "side": null,
+     "message": "both sides edited `FLOWS`; the combined change was never seen by either side, review it",
+     "line": 6
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "ac5d4f4a81f56a2d924a8ad8fe24666cd164128b",
+   "merge": "9ce03c79f00c675e1b8330a82b6df684d951f9a7",
+   "pr": 148364,
+   "kind": "squash",
+   "base": "19951d9403da55381d0002f924aaa254e77a6c37",
+   "head": "8d79a91d09e916e0d56dfbf3de6bb740c6b83534",
+   "merge_base": "9d2ffa637248126335bea4544d20b88bff36b51a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "5b8527f1e91a12e539e3532522830a8e31c27c60",
+   "merge": "c498d4f14c040e4f477504cddbd62e3682c6cac7",
+   "pr": 175759,
+   "kind": "squash",
+   "base": "3f188ef64829f03fb3e80241739af7fba2af740b",
+   "head": "8273825e086058da3591eb326371735082cb9ccc",
+   "merge_base": "b3019256879faeb32f09adf8b8e5ecab1701c29b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 4985,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "52da429fb6cab96b6e7e8de697b304dd970516ac",
+   "merge": "aace0b0e0beb555017ca94489fa0de08c06ce4c8",
+   "pr": 192789,
+   "kind": "squash",
+   "base": "e96b36819e685661cdbc21f773bf38131d94c848",
+   "head": "3855b97717bb1c72242b65b1524694b4d4309485",
+   "merge_base": "c8e8c804c8af745cff1cf60611debf12d27a1cd8",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 4847,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "4f2a7ce6d53cc80be493e3c5259510d2e9f1d8a3",
+   "merge": "c5d86d3eace2d3bef7fbd89cbba8fa41ad4ea3ca",
+   "pr": 168737,
+   "kind": "squash",
+   "base": "5e2694ad3c9d20d05a195c51a1b75efd1a30c4b2",
+   "head": "6f28713f219fded0f96b49cad97f785e24d4dd1e",
+   "merge_base": "212ac7ab3a8cb3a3ad04e2dde45243baa83ee8e4",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 286,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "33e9f9a0ff9d4476623962da44b8121d725782b7",
+   "status": "ok",
+   "exit": 0,
+   "files": 32,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fa0bb35e6c91fbb1359219b872abbde693ace787",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1140d52735075820f207124406792aed99655f89",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f8e7d9bfcb137a33b20e294c506121e61ede51ca",
+   "status": "ok",
+   "exit": 0,
+   "files": 59,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7ff90ca49db53e245442ca3e8f3ee7b40bb6156f",
+   "status": "ok",
+   "exit": 0,
+   "files": 108,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "edabf0f8dd5b52132f4043c686f63a1ba9f4b70f",
+   "status": "ok",
+   "exit": 0,
+   "files": 44,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "86898f9111ce6bacf673f9d5e9f5b0f807cba2f2",
+   "status": "ok",
+   "exit": 0,
+   "files": 7712,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8bf562b7b69a64f66b60f5653f14cf984a459dd5",
+   "status": "ok",
+   "exit": 0,
+   "files": 530,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2a54d4c3a9c2fc6b985006f1aaaa9c97f026bb2d",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d234f65dd989e4457c79d7b21cc44d99db4926c2",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "990c8cd4e6ed77391b5cf0182836a56cc7f471a9",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "200cda14f19e25838b4a263b769810c31a1cff56",
+   "status": "ok",
+   "exit": 0,
+   "files": 4023,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "74e40af4bb04759f7707d06c184eb2f08ec2707e",
+   "status": "ok",
+   "exit": 0,
+   "files": 262,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7fec225e79d96fbd370a325d6f9744470f93d185",
+   "status": "ok",
+   "exit": 0,
+   "files": 281,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7753c6de364c216f25f021a3b6a05a1123c7eaea",
+   "status": "ok",
+   "exit": 0,
+   "files": 160,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "79ed6d865f89dcc368368f9e485a531c1038c5d6",
+   "status": "ok",
+   "exit": 0,
+   "files": 181,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "46aea5d9dce0291948bee81a48b1e4e426117510",
+   "status": "ok",
+   "exit": 0,
+   "files": 134,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a6df30fc759fdb38cd580cd6fea8c61ddb7f0d20",
+   "status": "ok",
+   "exit": 0,
+   "files": 214,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8e79c38f34ceb4bbbd9c3e765ed60870770c65a2",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5912bea1a3b0fafbb5b70d1890d899b46df50fac",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

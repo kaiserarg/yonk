@@ -1,0 +1,2556 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "ray-project/ray",
+ "head": "c2733e63e7849485cb2fd34fb35d93976d7b4d98",
+ "first_parent_commits": 9617,
+ "matched": {
+  "repair": 81,
+  "revert": 112
+ },
+ "dropped": {
+  "old_target": 44,
+  "nothing_in_window": 37
+ },
+ "repair": [
+  {
+   "sha": "f2e1d4abbf45e21773fab74d66896fb8aa4e17d0",
+   "group": "repair",
+   "pr": 49710,
+   "time": 1736355988,
+   "title": "Fix lint (#49710)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f60dad375fd719d5ade4c5e1d3dafb342f16ca6",
+     "pr": 49504,
+     "hours_before": 18.1,
+     "title": "[RLlib] Docs do-over (new API stack): Re-write checkpointing rst page. (#49504)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0391745e23281b6ce27d6621cfb0fd0577a88cfe",
+   "group": "repair",
+   "pr": 54685,
+   "time": 1752708703,
+   "title": "[ci] fix merge conflict on buildifer format (#54685)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e8cebe3971e6c31f96936265c7167343b7ea40f1",
+     "pr": 54609,
+     "hours_before": 6.9,
+     "title": "[core][oneevent/01] gcs AddEvent: scaffolding (#54609)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b03a8b1d9188a26138a01b0b2d559117acca4e7d",
+   "group": "repair",
+   "pr": 56626,
+   "time": 1758200576,
+   "title": "[core] Fixing windows build with cgroups. Broken in cgroups 10/n. (#56626)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b25b7e2f3d395cf610d08823a8ec1b7f03131043",
+     "pr": 56352,
+     "hours_before": 38.8,
+     "title": "[core] (cgroups 9/n) end-to-end integration of cgroups with ray start. (#56352)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c2ecc14b38950a0d39e22c5a39d1e79fe6b35c66",
+   "group": "repair",
+   "pr": 53406,
+   "time": 1748549580,
+   "title": "[ci] fix copy_files in mac ci script (#53406)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f39831e9b56f2f13772eacc2ba7d24f6ddbd66af",
+     "pr": 53359,
+     "hours_before": 20.5,
+     "title": "[ci] migrate all copy_files call into bazel run (#53359)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "34f0c5735a83fb0aa78748853a60e118226b24f4",
+   "group": "repair",
+   "pr": 64630,
+   "time": 1783616219,
+   "title": "[doc] Repoint ASHA Tune example links to README (fixes docs build) (#64630)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3ccbe790444ecb5796819f66825af24e4ab30941",
+     "pr": 64516,
+     "hours_before": 25.9,
+     "title": "[docs] Fix moved intersphinx inventory URLs and document mock/intersphinx build behavior (#64516)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fbe1528b3158460ca18bc03a374e7803fcf5ae96",
+   "group": "repair",
+   "pr": 59545,
+   "time": 1766084437,
+   "title": "[ci] fixes manylinux related arm64 builds (#59545)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6117ad67720bed797c8a9097b5793514c8d1a946",
+     "pr": 59463,
+     "hours_before": 17.7,
+     "title": "[ci]: use manylinux2014 nightly image (#59463)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "276034382ee80c087ac4e76a01beede4e6088131",
+   "group": "repair",
+   "pr": 51594,
+   "time": 1742590512,
+   "title": "Fix broken doctest build (#51594)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "46e8c25f83b997fc8c8a59f1f94621816829736a",
+     "pr": 51525,
+     "hours_before": 4.9,
+     "title": "Move experimental and OOM tests to core builds (#51525)"
+    },
+    {
+     "sha": "42456a0749a7093364c76be8b51678948888b511",
+     "pr": 51547,
+     "hours_before": 28.3,
+     "title": "[ci] add option to disable test db querying for flaky tests (#51547)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c0d7e8404d5d48e051d398625e6a176e005e7303",
+   "group": "repair",
+   "pr": 53715,
+   "time": 1749597010,
+   "title": "fix CI, wrong import path (#53715)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42fa5af439eb200f5e012516c92a0f4f6a31e287",
+     "pr": 53652,
+     "hours_before": 9.1,
+     "title": "[core] Migrate wait_for_condition and async_wait_for_condition from _private to _common  (#53652)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8e02bce74ed2e6810174a0f5697830a752c45e01",
+   "group": "repair",
+   "pr": 50805,
+   "time": 1740178779,
+   "title": "[Core] Fix windows compilation error (#50805)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2cdffffb788fb5487bed8e90a56d8cf340a1b0ca",
+     "pr": 50686,
+     "hours_before": 7.7,
+     "title": "[core] Cover cpplint for ray/src/ray/scheduling (#50686)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bdd75934398eec4cf8b8ff6f4d6c4e62e18bcee2",
+   "group": "repair",
+   "pr": 49375,
+   "time": 1734655257,
+   "title": "[Doc] Fix lint (#49375)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1b07eaf9163853bfa429f86328443db30aee903b",
+     "pr": 48542,
+     "hours_before": 5.4,
+     "title": "[RLlib; docs] Docs do-over (new API stack): Env pages vol 02. (#48542)"
+    },
+    {
+     "sha": "cd117960fe6295e444598843c34f889115254b06",
+     "pr": 49278,
+     "hours_before": 7.8,
+     "title": "use delvewheel to repair windows wheel (#49278)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "93d9dd5c978fce8054e046160928544600c0d714",
+   "group": "repair",
+   "pr": 52001,
+   "time": 1743809699,
+   "title": "[core] Fix windows compilation (#52001)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "387fe53a1ad6f2f7085d55aee3652bd720dff9d1",
+     "pr": 51937,
+     "hours_before": 2.3,
+     "title": "[core] Add precondition check for cgroup subtree controller (#51937)"
+    },
+    {
+     "sha": "a0d16646369524a4884c5c46d6cd081cae2f96f1",
+     "pr": 49941,
+     "hours_before": 26.0,
+     "title": "[core] Implement utils class to setup and cleanup cgroup folder (#49941)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "70f6501316eef87f7f121ee000b220d394423750",
+   "group": "repair",
+   "pr": 55124,
+   "time": 1754031169,
+   "title": "[core] fix AddEventsRequest rename (#55124)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbbe9ef08a896d6512f750e8b6aaf489b0a77dd5",
+     "pr": 53402,
+     "hours_before": 6.9,
+     "title": "[Core] Add Logic to Emit Task Events to Event Aggregator (#53402)"
+    },
+    {
+     "sha": "9d37814eff9750233143a3905bd8dddbc9302eda",
+     "pr": 54957,
+     "hours_before": 13.3,
+     "title": "[core] Add Task Profile events to Ray events schema (#54957)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1cba51a5d5dfdeba22fee5103aabd4f046ff88e2",
+   "group": "repair",
+   "pr": 64748,
+   "time": 1784170659,
+   "title": "[core][gcs] Build vendored RocksDB with Make, not Ninja (fix aarch64 core build) (#64748)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bec8698a9aa4935a102b0a5c1db02032f38735d9",
+     "pr": 64759,
+     "hours_before": 5.2,
+     "title": "[core][build] Fix TSAN false-positive data races in RocksDB GCS backend (#64759)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "59aad1997bb649785ffd98f72b9ca9286b340b5b",
+   "group": "repair",
+   "pr": 55120,
+   "time": 1754156145,
+   "title": "[Data][LLM] Fix broken processor/test_vllm_engine_proc.py test (#55120)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d0dc64432ecc75842487d85d9cd4cdcb8661d5ab",
+     "pr": 54913,
+     "hours_before": 20.4,
+     "title": "[llm] use g6 instances to run gpu llm tests (#54913)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6d0a650a4a464fb7768c2a834c1e5668b5defe96",
+   "group": "repair",
+   "pr": 56386,
+   "time": 1757440970,
+   "title": "[core] fix lint on test_deprecation (#56386)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d082299e531741f619f29ec54e90f6b607686fe",
+     "pr": 56326,
+     "hours_before": 4.3,
+     "title": "[Tech-debt] Unify the Deprecation APIs across Ray libraries (#56326)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1d48d38729f22df3803d0e5889ed9169e1012341",
+   "group": "repair",
+   "pr": 61492,
+   "time": 1772678243,
+   "title": "fix build-image, build-wheels test tags (#61492)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2e70e0dbe5366aa5f1e6dd0e896e926c480247b1",
+     "pr": 61042,
+     "hours_before": 18.9,
+     "title": "[build] feat: add top-level build-image.sh (#61042)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f8d5dbdffe962b46dd4cf2b7ba6f27396272ae4e",
+   "group": "repair",
+   "pr": 53540,
+   "time": 1749033438,
+   "title": "[core][telemetry] fix windows build (#53540)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "484d598b8a3d1975e5f14431df9e10b9a2ba2152",
+     "pr": 53209,
+     "hours_before": 14.7,
+     "title": "[core][telemetry/04] register and record metrics on worker side (#53209)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2ef358afa67745176265f697b0a27abbae49233b",
+   "group": "repair",
+   "pr": 49546,
+   "time": 1735852470,
+   "title": "Fix lint (#49546)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "be9e45630386c3f956c1db1786d92de6413cf76c",
+     "pr": 49398,
+     "hours_before": 27.5,
+     "title": "[RLlib; docs] Docs do-over (new API stack): Re-write \"key concepts\" rst page. (#49398)"
+    },
+    {
+     "sha": "d2f9a513f2d7cb7dfd6cc55e5218a9dce018134e",
+     "pr": 49489,
+     "hours_before": 47.7,
+     "title": "[RLlib; setup] Remove unnecessary dependencies from `setup.py`; add `ormsgpack` dependency for RLlib (#49489)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed",
+   "group": "repair",
+   "pr": 58554,
+   "time": 1762910775,
+   "title": "[core] Fix auth test import (#58554)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d29c4ccc9182c44d3cfab08fb561cb7db74eea8",
+     "pr": 58405,
+     "hours_before": 11.8,
+     "title": "[Core] Add Service Interceptor to support token authentication in dashboard agent (#58405)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3d7f8411e4106ecc99600d8273f2802db78e4917",
+   "group": "repair",
+   "pr": 51110,
+   "time": 1741234548,
+   "title": "[bugfix] Fixed the issues with compile llm reqs script (#51110)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b65bc9a1d5af9f8c35a736cc9889a6a8cf2b4e7e",
+     "pr": 50985,
+     "hours_before": 34.0,
+     "title": "[CI] Use UV to compile LLM requirements (#50985)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "aa0f6478073cad945af33e70885c5904101a8bc7",
+   "group": "repair",
+   "pr": 49908,
+   "time": 1737180304,
+   "title": "Fix lint (#49908)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a30b11b84a36c30e94a8025fafa0d37934b23d56",
+     "pr": 49882,
+     "hours_before": 35.0,
+     "title": "Update performance metrics for 2.41.0 (#49882)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b2355ec50e9c46360866870e3b5a3961d19a5c4a",
+   "group": "repair",
+   "pr": 56071,
+   "time": 1756451013,
+   "title": "[core] Fixing build failure due to LeaseID change (#56071)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1cb5d0fd190e71eecd96b5eca40e64f389d0539c",
+     "pr": 55469,
+     "hours_before": 3.1,
+     "title": "[core] Create LeaseID (#55469)"
+    },
+    {
+     "sha": "6fdf2cfb821e228eb17147b6c100c5a75e2caa79",
+     "pr": 56053,
+     "hours_before": 6.8,
+     "title": "[core] Split `gcs_autoscaler_state_manager` out from `gcs_server_lib` (#56053)"
+    },
+    {
+     "sha": "c036435d2afe822d03c7c8bd9d417a33f2396b7d",
+     "pr": 56049,
+     "hours_before": 9.8,
+     "title": "[core] Split `gcs_actor_manager` out from `gcs_server_lib` (#56049)"
+    },
+    {
+     "sha": "d9806f17e51e38d20c80b661b8a1269e06696c51",
+     "pr": 56048,
+     "hours_before": 11.6,
+     "title": "[core] Split `gcs_placement_group_manager` out from `gcs_server_lib` (#56048)"
+    },
+    {
+     "sha": "a7faf4cc9f9a8e20a4db7dbf7e421f38d353bba7",
+     "pr": 55528,
+     "hours_before": 11.9,
+     "title": "[core] gcs AddEvent support  (#55528)"
+    },
+    {
+     "sha": "d04c066073c2b8c3eced033155baa9c667dd11d9",
+     "pr": 56002,
+     "hours_before": 13.3,
+     "title": "[core] Split `gcs_actor_scheduler` out from `gcs_server_lib` (#56002)"
+    },
+    {
+     "sha": "f7ee0fcc5404b5eef74a824be9c572fe8f5af482",
+     "pr": 55955,
+     "hours_before": 17.5,
+     "title": "[core] Split `gcs_placement_group_scheduler` out from `gcs_server_lib` (#55955)"
+    },
+    {
+     "sha": "227dfb3d8b29cabb7a8eaabaf22a1e6d74880c3a",
+     "pr": 56001,
+     "hours_before": 31.6,
+     "title": "[core] Remove `gcs_rpc_server.h` dependency from `GcsTaskManager` (#56001)"
+    },
+    {
+     "sha": "5d9932309bace2292cc2fd94cd565ec24b28c065",
+     "pr": 55846,
+     "hours_before": 34.2,
+     "title": "[core] Split `gcs_resource_manager` target from `gcs_server_lib` (#55846)"
+    },
+    {
+     "sha": "216fed93304d467eec1c008a07b17f37b47ede7d",
+     "pr": 55999,
+     "hours_before": 37.2,
+     "title": "[core] Remove `gcs_rpc_server.h` dependency from `InternalKVManager` (#55999)"
+    },
+    {
+     "sha": "ea8b6ae2fb3e9558b24e32737cb3e72a89132c2c",
+     "pr": 55997,
+     "hours_before": 38.2,
+     "title": "[core] Split `GcsActor` class into its own file (#55997)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "5f581243fa2782e817835957648d28d180403d75",
+   "group": "repair",
+   "pr": 51982,
+   "time": 1743789858,
+   "title": "[core] Fix windows build (#51982)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a0d16646369524a4884c5c46d6cd081cae2f96f1",
+     "pr": 49941,
+     "hours_before": 20.5,
+     "title": "[core] Implement utils class to setup and cleanup cgroup folder (#49941)"
+    },
+    {
+     "sha": "accd04bfec62b0cb11b8391db902cd84fd423260",
+     "pr": 51701,
+     "hours_before": 45.2,
+     "title": "[core] Add worker process into application cgroup (#51701)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c6d6a0ce784b1bc40bbf61735a1518101f10b705",
+   "group": "repair",
+   "pr": 54061,
+   "time": 1750886188,
+   "title": "[ci] fix mac ci by pinning cython version (#54061)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c575656dca3429d50eb786f6affe1a577c1e019e",
+     "pr": 54060,
+     "hours_before": 17.4,
+     "title": "[ci] add `-sSL` for curl on node install (#54060)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ca6fe549ce97b3f517f1d6df8203d3fbe9f8348b",
+   "group": "repair",
+   "pr": 66626,
+   "time": 1790871221,
+   "title": "[ci][doc] Check links to files on master offline; fix broken doc links (#66626)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "98f3e0abac59dfb42e5447344d53b7a51ede9258",
+     "pr": 66602,
+     "hours_before": 21.5,
+     "title": "[Data] Add read_granularity=\"dataset\" to read_lerobot (#66602)"
+    },
+    {
+     "sha": "c2a1916cb88771f2dc80a85c59a2765cb4ff8484",
+     "pr": 66607,
+     "hours_before": 23.3,
+     "title": "[doc] Soft-wrap remaining hard-wrapped prose in doc/source (#66607)"
+    },
+    {
+     "sha": "8ce3a094f62011ac8800389604a758f0f216849c",
+     "pr": 66497,
+     "hours_before": 47.5,
+     "title": "[Data] DSv2 Reorg [5.5/6]: Regroup datasource_v2 into interfaces/, common/ and formats/parquet/ (#66497)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "19f9d8885582757737c491040b5e96d70a20ae2a",
+   "group": "repair",
+   "pr": 49037,
+   "time": 1733314703,
+   "title": "[RLlib; docs] Fix RLlib main index page (code in multi-agent tab wrong). (#49037)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c51a74f0ce285973ea2bde8b560f0c5af74003f",
+     "pr": 49033,
+     "hours_before": 16.8,
+     "title": "[RLlib] External Env support for new API stack: New example script and custom tcp-capable EnvRunner. (#49033)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b78a78037bb8730eaa480e09df2805da5712b0bf",
+   "group": "repair",
+   "pr": 49265,
+   "time": 1734155890,
+   "title": "[Doc] Fix doc lint (#49265)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "762667358ab02baf0cdba9fdf6c9a922b9d5a421",
+     "pr": 49080,
+     "hours_before": 22.9,
+     "title": "[Docs] Add user guide for configuring authentication for Ray clusters (#49080)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "afe4e6a7d32d7def4605d54e38baa5ebd96e99a5",
+   "group": "repair",
+   "pr": 53001,
+   "time": 1747246700,
+   "title": "[lint] Fix logical merge conflict due to #52874 (#53001)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b4b6787abd4962e91c53d73b4fe57c4718348d3a",
+     "pr": 52974,
+     "hours_before": 20.2,
+     "title": "Adds pydoclint to pre-commit (#52974)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e7889ae542bf0188610bc8b06d274cbf53790cbd",
+   "group": "repair",
+   "pr": 56060,
+   "time": 1756441464,
+   "title": "[core] Fix windows build wshadow (#56060)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bfa342f8a9ba9d632f82564454d4b53c9fc447cb",
+     "pr": 56030,
+     "hours_before": 22.3,
+     "title": "[core] Turn off -wshadow for tests (#56030)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2330b6204606b86fd9f108105976c86247d72615",
+   "group": "repair",
+   "pr": 56514,
+   "time": 1758199082,
+   "title": "[core] Cleanup metrics stuff + fix gcc >10 build (#56514)",
+   "files": 22,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b25b7e2f3d395cf610d08823a8ec1b7f03131043",
+     "pr": 56352,
+     "hours_before": 38.3,
+     "title": "[core] (cgroups 9/n) end-to-end integration of cgroups with ray start. (#56352)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7849a322b5bd30b838ea8ec70cf059352958fdd0",
+   "group": "repair",
+   "pr": 66223,
+   "time": 1789691282,
+   "title": "[Data] Fix flaky CI timeouts in test_join and test_projection_fusion (#66223)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0dce2320003c49051f9a9d26236fbff41903f5e2",
+     "pr": 65872,
+     "hours_before": 3.3,
+     "title": "[Data] Move out-of-tree Ray Data tests into python/ray/data/tests (#65872)"
+    },
+    {
+     "sha": "94c2862136278e346e0c108ea7747e60f18455a4",
+     "pr": 66174,
+     "hours_before": 24.3,
+     "title": "[Data] Add UsageCollection actor (#66174)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "95fc8e3f6f1383d62b12c5e60fe7c03e3fdd9da0",
+   "group": "repair",
+   "pr": 49355,
+   "time": 1734589007,
+   "title": "[Doc] Fix doc lint (#49355)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbd21edf24bd3814dabe8baa75ada3ff50b51390",
+     "pr": 49330,
+     "hours_before": 3.8,
+     "title": "[Data] Migrate chaos all-to-all tests (#49330)"
+    },
+    {
+     "sha": "c45d40d19b1420550287f79021007988395c7a37",
+     "pr": 49333,
+     "hours_before": 5.7,
+     "title": "[Data] Add multi-node reading TFRecords benchmark (#49333)"
+    },
+    {
+     "sha": "8ab5b2b38348734c90385cac72671861b5b1d67e",
+     "pr": 49170,
+     "hours_before": 9.2,
+     "title": "[Data] Update iteration release tests (#49170)"
+    },
+    {
+     "sha": "ba96786118dbd044762fd1a3d0d48b7d2be60538",
+     "pr": 49321,
+     "hours_before": 11.7,
+     "title": "[Data] Add release test for reading from URIs (#49321)"
+    },
+    {
+     "sha": "684b3747c10ce29859ab601fba811d7339b92ddd",
+     "pr": 49322,
+     "hours_before": 12.2,
+     "title": "[Data] Set frequency of `read_images_comparison_microbenchmark_single_node` to manual (#49322)"
+    },
+    {
+     "sha": "835cb112d4bd978a9cbcee60ec31aa5e7f691ce0",
+     "pr": 49267,
+     "hours_before": 46.9,
+     "title": "[Release] Introduce release chaos test framework that updates cluster compute config (#49267)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4242b5f040c38f10965ccff819e9c240c13e733d",
+   "group": "repair",
+   "pr": 50758,
+   "time": 1740078689,
+   "title": "[core] Fix windows build from ray.wait race pr (#50758)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9a8fa8c0f05af4d31df7a7df338872df91f2b438",
+     "pr": 50716,
+     "hours_before": 13.1,
+     "title": "[core] Fix missing type alias on windows (#50716)"
+    },
+    {
+     "sha": "379eb41ac7bc27cf08f7fb9e355aaaebf546dffc",
+     "pr": 50496,
+     "hours_before": 47.2,
+     "title": "[core] Fix ray.wait race that results in ready > num_objects (#50496)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1aaf10919fe366ca7ebfc1dd7c5e8652dc2d8bc0",
+   "group": "repair",
+   "pr": 54352,
+   "time": 1752017768,
+   "title": "Fix test_json CI failures (#54352)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ad21c135e480c6c3b30a7ba4922abe9a21dc1370",
+     "pr": 54436,
+     "hours_before": 0.2,
+     "title": "[Data] Avoid OOMs with `read_json(..., lines=True)` (#54436)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d1c665ee6bdfbbff334053df281f80f37181b9e3",
+   "group": "repair",
+   "pr": 53757,
+   "time": 1750410945,
+   "title": "[Core] Fix ray import error when both ROCR_VISIBLE_DEVICES and HIP_VISIBLE_DEVICES are set (#53757)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5b1f823bd0200f494b5825c9bd8aeaaa096525d1",
+     "pr": 53531,
+     "hours_before": 10.8,
+     "title": "[core][rocm] Allow CUDA_VISIBLE_DEVICS and HIP_VISIBLE_DEVICES (#53531)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a4bc0fbb75d14307f9ad55356905615c8d4b03f4",
+   "group": "repair",
+   "pr": 53517,
+   "time": 1748963757,
+   "title": "[core] Fix `test_runtime_env.py` in CI (#53517)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7a72d83bdc612c90395418d16732519f5ec0b1e4",
+     "pr": 53479,
+     "hours_before": 17.1,
+     "title": "[core] Use shared cluster fixture for `test_runtime_env.py` (#53479)"
+    },
+    {
+     "sha": "a7efdd560989787cb87f8ede43718a593df8e5e3",
+     "pr": 53477,
+     "hours_before": 21.6,
+     "title": "[core] Split out `runtime_env` unit tests (#53477)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f2c28c1eabf0c2a795d950e822b23b60ec7813cf",
+   "group": "repair",
+   "pr": 65603,
+   "time": 1787177942,
+   "title": "[ci] Stop exporting an image index the build cannot reach (#65603)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8ed2aa20e6c914ccca9523b84a79b1440fb6540b",
+     "pr": 65602,
+     "hours_before": 0.6,
+     "title": "[ci] Resolve macOS and agent-side packages through the CI mirror (#65602)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3362ef4c2d25f782a056ad35dd946d40ea72daf1",
+   "group": "repair",
+   "pr": 49289,
+   "time": 1734376296,
+   "title": "[doc] Fix lint (#49289)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "491f145735fbe0bc5486cfcf0a9efc6363cb2394",
+     "pr": 49256,
+     "hours_before": 12.5,
+     "title": "[Doc] Update development.rst to correctly install nvm (#49256)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6af61d4dd8a8cebc449f8c2308009838d8a98e6d",
+   "group": "repair",
+   "pr": 51742,
+   "time": 1743137288,
+   "title": "[core] Fix GCS target compilation (#51742)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5195be51f484900f1ab385906a8592369032dbe2",
+     "pr": 51730,
+     "hours_before": 27.8,
+     "title": "[core] Fix windows build with no cython -Wno-shadow (#51730)"
+    },
+    {
+     "sha": "fb830d1709270004c8281da8f9b635074168a4e6",
+     "pr": 51704,
+     "hours_before": 37.1,
+     "title": "[core] Fix all gcs variable shadowing (#51704)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5195be51f484900f1ab385906a8592369032dbe2",
+   "group": "repair",
+   "pr": 51730,
+   "time": 1743037273,
+   "title": "[core] Fix windows build with no cython -Wno-shadow (#51730)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fb830d1709270004c8281da8f9b635074168a4e6",
+     "pr": 51704,
+     "hours_before": 9.3,
+     "title": "[core] Fix all gcs variable shadowing (#51704)"
+    },
+    {
+     "sha": "665db0e55c53903e85c3dcfa8fe15c2b7aeb7625",
+     "pr": 50375,
+     "hours_before": 28.6,
+     "title": "[core] Introduce ConcurrentFlatMap and use for InMemoryStoreClient (#50375)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f045768a9f4bf746b0e5e5c7e4aeacb6a8888714",
+   "group": "repair",
+   "pr": 60213,
+   "time": 1768599105,
+   "title": "[core] Unbreak windows build by allowing long compile commands (#60213)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "31f11ad2121d69718886b80873a66b003d083247",
+     "pr": 60121,
+     "hours_before": 22.6,
+     "title": "[core] (4/n) [Removing GCS Centralized Scheduling] Removing LocalLeaseManager from GCS (#60121)"
+    },
+    {
+     "sha": "20d10ddcc151bd7d19e6ede3da04cff44d333ec2",
+     "pr": 59979,
+     "hours_before": 25.9,
+     "title": "[core] (1/n) [Removing GCS Centralized Scheduling] Removing the feature flag, GCS, and Raylet code. (#59979)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "79b85a5f99f4e7a953dcc674c11d3badac71e089",
+   "group": "repair",
+   "pr": 49056,
+   "time": 1733277893,
+   "title": "Fix lint (#49056)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "05d03b3361e7c82da2984207a6a037588a0828c9",
+     "pr": 49006,
+     "hours_before": 6.9,
+     "title": "[Data] Add writing benchmark (#49006)"
+    },
+    {
+     "sha": "c3397951098e4756b69a51ac84a6ecedc6757171",
+     "pr": 49012,
+     "hours_before": 24.3,
+     "title": "[Data] Update batch inference release tests (#49012)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "daf6c8647f18c98a70a578a6ee6162ddb5c70229",
+   "group": "repair",
+   "pr": 67741,
+   "time": 1793722593,
+   "title": "[Serve][LLM] Lazily import RouterApplication to fix the docs build (#67741)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dec986ce7eeef88e525f7f5607c772d16420c1a4",
+     "pr": 66519,
+     "hours_before": 15.5,
+     "title": "[Serve][LLM][3/5] Add multi-application OpenAI routing (#66519)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2ab081bc3c1064ccd07c8b01f800b6887d090ab9",
+   "group": "repair",
+   "pr": 50061,
+   "time": 1737755018,
+   "title": "Fix lint (#50061)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "58d38867517225262097918977e2b9ac571105dd",
+     "pr": 50043,
+     "hours_before": 22.4,
+     "title": "[ci] remove dind env vars (#50043)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6e012e38a6958562ee105cde0a0dc93175604891",
+   "group": "repair",
+   "pr": 54753,
+   "time": 1752935395,
+   "title": "[ci] fix bazel build in manylinux docker (#54753)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3839c3e4398bf21335d7ee6a3fd0936481d45145",
+     "pr": 54285,
+     "hours_before": 16.9,
+     "title": "Run Docker builds as non-root user with scoped root access via `sudo` (#54285)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "beea531f4f2333db57899e6e3689778867523063",
+   "group": "repair",
+   "pr": 63038,
+   "time": 1777572414,
+   "title": "[ci] Fix doc build failing on broken pytorch intersphinx inventory (#63038)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbfc73fdef88b38dd215631da4c00adf19a3b080",
+     "pr": 62716,
+     "hours_before": 20.2,
+     "title": "[Core] remove pydantic v1 support (#62716)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a9088662c05ef1ba0dd742937bdef7302ad0f946",
+   "group": "repair",
+   "pr": 52839,
+   "time": 1746642454,
+   "title": "[data] fix lint error on import symbol sorting (#52839)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "23f4ed25675b19ecd6a8ce31d21303ada1e0c8c1",
+     "pr": 52754,
+     "hours_before": 16.5,
+     "title": "[Data] Disable blocking pipeline by default until Actor Pool fully scales up to min actors (#52754)"
+    },
+    {
+     "sha": "04c4a5405a76a36ea90777195a02fdfcc561eaf9",
+     "pr": 52734,
+     "hours_before": 37.5,
+     "title": "[CI] Re-enable isort for python/ray/data (#52734)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "db416824ca073aea9592593d913742dcad28fecf",
+   "group": "repair",
+   "pr": 49340,
+   "time": 1734548288,
+   "title": "[Doc] Fix doc lint (#49340)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "836b4d2deefbc606ace49ccb9b8b3c48fa4bdb8d",
+     "pr": 49304,
+     "hours_before": 8.4,
+     "title": "[RLlib; docs] Adjust the documentation of the default API stack and replace 'rollouts' with 'env_runners'. (#49304)"
+    },
+    {
+     "sha": "e0c3da517ad3113c0254be46c45dd8cf295a6d67",
+     "pr": 49129,
+     "hours_before": 38.3,
+     "title": "[Data] Add seed for read files (#49129)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "eb6e090ac5f37f8a81721c7fc3bdebba9565c98d",
+   "group": "repair",
+   "pr": 49494,
+   "time": 1735539924,
+   "title": "Fix lint (#49494)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af933a7ef69322b3cdc7714dc821eb081fda69ba",
+     "pr": 49406,
+     "hours_before": 32.4,
+     "title": "[Data] Update data ingest release tests (#49406)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "01060a5cb1e12fc582fcf9fb88e03ddaa835cbe5",
+   "group": "repair",
+   "pr": 49746,
+   "time": 1736455788,
+   "title": "Fix lint (#49746)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a3b126552352a34af0e34666d819938f8758dea8",
+     "pr": 49599,
+     "hours_before": 8.9,
+     "title": "[docs] Callbacks edits  (#49599)"
+    },
+    {
+     "sha": "0f60dad375fd719d5ade4c5e1d3dafb342f16ca6",
+     "pr": 49504,
+     "hours_before": 45.8,
+     "title": "[RLlib] Docs do-over (new API stack): Re-write checkpointing rst page. (#49504)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "79ccb40c90432fa4d782c462bc561ab3db17af0b",
+   "group": "repair",
+   "pr": 53348,
+   "time": 1748392396,
+   "title": "[core] fix linter failure (#53348)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fdb2462103d740220300289e8dfc242e3b4ac1aa",
+     "pr": 53098,
+     "hours_before": 3.2,
+     "title": "[core][telemetry/01] migrate python telemetry recorder to opentelemetry (#53098)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8b2154148d530ee1ea96c36fd795cb8e613cc68e",
+   "group": "repair",
+   "pr": 55053,
+   "time": 1753904649,
+   "title": "[core] Fixing windows build error (#55053)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b0ce631311361d188e0c8843455b5f92aca37b54",
+     "pr": 55036,
+     "hours_before": 0.2,
+     "title": "[core] Removing non factory raylet pool constructor (#55036)"
+    },
+    {
+     "sha": "8dd84b9790a16da499a5388f1a65f4823f26c1eb",
+     "pr": 54769,
+     "hours_before": 3.1,
+     "title": "[core] Check if node is dead instead of alive for ref counter correctness (#54769)"
+    },
+    {
+     "sha": "a25300a95139d6ff9db72250516675a3f4118e29",
+     "pr": 54995,
+     "hours_before": 4.8,
+     "title": "[core] Wait to register cgraph writer until node cache is populated (#54995)"
+    },
+    {
+     "sha": "2f2bff6f23289d40b084e9baaade37f440afa590",
+     "pr": 54759,
+     "hours_before": 16.1,
+     "title": "[Core] Making core worker unit testable (#54759)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "24fac53c97f4facb5897e0165717d7643e85da42",
+   "group": "repair",
+   "pr": 62999,
+   "time": 1777566697,
+   "title": "[core] fix the mypy type check on BaseContext.__exit__ (#62999)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbfc73fdef88b38dd215631da4c00adf19a3b080",
+     "pr": 62716,
+     "hours_before": 18.6,
+     "title": "[Core] remove pydantic v1 support (#62716)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "412220e6f73e4324a676ed6fb664f85d93ed72a2",
+   "group": "repair",
+   "pr": 58458,
+   "time": 1762553202,
+   "title": "[data] ci: fix data doc test build env (#58458)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "59dd271195555f8b3627c586ef783c48320a4a52",
+     "pr": 58433,
+     "hours_before": 18.7,
+     "title": "[core] run modin tests in python 3.10 (#58433)"
+    },
+    {
+     "sha": "3ef3b537eb43b6b7a47129e58fc511f3848904f2",
+     "pr": 58415,
+     "hours_before": 41.2,
+     "title": "[data] change datanbuild to use python 3.10 (#58415)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9b48f8ffa0a82c18918b3138848b48986de0e47b",
+   "group": "repair",
+   "pr": 57029,
+   "time": 1759207550,
+   "title": "[core] fix src/ray/observability/tests/ray_event_recorder_test (#57029)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "61df0c350723183a0d5f01f5776a9a61a9a34eb9",
+     "pr": 56558,
+     "hours_before": 11.0,
+     "title": "[core][1ev-debt/02] implement even merge logic at export time (#56558)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ffa560a9bd0383bb63d0ba039fcd91674821bffc",
+   "group": "repair",
+   "pr": 58917,
+   "time": 1763810830,
+   "title": "[depset] remove headers on all depsets (#58917)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f09600cc33da474443902790841ffb85f9cc1100",
+     "pr": 58858,
+     "hours_before": 10.5,
+     "title": "[deps] updating llm batch release depset (#58858)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528",
+   "group": "revert",
+   "pr": 55333,
+   "time": 1754538282,
+   "title": "Revert \"[Data] Update Export API metadata and refresh the dataset/operator state when there is a change (#54623)\" (#55333)",
+   "files": 6,
+   "target": "9a3741e250ff04b1e08d98c0ce65e9bb3000816b",
+   "same_files": [
+    {
+     "sha": "7cb74e845b0a8edebed8d7e5d0c441474eab1a6e",
+     "pr": 54623,
+     "hours_before": 5.0,
+     "title": "[Data] Update Export API metadata and refresh the dataset/operator state when there is a change (#54623)"
+    },
+    {
+     "sha": "9a3741e250ff04b1e08d98c0ce65e9bb3000816b",
+     "pr": 55163,
+     "hours_before": 28.4,
+     "title": "[Data] Fixing `StatsManager` to properly handle `StatsActor` being killed on disconnect (#55163)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "28ee6df8b716b9baa58b02c4a034f4eef26468ee",
+   "group": "revert",
+   "pr": 55393,
+   "time": 1754616560,
+   "title": "Revert \"[Core] Bind runtime env agent and dashboard agent server to specified ip instead of 0.0.0.0\" (#55393)",
+   "files": 3,
+   "target": "8a7176db9c337df082e259e5df6d29e465885f7d",
+   "same_files": [
+    {
+     "sha": "8a7176db9c337df082e259e5df6d29e465885f7d",
+     "pr": 55298,
+     "hours_before": 20.0,
+     "title": "[Core] Bind runtime env agent and dashboard agent server to specified ip instead of 0.0.0.0 (#55298)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e14822a09fb2e7b0d76b466949fb206aaad7c3ad",
+   "group": "revert",
+   "pr": 62036,
+   "time": 1774396909,
+   "title": "[Data] Revert ActorMethod Reference Cycle Workaround (#62036)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b75d20907a298d768280cdab0dfea574c7d67d1c",
+     "pr": 61591,
+     "hours_before": 33.5,
+     "title": "[Data] actor pool map operator perf improvements (#61591)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f2088ded9a7c101d5c26dd187438ddd54003360d",
+   "group": "revert",
+   "pr": 68383,
+   "time": 1795147779,
+   "title": "Revert \"[Data] Vectorize AbsMax, Std, AsList, Quantile, ValueCounter,… (#68383)",
+   "files": 8,
+   "target": "259eaeae0cf547108c3a9fb600e566d4ceacbf95",
+   "same_files": [
+    {
+     "sha": "259eaeae0cf547108c3a9fb600e566d4ceacbf95",
+     "pr": 68202,
+     "hours_before": 7.9,
+     "title": "[Data] Vectorize AbsMax, Std, AsList, Quantile, ValueCounter, TopKUnique; add raw_to_partial hook (#68202)"
+    },
+    {
+     "sha": "74942b9479ee2a22882d5fcebf6def4ce0a051d5",
+     "pr": 67570,
+     "hours_before": 8.3,
+     "title": "[Data][3/n] Migrate Shuffle V2 to Unified Phase Metrics (#67570)"
+    },
+    {
+     "sha": "3cba3775f01657bee9f95e46f1925b88d5806621",
+     "pr": 68329,
+     "hours_before": 18.7,
+     "title": "[Data] Enable the Top-N rewrite by default and expose it on DataContext (#68329)"
+    },
+    {
+     "sha": "9d5c32d1ee49eee6635efc18f70c9d62f5cd9b97",
+     "pr": 68118,
+     "hours_before": 23.9,
+     "title": "[Data] Adaptively skip map-side partial aggregation for high-cardinality keys (#68118)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "bd692784b989db275e24c8d3a58e3222a1d41871",
+   "group": "revert",
+   "pr": 51374,
+   "time": 1742099814,
+   "title": "[core] rerevert scoped dup2 integration (#51374)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c063b4456fbd4b7494d0c24a609e1f18676ec14",
+     "pr": 51366,
+     "hours_before": 45.7,
+     "title": "Revert \"[core] Integrate scoped dup2\" (#51366)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f89c0e581f1702b80b2023d789d94a0386997101",
+   "group": "revert",
+   "pr": 62394,
+   "time": 1775581886,
+   "title": "Revert \"[CI] Convert _wheel-build.rayci.yml from matrix to array syntax\" (#62394)",
+   "files": 12,
+   "target": "fae2be4eceee8057e9e22c87453b8b16ff0a36ac",
+   "same_files": [
+    {
+     "sha": "fae2be4eceee8057e9e22c87453b8b16ff0a36ac",
+     "pr": 62202,
+     "hours_before": 17.0,
+     "title": "[CI] Convert _wheel-build.rayci.yml from matrix to array syntax (#62202)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7756d89517f0d092bb923cb3b08362d4b3287a76",
+   "group": "revert",
+   "pr": 50467,
+   "time": 1739383146,
+   "title": "[core] Revert change to use ready to create plasma_object_ids (#50467)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "882db0f5c0b836bde4ce36f880407f4dafc2c564",
+     "pr": 50461,
+     "hours_before": 13.1,
+     "title": "[core] 1/N. ray.wait(_, num_returns=1) performance improvements (#50461)"
+    },
+    {
+     "sha": "455cbfb88a81b2f5082fbd0c9811eba708f76185",
+     "pr": 50347,
+     "hours_before": 43.9,
+     "title": "[core] Implement get or create for lru cache (#50347)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cfa2eb99b9ba77ba38cf3c98eb050e870ae2c0d4",
+   "group": "revert",
+   "pr": 53422,
+   "time": 1748644429,
+   "title": "Revert \"Revert \"[core][telemetry/03] add OpenTelemetryMetricRecorder c++ client\"\" (#53422)",
+   "files": 8,
+   "target": "003f71ab142e79da93885ebd4db30e83b21059a5",
+   "same_files": [
+    {
+     "sha": "003f71ab142e79da93885ebd4db30e83b21059a5",
+     "pr": 53421,
+     "hours_before": 23.9,
+     "title": "Revert \"[core][telemetry/03] add OpenTelemetryMetricRecorder c++ client\" (#53421)"
+    },
+    {
+     "sha": "7e4d2ecb40cf41fe39d2a5a44e9fa934735e535d",
+     "pr": 53159,
+     "hours_before": 28.8,
+     "title": "[core][telemetry/03] add OpenTelemetryMetricRecorder c++ client (#53159)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "92419304797a1b3123f2169cd50d6caad334a59f",
+   "group": "revert",
+   "pr": 56026,
+   "time": 1756342616,
+   "title": "Revert \"Support cpu tensor transfer with NIXL in GPU Objects\" (#56026)",
+   "files": 8,
+   "target": "028965089883cd56dcb0cc5a0e2e683e9f684fe1",
+   "same_files": [
+    {
+     "sha": "028965089883cd56dcb0cc5a0e2e683e9f684fe1",
+     "pr": 55793,
+     "hours_before": 2.8,
+     "title": "Support cpu tensor transfer with NIXL in GPU Objects (#55793)"
+    },
+    {
+     "sha": "d115cdaaa71642f874a32b692572f01bc993154b",
+     "pr": 55628,
+     "hours_before": 6.0,
+     "title": "[core][gpu-objects] Handle multiple transfers of the same object to an actor (#55628)"
+    },
+    {
+     "sha": "52b932568df0ebca672f93cb314187d3ad3d39a5",
+     "pr": 55324,
+     "hours_before": 27.2,
+     "title": "[core][gpu-objects] Automatically enable tensor transport for the actor if any method specifies one (#55324)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "ea84c1aacaa684ab1145a3bbb92e6493aa1a0c8f",
+   "group": "revert",
+   "pr": 58266,
+   "time": 1761700126,
+   "title": "Revert \"[ci][deps] updating docgpubuild to run on python 3.10 - CI-UPGRADES(3/5) \" (#58266)",
+   "files": 6,
+   "target": "40f5f06ca522c448902105c88eb2f6a4d9d32836",
+   "same_files": [
+    {
+     "sha": "40f5f06ca522c448902105c88eb2f6a4d9d32836",
+     "pr": 58068,
+     "hours_before": 2.1,
+     "title": "[ci][deps] updating docgpubuild to run on python 3.10 - CI-UPGRADES(3/5)  (#58068)"
+    },
+    {
+     "sha": "088a4d075769d28782a5a3afd7f7060c9d144c19",
+     "pr": 58169,
+     "hours_before": 9.2,
+     "title": "[ci] update ci py310 tests - CI-UPGRADES(2/5) (#58169)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "dd80ce008c897e3229d6acdb5e18b5f9d460dffd",
+   "group": "revert",
+   "pr": 60012,
+   "time": 1768002088,
+   "title": "Revert \"[5/n] IPv6 support: Add IPv6 localhost support and eliminate … (#60012)",
+   "files": 45,
+   "target": "60bb749f9ad35482125573c14ba3c38650c85e2e",
+   "same_files": [
+    {
+     "sha": "c6b19e56613d8445e544e3321bc47c253ca32258",
+     "pr": 59963,
+     "hours_before": 16.6,
+     "title": "[4/n] remove env var - ray serve proxy always on head node (#59963)"
+    },
+    {
+     "sha": "5e51be59666dba34db60209de303f65d2bb4727b",
+     "pr": 59566,
+     "hours_before": 28.7,
+     "title": "[Core] Add default excludes for working_dir uploads (#59566)"
+    },
+    {
+     "sha": "60bb749f9ad35482125573c14ba3c38650c85e2e",
+     "pr": 59852,
+     "hours_before": 30.0,
+     "title": "[5/n] IPv6 support: Add IPv6 localhost support and eliminate 0.0.0.0 server bindings (#59852)"
+    },
+    {
+     "sha": "39aa361c9e9b50a6dda88f59f956ac8885839d40",
+     "pr": 59425,
+     "hours_before": 30.0,
+     "title": "[core] Fix crash when killing actor handle from previous session (#59425)"
+    },
+    {
+     "sha": "6d25154c7949cecf0b355386e16bdf60ec0e4b02",
+     "pr": 59625,
+     "hours_before": 30.0,
+     "title": "[core] Tell users why objects cannot be reconstructed (#59625)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "20cd145092cfc94195a5bc14ef49a226e31cb58f",
+   "group": "revert",
+   "pr": 49832,
+   "time": 1736879961,
+   "title": "Revert \"[core] Add compilation warning options\" (#49832)",
+   "files": 1,
+   "target": "5516b95fb0ce751d1d6537ac18c165deaa08bb77",
+   "same_files": [
+    {
+     "sha": "5516b95fb0ce751d1d6537ac18c165deaa08bb77",
+     "pr": 49804,
+     "hours_before": 14.5,
+     "title": "[core] Add compilation warning options (#49804)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2651ca6bc960798be6a16b7def1c0d2d2af0d500",
+   "group": "revert",
+   "pr": 50213,
+   "time": 1738645217,
+   "title": "Revert \"[core] Compatibile function for file descriptor\" (#50213)",
+   "files": 6,
+   "target": "1bd76fc438c5eae496189abc0983927459ef0cfc",
+   "same_files": [
+    {
+     "sha": "1bd76fc438c5eae496189abc0983927459ef0cfc",
+     "pr": 50170,
+     "hours_before": 3.5,
+     "title": "[core] Compatibile function for file descriptor (#50170)"
+    },
+    {
+     "sha": "dbf00a7243c3c607368e56c0e85755eadf485c93",
+     "pr": 50173,
+     "hours_before": 5.2,
+     "title": "[core] Use spdlog fd sink within pipe logger (#50173)"
+    },
+    {
+     "sha": "766a525a4d2ab234af0c5525724919ba081cc9bd",
+     "pr": 50175,
+     "hours_before": 23.4,
+     "title": "[core] Cleanup utils targets dependency continue (#50175)"
+    },
+    {
+     "sha": "411e9065a20eb0fc43abd9fc3e783eae923b0f2d",
+     "pr": 50174,
+     "hours_before": 46.3,
+     "title": "[core] [easy] [no-op] Use scoped temporary directory for pipe logger test (#50174)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ca3fd6eb0d7d4e44186cb941686e9b7b4cb8fff2",
+   "group": "revert",
+   "pr": 54549,
+   "time": 1752280149,
+   "title": "Revert \"[core] Default state API address when in a connected worker\" (#54549)",
+   "files": 2,
+   "target": "7b07e126bd5ac887c4e9a7c228cd5c5aba58dfbf",
+   "same_files": [
+    {
+     "sha": "7b07e126bd5ac887c4e9a7c228cd5c5aba58dfbf",
+     "pr": 54468,
+     "hours_before": 4.9,
+     "title": "[core] Default state API address when in a connected worker (#54468)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e1673ac85620d39e89ebc8068c636c2dcdd63e41",
+   "group": "revert",
+   "pr": 60201,
+   "time": 1768529113,
+   "title": "Revert \"[ci] perform test selection outside container\" (#60201)",
+   "files": 2,
+   "target": "b3328409c9896041ef185d37cfec522a1a5941f5",
+   "same_files": [
+    {
+     "sha": "b3328409c9896041ef185d37cfec522a1a5941f5",
+     "pr": 58527,
+     "hours_before": 25.7,
+     "title": "[ci] perform test selection outside container (#58527)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "21275c4ec922bb5de73d3ff6046eb74f23f510bd",
+   "group": "revert",
+   "pr": 53263,
+   "time": 1748015405,
+   "title": "Revert \"[Compiled Graph] Enhance Compile Graph with Multi-Device Support (#51032)\" (#53263)",
+   "files": 16,
+   "target": "2c7f6d4cac09cb087dc8a313af9a504ce4b4dc08",
+   "same_files": [
+    {
+     "sha": "2c7f6d4cac09cb087dc8a313af9a504ce4b4dc08",
+     "pr": 51032,
+     "hours_before": 19.7,
+     "title": "[Compiled Graph] Enhance Compile Graph with Multi-Device Support (#51032)"
+    },
+    {
+     "sha": "51a204b107020978b211869957db8e777e56a742",
+     "pr": 53183,
+     "hours_before": 38.5,
+     "title": "[Docs] Standardize on all-caps NVIDIA (#53183)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "003f71ab142e79da93885ebd4db30e83b21059a5",
+   "group": "revert",
+   "pr": 53421,
+   "time": 1748558370,
+   "title": "Revert \"[core][telemetry/03] add OpenTelemetryMetricRecorder c++ client\" (#53421)",
+   "files": 6,
+   "target": "7e4d2ecb40cf41fe39d2a5a44e9fa934735e535d",
+   "same_files": [
+    {
+     "sha": "7e4d2ecb40cf41fe39d2a5a44e9fa934735e535d",
+     "pr": 53159,
+     "hours_before": 4.9,
+     "title": "[core][telemetry/03] add OpenTelemetryMetricRecorder c++ client (#53159)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7c063b4456fbd4b7494d0c24a609e1f18676ec14",
+   "group": "revert",
+   "pr": 51366,
+   "time": 1741935368,
+   "title": "Revert \"[core] Integrate scoped dup2\" (#51366)",
+   "files": 2,
+   "target": "894bd0bbea789bebeef8f00a50646c1bc7bb892c",
+   "same_files": [
+    {
+     "sha": "894bd0bbea789bebeef8f00a50646c1bc7bb892c",
+     "pr": 51179,
+     "hours_before": 9.7,
+     "title": "[core] Integrate scoped dup2 (#51179)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "23aad02c773699575ffc63e1b83b348214a6b3bd",
+   "group": "revert",
+   "pr": 57248,
+   "time": 1759800077,
+   "title": "Revert \"[core][metric] Redefine gcs STATS using metric interface\" (#57248)",
+   "files": 48,
+   "target": "534b0e46d070b0ceff5d2d6ac6aea37fe78d5f32",
+   "same_files": [
+    {
+     "sha": "534b0e46d070b0ceff5d2d6ac6aea37fe78d5f32",
+     "pr": 56201,
+     "hours_before": 6.7,
+     "title": "[core][metric] Redefine gcs STATS using metric interface (#56201)"
+    },
+    {
+     "sha": "e077dbf7c2da0f1ed2e9437c27525a6b70943fb5",
+     "pr": 57124,
+     "hours_before": 41.0,
+     "title": "[core] Log actor name when warning about excess queueing (#57124)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c6f98977baa0d13c20a91b6a6b49a7445b68303b",
+   "group": "revert",
+   "pr": 57026,
+   "time": 1759196730,
+   "title": "Revert \"[ci] use --no-deps to avoid installing dependencies\" (#57026)",
+   "files": 1,
+   "target": "031433f6c657ab71605e5690d06aa4db6926ca03",
+   "same_files": [
+    {
+     "sha": "031433f6c657ab71605e5690d06aa4db6926ca03",
+     "pr": 56979,
+     "hours_before": 5.0,
+     "title": "[ci] use --no-deps to avoid installing dependencies (#56979)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1138ef1f09e1be5fd9a662d82efd1f99a637cb06",
+   "group": "revert",
+   "pr": 53085,
+   "time": 1747409239,
+   "title": "Revert #53065 and #53013 (#53085)",
+   "files": 1,
+   "target": "58c081a72aecc33ae31797320ab3a4e17ef02b7f",
+   "same_files": [
+    {
+     "sha": "58c081a72aecc33ae31797320ab3a4e17ef02b7f",
+     "pr": 53065,
+     "hours_before": 14.7,
+     "title": "[core][test/05] improve test_unavailable_actors (#53065)"
+    },
+    {
+     "sha": "fd2d322a19a57d990ef8ae89855dc3f3a94c8f80",
+     "pr": 53013,
+     "hours_before": 17.7,
+     "title": "[core][test/04] improve test_unavailable_actors (#53013)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "526127d87745d0160ee243bd9b36f0d3487648b2",
+   "group": "revert",
+   "pr": 50738,
+   "time": 1740019374,
+   "title": "Revert \"[core] Implement redirection for core worker (#50398)\" (#50738)",
+   "files": 13,
+   "target": "7756096697883ddc883353cc76d85a6445cd15c1",
+   "same_files": [
+    {
+     "sha": "7756096697883ddc883353cc76d85a6445cd15c1",
+     "pr": 50398,
+     "hours_before": 21.0,
+     "title": "[core] Implement redirection for core worker (#50398)"
+    },
+    {
+     "sha": "3df5ed7fd80e3e81fc8da14259db15c92fe79d9e",
+     "pr": 50668,
+     "hours_before": 37.3,
+     "title": "[core] split raylet_client_lib bazel target (#50668)"
+    },
+    {
+     "sha": "8f7e30a2beb3003d09392b2f89a6d1a99b7ac338",
+     "pr": 50673,
+     "hours_before": 44.3,
+     "title": "[core] [easy] [no-op] Avoid reinvent string format (#50673)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "fbd8cfa3a3fe19430db6d8dd437502c188e8bade",
+   "group": "revert",
+   "pr": 54565,
+   "time": 1752452444,
+   "title": "Revert \"[serve] reorganize how we handle the http receive task\" (#54565)",
+   "files": 4,
+   "target": "cae710fea7b6669a736b10dae856c482b5678f35",
+   "same_files": [
+    {
+     "sha": "cae710fea7b6669a736b10dae856c482b5678f35",
+     "pr": 54543,
+     "hours_before": 32.3,
+     "title": "[serve] reorganize how we handle the http receive task (#54543)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0e97d8cfe4cf2575d10ff8d060ecccff720ab0ea",
+   "group": "revert",
+   "pr": 51111,
+   "time": 1741243881,
+   "title": "Revert \"[core] Add a warning for non-contiguous numpy array deserialization\" (#51111)",
+   "files": 3,
+   "target": "dcd7108c79f1b545fe8012ddc4f5ebe48235ca99",
+   "same_files": [
+    {
+     "sha": "dcd7108c79f1b545fe8012ddc4f5ebe48235ca99",
+     "pr": 50731,
+     "hours_before": 34.9,
+     "title": "[core] Add a warning for non-contiguous numpy array deserialization (#50731)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a9c1957361b326bf01e70b9615611380960e1e1f",
+   "group": "revert",
+   "pr": 51259,
+   "time": 1741719722,
+   "title": "Revert \"Sync (most) CI linters to precommit (#51181)\" (#51259)",
+   "files": 1,
+   "target": "b2f9fc109cb252deb67760b6465f6b48b2fd61ed",
+   "same_files": [
+    {
+     "sha": "b2f9fc109cb252deb67760b6465f6b48b2fd61ed",
+     "pr": 51181,
+     "hours_before": 17.1,
+     "title": "Sync (most) CI linters to precommit (#51181)"
+    },
+    {
+     "sha": "9bd2100b04cc6ba7bc7b5ed849d8559505209123",
+     "pr": 51089,
+     "hours_before": 30.7,
+     "title": "[core] Cover cpplint for `/src/ray/object_manager` (excluding `plasma`) (#51089)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7a6e29e96b1fa33ad5ff45e37d6f4da7eadd822a",
+   "group": "revert",
+   "pr": 58578,
+   "time": 1762994334,
+   "title": "Revert \"[bazel] upgrade bazel python rules to 0.25.0\" (#58578)",
+   "files": 1,
+   "target": "9d5a2416e2980501ffc5c094ce5c59709f93ccf2",
+   "same_files": [
+    {
+     "sha": "8e4b32e0366a9b32f7dfbd55d5dd5a30fc5c734b",
+     "pr": 58499,
+     "hours_before": 1.6,
+     "title": "[bazel] rename contraint from hermatic to python_version (#58499)"
+    },
+    {
+     "sha": "9d5a2416e2980501ffc5c094ce5c59709f93ccf2",
+     "pr": 58535,
+     "hours_before": 4.8,
+     "title": "[bazel] upgrade bazel python rules to 0.25.0 (#58535)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e882d2d9e365fb8542565653adffa27edb25fc46",
+   "group": "revert",
+   "pr": 58911,
+   "time": 1763778452,
+   "title": "Revert \"[data][dashboard] Add time_to_first_batch and get_ref_bundles… (#58911)",
+   "files": 1,
+   "target": "3663299f540d578a725f3a3a8abb3630af338b40",
+   "same_files": [
+    {
+     "sha": "3663299f540d578a725f3a3a8abb3630af338b40",
+     "pr": 58525,
+     "hours_before": 2.1,
+     "title": "[data][dashboard] Add time_to_first_batch and get_ref_bundles to data dashboard (#58525)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83dd03ba6fc89099f85c7c76a07d866d2535dd8a",
+   "group": "revert",
+   "pr": 50964,
+   "time": 1740698791,
+   "title": "Revert \"[core] Setup log rotation for runtime env agent (#50877)\" (#50964)",
+   "files": 6,
+   "target": "767c6ad7235fed56c496d82328147120426c0c21",
+   "same_files": [
+    {
+     "sha": "767c6ad7235fed56c496d82328147120426c0c21",
+     "pr": 50877,
+     "hours_before": 18.9,
+     "title": "[core] Setup log rotation for runtime env agent (#50877)"
+    },
+    {
+     "sha": "75fbbfd0b25979ae9f4ca98f1c6c16aad2af69ee",
+     "pr": 50885,
+     "hours_before": 20.8,
+     "title": "[core] Split object manager into small C++ targets (#50885)"
+    },
+    {
+     "sha": "8d679e3f05acd2fd44a1f0be8a2be831cb019c8b",
+     "pr": 50911,
+     "hours_before": 25.7,
+     "title": "[core] Split grpc lib dependency (#50911)"
+    },
+    {
+     "sha": "d2cfb52fe536b37c7eda1545eaafefaf04add828",
+     "pr": 50898,
+     "hours_before": 47.6,
+     "title": "[core] Enable worker log rotation test (#50898)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "35213a7215aa7ba0ce99745dbf29f7c2f59f662b",
+   "group": "revert",
+   "pr": 59134,
+   "time": 1764752573,
+   "title": "Revert \"[release] removing python 3.9 image nightly commit checks\" (#59134)",
+   "files": 1,
+   "target": "eb4dfe8a16059a2ec65527e644e777c3bedc7e72",
+   "same_files": [
+    {
+     "sha": "eb4dfe8a16059a2ec65527e644e777c3bedc7e72",
+     "pr": 58981,
+     "hours_before": 6.8,
+     "title": "[release] removing python 3.9 image nightly commit checks (#58981)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f23510cf89575b99ee565543b83a0f871bc6295a",
+   "group": "revert",
+   "pr": 52753,
+   "time": 1746216331,
+   "title": "Revert \"[Data] Speed up printing the schema (#52612)\" (#52753)",
+   "files": 7,
+   "target": "2c9e17de36bb0d03612e1a4279056a317aa9c1f4",
+   "same_files": [
+    {
+     "sha": "f58723e61d4c982883b4b029e0dc7f5269ce3cbf",
+     "pr": 52512,
+     "hours_before": 2.2,
+     "title": "[data] fix write_parquet to allow row_group_size (#52512)"
+    },
+    {
+     "sha": "2c9e17de36bb0d03612e1a4279056a317aa9c1f4",
+     "pr": 52612,
+     "hours_before": 18.3,
+     "title": "[Data] Speed up printing the schema (#52612)"
+    },
+    {
+     "sha": "a501a38a6e52469392e8641d482ec822b46e1e67",
+     "pr": 52664,
+     "hours_before": 22.0,
+     "title": "[Data] Adding support for hash-shuffle based repartitioning and aggregations (#52664)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "0a7c673f5635bfcdebfbd367a5238f43768b7322",
+   "group": "revert",
+   "pr": 59965,
+   "time": 1767894066,
+   "title": "[core] revert env variable name change (#59965)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0758853656e09e30a2e62a59d985210b6ee52adb",
+     "pr": 59878,
+     "hours_before": 39.2,
+     "title": "[Core] Support `ALL` in exposable event config (#59878)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "36d35aa2a637600ba81584c2078e24657944dba6",
+   "group": "revert",
+   "pr": 56972,
+   "time": 1759269172,
+   "title": "[core] Revert \"Revert \"[core] Deprecate LIFO/FIFO worker killing policies\" (#56972)",
+   "files": 24,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4e6a1c7198c146ca9c658e326adb7e85928f2961",
+     "pr": 57043,
+     "hours_before": 1.7,
+     "title": "[release] Running more core nightly tests on python 3.10 (#57043)"
+    },
+    {
+     "sha": "58161f598c4fe30a9dbcfbfaa4b5f41ca0004cd8",
+     "pr": 56967,
+     "hours_before": 2.3,
+     "title": "Running 4 core release tests tests on python 3.10 (#56967)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b89830814ebb2aeb0c9ca25ec85a7dc3c1dc4f03",
+   "group": "revert",
+   "pr": 54051,
+   "time": 1750813619,
+   "title": "Revert \"remove extraneous index.rst file for e2e examples (part 2)\" (#54051)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7dd3b1d6797d101f3566bd6b07b3b20232c656a3",
+     "pr": 54023,
+     "hours_before": 19.8,
+     "title": "remove extraneous index.rst file for e2e examples (part 2) (#54023)"
+    },
+    {
+     "sha": "6f4c70407ba14c6755be1d3b14b740f2e3e9dbeb",
+     "pr": 54017,
+     "hours_before": 26.8,
+     "title": "remove extraneous index.rst file for e2e-multimodal-ai-workloads (#54017)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "afa578c7306b4d90c752e46faa79abac61355ea1",
+   "group": "revert",
+   "pr": 59185,
+   "time": 1764955388,
+   "title": "Revert \"[Data] - Iceberg support upsert tables + schema update + overwrite tables\" (#59185)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "35c393307e726219b73e14e6d0d6429d1f2441ba",
+     "pr": 58862,
+     "hours_before": 15.2,
+     "title": "[Data] - Add Dataset Summary API (#58862)"
+    },
+    {
+     "sha": "aac5cb432f96a9ca98b12ed6646b7b3e7c5befce",
+     "pr": 58986,
+     "hours_before": 16.3,
+     "title": "[deps] Python 3.13 requirement: pinning fastrlock (2/9) (#58986)"
+    },
+    {
+     "sha": "56bb1fcc20395ecb9b50c4a29ffae8d8a9cbe0fd",
+     "pr": 59181,
+     "hours_before": 18.8,
+     "title": "Revert \"[Data] - Iceberg write datafiles in write() then commit\" (#59181)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "bc0a483e624b6710735f7defe51cc77ef492467c",
+   "group": "revert",
+   "pr": 53593,
+   "time": 1749159308,
+   "title": "Revert \"[Core] Upgrade vendored setproctitle to 1.3.6 (#53544)\" (#53593)",
+   "files": 4,
+   "target": "3c4a5b65dd492503a707c0c6296820228147189c",
+   "same_files": [
+    {
+     "sha": "3c4a5b65dd492503a707c0c6296820228147189c",
+     "pr": 53544,
+     "hours_before": 22.8,
+     "title": "[Core] Upgrade vendored setproctitle to 1.3.6 (#53544)"
+    },
+    {
+     "sha": "aa6c37702eb8b285a1b3829ce5e8eea2e7ed1514",
+     "pr": 53528,
+     "hours_before": 29.0,
+     "title": "Replace ``miniconda3`` with ``miniforge`` for linux (#53528)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4c82e823fcd5dc944088ac6feee77b1acb7f286f",
+   "group": "revert",
+   "pr": 58160,
+   "time": 1761366560,
+   "title": "Revert \"[ci] enabling python 3.10 for subset of ci tests\" (#58160)",
+   "files": 5,
+   "target": "2005cb2ab9c43c49c3005720a1cd36874226f5a2",
+   "same_files": [
+    {
+     "sha": "353bdcfd73841ec3beedd881c90a3555e8c9418d",
+     "pr": 57799,
+     "hours_before": 11.4,
+     "title": "[lint][ci] removing format script (#57799)"
+    },
+    {
+     "sha": "2005cb2ab9c43c49c3005720a1cd36874226f5a2",
+     "pr": 58036,
+     "hours_before": 11.7,
+     "title": "[ci] enabling python 3.10 for subset of ci tests (#58036)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6f0ad2dff7ca4b0829272d5e04e13850730be072",
+   "group": "revert",
+   "pr": 63112,
+   "time": 1777927019,
+   "title": "Revert \"adding external templates to sphinx config (#62179)\" (#63112)",
+   "files": 10,
+   "target": "6ceff0c7151dd4b906132868b92baeac8397219e",
+   "same_files": [
+    {
+     "sha": "6ceff0c7151dd4b906132868b92baeac8397219e",
+     "pr": 62179,
+     "hours_before": 1.5,
+     "title": "adding external templates to sphinx config (#62179)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0b1d151d8ea964a711e451d0ae736f8bf95b629",
+   "group": "revert",
+   "pr": 60629,
+   "time": 1769834967,
+   "title": "Revert \"[core] Remove support for `local_mode`\" (#60629)",
+   "files": 41,
+   "target": "22499d7dbd2e5eec127cffa7bd649bdcddab2840",
+   "same_files": [
+    {
+     "sha": "2d85efa8a5931ef1d2c68f6dde4eb15ef278b39d",
+     "pr": 60574,
+     "hours_before": 2.9,
+     "title": "[Data] Added tracking of block serialization time  (#60574)"
+    },
+    {
+     "sha": "a95469dcae2c2f784b1d5dd2a50883bffa9a7a9b",
+     "pr": 60252,
+     "hours_before": 7.0,
+     "title": "[CORE] Filters bad subscriber messages from taking down GCS publisher (#60252)"
+    },
+    {
+     "sha": "22499d7dbd2e5eec127cffa7bd649bdcddab2840",
+     "pr": 60543,
+     "hours_before": 9.8,
+     "title": "[core] Remove support for `local_mode` (#60543)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1021d7f3f086fa0b2ba3a66ad2f9db10a3686bac",
+   "group": "revert",
+   "pr": 50401,
+   "time": 1739233658,
+   "title": "Revert \"[core] re-enable tests_events_with_crash\" (#50401)",
+   "files": 2,
+   "target": "927bbb5c585c80a2efe587c4949936ae361df499",
+   "same_files": [
+    {
+     "sha": "927bbb5c585c80a2efe587c4949936ae361df499",
+     "pr": 50360,
+     "hours_before": 26.0,
+     "title": "[core] re-enable tests_events_with_crash (#50360)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "74273ab1b9f0fa59763f1bc2a515442e203ee18d",
+   "group": "revert",
+   "pr": 50214,
+   "time": 1738709986,
+   "title": "[core] Re-revert fd compatibility PR (#50214)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7bb746654b13c791f8f33f7df43fd3117ce17b1e",
+     "pr": 50185,
+     "hours_before": 1.0,
+     "title": "[core] Final PR to cleanup utils target dependency (#50185)"
+    },
+    {
+     "sha": "2651ca6bc960798be6a16b7def1c0d2d2af0d500",
+     "pr": 50213,
+     "hours_before": 18.0,
+     "title": "Revert \"[core] Compatibile function for file descriptor\" (#50213)"
+    },
+    {
+     "sha": "1bd76fc438c5eae496189abc0983927459ef0cfc",
+     "pr": 50170,
+     "hours_before": 21.5,
+     "title": "[core] Compatibile function for file descriptor (#50170)"
+    },
+    {
+     "sha": "dbf00a7243c3c607368e56c0e85755eadf485c93",
+     "pr": 50173,
+     "hours_before": 23.2,
+     "title": "[core] Use spdlog fd sink within pipe logger (#50173)"
+    },
+    {
+     "sha": "766a525a4d2ab234af0c5525724919ba081cc9bd",
+     "pr": 50175,
+     "hours_before": 41.4,
+     "title": "[core] Cleanup utils targets dependency continue (#50175)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c40d035712f6818e043027f6b0d0fd39c9e01651",
+   "group": "revert",
+   "pr": 60590,
+   "time": 1769722680,
+   "title": "Revert \"[core] include ray.io audience in TokenReview requests\" (#60590)",
+   "files": 2,
+   "target": "d756785c703452f8bec7731738252434f9f6310f",
+   "same_files": [
+    {
+     "sha": "d756785c703452f8bec7731738252434f9f6310f",
+     "pr": 60583,
+     "hours_before": 2.3,
+     "title": "[core] include ray.io audience in TokenReview requests (#60583)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bdf5de409fc1d61cefcc78ad796c9462cbe4bebe",
+   "group": "revert",
+   "pr": 57529,
+   "time": 1759884167,
+   "title": "Revert \"[data][dashboard] Add initial data iterator metrics to dashboard (#57230)\" (#57529)",
+   "files": 2,
+   "target": "805b3c66e22d2b14a9e95b73d174db04e93e3cc1",
+   "same_files": [
+    {
+     "sha": "805b3c66e22d2b14a9e95b73d174db04e93e3cc1",
+     "pr": 57230,
+     "hours_before": 0.7,
+     "title": "[data][dashboard] Add initial data iterator metrics to dashboard (#57230)"
+    },
+    {
+     "sha": "ee59214a51daf45c8baa87a858380703741e74e2",
+     "pr": 56973,
+     "hours_before": 6.5,
+     "title": "[data] External Outqueue Grafana Panels (#56973)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "263021bd54891ca3672d6c303452bba77cc3ac1d",
+   "group": "revert",
+   "pr": 51754,
+   "time": 1743090172,
+   "title": "Revert \"[doc] Add hpu resource description in ray train related docs\" (#51754)",
+   "files": 7,
+   "target": "8ed682326b0a68e9f8bebdc2689740a0e18d9290",
+   "same_files": [
+    {
+     "sha": "8ed682326b0a68e9f8bebdc2689740a0e18d9290",
+     "pr": 47241,
+     "hours_before": 18.4,
+     "title": "[doc] Add hpu resource description in ray train related docs (#47241)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6cb0c72e4002c71b704199665821fc23f6be4b5c",
+   "group": "revert",
+   "pr": 54084,
+   "time": 1750961771,
+   "title": "[Doc][KubeRay] revert kuberay-gcs-ft.ipynb to markdown (#54084)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6e260289fcc7acf3a715101c7e88e965170117ad",
+     "pr": 54093,
+     "hours_before": 0.2,
+     "title": "[Doc][KubeRay] Convert rayjob-quick-start.ipynb back to markdown docs (#54093)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "93f765d04ee055ebbd8437825ca197ab54bace4a",
+   "group": "revert",
+   "pr": 55451,
+   "time": 1754771619,
+   "title": "Revert \"[Data] Deprecate `with_columns` API in favor of `with_column`\" (#55451)",
+   "files": 3,
+   "target": "46e0bbec4aae7694038c778e70ac56f0bfc7d10f",
+   "same_files": [
+    {
+     "sha": "46e0bbec4aae7694038c778e70ac56f0bfc7d10f",
+     "pr": 55322,
+     "hours_before": 25.2,
+     "title": "[Data] Deprecate `with_columns` API in favor of `with_column` (#55322)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8773682e49876627b9b4e10e2d2f4f32d961c0c9",
+   "group": "revert",
+   "pr": 51512,
+   "time": 1742356389,
+   "title": "Revert \"[Feat][Core/Dashboard] Add SubprocessModules to the Dashboard routes, and convert HealthzHead (#51282)\" (#51512)",
+   "files": 14,
+   "target": "ae7340dd13d36655bbc25fc5516f70502c38f168",
+   "same_files": [
+    {
+     "sha": "ae7340dd13d36655bbc25fc5516f70502c38f168",
+     "pr": 51282,
+     "hours_before": 13.0,
+     "title": "[Feat][Core/Dashboard] Add SubprocessModules to the Dashboard routes, and convert HealthzHead (#51282)"
+    },
+    {
+     "sha": "6268a2d6e2f0a4bf96c995493d61ec4197408d06",
+     "pr": 51417,
+     "hours_before": 30.0,
+     "title": "[core][dashboard] Return status code other than 200 and 500 (#51417)"
+    },
+    {
+     "sha": "07a00f20bb830c61ccf8fb2fddcfae8fa4c418dd",
+     "pr": 51336,
+     "hours_before": 36.4,
+     "title": "[core] Move asyncio-related utils to `_common/` (#51336)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cad5fe73b7210784350fec40c187a59ed5250e44",
+   "group": "revert",
+   "pr": 51118,
+   "time": 1741283869,
+   "title": "[ci] Revert UV pip compile for LLM requirements (#51118)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d7f8411e4106ecc99600d8273f2802db78e4917",
+     "pr": 51110,
+     "hours_before": 13.7,
+     "title": "[bugfix] Fixed the issues with compile llm reqs script (#51110)"
+    },
+    {
+     "sha": "b65bc9a1d5af9f8c35a736cc9889a6a8cf2b4e7e",
+     "pr": 50985,
+     "hours_before": 47.7,
+     "title": "[CI] Use UV to compile LLM requirements (#50985)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f3d444ab01279a3870033fb4d34314cd8c987b22",
+   "group": "revert",
+   "pr": 60818,
+   "time": 1770433907,
+   "title": "Revert \"[core] Adding a private core debugging API to get the internal state of the ReferenceCounter as a JSON string.\" (#60818)",
+   "files": 9,
+   "target": "c537a447b16fdc47fca814618d8f9a25f592791e",
+   "same_files": [
+    {
+     "sha": "5564461905984ecbec1329bbff909b6b0b1c1c22",
+     "pr": 60792,
+     "hours_before": 5.6,
+     "title": "[core] Cleaning up and documenting a method in cython (#60792)"
+    },
+    {
+     "sha": "c537a447b16fdc47fca814618d8f9a25f592791e",
+     "pr": 60760,
+     "hours_before": 6.3,
+     "title": "[core] Adding a private core debugging API to get the internal state of the ReferenceCounter as a JSON string. (#60760)"
+    },
+    {
+     "sha": "db822f500e163f100e2c09f526619307feeb8659",
+     "pr": 60647,
+     "hours_before": 13.1,
+     "title": "[core] Remove support for `local_mode` (un-revert) (#60647)"
+    },
+    {
+     "sha": "c0fc46b849a1d380f6d15e37b7a12fd2aa3ee8ba",
+     "pr": 58459,
+     "hours_before": 28.6,
+     "title": "[core] Add Python 3.14 support for recursion limit handling (#58459)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "b14f09825968628defab2c042d67b67137d2716e",
+   "group": "revert",
+   "pr": 61015,
+   "time": 1770881211,
+   "title": "Revert \"[ci] use prebuilt wheel for wheel tests instead of rebuilding via Bazel\" (#61015)",
+   "files": 7,
+   "target": "e0076e981a54bcc247583a349b2080b491057f54",
+   "same_files": [
+    {
+     "sha": "e0076e981a54bcc247583a349b2080b491057f54",
+     "pr": 60902,
+     "hours_before": 10.4,
+     "title": "[ci] use prebuilt wheel for wheel tests instead of rebuilding via Bazel (#60902)"
+    },
+    {
+     "sha": "f490772e0f0f5b67da9a6d5dbb6c87d505433518",
+     "pr": 60946,
+     "hours_before": 25.5,
+     "title": "[ci] add artifacts to Wanda Wheel step (#60946)"
+    },
+    {
+     "sha": "cd2dbf3dc1599f0ca4fce10d419513bd3d988ec7",
+     "pr": 60901,
+     "hours_before": 37.5,
+     "title": "[ci] Refactor tests.env.Dockerfile (#60901)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "866d6ac1fb86227d96e3a7aad862e24ee16fe680",
+   "group": "revert",
+   "pr": 51113,
+   "time": 1741272152,
+   "title": "Revert \"[Doc] RayServe Single-Host TPU v6e Example with vLLM (#47814)\" (#51113)",
+   "files": 4,
+   "target": "e4a448f8dcf2bf014cdf562177dffca50636d428",
+   "same_files": [
+    {
+     "sha": "e4a448f8dcf2bf014cdf562177dffca50636d428",
+     "pr": 47814,
+     "hours_before": 17.0,
+     "title": "[Doc] RayServe Single-Host TPU v6e Example with vLLM (#47814)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3029e52b99cee6e2e00c206ca2f4c159f767793b",
+   "group": "revert",
+   "pr": 60089,
+   "time": 1768279008,
+   "title": "Revert \"[image] constraints file path updates\" (#60089)",
+   "files": 5,
+   "target": "8d67c9161bdb7c9d38833bf3e2ef152c36b2f54f",
+   "same_files": [
+    {
+     "sha": "8d67c9161bdb7c9d38833bf3e2ef152c36b2f54f",
+     "pr": 59983,
+     "hours_before": 3.0,
+     "title": "[image] constraints file path updates (#59983)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8984212750c27fa2ce5bdf10afd26636f93d50a5",
+   "group": "revert",
+   "pr": 62346,
+   "time": 1775315599,
+   "title": "Revert \"Building tpu release images\" (#62346)",
+   "files": 6,
+   "target": "89e04ee556bcd49cbb7d9271fd9f1c93892528c2",
+   "same_files": [
+    {
+     "sha": "89e04ee556bcd49cbb7d9271fd9f1c93892528c2",
+     "pr": 62113,
+     "hours_before": 0.0,
+     "title": "Building tpu release images (#62113)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8bdc75c09318dfb319df44265ffadbcb4c806e4f",
+   "group": "revert",
+   "pr": 55447,
+   "time": 1754729572,
+   "title": "Revert \"[release] Move logic to check whether to build custom BYOD image\" (#55447)",
+   "files": 3,
+   "target": "83d774d40cf110eeea77b34ad212f93c807b710e",
+   "same_files": [
+    {
+     "sha": "83d774d40cf110eeea77b34ad212f93c807b710e",
+     "pr": 55397,
+     "hours_before": 9.9,
+     "title": "[release] Move logic to check whether to build custom BYOD image (#55397)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8d9a15f9397e9dce622710ce9156d6306b77abac",
+   "group": "revert",
+   "pr": 59448,
+   "time": 1765853113,
+   "title": "[core] Revert server CreateCall creation change #55904 (#59448)",
+   "files": 1,
+   "target": "fb2c7b2a50bebb702893605886b838ecd89a75ee",
+   "same_files": [
+    {
+     "sha": "fb2c7b2a50bebb702893605886b838ecd89a75ee",
+     "pr": 55904,
+     "hours_before": 28.4,
+     "title": "[core] Move CreateCall to polling thread and add documentation on grpc threads (#55904)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4be131d240d4f8c34fa9e4d5c1e5412202eb1472",
+   "group": "revert",
+   "pr": 62435,
+   "time": 1775718151,
+   "title": "Revert \"Revert \"[CI] Convert _wheel-build.rayci.yml from matrix to array synt…\" (#62435)",
+   "files": 12,
+   "target": "f89c0e581f1702b80b2023d789d94a0386997101",
+   "same_files": [
+    {
+     "sha": "f89c0e581f1702b80b2023d789d94a0386997101",
+     "pr": 62394,
+     "hours_before": 37.9,
+     "title": "Revert \"[CI] Convert _wheel-build.rayci.yml from matrix to array syntax\" (#62394)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "73d2f46f6099af46a90bc69b1784ec5b55e46e12",
+   "group": "revert",
+   "pr": 57041,
+   "time": 1759294394,
+   "title": "Revert \"[core][1ev-debt/02] implement even merge logic at export time\" (#57041)",
+   "files": 2,
+   "target": "61df0c350723183a0d5f01f5776a9a61a9a34eb9",
+   "same_files": [
+    {
+     "sha": "9b48f8ffa0a82c18918b3138848b48986de0e47b",
+     "pr": 57029,
+     "hours_before": 24.1,
+     "title": "[core] fix src/ray/observability/tests/ray_event_recorder_test (#57029)"
+    },
+    {
+     "sha": "61df0c350723183a0d5f01f5776a9a61a9a34eb9",
+     "pr": 56558,
+     "hours_before": 35.1,
+     "title": "[core][1ev-debt/02] implement even merge logic at export time (#56558)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}

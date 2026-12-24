@@ -498,6 +498,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["queue", "status"],
     },
     CommandSpec {
+        name: "queue wait",
+        writes: "",
+        dry_run: DryRun::NoOp,
+        dry_run_note: NO_OP,
+        exit_codes: &[
+            (0, "the PR landed"),
+            (1, "the PR left the queue without landing (ejected or dequeued)"),
+            (2, "error, such as a PR that was never queued"),
+            (3, "`--timeout` passed and the PR is still queued"),
+        ],
+        example: &["queue", "wait", "--pr", "1"],
+    },
+    CommandSpec {
         name: "queue run",
         writes: "the main branch, the queue ref and throwaway worktrees",
         dry_run: DryRun::Refused,
@@ -1168,7 +1181,7 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
         }
         Cmd::Queue(a) => {
             match a.cmd {
-                QueueCmd::Status { .. } => Cmd::Queue(a),
+                QueueCmd::Status { .. } | QueueCmd::Wait(..) => Cmd::Queue(a),
                 _ => return Err(refuse(
                     "queue",
                     "`yonk queue status` shows the queue and the next batch without changing it",

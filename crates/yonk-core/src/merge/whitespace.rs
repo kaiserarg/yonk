@@ -26,8 +26,10 @@
 //! - in JS/TS, a line with a `/` that may start a regex has no key, and when
 //!   the rest of that line could open a string or comment (so the lexer can
 //!   no longer be sure where it is) no later line has one either;
-//! - JS/TS units that may hold JSX (`<a`, `</`, `<>`, `/>`), where text
-//!   whitespace is content, are left alone entirely;
+//! - JS/TS units that may hold JSX, where text whitespace is content, are
+//!   left alone entirely: in JS and TSX any `<a`, `</`, `<>` or `/>` counts,
+//!   in TS only a closer (`</`, `/>`), so generics are fine there (bead
+//!   yonk-todgi, see [`may_hold_jsx`]);
 //! - a run of spaces between two word characters, or two operator
 //!   characters (`+ +` is not `++`), stays one space, and so does one next
 //!   to a `.` where a number is involved (`1 .x` is not `1.x`); elsewhere a
@@ -371,7 +373,7 @@ fn layout_lang(texts: [&str; 3], lang: Language) -> Option<bool> {
     {
         return None;
     }
-    if !go && texts.iter().any(|t| may_hold_jsx(t)) {
+    if !go && texts.iter().any(|t| may_hold_jsx(t, lang)) {
         return None;
     }
     Some(go)
@@ -982,6 +984,11 @@ fn joined(lines: &[Line], go: bool) -> Option<String> {
 /// all: after an operator, `,`, `(`, `[`, `{` or `.`; before an operator,
 /// `.`, `,`, `)`, `]`, `}`, `?` or `:`; or after the `)` of an `if`, `for`
 /// or `while` header and after `else` or `do`.
+///
+/// In TS a `>` may close type arguments instead: `x = a<b>`, a break and
+/// `c();` are two statements, but on one line they are a comparison. A `<`
+/// may open type parameters: `a: Foo`, a break and `<T>(x): void` are two
+/// members. So a break after a `>` (not `=>`) or before a `<` is never layout.
 fn break_is_layout(prev: &str, next: &str, go: bool) -> bool {
     let (Some(last), Some(first)) = (prev.chars().last(), next.chars().next()) else {
         return false;
@@ -995,6 +1002,10 @@ fn break_is_layout(prev: &str, next: &str, go: bool) -> bool {
         return opens(last);
     }
     if next.starts_with("++") || next.starts_with("--") {
+        return false;
+    }
+    // Type arguments or parameters, not operators, for all we know.
+    if (last == '>' && !prev.ends_with("=>")) || first == '<' {
         return false;
     }
     let word_end = prev
@@ -1081,8 +1092,20 @@ struct Line<'a> {
 }
 
 /// Whether `text` may hold JSX, where whitespace in text is content.
-/// Generous on purpose: a TS generic (`Array<string>`) counts too.
-fn may_hold_jsx(text: &str) -> bool {
+/// Generous on purpose: in JS and TSX a generic (`Array<string>`) counts too.
+///
+/// TypeScript needs the check as well, since a `.ts` file that doesn't parse
+/// is retried as TSX. Generics are everywhere there, so look for what only
+/// JSX has: every element and fragment holds a `</` or a `/>`, perhaps with
+/// whitespace inside. One in a string or comment counts too, which only
+/// leaves a conflict.
+fn may_hold_jsx(text: &str, lang: Language) -> bool {
+    if lang == Language::TypeScript {
+        return text.char_indices().any(|(i, c)| {
+            let then = |want: char| text[i + 1..].trim_start().starts_with(want);
+            (c == '<' && then('/')) || (c == '/' && then('>'))
+        });
+    }
     let bytes = text.as_bytes();
     bytes.windows(2).any(|w| {
         (w[0] == b'<' && (w[1].is_ascii_alphabetic() || w[1] == b'/' || w[1] == b'>'))
@@ -1779,6 +1802,13 @@ mod tests {
                 Language::JavaScript,
             ),
             (
+                "a break after type arguments (joined, it is a comparison)",
+                "function f() {\n  x = a<b>\n  c();\n  d();\n}\n",
+                "function f() {\n  x = a<b>\n  c();\n  e();\n}\n",
+                "function f() {\n  x = a<b> c();\n  d();\n}\n",
+                Language::TypeScript,
+            ),
+            (
                 "a statement after an if body on its line",
                 "function f() {\n  if (a) g()\n  h();\n  d();\n}\n",
                 "function f() {\n  if (a) g()\n  h();\n  e();\n}\n",
@@ -1843,6 +1873,13 @@ mod tests {
         assert!(!js("x=a", "y=b;"));
         assert!(!js("if(a)g()", "h();"));
         assert!(js("if(s==')')", "g();"));
+        // A `>` may close type arguments, and a `<` may open type parameters.
+        assert!(!js("x=a<b>", "c();"));
+        assert!(!js("x=a<b>", "-1;"));
+        assert!(!js("x:A<B<c>>", "[k]:d"));
+        assert!(!js("a:Foo", "<T>(x):void"));
+        assert!(js("f=()=>", "g()"));
+        assert!(js("x:Array<", "string>"));
         assert!(!js("if(a)(b)", "c;"));
         let go = |p: &str, n: &str| break_is_layout(p, n, true);
         assert!(go("f(a,", "b)"));
@@ -1895,16 +1932,49 @@ mod tests {
     }
 
     #[test]
+    fn may_hold_jsx_tells_generics_from_jsx_in_typescript() {
+        let ts = Language::TypeScript;
+        for text in [
+            "",
+            "Array<string>",
+            "Map<string, Array<number>>",
+            "<T>(x: T) => x",
+            "<Foo>x",
+            "a < b",
+            "a <",
+            "a /",
+        ] {
+            assert!(!may_hold_jsx(text, ts), "{text:?}");
+        }
+        for text in [
+            "<p>a</p>",
+            "<></>",
+            "<a/>",
+            "<a / >",
+            "<p>a< / p>",
+            "<p>a<\n/p>",
+            "<p>é</p>é",
+        ] {
+            assert!(may_hold_jsx(text, ts), "{text:?}");
+        }
+        for lang in [Language::Tsx, Language::JavaScript] {
+            assert!(may_hold_jsx("Array<string>", lang), "{lang:?}");
+        }
+    }
+
+    #[test]
     fn jsx_is_left_alone() {
         let b = "function A() {\n  return <p>a b</p>;\n}\n";
         let o = "function A() {\n  return <p>a  b</p>;\n}\n";
         let t = "function A() {\n  return <p>a c</p>;\n}\n";
         assert_eq!(run([b, o, t], Language::Tsx), None);
         assert_eq!(run([b, o, t], Language::JavaScript), None);
+        assert_eq!(run([b, o, t], Language::TypeScript), None);
         let b = "function A() {\n  return (\n    <p>\n      a b\n    </p>\n  );\n}\n";
         let o = "function A() {\n  return (\n    <p>\n      a  b\n    </p>\n  );\n}\n";
         let t = "function A() {\n  return (\n    <p>\n      a c\n    </p>\n  );\n}\n";
         assert_eq!(run([b, o, t], Language::JavaScript), None);
+        assert_eq!(run([b, o, t], Language::TypeScript), None);
     }
 
     /// Bead yonk-o9vv (Chart.js 924a5d0, `src/core/core.legend.js`): base
@@ -2163,6 +2233,16 @@ mod tests {
             undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, js),
             None
         );
+        // So is TS that holds JSX, but a generic is not JSX there.
+        let ts = Language::TypeScript;
+        assert_eq!(
+            undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, ts),
+            None
+        );
+        let generic = UPDATE_OURS.replace("me.w = w;", "me.w = g<string>(w);");
+        let texts = [UPDATE_BASE, &generic, UPDATE_THEIRS];
+        assert!(undo_touching(texts, &opts, ts).is_some());
+        assert_eq!(undo_touching(texts, &opts, Language::Tsx), None);
     }
 
     /// Undoing the layout never resolves a real clash: theirs also rewrites

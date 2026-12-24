@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::edit::{line_of, Splice};
 use crate::Language;
-use project::Project;
+pub(crate) use project::Project;
 use scan::{ScanError, Target};
 
 /// A refactor operation on one top-level function.

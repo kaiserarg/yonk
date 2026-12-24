@@ -1,0 +1,5088 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "apache/airflow",
+ "head": "ec2430922c36b3c63c79001a482f5b55aed28f7c",
+ "first_parent_commits": 16495,
+ "matched": {
+  "repair": 277,
+  "revert": 116
+ },
+ "dropped": {
+  "old_target": 37,
+  "nothing_in_window": 160
+ },
+ "repair": [
+  {
+   "sha": "970f0ef31c345505cb4506df7e68e320e1f7c332",
+   "group": "repair",
+   "pr": 58685,
+   "time": 1764115660,
+   "title": "Fix mypy errors in `airflow-core/src/airflow/models/taskinstance.py` (#58685)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ad953da43d6c84d90e811a225e71e3ddc8a63dd5",
+     "pr": 57758,
+     "hours_before": 41.1,
+     "title": "Find only relevant up/downstream tis when clearing (#57758)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9de990ecfa05b9593629ab4b4086e4a6b6448563",
+   "group": "repair",
+   "pr": 51091,
+   "time": 1748287298,
+   "title": "Temporarily restrict aiohttp 3.12.1 to fix our prod image builds (#51091)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "422388f1bcb71b877a3de9f057491b665027b412",
+     "pr": 51040,
+     "hours_before": 32.8,
+     "title": "Bump UV to 0.7.8 (#51040)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d7b440bf4318454a1d7472f77c3b29d9576e0983",
+   "group": "repair",
+   "pr": 56941,
+   "time": 1761079082,
+   "title": "SQLA2: fix mypy issue with getting the dialect name (#56941)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "657cde257135519a1dba890182df4e684b68f282",
+     "pr": 56944,
+     "hours_before": 4.1,
+     "title": "SQLA2: fix mypy violations in `api_fastapi/.../calendar.py` (#56944)"
+    },
+    {
+     "sha": "82d2aff08f24ee999de7b49380d5fa6890151191",
+     "pr": 56843,
+     "hours_before": 6.0,
+     "title": "fix mypy type errors in dag_processing  for sqlalchemy 2 upgrade (#56843)"
+    },
+    {
+     "sha": "0e3312d035edf23a61c68a26fe170dbd01178fe9",
+     "pr": 56930,
+     "hours_before": 6.2,
+     "title": "SQLA2: Fix assorted mypy issues in core (#56930)"
+    },
+    {
+     "sha": "e8194f12e8ea339ba8c9edc284467db57e516972",
+     "pr": 54796,
+     "hours_before": 16.2,
+     "title": "Introduce generic Callbacks to support running callbacks on executors (#54796)"
+    },
+    {
+     "sha": "14d42eb063f33eec4be3af906eed00e6ce585488",
+     "pr": 56780,
+     "hours_before": 29.6,
+     "title": "Set static type as `datetime` in models when type is `UtcDateTime` (#56780)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "7e7f2a2ccf493e58b34d06e53951905bb45fd804",
+   "group": "repair",
+   "pr": 57576,
+   "time": 1761914824,
+   "title": "Fix MyPy type errors in airflow-core/src/airflow/models/ (dagrun,serialized_dag), api_fastapi/common/exceptions.py for Sqlalchemy 2 migration (#57576)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "27c9b9406d61aa4fad107da155c95ac39568e583",
+     "pr": 57592,
+     "hours_before": 1.8,
+     "title": "Optimize dynamic DAG updates to avoid loading large serialized DAGs (#57592)"
+    },
+    {
+     "sha": "e5a88cc75a46b3281940addc5e3bd56b08cd23e7",
+     "pr": 57537,
+     "hours_before": 23.5,
+     "title": "Eliminate serdag loading added in #56422 (#57537)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "51064ba24094a943a1e1916a71899531303b2256",
+   "group": "repair",
+   "pr": 59204,
+   "time": 1765223959,
+   "title": "Fix mypy error in `scheduler_job_runner.py` (#59204)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7e9787265ac929b4d2943c3975cfc7b99790914d",
+     "pr": 59116,
+     "hours_before": 22.0,
+     "title": "Allow teams to use global executors by default (#59116)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "363ae9be1cf8104f6958cd577e8bcd2ae5050775",
+   "group": "repair",
+   "pr": 48077,
+   "time": 1742646260,
+   "title": "Correcting AIRFLOW_ROOT_PATH to fix CI (#48077)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "243fe86d4b3e59bb12977b3e36ca3f2ed27ca0f8",
+     "pr": 47798,
+     "hours_before": 23.0,
+     "title": "Move airflow sources to airflow-core package (#47798)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "63e54f68dfdb92f16f56f3bbcafe6576ebefeef1",
+   "group": "repair",
+   "pr": 57278,
+   "time": 1761583488,
+   "title": "SQLA2: fix mypy violations in `scheduler_job_runner.py` (#57278)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5c3e0066aa6a85bd4c9695e1b9e6b5b4af9eb6f8",
+     "pr": 57277,
+     "hours_before": 3.0,
+     "title": "Fix MyPy type errors /api_fastapi/execution_api/,/airflow/jobs/, /airflow/models/ in Sqlalchemy 2 migration (#57277)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bd38225727abb6a0df3f4ea0e6fc68fa388f0632",
+   "group": "repair",
+   "pr": 53004,
+   "time": 1752158007,
+   "title": "Bump mypy to 1.16.1 for airflow-core and fix airflow-core mypy errors (#53004)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "59fa23fd2215354576efeefad77b506449eb2c36",
+     "pr": 53001,
+     "hours_before": 19.3,
+     "title": "Upgrade singledispatch usages to Python 3.10 (#53001)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "734960df055b09cfa52a905664acfd576a504cc9",
+   "group": "repair",
+   "pr": 57762,
+   "time": 1762203701,
+   "title": "Fix mypy static errors in standard provider (#57762)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dab91b30924949b09675ae960f6cb31802b19078",
+     "pr": 57369,
+     "hours_before": 6.5,
+     "title": "Fix mypy type errors in providers/standard/ in external_task.py for SQLAlchemy 2 migration (#57369)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a4ea3ffc405264eaf028b1ef3b17f6829589ff5b",
+   "group": "repair",
+   "pr": 68122,
+   "time": 1780737879,
+   "title": "Fix LatestBoto CI test stuck at boto3 1.38.2 (below provider minimum) (#68122)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c9d7f367ac4c7043454502b16d41340b3ec2c66d",
+     "pr": 67826,
+     "hours_before": 45.5,
+     "title": "Final wire up for Java SDK (#67826)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b6ff208d300fd0a14dec0eabaa769f2c62a09c7",
+   "group": "repair",
+   "pr": 69163,
+   "time": 1782804422,
+   "title": "Test fix in main Celery worker tests leaking logging handler onto captured stdout (#69163)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "da202b08f42391e4d3c802008f9f04b33df58515",
+     "pr": 68916,
+     "hours_before": 18.6,
+     "title": "Honor json_logs config in Celery worker startup (#68916)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b625c70f20aecef5eb6e815a02ef2610d3f0625d",
+   "group": "repair",
+   "pr": 46339,
+   "time": 1738363007,
+   "title": "Fix UI asset compilation in Airflow package (#46339)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2c3d96a254ad98f4e5d1783ece695ecc8aed0c0",
+     "pr": 46312,
+     "hours_before": 2.2,
+     "title": "Move Apache Hive to new provider structure (#46312)"
+    },
+    {
+     "sha": "b8ce7a4b639fa11fa1f6e67643b7c3ad68b68cb4",
+     "pr": 46314,
+     "hours_before": 2.2,
+     "title": "Move Oracle to new provider structure (#46314)"
+    },
+    {
+     "sha": "994e709116f6b4ec7f363b7b5eb830779f79be59",
+     "pr": 46331,
+     "hours_before": 2.3,
+     "title": "moved dingding provider to new structure --rebase (#46331)"
+    },
+    {
+     "sha": "bd2bb9096adc5489fa4b0234b5debb9f735cd41e",
+     "pr": 46144,
+     "hours_before": 2.3,
+     "title": "Move fab provider to new structure (#46144)"
+    },
+    {
+     "sha": "092dd140adc6be49e611c9a457c4bbe371acfa7b",
+     "pr": 46101,
+     "hours_before": 2.3,
+     "title": "init run on redis,sqlite (#46101)"
+    },
+    {
+     "sha": "01bd49ed64961c6da05b4bbe657cb35c2ae44198",
+     "pr": 46313,
+     "hours_before": 6.4,
+     "title": "Move Sendgrid to new provider structure (#46313)"
+    },
+    {
+     "sha": "fd15afcc89480866e0bd2d37e79e755885a71303",
+     "pr": 46264,
+     "hours_before": 24.7,
+     "title": "Migrate Apache Drill Provider Package to new Structure (#46264)"
+    },
+    {
+     "sha": "5917548723abd87cf09520b2cd86d00e05fcb5c8",
+     "pr": 46208,
+     "hours_before": 26.1,
+     "title": "refactor(providers/dbt.cloud): move dbt cloud provider to new structure (#46208)"
+    },
+    {
+     "sha": "1396f321dc8188012dbc5e0c44acf2b47536ae4f",
+     "pr": 46211,
+     "hours_before": 26.2,
+     "title": "refactor(providers/github): move github provider to new structure (#46211)"
+    },
+    {
+     "sha": "aacf2d204abe4ab1595ea6d8c82e1987073342ea",
+     "pr": 46146,
+     "hours_before": 26.5,
+     "title": "refactor(providers/elasticsearch): move elasticsearch provider to new structure (#46146)"
+    },
+    {
+     "sha": "6d8457ce2698a56ee4d6a0822c8e745e8cf4b3ea",
+     "pr": 46210,
+     "hours_before": 26.6,
+     "title": "refactor(providers/opensearch): move opensearch provider to new structure (#46210)"
+    },
+    {
+     "sha": "62e0d7b317fe23fa64a62a2e7e92f287010dd9fe",
+     "pr": 46294,
+     "hours_before": 27.9,
+     "title": "Migrate Druid provider to the new structure (#46294)"
+    }
+   ],
+   "same_files_total": 21
+  },
+  {
+   "sha": "d2e8dd49271707728c58959fd6058178fe3e6d39",
+   "group": "repair",
+   "pr": 57368,
+   "time": 1762180532,
+   "title": "Fix MyPy errors in settings.py (#57368)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c25455ef4df1b2caa2a19d5a8568fef1cc314f04",
+     "pr": 57352,
+     "hours_before": 7.1,
+     "title": "Make `extra` of Asset, AssetAlias, AssetEvent a `dict[str, JsonValue]` (#57352)"
+    },
+    {
+     "sha": "58fc8609d543676921a88e426793db83120460cb",
+     "pr": 57679,
+     "hours_before": 43.8,
+     "title": "Enable ruff PLW1641 rule (#57679)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1848010b3bb810b5eda7fb836d617e9bbcf29748",
+   "group": "repair",
+   "pr": 48686,
+   "time": 1743600203,
+   "title": "Fix MyPy failing on mssql Cursor (#48686)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5c12dd6bbaa4b6451eb5a1a7c102314d4ec26287",
+     "pr": 48671,
+     "hours_before": 2.2,
+     "title": "Tell mypy that pymssql.BINARY, etc have a .value (#48671)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bcf74de0e2d88365258e0ee5fc13c3409388743c",
+   "group": "repair",
+   "pr": 64525,
+   "time": 1774952510,
+   "title": "Fix SecretCache import error in Python 3.14 with pytest-xdist (#64525)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7438cbfd4b26f560a06a3b86ee599547267e2cd3",
+     "pr": 64501,
+     "hours_before": 10.7,
+     "title": "Fix SecretCache import failure on Python 3.14 multiprocessing (#64501)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6b547f9b611c65e98b301125cc5227c1bdd02d00",
+   "group": "repair",
+   "pr": 52090,
+   "time": 1750687066,
+   "title": "Fix yarn lint command (#52090)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bd1883dba81c91c63d7f10d15232b59e9c213c87",
+     "pr": 51968,
+     "hours_before": 0.6,
+     "title": "i18n: add jsoncRules to handle translation key sort (#51968)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "834385195f525f841d250cc8e6a4e00c51e165b4",
+   "group": "repair",
+   "pr": 68057,
+   "time": 1780678198,
+   "title": "Fix CI/CD running full matrix on push to release branches (v3-X-test) (#68057)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "36356cc0d48c63e565615d8936c4cd0bd47fc419",
+     "pr": 68059,
+     "hours_before": 0.2,
+     "title": "Don't force the full test matrix for large test/docs-only PRs (#68059)"
+    },
+    {
+     "sha": "d452d2769dfe395f02c8fa48630de2c082319b6f",
+     "pr": 68060,
+     "hours_before": 0.5,
+     "title": "Only force the full test matrix on API changes when the contract changes (#68060)"
+    },
+    {
+     "sha": "2dcfd7ccd2abc95d53f0c73a114c1b9309d29bb7",
+     "pr": 67993,
+     "hours_before": 3.0,
+     "title": "Fix Java-SDK e2e test registration (#67993)"
+    },
+    {
+     "sha": "4adf4e62f95dadc8db9680da68ebb398fa877ebe",
+     "pr": 68042,
+     "hours_before": 13.6,
+     "title": "Don't force the full test matrix for large example_dags-only changes (#68042)"
+    },
+    {
+     "sha": "71ed20434d7bf6dda73fb6e52418b5fb3d6eb6d3",
+     "pr": 67080,
+     "hours_before": 32.3,
+     "title": "Add ClickHouse Provider (#67080)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8879eb8cf23cea724d0d0cc251b27b235fc979e3",
+   "group": "repair",
+   "pr": 59171,
+   "time": 1765139887,
+   "title": "Fix mypy error on version check in dev (#59171)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ad6961dc447001e9aa1b6080dffb0f7d51eb060e",
+     "pr": 59164,
+     "hours_before": 2.3,
+     "title": "Fix airflow/task-sdk relase PMC checks (#59164)"
+    },
+    {
+     "sha": "bc7ce10582a772ef890089fbde3184727d9289f5",
+     "pr": 59159,
+     "hours_before": 2.7,
+     "title": "Fix breeze check-release-files Command for Core+Task SDK checks (#59159)"
+    },
+    {
+     "sha": "bc38090507e2e8efd16fbf5bc2acb05ce58f0ec8",
+     "pr": 59144,
+     "hours_before": 21.3,
+     "title": "CI: Upgrade important CI environment (#59144)"
+    },
+    {
+     "sha": "6b4867e8169ecd8bce266efb9d4f4f3fd9b38f8d",
+     "pr": 59138,
+     "hours_before": 24.6,
+     "title": "Update uv version to 0.9.16 (#59138)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "69c798a4f7a1b88c3cec1626d958e55094e9e049",
+   "group": "repair",
+   "pr": 69684,
+   "time": 1783652915,
+   "title": "Fix failing main for ESlint error (#69684)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e1155edf1e01a3096348b86270c43d586b2277a5",
+     "pr": 69414,
+     "hours_before": 10.9,
+     "title": "Display latest dagrun state per dag in search result. (#69414)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8ecca1dfbab934d2a988e1e27c5feca4ef3f24b6",
+   "group": "repair",
+   "pr": 57185,
+   "time": 1761292559,
+   "title": "Resolves the CI failure in the upgrade-important-versions hook. (#57185)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0af0661fb971c870259f97ea00a1b44fe5a28eb6",
+     "pr": 57182,
+     "hours_before": 2.2,
+     "title": "Extract prek hooks for Keycloak provider (#57182)"
+    },
+    {
+     "sha": "f8f976dffcf3216e00b95667e0d9a4cbee112c94",
+     "pr": 57146,
+     "hours_before": 19.8,
+     "title": "Remove MySQL client (#57146)"
+    },
+    {
+     "sha": "b2f78738f7f0a9f7341eb69247d7fbf95ae19312",
+     "pr": 57104,
+     "hours_before": 33.0,
+     "title": "Extract prek hooks for Edge provider (#57104)"
+    },
+    {
+     "sha": "6fb4e26f9817abd99a411d38fcdcbf0e4d61c603",
+     "pr": 57103,
+     "hours_before": 33.9,
+     "title": "Port Airflow Python client changes (#57103)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "958f77fbb13303fd404ce16cefe40f47780f858d",
+   "group": "repair",
+   "pr": 51032,
+   "time": 1748106552,
+   "title": "Fix CI status badge (#51032)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0faa0cc6252ffb1611264d186a4f249ced1b79cb",
+     "pr": 50794,
+     "hours_before": 45.3,
+     "title": "Add dates for Limited Maintenance & EOL for Airflow 2.x (#50794)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0e3312d035edf23a61c68a26fe170dbd01178fe9",
+   "group": "repair",
+   "pr": 56930,
+   "time": 1761056782,
+   "title": "SQLA2: Fix assorted mypy issues in core (#56930)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "14d42eb063f33eec4be3af906eed00e6ce585488",
+     "pr": 56780,
+     "hours_before": 23.4,
+     "title": "Set static type as `datetime` in models when type is `UtcDateTime` (#56780)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b7ef55a495d56eda59007dcf83216ea7f25936aa",
+   "group": "repair",
+   "pr": 63947,
+   "time": 1773946710,
+   "title": "Fix mypy errors in kubernetes, fab, google, and amazon providers (#63947)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "434c1cc9f2b50c5cffd3cf6c2d8b4f2ab3526808",
+     "pr": 63789,
+     "hours_before": 47.2,
+     "title": "K8s: use joinable manager queues (#63789)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c43c778a76dd4b37950299c2417b8e4f3e92c59d",
+   "group": "repair",
+   "pr": 65668,
+   "time": 1776860455,
+   "title": "Fix mypy plugin loading after airflow_mypy distribution migration (#65668)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "82b34628ddb02ddba007c387b19f9c402f54b50d",
+     "pr": 65657,
+     "hours_before": 2.4,
+     "title": "[main] Upgrade important CI environment (#65657)"
+    },
+    {
+     "sha": "1cc6f5425af1c142ad6480444e23014bdcc42d4f",
+     "pr": 61422,
+     "hours_before": 6.5,
+     "title": "Make Mypy plugins installable (#61422)"
+    },
+    {
+     "sha": "26e2e786f460f9d244a715b4d7214853eb858837",
+     "pr": 65572,
+     "hours_before": 38.1,
+     "title": "Set per-Python-version lower bounds for jpype1 in JDBC provider (#65572)"
+    },
+    {
+     "sha": "3a40713353c3c61a5463f58f7cbe2836d9c2c043",
+     "pr": 65521,
+     "hours_before": 44.5,
+     "title": "[main] CI: Upgrade important CI environment (#65521)"
+    },
+    {
+     "sha": "8ed50aebe9d78d54442c84019d9f89fb3018b008",
+     "pr": 65532,
+     "hours_before": 45.6,
+     "title": "Work around jpype1 1.7.0 missing macOS arm64 wheels in jdbc provider (#65532)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "92e6729cfc4a1fe5594bb999eab4f5ff7cd741b8",
+   "group": "repair",
+   "pr": 52887,
+   "time": 1751650288,
+   "title": "Fix static failures on main (#52887)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e3706e51c0c38849adafa5ccda0ab618e2ca69d3",
+     "pr": 52768,
+     "hours_before": 1.5,
+     "title": "fix(airflowctl): Update cli_config.py (#52768)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d5c04a199717a7b2601203a8ea8d95aff1f267a5",
+   "group": "repair",
+   "pr": 58795,
+   "time": 1764308125,
+   "title": "Fix main failing on providers dependency bump (#58795)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "80cb4c69e38f5b27aa478733a40333caba62a5cd",
+     "pr": 58672,
+     "hours_before": 41.3,
+     "title": "feat: auto-inject OpenLineage parent info into TriggerDagRunOperator conf (#58672)"
+    },
+    {
+     "sha": "17873f558641346390ffd59eed68381fd3470db5",
+     "pr": 58715,
+     "hours_before": 43.0,
+     "title": "Fix task-sdk-integration-tests not running when only test files change (#58715)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "62a0eb71731edbe5fd41aa7b85d764e65826ee84",
+   "group": "repair",
+   "pr": 56906,
+   "time": 1761073559,
+   "title": "Fix MyPy type error in workloads.py for SQLAlchemy 2 compatibility (#56906)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e8194f12e8ea339ba8c9edc284467db57e516972",
+     "pr": 54796,
+     "hours_before": 14.7,
+     "title": "Introduce generic Callbacks to support running callbacks on executors (#54796)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "208eab43bc86e193e3bed55d0e9b3232a45ad951",
+   "group": "repair",
+   "pr": 63769,
+   "time": 1773776585,
+   "title": "Fix registry incremental build processing all providers (#63769)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aade25537b2431ce2dffb7f72d65ad9acd161595",
+     "pr": 63767,
+     "hours_before": 19.2,
+     "title": "Fix registry build failure when logos directory is empty (#63767)"
+    },
+    {
+     "sha": "51f8620be2aa1a435540e1b3d4dac516f8a31ae0",
+     "pr": 63766,
+     "hours_before": 20.0,
+     "title": "Fix registry workflow failures due to workspace dependency resolution (#63766)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8e5755bd5b16ac606f1d46f3d38d5645b71f1579",
+   "group": "repair",
+   "pr": 56702,
+   "time": 1760619749,
+   "title": "Fix Databricks provider import error without fab provider (#56702)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5fae3d5afb71e405eb7ea136333936e55bc9b994",
+     "pr": 56679,
+     "hours_before": 17.1,
+     "title": "Remove `pytest.importorskip(\"flask_appbuilder\")` from tests (#56679)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "85a06653155b126c30d80500ed96d9270c1eeb6a",
+   "group": "repair",
+   "pr": 52331,
+   "time": 1751023024,
+   "title": "Attempt2: Fix mypy in gcp generative_model (#52331)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd2bcacdc9fad8d0a48594a14cb2e4711e97ad62",
+     "pr": 52321,
+     "hours_before": 4.2,
+     "title": "Fix mypy errors in GCP `generative_model` (#52321)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fdabc9fa6372140f127c3c868cda6cb73022d535",
+   "group": "repair",
+   "pr": 53431,
+   "time": 1752914544,
+   "title": "Fix unreachable code mypy warnings in standard provider (#53431)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fc5410c27d9c5979d46b1c0d13a364096bbc00ab",
+     "pr": 53455,
+     "hours_before": 38.2,
+     "title": "Fix sensor skipping in Airflow 3.x branching operators (#53455)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0a02ded3e67ee5ef3f8f3ccc7554d08e4150aa2c",
+   "group": "repair",
+   "pr": 55719,
+   "time": 1758044690,
+   "title": "Fix dag import error modal pagination (#55719)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bfc0f8940461eae3b85196e82818c6b9d4bbe376",
+     "pr": 55525,
+     "hours_before": 7.7,
+     "title": "Add HITLDetail.created_at (#55525)"
+    },
+    {
+     "sha": "a9eecaf47305dc2ce87e83bc246039644a53b3e3",
+     "pr": 55603,
+     "hours_before": 20.2,
+     "title": "refactor(hitl): make hitl under task instance (#55603)"
+    },
+    {
+     "sha": "62fbe0178a1361b84c931451783c7a68ac578058",
+     "pr": 55614,
+     "hours_before": 22.5,
+     "title": "Add map_index filter to TaskInstance API queries (#55614)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "0d527b7226584bedd6ccb6785d9511ef366e4af5",
+   "group": "repair",
+   "pr": 75551,
+   "time": 1793005846,
+   "title": "Fix Go SDK build on 32-bit targets (#75551)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "365692aac59614c5a8ecf4cade0ff7ded365199c",
+     "pr": 75625,
+     "hours_before": 10.7,
+     "title": "Run the database test jobs on RunsOn with docker in RAM (#75625)"
+    },
+    {
+     "sha": "47296ef589226ec436543b0f8b56c2e5079ec54a",
+     "pr": 75621,
+     "hours_before": 13.0,
+     "title": "Run only the component's tests on chart and airflow-ctl release branches (#75621)"
+    },
+    {
+     "sha": "4386cb1f89e67c4d58a87a5e6965cf53ad58dfe3",
+     "pr": 75615,
+     "hours_before": 14.9,
+     "title": "Report EC2 Spot interruptions on pull requests and keep them out of Slack (#75615)"
+    },
+    {
+     "sha": "757898c95e52d52fe357e091de99a3c3b4bca79f",
+     "pr": 75612,
+     "hours_before": 15.1,
+     "title": "Check newsfragment PR numbers in static checks instead of a separate workflow (#75612)"
+    },
+    {
+     "sha": "b5bc253fc2d594ccedb7da6104f2b03d26485651",
+     "pr": 74889,
+     "hours_before": 24.4,
+     "title": "Run maintainer and canary CI on self-hosted RunsOn runners (#74889)"
+    },
+    {
+     "sha": "1b9a32b528300a545ca71daee3d161da1468347c",
+     "pr": 75578,
+     "hours_before": 35.5,
+     "title": "Do not fail CI passed for a cancelled duplicate CI run (#75578)"
+    },
+    {
+     "sha": "3ce8be439e84b9a905d7f39cf97b3cf67271e304",
+     "pr": 74819,
+     "hours_before": 37.8,
+     "title": "Add the fork CI gate to ci-amd.yml (#74819)"
+    },
+    {
+     "sha": "a5af91d2c52fb410a58eb6939ab83e44612afdfe",
+     "pr": 75142,
+     "hours_before": 44.9,
+     "title": "Enable auto-merge, gated on a dedicated CI passed check (#75142)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "91fbcbff93b00b73da64f5dfbb473470679475fc",
+   "group": "repair",
+   "pr": 75690,
+   "time": 1793092475,
+   "title": "Fix airflowctl config lint filters matching partial config names (#75690)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f0cea0e8ba9074b13a2ce155d83925600864589",
+     "pr": 72746,
+     "hours_before": 6.3,
+     "title": "Add task instance state store commands to airflowctl (#72746)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dd0ff5ad8d288401e261cb2e7fa2b971abc6f58e",
+   "group": "repair",
+   "pr": 64836,
+   "time": 1775576188,
+   "title": "Replace upgrade-check build failure with scheduled upgrade PR workflow (#64836)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c3d4905a155070350bd5e5b71fd8a0e63882c574",
+     "pr": 64804,
+     "hours_before": 19.5,
+     "title": "Run `uv lock --upgrade` locally in `breeze ci upgrade` instead of inside CI image (#64804)"
+    },
+    {
+     "sha": "c5e7d7bb673a93a3b7bf8af296823e11bac400fd",
+     "pr": 64782,
+     "hours_before": 19.8,
+     "title": "CI: Upgrade important CI environment (#64782)"
+    },
+    {
+     "sha": "b875c406e62fb7319f0a19f02435d0f54266a9d2",
+     "pr": 64777,
+     "hours_before": 23.1,
+     "title": "CI: Build CI image after Dockerfiles are updated in breeze ci upgrade (#64777)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "94e189618aba7df9cc619152a8988ab20c202ed0",
+   "group": "repair",
+   "pr": 62570,
+   "time": 1772222752,
+   "title": "Fix all build-system/requires including transitive dependencies (#62570)",
+   "files": 33,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "917abea0d2b2d219e4158fe4f31280378a36af4c",
+     "pr": 61926,
+     "hours_before": 6.7,
+     "title": "Suspend Apache Beam Provider due to grpcio limitation (#61926)"
+    },
+    {
+     "sha": "f64097f18c62851a27a8a7c43a7fa0daf5817565",
+     "pr": 62531,
+     "hours_before": 23.5,
+     "title": "CI: Upgrade important CI environment (#62531)"
+    },
+    {
+     "sha": "a1ddf31098a8388d392b338ed29e8925b0e77b69",
+     "pr": 62495,
+     "hours_before": 26.4,
+     "title": "Prepare documentation for next release of providers (2026-02-24) (#62495)"
+    },
+    {
+     "sha": "76679f66610f0d640e2cf6a1ae8ad708542286a2",
+     "pr": 62524,
+     "hours_before": 27.3,
+     "title": "Cap ``gunicorn`` below 25.1.0 to avoid API server startup deadlocks (#62524)"
+    },
+    {
+     "sha": "05a1c9c4e735baeb3b68af162737cc46d58d27d5",
+     "pr": 62503,
+     "hours_before": 36.2,
+     "title": "Temporarily pin virtualenv to resolve build issues (#62503)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "1724107d5608bf921af8120272001adb7b921ba5",
+   "group": "repair",
+   "pr": 70015,
+   "time": 1784411651,
+   "title": "Fix CI integration tests gated by the wrong platform (#70015)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "40871d0fae2ea0838bce6ed72ec6f34958412229",
+     "pr": 70040,
+     "hours_before": 0.0,
+     "title": "Bump the github-actions-updates group across 1 directory with 9 updates (#70040)"
+    },
+    {
+     "sha": "8037e9ae30de7a138f24f652251ea25b6e4e4719",
+     "pr": 70022,
+     "hours_before": 30.0,
+     "title": "Skip ts-sdk supervisor schema check for doc-only changes (#70022)"
+    },
+    {
+     "sha": "4f5e4b9843710b17990cbdc6aea7704525d669f7",
+     "pr": 70021,
+     "hours_before": 30.4,
+     "title": "Skip Go SDK CI jobs for doc-only changes under go-sdk/ (#70021)"
+    },
+    {
+     "sha": "d9dcc1162998675a449b8c42986e79451add875d",
+     "pr": 69861,
+     "hours_before": 43.3,
+     "title": "Fix documented Breeze selective checks command (#69861)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "1a3162c9af21c5cbd31b72a498f296915abad191",
+   "group": "repair",
+   "pr": 63403,
+   "time": 1773285631,
+   "title": "Fix CI regression of \"Improve OpenAI provider metadata\" (#63403)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e5aea498b62065618dc3f5cf7aa82ce1f8d02d6d",
+     "pr": 61054,
+     "hours_before": 2.4,
+     "title": "Improve OpenAI provider metadata and documentation (#61054)"
+    },
+    {
+     "sha": "93a46e5002af4afd6499eabb65f8c25033394c3d",
+     "pr": 62669,
+     "hours_before": 16.5,
+     "title": "Migrate OpenAI connection UI metadata to YAML (#62669)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e85b61dd40ef6a1a16fd9260aff4fe6f228be6e8",
+   "group": "repair",
+   "pr": 48703,
+   "time": 1743615052,
+   "title": "Fix the exclusion of mypy after refactoring (#48703)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d4473555c0e7022e073489b7163d49102881a1a6",
+     "pr": 48223,
+     "hours_before": 6.3,
+     "title": "Simplify tooling by switching completely to uv (#48223)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9775ae0b72c1cff08992c8d4e7da986e8f20b59e",
+   "group": "repair",
+   "pr": 57930,
+   "time": 1762408635,
+   "title": "Bump prek, zizmor, go to fix the CI (#57930)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c3669c04dc784057c52a898ea66166e7e56cf2fc",
+     "pr": 57901,
+     "hours_before": 6.2,
+     "title": "Improve preparation and verification of source tarballs (#57901)"
+    },
+    {
+     "sha": "bb4f04124aebd910ba5de3182634ce6bc6c4a076",
+     "pr": 57857,
+     "hours_before": 7.2,
+     "title": "Fix pin-versions prek hook and upgrade hooks (#57857)"
+    },
+    {
+     "sha": "e67b21159c3ef3f373c6dda3f8f11594f04d43c2",
+     "pr": 57851,
+     "hours_before": 19.4,
+     "title": "Synchronize default versions in all split .pre-commit-config.yaml (#57851)"
+    },
+    {
+     "sha": "b718f790e0dc705fb94f30160f07497658cf0d8a",
+     "pr": 57796,
+     "hours_before": 37.4,
+     "title": "Fix release process for providers after adding -source.tar.gz (#57796)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "b81f7c2bc8c1ecc62183fa84962442906b87ddf8",
+   "group": "repair",
+   "pr": 57772,
+   "time": 1762198440,
+   "title": "Fix mypy static errors in main (task SDK and devel-common) (#57772)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6d75a7f8d1cebb7d733305db535992124f6e25a5",
+     "pr": 57737,
+     "hours_before": 2.1,
+     "title": "Convert distributions list parameter into space separated one (#57737)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b54700e7b75470f98ff963d6314ba21536f24360",
+   "group": "repair",
+   "pr": 58713,
+   "time": 1764150146,
+   "title": "Update zizmor-pre-commit hook revision to fix CI upgrade checks (#58713)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6d36d7b4ff787f3071bcd86a36e6116fd1116a63",
+     "pr": 58696,
+     "hours_before": 8.9,
+     "title": "CI: Upgrade important CI environment (#58696)"
+    },
+    {
+     "sha": "60034e10cab135cfbec660f7406d848762389ebd",
+     "pr": 58637,
+     "hours_before": 34.1,
+     "title": "Convert `check_translation_completeness.py` into breeze command (#58637)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1a8d872c6d576736539e9b6f0b7fb786388ed1df",
+   "group": "repair",
+   "pr": 57317,
+   "time": 1761571646,
+   "title": "Fix MyPy type errors in /api_fastapi/core_api/routes/public/ for Sqlalchemy 2 migration (#57317)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e4e74dd97932318b819b7965879a687a946f07b5",
+     "pr": 57337,
+     "hours_before": 2.9,
+     "title": "Update release documentation for airflowctl and tarballs (#57337)"
+    },
+    {
+     "sha": "d75e91340d38df76018285d62ab3c1d648070853",
+     "pr": 57259,
+     "hours_before": 40.7,
+     "title": "Disable some integration tests for ARM (#57259)"
+    },
+    {
+     "sha": "4f3cf811c1759a7692ba5193272e971e9f506786",
+     "pr": 57254,
+     "hours_before": 42.6,
+     "title": "Fix runner type assignment in selective checks (#57254)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "ea4e05b3d84c3833adc5580232691e8c67ad13d2",
+   "group": "repair",
+   "pr": 58644,
+   "time": 1764020712,
+   "title": "Fix mypy errors in providers (#58644)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "37981a0a8a55613cf07205e3539fb596473ef42f",
+     "pr": 58634,
+     "hours_before": 2.1,
+     "title": "Bump webpack from 5.102.1 to 5.103.0 in /providers/fab/src/airflow/providers/fab/www in the fab-ui-package-updates group across 1 directory (#58634)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b55fca0330f52b456a4ee2a3856d5ef7ef8bfc62",
+   "group": "repair",
+   "pr": 57095,
+   "time": 1761228370,
+   "title": "Fix mypy type errors in collection.py (#57095)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d7b440bf4318454a1d7472f77c3b29d9576e0983",
+     "pr": 56941,
+     "hours_before": 41.5,
+     "title": "SQLA2: fix mypy issue with getting the dialect name (#56941)"
+    },
+    {
+     "sha": "82d2aff08f24ee999de7b49380d5fa6890151191",
+     "pr": 56843,
+     "hours_before": 47.5,
+     "title": "fix mypy type errors in dag_processing  for sqlalchemy 2 upgrade (#56843)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a77625dfcc271210ccb7c9a838a72e4734287769",
+   "group": "repair",
+   "pr": 59863,
+   "time": 1766921740,
+   "title": "Fix mypy violations in test_taskinstance.py (#59863)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "27af41fe2a16d256e8f1d03cc9f9f8fb1fb568a2",
+     "pr": 59837,
+     "hours_before": 28.9,
+     "title": "Refactor models tests to use SQLA2 (#59837)"
+    },
+    {
+     "sha": "e9c2a6f576159241b8022f42027fbfe49421d734",
+     "pr": 59828,
+     "hours_before": 37.8,
+     "title": "Revert \"Remove PriorityWeightStrategy reference in SDK\" (#59828)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f932eac81f3cab986b43badafea71a336e2fced4",
+   "group": "repair",
+   "pr": 55986,
+   "time": 1758631313,
+   "title": "Regenerate the rest API spec to fix CI (#55986)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3dd7a271b2ff0aa943e05b814d974773c4636d11",
+     "pr": 55931,
+     "hours_before": 41.4,
+     "title": "build(open-api): regnerate open api spec (#55931)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "801f0316a8a35154dd391a2cd6cd44c2314e75dc",
+   "group": "repair",
+   "pr": 58167,
+   "time": 1762807041,
+   "title": "fix mypy errors in scheduler_job_runner.py (#58167)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4d596bcd08b3b9e04e853d6c212ba8d79e1f29fb",
+     "pr": 57700,
+     "hours_before": 23.0,
+     "title": "Enable ruff PLW2101,PLW2901,PLW3301 rule (#57700)"
+    },
+    {
+     "sha": "ac96487925ade4ea23dd2ef7fedf0e142b446b6b",
+     "pr": 52815,
+     "hours_before": 24.0,
+     "title": "Add `executor.running_dags` gauge to expose count of running DAGs (#12368) (#52815)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1a654344f03a98e64ae835686d24cbfad58de48a",
+   "group": "repair",
+   "pr": 56974,
+   "time": 1761074186,
+   "title": "Fix main. Fix `test_athena_sql.py` (#56974)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6802605ee8db4d6fe1efebed6b87a4664e3bcec2",
+     "pr": 56751,
+     "hours_before": 12.4,
+     "title": "Fix mypy errors for sqla2 in aws hooks (#56751)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cc2bb0d93ae4f54f0223a46245a16eba339c9b55",
+   "group": "repair",
+   "pr": 49825,
+   "time": 1745680362,
+   "title": "Fix broken main - upgrade tool versions (#49825)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c6a2b8eb9b5a117d5baefbf932d5aea092b1afbe",
+     "pr": 49799,
+     "hours_before": 1.8,
+     "title": "Replace chicken-egg providers with automated use of unreleased packages (#49799)"
+    },
+    {
+     "sha": "f65a11bab41887d008aeaada1108ee2cb7d4bc79",
+     "pr": 49806,
+     "hours_before": 9.1,
+     "title": "Prevalidate presence of precommit cache tarball instead of hard failing (#49806)"
+    },
+    {
+     "sha": "79e98dcd257a299627634943ecf7e7295a2637b7",
+     "pr": 49590,
+     "hours_before": 46.7,
+     "title": "Bump Task SDK to `1.1.0` (#49590)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "0f1ba974f9769f9e78328cc5693306b7420f8a90",
+   "group": "repair",
+   "pr": 57090,
+   "time": 1761229151,
+   "title": "Fix: Fix MyPy type errors in manager.py (#57090)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d7b440bf4318454a1d7472f77c3b29d9576e0983",
+     "pr": 56941,
+     "hours_before": 41.7,
+     "title": "SQLA2: fix mypy issue with getting the dialect name (#56941)"
+    },
+    {
+     "sha": "82d2aff08f24ee999de7b49380d5fa6890151191",
+     "pr": 56843,
+     "hours_before": 47.7,
+     "title": "fix mypy type errors in dag_processing  for sqlalchemy 2 upgrade (#56843)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0484dd7f755777380eeaf49b980189307d44eea6",
+   "group": "repair",
+   "pr": 77698,
+   "time": 1795800806,
+   "title": "Fix scheduler query count test failing on main (#77698)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aa34596bab41aa10af66281568e718d5ccaacc98",
+     "pr": 77545,
+     "hours_before": 3.0,
+     "title": "Speed up the scheduler selection query when many tasks are waiting (#77545)"
+    },
+    {
+     "sha": "c582d67846a1db04a2c14ec635dab7942ef9385d",
+     "pr": 77550,
+     "hours_before": 3.0,
+     "title": "Reset orphaned task instances in bulk to shorten scheduler stalls (#77550)"
+    },
+    {
+     "sha": "f99c69c8adf99e153b7bb226715a1f29feebee64",
+     "pr": 77546,
+     "hours_before": 3.0,
+     "title": "Build task workloads after releasing the scheduler critical section (#77546)"
+    },
+    {
+     "sha": "48a1bca8f2e6665873f6f04146be5e15a075eddb",
+     "pr": 69849,
+     "hours_before": 7.6,
+     "title": "Reduce scheduler memory for asset-triggered Dag runs (#69849)"
+    },
+    {
+     "sha": "7d9f803ea4b23991b4ee471ac735b8156b2d44ce",
+     "pr": 76737,
+     "hours_before": 28.6,
+     "title": "Emit per-task StatsD names for the `ti.awaiting_input` gauge (#76737)"
+    },
+    {
+     "sha": "1974010722dd64c2fdf6b0f29d9ac17c551bf781",
+     "pr": 76410,
+     "hours_before": 42.2,
+     "title": "Add scaffolding for per-executor health reporting (#76410)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "32b0040cd23b477972375edd4150aa1d6661a79f",
+   "group": "repair",
+   "pr": 65947,
+   "time": 1777292792,
+   "title": "Fix CI 'Argument list too long' on Cleanup repo for big PRs (#65947)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5433a292f81a9030b669a01c1801711f03e2083e",
+     "pr": 65629,
+     "hours_before": 41.1,
+     "title": "Standardize git remote naming on upstream/origin across docs and tooling (#65629)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bf2846be4417b7b6a84e16985ef49abd3f4de4b1",
+   "group": "repair",
+   "pr": 49610,
+   "time": 1745405998,
+   "title": "Fixing upgrade checks on main (#49610)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0c30c6e9885a48558a1aa87c73ab12097f758fda",
+     "pr": 49452,
+     "hours_before": 14.5,
+     "title": "Ensure sqlalchemy[asyncio] extra is in core deps (#49452)"
+    },
+    {
+     "sha": "7bd0f8324cfd8a9f5eb60af659b87c52cea3dad8",
+     "pr": 49562,
+     "hours_before": 17.3,
+     "title": "Add backwards compatibility provider tests for Airflow 3.0.0 (#49562)"
+    },
+    {
+     "sha": "c14bc9b4d9e8e1a56874fd553844e723fc395bc8",
+     "pr": 49119,
+     "hours_before": 20.0,
+     "title": "Bump Airflow to `3.1.0.dev0` (#49119)"
+    },
+    {
+     "sha": "04a7631b5f4fe46e5936a99b13a36bea977f3cdf",
+     "pr": 49501,
+     "hours_before": 20.7,
+     "title": "Get rid of chicken-egg-providers AFTER we release Airflow 3.0.0 (#49501)"
+    },
+    {
+     "sha": "6a970574cdf03dd4d646d8f46c4b0012719163a0",
+     "pr": 49537,
+     "hours_before": 26.5,
+     "title": "Remove `gitpython` as a core dependency (#49537)"
+    },
+    {
+     "sha": "689608d7423cebf7c72d0e0c0081eceeeac51b3a",
+     "pr": 48914,
+     "hours_before": 44.5,
+     "title": "Add airflowctl codegen (#48914)"
+    },
+    {
+     "sha": "ee7df05c89a82978814e077e7625967be0a19071",
+     "pr": 49443,
+     "hours_before": 45.3,
+     "title": "Breeze release_management_commands use already passed init_file_path (#49443)"
+    },
+    {
+     "sha": "42dd349d4e4099ca71008ed33eb4de647817279a",
+     "pr": 49484,
+     "hours_before": 47.1,
+     "title": "Add aarch64 -> arm64 platform normalization in breeze (#49484)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "c66d54075b93b9e538d12bc4f536ec96c0e5fafb",
+   "group": "repair",
+   "pr": 65211,
+   "time": 1776173258,
+   "title": "Fix scheduled CI upgrade job: extract versions from uv.lock + Slack alerts (#65211)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "048e9a191b4a6625bb4bbad23fad537b256f4062",
+     "pr": 65118,
+     "hours_before": 20.8,
+     "title": "Run release calendar verification on its own schedule (#65118)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e62e5942a41717c75f19b42bdb87c82be1e618e2",
+   "group": "repair",
+   "pr": 57465,
+   "time": 1761835264,
+   "title": "Fix MyPy type errors in api_fastapi/execution_api/ for Sqlalchemy 2 migration (#57465)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a88cb7c731f4ee368b38a3c59cbee443e6035d0",
+     "pr": 57468,
+     "hours_before": 11.3,
+     "title": "Remove useless updated_state in ti_update_state (#57468)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "555ca215ae5c07dd1430da52083c4a3abb1370cc",
+   "group": "repair",
+   "pr": 53246,
+   "time": 1752346742,
+   "title": "Fix mypy cmd (#53246)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1d7e0aed6ca9f2603d1e9e8d3de2d9b8759d6823",
+     "pr": 53240,
+     "hours_before": 0.2,
+     "title": "Update mypy script with --warn-unused-ignores (#53240)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e2df9ef0597ded3f899f7cfb2e4a286e62fff5bd",
+   "group": "repair",
+   "pr": 55060,
+   "time": 1756463931,
+   "title": "Fix mypy error for salesforce to_json (#55060)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bf4e4a923b818592a87f30139476fd0b07141743",
+     "pr": 55056,
+     "hours_before": 2.4,
+     "title": "Use 'orient' kwarg in SalesforceHook (#55056)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "699171a6d455cfd66ecc81fd5638129d06317826",
+   "group": "repair",
+   "pr": 46446,
+   "time": 1738735036,
+   "title": "Limiting retryhttp to not use 1.3.0 to fix CI mypy checks (#46446)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b90b3938c66947c9e98c78693cb9bef7689478ef",
+     "pr": 46416,
+     "hours_before": 13.0,
+     "title": "[EDGE] worker remembers maintenance on restart (#46416)"
+    },
+    {
+     "sha": "2fa86c36ae4d8a42dccda40ca16f8dbebdee5836",
+     "pr": 46431,
+     "hours_before": 13.3,
+     "title": "Bump psycopg2 to 2.9.9 to possibly avoid crash on Python 3.12 (#46431)"
+    },
+    {
+     "sha": "f0135276f1c9b94d0c8e3fc8d56f82c42124cc46",
+     "pr": 45958,
+     "hours_before": 43.5,
+     "title": "[EDGE]Enable edge worker maintenance mode (#45958)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9a85faa9c55b907bd105ee41567bb7d55dab9f31",
+   "group": "repair",
+   "pr": 71118,
+   "time": 1785908639,
+   "title": "Fix provider distribution builds failing with flit 4 (#71118)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f69c195aa7a0a16605b40365bd218f935258e669",
+     "pr": 71139,
+     "hours_before": 0.1,
+     "title": "Bump cryptography (#71139)"
+    },
+    {
+     "sha": "5f77c84133f3a12be91e4f15ad3d12e3d846f679",
+     "pr": 71100,
+     "hours_before": 1.4,
+     "title": "Revert \"Limit pandas to < 3 for DataFrame XComs (#70791)\" (#71100)"
+    },
+    {
+     "sha": "381339d5e7f5f92bc751c934fdfce0e4411b5f26",
+     "pr": 71039,
+     "hours_before": 27.1,
+     "title": "Record the relaxed types-paramiko bound in uv.lock (#71039)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "2193be2a5e53760ae00d1b85c825087e995f8eb1",
+   "group": "repair",
+   "pr": 45917,
+   "time": 1737565276,
+   "title": "Fix failures on main related to DagRun validation (#45917)",
+   "files": 26,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0e7c63990121082138df28a550b7dffacf28af53",
+     "pr": 45834,
+     "hours_before": 9.5,
+     "title": "Use Task SDK's Context dict in `models/taskinstance.py` (#45834)"
+    },
+    {
+     "sha": "d1b2a4465387e9414e6c15f8df85591136a7784b",
+     "pr": 45627,
+     "hours_before": 29.9,
+     "title": "Start porting mapped task to SDK (#45627)"
+    },
+    {
+     "sha": "41b151e7dde473ec445f9f78fb4b8db826c368fc",
+     "pr": 45813,
+     "hours_before": 35.3,
+     "title": "AIP-72: Get Previous Successful Dag Run in Task Context (#45813)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "d8a97a3082425bfc626776306ef7149567d5f9fc",
+   "group": "repair",
+   "pr": 57279,
+   "time": 1761583473,
+   "title": "SQLA2: fix mypy violations related to taskinstance (#57279)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5c3e0066aa6a85bd4c9695e1b9e6b5b4af9eb6f8",
+     "pr": 57277,
+     "hours_before": 3.0,
+     "title": "Fix MyPy type errors /api_fastapi/execution_api/,/airflow/jobs/, /airflow/models/ in Sqlalchemy 2 migration (#57277)"
+    },
+    {
+     "sha": "8a03e5052613867eb8f79b992da8379325000cbf",
+     "pr": 57248,
+     "hours_before": 3.2,
+     "title": "SQLA2: fix mypy violations in common/parameters.py (#57248)"
+    },
+    {
+     "sha": "1a8d872c6d576736539e9b6f0b7fb786388ed1df",
+     "pr": 57317,
+     "hours_before": 3.3,
+     "title": "Fix MyPy type errors in /api_fastapi/core_api/routes/public/ for Sqlalchemy 2 migration (#57317)"
+    },
+    {
+     "sha": "5a5dc4f160dda69a63c65b328dc4eee2352a3c55",
+     "pr": 57208,
+     "hours_before": 25.9,
+     "title": "Display custom labels for mapped tasks during execution (#57208)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "88e5c356eaa13047ab04dd04a73c394ddc9aca00",
+   "group": "repair",
+   "pr": 76272,
+   "time": 1793646275,
+   "title": "Fix layout of CI diagram for clarity and consistency (#76272)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1d5644d9de225b9205bc5b5308ac273dfb941f2d",
+     "pr": 76136,
+     "hours_before": 3.3,
+     "title": "Check that the fork's GitHub Actions can run in breeze ci audit (#76136)"
+    },
+    {
+     "sha": "4c110e645d02d12afbe5177a97008485ae157f9c",
+     "pr": 76289,
+     "hours_before": 3.3,
+     "title": "Stop labelling fork CI PRs that change CI files for workflow approval (#76289)"
+    },
+    {
+     "sha": "a5ab822160c2f04b04fc8563fd991ce9f668c246",
+     "pr": 76243,
+     "hours_before": 22.8,
+     "title": "Skip scheduled workflows in forks that enable Actions (#76243)"
+    },
+    {
+     "sha": "cf4525db1215fb8f32f0c0ca917fdd24c26eae07",
+     "pr": 76226,
+     "hours_before": 28.1,
+     "title": "Report CI run started for release branches that do not run ci-amd.yml (#76226)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "3a4fa6108c33c2bde3a79d0c3a72c3d01e09c13a",
+   "group": "repair",
+   "pr": 48666,
+   "time": 1743592036,
+   "title": "Disallowing types-protobuf 5.29.1.20250402 for google to fix mypy (#48666)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dce4ab474bf60882d75115433a42c6aa0a1858eb",
+     "pr": 47736,
+     "hours_before": 19.0,
+     "title": "feat: Send separate OpenLineage event for each Snowflake query_id (#47736)"
+    },
+    {
+     "sha": "836f8699d90f46383092773df225224d23a2d858",
+     "pr": 43777,
+     "hours_before": 19.2,
+     "title": "Update min version of Celery library to 5.5.0 (#43777)"
+    },
+    {
+     "sha": "db436a1673479d59e5c2386b1e2f954a88658ab7",
+     "pr": 48604,
+     "hours_before": 30.6,
+     "title": "Exclude 2.3.3 of pymssql (#48604)"
+    },
+    {
+     "sha": "71558c7fee448227ccb12a70f0177b2622f0bc2a",
+     "pr": 47564,
+     "hours_before": 37.6,
+     "title": "add OpenLineage configuration injection to LivyOperator (#47564)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "e3baba0c44658306811f26e1f6501451ed52e5ce",
+   "group": "repair",
+   "pr": 46242,
+   "time": 1738185764,
+   "title": "Limit `google-cloud-aiplatform` to fix issues in CI (#46242)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6bfa5d489e7c39ac9af4903b194f6fb8ca6be5d9",
+     "pr": 46220,
+     "hours_before": 18.7,
+     "title": "Fix pymongo generated dependencies not updated in pymongo fix (#46220)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6497fa546cf0a6a150222b1b695500611d62d8b1",
+   "group": "repair",
+   "pr": 65189,
+   "time": 1776160593,
+   "title": "Fix registry CI by upgrading pnpm from v9 to v10 (#65189)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fa7184544187794bc3b1de65b5332a03c9ba2598",
+     "pr": 65021,
+     "hours_before": 33.3,
+     "title": "Bump aws-actions/configure-aws-credentials (#65021)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "84c5579fc9edf4b5295581af428e98ae2c63d2b4",
+   "group": "repair",
+   "pr": 48012,
+   "time": 1742481383,
+   "title": "fix: compat test test_provider_not_installed failing on main (#48012)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4174bc7d39fb336c329d887878ac327d4e283f6d",
+     "pr": 47909,
+     "hours_before": 2.4,
+     "title": "feat: Add helper for any provider version check (#47909)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bf1c2da039a59dc378df7350c25183d37edd5a9e",
+   "group": "repair",
+   "pr": 57761,
+   "time": 1762202938,
+   "title": "Fix mypy static errors in fab provider (#57761)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7fe172dc4272397ffba09aafbcc42248c5d75618",
+     "pr": 57578,
+     "hours_before": 2.8,
+     "title": "Fix Fab auth manager with `securecookie` as session backend (#57578)"
+    },
+    {
+     "sha": "83730d158ea6e0fed8831442a5412d94e4a22f4c",
+     "pr": 57755,
+     "hours_before": 4.0,
+     "title": "Fix mypy static errors in main (#57755)"
+    },
+    {
+     "sha": "85e4c1aa65e03f09906dbf6ca9a602dcd572d4cb",
+     "pr": 57411,
+     "hours_before": 6.2,
+     "title": "Migrate FAB GET /roles to FastAPI (#57411)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1e7639dbbab7ad061377bf25f51cfe872ecfe1b2",
+   "group": "repair",
+   "pr": 57050,
+   "time": 1761131504,
+   "title": "Fix main static checks (#57050)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c2c81525c05639087b946b23f7514752997c4e7d",
+     "pr": 56975,
+     "hours_before": 1.4,
+     "title": "Update readme docs for Go SDK (#56975)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "33363d541851f3017ee96f94ceb328d684ed8360",
+   "group": "repair",
+   "pr": 67861,
+   "time": 1780346958,
+   "title": "fix test in main (#67861)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8607e9465b64e213855f3f9f4a9351e06914f975",
+     "pr": 67679,
+     "hours_before": 3.4,
+     "title": "Fix edge executor to support handling execute callback workload (#67679)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9dab57a505e5515dc1f936d9b027b4e3d22023a4",
+   "group": "repair",
+   "pr": 50644,
+   "time": 1747308258,
+   "title": "Upgrading `setuptools` to `80.7.1` to fix CI checks on main (#50644)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "570e0b9eceef21c061277163c409adba81b9033a",
+     "pr": 50630,
+     "hours_before": 7.6,
+     "title": "Upgrade to latest versions of installers and pre-commit (#50630)"
+    },
+    {
+     "sha": "656c170da664555bfe2beeb9a4e804ec6746a866",
+     "pr": 50511,
+     "hours_before": 47.0,
+     "title": "Update docs with 3.0.1 release (#50511)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6c853ff385de3ebcb24ce8d3ccd627a2e4a9a484",
+   "group": "repair",
+   "pr": 58545,
+   "time": 1763696125,
+   "title": "Fix UI build error (#58545)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "554c18569455417a8d389edb571030a2ccd104d7",
+     "pr": 56351,
+     "hours_before": 7.2,
+     "title": "Checkbox before clear task confirmation to prevent rerun of tasks in 'Running' states. (#56351)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "37b7125811936dc5ff08b3f044583db4eacfb787",
+   "group": "repair",
+   "pr": 57405,
+   "time": 1761744369,
+   "title": "Fix MyPy type errors in airflow_core models, ti_deps, airflow/api/common/ for Sqlalchemy 2 migration (#57405)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "706bd12a9ff4cf743ef2fd4015f69b8cea38e5e5",
+     "pr": 57271,
+     "hours_before": 47.9,
+     "title": "Fix MyPy type errors in mark_tasks.py for Sqlalchemy 2 migration (#57271)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "03c24946e6f4a157c59673c005b44abd6719a55a",
+   "group": "repair",
+   "pr": 45280,
+   "time": 1735549553,
+   "title": "Fixing CI static checks due to #45278 (#45280)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e2c754396ad0fe7e9fe9fb25959e7ec2b6a06030",
+     "pr": 45278,
+     "hours_before": 1.0,
+     "title": "Re-enable cache for scheduiled builds (#45278)"
+    },
+    {
+     "sha": "9a4d14ca5b5a949615396a43cb15dffbbc428ff7",
+     "pr": 45266,
+     "hours_before": 11.1,
+     "title": "Simplify caching mechanisms for CI and PROD images (#45266)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "11ec899d977b376eb8cf9e5568e2d80b0254ae0e",
+   "group": "repair",
+   "pr": 48073,
+   "time": 1742581065,
+   "title": "Fixing upgrade checks on main (#48073)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "243fe86d4b3e59bb12977b3e36ca3f2ed27ca0f8",
+     "pr": 47798,
+     "hours_before": 4.9,
+     "title": "Move airflow sources to airflow-core package (#47798)"
+    },
+    {
+     "sha": "118b4cdddfa8a32658bee34c0bb1f6a325933e88",
+     "pr": 47982,
+     "hours_before": 9.7,
+     "title": "Refactor container image to persist msodbcsql18 eula acceptance (#47982)"
+    },
+    {
+     "sha": "99fd0b22c6bace92c75b5f4e07de7bdb29149cb7",
+     "pr": 47998,
+     "hours_before": 23.7,
+     "title": "Rename Breeze variables.env file to environment_variables.env (#47998)"
+    },
+    {
+     "sha": "8242ba5dc09b0371cb885c5d32bdf096f14c0c60",
+     "pr": 47691,
+     "hours_before": 29.0,
+     "title": "Set simple auth manager as default (#47691)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "5c3e0066aa6a85bd4c9695e1b9e6b5b4af9eb6f8",
+   "group": "repair",
+   "pr": 57277,
+   "time": 1761572573,
+   "title": "Fix MyPy type errors /api_fastapi/execution_api/,/airflow/jobs/, /airflow/models/ in Sqlalchemy 2 migration (#57277)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5a5dc4f160dda69a63c65b328dc4eee2352a3c55",
+     "pr": 57208,
+     "hours_before": 22.9,
+     "title": "Display custom labels for mapped tasks during execution (#57208)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "31b0dfef865e58846e7160d1e07f3361dc6db214",
+   "group": "repair",
+   "pr": 76440,
+   "time": 1793801123,
+   "title": "Fix docs build on Task SDK task handler page ref (#76440)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "76f290f3f8092b31dda05f419c7c24f156263091",
+     "pr": 75405,
+     "hours_before": 4.2,
+     "title": "Implement Python task handler and support it in YAML Dags (#75405)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "79f8cb6fc815699418f1c15210ac7a12fb9634d4",
+   "group": "repair",
+   "pr": 60007,
+   "time": 1767235446,
+   "title": "Fix Airflowctl integration tests broken on main (#60007)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "030ae0a85036f3063c93635b6f47e9f9b9592a63",
+     "pr": 59850,
+     "hours_before": 28.7,
+     "title": "Remove all export functionality from airflowctl (#59850)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f0953fb1b1b4e204bbdc3f3c9b7381e406ef3466",
+   "group": "repair",
+   "pr": 69628,
+   "time": 1783566738,
+   "title": "Fix more Java SDK build edge cases (#69628)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "162952b3d3d5d3ec05492bf17c08f388256beb56",
+     "pr": 69582,
+     "hours_before": 14.3,
+     "title": "Fix Java SDK RC2 blockers: source packaging, jar LICENSE/NOTICE, BOM gap (#69582)"
+    },
+    {
+     "sha": "4e4c69aab798c3bbfea0671a3f8ffdc0b39e1870",
+     "pr": 69444,
+     "hours_before": 35.4,
+     "title": "Additional setup for Java SDK release (#69444)"
+    },
+    {
+     "sha": "9ec780dbc852f04a848c270589bf315911d098f1",
+     "pr": 69527,
+     "hours_before": 35.4,
+     "title": "Sync supervisor schema with remote source-of-truth (#69527)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9d2dc508cbaa54cf5f551415630d232afc950a0c",
+   "group": "repair",
+   "pr": 58351,
+   "time": 1763297314,
+   "title": "Fix Mypy errors in airflow-core for /api_fastapi/core_api/routes/ui/assets.py and airflow/models/variable.py (#58351)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d22505da575fe06b825e999ea03cde2291abf5b5",
+     "pr": 58258,
+     "hours_before": 46.0,
+     "title": "Remove SDK reference for NOTSET in Airflow Core (#58258)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cc9abce01b07f8b12cf4c58383300c4be10a35d3",
+   "group": "repair",
+   "pr": 64260,
+   "time": 1774541605,
+   "title": "Add explicit type annotations to k8s code to fix mypy (#64260)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fba15d6f04a13b4e9f53b2b7edb2811764fcc42a",
+     "pr": 64242,
+     "hours_before": 6.0,
+     "title": "fix(mypy): Pass parameters to Kubernetes methods conditionally (#64242)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f52c0f6685f1d9135807428c0dee9c9825ec03af",
+   "group": "repair",
+   "pr": 57190,
+   "time": 1761307912,
+   "title": "Bump zizmor version to 1.16.0 to fix CI (#57190)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "881c0a3cc6e8f76d76f54d47cb9db7182d798c93",
+     "pr": 57183,
+     "hours_before": 2.8,
+     "title": "Extract prek hooks for Common.Compat provider (#57183)"
+    },
+    {
+     "sha": "8ecca1dfbab934d2a988e1e27c5feca4ef3f24b6",
+     "pr": 57185,
+     "hours_before": 4.3,
+     "title": "Resolves the CI failure in the upgrade-important-versions hook. (#57185)"
+    },
+    {
+     "sha": "0af0661fb971c870259f97ea00a1b44fe5a28eb6",
+     "pr": 57182,
+     "hours_before": 6.4,
+     "title": "Extract prek hooks for Keycloak provider (#57182)"
+    },
+    {
+     "sha": "b2f78738f7f0a9f7341eb69247d7fbf95ae19312",
+     "pr": 57104,
+     "hours_before": 37.2,
+     "title": "Extract prek hooks for Edge provider (#57104)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "e911898cb20cc2df11d8734a62285ecc695b29aa",
+   "group": "repair",
+   "pr": 57476,
+   "time": 1761740029,
+   "title": "Fix pre-commit zizmor hook version update to fix CI upgrade check failure. (#57476)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a6d3e2d00639f95e619647329668f62a68b7f1f2",
+     "pr": 57310,
+     "hours_before": 14.5,
+     "title": "Feature/extract pre commit for airflow core (#57310)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c2144fdda3123d5e16353da9dc90a26fba7d6eaa",
+   "group": "repair",
+   "pr": 58325,
+   "time": 1763143127,
+   "title": "fix static checks in main (#58325)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cbf6328031f37dd0ef8219fb42f8eba2dd0ae22b",
+     "pr": 57710,
+     "hours_before": 2.8,
+     "title": "Display static asset metadata (extra) in Asset details page (#57710)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c6cdfc6ba56d849f86fb0fe2dcddf8edb8d0261f",
+   "group": "repair",
+   "pr": 52734,
+   "time": 1751484087,
+   "title": "Fix broken main on release commands constraints (#52734)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "906da03402954a0faec66c0c8e72bb031b73386e",
+     "pr": 52696,
+     "hours_before": 4.9,
+     "title": "Move costraint check to breeze (#52696)"
+    },
+    {
+     "sha": "ee67073239bdaee1bcd639791b895095333dbb81",
+     "pr": 52615,
+     "hours_before": 36.4,
+     "title": "Upgrade uv to 0.7.17 (#52615)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5248f0e81dc21267fbefe42da4fb511a6fdfa032",
+   "group": "repair",
+   "pr": 51388,
+   "time": 1749021498,
+   "title": "Remove go test parallelism to fix ci (#51388)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6b759e89a60353779904f1eb9a179d3adeb3140b",
+     "pr": 51314,
+     "hours_before": 1.9,
+     "title": "Adds Test Parallelization in go-sdk (#51314)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83730d158ea6e0fed8831442a5412d94e4a22f4c",
+   "group": "repair",
+   "pr": 57755,
+   "time": 1762188426,
+   "title": "Fix mypy static errors in main (#57755)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "85e4c1aa65e03f09906dbf6ca9a602dcd572d4cb",
+     "pr": 57411,
+     "hours_before": 2.2,
+     "title": "Migrate FAB GET /roles to FastAPI (#57411)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "463a7166f3c27f39d23a145a8baba402be7b7d38",
+   "group": "repair",
+   "pr": 51737,
+   "time": 1749933351,
+   "title": "rm test_serde_serialize_recursion_limit to fix ci (#51737)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f72d25aeb2be76f970b0e46a261eebdf66985d97",
+     "pr": 51419,
+     "hours_before": 5.2,
+     "title": "Improve code coverage for serialization (#51419)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "937be1dd985ccf1a8c68dbddba3bd7a8e771dfa9",
+   "group": "repair",
+   "pr": 61528,
+   "time": 1772002578,
+   "title": "fix: resolve connection master URL construction for various protocols in SparkSubmitHook (#61528)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8351e5ece013cfee7eb29f5bf10dfbedc3a99813",
+     "pr": 62435,
+     "hours_before": 0.5,
+     "title": "[main] Upgrade important CI environment (#62435)"
+    },
+    {
+     "sha": "9c05e5861cd13e981b86fdc175cbb06dc98d85ba",
+     "pr": 62442,
+     "hours_before": 4.2,
+     "title": "Add Copilot code review instructions for catching AI-slop PRs (#62442)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "19837ed7774a7f6503c808303bb710978085af29",
+   "group": "repair",
+   "pr": 67889,
+   "time": 1780402307,
+   "title": "Fix Task SDK docs build failing on coordinator and core doc references (#67889)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "34d9bd14205e1c01793df78f01876cd83d0eeb9c",
+     "pr": 67699,
+     "hours_before": 7.9,
+     "title": "Add preliminary coordinator and Java SDK documentation (#67699)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1f1cbec33eb8f59ab520818caf1ad68b763c5e7e",
+   "group": "repair",
+   "pr": 58950,
+   "time": 1764696777,
+   "title": "Fix remaining mypy issues in amazon provider (#58950)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c5e70a92210fbe97d755725a7a67fdfea0296c32",
+     "pr": 58923,
+     "hours_before": 7.6,
+     "title": "Fix mypy errors in sql_to_s3 due to pandas stub bump (#58923)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7f653e67153be1f23b1d4ae86c316340be634ac1",
+   "group": "repair",
+   "pr": 74402,
+   "time": 1791370040,
+   "title": "Fix UI lint erros failing static checks (#74402)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a25667d2fbd71649749859f1436e84422fa7f4ca",
+     "pr": 74289,
+     "hours_before": 13.6,
+     "title": "Remember the Dag runs limit across tab switches and visits (#74289)"
+    },
+    {
+     "sha": "4699c48b6d8dc6a16f3863551af463abd77bd23c",
+     "pr": 69619,
+     "hours_before": 14.5,
+     "title": "Show recent task states on the Dags list page (#69619)"
+    },
+    {
+     "sha": "65596fb5ae61314d31f40d7f24757315ceca95df",
+     "pr": 73488,
+     "hours_before": 35.1,
+     "title": "Bump the eslint group across 1 directory with 5 updates (#73488)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7d7991a2d8b4f172091e53e6cbac857f44db704a",
+   "group": "repair",
+   "pr": 55710,
+   "time": 1758012816,
+   "title": "Upgrade prek to fix `invalid option: --no-pager` on CI failure (#55710)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d8e2c8559282508435647999fccd58c22c9108d9",
+     "pr": 54615,
+     "hours_before": 40.5,
+     "title": "Separate GoLang precommit after prek supports monorepo setup (#54615)"
+    },
+    {
+     "sha": "d455c826593b8c3cca9d9a2c6c808df02590aa83",
+     "pr": 55646,
+     "hours_before": 43.0,
+     "title": "Upgrade important versions of dependencies (#55646)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e7538ec60db49fff3ed2b750236832489254330c",
+   "group": "repair",
+   "pr": 63672,
+   "time": 1773614224,
+   "title": "Add LLM code review mode, enhanced triage UX, and CI failure detection to auto-triage (#63672)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3af2538ef2d1ea0ac0a265703464d70b8d995f45",
+     "pr": 63493,
+     "hours_before": 2.2,
+     "title": "Add clickable links to PR numbers in auto-triage timing table (#63493)"
+    },
+    {
+     "sha": "7cea0b83accfa9e481f48886b7783ecf963026a0",
+     "pr": 63561,
+     "hours_before": 29.6,
+     "title": "Refactor: Replace get_console().print() with console_print() helper (#63561)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d947bc48f9e8c0799850ab8f437666f79d7c65c7",
+   "group": "repair",
+   "pr": 58270,
+   "time": 1763043274,
+   "title": "Fix main failing on cross-merged PR (#58270)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8d964f3158e54a4b94f4a07377d57a98c04349c9",
+     "pr": 53477,
+     "hours_before": 2.2,
+     "title": "Fix `KubernetesPodOperator` fails to delete pods with None value labels (#53477)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c6bf166b7036b8ebc21876381394eae0eb3f1944",
+   "group": "repair",
+   "pr": 47005,
+   "time": 1740381216,
+   "title": "Restricting moto 5.1.0 to fix ci (#47005)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0883f21f3d0db259a197c8b0815f9809a6eef23b",
+     "pr": 46984,
+     "hours_before": 46.7,
+     "title": "Bump min. `google-cloud-pubsub` ver. to v2.21.3 (#46984)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fddb55ce6190b0ffd668ddae7d60a5e52c0d50fe",
+   "group": "repair",
+   "pr": 58660,
+   "time": 1764082957,
+   "title": "Fix some mypy violations in `‎task-sdk/.../definitions/dag.py` (#58660)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6c0032fdb9f8faf1eedfe2f2edcf7ff4253821c3",
+     "pr": 57800,
+     "hours_before": 30.4,
+     "title": "Send executor integration info in workload (#57800)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "483a1f3a84171c66de53c1c89e6aa5e2831a440b",
+   "group": "repair",
+   "pr": 50748,
+   "time": 1747573113,
+   "title": "Update chart dependencies to fix CI on main (#50748)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "baf5faec690b09703c38e5b05b459058c2914a83",
+     "pr": 50705,
+     "hours_before": 28.9,
+     "title": "Change v1 to v2 in generated OpenAPI schema files (#50705)"
+    },
+    {
+     "sha": "9bc8cb044fb708488f3303b7ea20777006ad07cc",
+     "pr": 50704,
+     "hours_before": 37.2,
+     "title": "Fix Airflow Python client generation for 3.0.0 (#50704)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "26e84775bdb5000bcd48480f9a943b86668a3dcc",
+   "group": "repair",
+   "pr": 57824,
+   "time": 1762281709,
+   "title": "Fix CI (#57824)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "45678e8ad4c57239f324c434ffaab24f0a7515cb",
+     "pr": 57571,
+     "hours_before": 4.4,
+     "title": "feat(task_instances): Add operator_name_pattern pool_pattern queue_pattern as search filter (#57571)"
+    },
+    {
+     "sha": "827e090824acaef0659a4d2a4f6b92fbc701d6e0",
+     "pr": 57645,
+     "hours_before": 8.0,
+     "title": "Add number of queries guard in public task instances list endpoints (#57645)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ac9e4be2c9dfbce552c83f7341d8e533cb7ef4c5",
+   "group": "repair",
+   "pr": 61581,
+   "time": 1770463400,
+   "title": "Fix mpi4py building in CI (#61581)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e70ac0f6bdda2e1c8dfa4d6ae172c7fcc4ea0c77",
+     "pr": 61575,
+     "hours_before": 3.6,
+     "title": "Bump mpi4py to 4.1.0 in build-essential extend example Dockerfile (#61575)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "13baf17b933def063b9df0bae1a047b9e4f98880",
+   "group": "repair",
+   "pr": 58902,
+   "time": 1764605940,
+   "title": "Fix mypy error in `airflow-core/src/airflow/models/dag` (#58902)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "68558f343a25ef731b9052d6cb1805ddc3befd84",
+     "pr": 58728,
+     "hours_before": 2.2,
+     "title": "Fix mypy errors in models (#58728)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9e28fcbfe8b497487c1706054d3c94b03f06b453",
+   "group": "repair",
+   "pr": 45144,
+   "time": 1734863277,
+   "title": "Small fix to asset compilation retry (#45144)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a8c4871ba0de5087b934f540129974de926e4038",
+     "pr": 45143,
+     "hours_before": 2.0,
+     "title": "Prevent occasional 500 errors when installing npm dependencies (#45143)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a8588fb4ba13d503a2d494fdb71e51ff31fd37dd",
+   "group": "repair",
+   "pr": 52210,
+   "time": 1750836547,
+   "title": "Fixing upgrade checks on main (#52210)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9946062ccc32f9e6dec8f39d06d407dea80d964e",
+     "pr": 52136,
+     "hours_before": 9.2,
+     "title": "Add few small improvements in publishing workflow: (#52136)"
+    },
+    {
+     "sha": "ddd01fd720c00f0a5b916c1e2348ee7e85d30a83",
+     "pr": 52192,
+     "hours_before": 10.4,
+     "title": "Refactor asana operator tests free from db access (#52192)"
+    },
+    {
+     "sha": "22e3662fd7a4dcefd8382c4dae3a56a614eb55f7",
+     "pr": 52162,
+     "hours_before": 16.0,
+     "title": "Require release flags in breeze helm chart issue command (#52162)"
+    },
+    {
+     "sha": "ad19251f74b63447202c74a1e9849d9eb8b25fc8",
+     "pr": 52146,
+     "hours_before": 21.2,
+     "title": "Remove pytestmark from Pagerduty test files (#52146)"
+    },
+    {
+     "sha": "848d918aa29b147c0e6280d14092055736bac3f2",
+     "pr": 52133,
+     "hours_before": 22.2,
+     "title": "Update to latest octopin action and remove yamllint exclusion (#52133)"
+    },
+    {
+     "sha": "85b4512e81e7a50fa4fc6794e03f31ae6ede69ca",
+     "pr": 52089,
+     "hours_before": 38.9,
+     "title": "Add octopin to automatically convert github actions to hash commits (#52089)"
+    },
+    {
+     "sha": "1b9765b821d592c8cb12f7ad30f85a5ebc5d6ff0",
+     "pr": 52104,
+     "hours_before": 39.0,
+     "title": "Remove pytest db markers from microsoft winrm provider (#52104)"
+    },
+    {
+     "sha": "20c487bdbffb533c8ab0fa4617bbdd27d0750a23",
+     "pr": 52102,
+     "hours_before": 39.2,
+     "title": "Remove pytest db markers from arangodb provider (#52102)"
+    },
+    {
+     "sha": "2e909262193fe069a348644e8a623f3eb8cdf758",
+     "pr": 52098,
+     "hours_before": 39.5,
+     "title": "Remove pytest db marker apache kafka (#52098)"
+    },
+    {
+     "sha": "93a6dbf85ca455224535e365dfd97d4b87717b26",
+     "pr": 52083,
+     "hours_before": 41.6,
+     "title": "Add Pre-Commit Hook To Prevent Usage of session.query (#52083)"
+    },
+    {
+     "sha": "bf34806f083ef075a1c23a323a77f2a022bba5cb",
+     "pr": 52070,
+     "hours_before": 45.9,
+     "title": "Some second-level providers are already db-less. We should exclude them (#52070)"
+    },
+    {
+     "sha": "f9547e49326905a06fed97c381d0ccfcc87000c2",
+     "pr": 52062,
+     "hours_before": 47.0,
+     "title": "Remove pytest.mark.db_test: apache flink (#52062)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "8f562be8d90c42baafe10136f9fece2d0e269d50",
+   "group": "repair",
+   "pr": 51831,
+   "time": 1750157247,
+   "title": "Fixing strange mypy airflow-core failures (#51831)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "72892d27767220ca515fd1d91f1dc058e208591d",
+     "pr": 51773,
+     "hours_before": 5.9,
+     "title": "Fix type import to AbstractOperator (#51773)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "aa0d6506b4a4f5ab55273b7a018ebab87ae7bd50",
+   "group": "repair",
+   "pr": 76225,
+   "time": 1793785835,
+   "title": "Build CI and release images on pinned OS-dependencies images (#76225)",
+   "files": 56,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6ca7a3be6b9c95551b53baa96f02e578243a5534",
+     "pr": 76261,
+     "hours_before": 9.8,
+     "title": "Build the PROD packages beside the CI image and constraints (#76261)"
+    },
+    {
+     "sha": "d7711340f848a5dcdd5f7326c3ebe6dea56bab16",
+     "pr": 76251,
+     "hours_before": 9.8,
+     "title": "Run the dependency upgrade summary beside the tests instead of after them (#76251)"
+    },
+    {
+     "sha": "a9ad129058a104d9bd70bb86eca0c92f9d89d0cf",
+     "pr": 76020,
+     "hours_before": 29.7,
+     "title": "Skip allowlisted non-PEP 440 docs versions when publishing docs to S3 (#76020)"
+    },
+    {
+     "sha": "cfbd70b66d11f5d464eb9c0ba926dd34304e110d",
+     "pr": 76278,
+     "hours_before": 39.2,
+     "title": "[main] Upgrade important CI environment (#76278)"
+    },
+    {
+     "sha": "1d5644d9de225b9205bc5b5308ac273dfb941f2d",
+     "pr": 76136,
+     "hours_before": 42.1,
+     "title": "Check that the fork's GitHub Actions can run in breeze ci audit (#76136)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "eaab9fec32f26123521a17692335ab5f5ab89656",
+   "group": "repair",
+   "pr": 51446,
+   "time": 1749134470,
+   "title": "Fix fab asset compilation hashing script (#51446)",
+   "files": 34,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6dc41f87680dd90168f462b18baf4d865eacb9ca",
+     "pr": 51312,
+     "hours_before": 47.0,
+     "title": "Bump the fab-ui-package-updates group across 1 directory with 4 updates (#51312)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "abb2fa7a02e18f0883b4c9ca73ffb14ce0af9333",
+   "group": "repair",
+   "pr": 44747,
+   "time": 1733516571,
+   "title": "Fix main (#44747)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7418b53f8a0ddb546671b4f3308cc760b2ffc1ce",
+     "pr": 44677,
+     "hours_before": 4.7,
+     "title": "Show version in new UI sidebar (#44677)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1103692e4bc05ebef4724c97d49190ce87ddf950",
+   "group": "repair",
+   "pr": 57323,
+   "time": 1761571528,
+   "title": "Fix MyPy type errors in airflow_core models in dag.py,xcom.py for Sqlalchemy 2 migration (#57323)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "10ae2b3bf5619d3387eacc1c1355282e16100e26",
+     "pr": 57233,
+     "hours_before": 44.3,
+     "title": "Refactor DAG deactivation logic (#57233)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "59089cda66691985cce66200216adb0ebb8cc720",
+   "group": "repair",
+   "pr": 56856,
+   "time": 1760904132,
+   "title": "Synchronize and fix ARM CI workflows (#56856)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c88f86a229d0540aac81ad66d1e86ec2c3fc1a0c",
+     "pr": 56850,
+     "hours_before": 6.1,
+     "title": "Add build-info to summarize-warnings prerequisites (#56850)"
+    },
+    {
+     "sha": "a3175f8cedc0f2a93667ac2311b7e6268f12ffd2",
+     "pr": 56839,
+     "hours_before": 12.2,
+     "title": "When prek install-hooks fails, log is now shown in CI (#56839)"
+    },
+    {
+     "sha": "2eb48e23c93910dfe8f5984efe05152d0b49be6f",
+     "pr": 56834,
+     "hours_before": 14.3,
+     "title": "Upgrade uv and remove accidental uv sync (#56834)"
+    },
+    {
+     "sha": "556d179d35be124b81bbb7cadc1e48ac1029ecec",
+     "pr": 56796,
+     "hours_before": 28.2,
+     "title": "Restore prek cache in a more robust way (#56796)"
+    },
+    {
+     "sha": "a7f5337c2a16294c25f2cfb6c4bfb8c90e2d3b19",
+     "pr": 56797,
+     "hours_before": 36.9,
+     "title": "Summarize warnings should run after all tests produced warnings (#56797)"
+    },
+    {
+     "sha": "352392f41ebe51345d4971ce9c3018597331419d",
+     "pr": 56788,
+     "hours_before": 42.2,
+     "title": "Clean prek cache before running static checks  (#56788)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "aade25537b2431ce2dffb7f72d65ad9acd161595",
+   "group": "repair",
+   "pr": 63767,
+   "time": 1773707461,
+   "title": "Fix registry build failure when logos directory is empty (#63767)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "51f8620be2aa1a435540e1b3d4dac516f8a31ae0",
+     "pr": 63766,
+     "hours_before": 0.8,
+     "title": "Fix registry workflow failures due to workspace dependency resolution (#63766)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57a051997a01300b48cc6b180040418fb13b435e",
+   "group": "repair",
+   "pr": 72058,
+   "time": 1787742743,
+   "title": "Fix linux/arm64 CI image build broken by the ibm.db2 provider (#72058)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6da46c47f449b95c364f06382556125009b5a40a",
+     "pr": 72072,
+     "hours_before": 4.1,
+     "title": "Limit anthropic provider to anthropic SDK below 1.0.0 (#72072)"
+    },
+    {
+     "sha": "9a21400bcc95e5e0ab480714ed6514327b8c20e7",
+     "pr": 64422,
+     "hours_before": 17.4,
+     "title": "Add GitHub App authentication for git DAG bundles (#64422)"
+    },
+    {
+     "sha": "b5ab83f3aab7422694765250d31cc28f90c5ef35",
+     "pr": 72016,
+     "hours_before": 20.1,
+     "title": "[main] CI: Upgrade important CI environment (#72016)"
+    },
+    {
+     "sha": "518fed3ac9083da0cc683c056d507c4e3b54a741",
+     "pr": 52330,
+     "hours_before": 25.8,
+     "title": "Add Apache Arrow provider (#52330)"
+    },
+    {
+     "sha": "20229e47c9966359967e269532916c1ba3ad2630",
+     "pr": 69827,
+     "hours_before": 43.2,
+     "title": "Java SDK: Clearer error when a task class cannot be instantiated (#69827)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "b395021e1b85314473866947dc3981c70610154e",
+   "group": "repair",
+   "pr": 53765,
+   "time": 1753518651,
+   "title": "Fixing CI failures due to new uv and other dependencies (#53765)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "92909e53cbfaaf9dd5698ae7ee4da6d21a06d309",
+     "pr": 53776,
+     "hours_before": 0.7,
+     "title": "Make branch tests more resilient to provider dependency changes (#53776)"
+    },
+    {
+     "sha": "f35576a65db6194583b7c1f03fe525cf9b1818df",
+     "pr": 53332,
+     "hours_before": 21.8,
+     "title": "Task SDK Integration Testing Infrastructure (#53332)"
+    },
+    {
+     "sha": "dc3dfd862ebc748242ba6a9acd0d1c337580dceb",
+     "pr": 53735,
+     "hours_before": 25.8,
+     "title": "Fix spelling of GitHub brand name (#53735)"
+    },
+    {
+     "sha": "04a13b50624b95801521b867bbd5d06e24dbf401",
+     "pr": 48781,
+     "hours_before": 34.9,
+     "title": "misc: fix spelling in md,py,rst,yaml files (#48781)"
+    },
+    {
+     "sha": "aa2b533bb3eb5648f85c7f76ae867c4f1378b244",
+     "pr": 53724,
+     "hours_before": 35.2,
+     "title": "Bump gitpython from 3.1.44 to 3.1.45 (#53724)"
+    },
+    {
+     "sha": "55d648ec094fc6f22a28f34bef0656a062705494",
+     "pr": 51763,
+     "hours_before": 44.9,
+     "title": "use of debugpy to run airflow components via breeze (#51763)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "37dad4c1df246767af3ce8b30936d3afc7da6d22",
+   "group": "repair",
+   "pr": 74430,
+   "time": 1791415174,
+   "title": "Fix codespell failure on main in DateRangeFilter test (#74430)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d38e9ceb749bea391d68f9d86d63b831e36eebd3",
+     "pr": 74011,
+     "hours_before": 2.7,
+     "title": "Fix date range filter inputs committing on every keystroke (#74011)"
+    },
+    {
+     "sha": "0b4039e250cd357d8ce3da10b73e64e7f0662b18",
+     "pr": 74369,
+     "hours_before": 4.9,
+     "title": "Upgrade UI major dependencies: msw, vitest, react-table and mermaid (#74369)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a75517b1051c5d8b9adfe152d89dd0cd02a7f4cb",
+   "group": "repair",
+   "pr": 47683,
+   "time": 1741798600,
+   "title": "Add upper bound for attrs - 25.2.0 broke main (#47683)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "535feabe46831d982dcf30a61a23997094956c32",
+     "pr": 47676,
+     "hours_before": 1.5,
+     "title": "Affixing a new lower bound for structlog (25.2.0) (#47676)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "746b6dd7de6ac5296beb3a0bb4993c355e124402",
+   "group": "repair",
+   "pr": 50136,
+   "time": 1746223984,
+   "title": "Fix broken main - update tool versions (#50136)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a447474738413c29403413d33990b5af8413543d",
+     "pr": 50130,
+     "hours_before": 3.9,
+     "title": "Properly calculate location of the constraints for Airflow 3 (#50130)"
+    },
+    {
+     "sha": "d82ba837494e0c83d4e7be841838f3934f645103",
+     "pr": 50090,
+     "hours_before": 28.4,
+     "title": "Bump trove-classifiers from 2025.4.28.22 to 2025.5.1.12 (#50090)"
+    },
+    {
+     "sha": "4f962f40274a4b2567fd48eeb27b584befbc7779",
+     "pr": 50057,
+     "hours_before": 28.4,
+     "title": "Move SQS message queue to Amazon provider (#50057)"
+    },
+    {
+     "sha": "e87562219e41856417e077166f5acce34d4d083d",
+     "pr": 50076,
+     "hours_before": 31.1,
+     "title": "Bump min versions of crucial providers (#50076)"
+    },
+    {
+     "sha": "e6d6cc1930ac270e2196a222e98bcce64ecac214",
+     "pr": 50078,
+     "hours_before": 31.7,
+     "title": "Add breeze to the main workspace of the apache-airflow-project (#50078)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "26c93bc52b8eb37818f4fd88b26caf8ccca5c159",
+   "group": "repair",
+   "pr": null,
+   "time": 1761890139,
+   "title": "ci(github-actions): Upgrade uv and ruff versions to fix CI",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aedf95347b0b9248acab0a286ffef90b2509f013",
+     "pr": 57516,
+     "hours_before": 0.0,
+     "title": "Enable ruff PLW0129 rule (#57516)"
+    },
+    {
+     "sha": "fda6081ab386fc1491716e4c45ae2ce999408520",
+     "pr": 57595,
+     "hours_before": 3.4,
+     "title": "Remove duplicate trove classifier (#57595)"
+    },
+    {
+     "sha": "b9aa510235957965a9e0c5985e205532798ac572",
+     "pr": 57581,
+     "hours_before": 7.3,
+     "title": "Attempt to limit setuptools for Snowflake snowpark (#57581)"
+    },
+    {
+     "sha": "944a9f5219453a0968d89493f461f31ba490b79c",
+     "pr": 57456,
+     "hours_before": 30.5,
+     "title": "Enable ruff PLW0120 rule (#57456)"
+    },
+    {
+     "sha": "15e0b7501d9a66491597f77626de639403effa77",
+     "pr": 57483,
+     "hours_before": 40.1,
+     "title": "Update diagrams>=0.24.4 (#57483)"
+    },
+    {
+     "sha": "e911898cb20cc2df11d8734a62285ecc695b29aa",
+     "pr": 57476,
+     "hours_before": 41.7,
+     "title": "Fix pre-commit zizmor hook version update to fix CI upgrade check failure. (#57476)"
+    },
+    {
+     "sha": "278a7560796faa73ab81457f232bd178392ed994",
+     "pr": 57462,
+     "hours_before": 42.1,
+     "title": "Add Guan-Ming as committer (#57462)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "45cc0d48521ec360bc77a3ddbaa6f3dde8af1cfd",
+   "group": "repair",
+   "pr": 53209,
+   "time": 1752269240,
+   "title": "Fix package typo in build images (#53209)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5aec2d5ea87bf110e384187851acfb9a856da38f",
+     "pr": 53150,
+     "hours_before": 5.7,
+     "title": "Install python from source again (#53150)"
+    },
+    {
+     "sha": "47bbe55355757953507b8ae64cd05f9380e16748",
+     "pr": 53179,
+     "hours_before": 7.6,
+     "title": "Move --no-binary flag to uv command line from pyproject.toml (#53179)"
+    },
+    {
+     "sha": "7f5c8dbbbeff52339a6765be66a03fdac18c3cb1",
+     "pr": 53137,
+     "hours_before": 31.3,
+     "title": "Always build xmlsec and lxml packages from sources in our images (#53137)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5845599cb740b1c6bce3fcb5efc9688a71f4b2a7",
+   "group": "repair",
+   "pr": 59112,
+   "time": 1765016069,
+   "title": "Fix newly introduced mypy error (#59112)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "337aee896a9102c1d5c002b9708d1a49da9e98ca",
+     "pr": 56187,
+     "hours_before": 26.1,
+     "title": "Move the traces and metrics code under a common observability package (#56187)"
+    },
+    {
+     "sha": "52526b3f6051357587d4826e993e7fe4515b7876",
+     "pr": 59063,
+     "hours_before": 30.8,
+     "title": "Link AIP-76 todos to issues (#59063)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e21b79b8adb9cb98709b435452b5a9e8c6221e99",
+   "group": "repair",
+   "pr": 51744,
+   "time": 1749932398,
+   "title": "fix(i18n): fix translation import errors (#51744)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a14b7381398fe868738279a8b165fac062eb93fa",
+     "pr": 51674,
+     "hours_before": 39.7,
+     "title": "Fix translations for toasts (#51674)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7214ff86079d95f0ca05b3ac251bc73e5ef88846",
+   "group": "repair",
+   "pr": 60898,
+   "time": 1769029603,
+   "title": "Fix mypy checks in CI to also run for scripts (#60898)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8238d8063aaeba0ee53d662e59113e3fcfe4c32d",
+     "pr": 60865,
+     "hours_before": 6.8,
+     "title": "CI: Upgrade important CI environment (#60865)"
+    },
+    {
+     "sha": "4bf1bfff16a7048db966e0b2db81ebf41596d241",
+     "pr": 60827,
+     "hours_before": 29.1,
+     "title": "CI: Upgrade important CI environment (#60827)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "6a703dd1f795784e446742dddf412b0fe3b4e4a0",
+   "group": "revert",
+   "pr": 48188,
+   "time": 1742816360,
+   "title": "Revert \"Update sqlalchemy requirement in /airflow-core (#48138)\" (#48188)",
+   "files": 1,
+   "target": "34bc0186cd120287930567c5c635854474ce292a",
+   "same_files": [
+    {
+     "sha": "149a023d3dd0d5bf8bc88d13f298d5c8c2483063",
+     "pr": 48182,
+     "hours_before": 2.2,
+     "title": "Limit flask_session to less than 0.8 (#48182)"
+    },
+    {
+     "sha": "a32d69e1574b3a88b5671c0e7485fe19fea4af3e",
+     "pr": 48141,
+     "hours_before": 13.4,
+     "title": "Update flask-session requirement in /airflow-core (#48141)"
+    },
+    {
+     "sha": "34bc0186cd120287930567c5c635854474ce292a",
+     "pr": 48138,
+     "hours_before": 13.5,
+     "title": "Update sqlalchemy requirement in /airflow-core (#48138)"
+    },
+    {
+     "sha": "993f1848bfe9fd92ab13a9a0e5d3b496eb0b0af4",
+     "pr": 48136,
+     "hours_before": 13.5,
+     "title": "Update werkzeug requirement from <3,>=2.0 to >=2.0,<4 in /airflow-core (#48136)"
+    },
+    {
+     "sha": "9a835cdf80f38df8dd61f3ed6a6539d694154310",
+     "pr": 48027,
+     "hours_before": 40.1,
+     "title": "Remove password extra - nothing uses those deps (#48027)"
+    },
+    {
+     "sha": "12e143b5d5e88e1eb7fb958a7bb5597afad48b7f",
+     "pr": 48089,
+     "hours_before": 40.1,
+     "title": "Smaller distribution files (#48089)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "1621508b108095ac944144f5c9565d124dc6be85",
+   "group": "revert",
+   "pr": 67099,
+   "time": 1779098071,
+   "title": "Revert \"Remove global variables in airflow.settings (#67070)\" (#67099)",
+   "files": 12,
+   "target": "cf709d929a0faf22420f6a207da31eb5d729483f",
+   "same_files": [
+    {
+     "sha": "cf709d929a0faf22420f6a207da31eb5d729483f",
+     "pr": 67070,
+     "hours_before": 10.9,
+     "title": "Remove global variables in airflow.settings (#67070)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9ebc264474116c3f190e68895952247071b8f114",
+   "group": "revert",
+   "pr": 73891,
+   "time": 1790673085,
+   "title": "Revert \"Secrets backends order updated (#70681)\" (#73891)",
+   "files": 28,
+   "target": "5428b3b995bcc94aea572a03fc35dc8a82fd2c15",
+   "same_files": [
+    {
+     "sha": "8b3d4d315faafc7c4a22ab3dc208128c67b3b868",
+     "pr": 73030,
+     "hours_before": 1.0,
+     "title": "Surface the retry policy decision on task instances page (#73030)"
+    },
+    {
+     "sha": "5428b3b995bcc94aea572a03fc35dc8a82fd2c15",
+     "pr": 70681,
+     "hours_before": 18.6,
+     "title": "Secrets backends order updated (#70681)"
+    },
+    {
+     "sha": "30d0d7bac4a74f6a1eb65947d070bf1418ca4cc9",
+     "pr": 72474,
+     "hours_before": 23.1,
+     "title": "Adjust warnings, import errors, and Dag source models for sdk/importers (#72474)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "2874061932be696bddcec39f193b95289b7d6afb",
+   "group": "revert",
+   "pr": 70634,
+   "time": 1785547302,
+   "title": "Revert DMS provision checks to __init__ with is not None polarity (#70634)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4572e0b42f5cdf5aa024edb28df6eaf65fdb8e7a",
+     "pr": 69786,
+     "hours_before": 5.9,
+     "title": "Fix AirbyteJobSensor marking a cancelled job as success in deferrable mode (#69786)"
+    },
+    {
+     "sha": "8c08850420da6980a87fe80d99f281b17040f438",
+     "pr": 70539,
+     "hours_before": 6.4,
+     "title": "Use ValueError when no ArangoDB collection operation is specified (#70539)"
+    },
+    {
+     "sha": "e80a6bc70cc4144d6242b4c975372b1694265b88",
+     "pr": 70537,
+     "hours_before": 6.4,
+     "title": "Use built-in exceptions for Postgres hook input validation (#70537)"
+    },
+    {
+     "sha": "1cf35f42c6d17bfa24e36de1d0638ea6e683526a",
+     "pr": 70540,
+     "hours_before": 6.5,
+     "title": "Use ValueError for unsupported recursive glob in ADLS upload (#70540)"
+    },
+    {
+     "sha": "f781f8b8785496d68c9d9ae725a004764bbc9f1d",
+     "pr": 70359,
+     "hours_before": 42.4,
+     "title": "Keep S3DeleteObjectsOperator validation in __init__, narrow to ValueError (#70359)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "84e95b65f5b6f118be5c563be31990bdc520383b",
+   "group": "revert",
+   "pr": null,
+   "time": 1761731669,
+   "title": "Revert virtualenv connections/variables access and logging as test are failing",
+   "files": 1,
+   "target": "fb8b59046c56345f4fb89c110859f7e7a1da89fd",
+   "same_files": [
+    {
+     "sha": "fb8b59046c56345f4fb89c110859f7e7a1da89fd",
+     "pr": 57213,
+     "hours_before": 17.9,
+     "title": "Allow virtualenv code to access connections/variables and send logs (#57213)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e2bb922a99cee49e8094938e708b9a35500e2823",
+   "group": "revert",
+   "pr": 62404,
+   "time": 1771937883,
+   "title": "Revert \"Fix race condition in auth manager initialization (#62214)\" (#62404)",
+   "files": 17,
+   "target": "5c9171af1a56b5b60bb121537159ceb9c4de9f73",
+   "same_files": [
+    {
+     "sha": "4f43181a0f6375290893305f63923d58366e16ca",
+     "pr": 62308,
+     "hours_before": 16.7,
+     "title": "Auto-discover DB managers from provider.yaml (#62308)"
+    },
+    {
+     "sha": "5c9171af1a56b5b60bb121537159ceb9c4de9f73",
+     "pr": 62214,
+     "hours_before": 46.9,
+     "title": "Fix race condition in auth manager initialization (#62214)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fe5d81a922493f35748b004b76754110c9cb7a35",
+   "group": "revert",
+   "pr": 59578,
+   "time": 1765990669,
+   "title": "Revert \"Use exclude_defaults to prevent explicitly empty fields to be in request (#57718)\" (#59578)",
+   "files": 2,
+   "target": "908058951c5e7e8c8c2b27c956ab9c69b122a432",
+   "same_files": [
+    {
+     "sha": "908058951c5e7e8c8c2b27c956ab9c69b122a432",
+     "pr": 57718,
+     "hours_before": 9.1,
+     "title": "Use exclude_defaults to prevent explicitly empty fields to be in request (#57718)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83e01cced6202b4b27b860a82ef1967e49105828",
+   "group": "revert",
+   "pr": 49555,
+   "time": 1745331065,
+   "title": "Revert \"Disable sdist verification for now (#49553)\" (#49555)",
+   "files": 2,
+   "target": "e255782f020fa656075cc8b408d5641bb9d4c4d4",
+   "same_files": [
+    {
+     "sha": "e255782f020fa656075cc8b408d5641bb9d4c4d4",
+     "pr": 49553,
+     "hours_before": 0.6,
+     "title": "Disable sdist verification for now (#49553)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b7fcda5136f0600ce74f600129ac800a43177df1",
+   "group": "revert",
+   "pr": 65515,
+   "time": 1776654099,
+   "title": "Revert \"Stop masking quarantined unit test failures (#65500)\" (#65515)",
+   "files": 1,
+   "target": "67e7cc1912c47b6a87657b5c78a02248750b5bc1",
+   "same_files": [
+    {
+     "sha": "67e7cc1912c47b6a87657b5c78a02248750b5bc1",
+     "pr": 65500,
+     "hours_before": 10.9,
+     "title": "Stop masking quarantined unit test failures (#65500)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dfca2cd9e6d20dd8136614b7f9ec785b30277ce0",
+   "group": "revert",
+   "pr": 63870,
+   "time": 1773848494,
+   "title": "revert run test not to skip pytest by breeze (#63870)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "48ec002f4ebb7f868a7f3f789496b384e224cd24",
+     "pr": 63793,
+     "hours_before": 24.2,
+     "title": "Fix test infrastructure for Python-version-excluded providers (#63793)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f3d292053ebffaf5fa9c8dfbe8d83ac74edd9487",
+   "group": "revert",
+   "pr": 67855,
+   "time": 1780410941,
+   "title": "Revert \"Bump chakra-ui/react (#67734)\" (#67855)",
+   "files": 2,
+   "target": "b25c2921d15217e57c3937af9efab2875517c15e",
+   "same_files": [
+    {
+     "sha": "b25c2921d15217e57c3937af9efab2875517c15e",
+     "pr": 67734,
+     "hours_before": 22.8,
+     "title": "Bump chakra-ui/react (#67734)"
+    },
+    {
+     "sha": "71f2c42525aa7711143aacb86c239499b30e50e0",
+     "pr": 67737,
+     "hours_before": 22.8,
+     "title": "Bump the typescript group across 1 directory with 4 updates (#67737)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c3f9da4846c8bde6b70aff771615d39e010decb0",
+   "group": "revert",
+   "pr": 52312,
+   "time": 1750976673,
+   "title": "Revert \"Enable Serde for Pydantic BaseModel and Subclasses (#51059)\" (#52312)",
+   "files": 13,
+   "target": "a041a2a3671337bbf743ec671542cf35e1e6c42f",
+   "same_files": [
+    {
+     "sha": "a041a2a3671337bbf743ec671542cf35e1e6c42f",
+     "pr": 51059,
+     "hours_before": 10.6,
+     "title": "Enable Serde for Pydantic BaseModel and Subclasses (#51059)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1204920d2b08bcd687490c7303dd26689a357b43",
+   "group": "revert",
+   "pr": 60266,
+   "time": 1767885802,
+   "title": "Revert \"Add support for async callables in PythonOperator (#59087)\" (#60266)",
+   "files": 18,
+   "target": "9cab6fb7ef4e494dcdf0d9a77171d8001888ca0a",
+   "same_files": [
+    {
+     "sha": "0b341e6b92040360f86f5697da119c58a91aa4c2",
+     "pr": 59883,
+     "hours_before": 1.1,
+     "title": "Move listeners module to shared library for client server separation (#59883)"
+    },
+    {
+     "sha": "9cab6fb7ef4e494dcdf0d9a77171d8001888ca0a",
+     "pr": 59087,
+     "hours_before": 2.0,
+     "title": "Add support for async callables in PythonOperator (#59087)"
+    },
+    {
+     "sha": "b1d5d77ebfb1dd7794ba7c9acc3a7cb580fbdea9",
+     "pr": 59773,
+     "hours_before": 30.1,
+     "title": "SQLA2 Test task instances & update_trigger_kwargs_type (#59773)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1b795f6e2d6ec9db5f6d54c1b4f1cd824240439b",
+   "group": "revert",
+   "pr": 47714,
+   "time": 1741857616,
+   "title": "Revert \"Siwtch to prevgen .asf.yaml parser (#47713)\" (#47714)",
+   "files": 1,
+   "target": "d095b6b82e9603d5388f79c0d341a0e971dadeb3",
+   "same_files": [
+    {
+     "sha": "d095b6b82e9603d5388f79c0d341a0e971dadeb3",
+     "pr": 47713,
+     "hours_before": 0.4,
+     "title": "Siwtch to prevgen .asf.yaml parser (#47713)"
+    },
+    {
+     "sha": "5fc18124341a0a0e34c342ca8387bcbdb392d06d",
+     "pr": 47711,
+     "hours_before": 1.1,
+     "title": "Add required_signatures to all branch protection specs (#47711)"
+    },
+    {
+     "sha": "2c2a311a9004a6f6adf1c8fece52b44e6d1c2ca7",
+     "pr": 47710,
+     "hours_before": 1.3,
+     "title": "Add back discussions for the new .asf.yml (#47710)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "49a9fb6ec0b5d688d505c512c1a0d3e9ede108b7",
+   "group": "revert",
+   "pr": 46308,
+   "time": 1738324935,
+   "title": "Revert \"Mostly use relative fileloc in dag processor (#46290)\" (#46308)",
+   "files": 7,
+   "target": "000796a1d555701d72544e925f1838a5ddafa7c8",
+   "same_files": [
+    {
+     "sha": "03c4966df412272d1769e25379b221faf86ac2f7",
+     "pr": 46176,
+     "hours_before": 5.5,
+     "title": "AIP-72: Move DAG Params to Task SDK (#46176)"
+    },
+    {
+     "sha": "000796a1d555701d72544e925f1838a5ddafa7c8",
+     "pr": 46290,
+     "hours_before": 11.9,
+     "title": "Mostly use relative fileloc in dag processor (#46290)"
+    },
+    {
+     "sha": "24d0fb9762076625da008f752e9a22abc12310a4",
+     "pr": 46009,
+     "hours_before": 16.0,
+     "title": "Enable already existing \"task.scheduled_duration\" metric (#46009)"
+    },
+    {
+     "sha": "97ebffedaadc1c085e36dc59de6070cc0babe8ca",
+     "pr": 46029,
+     "hours_before": 22.8,
+     "title": "Store relative fileloc on DagModel and SerializedDAG (#46029)"
+    },
+    {
+     "sha": "ebedeb784f3fa867528033f2b668ac5947e93b6f",
+     "pr": 46034,
+     "hours_before": 40.7,
+     "title": "Move more DAG parsing related config to dag_processor section (#46034)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c636f475403cf565b2853ace31a5703f132ebbb4",
+   "group": "revert",
+   "pr": 56423,
+   "time": 1759747989,
+   "title": "Revert \"AIP-82: implement Google Pub/Sub message queue provider (#54494)\" (#56423)",
+   "files": 11,
+   "target": "a9d9736863b45f6d37398605e23ea712bef2628a",
+   "same_files": [
+    {
+     "sha": "a9d9736863b45f6d37398605e23ea712bef2628a",
+     "pr": 54494,
+     "hours_before": 1.2,
+     "title": "AIP-82: implement Google Pub/Sub message queue provider (#54494)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f849bd55b80dcb6fac98706af92059f343efc630",
+   "group": "revert",
+   "pr": 62238,
+   "time": 1771614529,
+   "title": "Revert \"feat: Add DagRun note to OL events (#62221)\" (#62238)",
+   "files": 2,
+   "target": "c34a933b09780159fc6a5824b0346e4c54fe3a7e",
+   "same_files": [
+    {
+     "sha": "c34a933b09780159fc6a5824b0346e4c54fe3a7e",
+     "pr": 62221,
+     "hours_before": 2.3,
+     "title": "feat: Add DagRun note to OL events (#62221)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "48685e7715d02c643d73e39a3b1245b5fa7eb519",
+   "group": "revert",
+   "pr": 64340,
+   "time": 1774663581,
+   "title": "Revert \"fix(glue): Fix GlueJobOperator verbose logs not showing in deferrable mode (#63086)\" (#64340)",
+   "files": 3,
+   "target": "b086a22e80dff25e82f2c80c54414a9b2f4008d5",
+   "same_files": [
+    {
+     "sha": "b086a22e80dff25e82f2c80c54414a9b2f4008d5",
+     "pr": 63086,
+     "hours_before": 2.5,
+     "title": "fix(glue): Fix GlueJobOperator verbose logs not showing in deferrable mode (#63086)"
+    },
+    {
+     "sha": "677e53436cea919bd49a593547c214b77cb5a55b",
+     "pr": 64085,
+     "hours_before": 15.6,
+     "title": "Fix AwsBaseWaiterTrigger losing error details on deferred task failure (#64085)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8021e24982e295ea01e5bba6b861f83cf173e450",
+   "group": "revert",
+   "pr": 73669,
+   "time": 1790259878,
+   "title": "Revert \"Require a human-written summary in agent-drafted PR descriptions (#73…\" (#73669)",
+   "files": 5,
+   "target": "56bfaf70fe6f4758670ba4f94e9f2687341e1b6c",
+   "same_files": [
+    {
+     "sha": "56bfaf70fe6f4758670ba4f94e9f2687341e1b6c",
+     "pr": 73660,
+     "hours_before": 1.3,
+     "title": "Require a human-written summary in agent-drafted PR descriptions (#73660)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "af51d4fe622e35432a8b2eebd4b8e394bcf7c778",
+   "group": "revert",
+   "pr": 52515,
+   "time": 1751270222,
+   "title": "Revert \"Replace models.BaseOperator to Task SDK for http (#52506)\" (#52515)",
+   "files": 3,
+   "target": "a9a7fcc5192946f0546f70053d6fd498de381f76",
+   "same_files": [
+    {
+     "sha": "a9a7fcc5192946f0546f70053d6fd498de381f76",
+     "pr": 52506,
+     "hours_before": 1.0,
+     "title": "Replace models.BaseOperator to Task SDK for http (#52506)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "001dca31c6de8636cd8047f7931737e52f26d292",
+   "group": "revert",
+   "pr": 45594,
+   "time": 1736698293,
+   "title": "Revert \"Disable branch protection for old, inactive releases temporarily (#45592)\" (#45594)",
+   "files": 1,
+   "target": "a1fab3d69552d8cdf18ce33ee5ba2f57addb8a31",
+   "same_files": [
+    {
+     "sha": "a1fab3d69552d8cdf18ce33ee5ba2f57addb8a31",
+     "pr": 45592,
+     "hours_before": 1.5,
+     "title": "Disable branch protection for old, inactive releases temporarily (#45592)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6877aea6353cd0d54a622a6d7dcb4157888db060",
+   "group": "revert",
+   "pr": 68856,
+   "time": 1782271446,
+   "title": "Revert airflowctl dependency from airflow-core (#68856)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a0805a808e39cb44ad5d246fbf42bb272770a066",
+     "pr": 68702,
+     "hours_before": 11.7,
+     "title": "Add partition clear support to REST API matching the CLI (#68702)"
+    },
+    {
+     "sha": "3ae8c6a07e2397dfc431c189bf28f47cf4bd235f",
+     "pr": 68560,
+     "hours_before": 43.1,
+     "title": "[main] Upgrade important CI environment (#68560)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "74febb9a2bf289781b71b29d4f01d89f6858149a",
+   "group": "revert",
+   "pr": 47402,
+   "time": 1741202304,
+   "title": "Revert \"AIP-84 | Add Auth for Dags\" (#47402)",
+   "files": 14,
+   "target": "6107fcef99112f04d814ebc8f19b110909914e09",
+   "same_files": [
+    {
+     "sha": "140196dc925bf0269fc7e932639724e8003b51f5",
+     "pr": 47246,
+     "hours_before": 3.2,
+     "title": "AIP-84 | Add Auth for Event Logs (#47246)"
+    },
+    {
+     "sha": "6107fcef99112f04d814ebc8f19b110909914e09",
+     "pr": 47062,
+     "hours_before": 5.8,
+     "title": "AIP-84 | Add Auth for Dags (#47062)"
+    },
+    {
+     "sha": "dfeeeb4aee5a37add9f64ad3fa8356b902dd15f0",
+     "pr": 47345,
+     "hours_before": 30.1,
+     "title": "AIP-84 | Fix Merged Permission for Connections and Pools (#47345)"
+    },
+    {
+     "sha": "e012557cdfd7372651101053b21aaa14092d3391",
+     "pr": 47211,
+     "hours_before": 30.4,
+     "title": "AIP-84 | Add Auth for Variable (#47211)"
+    },
+    {
+     "sha": "1645298b0ec05ea3813f12a5a64f929979c75a08",
+     "pr": 47327,
+     "hours_before": 41.4,
+     "title": "Fix non-integrated API calls from tests (#47327)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "153200fa05229546cb91cc341a6088a7d74f88ac",
+   "group": "revert",
+   "pr": 44527,
+   "time": 1733042861,
+   "title": "Revert \"Remove AIP-44 from airflow/sensors/base.py (#44518)\" (#44527)",
+   "files": 1,
+   "target": "de94c067486c5df68648a069796e06137608a73e",
+   "same_files": [
+    {
+     "sha": "de94c067486c5df68648a069796e06137608a73e",
+     "pr": 44518,
+     "hours_before": 11.0,
+     "title": "Remove AIP-44 from airflow/sensors/base.py (#44518)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "172a3e6b8cbfa331d1e9c5255d118c941775d508",
+   "group": "revert",
+   "pr": 73621,
+   "time": 1790176250,
+   "title": "Revert \"[main] Upgrade important CI environment (#73308)\" (#73621)",
+   "files": 164,
+   "target": "ecfa20322b892c5bd8e4808049c8f2df283ca63a",
+   "same_files": [
+    {
+     "sha": "ecfa20322b892c5bd8e4808049c8f2df283ca63a",
+     "pr": 73308,
+     "hours_before": 1.4,
+     "title": "[main] Upgrade important CI environment (#73308)"
+    },
+    {
+     "sha": "63b615b252589ef49b8504f2dbe2942b543ec896",
+     "pr": 73224,
+     "hours_before": 22.5,
+     "title": "Scope plugin macros to their team in multi-team mode (#73224)"
+    },
+    {
+     "sha": "f2ef828d522c16411c4055dbddeaabdc6f64acc6",
+     "pr": 73539,
+     "hours_before": 26.5,
+     "title": "Skip Gradle in the Java SDK schema sync hook when the schema is already in sync (#73539)"
+    },
+    {
+     "sha": "b65c145dcb3e0096689b314b3fb2961597aa4a4f",
+     "pr": 73527,
+     "hours_before": 28.6,
+     "title": "Skip prek cache re-upload on cache hit and drop skill-eval envs from CI cache (#73527)"
+    },
+    {
+     "sha": "4aeb647a51a9ea2a0cb9fee04939078d175cf34f",
+     "pr": 73511,
+     "hours_before": 30.7,
+     "title": "Fix `common.ai` Anthropic models failing against anthropic 1.x in the CI image (#73511)"
+    },
+    {
+     "sha": "6b1436e3c4d17add1e953e9d022337a6c07fccf0",
+     "pr": 73485,
+     "hours_before": 33.5,
+     "title": "Bump the uv-dependency-updates group across 1 directory with 6 updates (#73485)"
+    },
+    {
+     "sha": "89e7490b7804c31efe8998d80685a0cee86ed7f4",
+     "pr": 71976,
+     "hours_before": 34.4,
+     "title": "Add deferrable mode to InfluxDB 3 Operator (#71976)"
+    },
+    {
+     "sha": "3a944127dd8088415e32ae8009788afba7256708",
+     "pr": 73009,
+     "hours_before": 39.6,
+     "title": "Add a Dag bundle detail page listing the files in the bundle (#73009)"
+    },
+    {
+     "sha": "814ce91f73b3989c4935ae194a7bbb154625225e",
+     "pr": 72938,
+     "hours_before": 45.9,
+     "title": "Add a deferrable batch execution mode to common.ai (#72938)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "efd0c9afa92424c73d149839baeb1ac52130c1a6",
+   "group": "revert",
+   "pr": 52620,
+   "time": 1751353902,
+   "title": "Revert \"Fix symlink handling for static assets when installed in editable mode with uv (#52612)\" (#52620)",
+   "files": 2,
+   "target": "d1f44205c6201a62a73b9a44c1668dbbae99b928",
+   "same_files": [
+    {
+     "sha": "d1f44205c6201a62a73b9a44c1668dbbae99b928",
+     "pr": 52612,
+     "hours_before": 2.8,
+     "title": "Fix symlink handling for static assets when installed in editable mode with uv (#52612)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c46a1bfbe840739de1fde0345126f6aa180d0a25",
+   "group": "revert",
+   "pr": 53827,
+   "time": 1753732905,
+   "title": "Revert \"Restrict tokenizers 0.21.4 as source distributions missing (#53819)\" (#53827)",
+   "files": 1,
+   "target": "adc815558f0a0215cdc116ba414788fe3d50b651",
+   "same_files": [
+    {
+     "sha": "adc815558f0a0215cdc116ba414788fe3d50b651",
+     "pr": 53819,
+     "hours_before": 3.9,
+     "title": "Restrict tokenizers 0.21.4 as source distributions missing (#53819)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dd2252dcc059cfe963bd6b2e87e55de390e18dcd",
+   "group": "revert",
+   "pr": 46037,
+   "time": 1737798393,
+   "title": "Revert \"Call `get_current_version` less often in bundle refresh loop (#45999)\" (#46037)",
+   "files": 2,
+   "target": "c600a95aaf2df80ca59889b22f741bc8289138e1",
+   "same_files": [
+    {
+     "sha": "c600a95aaf2df80ca59889b22f741bc8289138e1",
+     "pr": 45999,
+     "hours_before": 12.6,
+     "title": "Call `get_current_version` less often in bundle refresh loop (#45999)"
+    },
+    {
+     "sha": "8922fa7a89ca09266721ae7af686ef42b0194785",
+     "pr": 46022,
+     "hours_before": 13.0,
+     "title": "Rename the `dag_bundles` config section to `dag_processor` (#46022)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5936c8d87a215c2b07c58755493ffa95c1f69319",
+   "group": "revert",
+   "pr": 76350,
+   "time": 1793724949,
+   "title": "Revert \"Load Java Dags from a bundle path that contains a colon (#76314)\" (#76350)",
+   "files": 3,
+   "target": "51140809d2a7299955bdba51588947eeb6f015c1",
+   "same_files": [
+    {
+     "sha": "51140809d2a7299955bdba51588947eeb6f015c1",
+     "pr": 76314,
+     "hours_before": 12.3,
+     "title": "Load Java Dags from a bundle path that contains a colon (#76314)"
+    },
+    {
+     "sha": "f942cca74d79ba8db24fae77d1892143418ad1c3",
+     "pr": 75387,
+     "hours_before": 14.8,
+     "title": "Send the Python task's execution_timeout to the supervisor (#75387)"
+    },
+    {
+     "sha": "ffbf25e43750637e09e090e4a91c1e67be6d38f0",
+     "pr": 76107,
+     "hours_before": 25.0,
+     "title": "Stop encoding whole state store values to check the size warning (#76107)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "27d07cbc9e933a146cf50c2b0675bbd74b804283",
+   "group": "revert",
+   "pr": 65718,
+   "time": 1776949743,
+   "title": "Revert \"Remove global variables in airflow.settings (#61917)\" (#65718)",
+   "files": 12,
+   "target": "db7eab370eb07e8a4d0ef4d864dadbad7a86c66f",
+   "same_files": [
+    {
+     "sha": "db7eab370eb07e8a4d0ef4d864dadbad7a86c66f",
+     "pr": 61917,
+     "hours_before": 8.2,
+     "title": "Remove global variables in airflow.settings (#61917)"
+    },
+    {
+     "sha": "a3383b709466595fe0f44264e241c1f33eb34230",
+     "pr": 64874,
+     "hours_before": 14.6,
+     "title": "Fix macOS `SIGSEGV` in task execution by using `fork`+`exec` (#64874)"
+    },
+    {
+     "sha": "981b0e218c5cf18ffc74cff21a991e20e34611a8",
+     "pr": 65276,
+     "hours_before": 47.3,
+     "title": "Fix async engine missing pool_recycle and pool_pre_ping configuration (#65276)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "0d51963df549cfe99395508a1681245378b857f2",
+   "group": "revert",
+   "pr": 46221,
+   "time": 1738118241,
+   "title": "Revert \"Call `get_current_version` less often in bundle refresh loop (#46100)\" (#46221)",
+   "files": 2,
+   "target": "0834d64e0a0066a234c9d2b7e2e887a944415621",
+   "same_files": [
+    {
+     "sha": "0834d64e0a0066a234c9d2b7e2e887a944415621",
+     "pr": 46100,
+     "hours_before": 43.0,
+     "title": "Call `get_current_version` less often in bundle refresh loop (#46100)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ef368564e9bad2d27ce55f986a4ab91da40cca9a",
+   "group": "revert",
+   "pr": 55354,
+   "time": 1757274304,
+   "title": "revert catalan plural suffixes (#55354)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "89ce10103ebaa7bcaf4a1dab9b9825aa529bcc27",
+     "pr": 55342,
+     "hours_before": 10.4,
+     "title": "Improve check translation completeness script: (#55342)"
+    },
+    {
+     "sha": "eda82cadd6898db5e1d5e1840c18e05127364059",
+     "pr": 55327,
+     "hours_before": 27.5,
+     "title": "Check if plural forms are correct for languages. (#55327)"
+    },
+    {
+     "sha": "8d7cc721dad900453d9068c399c9827f4610065d",
+     "pr": 55154,
+     "hours_before": 31.0,
+     "title": "Implement simpler and faster freeze check for translations (#55154)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "46385565a7f2589b53c6353f4f8a500a333d364d",
+   "group": "revert",
+   "pr": 51998,
+   "time": 1750521806,
+   "title": "Revert \"Remove FAB dependency from Edge3 Provider (#51995)\" (#51998)",
+   "files": 3,
+   "target": "6931f3a1a5e6ecbac967a7082dcafeb031c35613",
+   "same_files": [
+    {
+     "sha": "6931f3a1a5e6ecbac967a7082dcafeb031c35613",
+     "pr": 51995,
+     "hours_before": 1.5,
+     "title": "Remove FAB dependency from Edge3 Provider (#51995)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "09d8a803ca3f76d8598e7eeeb86397cf1cd4076d",
+   "group": "revert",
+   "pr": 45035,
+   "time": 1734537088,
+   "title": "Revert \"Added job_clusters as a templated parameter to CreateDatabricksWorkfl…\" (#45035)",
+   "files": 1,
+   "target": "9c4d711e1de68da9faa6ebbcded4eed08d7b9c61",
+   "same_files": [
+    {
+     "sha": "9c4d711e1de68da9faa6ebbcded4eed08d7b9c61",
+     "pr": 45022,
+     "hours_before": 2.4,
+     "title": "Added job_clusters as a templated parameter to CreateDatabricksWorkflowOperator (#45022)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "40b5d3647dfc3279773c8f04b949ff62d36ffe4a",
+   "group": "revert",
+   "pr": 75421,
+   "time": 1792702553,
+   "title": "Revert \"Make Java SDK context signal-aware (#74690)\" (#75421)",
+   "files": 13,
+   "target": "eda782f76eaeebcd41f47869ec249a58c6db8fb4",
+   "same_files": [
+    {
+     "sha": "fc9c4b0b0036a481da1ae773e76f6885a470a20f",
+     "pr": 74538,
+     "hours_before": 8.7,
+     "title": "Java SDK: Let a native Java Dag set one queue for all its tasks (#74538)"
+    },
+    {
+     "sha": "eda782f76eaeebcd41f47869ec249a58c6db8fb4",
+     "pr": 74690,
+     "hours_before": 12.5,
+     "title": "Make Java SDK context signal-aware (#74690)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c51e9e1dcb86c3c68948375a8e6e6a376595475d",
+   "group": "revert",
+   "pr": 60005,
+   "time": 1767224907,
+   "title": "Revert \"Limit deltalake to not include 1.3.0 version (#59977)\" (#60005)",
+   "files": 1,
+   "target": "f47d2d45d06b03c3581603fcb41e7f4180540cf4",
+   "same_files": [
+    {
+     "sha": "f47d2d45d06b03c3581603fcb41e7f4180540cf4",
+     "pr": 59977,
+     "hours_before": 6.7,
+     "title": "Limit deltalake to not include 1.3.0 version (#59977)"
+    },
+    {
+     "sha": "85f9762b6eb8873f288e09f9999b22912011866b",
+     "pr": 59947,
+     "hours_before": 27.0,
+     "title": "Providers wave 2025-12-30 (#59947)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "14e359df38d494478236aa8a8859734f842e2572",
+   "group": "revert",
+   "pr": 54420,
+   "time": 1755026299,
+   "title": "Revert \"Remove support for re-serializing a Serialized Operator (#53687)\" (#54420)",
+   "files": 2,
+   "target": "5a4b4904b00c23cdddf662c33be31796f541056d",
+   "same_files": [
+    {
+     "sha": "5a4b4904b00c23cdddf662c33be31796f541056d",
+     "pr": 53687,
+     "hours_before": 5.7,
+     "title": "Remove support for re-serializing a Serialized Operator (#53687)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fadad976fb9bf99836cff45eeab32ab0543c3af2",
+   "group": "revert",
+   "pr": 51141,
+   "time": 1748425673,
+   "title": "Revert pinning of aiohttp bad version as its yanked (#51141)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4ec778f84f4af7e88650d23ef8c5869464981527",
+     "pr": 51081,
+     "hours_before": 17.9,
+     "title": "Create Keycloak provider (#51081)"
+    },
+    {
+     "sha": "9de990ecfa05b9593629ab4b4086e4a6b6448563",
+     "pr": 51091,
+     "hours_before": 38.4,
+     "title": "Temporarily restrict aiohttp 3.12.1 to fix our prod image builds (#51091)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1e8b62d7fd61d15482506ba13bb8918f6d812489",
+   "group": "revert",
+   "pr": 48535,
+   "time": 1743276784,
+   "title": "Revert \"Remove Upper Pin package microsoft-kiota-abstractions (#48461)\" (#48535)",
+   "files": 9,
+   "target": "991fb2f17b3cf069af58a9bd8d72964cee4b6a7e",
+   "same_files": [
+    {
+     "sha": "991fb2f17b3cf069af58a9bd8d72964cee4b6a7e",
+     "pr": 48461,
+     "hours_before": 3.7,
+     "title": "Remove Upper Pin package microsoft-kiota-abstractions (#48461)"
+    },
+    {
+     "sha": "69ae9e33f81944403cf93b515b8702db9071f930",
+     "pr": 48484,
+     "hours_before": 33.7,
+     "title": "Update fast-api generated code after Pydantic upgrade (#48484)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1f2059039a925d741535cf9d7a34da9c1d20b222",
+   "group": "revert",
+   "pr": 45382,
+   "time": 1735921833,
+   "title": "Revert \"Add task instance details for each run (#45273)\" (#45382)",
+   "files": 3,
+   "target": "05fefb86630566d48f1263650486962df944059e",
+   "same_files": [
+    {
+     "sha": "05fefb86630566d48f1263650486962df944059e",
+     "pr": 45273,
+     "hours_before": 6.4,
+     "title": "Add task instance details for each run (#45273)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "056e24e023a32dbcd5d0be9da45dc4eede770916",
+   "group": "revert",
+   "pr": 61151,
+   "time": 1769552528,
+   "title": "Revert \"Move lineage from airflow core to task sdk (#60968)\" (#61151)",
+   "files": 19,
+   "target": "e871af6270e97cbdf6be3fd1626d655773770f5d",
+   "same_files": [
+    {
+     "sha": "e871af6270e97cbdf6be3fd1626d655773770f5d",
+     "pr": 60968,
+     "hours_before": 5.6,
+     "title": "Move lineage from airflow core to task sdk (#60968)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8378d27398513ee89ffbffcfede0ee1257f6a137",
+   "group": "revert",
+   "pr": 48775,
+   "time": 1743738412,
+   "title": "Revert change to unit test mode conf get (#48775)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fb2bd48be19f3c74f4214aa10d04b672067a1f49",
+     "pr": 48234,
+     "hours_before": 35.7,
+     "title": "Update migration so we don't delete serialized dag from Airflow 2 (#48234)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0c5da3d3d377126ccc413c4cdeadd61d0244754d",
+   "group": "revert",
+   "pr": 68120,
+   "time": 1780729491,
+   "title": "Revert \"Fix CI/CD running full matrix on push to release branches (v3-X-test) (#68057)\" (#68120)",
+   "files": 2,
+   "target": "834385195f525f841d250cc8e6a4e00c51e165b4",
+   "same_files": [
+    {
+     "sha": "a218626923bfe1fecb2f266a5cf8b41b9f7a4a60",
+     "pr": 68109,
+     "hours_before": 6.9,
+     "title": "Remove large-PR heuristic from selective checks (#68109)"
+    },
+    {
+     "sha": "834385195f525f841d250cc8e6a4e00c51e165b4",
+     "pr": 68057,
+     "hours_before": 14.2,
+     "title": "Fix CI/CD running full matrix on push to release branches (v3-X-test) (#68057)"
+    },
+    {
+     "sha": "36356cc0d48c63e565615d8936c4cd0bd47fc419",
+     "pr": 68059,
+     "hours_before": 14.4,
+     "title": "Don't force the full test matrix for large test/docs-only PRs (#68059)"
+    },
+    {
+     "sha": "d452d2769dfe395f02c8fa48630de2c082319b6f",
+     "pr": 68060,
+     "hours_before": 14.8,
+     "title": "Only force the full test matrix on API changes when the contract changes (#68060)"
+    },
+    {
+     "sha": "2dcfd7ccd2abc95d53f0c73a114c1b9309d29bb7",
+     "pr": 67993,
+     "hours_before": 17.2,
+     "title": "Fix Java-SDK e2e test registration (#67993)"
+    },
+    {
+     "sha": "4adf4e62f95dadc8db9680da68ebb398fa877ebe",
+     "pr": 68042,
+     "hours_before": 27.8,
+     "title": "Don't force the full test matrix for large example_dags-only changes (#68042)"
+    },
+    {
+     "sha": "71ed20434d7bf6dda73fb6e52418b5fb3d6eb6d3",
+     "pr": 67080,
+     "hours_before": 46.5,
+     "title": "Add ClickHouse Provider (#67080)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "f0684b04ccc90154e906c50071579b71cdbeb0c4",
+   "group": "revert",
+   "pr": 68481,
+   "time": 1781307290,
+   "title": "Revert \"Explicitly initialize Task SDK Stats in API server lifespan (hardenin…\" (#68481)",
+   "files": 2,
+   "target": "38c50f5b54ed77e125aa95e3005c7bc8e7ad361e",
+   "same_files": [
+    {
+     "sha": "38c50f5b54ed77e125aa95e3005c7bc8e7ad361e",
+     "pr": 68078,
+     "hours_before": 5.3,
+     "title": "Explicitly initialize Task SDK Stats in API server lifespan (hardening; backport fix for 3.2.x) (#68078)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "37c13426c04cdcc87d47f1336a5998cdbea77f08",
+   "group": "revert",
+   "pr": 51261,
+   "time": 1748696030,
+   "title": "Revert \"Bypass go module proxies while installing libraries for precommit (#51232)\" (#51261)",
+   "files": 2,
+   "target": "a8054bf7c0ccbf34b654ad6dbbc1c0a757328673",
+   "same_files": [
+    {
+     "sha": "a8054bf7c0ccbf34b654ad6dbbc1c0a757328673",
+     "pr": 51232,
+     "hours_before": 26.1,
+     "title": "Bypass go module proxies while installing libraries for precommit (#51232)"
+    },
+    {
+     "sha": "7084076a8f92f251ff7ea9305cae42045c4d1854",
+     "pr": 51219,
+     "hours_before": 41.4,
+     "title": "Add Polish translation for the UI including CODEOWNER (#51219)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "38021c2a46cab0c92949a21a36461d8aab5b9a23",
+   "group": "revert",
+   "pr": 58097,
+   "time": 1762698436,
+   "title": "Revert \"Fix duplicated SQLAlchemy sessions caused transactions fail to close (#57815)\" (#58097)",
+   "files": 3,
+   "target": "e5cb168fafe40059233ed9ab5fa191f1958a89fd",
+   "same_files": [
+    {
+     "sha": "e5cb168fafe40059233ed9ab5fa191f1958a89fd",
+     "pr": 57815,
+     "hours_before": 37.6,
+     "title": "Fix duplicated SQLAlchemy sessions caused transactions fail to close (#57815)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "16568e176608fa2c65d0cd5d891f0a3cd1099396",
+   "group": "revert",
+   "pr": 46368,
+   "time": 1738581432,
+   "title": "Revert \"Improve example docs around SQLExecuteQueryOperator in Postgres/Oracle/Presto/Vertica/ODBC (#46352)\" (#46368)",
+   "files": 19,
+   "target": "454afb5a4a0c2b092f9921e639b7ee56e37b2f00",
+   "same_files": [
+    {
+     "sha": "454afb5a4a0c2b092f9921e639b7ee56e37b2f00",
+     "pr": 46352,
+     "hours_before": 6.8,
+     "title": "Improve example docs around SQLExecuteQueryOperator in Postgres/Oracle/Presto/Vertica/ODBC (#46352)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "682cf06525cd3f7006b8c1b46c42c7102d84373c",
+   "group": "revert",
+   "pr": 70695,
+   "time": 1785364468,
+   "title": "Revert AWS services toolset for common AI provider  (#70695)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b43a87e58fc45a06988d6dd09b1d1e751a6aac7b",
+     "pr": 70643,
+     "hours_before": 12.4,
+     "title": "Run UI compile checks in CI when only an OpenAPI spec changes (#70643)"
+    },
+    {
+     "sha": "443b9199cb8f13f84a964241f674517279b03a83",
+     "pr": 70652,
+     "hours_before": 16.9,
+     "title": "Review and update constraint dependencies (#70652)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f924024a19a3c598a5f544eed4d14ee5b5ded96a",
+   "group": "revert",
+   "pr": 59769,
+   "time": 1766515575,
+   "title": "Revert \"Feat: Support URL params for pre-filling Trigger and Backfill forms (…\" (#59769)",
+   "files": 11,
+   "target": "907b4ef5340d8a489ea547a14ae2e6449b0b1a4e",
+   "same_files": [
+    {
+     "sha": "907b4ef5340d8a489ea547a14ae2e6449b0b1a4e",
+     "pr": 59231,
+     "hours_before": 24.3,
+     "title": "Feat: Support URL params for pre-filling Trigger and Backfill forms (#59231)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "608de6b97ef04307559d79b2044899adfb9b2a93",
+   "group": "revert",
+   "pr": 45350,
+   "time": 1735824443,
+   "title": "Revert \"Cleanup some (old) tasks UI tests (#45335)\" (#45350)",
+   "files": 2,
+   "target": "8fcde8cef91f9a7b37ef6a903ebf273aa4ecbf18",
+   "same_files": [
+    {
+     "sha": "8fcde8cef91f9a7b37ef6a903ebf273aa4ecbf18",
+     "pr": 45335,
+     "hours_before": 3.3,
+     "title": "Cleanup some (old) tasks UI tests (#45335)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cc9b9a8794da50630e26f5de04b4c0ae5d49353f",
+   "group": "revert",
+   "pr": 44886,
+   "time": 1734026395,
+   "title": "Revert \"Remove fallback for old, pre 2.7, providers (#44755)\" (#44886)",
+   "files": 13,
+   "target": "02821cc369205b7df5553b79dc19969f63ba0a95",
+   "same_files": [
+    {
+     "sha": "02821cc369205b7df5553b79dc19969f63ba0a95",
+     "pr": 44755,
+     "hours_before": 1.1,
+     "title": "Remove fallback for old, pre 2.7, providers (#44755)"
+    },
+    {
+     "sha": "b7df4639b5b61cca0b5bac7687f1d6e6e4c6c40a",
+     "pr": 44507,
+     "hours_before": 6.4,
+     "title": "Update trigger_timeout column in task_instance table to use UtcDateTime (#44507)"
+    },
+    {
+     "sha": "cb74a41125ffbf0094c543b4f15110d378d7077f",
+     "pr": 44839,
+     "hours_before": 28.4,
+     "title": "Remove \"single process\" restrictions on SQLite in favour of using WAL mode (#44839)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3413b12889a50250ddb58548e39c638f99cb055b",
+   "group": "revert",
+   "pr": 44550,
+   "time": 1733096280,
+   "title": "Revert Edge Datamodelling for Pydantic problems in Py3.9 (#44550)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "161beebc771329ad0525f4df39b46c6f72776034",
+     "pr": 44433,
+     "hours_before": 12.6,
+     "title": "Migrate Edge calls for Worker to FastAPI part 3 - Jobs routes (#44433)"
+    },
+    {
+     "sha": "1b67b4386c91ddcb7dc80fcce4d0fe0b701efc78",
+     "pr": 44330,
+     "hours_before": 25.3,
+     "title": "Migrate Edge calls for Worker to FastAPI part 2 - Logs routes (#44330)"
+    },
+    {
+     "sha": "6057a2e04e2488681f0874d236f26385c084a7ac",
+     "pr": 44311,
+     "hours_before": 25.8,
+     "title": "Migrate Edge calls for Worker to FastAPI part 1 - Worker routes (#44311)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "816c70ce15c4caeae0fb2024bb6a1bc012e6101a",
+   "group": "revert",
+   "pr": 45526,
+   "time": 1736460588,
+   "title": "Revert \"Fix fetch_access_token_for_cluster in EKS hook\" (#45526)",
+   "files": 2,
+   "target": "103df61bde6e98de2466f42e76b4ac3bcc4ab8b5",
+   "same_files": [
+    {
+     "sha": "103df61bde6e98de2466f42e76b4ac3bcc4ab8b5",
+     "pr": 45520,
+     "hours_before": 3.8,
+     "title": "Fix the way to get STS endpoint in EKS hook (#45520)"
+    },
+    {
+     "sha": "dc3111aa8d2358172de3afe7d717fd03cca59455",
+     "pr": 45469,
+     "hours_before": 30.6,
+     "title": "Fix `fetch_access_token_for_cluster` in EKS hook (#45469)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2f92f824c7f5a22f8dbe97feddba24dfc37ab16a",
+   "group": "revert",
+   "pr": 45057,
+   "time": 1734557982,
+   "title": "Revert \"AIP-79 Generate assets for Flask application in FAB provider (#44744)\" (#45057)",
+   "files": 1,
+   "target": "ba49469a7ec397f45e40aaa1872fe6aefa53ecb7",
+   "same_files": [
+    {
+     "sha": "ba49469a7ec397f45e40aaa1872fe6aefa53ecb7",
+     "pr": 44744,
+     "hours_before": 3.0,
+     "title": "AIP-79 Generate assets for Flask application in FAB provider (#44744)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "11f1aa5869e2b953862c7d6c0acf76e49bc9c771",
+   "group": "revert",
+   "pr": 52193,
+   "time": 1750798605,
+   "title": "Revert \"Add deprecation to `airflow/sensors/base.py` (#52178)\" (#52193)",
+   "files": 2,
+   "target": "54f9bff2582628ac1346cdd025e6d3e476bc19b6",
+   "same_files": [
+    {
+     "sha": "54f9bff2582628ac1346cdd025e6d3e476bc19b6",
+     "pr": 52178,
+     "hours_before": 2.6,
+     "title": "Add deprecation to `airflow/sensors/base.py` (#52178)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cf4c4700578452ae0f3be20d80c4dbde0ef6f103",
+   "group": "revert",
+   "pr": 67691,
+   "time": 1780048575,
+   "title": "Revert bad translations from PR 67207 (#67691)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f18f07768be7ee18ef11643fd4755fafd2ef1aa5",
+     "pr": 67207,
+     "hours_before": 8.5,
+     "title": "Add TaskGroup markdown documentation support (#67207)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "904a94a3f2677c5e28ebd17ae56afed3165a19a2",
+   "group": "revert",
+   "pr": 45091,
+   "time": 1734637556,
+   "title": "Revert \"Disable _sync_dag_perms until we can fix its implementation (#45087)\" (#45091)",
+   "files": 2,
+   "target": "80c5f3593aecbdcad77f83b62704c76f4d78f3a6",
+   "same_files": [
+    {
+     "sha": "80c5f3593aecbdcad77f83b62704c76f4d78f3a6",
+     "pr": 45087,
+     "hours_before": 1.3,
+     "title": "Disable _sync_dag_perms until we can fix its implementation (#45087)"
+    },
+    {
+     "sha": "8774f28d76bcf935818249d6781fe3a60ebe025f",
+     "pr": 44972,
+     "hours_before": 5.4,
+     "title": "Swap Dag Parsing to use the TaskSDK machinery. (#44972)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fa34de40e81dbe7481e0085a09780b3839a50714",
+   "group": "revert",
+   "pr": null,
+   "time": 1745851196,
+   "title": "Revert \"Correct type checking in dag defitinition in task sdk (#49874)\"",
+   "files": 1,
+   "target": "73d4c1a1664ce7d54616a9c6b7bd8487f4bb27fc",
+   "same_files": [
+    {
+     "sha": "73d4c1a1664ce7d54616a9c6b7bd8487f4bb27fc",
+     "pr": 49874,
+     "hours_before": 2.2,
+     "title": "Correct type checking in dag defitinition in task sdk (#49874)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "32787abd5d1d08e033c38a2cd29a7c200f86d5a6",
+   "group": "revert",
+   "pr": 45557,
+   "time": 1736522661,
+   "title": "Revert \"Pin pnpm action to hash commit following best GH Action practices (#45547)\" (#45557)",
+   "files": 1,
+   "target": "378e3581f31dfcc6dfa4661d07643ea07b2406bb",
+   "same_files": [
+    {
+     "sha": "c86d120369c43b67c6e78b56474df7e80ff722b5",
+     "pr": 45548,
+     "hours_before": 3.7,
+     "title": "Add explicit permissions for all workflow-run workflows (#45548)"
+    },
+    {
+     "sha": "378e3581f31dfcc6dfa4661d07643ea07b2406bb",
+     "pr": 45547,
+     "hours_before": 5.1,
+     "title": "Pin pnpm action to hash commit following best GH Action practices (#45547)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "209fb2e923b0964b6161ab6f6cdcc48b2b2ea66f",
+   "group": "revert",
+   "pr": 56943,
+   "time": 1761040861,
+   "title": "Revert \"fix(scheduler): load dag_run eagering for execution API validation (#56916)\" (#56943)",
+   "files": 2,
+   "target": "8ffb7b17a33b4919bab284d0bc8ce807074849d1",
+   "same_files": [
+    {
+     "sha": "8ffb7b17a33b4919bab284d0bc8ce807074849d1",
+     "pr": 56916,
+     "hours_before": 7.9,
+     "title": "fix(scheduler): load dag_run eagering for execution API validation (#56916)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "007e8876b3484f5d743c2c78ee4b23c9ffbb3dc1",
+   "group": "revert",
+   "pr": 44921,
+   "time": 1734128013,
+   "title": "Revert removal of Pydantic model support from PR 44552 to restore compatibility with Airflow 2.10 (#44921)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "694cbbb719a1b0fdc26b6378b99507c43868eaa6",
+     "pr": 44916,
+     "hours_before": 6.9,
+     "title": "Keep executor running in sync with edge job table (#44916)"
+    },
+    {
+     "sha": "fb9aaa3548d345c97373c33c7c295faadfac749c",
+     "pr": 44914,
+     "hours_before": 7.6,
+     "title": "Handle purging of restarting edge jobs (#44914)"
+    },
+    {
+     "sha": "8af1bbdf25e2650e617d456f729d1d4f46465524",
+     "pr": 44552,
+     "hours_before": 24.6,
+     "title": "Remove Pydanitc models introduced for AIP-44 (#44552)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "609656f7d353b47858bd567efe02065234f62d10",
+   "group": "revert",
+   "pr": 68909,
+   "time": 1782244011,
+   "title": "Revert \"Fetch deadline callback context via Execution API at runtime (#66608)\" (#68909)",
+   "files": 71,
+   "target": "8095abb57188f43305d9561f0f809d5e7900d6e5",
+   "same_files": [
+    {
+     "sha": "a0805a808e39cb44ad5d246fbf42bb272770a066",
+     "pr": 68702,
+     "hours_before": 4.0,
+     "title": "Add partition clear support to REST API matching the CLI (#68702)"
+    },
+    {
+     "sha": "92290dbd64f52205b516668db29fd437435b7dbe",
+     "pr": 68875,
+     "hours_before": 6.6,
+     "title": "Restore mp_start_method config and add mp_forkserver_preload config (#68875)"
+    },
+    {
+     "sha": "e9af904a099ea53dbf0f93de90d2259acfe9b489",
+     "pr": 67285,
+     "hours_before": 10.2,
+     "title": "Propagate `partition_date` to consumers of partitioned assets (#67285)"
+    },
+    {
+     "sha": "aa28f27f12df228f6f1410a15d363699248eabda",
+     "pr": 68880,
+     "hours_before": 10.8,
+     "title": "Remove all_map_indices from task_state_store.clear() in context (#68880)"
+    },
+    {
+     "sha": "8095abb57188f43305d9561f0f809d5e7900d6e5",
+     "pr": 66608,
+     "hours_before": 12.7,
+     "title": "Fetch deadline callback context via Execution API at runtime (#66608)"
+    },
+    {
+     "sha": "15b9666071f9a4dfc73f694d777ef0a203c7c479",
+     "pr": 68718,
+     "hours_before": 13.9,
+     "title": "Fix partitioned backfill widening a sub-day window to the whole day (#68718)"
+    },
+    {
+     "sha": "7ce8504b0226be4f2f90bbe3c6bd127ecfd9052a",
+     "pr": 68698,
+     "hours_before": 14.1,
+     "title": "Remove leftovers from #45184 clear_not_launched_queued_tasks removal (#68698)"
+    },
+    {
+     "sha": "ab4c0978a76e4f44148fccd3a4f4fa28404ca317",
+     "pr": 68865,
+     "hours_before": 18.2,
+     "title": "Fix in-process Execution API loop stopped while transport still in use (#68865)"
+    },
+    {
+     "sha": "3b9d2a222113b47faf07fcebfe3adef034b96e8b",
+     "pr": 68850,
+     "hours_before": 19.9,
+     "title": "Scope XCom Execution API to teams in multi-team mode (#68850)"
+    },
+    {
+     "sha": "a52be75711a439cdb8c0627c20ce51df2214e796",
+     "pr": 68840,
+     "hours_before": 28.1,
+     "title": "Do not leak threads from InProcessExecutionAPI (#68840)"
+    },
+    {
+     "sha": "5fe059fb88113f6e29695f0bbe9bfba93bf0e08a",
+     "pr": 68506,
+     "hours_before": 32.2,
+     "title": "Added asynchronous aget_hook method to BaseHook (#68506)"
+    },
+    {
+     "sha": "47dab8b8c0912e1ba173c73117e71959f518115f",
+     "pr": 68717,
+     "hours_before": 32.3,
+     "title": "Allow custom partition Window subclasses via plugin registry (#68717)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "acfa8a24dcdb8c207891d7e45f89dde8707afffc",
+   "group": "revert",
+   "pr": 58745,
+   "time": 1764227041,
+   "title": "Revert \"Increase scheduler loop sleep in dag.test for executors (#58739)\" (#58745)",
+   "files": 1,
+   "target": "b72df7bd487ed836849bc5dd585e8082768d73fd",
+   "same_files": [
+    {
+     "sha": "b72df7bd487ed836849bc5dd585e8082768d73fd",
+     "pr": 58739,
+     "hours_before": 11.2,
+     "title": "Increase scheduler loop sleep in dag.test for executors (#58739)"
+    },
+    {
+     "sha": "c52606a7a7465f5900f16bb8719c6d378c320df5",
+     "pr": 54505,
+     "hours_before": 18.7,
+     "title": "Move out some exceptions to TaskSDK (#54505)"
+    },
+    {
+     "sha": "fddb55ce6190b0ffd668ddae7d60a5e52c0d50fe",
+     "pr": 58660,
+     "hours_before": 40.0,
+     "title": "Fix some mypy violations in `‎task-sdk/.../definitions/dag.py` (#58660)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "edf3e3376811129a9fad278ae396b3b5644c69d8",
+   "group": "revert",
+   "pr": 44602,
+   "time": 1733225651,
+   "title": "Revert \"Add 'airflow assets materialize' (#44558)\" (#44602)",
+   "files": 4,
+   "target": "3505f9ab8c9c39985a64285fad5742407793db44",
+   "same_files": [
+    {
+     "sha": "3505f9ab8c9c39985a64285fad5742407793db44",
+     "pr": 44558,
+     "hours_before": 4.3,
+     "title": "Add 'airflow assets materialize' (#44558)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "959e63eb1eed297daa7388be5663b3d66e07ec6f",
+   "group": "revert",
+   "pr": 56223,
+   "time": 1759178738,
+   "title": "Revert \"update AzureBaseHook to return credentials that supports get_token me…\" (#56223)",
+   "files": 3,
+   "target": "d5ded852187a8559aef45692dac1ce9853b91ad5",
+   "same_files": [
+    {
+     "sha": "d5ded852187a8559aef45692dac1ce9853b91ad5",
+     "pr": 52182,
+     "hours_before": 1.9,
+     "title": "update AzureBaseHook to return credentials that supports get_token method (#52182)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2e8102a926be699a913f43d44f926bab6b0c52f8",
+   "group": "revert",
+   "pr": 52000,
+   "time": 1750601564,
+   "title": "Revert \"Revert \"Remove FAB dependency from Edge3 Provider (#51995)\"\" (#52000)",
+   "files": 3,
+   "target": "46385565a7f2589b53c6353f4f8a500a333d364d",
+   "same_files": [
+    {
+     "sha": "46385565a7f2589b53c6353f4f8a500a333d364d",
+     "pr": 51998,
+     "hours_before": 22.2,
+     "title": "Revert \"Remove FAB dependency from Edge3 Provider (#51995)\" (#51998)"
+    },
+    {
+     "sha": "6931f3a1a5e6ecbac967a7082dcafeb031c35613",
+     "pr": 51995,
+     "hours_before": 23.6,
+     "title": "Remove FAB dependency from Edge3 Provider (#51995)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e463ed17ab31437a951c2db9b74b76e05f4fbc6c",
+   "group": "revert",
+   "pr": 52900,
+   "time": 1751704355,
+   "title": "Revert \"Build python from source for CI (#52265)\" (#52900)",
+   "files": 7,
+   "target": "d06a27ecfeb0e06dff701cb4c204ead3e64899b9",
+   "same_files": [
+    {
+     "sha": "d06a27ecfeb0e06dff701cb4c204ead3e64899b9",
+     "pr": 52265,
+     "hours_before": 0.6,
+     "title": "Build python from source for CI (#52265)"
+    },
+    {
+     "sha": "d11ceb615a1e479e3a7b1f51f501d6cc8b567fd2",
+     "pr": 52898,
+     "hours_before": 1.2,
+     "title": "Add pre-commit hook to check provider uses its own version_compat import (#52898)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e7dfebfbba4d9b89383ea29a86ae48f5f68495fd",
+   "group": "revert",
+   "pr": 58107,
+   "time": 1762712976,
+   "title": "Revert \"Remove unused NullFernet from Crypto (#57988)\" (#58107)",
+   "files": 6,
+   "target": "c47c0817d8e11f885f4eef91232c08e1469e8c95",
+   "same_files": [
+    {
+     "sha": "c47c0817d8e11f885f4eef91232c08e1469e8c95",
+     "pr": 57988,
+     "hours_before": 19.1,
+     "title": "Remove unused NullFernet from Crypto (#57988)"
+    },
+    {
+     "sha": "2bf24964beceeaf2689cddc751b73aec3e18cbfc",
+     "pr": 58074,
+     "hours_before": 31.5,
+     "title": "Fix broken canary, remove unneeded crypto key generation (#58074)"
+    },
+    {
+     "sha": "c54baeadd58dabee11a71e88c00e430168bb9143",
+     "pr": 57951,
+     "hours_before": 47.7,
+     "title": "Enable PT006 rule to airflow-core tests (models) (#57951)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "4ea12a642753ac912b01467403e25f6276ef5878",
+   "group": "revert",
+   "pr": 62332,
+   "time": 1771792062,
+   "title": "Revert \"fix(breeze): use prek from Breeze Python instead of system PATH (#62309)\" (#62332)",
+   "files": 1,
+   "target": "b4be3e5b5fdcde5d19aa6f1447d1c7935a9be3d0",
+   "same_files": [
+    {
+     "sha": "a5c041ddf818c9a05b99e1d748dd4a7f4c1dc5dc",
+     "pr": 62313,
+     "hours_before": 5.7,
+     "title": "fix: Ensure parent directory exists before writing UI asset dev mode file (#62313)"
+    },
+    {
+     "sha": "b4be3e5b5fdcde5d19aa6f1447d1c7935a9be3d0",
+     "pr": 62309,
+     "hours_before": 10.9,
+     "title": "fix(breeze): use prek from Breeze Python instead of system PATH (#62309)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "487388906db13f47582c6c799cc91b33a5130873",
+   "group": "revert",
+   "pr": 57711,
+   "time": 1762085870,
+   "title": "Revert \"Prioritize custom serializers over built-in ones. (#56736) (#56881)\" (#57711)",
+   "files": 5,
+   "target": "1632789b4d2c425bc3534bd0067ed3d615fcfce9",
+   "same_files": [
+    {
+     "sha": "1632789b4d2c425bc3534bd0067ed3d615fcfce9",
+     "pr": 56881,
+     "hours_before": 14.7,
+     "title": "Prioritize custom serializers over built-in ones. (#56736) (#56881)"
+    },
+    {
+     "sha": "58fc8609d543676921a88e426793db83120460cb",
+     "pr": 57679,
+     "hours_before": 17.5,
+     "title": "Enable ruff PLW1641 rule (#57679)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c87049d4935c101ac2144e0e9f12b575cb78d073",
+   "group": "revert",
+   "pr": 52007,
+   "time": 1750574952,
+   "title": "Revert \"Bump the core-ui-package-updates group across 1 directory with 44 upd…\" (#52007)",
+   "files": 2,
+   "target": "cf65598b8d94bb071dc01bc0399ed1eef0972252",
+   "same_files": [
+    {
+     "sha": "cf65598b8d94bb071dc01bc0399ed1eef0972252",
+     "pr": 51942,
+     "hours_before": 11.4,
+     "title": "Bump the core-ui-package-updates group across 1 directory with 44 updates (#51942)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "41ebdf3e3b0376f55c0302e279c5f17a7dedc545",
+   "group": "revert",
+   "pr": 68418,
+   "time": 1781245225,
+   "title": "Revert #59691 due to broken trigger rules in mapped task groups (#68418)",
+   "files": 2,
+   "target": "a5ffa6c7949e07b13fd410256b99e77621d53b7b",
+   "same_files": [
+    {
+     "sha": "a5ffa6c7949e07b13fd410256b99e77621d53b7b",
+     "pr": 59691,
+     "hours_before": 13.0,
+     "title": "Fix upstream map index resolution after placeholder expansion (#59691)"
+    },
+    {
+     "sha": "27754b93fea5995300b9df9bff45d4739a416a2c",
+     "pr": 68108,
+     "hours_before": 32.4,
+     "title": "Add team_name to Multi-Team metrics  (#68108)"
+    },
+    {
+     "sha": "471e9a17faf2c36b7a1a3123999524fe2d393cca",
+     "pr": 68198,
+     "hours_before": 32.5,
+     "title": "Pass DagRun to task_instance_mutation_hook for run-aware task mutation (#68198)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e9c2a6f576159241b8022f42027fbfe49421d734",
+   "group": "revert",
+   "pr": 59828,
+   "time": 1766785720,
+   "title": "Revert \"Remove PriorityWeightStrategy reference in SDK\" (#59828)",
+   "files": 13,
+   "target": "60b4ed48e1a2a4b16d4de1ff4b04f61a9d7253c1",
+   "same_files": [
+    {
+     "sha": "1cda358d13cb2d0d3f1662d782d7a18a04554e5e",
+     "pr": 59815,
+     "hours_before": 10.1,
+     "title": "Clean up SDK references in airflow.models.expandinput (#59815)"
+    },
+    {
+     "sha": "60b4ed48e1a2a4b16d4de1ff4b04f61a9d7253c1",
+     "pr": 59780,
+     "hours_before": 12.9,
+     "title": "Remove PriorityWeightStrategy reference in SDK (#59780)"
+    },
+    {
+     "sha": "eec27438b4b361fb4c3007591cd3667fedaf851e",
+     "pr": 59628,
+     "hours_before": 18.5,
+     "title": "Move MappedOperator to serialization (#59628)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5c6d163e68fea8c313deb53c285a651cd5ecf949",
+   "group": "revert",
+   "pr": 47797,
+   "time": 1741980510,
+   "title": "Revert \"AIP-38 Redirect to login page on invalid JWT token (#47791)\" (#47797)",
+   "files": 3,
+   "target": "ddbf4dcbcf5f603bb3a97e23743d070ed7c12584",
+   "same_files": [
+    {
+     "sha": "ddbf4dcbcf5f603bb3a97e23743d070ed7c12584",
+     "pr": 47791,
+     "hours_before": 2.5,
+     "title": "AIP-38 Redirect to login page on invalid JWT token (#47791)"
+    },
+    {
+     "sha": "af2461bc19ab88cd78c6d67624e5ff525c852052",
+     "pr": 47640,
+     "hours_before": 4.4,
+     "title": "Rename `get_permitted_dag_ids` and `filter_permitted_dag_ids` to `get_authorized_dag_ids` and `filter_authorized_dag_ids` (#47640)"
+    },
+    {
+     "sha": "74f4860bb12571f42e25f77c2f992bd0c7f2a70a",
+     "pr": 46981,
+     "hours_before": 7.2,
+     "title": "Re-work JWT Validation and Generation to use public/private key and official claims (#46981)"
+    },
+    {
+     "sha": "0c0c298299d432672d027349be976354a36c8f9a",
+     "pr": 47725,
+     "hours_before": 21.8,
+     "title": "AIP-84 Add logout endpoint (#47725)"
+    },
+    {
+     "sha": "a915e5f7e6de4c2065b16722549509fc9de948ca",
+     "pr": 47690,
+     "hours_before": 29.1,
+     "title": "add auth dagtags (#47690)"
+    },
+    {
+     "sha": "df0b6c3a14271288dfab7487cd735742e9814014",
+     "pr": 47532,
+     "hours_before": 35.4,
+     "title": "AIP 84 - Add Auth to xcom, ti, dag_warning, dag_stats, dag_source, dag_run, dag_parsing (#47532)"
+    },
+    {
+     "sha": "46759a355d603167535591745c70037d691c866a",
+     "pr": 47482,
+     "hours_before": 36.6,
+     "title": "AIP-84 Add Auth for backfill (#47482)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "77cf5d52c1b8618288f2439c73a614c1b27f8851",
+   "group": "revert",
+   "pr": 49322,
+   "time": 1744795948,
+   "title": "Revert \"use key in dict instead of key in dict.keys in Airflow core (#49255)\" (#49322)",
+   "files": 13,
+   "target": "ca3ea8eab7614038ffb37493871806d04071c4a8",
+   "same_files": [
+    {
+     "sha": "ca3ea8eab7614038ffb37493871806d04071c4a8",
+     "pr": 49255,
+     "hours_before": 12.9,
+     "title": "use key in dict instead of key in dict.keys in Airflow core (#49255)"
+    },
+    {
+     "sha": "32b3f7cee6d3f3945b215b070c82341b31341c04",
+     "pr": 49313,
+     "hours_before": 15.4,
+     "title": "Fix failing git bundle tests (#49313)"
+    },
+    {
+     "sha": "95b2715a19b051d3f20f973907f8a951c44f5076",
+     "pr": 49243,
+     "hours_before": 17.5,
+     "title": "Change default page_size from 100 to 50 (#49243)"
+    },
+    {
+     "sha": "67c9bd6f4eef45d38047a85bea3bd4a0c737110b",
+     "pr": 49294,
+     "hours_before": 18.9,
+     "title": "Fix failing tests after subdir path bundle URL merged (#49294)"
+    },
+    {
+     "sha": "f53002d8e8cc1a8e3fb2a89726146d9c5a4364fc",
+     "pr": 49257,
+     "hours_before": 22.9,
+     "title": "Move function to methods on models.TaskInstance (#49257)"
+    },
+    {
+     "sha": "88f9218eaf1f726d0f164fa5e46188dc0530d4ee",
+     "pr": 49204,
+     "hours_before": 28.3,
+     "title": "fix(serialized_dag): return original DagDependency if Asset Alias has not yet been resolved into asset (#49204)"
+    },
+    {
+     "sha": "45be7f823f349045deb4d12a27028ed3c6718e62",
+     "pr": 49231,
+     "hours_before": 41.2,
+     "title": "feat(dag_dependency): add unresolved asset ref node (#49231)"
+    },
+    {
+     "sha": "cb295c351a016c0a10cab07f2a628b865cff3ca3",
+     "pr": 49199,
+     "hours_before": 44.3,
+     "title": "remove superfluous else block (#49199)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "5981ae2e4c183e833d1e857f433e20dfd55ee570",
+   "group": "revert",
+   "pr": 54367,
+   "time": 1754945032,
+   "title": "Revert \"Allow downgrading to 2.11 from 3.x (#54231)\" (#54367)",
+   "files": 8,
+   "target": "b9cdc3d9e27596ba45e3b14b36434bb2e821b3cd",
+   "same_files": [
+    {
+     "sha": "b9cdc3d9e27596ba45e3b14b36434bb2e821b3cd",
+     "pr": 54231,
+     "hours_before": 3.8,
+     "title": "Allow downgrading to 2.11 from 3.x (#54231)"
+    },
+    {
+     "sha": "6f22416032107ad7e7c68ed16075053edc0a2f77",
+     "pr": 52233,
+     "hours_before": 27.3,
+     "title": "Add CI support for SQLAlchemy 2.0 (#52233)"
+    },
+    {
+     "sha": "a964e0fdee135e3484ed6ca5cadbacca764d4919",
+     "pr": 54315,
+     "hours_before": 31.9,
+     "title": "Add optional SQLA logging/diagnostics (#54315)"
+    },
+    {
+     "sha": "ea5d038a493f66032bbaaa3bf021d63566410ece",
+     "pr": 54316,
+     "hours_before": 33.4,
+     "title": "Add context manager to force AUTOCOMMIT isolation mode for MySQL DDL (#54316)"
+    }
+   ],
+   "same_files_total": 4
+  }
+ ]
+}

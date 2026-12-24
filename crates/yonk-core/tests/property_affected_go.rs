@@ -3,12 +3,9 @@
 //!
 //! The oracle is the generated graph, never the map under test. What runs for
 //! a test is what its `Test` function calls, plus what runs unnamed in its
-//! test binary: `init` and `var _ = f()` of every package it loads, and the
-//! directory's `TestMain`.
-//!
-//! Shapes the map is known to miss are not generated and not in the oracle: an
-//! ordinary `var X = f()` runs at package init even if the test never names
-//! `X`, but here it counts only for tests that reach `X`.
+//! test binary: `init`, `var _ = f()` and `var X = f()` of every package it
+//! loads, and the directory's `TestMain`. A variable whose initializer calls
+//! nothing counts only for the tests that reach it.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -376,21 +373,6 @@ impl Repo {
         let file = |raw: &RawFile, name: String, pkg: usize, test: bool, external: bool| {
             // An external test may import any tested package.
             let from = up_to(if external { count - 2 } else { pkg });
-            // `var _ = X` alone runs only what `X`'s own initializer runs,
-            // the shape left out above, so it starts with a call.
-            let blank = raw.blank.as_ref().map(|b| {
-                let funcs: Vec<usize> = (from.iter().copied())
-                    .filter(|&n| !matches!(nodes[n].kind, Kind::Var(_)))
-                    .collect();
-                let mut calls = pick(&b[..1].to_vec(), &funcs);
-                let first = calls[0].node;
-                calls.extend(
-                    pick(&b[1..].to_vec(), &from)
-                        .into_iter()
-                        .filter(|c| c.node != first),
-                );
-                calls
-            });
             File {
                 path: path(pkg, name),
                 pkg,
@@ -398,7 +380,7 @@ impl Repo {
                 external,
                 imports: raw.imports,
                 init: raw.init.as_ref().map(|c| pick(c, &from)),
-                blank,
+                blank: raw.blank.as_ref().map(|c| pick(c, &from)),
                 funcs: Vec::new(),
             }
         };
@@ -598,6 +580,21 @@ impl Repo {
         out
     }
 
+    /// Whether an initializer calls something, rather than only naming other
+    /// variables or a literal.
+    fn runs_code(&self, value: &[Call]) -> bool {
+        let is_var = |c: &Call| matches!(self.nodes[c.node].kind, Kind::Var(_));
+        !value.iter().all(is_var)
+    }
+
+    /// The variables of `file` with a call in their initializer.
+    fn running_vars(&self, file: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..self.nodes.len()).filter(move |&n| {
+            let node = &self.nodes[n];
+            node.file == file && matches!(node.kind, Kind::Var(_)) && self.runs_code(&node.calls)
+        })
+    }
+
     /// The packages `file` imports: those of every name it uses, except
     /// its own (which an external test has to import too).
     fn imports(&self, file: usize) -> BTreeSet<usize> {
@@ -658,27 +655,34 @@ impl Repo {
                 }
             }
             let (mut init, mut blank, mut main) = (Vec::new(), Vec::new(), Vec::new());
-            for b in self.binary(f.pkg) {
+            let mut vars = Vec::new();
+            let binary = self.binary(f.pkg);
+            for &b in &binary {
+                vars.extend(self.running_vars(b));
                 let b = &self.files[b];
                 init.extend(b.init.iter().flat_map(|c| self.targets(c)));
-                blank.extend(b.blank.iter().flat_map(|c| self.targets(c)));
+                let blanks = b.blank.iter().filter(|c| self.runs_code(c));
+                blank.extend(blanks.flat_map(|c| self.targets(c)));
                 let mains = b.funcs.iter().filter(|t| t.param == Some('M'));
                 main.extend(mains.flat_map(|t| self.targets(&t.calls)));
             }
-            let (named, init, blank, main) = (
+            let (named, init, blank, vars, main) = (
                 self.reach(named),
                 self.reach(init),
                 self.reach(blank),
+                self.reach(vars),
                 self.reach(main),
             );
             out.push(Reached {
                 file: f,
                 all: (0..self.nodes.len())
-                    .map(|n| named[n] || init[n] || blank[n] || main[n])
+                    .map(|n| named[n] || init[n] || blank[n] || vars[n] || main[n])
                     .collect(),
+                binary,
                 named,
                 init,
                 blank,
+                vars,
                 main,
             });
         }
@@ -689,11 +693,14 @@ impl Repo {
 
 struct Reached<'a> {
     file: &'a File,
+    /// The files in its test binary.
+    binary: Vec<usize>,
     /// The nodes reached at all, and those reached from each kind of root.
     all: Vec<bool>,
     named: Vec<bool>,
     init: Vec<bool>,
     blank: Vec<bool>,
+    vars: Vec<bool>,
     main: Vec<bool>,
 }
 
@@ -829,21 +836,34 @@ fn assert_parses(files: &BTreeMap<String, String>) {
 
 fn count_shapes(repo: &Repo, oracle: &[Reached], counts: &Counts) {
     for r in oracle {
+        for &file in &r.binary {
+            let own = (0..repo.nodes.len()).filter(|&n| repo.nodes[n].file == file);
+            for n in own.filter(|&n| !r.all[n]) {
+                let node = &repo.nodes[n];
+                let literal = matches!(node.kind, Kind::Var(_)) && node.calls.is_empty();
+                counts.hit_if(literal, "loaded literal var, not reached");
+            }
+        }
         for n in (0..repo.nodes.len()).filter(|&n| r.all[n]) {
             // Reached this way and no other.
-            let ways = [&r.named, &r.init, &r.blank, &r.main].map(|w| w[n]);
-            counts.hit_if(ways == [false, true, false, false], "only init");
-            counts.hit_if(ways == [false, false, true, false], "only blank var");
-            counts.hit_if(ways == [false, false, false, true], "only TestMain");
+            let ways = [&r.named, &r.init, &r.blank, &r.vars, &r.main].map(|w| w[n]);
+            counts.hit_if(ways == [false, true, false, false, false], "only init");
+            counts.hit_if(ways == [false, false, true, false, false], "only blank var");
+            counts.hit_if(ways == [false, false, false, false, true], "only TestMain");
+            let only_var = ways == [false, false, false, true, false];
             counts.hit_if(r.file.external, "external test");
             let node = &repo.nodes[n];
             match node.kind {
+                Kind::Func => counts.hit_if(only_var, "function only a var runs"),
                 Kind::Method { ty } => {
                     counts.hit("method");
                     counts.hit_if(ty != node.file, "method away from its type");
                 }
                 Kind::Var(form) if !node.calls.is_empty() => {
                     counts.hit("variable");
+                    counts.hit_if(only_var, "unnamed var with a call");
+                    let grouped = matches!(form, VarForm::Group | VarForm::OneRow);
+                    counts.hit_if(only_var && grouped, "unnamed var with a call in a group");
                     counts.hit_if(form == VarForm::Multi, "multi-name var");
                     counts.hit_if(form == VarForm::Group, "grouped var");
                     counts.hit_if(form == VarForm::OneRow, "one-row var group");
@@ -926,6 +946,10 @@ fn selects_every_reached_test() {
             "only init",
             "only blank var",
             "only TestMain",
+            "function only a var runs",
+            "unnamed var with a call",
+            "unnamed var with a call in a group",
+            "loaded literal var, not reached",
             "external test",
             "method",
             "method away from its type",

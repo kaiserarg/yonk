@@ -1,5 +1,5 @@
 //! Python keyword arguments: one side renamed or removed a parameter of a
-//! function (or changed how it can be passed) while the other side added a
+//! function, method or constructor (or changed how it can be passed) while the other side added a
 //! call that passes it by name. The edits don't touch, so the merge is clean,
 //! and the call raises a `TypeError` at runtime. It is reported as a
 //! [`FindingKind::ArityMismatch`]: [`arity`](super::arity) counts positional
@@ -8,29 +8,58 @@
 //!
 //! # What counts
 //!
-//! The function is a top-level `def` whose parameters are known in all four
-//! versions, changed on exactly one side, and merged as that side wrote them.
-//! A call is one to its bare name, in its own file or in a file of the merge
-//! that imports it with `from M import name`. A finding needs a merged call
-//! with a keyword argument that fits the old parameters and not the new ones,
-//! while every call in base, ours and theirs fits the parameters of its own
-//! version. The rest is unknown, and reports nothing:
+//! The parameters are known in all four versions, changed on exactly one
+//! side, and merged as that side wrote them. They belong to one of:
+//!
+//! - a top-level `def`, called by its bare name in its own file or in a file
+//!   of the merge that imports it with `from M import name`, or through its
+//!   module: `x.k(..)` after a top-level `import x`, `m.k(..)` after
+//!   `import a.b as m`, `a.b.k(..)` after `import a.b`;
+//! - the `__init__` of a top-level class, called as `K(..)` or `x.K(..)` in
+//!   the same places. Only a keyword it no longer accepts counts, not a new required
+//!   parameter;
+//! - another method of a top-level class, called as `self.m(..)` in a method
+//!   of that class.
+//!
+//! A finding needs a merged call with a keyword argument that fits the old
+//! parameters and not the new ones, while every call in base, ours and theirs
+//! fits the parameters of its own version. The rest is unknown, and reports
+//! nothing:
 //!
 //! - a function that takes `**kwargs`, is defined twice, or has a decorator
-//!   that may change its signature (arity's rules);
+//!   that may change its signature (arity's rules: an imported decorator is
+//!   read from its module, in the merge or unchanged in the repository);
 //! - a file that uses the name in any way but calling it, passing it on or
 //!   returning it (a parameter, an assignment, a nested `def`, an import
 //!   under another name, ...), or that has a star import;
+//! - for a call through a module, a file where the module's name may mean
+//!   something else or that may replace what the module holds: any use of
+//!   that name but `x.attr`, an import of the module that isn't a top-level
+//!   statement, an assignment to `x.k`, or a mention of `setattr`, `patch` or
+//!   `sys.modules`. For `import a.b`, also an `__init__.py` of the merge that
+//!   mentions `b`;
 //! - a call with `*args` or `**kwargs`, or inside a `try` or `with` statement
-//!   that names `TypeError`.
+//!   that names `TypeError`;
+//! - a class where something else may decide what the call runs: `__new__`, a
+//!   metaclass, a class decorator or a base this file doesn't show (see
+//!   [`plain_constructor`]), or for a method a subclass that may override it
+//!   (see [`overridden`]);
+//! - a file that assigns to an attribute called like the method, or that
+//!   mentions `setattr` or `__getattribute__`.
 //!
-//! Methods, classes and calls through a module (`mod.k(..)`) are not followed.
+//! Not followed: inherited methods, `super().__init__(..)`, `cls(..)`,
+//! `obj.m(..)`, the constructor a dataclass generates, and calls through a
+//! module imported with `from pkg import mod`: `pkg/__init__.py` may bind
+//! `mod` to something else.
 //!
 //! # Cost
 //!
-//! Only the top-level statements are read unless one side changed a
-//! function's parameters. Then the merged trees that mention the function are
-//! walked, and the other versions only if a call there no longer fits.
+//! Only the top-level statements and those of top-level classes are read
+//! unless one side changed some parameters. Then the merged trees that
+//! mention the name are walked (again for calls through a module, if they
+//! mention the module too), and the other versions only if a call there no
+//! longer fits. Only then are the unchanged decorator modules of the
+//! repository parsed, once each.
 
 use super::arity::{
     py_keeps_signature, py_module_paths, py_param_list, ParamRole, PyModules, PyScope,
@@ -39,7 +68,8 @@ use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::Language;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::{Node, Tree};
 
 /// How a parameter can be passed.
@@ -62,12 +92,60 @@ struct P<'a> {
     required: bool,
 }
 
-/// A top-level function of one version.
+/// What a call runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Callee<'a> {
+    /// A top-level function.
+    Function(&'a str),
+    /// The `__init__` of the top-level class of this name.
+    Constructor(&'a str),
+    /// A method of a top-level class, called on `self`.
+    Method { class: &'a str, name: &'a str },
+}
+
+impl<'a> Callee<'a> {
+    /// The name a call uses.
+    fn name(self) -> &'a str {
+        match self {
+            Callee::Function(name) | Callee::Constructor(name) | Callee::Method { name, .. } => {
+                name
+            }
+        }
+    }
+}
+
+/// How a file gets at a [`Callee`]. The two are independent: a method called
+/// `k` makes the bare name unsure, but not `x.k`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Via {
+    /// By its bare name, or on `self` for a method.
+    Name,
+    /// As an attribute of its module: `x.k(..)`.
+    Module,
+}
+
+impl Via {
+    const ALL: [Via; 2] = [Via::Name, Via::Module];
+}
+
+/// The definition of a [`Callee`] in one version.
 #[derive(Debug)]
 struct Function<'t, 'a> {
     /// The `function_definition`, or the `decorated_definition` around it.
     outer: Node<'t>,
+    /// The `class_definition` it is in.
+    class: Option<Node<'t>>,
+    /// What a call passes: without the bound `self` or `cls`.
     params: Vec<P<'a>>,
+}
+
+/// Merged calls of one file that no longer fit.
+struct Broken<'f, 'a> {
+    file: &'f FileAnalysis<'a>,
+    via: Via,
+    count: usize,
+    /// The keywords the callee no longer accepts.
+    rejected: BTreeSet<&'a str>,
 }
 
 /// The arguments of one call.
@@ -77,9 +155,18 @@ struct Call<'a> {
     keywords: Vec<&'a str>,
 }
 
-pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
-    // Built only once a call no longer fits.
+/// `py_repo` holds the unchanged modules decorators of the merge are imported
+/// from, as (path, text).
+pub(super) fn run(
+    files: &[FileAnalysis],
+    _opaque: &[&str],
+    py_repo: &[(&str, &str)],
+    out: &mut Vec<Finding>,
+) {
+    // Both built only once a call no longer fits. `modules` borrows the trees.
+    let repo_trees: OnceCell<Vec<(&str, &str, Tree)>> = OnceCell::new();
     let mut modules: Option<[PyModules; 4]> = None;
+    let start = out.len();
     for home in files.iter().filter(|f| readable(f)) {
         if home.src[OURS] == home.src[BASE] && home.src[THEIRS] == home.src[BASE] {
             continue;
@@ -94,9 +181,9 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         let ours = functions(&ours, home.src[OURS]);
         let theirs = functions(&theirs, home.src[THEIRS]);
         let merged = functions(&merged, home.src[MERGED]);
-        for (&name, b) in &base {
-            let (Some(b), Some(Some(o)), Some(Some(t)), Some(Some(m))) =
-                (b, ours.get(name), theirs.get(name), merged.get(name))
+        for (&callee, b) in &base {
+            let (Some(o), Some(t), Some(m)) =
+                (ours.get(&callee), theirs.get(&callee), merged.get(&callee))
             else {
                 continue;
             };
@@ -108,7 +195,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             if m.params != new.params {
                 continue;
             }
-            let Some(broken) = broken_calls(files, home, name, &b.params, &new.params) else {
+            let Some(broken) = broken_calls(files, home, callee, &b.params, &new.params) else {
                 continue;
             };
             if broken.is_empty() {
@@ -118,44 +205,74 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 .into_iter()
                 .all(|(v, params)| {
                     files.iter().filter(|f| readable(f)).all(|f| {
-                        match calls(files, f, home, v, name) {
-                            Some(calls) => calls.iter().all(|c| misfit(params, c).is_none()),
-                            // Unknown in a caller only silences that caller.
-                            None => !std::ptr::eq(f, home),
-                        }
+                        Via::ALL.into_iter().all(|via| {
+                            match calls(files, f, home, v, callee, via) {
+                                Some(calls) => calls.iter().all(|c| misfit(params, c).is_none()),
+                                // Unknown in a caller only silences that caller.
+                                None => via == Via::Module || !std::ptr::eq(f, home),
+                            }
+                        })
                     })
                 });
             if !fits {
                 continue;
             }
             let modules = modules.get_or_insert_with(|| {
-                [BASE, OURS, THEIRS, MERGED].map(|v| PyModules::new(files, v, &[]))
+                let trees = repo_trees.get_or_init(|| {
+                    py_repo
+                        .iter()
+                        .filter_map(|&(path, src)| {
+                            let parsed =
+                                crate::parse::parse_with_tree(Language::Python, src).ok()?;
+                            Some((path, src, parsed.tree))
+                        })
+                        .collect()
+                });
+                [BASE, OURS, THEIRS, MERGED].map(|v| PyModules::new(files, v, trees))
             });
-            let plain = [b, o, t, m].iter().zip(&*modules).zip(home.src).all(
-                |((function, modules), src)| {
-                    let scope = PyScope {
-                        path: home.path,
-                        modules: Some(modules),
-                    };
-                    let mut c = function.outer.walk();
-                    let mut children = function.outer.named_children(&mut c);
-                    children.all(|d| d.kind() != "decorator" || py_keeps_signature(d, src, scope))
-                },
-            );
+            let plain = [(BASE, b), (OURS, o), (THEIRS, t), (MERGED, m)]
+                .into_iter()
+                .zip(&*modules)
+                .all(|((v, function), modules)| {
+                    keeps_signature(function, home, v, modules)
+                        && certain(files, home, v, callee, function)
+                });
             if !plain {
                 continue;
             }
-            for (f, count, rejected) in broken {
+            // One entry for each file, whichever way it calls.
+            let mut kept: Vec<Broken> = Vec::new();
+            for entry in broken {
                 let known = [BASE, OURS, THEIRS]
                     .into_iter()
-                    .all(|v| calls(files, f, home, v, name).is_some());
-                let repeated = out.iter().any(|x| {
+                    .all(|v| calls(files, entry.file, home, v, callee, entry.via).is_some());
+                if !known {
+                    continue;
+                }
+                match kept.last_mut() {
+                    Some(last) if std::ptr::eq(last.file, entry.file) => {
+                        last.count += entry.count;
+                        last.rejected.extend(entry.rejected);
+                    }
+                    _ => kept.push(entry),
+                }
+            }
+            for Broken {
+                file,
+                count,
+                rejected,
+                ..
+            } in kept
+            {
+                // By another check: two classes may both break a method of
+                // the same name.
+                let repeated = out.iter().take(start).any(|x| {
                     x.kind == FindingKind::ArityMismatch
-                        && x.path.as_deref() == f.path
-                        && x.symbol == name
+                        && x.path.as_deref() == file.path
+                        && x.symbol == callee.name()
                 });
-                if known && !repeated {
-                    out.push(finding(f.path, name, side, count, &rejected));
+                if !repeated {
+                    out.push(finding(file.path, callee, side, count, &rejected));
                 }
             }
         }
@@ -164,7 +281,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
 
 fn finding(
     path: Option<&str>,
-    name: &str,
+    callee: Callee,
     side: MergeSide,
     count: usize,
     rejected: &BTreeSet<&str>,
@@ -183,13 +300,17 @@ fn finding(
             names.join(", ")
         )
     };
+    let shown = match callee {
+        Callee::Function(name) | Callee::Constructor(name) => name.to_string(),
+        Callee::Method { class, name } => format!("{class}.{name}"),
+    };
     Finding {
         path: path.map(str::to_string),
         kind: FindingKind::ArityMismatch,
-        symbol: name.to_string(),
+        symbol: callee.name().to_string(),
         side: Some(side),
         message: format!(
-            "{} changed the parameters of `{name}`, but {} added {count} call{plural} {what}, \
+            "{} changed the parameters of `{shown}`, but {} added {count} call{plural} {what}, \
              and the merge kept {them}",
             side.name(),
             side.other().name(),
@@ -206,32 +327,434 @@ fn text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     src.get(node.byte_range())
 }
 
-/// The top-level functions of the version with this `tree` and `src`, by
-/// name; `None` for one whose parameters are unknown or that is defined
-/// twice.
-fn functions<'t, 'a>(tree: &'t Tree, src: &'a str) -> HashMap<&'a str, Option<Function<'t, 'a>>> {
-    let mut out = HashMap::new();
-    let root = tree.root_node();
-    for outer in root.named_children(&mut root.walk()) {
-        let def = match outer.kind() {
-            "decorated_definition" => outer.child_by_field_name("definition"),
-            _ => Some(outer),
-        };
-        let Some(def) = def.filter(|d| d.kind() == "function_definition") else {
+/// The statement `outer`, or the definition a `decorated_definition` wraps.
+fn undecorated(outer: Node) -> Node {
+    match outer.kind() {
+        "decorated_definition" => outer.child_by_field_name("definition").unwrap_or(outer),
+        _ => outer,
+    }
+}
+
+/// The name of a `function_definition` or `class_definition`.
+fn def_name<'a>(def: Node, src: &'a str) -> Option<&'a str> {
+    match def.kind() {
+        "function_definition" | "class_definition" => text(def.child_by_field_name("name")?, src),
+        _ => None,
+    }
+}
+
+/// The expressions of the decorators of `outer`, without the `@`.
+fn decorators<'a>(outer: Node, src: &'a str) -> Vec<&'a str> {
+    if outer.kind() != "decorated_definition" {
+        return Vec::new();
+    }
+    outer
+        .named_children(&mut outer.walk())
+        .filter(|d| d.kind() == "decorator")
+        .map(|d| d.named_child(0).and_then(|e| text(e, src)).unwrap_or(""))
+        .collect()
+}
+
+/// The functions and classes that are direct statements of `scope` (a
+/// `module` or `block`), as (statement, definition, name), without those
+/// whose name another one shares.
+fn definitions<'t, 'a>(scope: Node<'t>, src: &'a str) -> Vec<(Node<'t>, Node<'t>, &'a str)> {
+    let mut all = Vec::new();
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for outer in scope.named_children(&mut scope.walk()) {
+        let def = undecorated(outer);
+        if let Some(name) = def_name(def, src) {
+            *count.entry(name).or_default() += 1;
+            all.push((outer, def, name));
+        }
+    }
+    all.retain(|(_, _, name)| count.get(name) == Some(&1));
+    all
+}
+
+/// The callees the version with this `tree` and `src` defines, without those
+/// whose parameters are unknown or that are defined twice.
+fn functions<'t, 'a>(tree: &'t Tree, src: &'a str) -> BTreeMap<Callee<'a>, Function<'t, 'a>> {
+    let mut out = BTreeMap::new();
+    let read = |def: Node| read_params(def.child_by_field_name("parameters")?, src);
+    for (outer, def, name) in definitions(tree.root_node(), src) {
+        if def.kind() == "function_definition" {
+            if let Some(params) = read(def) {
+                let class = None;
+                out.insert(
+                    Callee::Function(name),
+                    Function {
+                        outer,
+                        class,
+                        params,
+                    },
+                );
+            }
+            continue;
+        }
+        // `@dataclass` keeps the methods, but may write the constructor.
+        let decorators = decorators(outer, src);
+        if !decorators.iter().all(|d| {
+            let d = d.split('(').next().unwrap_or(d).trim();
+            matches!(d, "dataclass" | "dataclasses.dataclass")
+        }) {
+            continue;
+        }
+        let Some(body) = def.child_by_field_name("body") else {
             continue;
         };
-        let Some(name) = def.child_by_field_name("name").and_then(|n| text(n, src)) else {
-            continue;
-        };
-        let function = def
-            .child_by_field_name("parameters")
-            .and_then(|p| read_params(p, src))
-            .map(|params| Function { outer, params });
-        out.entry(name)
-            .and_modify(|known| *known = None)
-            .or_insert(function);
+        for (method, inner, m) in definitions(body, src) {
+            if inner.kind() != "function_definition" {
+                continue;
+            }
+            let callee = if m == "__init__" {
+                if !decorators.is_empty() || method.id() != inner.id() {
+                    continue;
+                }
+                Callee::Constructor(name)
+            } else if m.starts_with("__") && m.ends_with("__") {
+                continue;
+            } else {
+                Callee::Method {
+                    class: name,
+                    name: m,
+                }
+            };
+            let params = if is_static(method, src) {
+                read(inner)
+            } else {
+                read(inner).and_then(bound)
+            };
+            if let Some(params) = params {
+                let class = Some(def);
+                out.insert(
+                    callee,
+                    Function {
+                        outer: method,
+                        class,
+                        params,
+                    },
+                );
+            }
+        }
     }
     out
+}
+
+fn is_static(outer: Node, src: &str) -> bool {
+    decorators(outer, src).contains(&"staticmethod")
+}
+
+/// What a call through an instance passes: `params` without the first one,
+/// which takes `self` or `cls`. `None` if none can take it.
+fn bound(mut params: Vec<P>) -> Option<Vec<P>> {
+    match params.first()?.kind {
+        Kind::Positional | Kind::Either => {
+            params.remove(0);
+        }
+        Kind::Variadic => {}
+        Kind::Keyword => return None,
+    }
+    Some(params)
+}
+
+/// Whether every decorator of `function` keeps its parameters.
+fn keeps_signature(
+    function: &Function,
+    home: &FileAnalysis,
+    v: usize,
+    modules: &PyModules,
+) -> bool {
+    let src = home.src[v];
+    let scope = PyScope {
+        path: home.path,
+        modules: Some(modules),
+    };
+    let outer = function.outer;
+    let mut c = outer.walk();
+    let mut children = outer.named_children(&mut c);
+    children.all(|d| {
+        d.kind() != "decorator"
+            || py_keeps_signature(d, src, scope)
+            || function.class.is_some()
+                && matches!(
+                    d.named_child(0).and_then(|e| text(e, src)),
+                    Some(
+                        "staticmethod"
+                            | "classmethod"
+                            | "abstractmethod"
+                            | "abc.abstractmethod"
+                            | "override"
+                            | "typing.override"
+                    )
+                )
+    })
+}
+
+/// Whether a call to `callee` in version `v` surely runs `function`, as far
+/// as its class decides.
+fn certain<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    v: usize,
+    callee: Callee,
+    function: &Function,
+) -> bool {
+    let Some(class) = function.class else {
+        return true;
+    };
+    let src = home.src[v];
+    if mentions(src, "setattr") || mentions(src, "__getattribute__") {
+        return false;
+    }
+    let names = match callee {
+        Callee::Method { name, .. } => vec![name],
+        _ => vec!["__init__", "__new__"],
+    };
+    let Some(module) = std::iter::successors(Some(class), |n| n.parent()).last() else {
+        return false;
+    };
+    let assigned = any_under(module, |n| {
+        n.kind() == "attribute"
+            && is_target(n)
+            && n.child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+                .is_some_and(|a| names.contains(&a))
+    });
+    if assigned {
+        return false;
+    }
+    match callee {
+        Callee::Method { class: owner, name } => {
+            let metaclass = class
+                .child_by_field_name("superclasses")
+                .and_then(|b| text(b, src))
+                .is_some_and(|b| mentions(b, "metaclass"));
+            !metaclass
+                && !body_mentions(class, src, &names)
+                && !overridden(files, home, v, class, owner, name)
+        }
+        _ => plain_constructor(module, class, src),
+    }
+}
+
+/// Whether calling `class`, a top-level class of `module`, only runs its own
+/// `__init__`: neither it nor a base may define `__new__` or have a
+/// metaclass, and every base is `object`, `Exception`, `abc.ABC` or such a
+/// class of the same file. The rules of arity's `py_constructor`.
+fn plain_constructor(module: Node, class: Node, src: &str) -> bool {
+    // Each class once, so a cycle of names ends.
+    let mut seen = vec![class.id()];
+    let mut todo = vec![class];
+    while let Some(class) = todo.pop() {
+        if body_mentions(class, src, &["__init__", "__new__"]) || defines(class, src, "__new__") {
+            return false;
+        }
+        let Some(bases) = class.child_by_field_name("superclasses") else {
+            continue;
+        };
+        for base in bases.named_children(&mut bases.walk()) {
+            let name = match base.kind() {
+                "comment" => continue,
+                "identifier" => text(base, src),
+                // `metaclass=M`, `*bases`, `Generic[T]`, `ns.Base`.
+                _ => None,
+            };
+            match name.map(|name| base_class(module, name, src)) {
+                Some(Base::Harmless) => {}
+                Some(Base::Class(b)) => {
+                    if !seen.contains(&b.id()) {
+                        seen.push(b.id());
+                        todo.push(b);
+                    }
+                }
+                Some(Base::Unknown) | None => return false,
+            }
+        }
+    }
+    true
+}
+
+/// What a class gets from the base of some name.
+enum Base<'t> {
+    /// `object`, `Exception` or `abc.ABC`.
+    Harmless,
+    /// The only undecorated class of the file with this name.
+    Class(Node<'t>),
+    Unknown,
+}
+
+fn base_class<'t>(module: Node<'t>, name: &str, src: &str) -> Base<'t> {
+    let uses = |n: Node| {
+        any_under(n, |n| {
+            n.kind() == "identifier" && text(n, src) == Some(name)
+        })
+    };
+    let mut class = None;
+    let mut from_abc = false;
+    // A builtin may be used (`except Exception:`), a class of the file may
+    // be rebound by any statement that does.
+    let mut used = false;
+    for stmt in module.named_children(&mut module.walk()) {
+        let def = undecorated(stmt);
+        if let Some(defined) = def_name(def, src) {
+            if defined == name {
+                if class.is_some() || stmt.kind() != "class_definition" {
+                    return Base::Unknown;
+                }
+                class = Some(stmt);
+            }
+        } else if uses(stmt) {
+            let abc = stmt.kind() == "import_from_statement"
+                && stmt
+                    .child_by_field_name("module_name")
+                    .and_then(|m| text(m, src))
+                    == Some("abc")
+                && stmt
+                    .children_by_field_name("name", &mut stmt.walk())
+                    .any(|n| n.kind() == "dotted_name" && text(n, src) == Some("ABC"));
+            let binds = any_under(stmt, |n| {
+                n.kind() == "identifier" && text(n, src) == Some(name) && is_bound(n)
+            });
+            if abc && name == "ABC" {
+                from_abc = true;
+            } else if binds {
+                return Base::Unknown;
+            } else {
+                used = true;
+            }
+        }
+    }
+    match class {
+        Some(class) if !used && !from_abc => Base::Class(class),
+        None if from_abc && !used => Base::Harmless,
+        None if matches!(name, "object" | "Exception") => Base::Harmless,
+        _ => Base::Unknown,
+    }
+}
+
+/// Whether the body of `class` has a `def` called `name`.
+fn defines(class: Node, src: &str, name: &str) -> bool {
+    class.child_by_field_name("body").is_some_and(|body| {
+        body.named_children(&mut body.walk()).any(|stmt| {
+            let def = undecorated(stmt);
+            def.kind() == "function_definition" && def_name(def, src) == Some(name)
+        })
+    })
+}
+
+/// Whether a statement in the body of `class` other than a `def` and the
+/// docstring mentions one of `names`, and so may bind it.
+fn body_mentions(class: Node, src: &str, names: &[&str]) -> bool {
+    class.child_by_field_name("body").map_or(true, |body| {
+        body.named_children(&mut body.walk()).any(|stmt| {
+            let string = stmt.kind() == "expression_statement"
+                && stmt.named_child_count() == 1
+                && stmt.named_child(0).is_some_and(|e| e.kind() == "string");
+            stmt.kind() != "comment"
+                && !string
+                && undecorated(stmt).kind() != "function_definition"
+                && text(stmt, src).map_or(true, |t| names.iter().any(|n| mentions(t, n)))
+        })
+    })
+}
+
+/// Whether a subclass of `class` (the class `owner` of `home`) in version `v`
+/// of the merge's files may override its method `name`: some class lists
+/// `owner` as a base, and some other class binds `name`, not necessarily the
+/// same one (`class E(Mixin, D)`).
+fn overridden<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    v: usize,
+    class: Node,
+    owner: &str,
+    name: &str,
+) -> bool {
+    let mut subclassed = false;
+    let mut bound = false;
+    for f in files.iter().filter(|f| f.lang == Language::Python) {
+        let src = f.src[v];
+        if !mentions(src, owner) && !mentions(src, name) {
+            continue;
+        }
+        let Some(tree) = f.tree(v).filter(|_| f.tree_ok(v)) else {
+            return true;
+        };
+        walk(&tree, |n| match n.kind() {
+            "class_definition" => {
+                subclassed |= n
+                    .child_by_field_name("superclasses")
+                    .and_then(|b| text(b, src))
+                    .is_some_and(|b| mentions(b, owner));
+                let itself = std::ptr::eq(f, home) && n.byte_range() == class.byte_range();
+                bound |= !itself && (defines(n, src, name) || body_mentions(n, src, &[name]));
+            }
+            // A subclass may list it under the other name.
+            "aliased_import" => {
+                subclassed |= text(n, src).is_some_and(|t| mentions(t, owner));
+            }
+            _ => {}
+        });
+    }
+    subclassed && bound
+}
+
+/// Whether `found` holds for `node` or a node under it.
+fn any_under<'t>(node: Node<'t>, mut found: impl FnMut(Node<'t>) -> bool) -> bool {
+    let mut c = node.walk();
+    loop {
+        if found(c.node()) {
+            return true;
+        }
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether a statement assigns to `node` or deletes it.
+fn is_target(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "expression_list"
+            | "tuple"
+            | "list"
+            | "parenthesized_expression" => at = parent,
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                return parent
+                    .child_by_field_name("left")
+                    .is_some_and(|left| left.id() == at.id());
+            }
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `name`, an `identifier` that is not a parameter, is bound there.
+fn is_bound(name: Node) -> bool {
+    is_target(name)
+        || name.parent().is_some_and(|p| match p.kind() {
+            // Imports and `case` patterns.
+            "dotted_name" | "aliased_import" => true,
+            "global_statement" | "nonlocal_statement" => true,
+            "named_expression" | "function_definition" | "class_definition" => p
+                .child_by_field_name("name")
+                .is_some_and(|n| n.id() == name.id()),
+            _ => false,
+        })
 }
 
 /// The parameters of a `parameters` node; `None` if it has `**kwargs` or a
@@ -308,19 +831,20 @@ fn misfit<'a>(params: &[P], call: &Call<'a>) -> Option<Vec<&'a str>> {
 }
 
 /// The files whose merged text has calls with keyword arguments that fit
-/// `old` but not `new`, with their number and the rejected keywords. `None`
-/// if the function's own file is unknown.
+/// `old` but not `new`; the entries of a file are adjacent. `None` if the
+/// callee's own file is unknown.
 fn broken_calls<'f, 'a>(
     files: &'f [FileAnalysis<'a>],
     home: &FileAnalysis<'a>,
-    name: &str,
+    callee: Callee,
     old: &[P],
     new: &[P],
-) -> Option<Vec<(&'f FileAnalysis<'a>, usize, BTreeSet<&'a str>)>> {
+) -> Option<Vec<Broken<'f, 'a>>> {
     let mut out = Vec::new();
-    for f in files.iter().filter(|f| readable(f)) {
-        let Some(calls) = calls(files, f, home, MERGED, name) else {
-            if std::ptr::eq(f, home) {
+    let readable = files.iter().filter(|f| readable(f));
+    for (f, via) in readable.flat_map(|f| Via::ALL.map(|via| (f, via))) {
+        let Some(calls) = calls(files, f, home, MERGED, callee, via) else {
+            if via == Via::Name && std::ptr::eq(f, home) {
                 return None;
             }
             continue;
@@ -329,24 +853,45 @@ fn broken_calls<'f, 'a>(
             .iter()
             .filter(|c| !c.keywords.is_empty() && misfit(old, c).is_none())
             .filter_map(|c| misfit(new, c))
+            // `K(a=1)` without a new required `b`: arity's tests
+            // (`a_call_with_uncountable_arguments_is_no_finding`) want this
+            // quiet for constructors.
+            .filter(|rejected| !(rejected.is_empty() && matches!(callee, Callee::Constructor(_))))
             .collect();
         if !bad.is_empty() {
-            out.push((f, bad.len(), bad.into_iter().flatten().collect()));
+            out.push(Broken {
+                file: f,
+                via,
+                count: bad.len(),
+                rejected: bad.into_iter().flatten().collect(),
+            });
         }
     }
     Some(out)
 }
 
-/// The calls in version `v` of `f` to the top-level function `name` of
-/// `home`, without those whose arguments are unknown. `None` when the name
-/// may mean something else there.
+/// The calls in version `v` of `f` to the `callee` of `home` made `via` its
+/// name or module, without those whose arguments are unknown. `None` when the
+/// name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
-    name: &str,
+    callee: Callee,
+    via: Via,
 ) -> Option<Vec<Call<'a>>> {
+    let name = match callee {
+        Callee::Function(name) | Callee::Constructor(name) if via == Via::Module => {
+            return module_calls(files, f, home, v, name);
+        }
+        Callee::Method { .. } if via == Via::Module => return Some(Vec::new()),
+        Callee::Function(name) | Callee::Constructor(name) => name,
+        Callee::Method { class, name } if std::ptr::eq(f, home) => {
+            return method_calls(home, v, class, name);
+        }
+        Callee::Method { .. } => return Some(Vec::new()),
+    };
     let src = f.src[v];
     if !mentions(src, name) {
         return Some(Vec::new());
@@ -371,7 +916,18 @@ fn calls<'a>(
             "call" => found.push(parent),
             "argument_list" | "keyword_argument" | "attribute" | "decorator"
             | "return_statement" => {}
-            "function_definition" if top_level(parent) => defs += 1,
+            "function_definition" | "class_definition" if top_level(parent) => defs += 1,
+            // An annotation, but not a type parameter or `type K = ..`.
+            "type"
+                if parent.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "typed_parameter"
+                            | "typed_default_parameter"
+                            | "assignment"
+                            | "function_definition"
+                    )
+                }) => {}
             "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
                 Some(module) => imports.push(module),
                 None => unsure = true,
@@ -382,37 +938,349 @@ fn calls<'a>(
     if unsure {
         return None;
     }
-    let reaches = match (defs, imports.as_slice()) {
+    let reached = match (defs, imports.as_slice()) {
         (_, []) => defs == 1 && std::ptr::eq(f, home),
-        (0, [module]) => {
-            let paths = f.path.and_then(|p| py_module_paths(*module, p, src));
-            let mut present = files.iter().filter(|m| {
-                m.lang == Language::Python
-                    && !m.src[v].is_empty()
-                    && m.path
-                        .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
-            });
-            match (present.next(), present.next()) {
-                (Some(only), None) => std::ptr::eq(only, home),
-                _ => false,
-            }
-        }
+        (0, [module]) => reaches(files, f, home, v, *module),
         _ => return None,
     };
-    if !reaches {
+    if !reached {
         return Some(Vec::new());
     }
-    let guards = mentions(src, "TypeError");
-    Some(
-        found
-            .into_iter()
-            .filter(|&call| !(guards && guarded(call, src)))
-            .filter_map(|call| read_call(call, src))
-            .collect(),
-    )
+    Some(read_calls(found, src))
 }
 
-/// Whether a `function_definition` is a statement of the module itself.
+/// The arguments of the calls `found` in `src`, without those that are
+/// unknown or whose `TypeError` is handled.
+fn read_calls<'a>(found: Vec<Node>, src: &'a str) -> Vec<Call<'a>> {
+    let guards = mentions(src, "TypeError");
+    found
+        .into_iter()
+        .filter(|&call| !(guards && guarded(call, src)))
+        .filter_map(|call| read_call(call, src))
+        .collect()
+}
+
+/// Whether `module`, the name of a module that `f` imports, is `home` in
+/// version `v` and no other file of the merge.
+fn reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// The last part of the name that the module at `path` is imported by.
+fn module_stem(path: &str) -> Option<&str> {
+    let path = path.strip_suffix(".py")?;
+    let path = path.strip_suffix("/__init__").unwrap_or(path);
+    path.rsplit('/').next()
+}
+
+/// What one module of an `import` statement binds.
+struct ModuleImport<'t, 'a> {
+    /// The `dotted_name` of the module.
+    module: Node<'t>,
+    /// Its parts.
+    parts: Vec<&'a str>,
+    /// What the file calls it: `a.b`, or the alias.
+    chain: Vec<&'a str>,
+    /// What the first name of `chain` is bound to: `a` for `import a.b`,
+    /// `a.b` for `import a.b as m`.
+    target: Vec<&'a str>,
+    top_level: bool,
+}
+
+/// The modules an `import_statement` imports; `None` if one can't be read.
+fn module_imports<'t, 'a>(statement: Node<'t>, src: &'a str) -> Option<Vec<ModuleImport<'t, 'a>>> {
+    let top_level = statement.parent().is_some_and(|p| p.kind() == "module");
+    let read = |name: Node<'t>| {
+        let (module, alias) = match name.kind() {
+            "aliased_import" => (
+                name.child_by_field_name("name")?,
+                Some(text(name.child_by_field_name("alias")?, src)?),
+            ),
+            _ => (name, None),
+        };
+        let parts = module
+            .named_children(&mut module.walk())
+            .filter(|p| p.kind() == "identifier")
+            .map(|p| text(p, src))
+            .collect::<Option<Vec<_>>>()?;
+        let (chain, target) = match alias {
+            Some(alias) => (vec![alias], parts.clone()),
+            None => (parts.clone(), vec![*parts.first()?]),
+        };
+        Some(ModuleImport {
+            module,
+            parts,
+            chain,
+            target,
+            top_level,
+        })
+    };
+    statement
+        .children_by_field_name("name", &mut statement.walk())
+        .map(read)
+        .collect()
+}
+
+/// The calls in version `v` of `f` to `name`, a function or class of `home`,
+/// through an imported module (`x.name(..)`), without those whose arguments
+/// are unknown. `None` when the module's name may mean something else there,
+/// or its `name` may be replaced.
+fn module_calls<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<Call<'a>>> {
+    let src = f.src[v];
+    let stem = home.path.and_then(module_stem);
+    if std::ptr::eq(f, home)
+        || f.path.is_none()
+        || !mentions(src, name)
+        || !stem.is_some_and(|stem| mentions(src, stem))
+    {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v)?;
+    let mut imports = Vec::new();
+    let mut unread = false;
+    walk(&tree, |n| {
+        if n.kind() == "import_statement" {
+            match module_imports(n, src) {
+                Some(more) => imports.extend(more),
+                None => unread = true,
+            }
+        }
+    });
+    if unread {
+        return None;
+    }
+    let kept: Vec<&ModuleImport> = imports
+        .iter()
+        .filter(|i| reaches(files, f, home, v, i.module))
+        .collect();
+    if kept.is_empty() {
+        return Some(Vec::new());
+    }
+    let rebound = |k: &ModuleImport| {
+        imports
+            .iter()
+            .any(|i| i.chain.first() == k.chain.first() && i.target != k.target)
+    };
+    // `pkg/__init__.py` may bind `x` of `import pkg.x` to something else.
+    let hidden = |k: &ModuleImport| {
+        files.iter().any(|m| {
+            !std::ptr::eq(m, home)
+                && m.path
+                    .is_some_and(|p| p.rsplit('/').next() == Some("__init__.py"))
+                && k.parts.iter().skip(1).any(|part| mentions(m.src[v], part))
+        })
+    };
+    if kept.iter().any(|k| !k.top_level || rebound(k) || hidden(k))
+        || ["setattr", "patch", "sys.modules"]
+            .iter()
+            .any(|word| mentions(src, word))
+    {
+        return None;
+    }
+    // `x.k` itself, a module on the way to it, or something in it
+    // (`x.K.__init__`).
+    let replaces = |target: &[&str]| {
+        kept.iter().any(|k| {
+            let full = k.chain.iter().copied().chain([name]);
+            full.zip(target).all(|(a, b)| a == *b)
+        })
+    };
+    let mut found = Vec::new();
+    let unsure = any_under(tree.root_node(), |n| match n.kind() {
+        "wildcard_import" => true,
+        "identifier" => {
+            let id = text(n, src);
+            kept.iter().any(|k| k.chain.first().copied() == id) && !keeps_module(n)
+        }
+        "attribute" => is_target(n) && dotted(n, src).is_some_and(|t| replaces(&t)),
+        "call" => {
+            let callee = n
+                .child_by_field_name("function")
+                .and_then(|function| dotted(function, src));
+            if let Some((last, object)) = callee.as_deref().and_then(<[_]>::split_last) {
+                if *last == name && kept.iter().any(|k| k.chain == object) {
+                    found.push(n);
+                }
+            }
+            false
+        }
+        _ => false,
+    });
+    if unsure {
+        return None;
+    }
+    Some(read_calls(found, src))
+}
+
+/// The names of `a.b.c`; `None` for any other expression.
+fn dotted<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    let mut at = node;
+    while at.kind() == "attribute" {
+        out.push(text(at.child_by_field_name("attribute")?, src)?);
+        at = at.child_by_field_name("object")?;
+    }
+    if at.kind() != "identifier" {
+        return None;
+    }
+    out.push(text(at, src)?);
+    out.reverse();
+    Some(out)
+}
+
+/// Whether `name`, an `identifier` spelled like an imported module, neither
+/// binds that name nor passes the module on. A top-level `import` binds it,
+/// but [`module_calls`] has read those.
+fn keeps_module(name: Node) -> bool {
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    let read = |n: Node| {
+        n.kind() == "import_statement" && n.parent().is_some_and(|p| p.kind() == "module")
+    };
+    match parent.kind() {
+        "attribute" => true,
+        "keyword_argument" => parent
+            .child_by_field_name("name")
+            .is_some_and(|n| n.id() == name.id()),
+        // The alias: `import a as x`.
+        "aliased_import" => parent.parent().is_some_and(read),
+        "dotted_name" => parent.parent().is_some_and(|p| match p.kind() {
+            // `from .x import j` and `from z import x as j`.
+            "relative_import" | "aliased_import" => true,
+            "import_from_statement" => p
+                .child_by_field_name("module_name")
+                .is_some_and(|m| m.id() == parent.id()),
+            _ => read(p),
+        }),
+        _ => false,
+    }
+}
+
+/// The `self.name(..)` calls in the methods of the top-level class `class` of
+/// `home`, without those whose arguments are unknown. `None` when `self` may
+/// be something else.
+fn method_calls<'a>(
+    home: &FileAnalysis<'a>,
+    v: usize,
+    class: &str,
+    name: &str,
+) -> Option<Vec<Call<'a>>> {
+    let src = home.src[v];
+    let tree = home.tree(v)?;
+    let (_, class, _) = definitions(tree.root_node(), src)
+        .into_iter()
+        .find(|(_, def, n)| def.kind() == "class_definition" && *n == class)?;
+    let body = class.child_by_field_name("body")?;
+    let guards = mentions(src, "TypeError");
+    let mut out = Vec::new();
+    for outer in body.named_children(&mut body.walk()) {
+        let def = undecorated(outer);
+        if def.kind() != "function_definition" || !takes_self(outer, def, src) {
+            continue;
+        }
+        let Some(body) = def.child_by_field_name("body") else {
+            continue;
+        };
+        let mut found = Vec::new();
+        any_under(body, |n| {
+            if n.kind() == "call" && is_self_call(n, name, src) && !own_self(n, def, src) {
+                found.push(n);
+            }
+            false
+        });
+        if found.is_empty() {
+            continue;
+        }
+        let rebound = any_under(body, |n| {
+            n.kind() == "identifier" && text(n, src) == Some("self") && is_bound(n)
+        });
+        if rebound {
+            return None;
+        }
+        out.extend(
+            found
+                .into_iter()
+                .filter(|&call| !(guards && guarded(call, src)))
+                .filter_map(|call| read_call(call, src)),
+        );
+    }
+    Some(out)
+}
+
+/// Whether the method `def` gets its instance as `self`.
+fn takes_self(outer: Node, def: Node, src: &str) -> bool {
+    let first = def
+        .child_by_field_name("parameters")
+        .and_then(|p| py_param_list(p).into_iter().next());
+    first.is_some_and(|p| param_name(p.node, src) == Some("self"))
+        && !decorators(outer, src)
+            .iter()
+            .any(|d| matches!(*d, "staticmethod" | "classmethod"))
+}
+
+/// The name of a parameter, without the `*` or `**`.
+fn param_name<'a>(param: Node, src: &'a str) -> Option<&'a str> {
+    let name = match param.kind() {
+        "typed_parameter" => param.named_child(0)?,
+        "default_parameter" | "typed_default_parameter" => param.child_by_field_name("name")?,
+        _ => param,
+    };
+    text(name, src).map(|t| t.trim_start_matches('*'))
+}
+
+fn is_self_call(call: Node, name: &str, src: &str) -> bool {
+    let Some(f) = call
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "attribute")
+    else {
+        return false;
+    };
+    let field = |field| f.child_by_field_name(field).and_then(|n| text(n, src));
+    field("object") == Some("self") && field("attribute") == Some(name)
+}
+
+/// Whether `call`, in the method `def`, is in a class, function or lambda of
+/// its own that may give `self` another meaning.
+fn own_self(call: Node, def: Node, src: &str) -> bool {
+    std::iter::successors(call.parent(), |n| n.parent())
+        .take_while(|n| n.id() != def.id())
+        .any(|n| match n.kind() {
+            "class_definition" => true,
+            "function_definition" | "lambda" => {
+                n.child_by_field_name("parameters").is_some_and(|p| {
+                    py_param_list(p)
+                        .iter()
+                        .any(|p| param_name(p.node, src) == Some("self"))
+                })
+            }
+            _ => false,
+        })
+}
+
+/// Whether a `function_definition` or `class_definition` is a statement of the module itself.
 fn top_level(def: Node) -> bool {
     let parent = match def.parent() {
         Some(p) if p.kind() == "decorated_definition" => p.parent(),

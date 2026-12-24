@@ -416,7 +416,8 @@ fn title(kind: FindingKind) -> &'static str {
         FindingKind::DuplicateDefinition => "duplicate definition",
         FindingKind::BothEdited => "both sides edited",
         FindingKind::ArityMismatch => "argument count mismatch",
-        FindingKind::MissingField => "struct literal missing a field",
+        // Also a match missing a variant, or a type missing a method.
+        FindingKind::MissingField => "code out of step with a changed type",
         FindingKind::LockfileMismatch => "lockfile out of step with package.json",
         FindingKind::PinMismatch => "pins out of step across files",
     }
@@ -807,6 +808,55 @@ mod tests {
         assert_eq!(json["findings"][0]["symbol"], "foo");
         assert_eq!(json["findings"][0]["kind"], "broken-reference");
         assert_eq!(json["findings"][0]["line"], 5);
+    }
+
+    #[test]
+    fn missing_field_title_fits_every_cause() {
+        // (cause, type, src/m.rs before, src/m.rs on main, what the PR adds)
+        let rows = [
+            (
+                "match",
+                "E",
+                "pub enum E {\n    A,\n    B,\n}\n",
+                "pub enum E {\n    A,\n    B,\n    C,\n}\n",
+                "\nfn h(e: E) -> u8 {\n    match e {\n        E::A => 1,\n        E::B => 2,\n    }\n}\n",
+            ),
+            (
+                "struct-literal",
+                "P",
+                "pub struct P {\n    pub a: u8,\n}\n",
+                "pub struct P {\n    pub a: u8,\n    pub b: u8,\n}\n",
+                "\nfn h() -> P {\n    P { a: 1 }\n}\n",
+            ),
+        ];
+        for (cause, ty, before, after, added) in rows {
+            let user = format!("use crate::m::{ty};\n\nfn pad() {{\n    one();\n}}\n");
+            let r = Repo::new(&format!("missing-field-{cause}"));
+            r.commit("base", &[("src/m.rs", before), ("src/n.rs", &user)]);
+            r.git(&["checkout", "-q", "-b", "pr"]);
+            r.commit("use", &[("src/n.rs", &format!("{user}{added}"))]);
+            r.git(&["checkout", "-q", "main"]);
+            r.commit("change type", &[("src/m.rs", after)]);
+
+            let report = check_refs(r.path(), "main", "pr").unwrap();
+            assert!(report.conflicts.is_empty(), "{cause}: {report:?}");
+            assert_eq!(report.findings.len(), 1, "{cause}: {report:?}");
+            let found = &report.findings[0];
+            assert_eq!(found.finding.kind, FindingKind::MissingField, "{cause}");
+            assert_eq!(found.finding.path.as_deref(), Some("src/n.rs"), "{cause}");
+
+            let gh = rendered(&report, Format::Github);
+            assert!(
+                gh.contains("title=yonk%3A code out of step with a changed type::"),
+                "{cause}: {gh}"
+            );
+            // The label is a documented, stable name: only the title is reworded.
+            let text = rendered(&report, Format::Text);
+            assert!(text.contains("missing-field: "), "{cause}: {text}");
+            let json: serde_json::Value =
+                serde_json::from_str(&rendered(&report, Format::Json)).unwrap();
+            assert_eq!(json["findings"][0]["kind"], "missing-field", "{cause}");
+        }
     }
 
     #[test]

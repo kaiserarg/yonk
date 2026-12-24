@@ -1,0 +1,144 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "istio/istio",
+ "head": "43a028f4e2e57ef67adbde32691726717cfcc26b",
+ "first_parent_commits": 2857,
+ "matched": {
+  "repair": 6,
+  "revert": 11
+ },
+ "dropped": {
+  "old_target": 4,
+  "nothing_in_window": 6
+ },
+ "repair": [
+  {
+   "sha": "2eae57b36d1740f8e44e54c0efde07bfb9c706c5",
+   "group": "repair",
+   "pr": 58178,
+   "time": 1762299021,
+   "title": "Fix new lint errors (#58178)",
+   "files": 153,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3b79382ab76d86cb595743decc2cb9143ce73929",
+     "pr": 57874,
+     "hours_before": 30.4,
+     "title": "support custom CRL ConfigMap name (#57874)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "de002accad8b6c8bc4978ce39b9278979ee3b9b9",
+   "group": "revert",
+   "pr": 58076,
+   "time": 1761236219,
+   "title": "Revert \"fix(58004): property merge all extra configs (#58005)\" (#58076)",
+   "files": 4,
+   "target": "02e291c21f51d1ea0107dd2c5e74d7f62aec2d20",
+   "same_files": [
+    {
+     "sha": "02e291c21f51d1ea0107dd2c5e74d7f62aec2d20",
+     "pr": 58005,
+     "hours_before": 22.5,
+     "title": "fix(58004): property merge all extra configs (#58005)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5bcfdaceaca13cfbbd876d142ab069bb14731700",
+   "group": "revert",
+   "pr": 56524,
+   "time": 1750740206,
+   "title": "revert istio-remote service when profil=remote (#56524)",
+   "files": 27,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "65d6bb95250b7a19d39f07c8f6e955dfd087fc3e",
+     "pr": 56736,
+     "hours_before": 2.9,
+     "title": "Remove unused multiCluster values (#56736)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "323f853b3c56a9b16615b35cfdc020775e9d85f8",
+   "group": "revert",
+   "pr": 59893,
+   "time": 1776345837,
+   "title": "Revert \"Unskip TestTraffic gateway integration test (#59889)\" (#59893)",
+   "files": 1,
+   "target": "222b8d4a7cf1baaddd51653a0052133e3424bef2",
+   "same_files": [
+    {
+     "sha": "222b8d4a7cf1baaddd51653a0052133e3424bef2",
+     "pr": 59889,
+     "hours_before": 3.9,
+     "title": "Unskip TestTraffic gateway integration test (#59889)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "246c97f0347dd8d820a91a8ebdb9286eb3cacb62",
+   "group": "revert",
+   "pr": 61011,
+   "time": 1785179869,
+   "title": "Revert \"Fix krt change detection bugs found by krtlint (#61006)\" (#61011)",
+   "files": 3,
+   "target": "de42f1430615b77f669b3b0708fae1865916c90f",
+   "same_files": [
+    {
+     "sha": "de42f1430615b77f669b3b0708fae1865916c90f",
+     "pr": 61006,
+     "hours_before": 1.1,
+     "title": "Fix krt change detection bugs found by krtlint (#61006)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "28a3bb9fb18fe99ef74963187534c2a8727db049",
+   "group": "revert",
+   "pr": 61523,
+   "time": 1788248357,
+   "title": "Revert \"Update to networking.istio.io/v1 where possible in tests. (#60993)\" (#61523)",
+   "files": 10,
+   "target": "5e6cd7376baec338e1742a42cf3e67ba734fdb1c",
+   "same_files": [
+    {
+     "sha": "5e6cd7376baec338e1742a42cf3e67ba734fdb1c",
+     "pr": 60993,
+     "hours_before": 13.4,
+     "title": "Update to networking.istio.io/v1 where possible in tests. (#60993)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "493de2c4030e1e3d8a04a0edd7ba8202bca5c4de",
+   "group": "revert",
+   "pr": 58680,
+   "time": 1767740040,
+   "title": "revert debug that I missed (#58680)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "686f71817413e70b0e1998628352ae090f470d95",
+     "pr": 58675,
+     "hours_before": 3.2,
+     "title": "bump integ-suite-kind to use kind 1.35.0 (#58675)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

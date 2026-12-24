@@ -20,6 +20,7 @@ pub mod edit; // yonk edit / yonk refactor: span and splice primitives
 pub mod entity;
 pub mod entity_diff; // bead yonk-5ns.2
 pub mod env; // phase 4: per-branch environments (`yonk env`), bead yonk-a80.1.1
+pub mod failure; // bead yonk-1lp83.11
 pub mod file_lock; // bead yonk-5359: one lock for claims, audit, headsup, env
 pub mod headsup; // epic yonk-dff.28
 pub mod imports; // bead yonk-mla
@@ -38,6 +39,7 @@ pub mod radar; // bead yonk-dff.1
 pub mod refactor; // epic "yonk refactor" (recorded refactors, merge replay)
 pub mod stats; // bead yonk-ifd.6
 pub mod structured; // lockfiles, go.sum, changelogs (bench-lockfiles)
+pub mod test_output; // bead yonk-1lp83.10
 #[cfg(test)]
 mod test_support;
 pub mod trailers; // bead yonk-5ns.6

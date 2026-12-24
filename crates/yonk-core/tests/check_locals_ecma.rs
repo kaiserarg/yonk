@@ -1,12 +1,12 @@
 //! A TS/JS local, parameter, loop or `catch` variable one side removes or
 //! renames while the other adds a use of it in the same function: git merges
 //! it clean and the name is unbound (beads yonk-d4ds4, yonk-fctiv). So is one
-//! that moves a local into a narrower block (bead yonk-wjykr). Every case runs
-//! in both side orders.
+//! that moves a local into a narrower block (bead yonk-wjykr) or a sibling one
+//! (bead yonk-zbz2e). Every case runs in both side orders.
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
-use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome};
+use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome, MergeReport, MergeStrategy};
 use yonk_core::{parse::parse_entities, Language};
 
 const LANGS: [Language; 3] = [Language::TypeScript, Language::Tsx, Language::JavaScript];
@@ -58,11 +58,29 @@ const CATCH: Case = Case {
     add: ("  four();\n", "  four();\n  five(e);\n"),
 };
 
+/// A block's local, in top-level code (a bare top-level `const` is an entity).
+const BLOCK: Case = Case {
+    name: "block local renamed",
+    base: "if (a) {\n  const x = g();\n  one(x);\n  two();\n  three();\n  four();\n}\n",
+    remove: RENAMED.remove,
+    add: RENAMED.add,
+};
+
 const MOVED: Case = Case {
     name: "local moved into a block",
     base: "function f(a) {\n  const n = 1;\n  if (a) {\n    one(n);\n    two();\n    three();\n  }\n  four();\n  five();\n  console.log(\"end\");\n}\n",
     remove: ("  const n = 1;\n  if (a) {\n", "  if (a) {\n    const n = 1;\n"),
     add: ("(\"end\")", "(\"end\", n)"),
+};
+
+const SIBLING: Case = Case {
+    name: "local moved into a sibling block",
+    base: "function f(a) {\n  if (a) {\n    const n = 1;\n    one(n);\n    two();\n    three();\n    four();\n  } else {\n    five();\n    six();\n  }\n}\n",
+    remove: (
+        "    const n = 1;\n    one(n);\n    two();\n    three();\n    four();\n  } else {\n",
+        "    two();\n    three();\n    four();\n  } else {\n    const n = 1;\n    one(n);\n",
+    ),
+    add: ("    three();\n", "    three();\n    seven(n);\n"),
 };
 
 /// One side order of a case: its texts, and the side that removes.
@@ -458,8 +476,13 @@ fn a_merged_text_that_does_not_parse_is_not_reported() {
 
 /// The finding is for `yonk check`: it never turns git's clean merge into a
 /// conflict, also when validation reads it (a side deleted a definition).
-/// The code is in a function: at the top level, where it is no entity, a
-/// break next to a deleted definition can conflict, for a local too.
+/// The code is in a function. Top-level code right after a definition is part
+/// of that definition's unit, so there the entity merge conflicts when a side
+/// deletes the definition, and the finding keeps that conflict, on purpose:
+/// git's text is broken (bead yonk-u4red). See
+/// `a_break_folded_into_a_deleted_definition_conflicts`,
+/// `without_a_break_the_same_merge_stays_gits` and
+/// `a_break_outside_the_deleted_unit_stays_gits`.
 #[test]
 fn the_merge_itself_stays_gits() {
     let gone = "function gone() {\n  return 0;\n}\n\n";
@@ -472,7 +495,7 @@ fn the_merge_itself_stays_gits() {
         base: &in_catch,
         ..CATCH
     };
-    for case in [REMOVED, RENAMED, PARAM, MOVED, in_loop, in_catch] {
+    for case in [REMOVED, RENAMED, PARAM, MOVED, SIBLING, in_loop, in_catch] {
         let base = format!("{gone}{}", case.base);
         let removed = case.base.replace(case.remove.0, case.remove.1);
         let deleting = Case {
@@ -497,6 +520,102 @@ fn the_merge_itself_stays_gits() {
                     case.name
                 );
             }
+        }
+    }
+}
+
+const GONE: &str = "function gone() {\n  return 0;\n}\n\n";
+
+/// Merges `case` with `head` before its code and `tail` after it, in every
+/// language and both side orders, and hands each result to `see`. First the
+/// remover, then the adder also deletes [`GONE`] from `head` and `tail`; if
+/// it is in neither, no side deletes anything.
+fn merge_around(case: &Case, head: &str, tail: &str, see: impl Fn(&Versions, MergeReport, &str)) {
+    let around = |code: &str| format!("{head}{code}{tail}");
+    let base = around(case.base);
+    let [removed, added] = [case.remove, case.add].map(|e| around(&edit(case, e)));
+    let without = |text: &str| text.replace(GONE, "");
+    for (deleter, removed, added) in [
+        ("remover", without(&removed), added.clone()),
+        ("adder", removed.clone(), without(&added)),
+    ] {
+        let case = Case {
+            name: case.name,
+            base: &base,
+            remove: (&base, &removed),
+            add: (&base, &added),
+        };
+        for (lang, path) in LANGS.into_iter().zip(["x.ts", "x.tsx", "x.js"]) {
+            for v in versions(&case, lang) {
+                let report = merge_files_report(
+                    Path::new(path),
+                    &v.base,
+                    &v.ours,
+                    &v.theirs,
+                    &MergeOptions::default(),
+                )
+                .expect("merges");
+                let what = format!(
+                    "{} in {path}, {:?} removes, the {deleter} deletes",
+                    case.name, v.remover
+                );
+                see(&v, report, &what);
+            }
+        }
+    }
+}
+
+fn assert_stays_gits(case: &Case, head: &str, tail: &str) {
+    merge_around(case, head, tail, |v, report, what| {
+        let git = MergeOutcome::Clean(v.merged.clone());
+        assert_eq!(report.outcome, git, "{what}");
+    });
+}
+
+/// The spare blank line keeps the deletion and the code's edits apart.
+fn gone_before() -> String {
+    format!("{GONE}\n")
+}
+
+#[test]
+fn a_break_folded_into_a_deleted_definition_conflicts() {
+    for (case, declared, used) in [
+        (BLOCK, "const y = g();", "five(x);"),
+        (LOOP, "const w of a", "five(v);"),
+        (CATCH, "catch (err)", "five(e);"),
+    ] {
+        merge_around(&case, &gone_before(), "", |_, report, what| {
+            let MergeOutcome::Conflict { merged, .. } = &report.outcome else {
+                panic!("{what}: {report:?}");
+            };
+            assert!(merged.contains(declared), "{what}\n{merged}");
+            assert!(merged.contains(used), "{what}\n{merged}");
+            assert_eq!(report.strategy, MergeStrategy::Entity, "{what}");
+            assert_eq!(report.breaks, 1, "{what}");
+            assert!(!report.refused_clean, "{what}");
+            assert_eq!(report.line_conflicts, Some(0), "{what}");
+        });
+    }
+}
+
+#[test]
+fn without_a_break_the_same_merge_stays_gits() {
+    for case in [BLOCK, LOOP, CATCH] {
+        let case = Case {
+            add: ("  four();\n", "  four();\n  five();\n"),
+            ..case
+        };
+        assert_stays_gits(&case, &gone_before(), "");
+    }
+}
+
+#[test]
+fn a_break_outside_the_deleted_unit_stays_gits() {
+    let after = format!("\n{GONE}");
+    let kept_between = format!("{GONE}function keep() {{\n  return 1;\n}}\n\n");
+    for case in [BLOCK, LOOP, CATCH] {
+        for (head, tail) in [("", ""), ("", after.as_str()), (&kept_between, "")] {
+            assert_stays_gits(&case, head, tail);
         }
     }
 }
@@ -901,6 +1020,199 @@ fn check_merge_says_the_local_was_moved() {
         assert_eq!(
             found[0].message,
             format!("the local `n` was moved into a narrower scope by {by}, but the merged code still uses it outside that scope where {other} did")
+        );
+    }
+}
+
+/// A case whose first scope opens with `head` and holds `decl`, and whose
+/// second one follows `between`: the mover takes `decl` and its use there.
+fn assert_sibling(head: &str, decl: &str, between: &str, tail: &str, symbols: &[&str]) {
+    let (stay, code) = ("two();\nthree();\nfour();\n", format!("{decl}\none(n);\n"));
+    let base = format!("{head}{code}{stay}{between}five();\nsix();\n{tail}");
+    let moved = format!("{head}{stay}{between}{code}five();\nsix();\n{tail}");
+    let case = Case {
+        name: &moved,
+        base: &base,
+        remove: (&base, &moved),
+        add: ("three();\n", "three();\nseven(n);\n"),
+    };
+    assert_found(&case, &LANGS, symbols);
+}
+
+#[test]
+fn a_local_moved_between_scopes_of_equal_depth_is_reported() {
+    assert_found(&SIBLING, &LANGS, &["n"]);
+    let decl = "const n = 1;";
+    for (head, decl, between, tail) in [
+        ("function f() {\n{\n", decl, "}\n{\n", "}\n}\n"),
+        ("try {\n", decl, "} finally {\n", "}\n"),
+        ("const g = () => {\n", decl, "};\nconst h = () => {\n", "};\n"),
+        ("function g() {\n", decl, "}\nfunction h() {\n", "}\n"),
+        ("function g() {\n", "var n = 1;", "}\nfunction h() {\n", "}\n"),
+        ("if (a) {\n", "let n = 1;", "} else {\n", "}\n"),
+        ("if (a) {\n", "const { n } = g();", "} else {\n", "}\n"),
+    ] {
+        assert_sibling(head, decl, between, tail, &["n"]);
+    }
+}
+
+#[test]
+fn a_block_split_between_a_local_and_its_new_use_is_reported() {
+    let case = Case {
+        name: "block split",
+        remove: ("    two();\n", "  }\n  if (b) {\n    two();\n"),
+        add: ("    four();\n", "    four();\n    seven(n);\n"),
+        ..SIBLING
+    };
+    assert_found(&case, &LANGS, &["n"]);
+}
+
+#[test]
+fn a_new_local_of_equal_depth_does_not_make_up_for_a_lost_one() {
+    let case = Case {
+        name: "made up for elsewhere",
+        base: RENAMED.base,
+        remove: (
+            "function f() {\n  const x = g();\n  one(x);\n",
+            "function h() {\n  const x = 2;\n  return x;\n}\nfunction f() {\n",
+        ),
+        add: RENAMED.add,
+    };
+    assert_found(&case, &LANGS, &["x"]);
+}
+
+#[test]
+fn the_side_that_moved_the_local_is_named_whatever_it_adds() {
+    // The mover adds a use too, and the adder repeats a line of base.
+    let to = format!("{}    eight(n);\n", SIBLING.remove.1);
+    let case = Case {
+        name: "both add a use",
+        remove: (SIBLING.remove.0, &to),
+        add: ("    three();\n", "    three();\n    one(n);\n"),
+        ..SIBLING
+    };
+    assert_found(&case, &LANGS, &["n"]);
+}
+
+#[test]
+fn a_var_moved_between_blocks_of_a_function_is_not_reported() {
+    let (head, between, tail) = ("function f(a) {\nif (a) {\n", "} else {\n", "}\n}\n");
+    assert_sibling(head, "var n = 1;", between, tail, &[]);
+    assert_sibling(head, "let n = 1;", between, tail, &["n"]);
+}
+
+#[test]
+fn a_use_an_outer_binding_replaces_after_a_sibling_move_is_not_reported() {
+    let f = SIBLING.base;
+    for (name, base) in [
+        (
+            "outer local",
+            format!("function o() {{\n  const n = 0;\n{f}  return f;\n}}\n"),
+        ),
+        ("own parameter", f.replace("f(a)", "f(a, n)")),
+        ("import", format!("import {{ n }} from \"m\";\n\n{f}")),
+    ] {
+        let case = Case {
+            name,
+            base: &base,
+            ..SIBLING
+        };
+        assert_found(&case, &LANGS, &[]);
+    }
+}
+
+#[test]
+fn a_use_a_sibling_move_does_not_break_is_not_reported() {
+    for add in [
+        ("    three();\n", "    three();\n    seven(typeof n);\n"),
+        // In the block the local moved to, with the adder's own declaration.
+        (
+            "    six();\n",
+            "    six();\n    {\n      const n = 2;\n      seven(n);\n    }\n",
+        ),
+    ] {
+        let case = Case {
+            name: add.1,
+            add,
+            ..SIBLING
+        };
+        assert_found(&case, &LANGS, &[]);
+    }
+}
+
+#[test]
+fn a_read_unbound_before_a_sibling_move_is_not_reported() {
+    // In base.
+    let base = format!("function h() {{\n  return n;\n}}\n\n{}", SIBLING.base);
+    let case = Case {
+        name: "in base",
+        base: &base,
+        ..SIBLING
+    };
+    assert_found(&case, &LANGS, &[]);
+    // On the mover's side, then on the adder's.
+    let to = format!("    nine(n);\n{}", SIBLING.remove.1);
+    let case = Case {
+        name: "on the mover's side",
+        remove: (SIBLING.remove.0, &to),
+        ..SIBLING
+    };
+    assert_found(&case, &LANGS, &[]);
+    let add = "    three();\n    seven(n);\n    four();\n  } else {\n    five();\n    six(n);\n";
+    let case = Case {
+        name: "on the adder's side",
+        add: (
+            "    three();\n    four();\n  } else {\n    five();\n    six();\n",
+            add,
+        ),
+        ..SIBLING
+    };
+    for lang in LANGS {
+        let (ours, theirs) = (edit(&case, case.remove), edit(&case, case.add));
+        // Git conflicts here, so this is the merge someone made by hand.
+        let merged = ours
+            .replace("    three();\n", "    three();\n    seven(n);\n")
+            .replace("six();", "six(n);");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            assert_eq!(breaks(check(lang, case.base, o, t, &merged)), []);
+        }
+    }
+}
+
+#[test]
+fn the_same_sibling_move_on_both_sides_is_not_reported() {
+    let moved = edit(&SIBLING, SIBLING.remove);
+    let ours = moved.replace("    three();\n", "    three();\n    ten();\n");
+    let theirs = moved.replace("    six();\n", "    six();\n    eleven();\n");
+    for lang in LANGS {
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merge_lines(SIBLING.base, o, t, &Labels::default());
+            assert!(merged.is_clean(), "{}", merged.text);
+            assert_eq!(breaks(check(lang, SIBLING.base, o, t, &merged.text)), []);
+        }
+    }
+}
+
+#[test]
+fn check_merge_says_the_scope_of_the_local_was_changed() {
+    for v in versions(&SIBLING, Language::TypeScript) {
+        let found = breaks(check_merge(&[FileVersions {
+            path: "x.ts",
+            base: &v.base,
+            ours: &v.ours,
+            theirs: &v.theirs,
+            merged: &v.merged,
+        }]));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path.as_deref(), Some("x.ts"));
+        assert_eq!(found[0].side, Some(v.remover));
+        let (by, other) = match v.remover {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        assert_eq!(
+            found[0].message,
+            format!("the scope of the local `n` was changed by {by}, but the merged code still uses it outside that scope where {other} did")
         );
     }
 }

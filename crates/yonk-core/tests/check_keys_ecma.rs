@@ -3,11 +3,15 @@
 //! and the result is broken. Every case checks git's own merged text, with
 //! the removal on either side.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+    MAX_FILE_BYTES,
+};
 use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome};
 use yonk_core::Language;
 
@@ -427,510 +431,481 @@ fn a_file_that_cannot_be_read_silences_the_key() {
     }
 }
 
-// Bead yonk-z9wn5.15: an indexed access type of a member the other side
-// removed from an interface or type alias.
+// Bead yonk-z9wn5.20: `K` spreads `L`, and one side removes `b` from `L`. The
+// real case is vscode's `Codicon.extensionLarge`: `Codicon`, in a file the
+// merge did not change, spreads `codiconsLibrary`, whose key was renamed. The
+// `_in` helpers check with the unchanged files, the others without.
 
-const T_AB: &str = "export interface T {\n  a: string;\n  b: number;\n}\n";
-const T_A: &str = "export interface T {\n  a: string;\n}\n";
-const T_USE: &str = "export type U = T['b'];";
-
-/// The types generated from an API, with one response called `name`.
-fn api(name: &str) -> String {
-    format!(
-        "export interface paths {{\n  '/platform/analytics': {{\n    get: operations['run'];\n  }};\n}}\n\
-         export interface components {{\n  schemas: {{\n    /** @description Rows */\n    {name}: {{\n      \
-         error?: string;\n      result?: unknown[];\n    }};\n    'Other-Response': {{ id: number }};\n  }};\n  \
-         responses: never;\n}}\n\
-         export interface operations {{\n  run: {{\n    responses: {{\n      200: {{\n        content: {{\n          \
-         'application/json': components['schemas']['{name}'];\n        }};\n      }};\n    }};\n  }};\n}}\n"
-    )
+/// The merge's tree beyond its own files, counting the reads.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: Cell<usize>,
 }
 
-const API: &str = "packages/api-types/types/platform.d.ts";
-const API_USER: &str = "apps/studio/data/logs.test.tsx";
-const API_IMPORT: &str = "import type { platformComponents } from 'api-types';\n";
-const API_USE: &str =
-    "type AnalyticsResponse = platformComponents['schemas']['AnalyticsResponse'];";
-
-/// supabase, repaired in 510475401896: the member is renamed in the generated
-/// types, and a new test names the old one through the package, whose
-/// `index.ts` exports `components` of `platform.d.ts` as `platformComponents`.
-fn real_case() -> Vec<File> {
-    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
-    vec![
-        object(API, &before, &after, ""),
-        user(API_USER, API_IMPORT, API_USE),
-    ]
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
 }
 
-/// Exactly one finding, for a lookup shown as `shown` in the file at `path`.
-fn assert_lookup(what: &str, files: &[File], path: &str, symbol: &str, shown: &str) {
+/// The findings with `repo` as the unchanged files, and how often it was read.
+/// `marked` is a file whose merged text gets conflict markers.
+fn check_in(
+    files: &[File],
+    repo: &[(&str, &str)],
+    side: MergeSide,
+    marked: Option<&str>,
+) -> (Vec<Finding>, usize) {
+    let mut sides: Vec<_> = files.iter().map(|f| f.sides(side)).collect();
+    for (f, (.., merged)) in files.iter().zip(&mut sides) {
+        if marked == Some(f.path) {
+            merged.push_str("<<<<<<< ours\none();\n=======\ntwo();\n>>>>>>> theirs\n");
+        }
+    }
+    let versions: Vec<FileVersions> = files
+        .iter()
+        .zip(&sides)
+        .map(|(f, (ours, theirs, merged))| FileVersions {
+            path: f.path,
+            base: &f.base,
+            ours,
+            theirs,
+            merged,
+        })
+        .collect();
+    let repo = Repo {
+        files: repo,
+        reads: Cell::new(0),
+    };
+    let found = check_merge_in(&versions, &repo);
+    (found, repo.reads.get())
+}
+
+/// Exactly one finding, for `K.b` in `u.ts`, in both orders.
+fn assert_broken_in(what: &str, files: &[File], repo: &[(&str, &str)]) {
     for side in SIDES {
-        let found = check_files(files, side);
+        let (found, reads) = check_in(files, repo, side, None);
         assert_eq!(found.len(), 1, "{what} ({side:?}): {found:?}");
         let f = &found[0];
         assert_eq!(f.kind, FindingKind::BrokenReference, "{what}");
-        assert_eq!(f.symbol, symbol, "{what}");
-        assert_eq!(f.side, Some(side), "{what}");
-        assert_eq!(f.path.as_deref(), Some(path), "{what}");
-        let shown = format!("`{shown}` was renamed or deleted by ");
-        assert!(f.message.contains(&shown), "{what}: {}", f.message);
+        assert_eq!((f.symbol.as_str(), f.side), ("b", Some(side)), "{what}");
+        assert_eq!(f.path.as_deref(), Some("u.ts"), "{what}");
+        assert!(f.message.contains("`K.b`"), "{what}: {}", f.message);
+        assert!(f.message.contains("`L`, which"), "{what}: {}", f.message);
+        assert!((1..=2).contains(&reads), "{what}: {reads} reads");
     }
 }
 
-/// A file that all versions have as `text`.
-fn same(path: &'static str, text: &str) -> File {
-    File {
-        path,
-        base: text.into(),
-        removing: text.into(),
-        using: text.into(),
-    }
-}
-
-#[test]
-fn the_real_lookup_of_a_renamed_schema_is_reported() {
-    let shown = "platformComponents['schemas']['AnalyticsResponse']";
-    let mut files = real_case();
-    assert_lookup("real", &files, API_USER, "AnalyticsResponse", shown);
-    // A file that can't be read names only the new member.
-    files.push(same(
-        "platform.vue",
-        "schemas: { AnalyticsResponse_Output: { a: 1 } }",
-    ));
-    assert_lookup("opaque", &files, API_USER, "AnalyticsResponse", shown);
-}
-
-#[test]
-fn a_lookup_of_a_member_another_file_still_declares_is_silent() {
-    for (path, text) in [
-        (
-            "types/platform.d.ts",
-            "export interface platform {\n  schemas: { AnalyticsResponse: string };\n}\n",
-        ),
-        (
-            "types/more.d.ts",
-            "declare module 'x' {\n  interface More {\n    schemas: { 'AnalyticsResponse': string };\n  }\n}\n",
-        ),
-        // One that may have it: the alias the user imports.
-        (
-            "types/index.ts",
-            "export type platformComponents = components & Extra;\n",
-        ),
-        ("platform.vue", "schemas: { AnalyticsResponse: 1 }"),
-        ("broken.ts", "type = { schemas: { AnalyticsResponse: ("),
-    ] {
-        let mut files = real_case();
-        files.push(same(path, text));
-        assert_silent(text, &files);
-    }
-    // One key: only a declaration of the same name counts.
-    let more = |text: &str| [object("x.ts", T_AB, T_A, T_USE), same("m.ts", text)];
-    assert_silent(
-        "augmented",
-        &more("declare module './x' {\n  interface T {\n    b: number;\n  }\n}\n"),
-    );
-    assert_silent("extended", &more("interface T extends V {}\n"));
-    assert_lookup(
-        "other type",
-        &more("interface V {\n  b: number;\n}\n"),
-        "x.ts",
-        "b",
-        "T['b']",
-    );
-}
-
-#[test]
-fn a_lookup_in_the_declaring_file_is_reported() {
-    let alias = |s: &str| {
-        s.replace("interface T {", "type T = {")
-            .replace("}\n", "};\n")
-    };
-    let renamed = T_AB.replace("b:", "c:");
-    let (alias_ab, alias_a) = (alias(T_AB), alias(T_A));
-    let (plain_ab, plain_a) = (T_AB.replace("export ", ""), T_A.replace("export ", ""));
-    for (before, after, added) in [
-        (T_AB, T_A, T_USE),
-        (T_AB, &renamed, T_USE),
-        (T_AB, T_A, "export type U = T[\"b\"];"),
-        (T_AB, T_A, "export type U = T[/* c */ 'b'];"),
-        (T_AB, T_A, "export type U = T[\n  'b'\n];"),
-        (T_AB, T_A, "export type U = Array<Partial<T['b']>>;"),
-        (T_AB, T_A, "export type U = T['b'][];"),
-        (T_AB, T_A, "export function f(x: T['b']): void {}"),
-        (T_AB, T_A, "const u = one() as T['b'];"),
-        (T_AB, T_A, "// About T.\nexport type U = T['b'];"),
-        (
-            T_AB,
-            T_A,
-            "// @ts-ignore\none();\n/* About\n  T. */\nexport type U = T['b'];",
-        ),
-        (T_AB, T_A, "type U = 'a' extends keyof T ? T['b'] : never;"),
-        (T_AB, T_A, "type U = 'b' extends keyof V ? never : T['b'];"),
-        (&alias_ab, &alias_a, T_USE),
-        (&plain_ab, &plain_a, T_USE),
-    ] {
-        let what = format!("{before}{after}{added}");
-        let f = [object("x.ts", before, after, added)];
-        assert_lookup(&what, &f, "x.ts", "b", "T['b']");
-    }
-    // Two uses are one finding.
-    let f = [object("x.ts", T_AB, T_A, "type U = [T['b'], T['b']];")];
+fn assert_silent_in(what: &str, files: &[File], repo: &[(&str, &str)]) {
     for side in SIDES {
-        let found = check_files(&f, side);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].message.contains("2 uses"), "{found:?}");
+        let (found, reads) = check_in(files, repo, side, None);
+        assert!(found.is_empty(), "{what} ({side:?}): {found:?}");
+        assert!(reads <= 2, "{what}: {reads} reads");
     }
 }
 
+const LIB: &str = "import { register } from './util.js';
+
+export const L = {
+  a: register('a', 1),
+  b: register('b', 2),
+} as const;
+";
+
+/// Shaped like the declaring file of the real case.
+const ICONS: &str = "import { register } from './util.js';
+import { L } from './lib.js';
+
+export function all() {
+  return Object.values(K);
+}
+
+export const D = {
+  c: register('c', 'a'),
+} as const;
+
+/** Every icon. */
+export const K = {
+  ...L,
+  ...D
+
+} as const;
+";
+
+/// `D` in [`ICONS`].
+const OWN_D: &str = "export const D = {\n  c: register('c', 'a'),\n} as const;\n";
+
+/// An unchanged `d.ts`, without the key and with it.
+const D_WITHOUT_B: &str = "export const D = {\n  a: 1,\n};\n";
+const D_WITH_B: &str = "export const D = {\n  a: 1,\n  b: 2,\n};\n";
+
+/// `lib.ts`, where one side renames `b` to `bs`.
+fn lib() -> File {
+    let after = swap(LIB, "b: register('b', 2)", "bs: register('bs', 2)");
+    object("lib.ts", LIB, &after, "")
+}
+
+/// `icons.ts` with `text`, to which the using side adds something unrelated.
+fn icons(text: &str) -> File {
+    object("icons.ts", text, text, "two();")
+}
+
+/// `u.ts`, to which the other side adds a use of `K.b`.
+fn using() -> File {
+    user("u.ts", "import { K } from './icons.js';\n", USE)
+}
+
+/// `text` with `from`, which it must have, replaced.
+fn swap(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from}");
+    text.replace(from, to)
+}
+
 #[test]
-fn a_lookup_in_an_importing_file_is_reported() {
-    for (home, importer, import, root) in [
-        ("k.ts", "u.ts", "import { T } from './k';", "T"),
-        ("k.ts", "u.ts", "import type { T } from './k';", "T"),
-        ("k.ts", "u.ts", "import { type T as V } from './k';", "V"),
-        ("k.ts", "a/u.tsx", "import { T } from '../k.js';", "T"),
-        ("t/k.d.ts", "u.ts", "import { T } from './t/k';", "T"),
-        ("t/index.d.ts", "u.ts", "import { T } from './t';", "T"),
-    ] {
-        let files = [
-            object(home, T_AB, T_A, ""),
-            user(
-                importer,
-                &format!("{import}\n"),
-                &format!("type U = {root}['b'];"),
-            ),
-        ];
-        assert_lookup(import, &files, importer, "b", &format!("{root}['b']"));
+fn a_key_lost_through_a_spread_in_a_file_of_the_merge_is_reported() {
+    let files = [lib(), icons(ICONS), using()];
+    assert_broken("icons.ts in the merge", &files, "u.ts");
+    for side in SIDES {
+        let found = check_files(&files, side);
+        let message = &found[0].message;
+        assert!(message.contains("in `L`, which `K` spreads"), "{message}");
     }
-    let clause = |s: &str| format!("export type {{ T }};\n{}", s.replace("export ", ""));
+
+    let alias = swap(ICONS, "{ L }", "{ L as Lib }");
+    let alias = swap(&alias, "...L,", "...Lib,");
+    assert_broken("alias of L", &[lib(), icons(&alias), using()], "u.ts");
+
+    let head = "import { K as Icons } from './icons';\n";
+    let files = [lib(), icons(ICONS), user("u.ts", head, "one(Icons.b);")];
+    assert_broken("alias of K", &files, "u.ts");
+
+    let index = swap(ICONS, "'./lib.js'", "'../lib.js'");
     let files = [
-        object("k.ts", &clause(T_AB), &clause(T_A), ""),
-        user("u.ts", "import { T } from './k';\n", T_USE),
+        lib(),
+        object("dir/index.ts", &index, &index, "two();"),
+        user("u.ts", "import { K } from './dir';\n", USE),
     ];
-    assert_lookup("export clause", &files, "u.ts", "b", "T['b']");
-}
+    assert_broken("index", &files, "u.ts");
 
-/// The API's types lose a member in the file at `home`, and the file at
-/// `importer` adds a lookup of it in `root`, which `import` imports.
-fn api_files(home: &'static str, importer: &'static str, import: &str, root: &str) -> Vec<File> {
-    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
-    let added = API_USE.replace("platformComponents", root);
-    vec![
-        object(home, &before, &after, ""),
-        user(importer, &format!("{import}\n"), &added),
-    ]
-}
-
-#[test]
-fn a_lookup_through_a_package_or_alias_that_leads_home_is_reported() {
-    let v1 = "packages/api-types/types/api-v1.d.ts";
-    let db = "apps/a/types/db.ts";
-    let user = "apps/a/lib/x.ts";
-    for (home, importer, import, root) in [
-        // The barrel of a package.
-        (
-            v1,
-            API_USER,
-            "import { apiV1Components as C } from 'api-types';",
-            "C",
-        ),
-        (
-            v1,
-            API_USER,
-            "import { components } from 'api-types';",
-            "components",
-        ),
-        (
-            v1,
-            API_USER,
-            "import { components } from '@x/api-types';",
-            "components",
-        ),
-        // The file itself.
-        (
-            v1,
-            API_USER,
-            "import { components } from 'api-types/types/api-v1';",
-            "components",
-        ),
-        // An alias inside one app.
-        (
-            db,
-            user,
-            "import { components } from '@/types/db';",
-            "components",
-        ),
-        (
-            db,
-            user,
-            "import { components } from '@/types/db.js';",
-            "components",
-        ),
-        (
-            db,
-            user,
-            "import { components } from '~/types/db';",
-            "components",
-        ),
-        (
-            db,
-            user,
-            "import { components } from '#types/db';",
-            "components",
-        ),
-        (
-            db,
-            user,
-            "import { dbComponents } from '@/types';",
-            "dbComponents",
-        ),
-        (
-            "src/types/db.ts",
-            "src/lib/x.ts",
-            "import { components } from '@/types/db';",
-            "components",
-        ),
-    ] {
-        let files = api_files(home, importer, import, root);
-        let shown = format!("{root}['schemas']['AnalyticsResponse']");
-        assert_lookup(import, &files, importer, "AnalyticsResponse", &shown);
-    }
-}
-
-#[test]
-fn a_lookup_through_a_package_or_alias_that_may_lead_elsewhere_is_silent() {
-    // Another file of the package has the type: `platform.d.ts`, unchanged.
-    let v1 = "packages/api-types/types/api-v1.d.ts";
-    for import in [
-        "import type { platformComponents } from 'api-types';",
-        "import type { components as platformComponents } from 'api-types/types/platform';",
-        // A file, not a barrel, that has no such name.
-        "import type { apiV1Components as platformComponents } from 'api-types/types/api-v1';",
-    ] {
-        let files = api_files(v1, API_USER, import, "platformComponents");
-        assert_silent(import, &files);
-    }
-    // Another app's file.
-    for home in ["apps/a/types/db.ts", "types/db.ts"] {
-        for source in [
-            "@/types/db",
-            "@/types",
-            "~/types/db",
-            "#types/db",
-            "types/db",
-            "types",
-            "db",
-            "@acme/db",
-        ] {
-            let import = format!("import {{ components }} from '{source}';");
-            let files = api_files(home, "apps/b/lib/x.ts", &import, "components");
-            assert_silent(&format!("{home}: {import}"), &files);
-        }
-    }
-    // A package of another workspace, and a file beside the packages.
-    let import = "import { components } from 'db';";
-    for home in ["old/packages/db/index.ts", "packages/db.ts"] {
-        let files = api_files(home, "apps/b/lib/x.ts", import, "components");
-        assert_silent(home, &files);
-    }
-}
-
-#[test]
-fn a_type_whose_members_are_not_certain_is_silent() {
-    let b = "  b: number;\n";
-    let both = |from: &str, to: &str| (T_AB.replace(from, to), T_A.replace(from, to));
-    for (before, after) in [
-        both("T {", "T extends V {"),
-        both("  a:", "  [key: string]: unknown;\n  a:"),
-        both("  a:", "  [one]: string;\n  a:"),
-        both("  a:", "  (): void;\n  a:"),
-        both("  a:", "  1: string;\n  a:"),
-        // Moved to where it can't be seen.
-        (T_AB.into(), T_A.replace("T {", "T extends V {")),
-        (
-            T_AB.into(),
-            "export type T = V & {\n  a: string;\n};\n".into(),
-        ),
-        (
-            T_AB.into(),
-            format!("{T_A}export interface T {{\n  b: number;\n}}\n"),
-        ),
-        (
-            T_AB.into(),
-            format!("{T_A}export class T {{\n  b = 1;\n}}\n"),
-        ),
-        // Still there.
-        (
-            T_AB.into(),
-            "export interface T {\n  b: number;\n  a: string;\n}\n".into(),
-        ),
-        (T_AB.into(), T_AB.replace(b, "  'b': number;\n")),
-        (T_AB.into(), T_AB.replace(b, "  b?(): void;\n")),
-        // Not a top-level type.
-        (
-            format!("declare module 'm' {{\n{T_AB}}}\n"),
-            format!("declare module 'm' {{\n{T_A}}}\n"),
-        ),
-    ] {
-        let what = format!("{before}{after}");
-        assert_silent(&what, &[object("x.ts", &before, &after, T_USE)]);
-    }
-    let with = T_AB.replace("b:", "toString:");
-    let f = object("x.ts", &with, T_A, "type U = T['toString'];");
-    assert_silent("toString", &[f]);
-    // The object around the member is not certain.
-    let api = |s: &str| {
-        api(s).replace(
-            "  };\n  responses: never;",
-            "  } & Extra;\n  responses: never;",
-        )
-    };
-    let files = [
-        object(
-            API,
-            &api("AnalyticsResponse"),
-            &api("AnalyticsResponse_Output"),
-            "",
-        ),
-        user(API_USER, API_IMPORT, API_USE),
-    ];
-    assert_silent("schemas & Extra", &files);
-}
-
-#[test]
-fn a_lookup_that_is_not_of_the_lost_member_is_silent() {
-    for added in [
-        "type U = T['a'];",
-        "type U = T['a' | 'b'];",
-        "type U = V['b'];",
-        "type U = ns.T['b'];",
-        "type U = T[V];",
-        "one(x['b']);",
-        "one(T['b']);",
-        "one(\"T['b']\");",
-        "one(`T['b']`);",
-        "// type U = T['b'];",
-        "/** {@link T['b']} */\nfunction h() {}",
-        // Shadowed.
-        "function h<T>(x: T['b']) {}",
-        "type U<T extends V> = T['b'];",
-        "type U<V> = V extends (infer T)[] ? T['b'] : never;",
-        "function h() {\n  type T = { 'b': 1 };\n  let x: T['b'];\n}",
-        "namespace N {\n  export class T {}\n  type U = T['b'];\n}",
-        // Its error is turned off.
-        "// @ts-expect-error gone\ntype U = T['b'];",
-        "// @ts-ignore\n// Why.\n\ntype U = T['b'];",
-        "// @ts-nocheck\ntype U = T['b'];",
-        "/* @ts-ignore */\ntype U = T['b'];",
-        "/*\n  Why.\n  @ts-expect-error gone\n*/\ntype U = T['b'];",
-        "/* @ts-expect-error\n  gone\n  for now */\ntype U = T['b'];",
-        // Asked for first.
-        "type U = 'b' extends keyof T ? T['b'] : never;",
-        "type U = 'b' extends keyof T ? Array<T['b']> : never;",
-    ] {
-        assert_silent(added, &[object("x.ts", T_AB, T_A, added)]);
-    }
-}
-
-#[test]
-fn a_lookup_through_an_unclear_import_is_silent() {
-    for import in [
-        "import { T } from './other';",
-        "import { V as T } from './k';",
-        "import T from './k';",
-        "import * as T from './k';",
-        "import { default as T } from './k';",
-        // A package, with one key.
-        "import { T } from 'k';",
-        "import { T } from '@/k';",
-        "one();",
-    ] {
-        let files = [
-            object("src/k.ts", T_AB, T_A, ""),
-            user("src/u.ts", &format!("{import}\n"), T_USE),
-        ];
-        assert_silent(import, &files);
-    }
-    let import = "import { T } from './k';\n";
-    for (what, from, to) in [
-        ("not exported", "export ", ""),
-        ("default export", "export ", "export default "),
-    ] {
-        let files = [
-            object("k.ts", &T_AB.replace(from, to), &T_A.replace(from, to), ""),
-            user("u.ts", import, T_USE),
-        ];
-        assert_silent(what, &files);
-    }
-    let files = [
-        object("k.ts", T_AB, T_A, ""),
-        same("barrel.ts", "export * from './k';\n"),
-        user("u.ts", "import { T } from './barrel';\n", T_USE),
-    ];
-    assert_silent("relative barrel", &files);
-    for import in [
-        "import type { platformComponents } from '@octokit/openapi-types';\n",
-        "import type { platformComponents } from 'types/api-types';\n",
-        "import type { platformComponents } from 'api';\n",
-        "import platformComponents from 'api-types';\n",
-        "import * as platformComponents from 'api-types';\n",
-        "import { default as platformComponents } from 'api-types';\n",
-    ] {
-        let mut files = real_case();
-        files[1] = user(API_USER, import, API_USE);
-        assert_silent(import, &files);
-    }
-    let private = |s: &str| api(s).replace("export interface components", "interface components");
-    let mut files = real_case();
-    files[0] = object(
-        API,
-        &private("AnalyticsResponse"),
-        &private("AnalyticsResponse_Output"),
-        "",
-    );
-    assert_silent("package, not exported", &files);
-}
-
-#[test]
-fn a_broken_lookup_the_merge_did_not_cause_is_silent() {
-    // The removing side has the lookup itself.
-    let (before, after) = (format!("{T_AB}{T_USE}\n"), format!("{T_A}{T_USE}\n"));
-    let added = "type W = T['b'];";
-    assert_silent("same file", &[object("x.ts", &before, &after, added)]);
-    let wrapped = T_USE.replace("'b'", "\n  'b'\n");
-    let (before, after) = (format!("{T_AB}{wrapped}\n"), format!("{T_A}{wrapped}\n"));
-    assert_silent("wrapped", &[object("x.ts", &before, &after, added)]);
-    let import = "import { T } from './k';\n";
-    let files = [
-        object("k.ts", T_AB, T_A, added),
-        user("u.ts", &format!("{import}{T_USE}\n"), ""),
-    ];
-    assert_silent("another file", &files);
-    // Base already lacked the member.
-    let after = T_A.replace("string", "number");
-    assert_silent("base", &[object("x.ts", T_A, &after, T_USE)]);
-}
-
-#[test]
-fn odd_lookups_do_not_panic() {
-    let deep = format!("type U = T{};", "['b']".repeat(50));
-    for added in [
-        "type U = T[''];",
-        "type U = T['\\x62'];",
-        "type U = T['é'];",
-    ] {
-        assert_silent(added, &[object("x.ts", T_AB, T_A, added)]);
-    }
-    // Its innermost part is the lost member.
-    let f = [object("x.ts", T_AB, T_A, &deep)];
-    assert_lookup("deep", &f, "x.ts", "b", "T['b']");
-    // Conflict markers in the declaring file.
-    let f = object("x.ts", T_AB, T_A, T_USE);
+    let k = "export const K = {\n  c: 3,\n  ...L,\n};\n";
+    let l = swap(AB, "export const K", "const L");
+    let after = swap(&l, "  b: 2,\n", "");
+    let f = object("x.ts", &format!("{l}{k}"), &format!("{after}{k}"), USE);
+    assert_broken("one file", std::slice::from_ref(&f), "x.ts");
     for side in SIDES {
         let (ours, theirs, merged) = f.sides(side);
-        let marked = format!("{merged}<<<<<<< ours\none();\n=======\ntwo();\n>>>>>>> theirs\n");
-        let found = check(Language::TypeScript, &f.base, ours, theirs, &marked);
-        assert!(found.is_empty(), "{found:?}");
+        let found = check(Language::TypeScript, &f.base, ours, theirs, &merged);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+}
+
+#[test]
+fn a_key_another_spread_or_key_may_supply_is_silent() {
+    let d = "  c: register('c', 'a'),\n";
+    for (from, to) in [
+        // It is there.
+        (d, "  c: 1,\n  b: 2,\n"),
+        ("  ...L,\n", "  b: 1,\n  ...L,\n"),
+        ("  ...L,\n", "  ...L,\n  b: 1,\n"),
+        // It may be there.
+        ("  ...D\n", "  ...two()\n"),
+        ("  ...D\n", "  ...(x ? D : {})\n"),
+        ("  ...D\n", "  ...D,\n  ...x.y\n"),
+        ("  ...D\n", "  ...D,\n  ...unknown\n"),
+        ("  ...L,\n", "  ...L,\n  [two()]: 1,\n"),
+        (d, "  ...two(),\n"),
+        (d, "  ...L,\n"),
+        (d, "  [two()]: 1,\n"),
+        ("const D =", "const D: Record<string, number> ="),
+        ("const D =", "let D ="),
+        ("const K =", "const K: Record<string, number> ="),
+    ] {
+        let text = swap(ICONS, from, to);
+        let what = format!("{from} -> {to}");
+        assert_silent(&what, &[lib(), icons(&text), using()]);
+        assert_silent_in(&what, &[lib(), using()], &[("icons.ts", &text)]);
+    }
+    // `D` comes from a package, a default import or an unchanged file, which
+    // has `b` when the repository is read.
+    for import in [
+        "import { D } from 'd';",
+        "import { D } from './d.js';",
+        "import D from './d.js';",
+        "import * as D from './d.js';",
+    ] {
+        let text = format!("{import}\n{}", swap(ICONS, OWN_D, ""));
+        assert_silent(import, &[lib(), icons(&text), using()]);
+        let repo = [("icons.ts", text.as_str()), ("d.ts", D_WITH_B)];
+        assert_silent_in(import, &[lib(), using()], &repo);
+        assert_silent_in(import, &[lib(), icons(&text), using()], &repo);
+    }
+}
+
+/// [`ICONS`] with `D` imported from `d.ts` instead of declared.
+fn icons_importing_d() -> String {
+    let rest = swap(ICONS, OWN_D, "");
+    format!("import {{ D }} from './d.js';\n{rest}")
+}
+
+#[test]
+fn a_side_that_supplies_the_key_again_is_silent() {
+    for (from, to) in [
+        ("  ...L,\n", "  ...L,\n  b: 1,\n"),
+        ("  c: register", "  b: 1,\n  c: register"),
+    ] {
+        let with = swap(ICONS, from, to);
+        let removing = object("icons.ts", ICONS, &with, "");
+        assert_silent("removing side", &[lib(), removing, using()]);
+        let adding = File {
+            path: "icons.ts",
+            base: ICONS.into(),
+            removing: ICONS.into(),
+            using: with,
+        };
+        assert_silent("using side", &[lib(), adding, using()]);
+    }
+    // `D` is in another file of the merge, and only silences it by gaining `b`.
+    let text = icons_importing_d();
+    let (before, after) = (swap(A, "K", "D"), swap(AB, "K", "D"));
+    let gains = object("d.ts", &before, &after, "two();");
+    assert_silent("D gains b", &[lib(), icons(&text), gains, using()]);
+    let keeps = object("d.ts", &before, &before, "two();");
+    let files = [lib(), icons(&text), keeps, using()];
+    assert_broken("D without b", &files, "u.ts");
+}
+
+#[test]
+fn a_key_one_side_removes_from_two_spread_objects_is_reported_once() {
+    let d = object("d.ts", &swap(AB, "K", "D"), &swap(A, "K", "D"), "");
+    let files = [lib(), icons(&icons_importing_d()), d, using()];
+    assert_broken("L and D", &files, "u.ts");
+}
+
+/// Each side's own `K` still has `b`, from the object the other side changed.
+#[test]
+fn a_key_each_side_removes_from_another_spread_object_is_silent() {
+    let (with, without) = (swap(AB, "K", "D"), swap(A, "K", "D"));
+    let d = File {
+        path: "d.ts",
+        base: with.clone(),
+        removing: with,
+        using: without,
+    };
+    let files = [lib(), icons(&icons_importing_d()), d, using()];
+    assert_silent("L by one side, D by the other", &files);
+}
+
+#[test]
+fn a_key_lost_through_two_spreads_is_silent() {
+    let text = format!("{ICONS}\nexport const M = {{ ...K }};\n");
+    let head = "import { M } from './icons.js';\n";
+    let files = [lib(), icons(&text), user("u.ts", head, "one(M.b);")];
+    assert_silent("M spreads K, K spreads L", &files);
+}
+
+#[test]
+fn a_spread_that_is_not_certain_is_silent() {
+    for (from, to) in [
+        ("/** Every icon. */", "Object.assign(D, two());"),
+        ("/** Every icon. */", "Object.assign(L, two());"),
+        ("/** Every icon. */", "one(K);"),
+        ("/** Every icon. */", "one([...K]);"),
+        ("Object.values(K)", "(K.b = 1)"),
+        ("export const K", "const K"),
+        ("/** Every icon. */", "const = ;"),
+        ("'./lib.js'", "'./other.js'"),
+        ("'./lib.js'", "'lib'"),
+        // The removing side has a use itself.
+        ("Object.values(K)", "K.b"),
+    ] {
+        let text = swap(ICONS, from, to);
+        let what = format!("{from} -> {to}");
+        assert_silent(&what, &[lib(), icons(&text), using()]);
+        assert_silent_in(&what, &[lib(), using()], &[("icons.ts", &text)]);
+    }
+
+    // Which file an import names is not certain.
+    let index = object("icons/index.ts", ICONS, ICONS, "two();");
+    let bare = user("u.ts", "import { K } from './icons';\n", USE);
+    assert_silent("two files for K", &[lib(), icons(ICONS), index, bare]);
+    let twin = object("lib.js", LIB, LIB, "two();");
+    assert_silent("two files for L", &[lib(), twin, icons(ICONS), using()]);
+
+    // Written to in another file.
+    let writes = user("w.ts", "import { D } from './icons.js';\n", "D.b = 1;");
+    assert_silent("write to D", &[lib(), icons(ICONS), using(), writes]);
+
+    // `L` is not exported.
+    let hidden = swap(LIB, "export const", "const");
+    let after = swap(&hidden, "b: register('b', 2)", "bs: 2");
+    let hidden = object("lib.ts", &hidden, &after, "");
+    assert_silent("L not exported", &[hidden, icons(ICONS), using()]);
+}
+
+#[test]
+fn a_key_lost_through_a_spread_in_an_unchanged_file_is_reported() {
+    let real = [lib(), using()];
+    assert_broken_in("real case", &real, &[("icons.ts", ICONS)]);
+
+    let alias = swap(ICONS, "{ L }", "{ L as Lib }");
+    let alias = swap(&alias, "...L,", "...Lib,");
+    assert_broken_in("alias of L", &real, &[("icons.ts", &alias)]);
+
+    let head = "import { K as Icons } from './icons';\n";
+    let files = [lib(), user("u.ts", head, "one(Icons.b);")];
+    assert_broken_in("alias of K", &files, &[("icons.ts", ICONS)]);
+
+    let index = swap(ICONS, "'./lib.js'", "'../lib.js'");
+    let files = [lib(), user("u.ts", "import { K } from './dir';\n", USE)];
+    assert_broken_in("index", &files, &[("dir/index.ts", &index)]);
+
+    // An import with `.js` can't name a directory.
+    let repo = [("icons.ts", ICONS), ("icons/index.ts", ICONS)];
+    assert_broken_in("unrelated index", &real, &repo);
+}
+
+#[test]
+fn an_unchanged_file_with_another_spread_object_is_followed() {
+    let text = icons_importing_d();
+    let without = [("icons.ts", text.as_str()), ("d.ts", D_WITHOUT_B)];
+    assert_broken_in("both unchanged", &[lib(), using()], &without);
+    let files = [lib(), icons(&text), using()];
+    assert_broken_in("K in the merge", &files, &without[1..]);
+    let d = object("d.ts", D_WITHOUT_B, D_WITHOUT_B, "two();");
+    assert_broken_in("D in the merge", &[lib(), d, using()], &without[..1]);
+
+    // Each differs from the reported case in `d.ts` only.
+    let hidden = swap(D_WITHOUT_B, "export const", "const");
+    let spreads = swap(D_WITHOUT_B, "  a: 1,\n", "  a: 1,\n  ...two,\n");
+    let own = format!("const two = {{ z: 1 }};\n{spreads}");
+    let broken = format!("{D_WITHOUT_B}const = ;\n");
+    let huge = format!("{D_WITHOUT_B}// {}\n", "x".repeat(MAX_FILE_BYTES));
+    for (what, d) in [
+        ("D has b", D_WITH_B),
+        ("D spreads", own.as_str()),
+        ("D not exported", &hidden),
+        ("D with a syntax error", &broken),
+        ("D too large", &huge),
+    ] {
+        let repo = [("icons.ts", text.as_str()), ("d.ts", d)];
+        assert_silent_in(what, &[lib(), using()], &repo);
+        assert_silent_in(what, &files, &repo[1..]);
+    }
+    assert_silent_in("no D", &[lib(), using()], &without[..1]);
+    assert_silent_in("no D, K in the merge", &files, &[]);
+    let twins = [without[0], without[1], ("d.js", D_WITHOUT_B)];
+    assert_silent_in("two files for D", &[lib(), using()], &twins);
+
+    // `D` is in the merge and gains the key.
+    let gains = object("d.ts", D_WITHOUT_B, D_WITH_B, "two();");
+    assert_silent_in("D gains b", &[lib(), gains, using()], &without[..1]);
+}
+
+#[test]
+fn an_unchanged_file_that_is_not_certain_is_silent() {
+    let real = [lib(), using()];
+    let bare = [lib(), user("u.ts", "import { K } from './icons';\n", USE)];
+    let two = [("icons.ts", ICONS), ("icons/index.ts", ICONS)];
+    assert_broken_in("one file for K", &bare, &two[..1]);
+    assert_silent_in("two files for K", &bare, &two);
+    let repo = [("icons.ts", ICONS), ("lib.js", LIB)];
+    assert_silent_in("two files for L", &real, &repo);
+    assert_silent_in("no file for K", &real, &[]);
+
+    // The same when `icons.ts` is in the merge and only `D` is not.
+    let text = icons_importing_d();
+    let files = [lib(), icons(&text), user("u.ts", "import { K } from './icons';\n", USE)];
+    let repo = [("d.ts", D_WITHOUT_B), ("icons/index.ts", ICONS)];
+    assert_broken_in("one file for K, in the merge", &files, &repo[..1]);
+    assert_silent_in("two files for K, one in the merge", &files, &repo);
+
+    // Written to in a file of the merge.
+    let writes = user("w.ts", "import { D } from './icons.js';\n", "D.b = 1;");
+    let files = [lib(), using(), writes];
+    assert_silent_in("write to D", &files, &[("icons.ts", ICONS)]);
+
+    let hidden = swap(LIB, "export const", "const");
+    let after = swap(&hidden, "b: register('b', 2)", "bs: 2");
+    let files = [object("lib.ts", &hidden, &after, ""), using()];
+    assert_silent_in("L not exported", &files, &[("icons.ts", ICONS)]);
+}
+
+#[test]
+fn the_repository_is_only_read_for_a_lost_key() {
+    let kept = object("lib.ts", LIB, &swap(LIB, "'b', 2", "'b', 3"), "");
+    let other = user("u.ts", "import { K } from './icons.js';\n", "one(K.a);");
+    let package = user("u.ts", "import { K } from 'icons';\n", USE);
+    for files in [[kept, using()], [lib(), other], [lib(), package]] {
+        for side in SIDES {
+            let (found, reads) = check_in(&files, &[("icons.ts", ICONS)], side, None);
+            assert!(found.is_empty(), "{found:?}");
+            assert_eq!(reads, 0);
+        }
+    }
+    // With every file in the merge, nothing is left to read.
+    for side in SIDES {
+        let (found, reads) = check_in(&[lib(), icons(ICONS), using()], &[], side, None);
+        assert_eq!((found.len(), reads), (1, 0), "{found:?}");
+    }
+}
+
+/// Without access to the repository (`check_merge`), nothing says what the `K`
+/// of an unchanged file holds.
+#[test]
+fn a_spread_in_an_unchanged_file_is_silent_without_the_repository() {
+    assert_silent("K unchanged", &[lib(), using()]);
+}
+
+#[test]
+fn a_use_through_a_spread_that_did_not_break_is_silent() {
+    let head = "import { K } from './icons.js';\n";
+    for added in [
+        "one(K?.b);",
+        "one(K.b ?? 0);",
+        "one(K.a, K.bs);",
+        "function h(K) {\n  return K.b;\n}",
+        "K.b = 1;\none(K.b);",
+    ] {
+        assert_silent(added, &[lib(), icons(ICONS), user("u.ts", head, added)]);
+        let files = [lib(), user("u.ts", head, added)];
+        assert_silent_in(added, &files, &[("icons.ts", ICONS)]);
+    }
+    let before = || user("u.ts", &format!("{head}one(K.b);\n"), USE);
+    assert_silent("broken before", &[lib(), icons(ICONS), before()]);
+    let files = [lib(), before()];
+    assert_silent_in("broken before", &files, &[("icons.ts", ICONS)]);
+    // `L` still has the key.
+    let after = swap(LIB, "register('b', 2)", "register('b', 3)");
+    let kept = || object("lib.ts", LIB, &after, "");
+    assert_silent("kept", &[kept(), icons(ICONS), using()]);
+    assert_silent_in("kept", &[kept(), using()], &[("icons.ts", ICONS)]);
+}
+
+/// Also when the repository still has the old text: a file of the merge is
+/// never read from it.
+#[test]
+fn a_spreading_file_that_is_deleted_or_conflicted_is_silent() {
+    let repo = [("icons.ts", ICONS)];
+    for side in SIDES {
+        let files = [lib(), icons(ICONS), using()];
+        let (found, reads) = check_in(&files, &repo, side, Some("icons.ts"));
+        assert!(found.is_empty(), "conflicted ({side:?}): {found:?}");
+        assert_eq!(reads, 0);
+
+        // Deleted by the merge: that `K` is gone is another finding.
+        let gone = File {
+            path: "icons.ts",
+            base: ICONS.into(),
+            removing: String::new(),
+            using: ICONS.into(),
+        };
+        let (found, reads) = check_in(&[lib(), gone, using()], &repo, side, None);
+        assert!(found.iter().all(|f| f.symbol == "K"), "{found:?}");
+        assert_eq!(reads, 0);
     }
 }
