@@ -31,7 +31,9 @@ jobs:
         os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # A fixed version: a new Rust release brings new lints, which would fail
+      # main and every open PR at once. Raise it in a PR that fixes them.
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2

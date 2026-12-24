@@ -17,6 +17,10 @@
 //!   moves. The next run of the same test command skips the held PRs while
 //!   there are others to try, so `--once` gets past them too; when all are
 //!   held, it starts over.
+//!   `--quick-cmd` names a cheap check, such as a type check. It runs on each
+//!   PR alone on main before the batch is built, and on the batch before its
+//!   tests, so a PR that doesn't compile costs no full test run. Heads that
+//!   passed alone are kept in the messages of the queue ref until main moves.
 //!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`. `status --pr N` says
 //!   why the PR was ejected: the failing tests, the end of the log, the clash.
@@ -41,7 +45,7 @@ use yonk_core::failure::{Report, Stage};
 use yonk_core::queue::engine::{
     self, apply, BrokenMain, Entry, Event, MainWatch, Options, Outcome, Progress, Step,
 };
-use yonk_core::queue::git::{self, Check, Git, GitBackend};
+use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
@@ -108,6 +112,13 @@ pub enum QueueCmd {
         /// and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"].
         #[arg(long)]
         test_cmd: Option<String>,
+        /// Shell command for a quick check, such as `npm run typecheck`, run
+        /// like the test command: on each PR alone on main before it joins a
+        /// batch, and on the batch before its tests. A PR that fails it is
+        /// ejected without a full test run. `--retries` and `--test-timeout`
+        /// apply to it too [default: no quick check].
+        #[arg(long, value_name = "CMD")]
+        quick_cmd: Option<String>,
         /// Test a PR that failed on its own up to this many more times before
         /// ejecting it; if a run passes, it lands and is reported as flaky.
         #[arg(long, value_name = "N", default_value_t = 1)]
@@ -246,6 +257,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
         QueueCmd::Wait(ref args) => wait::run(&git, remote, args),
         QueueCmd::Run {
             ref test_cmd,
+            ref quick_cmd,
             retries,
             test_timeout,
             max_batch,
@@ -253,18 +265,33 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             once,
             strict_check,
         } => {
-            let mut backend = backend(test_cmd.clone(), strict_check)?;
+            if quick_cmd.as_ref().is_some_and(|cmd| cmd.trim().is_empty()) {
+                bail!("`--quick-cmd` is blank; leave it out to run no quick check");
+            }
+            let mut backend = QuickBackend {
+                inner: backend(test_cmd.clone(), strict_check)?,
+                quick_cmd: quick_cmd.clone(),
+            };
             let options = Options {
                 retries,
                 test_timeout: test_timeout.map(Duration::from_secs),
             };
             let steps = if once { 1 } else { max_steps };
             // A hold is only good for the tests that found main broken.
-            let tests = format!("{:?} {}", options.test_timeout, backend.test_cmd);
+            let mut tests = format!("{:?} {}", options.test_timeout, backend.inner.test_cmd);
+            if let Some(cmd) = quick_cmd {
+                // No argument can hold a NUL, so no test command looks like this.
+                tests.push_str(&format!("\0{cmd:?}"));
+            }
             // Hashed only when a hold is read or saved: most runs have none.
-            let tests_id = || -> Result<String> {
-                let id = git.run_stdin(&["hash-object", "--stdin"], tests.as_bytes())?;
-                Ok(id.trim().to_string())
+            let tests_id = || hash(&git, &tests);
+            let quick_id = match quick_cmd {
+                Some(cmd) => Some(hash(&git, cmd)?),
+                None => None,
+            };
+            let with_passes = |why: String, watch: &MainWatch| match &quick_id {
+                Some(id) => with_quick_passes(why, id, watch),
+                None => why,
             };
             let mut watch = MainWatch::default();
             for n in 0..steps {
@@ -277,6 +304,13 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         |hold: &state::Hold| tests_id().is_ok_and(|id| id == hold.tests);
                     if let Some(hold) = hold.filter(same_tests) {
                         watch = MainWatch::resume(hold.main, hold.held, &stored.state);
+                    }
+                    // Likewise.
+                    let passes = at
+                        .zip(quick_id.as_deref())
+                        .and_then(|(at, id)| last_quick_passes(&git, at, id));
+                    if let Some((main, heads)) = passes {
+                        watch.remember_quick(&main, &heads);
                     }
                 }
                 let mut state = stored.state.clone();
@@ -300,6 +334,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                             tests: tests_id()?,
                             held: watch.held().to_vec(),
                         });
+                        let why = with_passes(why, &watch);
                         let old = stored.commit.as_deref();
                         if state::save(&git, remote, old, &state, &why).is_err() {
                             update(&git, remote, &why, |s| s.splits.clear())?;
@@ -321,13 +356,18 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     (Step::Landed { commit, .. }, Some(f)) => {
                         state::flaky_message(commit, &f.reason)
                     }
-                    // Clears a hold recorded for this same commit.
-                    (Step::Ejected { .. }, _) => match watch.passed() {
-                        Some(main) => state::main_message(main, None),
-                        None => "run".into(),
-                    },
+                    // Clears a hold recorded for this same commit, unless PRs
+                    // are held on it now.
+                    (Step::Ejected { .. }, _) => {
+                        let passed = watch.passed().or(watch.quick_main_passed());
+                        match passed.filter(|_| watch.broken().is_none()) {
+                            Some(main) => state::main_message(main, None),
+                            None => "run".into(),
+                        }
+                    }
                     _ => "run".into(),
                 };
+                let why = with_passes(why, &watch);
                 // Save; if the queue changed meanwhile (an enqueue during the
                 // test run), apply the same outcome to the new state.
                 let (old, report) = (stored.commit.as_deref(), report.as_ref());
@@ -341,6 +381,42 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             })
         }
     }
+}
+
+/// The Git hash of `text`, to name a command by one word.
+fn hash(git: &Git, text: &str) -> Result<String> {
+    let id = git.run_stdin(&["hash-object", "--stdin"], text.as_bytes())?;
+    Ok(id.trim().to_string())
+}
+
+/// Marks the line of a saved state's message that lists the heads that passed
+/// the quick check alone: `<main> <hash of the command> <head>...`. The state
+/// file has no place for it: older versions of yonk must still read it.
+const QUICK: &str = "Yonk-Quick: ";
+
+/// `why`, with the quick passes in `watch` as its last line. They come last
+/// because [`state::last_hold`] reads the line right after main's result.
+fn with_quick_passes(mut why: String, id: &str, watch: &MainWatch) -> String {
+    if let Some((main, heads)) = watch.quick_passes() {
+        // A message of one line has no body yet.
+        why.push_str(if why.contains('\n') { "\n" } else { "\n\n" });
+        why.push_str(&format!("{QUICK}{main} {id} {}", heads.join(" ")));
+    }
+    why
+}
+
+/// The heads that passed the quick check named `id`, and the main they passed
+/// on, as recorded last up to the state commit `at`. They only save work, so
+/// any error counts as none.
+fn last_quick_passes(git: &Git, at: &str, id: &str) -> Option<(String, Vec<String>)> {
+    let grep = format!("--grep={QUICK}");
+    let args = ["log", "--fixed-strings", &grep, "-n", "100"];
+    let messages = git.run(&[&args[..], &["--format=%B", at, "--"]].concat());
+    messages.ok()?.lines().find_map(|line| {
+        let mut words = line.strip_prefix(QUICK)?.split(' ');
+        let main = words.next()?.to_string();
+        (words.next()? == id).then(|| (main, words.map(str::to_string).collect()))
+    })
 }
 
 /// What `yonk queue status --json` prints, with or without `--pr`.

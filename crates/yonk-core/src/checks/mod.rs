@@ -124,9 +124,11 @@ mod attrs_python;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
+mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
 mod dataclass_python;
+mod dict_dups_python;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
@@ -158,6 +160,7 @@ mod moved_import_ecma;
 mod moved_import_go;
 mod moved_import_python;
 mod mut_rust;
+mod new_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod override_java;
@@ -171,6 +174,7 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod unused_import_go;
 mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
@@ -521,6 +525,7 @@ fn check_merge_budget(
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
+    config_dups::repeated_keys(files, &mut out);
     out.sort();
     out.dedup();
     out
@@ -1447,6 +1452,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
+    new_ecma::run(files, out);
     props_jsx::run(files, out);
 }
 
@@ -1454,10 +1460,12 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_go::run(files, opaque, out);
     dups_go::run(files, opaque, out);
+    unused_import_go::run(files, opaque, out);
 }
 
 /// The checks of Python.
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
 }
 

@@ -92,6 +92,10 @@
 //!   whole-file conflict whose opening marker names the key. Workflows and
 //!   Compose files conflict on such a key too, and so does
 //!   `.pre-commit-config.yaml` where its own merge can't read the file.
+//! - **`.env`, `.env.*` and `*.properties`** (the private `dotenv` module):
+//!   git's line merge, but a clean one that defines a key more often than
+//!   base and both sides do is a whole-file conflict whose opening marker
+//!   names the key.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -139,11 +143,14 @@
 //! [`Format::Toml`], a clean line merge is kept with a warning ([`MergeReport::config_clash`])
 //! unless it introduces a duplicate TOML definition, restores a deleted TOML
 //! key, or moves a TOML key into another table. A YAML file's clean line
-//! merge is refused when it leaves a key both sides added in it twice.
+//! merge is refused when it leaves a key both sides added in it twice, and so
+//! is that of a `.env` or `.properties` file.
 
 mod blocks;
 pub mod bump;
 pub mod changelog;
+// `.env` and `.properties`: no merge of their own, only a check.
+mod dotenv;
 pub mod gha_pins;
 pub mod go_mod;
 pub mod go_sum;
@@ -489,8 +496,9 @@ pub fn with_bump_policy<R>(
 /// in [`MergeReport::config_clash`]. Invalid TOML and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
-/// YAML files without a format of their own are line-merged here too, to
-/// refuse a clean result that holds a key twice (`plain_yaml_report`).
+/// YAML files without a format of their own, `.env` and `.properties` files
+/// are line-merged here too, to refuse a clean result that holds a key twice
+/// (`plain_yaml_report`, `dotenv_report`).
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -499,15 +507,19 @@ pub(crate) fn merge_report(
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
     let format = format_for(path);
-    if format.is_none() && !is_yaml_name(path) {
-        return None;
-    }
+    let dotenv = match format {
+        None if !is_yaml_name(path) => Some(dotenv::flavor(path)?),
+        _ => None,
+    };
     let limit = opts.max_file_bytes.saturating_mul(8);
     if [base, ours, theirs].iter().any(|s| s.len() > limit) {
         return None;
     }
     let Some(format) = format else {
-        return plain_yaml_report(path, base, ours, theirs, opts);
+        return match dotenv {
+            Some(flavor) => dotenv_report(path, flavor, base, ours, theirs, opts),
+            None => plain_yaml_report(path, base, ours, theirs, opts),
+        };
     };
     // Bumps count only when this merge is clean: a conflict writes the line
     // merge's text, where nothing was resolved.
@@ -678,6 +690,44 @@ fn plain_yaml_report(
     })
 }
 
+/// The merge of a `.env` or `.properties` file: git's line merge, unless it
+/// is clean and holds a key twice that both sides added
+/// ([`dotenv::added_twice`]). Then one whole-file conflict whose opening
+/// marker names the key.
+fn dotenv_report(
+    path: &Path,
+    flavor: dotenv::Flavor,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let mut labels = line::Labels::default();
+    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let twice = lm
+        .is_clean()
+        .then(|| dotenv::added_twice(flavor, [base, ours, theirs], &lm.text))
+        .flatten();
+    let Some(key) = twice else {
+        return line_kept(path, lm, None);
+    };
+    labels.ours = dotenv_twice_label(&labels.ours, &key);
+    Some(MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: whole_file_conflict(base, ours, theirs, &labels, &opts.line),
+            conflicts: 1,
+        },
+        strategy: MergeStrategy::Entity,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(0),
+        breaks: 0,
+        refused_clean: true,
+        config_clash: None,
+        config_break: None,
+    })
+}
+
 /// The report of `lm`, git's line merge of a config file that
 /// [`merge_report`] already ran and leaves the result to: exactly what the
 /// caller's line fallback for a file no language claims reports, so the
@@ -726,6 +776,17 @@ fn toml_break_label(ours: &str, key: &str) -> String {
 fn yaml_twice_label(ours: &str, key: &str) -> String {
     let key: String = key.chars().take(MAX_CLASH_KEY_CHARS).collect();
     format!("{ours} (yonk: git's line merge defines YAML key `{key}` twice)")
+}
+
+/// [`yaml_twice_label`] for a `.env` or `.properties` key. A decoded `\n` in
+/// it must not break the marker line.
+fn dotenv_twice_label(ours: &str, key: &str) -> String {
+    let key: String = key
+        .chars()
+        .take(MAX_CLASH_KEY_CHARS)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("{ours} (yonk: git's line merge defines key `{key}` twice)")
 }
 
 fn toml_moved_label(ours: &str, key: &str) -> String {
