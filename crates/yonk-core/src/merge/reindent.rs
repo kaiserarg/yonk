@@ -29,6 +29,14 @@
 //! lines are merged as they are and never re-indented. Only when the
 //! re-indenting side itself moved every string along with the block, as
 //! formatters do with docstrings, are they treated as code (see [`follow`]).
+//!
+//! A side can also re-indent a class without moving it: from four spaces to
+//! two, say. Then a method's header and body move by different amounts, and
+//! no single pad fits. [`relaid`] handles that for brace languages: if base
+//! rewritten in the new step is that side's text byte for byte, the side
+//! changed nothing else, and the result is the other side's text rewritten
+//! the same way. Python, strings that span lines and anything that may hide
+//! one ([`in_doubt`]) stay out of it.
 
 use std::ops::Range;
 
@@ -77,10 +85,16 @@ pub(super) fn merge(
         pads[i] = indents[i].strip_prefix(shallow)?;
     }
     let python = python(lines[0][headers[0]]);
-    let [Some(b), Some(o), Some(t)] = bodies.map(|b| multiline_strings(b, python)) else {
+    let [Some(b), Some(o), Some(t)] = bodies.map(|b| scan_strings(b, python)) else {
         return None;
     };
-    let strings = [b, o, t];
+    let open = [b.1, o.1, t.1];
+    let strings = [b.0, o.0, t.0];
+    if !python && !(0..3).any(|i| open[i] || !strings[i].is_empty() || in_doubt(&lines[i])) {
+        if let Some((text, side)) = relaid(bodies, &lines, headers, indents, names) {
+            return Some((format!("{prefix}{text}"), side));
+        }
+    }
     let follow = follow(bodies, &strings, indents);
     let mut shapes: Vec<Shape> = Vec::with_capacity(3);
     for i in 0..3 {
@@ -133,6 +147,107 @@ pub(super) fn merge(
         out.push_str(l);
     }
     Some((out, side))
+}
+
+/// Whether `lines` may hold a multi-line string that [`scan_strings`]
+/// misread: an odd number of backticks on a line (a template literal may
+/// open or close there), a line continued by a backslash, a Rust raw string.
+fn in_doubt(lines: &[&str]) -> bool {
+    lines.iter().any(|l| {
+        l.bytes().filter(|&b| b == b'`').count() % 2 == 1
+            || l.trim_end().ends_with('\\')
+            || l.contains("r#\"")
+    })
+}
+
+/// The merge of a brace-language method that one side only re-indented,
+/// from one indentation step to another at the same nesting depth: the other
+/// side's text in the new step, and the side (1 ours, 2 theirs) whose name
+/// it has. The arguments are the versions' texts, those texts' lines, their
+/// header lines with the indentation of each, and the method's names. The
+/// caller has ruled out strings that span lines. `None` unless base in the
+/// new step is the re-indented side byte for byte.
+fn relaid(
+    bodies: [&str; 3],
+    lines: &[Vec<&str>; 3],
+    headers: [usize; 3],
+    indents: [&str; 3],
+    names: [&str; 3],
+) -> Option<(String, usize)> {
+    let (moved, other) = match [1, 2].map(|i| indents[i] == indents[0]) {
+        [false, true] => (1, 2),
+        [true, false] => (2, 1),
+        _ => return None,
+    };
+    // The body's first line is one step deeper than the header.
+    let step = |i: usize| {
+        let first = lines[i].iter().skip(headers[i] + 1).find(|l| !blank(l))?;
+        let step = indent_of(first).strip_prefix(indents[i])?;
+        (step.len() >= 2 && spaces(step)).then_some(step.len())
+    };
+    let (from, to) = (step(0)?, step(moved)?);
+    let depth = levels(indents[0], from)?;
+    // At another depth, the side moved the method into or out of a block.
+    if from == to || depth == 0 || levels(indents[moved], to) != Some(depth) {
+        return None;
+    }
+    if relay(&lines[0], from, to)? != bodies[moved] {
+        return None;
+    }
+    let out = relay(&lines[other], from, to)?;
+    let whole = |text: &str, header: usize| {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        method(&lines, header)
+            && self_contained(&lines, &vec![false; lines.len()], indents[moved], &names)
+    };
+    if !whole(bodies[moved], headers[moved]) || !whole(&out, headers[other]) {
+        return None;
+    }
+    // The text is the other side's, so its name is the merged one.
+    Some((out, pick(names)?))
+}
+
+/// `lines` with each line's indentation, a whole number of `from` spaces,
+/// made as many times `to` spaces. A line starting with `*` may have one
+/// space more, as in a JSDoc comment. `None` for any other indentation.
+fn relay(lines: &[&str], from: usize, to: usize) -> Option<String> {
+    let mut out = String::with_capacity(lines.iter().map(|l| l.len()).sum::<usize>() * 5 / 4);
+    for l in lines {
+        if blank(l) {
+            out.push_str(l);
+            continue;
+        }
+        let indent = indent_of(l);
+        let code = l.strip_prefix(indent)?;
+        let (levels, extra) = match (levels(indent, from), indent.strip_suffix(' ')) {
+            (Some(n), _) => (n, ""),
+            (None, Some(less)) if code.starts_with('*') => (levels(less, from)?, " "),
+            _ => return None,
+        };
+        out.extend(std::iter::repeat(' ').take(levels * to));
+        out.push_str(extra);
+        out.push_str(code);
+    }
+    Some(out)
+}
+
+/// How many times `step` spaces `indent` is, if it is that exactly.
+fn levels(indent: &str, step: usize) -> Option<usize> {
+    (step > 0 && spaces(indent) && indent.len() % step == 0).then(|| indent.len() / step)
+}
+
+fn spaces(s: &str) -> bool {
+    s.bytes().all(|b| b == b' ')
+}
+
+/// Whether the definition with header line `header` looks like a method with
+/// a braced body: not a property or a Python class-level dict (`X = {`).
+fn method(lines: &[&str], header: usize) -> bool {
+    let closed = lines.iter().rev().find(|l| !blank(l));
+    let name = lines
+        .get(header)
+        .and_then(|l| l.split(['(', '{', '<']).next());
+    closed.is_some_and(|l| l.trim() == "}") && name.is_some_and(|n| !n.contains(['=', ':']))
 }
 
 /// Whether one side moved the Python definition named `names` out of its
@@ -412,8 +527,15 @@ fn same_but_indent(a: &str, b: &str, [from, to]: [&str; 2]) -> bool {
 /// closes. An ordinary quote left open at the end of its line (an apostrophe
 /// in JSX text, a regex) opened no string.
 fn multiline_strings(text: &str, python: bool) -> Option<Vec<Range<usize>>> {
+    scan_strings(text, python).map(|s| s.0)
+}
+
+/// [`multiline_strings`], and whether an ordinary quote was left open at the
+/// end of its line.
+fn scan_strings(text: &str, python: bool) -> Option<(Vec<Range<usize>>, bool)> {
     let b = text.as_bytes();
     let mut found = Vec::new();
+    let mut open = false;
     let mut i = 0;
     while i < b.len() {
         let rest = &b[i..];
@@ -426,7 +548,11 @@ fn multiline_strings(text: &str, python: bool) -> Option<Vec<Range<usize>>> {
             b'`' if !python => i + template_len(rest)?,
             b'"' if rest.starts_with(b"\"\"\"") => i + quoted_len(rest, b"\"\"\"")?,
             b'\'' if rest.starts_with(b"\'\'\'") => i + quoted_len(rest, b"\'\'\'")?,
-            b'"' | b'\'' => i + quoted_len(rest, &rest[..1]).unwrap_or(1),
+            b'"' | b'\'' => {
+                let len = quoted_len(rest, &rest[..1]);
+                open |= len.is_none();
+                i + len.unwrap_or(1)
+            }
             _ => {
                 i += 1;
                 continue;
@@ -439,7 +565,7 @@ fn multiline_strings(text: &str, python: bool) -> Option<Vec<Range<usize>>> {
         }
         i = end;
     }
-    Some(found)
+    Some((found, open))
 }
 
 fn until(b: &[u8], what: &[u8]) -> Option<usize> {
@@ -1156,5 +1282,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// [`relaid`] on texts whose method is `m`, without the doubt checks.
+    fn relay_all(texts: [&str; 3]) -> Option<(String, usize)> {
+        let lines = texts.map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
+        let headers = [0, 1, 2].map(|i| header(&lines[i], "m").unwrap_or(0));
+        let indents = [0, 1, 2].map(|i| lines[i].get(headers[i]).copied().map_or("", indent_of));
+        relaid(texts, &lines, headers, indents, ["m"; 3])
+    }
+
+    #[test]
+    fn relaid_takes_the_edit_in_the_new_step() {
+        let base = "    m(a) {\n        return a;\n    }\n";
+        let two = "  m(a) {\n    return a;\n  }\n";
+        let edit = base.replace("return a", "return b");
+        let want = two.replace("return a", "return b");
+        assert_eq!(relay_all([base, two, &edit]), Some((want.clone(), 1)));
+        assert_eq!(relay_all([base, &edit, two]), Some((want.clone(), 1)));
+        assert_eq!(run(base, two, &edit, "m"), Some(want));
+    }
+
+    #[test]
+    fn relaid_refuses_what_is_not_one_restepped_method() {
+        let base = "    m(a) {\n        return a;\n    }\n";
+        let two = "  m(a) {\n    return a;\n  }\n";
+        let edit = base.replace("return a", "return b");
+        let after = format!("{base}    n();\n");
+        let cases = [
+            ("a statement after the method", [base, two, &after]),
+            (
+                "wrapped, not re-stepped",
+                [two, "    m(a) {\n      return a;\n    }\n", two],
+            ),
+            (
+                "another depth",
+                [
+                    two,
+                    "        m(a) {\n            return a;\n        }\n",
+                    two,
+                ],
+            ),
+            ("no side moved", [base, &edit, base]),
+            ("both sides moved", [base, two, two]),
+            (
+                "empty body",
+                ["    m() {\n    }\n", "  m() {\n  }\n", "    m() {\n    }\n"],
+            ),
+            (
+                "one line",
+                ["    m() {}\n", "  m() {}\n", "    m() { n(); }\n"],
+            ),
+            (
+                "a property",
+                [
+                    "    m = {\n        a,\n    }\n",
+                    "  m = {\n    a,\n  }\n",
+                    "    m = {\n        b,\n    }\n",
+                ],
+            ),
+            ("nothing", ["", "", ""]),
+        ];
+        for (name, [b, o, t]) in cases {
+            assert_eq!(relay_all([b, o, t]), None, "{name}");
+            assert_eq!(relay_all([b, t, o]), None, "{name}, swapped");
+        }
+    }
+
+    #[test]
+    fn text_that_may_hide_a_string_is_not_relaid() {
+        for doubt in ["it's", "x = r#\"a\"#", "/`/", "a \\"] {
+            let base = format!("    m(a) {{\n        {doubt}\n        return a;\n    }}\n");
+            let two = format!("  m(a) {{\n    {doubt}\n    return a;\n  }}\n");
+            let edit = base.replace("return a", "return b");
+            assert_eq!(run(&base, &two, &edit, "m"), None, "{doubt}");
+            assert_eq!(run(&base, &edit, &two, "m"), None, "{doubt}, swapped");
+        }
+        assert_eq!(scan_strings("it's\n", false), Some((vec![], true)));
+        assert_eq!(scan_strings("// it's\n", false), Some((vec![], false)));
     }
 }
