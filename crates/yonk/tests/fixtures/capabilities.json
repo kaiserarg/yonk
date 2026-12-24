@@ -414,6 +414,7 @@
         "--keep-merge-driver",
         "--no-merge-check",
         "--orient-hook",
+        "--sync-claims",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",
         "--cursor <CURSOR>"
@@ -765,6 +766,8 @@
         "--list",
         "--why <TEST>",
         "--json",
+        "--history <N>",
+        "--junit <FILE>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",
