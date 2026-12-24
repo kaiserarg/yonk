@@ -199,8 +199,8 @@ mod shape_python;
 mod static_ecma;
 #[cfg(test)]
 mod tests;
-mod type_only_ecma;
 mod throws_java;
+mod type_only_ecma;
 mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
