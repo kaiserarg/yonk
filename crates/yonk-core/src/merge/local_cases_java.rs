@@ -6,8 +6,10 @@
 //! a constant and its value, `'a'` and `97`, a text block and a string.
 //!
 //! One pattern may stand under several guards, so a guarded label is the same
-//! only with the same guard. Guards are compared as text: `Circle c when
-//! c.big()` and `Circle d when d.big()` are not seen as equal.
+//! only with the same guard. Guards are compared as tokens, once as written and
+//! once with the names that the pattern binds numbered, so that `Circle c when
+//! c.big()` and `Circle d when d.big()` are equal. Where it is not certain what
+//! a name in the guard means, only the guard as written counts.
 
 use super::local_cases::Rules;
 use crate::parse::named_children;
@@ -62,12 +64,100 @@ fn keys(label: Node, src: &str) -> Vec<String> {
     let Some(guard) = guards.first() else {
         return values.into_iter().filter_map(|n| key(n, src)).collect();
     };
-    // The guard uses the names that the pattern binds, so they stay.
-    let Some(guard) = tokens(*guard, src, true) else {
+    let Some(text) = tokens(*guard, src, &[]) else {
         return Vec::new();
     };
-    let patterns = values.into_iter().filter_map(|n| tokens(n, src, true));
-    patterns.map(|p| format!("pattern {p} {guard}")).collect()
+    let patterns = values.iter().filter_map(|n| tokens(*n, src, &[]));
+    let mut keys: Vec<_> = patterns.map(|p| format!("pattern {p} {text}")).collect();
+    // Beside the key as written, not instead of it: else two names for one case
+    // in an input would explain a case that the merge repeats as written.
+    if let [value] = values.as_slice() {
+        if value.kind() == "pattern" {
+            keys.extend(renamed(*value, *guard, src));
+        }
+    }
+    keys
+}
+
+/// The key of a guarded pattern with every name that it binds replaced by its
+/// position in the pattern. `None` unless each use of such a name is certain.
+fn renamed(pattern: Node, guard: Node, src: &str) -> Option<String> {
+    let mut names: Vec<(&str, String)> = Vec::new();
+    let mut swaps = Vec::new();
+    for (i, node) in bindings(pattern).into_iter().enumerate() {
+        let name = src.get(node.byte_range())?;
+        let number = format!("#{i}");
+        if name != "_" {
+            if names.iter().any(|(n, _)| *n == name) {
+                return None;
+            }
+            names.push((name, number.clone()));
+        }
+        swaps.push((node, number));
+    }
+    if swaps.is_empty() {
+        return None;
+    }
+    let mut work = vec![guard];
+    while let Some(node) = work.pop() {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            match child.kind() {
+                // These can declare a name again, or hide its use in a string.
+                "class_body" | "block" | "switch_block" | "string_interpolation" => return None,
+                _ if is_comment(child) => continue,
+                _ if child.child_count() > 0 => {
+                    work.push(child);
+                    continue;
+                }
+                // The text of a string is no name.
+                _ if node.kind() == "string_literal" => continue,
+                _ => {}
+            }
+            let text = src.get(child.byte_range())?;
+            let Some((_, number)) = names.iter().find(|(name, _)| *name == text) else {
+                continue;
+            };
+            match role(node, child)? {
+                Role::Use => swaps.push((child, number.clone())),
+                Role::Member => {}
+            }
+        }
+    }
+    let pattern = tokens(pattern, src, &swaps)?;
+    Some(format!("guarded {pattern} {}", tokens(guard, src, &swaps)?))
+}
+
+/// What a name that is spelled like a bound one stands for.
+enum Role {
+    /// The bound variable.
+    Use,
+    /// A field or a method of something else.
+    Member,
+}
+
+/// The role of `leaf` in `parent`. `None` if it is not certain, as in a lambda,
+/// a method reference or a type.
+fn role(parent: Node, leaf: Node) -> Option<Role> {
+    if leaf.kind() != "identifier" {
+        return None;
+    }
+    let is = |field| parent.child_by_field_name(field) == Some(leaf);
+    match parent.kind() {
+        "guard"
+        | "binary_expression"
+        | "unary_expression"
+        | "parenthesized_expression"
+        | "argument_list"
+        | "array_access"
+        | "ternary_expression" => Some(Role::Use),
+        "field_access" | "method_invocation" if is("object") => Some(Role::Use),
+        "cast_expression" if is("value") => Some(Role::Use),
+        "instanceof_expression" if is("left") => Some(Role::Use),
+        "field_access" if is("field") => Some(Role::Member),
+        "method_invocation" if is("name") => Some(Role::Member),
+        _ => None,
+    }
 }
 
 fn key(mut value: Node, src: &str) -> Option<String> {
@@ -75,11 +165,13 @@ fn key(mut value: Node, src: &str) -> Option<String> {
         value = parts(value).into_iter().next()?;
     }
     if value.kind() == "pattern" {
-        return Some(format!("pattern {}", tokens(value, src, false)?));
+        let names = bindings(value).into_iter().map(|n| (n, String::new()));
+        let swaps: Vec<_> = names.collect();
+        return Some(format!("pattern {}", tokens(value, src, &swaps)?));
     }
     match integer(value, src) {
         Some(n) => Some(format!("#{n}")),
-        None => tokens(value, src, false),
+        None => tokens(value, src, &[]),
     }
 }
 
@@ -124,31 +216,46 @@ fn literal(node: Node, src: &str) -> Option<i64> {
     Some(i64::from(i32::from_ne_bytes(bits.to_ne_bytes())))
 }
 
-/// The tokens of `node` with a space between them, without comments and,
-/// unless `bound`, without the names that a pattern binds.
-fn tokens(node: Node, src: &str, bound: bool) -> Option<String> {
+/// The tokens of `node` with a space between them and without comments. A node
+/// in `swaps` is written as the text beside it, or left out if that is empty.
+fn tokens(node: Node, src: &str, swaps: &[(Node, String)]) -> Option<String> {
     let mut out = String::new();
     let mut work = vec![node];
     while let Some(node) = work.pop() {
         if is_comment(node) {
             continue;
         }
-        if node.child_count() == 0 || node.kind() == "string_literal" {
-            if !out.is_empty() {
+        let swap = swaps.iter().find(|(n, _)| *n == node);
+        if swap.is_some() || node.child_count() == 0 || node.kind() == "string_literal" {
+            let text = match swap {
+                Some((_, text)) => text.as_str(),
+                None => src.get(node.byte_range())?,
+            };
+            if !out.is_empty() && !text.is_empty() {
                 out.push(' ');
             }
-            out.push_str(src.get(node.byte_range())?);
+            out.push_str(text);
             continue;
         }
-        let skip = if bound { None } else { binding(node) };
         let mut cursor = node.walk();
         let from = work.len();
-        work.extend(node.children(&mut cursor).filter(|n| Some(*n) != skip));
+        work.extend(node.children(&mut cursor));
         if let Some(added) = work.get_mut(from..) {
             added.reverse();
         }
     }
     Some(out)
+}
+
+/// The names that `pattern` binds, in the order of the text.
+fn bindings(pattern: Node) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut work = vec![pattern];
+    while let Some(node) = work.pop() {
+        found.extend(binding(node));
+        work.extend(named_children(node).into_iter().rev());
+    }
+    found
 }
 
 /// The name in `Circle c`, which doesn't change what the pattern matches.
@@ -272,8 +379,85 @@ mod tests {
             ("Circle c when p", "Circle c", false),
             ("Circle c when p", "Circle c when q", false),
             ("P(int a)", "P(long a)", false),
+            // One case under two names.
+            ("Circle c when c.r() > 1", "Circle d when d.r() > 1", true),
+            ("Circle c when p", "Circle d when p", true),
+            ("Boolean b when b", "Boolean c when c", true),
+            (
+                "P(int a, Q(var b)) when a > b",
+                "P(int c, Q(var d)) when c > d",
+                true,
+            ),
+            (
+                "P(int a, int b) when a > 1",
+                "P(int b, int a) when b > 1",
+                true,
+            ),
+            ("Circle c when c.c() > 1", "Circle d when d.c() > 1", true),
+            (
+                "Circle c when o.has(x -> x > 1) && c.b()",
+                "Circle d when o.has(x -> x > 1) && d.b()",
+                true,
+            ),
+            (
+                "Circle c when !(f(c) || a[c] > (int) c)",
+                "Circle d when !(f(d) || a[d] > (int) d)",
+                true,
+            ),
+            (
+                "Circle c when c instanceof Big",
+                "Circle d when d instanceof Big",
+                true,
+            ),
+            (
+                "Circle c when c.s() == \"c\"",
+                "Circle d when d.s() == \"c\"",
+                true,
+            ),
+            (
+                "P(int _, int a) when a > 1",
+                "P(int _, int b) when b > 1",
+                true,
+            ),
+            ("Circle c when f((c) + 1)", "Circle d when f((d) + 1)", true),
+            // Another case, though the text is alike.
+            ("Circle c when d.big()", "Circle d when d.big()", false),
+            ("Circle c when c.r() > d", "Circle d when d.r() > d", false),
+            ("Circle c when p", "Circle p when p", false),
+            ("Circle c when c.c() > 1", "Circle d when d.d() > 1", false),
+            (
+                "Circle c when c.r() > this.c",
+                "Circle d when d.r() > this.d",
+                false,
+            ),
+            (
+                "Circle c when c.s() == \"c\"",
+                "Circle d when d.s() == \"d\"",
+                false,
+            ),
+            (
+                "P(int a, int b) when a > b",
+                "P(int a, int b) when b > a",
+                false,
+            ),
+            ("Circle c when c.r() > 1", "Square d when d.r() > 1", false),
+            ("P(int a) when a > 1", "P(var b) when b > 1", false),
+            // Not certain.
+            ("Circle c when f(c::r)", "Circle d when f(d::r)", false),
+            ("Circle c when f(c -> c)", "Circle d when f(d -> d)", false),
+            (
+                "Circle c when f(\"\\{c}\")",
+                "Circle d when f(\"\\{d}\")",
+                false,
+            ),
+            (
+                "Circle c when f(new F() { int g() { return c.r(); } })",
+                "Circle d when f(new F() { int g() { return d.r(); } })",
+                false,
+            ),
         ];
-        for (one, two, want) in cases {
+        let swapped = cases.map(|(one, two, want)| (two, one, want));
+        for (one, two, want) in cases.into_iter().chain(swapped) {
             for arrow in [":", " ->"] {
                 let text = |arms: &str| format!("void m() {{ switch (x) {{ {arms} }} }}");
                 let merged = text(&format!("case {one}{arrow} a(); case {two}{arrow} b();"));
@@ -284,6 +468,23 @@ mod tests {
                 let got = doubled(java(), [&base; 3], &merged);
                 assert_eq!(got, want, "{one} and {two} with {arrow}");
             }
+        }
+    }
+
+    #[test]
+    fn a_renamed_repeat_does_not_explain_a_new_one() {
+        for arrow in [":", " ->"] {
+            let arm = |name: &str| format!("case C {name} when {name}.big(){arrow} a(); ");
+            let text = |first: &str, last: &str| {
+                let old = [arm("c"), arm("d")].concat();
+                format!("void m() {{ switch (x) {{ {first}{old}{last} }} }}")
+            };
+            let new = arm("e");
+            let (base, ours, theirs) = (text("", ""), text(&new, ""), text("", &new));
+            let merged = text(&new, &new);
+            assert!(doubled(java(), [&base, &ours, &theirs], &merged));
+            assert!(doubled(java(), [&base, &theirs, &ours], &merged));
+            assert!(!doubled(java(), [&base; 3], &base));
         }
     }
 
