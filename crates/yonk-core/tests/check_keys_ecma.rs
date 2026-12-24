@@ -446,14 +446,15 @@ fn api(name: &str) -> String {
     )
 }
 
-const API: &str = "packages/api-types/types/api-v1.d.ts";
+const API: &str = "packages/api-types/types/platform.d.ts";
 const API_USER: &str = "apps/studio/data/logs.test.tsx";
 const API_IMPORT: &str = "import type { platformComponents } from 'api-types';\n";
 const API_USE: &str =
     "type AnalyticsResponse = platformComponents['schemas']['AnalyticsResponse'];";
 
 /// supabase, repaired in 510475401896: the member is renamed in the generated
-/// types, and a new test names the old one through the package.
+/// types, and a new test names the old one through the package, whose
+/// `index.ts` exports `components` of `platform.d.ts` as `platformComponents`.
 fn real_case() -> Vec<File> {
     let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
     vec![
@@ -559,6 +560,13 @@ fn a_lookup_in_the_declaring_file_is_reported() {
         (T_AB, T_A, "export function f(x: T['b']): void {}"),
         (T_AB, T_A, "const u = one() as T['b'];"),
         (T_AB, T_A, "// About T.\nexport type U = T['b'];"),
+        (
+            T_AB,
+            T_A,
+            "// @ts-ignore\none();\n/* About\n  T. */\nexport type U = T['b'];",
+        ),
+        (T_AB, T_A, "type U = 'a' extends keyof T ? T['b'] : never;"),
+        (T_AB, T_A, "type U = 'b' extends keyof V ? never : T['b'];"),
         (&alias_ab, &alias_a, T_USE),
         (&plain_ab, &plain_a, T_USE),
     ] {
@@ -601,13 +609,131 @@ fn a_lookup_in_an_importing_file_is_reported() {
         user("u.ts", "import { T } from './k';\n", T_USE),
     ];
     assert_lookup("export clause", &files, "u.ts", "b", "T['b']");
-    // A path alias, with two keys.
-    let mut files = real_case();
-    let import = "import { components } from '@/types/api-v1';\n";
-    let added = API_USE.replace("platformComponents", "components");
-    files[1] = user(API_USER, import, &added);
-    let shown = "components['schemas']['AnalyticsResponse']";
-    assert_lookup("path alias", &files, API_USER, "AnalyticsResponse", shown);
+}
+
+/// The API's types lose a member in the file at `home`, and the file at
+/// `importer` adds a lookup of it in `root`, which `import` imports.
+fn api_files(home: &'static str, importer: &'static str, import: &str, root: &str) -> Vec<File> {
+    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
+    let added = API_USE.replace("platformComponents", root);
+    vec![
+        object(home, &before, &after, ""),
+        user(importer, &format!("{import}\n"), &added),
+    ]
+}
+
+#[test]
+fn a_lookup_through_a_package_or_alias_that_leads_home_is_reported() {
+    let v1 = "packages/api-types/types/api-v1.d.ts";
+    let db = "apps/a/types/db.ts";
+    let user = "apps/a/lib/x.ts";
+    for (home, importer, import, root) in [
+        // The barrel of a package.
+        (
+            v1,
+            API_USER,
+            "import { apiV1Components as C } from 'api-types';",
+            "C",
+        ),
+        (
+            v1,
+            API_USER,
+            "import { components } from 'api-types';",
+            "components",
+        ),
+        (
+            v1,
+            API_USER,
+            "import { components } from '@x/api-types';",
+            "components",
+        ),
+        // The file itself.
+        (
+            v1,
+            API_USER,
+            "import { components } from 'api-types/types/api-v1';",
+            "components",
+        ),
+        // An alias inside one app.
+        (
+            db,
+            user,
+            "import { components } from '@/types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '@/types/db.js';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '~/types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '#types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { dbComponents } from '@/types';",
+            "dbComponents",
+        ),
+        (
+            "src/types/db.ts",
+            "src/lib/x.ts",
+            "import { components } from '@/types/db';",
+            "components",
+        ),
+    ] {
+        let files = api_files(home, importer, import, root);
+        let shown = format!("{root}['schemas']['AnalyticsResponse']");
+        assert_lookup(import, &files, importer, "AnalyticsResponse", &shown);
+    }
+}
+
+#[test]
+fn a_lookup_through_a_package_or_alias_that_may_lead_elsewhere_is_silent() {
+    // Another file of the package has the type: `platform.d.ts`, unchanged.
+    let v1 = "packages/api-types/types/api-v1.d.ts";
+    for import in [
+        "import type { platformComponents } from 'api-types';",
+        "import type { components as platformComponents } from 'api-types/types/platform';",
+        // A file, not a barrel, that has no such name.
+        "import type { apiV1Components as platformComponents } from 'api-types/types/api-v1';",
+    ] {
+        let files = api_files(v1, API_USER, import, "platformComponents");
+        assert_silent(import, &files);
+    }
+    // Another app's file.
+    for home in ["apps/a/types/db.ts", "types/db.ts"] {
+        for source in [
+            "@/types/db",
+            "@/types",
+            "~/types/db",
+            "#types/db",
+            "types/db",
+            "types",
+            "db",
+            "@acme/db",
+        ] {
+            let import = format!("import {{ components }} from '{source}';");
+            let files = api_files(home, "apps/b/lib/x.ts", &import, "components");
+            assert_silent(&format!("{home}: {import}"), &files);
+        }
+    }
+    // A package of another workspace, and a file beside the packages.
+    let import = "import { components } from 'db';";
+    for home in ["old/packages/db/index.ts", "packages/db.ts"] {
+        let files = api_files(home, "apps/b/lib/x.ts", import, "components");
+        assert_silent(home, &files);
+    }
 }
 
 #[test]
@@ -696,6 +822,12 @@ fn a_lookup_that_is_not_of_the_lost_member_is_silent() {
         "// @ts-expect-error gone\ntype U = T['b'];",
         "// @ts-ignore\n// Why.\n\ntype U = T['b'];",
         "// @ts-nocheck\ntype U = T['b'];",
+        "/* @ts-ignore */\ntype U = T['b'];",
+        "/*\n  Why.\n  @ts-expect-error gone\n*/\ntype U = T['b'];",
+        "/* @ts-expect-error\n  gone\n  for now */\ntype U = T['b'];",
+        // Asked for first.
+        "type U = 'b' extends keyof T ? T['b'] : never;",
+        "type U = 'b' extends keyof T ? Array<T['b']> : never;",
     ] {
         assert_silent(added, &[object("x.ts", T_AB, T_A, added)]);
     }

@@ -30,18 +30,22 @@
 //! that the other side adds an indexed access type of, `T['b']` or
 //! `T['a']['b']` (bead yonk-z9wn5.15). `T` is declared in the file, or imported
 //! by name: from a relative path, or (with two keys or more) from a package or
-//! path alias whose name is part of the declaring file's path. Behind a package
-//! name a barrel file may rename `T`, so there the keys alone have to match.
+//! path alias that leads to the declaring file: a package's folder is in a
+//! workspace folder (`packages/`) above both files, and an alias starts at a
+//! folder above both. A barrel file may rename `T`, so there the imported name
+//! is `T` itself or joins the declaring file's name to it (`components` of
+//! `platform.d.ts` is `platformComponents`).
 //! The member must be known to be there in base and on the using side, and
 //! known to be gone on the removing side and in the merge: `extends`, an index
 //! signature, a computed key, an intersection or a second declaration makes it
 //! unknown. It is not reported if a file of the merge still declares it, or
 //! can't be read and mentions it, or if the removing side has the same lookup.
 //!
-//! Limits: a file the merge did not change may still declare the member of a
-//! package's type, unseen. Not reported are a union of keys (`T['a' | 'b']`),
-//! a generic root (`T<X>['b']`), a qualified one (`ns.T['b']`), default and
-//! namespace imports, and a relative import of a barrel file.
+//! Limits: package names and aliases are read from paths, not from
+//! `package.json` or `tsconfig.json`. Not reported are a union of keys
+//! (`T['a' | 'b']`), a generic root (`T<X>['b']`), a qualified one
+//! (`ns.T['b']`), default and namespace imports, a relative import of a barrel
+//! file, and a barrel that renames `T` in any other way.
 
 use super::{
     mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
@@ -637,7 +641,8 @@ const MAX_KEYS: usize = 8;
 struct Lookup<'a> {
     root: &'a str,
     keys: Vec<&'a str>,
-    /// A `@ts-` comment turns its error off.
+    /// It is no error without the member: a `@ts-` comment turns that off, or
+    /// a condition asks for the member first.
     ignored: bool,
 }
 
@@ -811,25 +816,48 @@ fn lookup<'a>(node: Node, src: &'a str) -> Option<Lookup<'a>> {
     if at.kind() != "type_identifier" {
         return None;
     }
+    let ignored = is_guarded(node, src, keys.first()?) || is_ignored(src.get(..key_at?)?);
     keys.reverse();
     Some(Lookup {
         root: src.get(at.byte_range())?,
         keys,
-        ignored: is_ignored(src.get(..key_at?)?),
+        ignored,
     })
 }
 
+/// Whether `node` is in the true branch of a `'key' extends .. ? .. : ..`.
+fn is_guarded(mut node: Node, src: &str, key: &str) -> bool {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "conditional_type"
+            && is_field(parent, "consequence", node)
+            && parent
+                .child_by_field_name("left")
+                .filter(|left| left.kind() == "literal_type")
+                .and_then(|left| plain_string(left.named_child(0)?, src))
+                == Some(key)
+        {
+            return true;
+        }
+        node = parent;
+    }
+    false
+}
+
 /// Whether a `@ts-ignore` or `@ts-expect-error` covers the line that `before`
-/// ends in: on the line above, blank lines and other comments aside.
+/// ends in: in the comments above it, blank lines aside.
 fn is_ignored(before: &str) -> bool {
+    let mut in_block = false;
     for line in before.rsplit('\n').skip(1) {
         if line.contains("@ts-ignore") || line.contains("@ts-expect-error") {
             return true;
         }
         let line = line.trim();
-        if !(line.is_empty() || line.starts_with("//")) {
+        // Read upwards, a block comment starts at its end.
+        in_block |= line.ends_with("*/");
+        if !(in_block || line.is_empty() || line.starts_with("//")) {
             return false;
         }
+        in_block &= !line.contains("/*");
     }
     false
 }
@@ -990,10 +1018,9 @@ fn lost_uses<'u, 'a: 'u>(
                         l.exported
                             && keys.len() >= 2
                             && imported != "default"
-                            && files
-                                .get(l.home)
-                                .and_then(|g| g.path)
-                                .is_some_and(|path| is_in_package(source, path))
+                            && files.get(l.home).and_then(|g| g.path).is_some_and(|path| {
+                                leads_to(f.path, source, imported, path, l.name)
+                            })
                     }
                 });
             if let Some(home) = home {
@@ -1261,15 +1288,68 @@ fn without_d(path: &str) -> String {
     }
 }
 
-/// Whether the package or path alias `source` may lead to the file at `path`:
-/// its segments, a leading `@scope`, `@`, `~` or `#alias` aside, are in the
-/// path in a row (`api-types` in `packages/api-types/types/api.d.ts`).
-fn is_in_package(source: &str, path: &str) -> bool {
-    let mut wanted: Vec<&str> = source.split('/').collect();
-    if wanted.len() > 1 && source.starts_with(['@', '~', '#']) {
-        wanted.remove(0);
+/// Folders that hold the packages of a monorepo.
+const WORKSPACES: [&str; 5] = ["apps", "packages", "libs", "examples", "projects"];
+
+/// Whether `imported`, imported from the package or path alias `source` by the
+/// file at `importer`, is the type `name` of the file at `home`, as far as the
+/// paths and names can tell.
+fn leads_to(importer: Option<&str>, source: &str, imported: &str, home: &str, name: &str) -> bool {
+    let Some(importer) = importer else {
+        return false;
+    };
+    let importer: Vec<&str> = importer.split('/').collect();
+    let home = without_d(home);
+    let home: Vec<&str> = stem(&home).split('/').collect();
+    // `@/types/db`, `~/types/db`, `#types/db`; but `@acme/db` is a package.
+    let alias = source
+        .strip_prefix("@/")
+        .or_else(|| source.strip_prefix(['~', '#']))
+        .map(|rest| rest.strip_prefix('/').unwrap_or(rest));
+    let wanted: Vec<&str> = match alias {
+        Some(rest) => stem(rest).split('/').collect(),
+        None => source
+            .split('/')
+            .skip(usize::from(source.starts_with('@')))
+            .collect(),
+    };
+    if wanted.is_empty() {
+        return false;
     }
-    let path = without_d(path);
-    let segments: Vec<&str> = stem(&path).split('/').collect();
-    segments.windows(wanted.len()).any(|w| w == wanted)
+    home.windows(wanted.len()).enumerate().any(|(at, window)| {
+        if window != wanted {
+            return false;
+        }
+        let (above, inside) = home.split_at(at);
+        let is_near = if alias.is_some() {
+            // From the root of a monorepo, each app has its own alias.
+            importer
+                .strip_prefix(above)
+                .and_then(|rest| rest.first())
+                .is_some_and(|first| !WORKSPACES.contains(first))
+        } else {
+            // A package is a folder, not a file.
+            inside.len() > 1
+                && above.split_last().is_some_and(|(folder, root)| {
+                    WORKSPACES.contains(folder) && importer.starts_with(root)
+                })
+        };
+        // Only a barrel file renames a type.
+        let is_barrel = inside.len() > wanted.len();
+        is_near
+            && (imported == name
+                || is_barrel && home.last().is_some_and(|file| joins(imported, file, name)))
+    })
+}
+
+/// Whether `imported` is `file` and `name` in one word: `apiV1Components` for
+/// `components` of `api-v1`.
+fn joins(imported: &str, file: &str, name: &str) -> bool {
+    let plain = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    plain(imported) == plain(file) + &plain(name)
 }
