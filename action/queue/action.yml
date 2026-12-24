@@ -8,30 +8,50 @@
 #
 #   on:
 #     pull_request_target:
-#       types: [labeled]          # enqueue when the `queue` label is added
+#       types: [labeled, unlabeled, closed]
 #     push:
 #       branches: [main]          # (optional) keep draining after landings
 #     workflow_dispatch:
-#   concurrency: yonk-queue        # one queue writer at a time
 #   permissions:
 #     contents: write              # push to main and refs/yonk/queue
 #   jobs:
-#     queue:
+#     entry:                       # `queue` label added: enqueue; removed, or PR closed: dequeue
+#       if: github.event.action == 'closed' || github.event.label.name == 'queue'
 #       runs-on: ubuntu-latest
+#       concurrency: yonk-queue-pr-${{ github.event.pull_request.number }}
 #       steps:
 #         - uses: actions/checkout@v4
 #           with:
 #             fetch-depth: 0
-#         - if: github.event.label.name == 'queue'
+#         - if: github.event.action == 'labeled'
 #           uses: kaiserarg/yonk/action/queue@main
 #           with:
 #             command: enqueue
 #             pr: ${{ github.event.pull_request.number }}
 #             head: ${{ github.event.pull_request.head.sha }}
+#         - if: github.event.action == 'unlabeled' || github.event.action == 'closed'
+#           uses: kaiserarg/yonk/action/queue@main
+#           with:
+#             command: dequeue
+#             pr: ${{ github.event.pull_request.number }}
+#     run:                         # after an enqueue, a push to main or by hand
+#       needs: entry
+#       if: ${{ !failure() && !cancelled() && (github.event_name != 'pull_request_target' || (github.event.action == 'labeled' && github.event.label.name == 'queue')) }}
+#       runs-on: ubuntu-latest
+#       concurrency: yonk-queue    # one run at a time
+#       steps:
+#         - uses: actions/checkout@v4
+#           with:
+#             fetch-depth: 0
 #         - uses: kaiserarg/yonk/action/queue@main
 #           with:
 #             command: run
 #             test-command: npm ci && yonk verify --base "$YONK_QUEUE_BASE"
+#
+# `entry` doesn't wait for `run`, so a PR can leave the queue while others are
+# being tested (saves of the queue ref never overwrite each other). A PR whose
+# own tests have already started still lands if they pass. Dequeuing a PR that
+# isn't queued, such as one that has just landed, does nothing and succeeds.
 #
 # Pushing to a protected main needs a token or app allowed to bypass the
 # protection (pass it to actions/checkout).
@@ -132,7 +152,10 @@ runs:
             fi
             "$YONK" "${common[@]}" enqueue --pr "$PR" --head "$HEAD" ;;
           dequeue)
-            "$YONK" "${common[@]}" dequeue --pr "$PR" ;;
+            # 1 means "not queued" (it landed, or never was): done. Errors exit 2.
+            code=0
+            "$YONK" "${common[@]}" dequeue --pr "$PR" || code=$?
+            if [ "$code" -ne 1 ]; then exit "$code"; fi ;;
           status)
             "$YONK" "${common[@]}" status ;;
           run)
