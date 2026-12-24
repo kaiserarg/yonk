@@ -1393,14 +1393,10 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
     cases_ecma::run(files, opaque, &mut out);
-    cases_go::run(files, opaque, &mut out);
-    cases_rust::run(files, opaque, &mut out);
-    dups_go::run(files, opaque, &mut out);
-    dups_ecma::run(files, opaque, &mut out);
-    dups_python::run(files, opaque, &mut out);
-    dups_jsx::run(files, opaque, &mut out);
-    props_jsx::run(files, &mut out);
-    exhaustive_rust::run(files, opaque, &mut out);
+    run_ecma(files, opaque, &mut out);
+    run_go(files, opaque, &mut out);
+    run_python(files, opaque, &mut out);
+    run_rust(files, opaque, &mut out);
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
     dataclass_python::run(files, opaque, &mut out);
@@ -1425,6 +1421,35 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     out.sort();
     out.dedup();
     out
+}
+
+// One function per language: add a new check to its language's function, in
+// alphabetical order, so that two pull requests that each add one rarely
+// touch the same line. Break the order only for a check that skips what
+// another one reported, and say so.
+
+/// The checks of TypeScript, JavaScript and JSX.
+fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dups_ecma::run(files, opaque, out);
+    dups_jsx::run(files, opaque, out);
+    props_jsx::run(files, out);
+}
+
+/// The checks of Go.
+fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    cases_go::run(files, opaque, out);
+    dups_go::run(files, opaque, out);
+}
+
+/// The checks of Python.
+fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dups_python::run(files, opaque, out);
+}
+
+/// The checks of Rust.
+fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    cases_rust::run(files, opaque, out);
+    exhaustive_rust::run(files, opaque, out);
 }
 
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name
