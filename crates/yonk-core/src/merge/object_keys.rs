@@ -21,9 +21,10 @@
 //!
 //! Go keyed composite literals (`map[string]T{"a": x}`, `Options{Name: x}`,
 //! `&Options{Name: x}`), in a `var` of their own or as one spec of a
-//! `var (...)` group (its own unit, read inside [`GO_GROUP`]), merge the same way but never entry by entry with conflicts: unless every
-//! base key survives on both sides, no entry changed two ways and the type is
-//! the same in all versions (`go_provable`), [`merge`] returns `None`.
+//! `var (...)` group (its own unit, read inside `GO_GROUP`), merge the same
+//! way but never entry by entry with conflicts: unless every base key survives
+//! on both sides, no entry changed two ways and the type is the same in all
+//! versions (`go_provable`), [`merge`] returns `None`.
 //! Unkeyed elements, slices and arrays never qualify, since position carries
 //! meaning there, nor do map keys that aren't literals, since two names may
 //! hold one value. A key both sides added in different places merges clean by
@@ -84,8 +85,8 @@ pub(super) struct Literal<'a> {
 /// The literal the first statement of `unit` assigns, if it is a top-level
 /// `const`/`let`/`var` (optionally exported), Python module-level
 /// assignment or Go `var` or `var (...)` spec ([`Shape::Object`] only) of a
-/// `shape` literal whose entries are all plain and whose separators are bare commas and
-/// whitespace. `None` on anything else, including a parse error.
+/// `shape` literal whose entries are all plain and whose separators are bare
+/// commas and whitespace. `None` on anything else, including a parse error.
 pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Literal<'_>> {
     let go = lang == Language::Go;
     // A Go slice's elements have no keys, and `list_append` doesn't know Go.
