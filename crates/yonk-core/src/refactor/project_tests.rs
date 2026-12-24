@@ -94,6 +94,73 @@ fn tsconfig_resolver() {
     assert_eq!(broken.ts_resolve("a.ts", "src/lib"), None);
 }
 
+/// When two `paths` patterns with the same prefix match, tsc takes the first in
+/// the file.
+#[test]
+fn tsconfig_paths_with_one_prefix_keep_file_order() {
+    const SUFFIX_FIRST: &str =
+        r#"{"compilerOptions": {"paths": {"@x/*-y": ["shared/*"], "@x/*": ["src/*"]}}}"#;
+    const SUFFIX_LAST: &str =
+        r#"{"compilerOptions": {"paths": {"@x/*": ["src/*"], "@x/*-y": ["shared/*"]}}}"#;
+    const FIRST_MISSING: &str =
+        r#"{"compilerOptions": {"paths": {"@x/*-y": ["missing/*"], "@x/*": ["src/*"]}}}"#;
+    const EXACT_LAST: &str =
+        r#"{"compilerOptions": {"paths": {"@x/*": ["src/*"], "@x/lib-y": ["shared/lib.ts"]}}}"#;
+    const LONGER_LAST: &str =
+        r#"{"compilerOptions": {"paths": {"@*": ["shared/*"], "@x/*": ["src/*"]}}}"#;
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, Option<&'a str>);
+    // (configs, specifier, resolved file)
+    let cases: &[Case] = &[
+        (
+            &[("tsconfig.json", SUFFIX_FIRST)],
+            "@x/lib-y",
+            Some("shared/lib"),
+        ),
+        (
+            &[("tsconfig.json", SUFFIX_LAST)],
+            "@x/lib-y",
+            Some("src/lib-y"),
+        ),
+        // only `@x/*` matches
+        (
+            &[("tsconfig.json", SUFFIX_FIRST)],
+            "@x/lib",
+            Some("src/lib"),
+        ),
+        // the first match wins even when its file does not exist
+        (&[("tsconfig.json", FIRST_MISSING)], "@x/lib-y", None),
+        // an exact pattern, and a longer prefix, win from any position
+        (
+            &[("tsconfig.json", EXACT_LAST)],
+            "@x/lib-y",
+            Some("shared/lib.ts"),
+        ),
+        (&[("tsconfig.json", LONGER_LAST)], "@x/lib", Some("src/lib")),
+        // the order survives `extends`
+        (
+            &[
+                ("tsconfig.json", r#"{"extends": "./base.json"}"#),
+                ("base.json", SUFFIX_FIRST),
+            ],
+            "@x/lib-y",
+            Some("shared/lib"),
+        ),
+    ];
+    for (configs, spec, want) in cases {
+        let mut files = vec![
+            ("src/lib.ts", ""),
+            ("src/lib-y.ts", ""),
+            ("shared/lib.ts", ""),
+        ];
+        files.extend_from_slice(configs);
+        assert_eq!(
+            project(&files).ts_resolve("main.ts", spec).as_deref(),
+            *want,
+            "{spec} with {configs:?}"
+        );
+    }
+}
+
 #[test]
 fn tsconfig_alias_imports_are_renamed() {
     let files = [

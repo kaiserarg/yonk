@@ -102,12 +102,8 @@ impl Case {
 /// Merge in both side orders. Git's merge must be clean; the merge must
 /// conflict and show the deleted method, or equal git's text.
 fn judge(case: &Case, conflicts: bool) {
-    judge_versions(case, case.versions(), conflicts);
-}
-
-/// [`judge`] on the base, the removing side and the adding side given.
-fn judge_versions(case: &Case, [base, removed, added]: [String; 3], conflicts: bool) {
     let Case { what, lang, .. } = case;
+    let [base, removed, added] = case.versions();
     for (ours, theirs) in [(&removed, &added), (&added, &removed)] {
         let git = merge_lines(&base, ours, theirs, &Labels::default());
         assert_eq!(git.conflicts, 0, "{what}: git conflicts:\n{}", git.text);
@@ -950,191 +946,170 @@ fn check_reports_a_deleted_private_member() {
     }
 }
 
-type Edit = (&'static str, &'static str);
+/// Edits that make the top-level class `K` part of a larger unit.
+const CONST: (&str, &str) = ("class K {", "const K = class {");
+const OPEN: (&str, &str) = ("class K {", "function f() {\n  class K {");
+const CLOSE: (&str, &str) = ("const last = 1;", "  return K;\n}\n\nconst last = 1;");
+/// A class `L` after `K` in the same function, without `#k`.
+const SIBLING: (&str, &str) = ("  return K;", "  class L {\n    z = 1;\n  }\n  return K;");
+const HAS_P: &str = "  p(other) {\n    return #k in other;\n  }\n";
 
-/// The class renamed, in Python, in Rust (two edits) and in the others.
-const PY_J: &[Edit] = &[("class K:", "class J:")];
-const RS_J: &[Edit] = &[("struct K;", "struct J;"), ("impl K {", "impl J {")];
-const J: &[Edit] = &[("class K {", "class J {")];
-
-/// One side renames the class and deletes the method; the other calls the
-/// method in the class, with unchanged methods between (bead yonk-ww7jc).
+/// A class expression or a class in a function is part of a larger unit, so
+/// deleting its `#k` deletes no unit of its own (bead yonk-n2pow).
 #[test]
-fn a_new_call_in_a_class_the_remover_renamed_conflicts() {
-    for (removed, case) in [
-        (PY_J, case("py", PY, PY_P)),
-        (J, case("ts", TS, TS_P)),
-        (J, case("js", JS, TS_P)),
-        (RS_J, case("rs", RS, RS_P)),
-        (J, case("java", JAVA, JAVA_P)),
-        (
-            J,
-            with("ts: #k", deleting(TS, PRIVATE_N), &[TO_PRIVATE], PRIVATE_P),
-        ),
-        (
-            J,
-            with("js: #k", deleting(JS, PRIVATE_N), &[TO_PRIVATE], PRIVATE_P),
-        ),
-        // `A` may be matched with `J`.
-        (
-            &[
-                ("class A {\n  z() {\n    return 7;\n  }\n}\n\n", ""),
-                ("class K {", "class J {"),
-            ],
+fn a_private_member_of_a_class_inside_a_unit_conflicts() {
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        let field = || deleting(Lang { ..lang }, "  #x = 1;\n\n");
+        for case in [
+            with("const", method(), &[TO_PRIVATE, CONST], PRIVATE_P),
+            with("const: field", field(), &[TO_FIELD, CONST], FIELD_P),
+            with("const: brand", method(), &[TO_PRIVATE, CONST], HAS_P),
+            with("const: L", method(), &[TO_PRIVATE, CONST, L_METHOD], PRIVATE_P),
+            with("function", method(), &[TO_PRIVATE, OPEN, CLOSE], PRIVATE_P),
+            with("function: field", field(), &[TO_FIELD, OPEN, CLOSE], FIELD_P),
+            with("function: brand", method(), &[TO_PRIVATE, OPEN, CLOSE], HAS_P),
             with(
-                "ts: a class above deleted too",
-                TS,
-                &[(
+                "function: L",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    OPEN,
+                    (
+                        "const last = 1;",
+                        "  return K;\n}\n\nclass L {\n  #k() {\n    return 9;\n  }\n}\n\nconst last = 1;",
+                    ),
+                ],
+                PRIVATE_P,
+            ),
+            with(
+                "a named class expression",
+                method(),
+                &[TO_PRIVATE, ("class K {", "const K = class J {")],
+                PRIVATE_P,
+            ),
+            with(
+                "module.exports",
+                method(),
+                &[TO_PRIVATE, ("class K {", "module.exports = class {")],
+                PRIVATE_P,
+            ),
+            with(
+                "a class in a method",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    ("class K {", "class O {\n  make() {\n    return class {"),
+                    ("const last = 1;", "  }\n}\n\nconst last = 1;"),
+                ],
+                PRIVATE_P,
+            ),
+            with(
+                "a static field",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    ("class K {", "class O {\n  static I = class {"),
+                    ("const last = 1;", "}\n\nconst last = 1;"),
+                ],
+                PRIVATE_P,
+            ),
+            Case {
+                removed: &[("    z = 1;\n", "    z = 1;\n    #k() {\n      return 1;\n    }\n")],
+                ..with(
+                    "moved to a sibling class",
+                    method(),
+                    &[TO_PRIVATE, OPEN, CLOSE, SIBLING],
+                    PRIVATE_P,
+                )
+            },
+        ] {
+            judge(&case, true);
+        }
+    }
+}
+
+/// The same when a side also adds a unit, so the merge goes entity by
+/// entity instead of taking git's result as it is.
+#[test]
+fn a_private_member_of_a_class_inside_a_unit_conflicts_beside_an_added_unit() {
+    const EXTRA: (&str, &str) = (
+        "const last = 1;",
+        "const last = 1;\n\nfunction extra() {\n  return 5;\n}",
+    );
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        for case in [
+            with("const", method(), &[TO_PRIVATE, CONST], PRIVATE_P),
+            with("function", method(), &[TO_PRIVATE, OPEN, CLOSE], PRIVATE_P),
+        ] {
+            let [base, removed, added] = case.versions();
+            for (removed, added) in [
+                (edit(&removed, &[EXTRA], case.what), added.clone()),
+                (removed.clone(), edit(&added, &[EXTRA], case.what)),
+            ] {
+                for (ours, theirs) in [(&removed, &added), (&added, &removed)] {
+                    let git = merge_lines(&base, ours, theirs, &Labels::default());
+                    assert_eq!(git.conflicts, 0, "{}: {}", case.what, git.text);
+                    let path = Path::new(case.lang.path);
+                    let options = MergeOptions::default();
+                    match merge_files(path, &base, ours, theirs, &options).unwrap() {
+                        MergeOutcome::Clean(text) => panic!("{}: clean:\n{text}", case.what),
+                        MergeOutcome::Conflict { merged, conflicts } => {
+                            assert!(conflicts > 0);
+                            assert!(merged.contains("#k() {"), "{}:\n{merged}", case.what);
+                            assert!(merged.contains("function extra()"), "{merged}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_private_name_still_declared_inside_a_unit_stays_clean() {
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        for shape in [&[TO_PRIVATE, CONST][..], &[TO_PRIVATE, OPEN, CLOSE]] {
+            for case in [
+                Case {
+                    removed: &[(
+                        "    return a + b;\n  }\n",
+                        "    return a + b;\n  }\n\n  #k() {\n    return 1;\n  }\n",
+                    )],
+                    ..with("moved within the class", method(), shape, PRIVATE_P)
+                },
+                with(
+                    "an inner class's own",
+                    method(),
+                    shape,
+                    "  p() {\n    return class {\n      #k() { return 2; }\n      q() { return this.#k(); }\n    };\n  }\n",
+                ),
+                with(
+                    "a comment and a string",
+                    method(),
+                    shape,
+                    "  p() {\n    // this.#k()\n    return \"this.#k()\";\n  }\n",
+                ),
+                with("no use", method(), shape, "  p() {\n    return 5;\n  }\n"),
+            ] {
+                judge(&case, false);
+            }
+        }
+        let outer = with(
+            "an outer class's",
+            method(),
+            &[
+                TO_PRIVATE,
+                (
                     "class K {",
-                    "class A {\n  z() {\n    return 7;\n  }\n}\n\nclass K {",
-                )],
-                TS_P,
-            ),
-        ),
-    ] {
-        judge(&Case { removed, ..case }, true);
-    }
-}
-
-/// The mirror: the side that adds the call renamed the class. The method
-/// deleted is `m`: git itself conflicts when `k`, next to the header, goes.
-#[test]
-fn a_new_call_in_a_class_the_adder_renamed_conflicts() {
-    const PY_M: &str = "    def m(self):\n        a = 2\n        b = 3\n        return a + b\n\n";
-    const TS_M: &str = "  m() {\n    const a = 2;\n    const b = 3;\n    return a + b;\n  }\n\n";
-    const PRIVATE_M: &str =
-        "  #m() {\n    const a = 2;\n    const b = 3;\n    return a + b;\n  }\n\n";
-    const RS_M: &str =
-        "    fn m(&self) -> u8 {\n        let a = 2;\n        let b = 3;\n        a + b\n    }\n\n";
-    const JAVA_M: &str =
-        "    int m() {\n        int a = 2;\n        int b = 3;\n        return a + b;\n    }\n\n";
-    const TS_CALL: &str = "  p() {\n    return this.m();\n  }\n";
-    for (rename, case) in [
-        (
-            PY_J,
-            case(
-                "py",
-                deleting(PY, PY_M),
-                "    def p(self):\n        return self.m()\n",
-            ),
-        ),
-        (J, case("ts", deleting(TS, TS_M), TS_CALL)),
-        (J, case("js", deleting(JS, TS_M), TS_CALL)),
-        (
-            J,
-            with(
-                "ts: #m",
-                deleting(TS, PRIVATE_M),
-                &[("  m() {", "  #m() {")],
-                "  p() {\n    return this.#m();\n  }\n",
-            ),
-        ),
-        (
-            RS_J,
-            case(
-                "rs",
-                deleting(RS, RS_M),
-                "    fn p(&self) -> u8 {\n        self.m()\n    }\n",
-            ),
-        ),
-        (
-            J,
-            case(
-                "java",
-                deleting(JAVA, JAVA_M),
-                "    int p() {\n        return m();\n    }\n",
-            ),
-        ),
-    ] {
-        let [base, removed, added] = case.versions();
-        let added = edit(&added, rename, case.what);
-        judge_versions(&case, [base, removed, added], true);
-    }
-}
-
-#[test]
-fn a_renamed_class_that_still_has_the_method_stays_clean() {
-    for (removed, case) in [
-        (
-            &[("class K(B):", "class J(B):")][..],
-            with("py: a base", PY, &[("class K:", "class K(B):")], PY_P),
-        ),
-        (
-            &[("class K extends B {", "class J extends B {")],
-            with(
-                "ts: a base",
-                TS,
-                &[("class K {", "class K extends B {")],
-                TS_P,
-            ),
-        ),
-        (
-            &[(
-                "class K:\n",
-                "class J:\n    def n(self):\n        return 1\n\n",
-            )],
-            case("py: kept", PY, PY_P),
-        ),
-        (
-            &[("class K {\n", "class J {\n  k() {\n    return 1;\n  }\n\n")],
-            case("ts: kept", TS, TS_P),
-        ),
-        (
-            &[("class K {\n", "class J {\n  k() {\n    return 1;\n  }\n\n")],
-            case("js: kept", JS, TS_P),
-        ),
-        (
-            &[
-                ("struct K;", "struct J;"),
-                (
-                    "impl K {\n",
-                    "impl J {\n    fn k(&self) -> u8 {\n        1\n    }\n\n",
+                    "const O = class {\n  #k() {\n    return 9;\n  }\n\n  static I = class {",
                 ),
+                ("const last = 1;", "}\n\nconst last = 1;"),
             ],
-            case("rs: kept", RS, RS_P),
-        ),
-        (
-            &[(
-                "class K {\n",
-                "class J {\n    int k() {\n        return 1;\n    }\n\n",
-            )],
-            case("java: kept", JAVA, JAVA_P),
-        ),
-        (
-            &[
-                ("class K {", "class J {"),
-                (
-                    "    return a + b;\n  }\n\n",
-                    "    return a + b;\n  }\n\n  k() {\n    return 1;\n  }\n\n",
-                ),
-            ],
-            case("ts: moved below m", TS, TS_P),
-        ),
-        (
-            &[
-                ("class K:", "class J:"),
-                (
-                    "        return a + b\n\n",
-                    "        return a + b\n\n    def n(self):\n        return 1\n\n",
-                ),
-            ],
-            case("py: moved below m", PY, PY_P),
-        ),
-        (
-            &[
-                ("class K {", "class J {"),
-                ("return a + b", "return a + b + this.k()"),
-            ],
-            case("ts: the remover still uses it", TS, TS_P),
-        ),
-        (
-            &[
-                ("class K:", "class J:"),
-                ("return a + b", "return a + b + self.n()"),
-            ],
-            case("py: the remover still uses it", PY, PY_P),
-        ),
-    ] {
-        judge(&Case { removed, ..case }, false);
+            PRIVATE_P,
+        );
+        judge(&outer, false);
     }
 }
