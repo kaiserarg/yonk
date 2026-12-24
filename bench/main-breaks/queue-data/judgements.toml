@@ -1,0 +1,284 @@
+# Read by hand after the runs. queue.py report turns this into the verdicts of QUEUE.md.
+#
+# [[real]]: one per ejection of a real pair. names_break: a finding other than
+# both-edited names the break of data/verdicts.toml, or its file is left in conflict
+# (the rule of data/outcomes.toml). Where nothing had landed yet the finding is about
+# older changes on main, so it never names the break.
+# [[ordinary]]: one per ejection of an ordinary PR. right: the PR could not or should not
+# have landed as it was. wrong: it was fine.
+# [[surprise]]: what the runs showed that nobody had filed. follow_up is the title of the
+# bead to file; replace it by bead = "<id>" once it exists.
+
+[[real]]
+candidate = "490adb69a02d06615804ef53e67bf42985bb941e"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the renamed enum member at the added use"
+
+[[real]]
+candidate = "490adb69a02d06615804ef53e67bf42985bb941e"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the renamed enum member at the added use"
+
+[[real]]
+candidate = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the removed field at the added use"
+
+[[real]]
+candidate = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the removed field at the added use"
+
+[[real]]
+candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+order = "1-2"
+pr = 2
+names_break = false
+why = "only both-edited, on the method that holds the object literal; it does not say that the key is now there twice"
+
+[[real]]
+candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+order = "2-1"
+pr = 1
+names_break = false
+why = "only both-edited, on the method that holds the object literal; it does not say that the key is now there twice"
+
+[[real]]
+candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+order = "1-2"
+pr = 2
+names_break = true
+why = "the broken-reference finding names the removed variable at the added use; the six both-edited ones do not"
+
+[[real]]
+candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+order = "2-1"
+pr = 1
+names_break = true
+why = "the broken-reference finding names the removed variable at the added use; the six both-edited ones do not"
+
+[[real]]
+candidate = "2293d650f544881c36907a1f92881439096acff9"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the function made async and the added call without await"
+
+[[real]]
+candidate = "2293d650f544881c36907a1f92881439096acff9"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the function made async and the added call without await"
+
+[[real]]
+candidate = "f92b159e57845db7a269817e04fc51dacf3e7689"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "f92b159e57845db7a269817e04fc51dacf3e7689"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "596443802d3f8616b46dca2007a8c5393110f6fb"
+order = "1-2"
+pr = 1
+names_break = false
+why = "both-edited on two functions that main had already changed before the pair; the break is a test's expected export names"
+
+[[real]]
+candidate = "596443802d3f8616b46dca2007a8c5393110f6fb"
+order = "2-1"
+pr = 1
+names_break = false
+why = "the same two both-edited findings the PR gets on main without the other change; the break is a test's expected export names"
+
+[[real]]
+candidate = "bf316704124b58c5986ac2149fd28973fc1d4560"
+order = "1-2"
+pr = 2
+names_break = true
+why = "two of the six findings name the deleted hook at its added uses; the other four (disabled, name, slug) are wrong"
+
+[[real]]
+candidate = "bf316704124b58c5986ac2149fd28973fc1d4560"
+order = "2-1"
+pr = 1
+names_break = true
+why = "two of the six findings name the deleted hook at its added uses; the other four (disabled, name, slug) are wrong"
+
+[[real]]
+candidate = "5104754018966296247a85cd4116e35dbe02aec9"
+order = "1-2"
+pr = 1
+names_break = false
+why = "both-edited on a component that main had already changed before the pair, unrelated to the renamed type"
+
+[[real]]
+candidate = "5104754018966296247a85cd4116e35dbe02aec9"
+order = "2-1"
+pr = 1
+names_break = false
+why = "both-edited on a component that main had already changed before the pair, unrelated to the renamed type"
+
+[[real]]
+candidate = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+order = "1-2"
+pr = 2
+names_break = false
+why = "the same both-edited finding the PR gets on main without the other change; the break is a text key in a JSON file"
+
+[[real]]
+candidate = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+order = "2-1"
+pr = 2
+names_break = false
+why = "both-edited on a table that main had already changed before the pair; the break is a text key in a JSON file"
+
+[[ordinary]]
+merge = "1df2a4ed82b4763fb4c30e187763906fda5d254d"
+pr = 2
+verdict = "wrong"
+why = "the PR only changes the docstring of the method; main had renamed a call in its body"
+
+[[ordinary]]
+merge = "fd4399f1fc7077581b0d9f3bbc3380deb956fab2"
+pr = 2
+verdict = "wrong"
+why = "the PR only changes the docstring of the function; main had changed one line of its body"
+
+[[ordinary]]
+merge = "b9e0f9d10ae94665d6fc1817f7310672a905ffd0"
+pr = 2
+verdict = "wrong"
+why = "main added test cases, the PR moved a repeated step of the others into a helper"
+
+[[ordinary]]
+merge = "59d65dad343a451ff1109b040d333c9e3bc41ee6"
+pr = 2
+verdict = "wrong"
+why = "one side wrapped the client, the other waits for goroutines"
+
+[[real]]
+candidate = "488a12f31790920f8d8974dbbbff98a103450b02"
+order = "1-2"
+pr = 2
+names_break = false
+why = "both-edited on two methods in processor.go; the break is a type cast in processor_test.go"
+
+[[real]]
+candidate = "488a12f31790920f8d8974dbbbff98a103450b02"
+order = "2-1"
+pr = 1
+names_break = false
+why = "both-edited on two methods in processor.go; the break is a type cast in processor_test.go"
+
+[[real]]
+candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the mutex the struct lost and the added calls of Lock and Unlock"
+
+[[real]]
+candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the mutex the struct lost and the added calls of Lock and Unlock"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "1-2"
+pr = 1
+names_break = false
+why = "both-edited on a function that main had already changed before the pair, in another package"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "1-2"
+pr = 2
+names_break = false
+why = "both-edited with older changes on main; it lists the test function that breaks, but not because of the other PR, which is not on main"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "2-1"
+pr = 2
+names_break = false
+why = "both-edited with older changes on main; it lists the test function that breaks, but not because of the other PR, which is not on main"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "2-1"
+pr = 1
+names_break = false
+why = "both-edited on a function that main had already changed before the pair, in another package"
+
+[[real]]
+candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the helper with the new parameter and the two added calls"
+
+[[real]]
+candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the helper with the new parameter and the two added calls"
+
+[[ordinary]]
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+pr = 2
+verdict = "right"
+why = "git itself leaves 43 files in conflict when this head is merged into main, so it could not land as it was; the check rejected it for four both-edited findings, though, which are all harmless"
+
+[[surprise]]
+what = "--strict-check rejects a PR for a both-edited finding, which yonk check alone lets pass. It takes out ordinary PRs, and it can hide a real catch: yonk check names the break of 899a0fbdb6 on the base its second PR really had, but the queue took both PRs out before that, each for both-edited with older changes on main"
+where = "real pairs 899a0fbdb6, 5104754018, 596443802d, 4aade14c9e, 488a12f317, 2f157094cb; every wrong ejection of an ordinary PR"
+follow_up = "Let yonk queue --strict-check reject only findings that fail yonk check, and print both-edited as a note"
+
+[[surprise]]
+what = "The reason of a conflict names the rejected PR itself: PR #2 conflicts with main + #2"
+where = "real pairs f92b159e57 and cd7fe836b0, both orders"
+follow_up = "Name only the PRs ahead of it when yonk queue rejects a PR for a conflict"
+
+[[surprise]]
+what = "Four wrong broken-reference findings next to the two right ones: disabled (a JSX attribute), name and slug (keys of other objects) count as uses of deleted things of the same name"
+where = "real pair bf31670412, both orders"
+follow_up = "Don't report a JSX attribute or a key of another object as a use of a deleted name"
+
+[[surprise]]
+what = "Both PRs landed, but the tree depends on the order: in order 2-1 yonk puts a blank line of the import block one line lower than git does. No code differs, so it is not a false clean merge"
+where = "real pair a1d8c7249e, order 2-1, tests/pause_workflow_execution_test.go"
+follow_up = "Keep blank lines between Go import groups where git's merge has them, in either merge order"
