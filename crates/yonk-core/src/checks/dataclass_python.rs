@@ -23,6 +23,8 @@
 //! - a field with `kw_only`, any `KW_ONLY` in the file, and a private name;
 //! - a file that uses the class's name in a way that may bind it to something
 //!   else, has a star import, or mentions `setattr`, `patch` or `globals`;
+//! - a class `P` when any file of the merge but prose, even an unreadable one,
+//!   names `P.__init__` or `P.__new__`, which may patch the constructor;
 //! - a call with `*args`, `**kwargs` or a generator argument, or one that may
 //!   be there to fail: in a `try`, a lambda, a `with` that expects an
 //!   exception, a test marked `xfail` or `expectedFailure`, or a file whose
@@ -73,10 +75,10 @@ enum Fit {
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     for home in files {
         for class in candidates(files, home) {
-            check_class(files, home, class, out);
+            check_class(files, opaque, home, class, out);
         }
     }
 }
@@ -145,6 +147,7 @@ fn annotates(text: &str, name: &str) -> bool {
 
 fn check_class<'a>(
     files: &[FileAnalysis<'a>],
+    opaque: &[&str],
     home: &FileAnalysis<'a>,
     class: &str,
     out: &mut Vec<Finding>,
@@ -169,9 +172,10 @@ fn check_class<'a>(
     }
     // `P.__new__.__defaults__ = ..` gives fields a default from outside.
     let patched = ["__init__", "__new__"].map(|method| format!("{class}.{method}"));
-    if files
-        .iter()
-        .any(|f| patched.iter().any(|p| f.src[MERGED].contains(p.as_str())))
+    let texts = files.iter().map(|f| f.src[MERGED]);
+    if texts
+        .chain(opaque.iter().copied())
+        .any(|t| patched.iter().any(|p| t.contains(p.as_str())))
     {
         return;
     }

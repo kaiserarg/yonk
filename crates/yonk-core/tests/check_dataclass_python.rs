@@ -335,6 +335,12 @@ fn quiet_when_the_call_is_unsure() {
     let mut two = case("two files may be the module", HEAD, Y, CALLER);
     two.extra = vec![("src/a.py", "P = str\n")];
     two.silent();
+    // A file Yonk can't read may patch the constructor; a mention is no patch.
+    let mut unread = case("an unreadable file names P.__init__", HEAD, Y, CALLER);
+    unread.extra = vec![("patch.ipynb", "P.__init__ = A\n")];
+    unread.silent();
+    unread.extra = vec![("notes.ipynb", "# P is a class\n")];
+    unread.reports(ADDED);
 }
 
 #[test]
