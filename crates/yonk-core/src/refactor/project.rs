@@ -12,7 +12,7 @@
 //! that does not parse is ignored, which leaves the scanner's own
 //! file-path rules (and its refusals) in charge.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::scan::{dir_of, join};
 use super::SourceFile;
@@ -30,6 +30,10 @@ pub(crate) struct Project {
     /// Module keys ([`module_key`]) of the JavaScript-family files plan
     /// sees, so a path alias resolves to the first substitution that exists.
     ecma_modules: HashSet<String>,
+    /// Module keys that name both a file and a directory with an index
+    /// (`src/lib` for `src/lib.ts` beside `src/lib/index.ts`) where the file
+    /// is known to win ([`ecma_pairs`]). Empty when the file list isn't known.
+    ecma_pairs: HashSet<String>,
     /// Package directory (`""` at the root) and its library's crate name,
     /// `None` when its `Cargo.toml` names no package (a virtual workspace).
     crates: Vec<(String, Option<String>)>,
@@ -41,6 +45,7 @@ impl Project {
     pub(crate) fn from_files(files: &[SourceFile]) -> Project {
         let mut p = Project {
             tsconfigs: tsconfig::load(files),
+            ecma_pairs: ecma_pairs(files),
             ..Project::default()
         };
         for f in files {
@@ -77,10 +82,18 @@ impl Project {
     /// repository paths (extension optional): the first substitution that
     /// exists of the `paths` pattern it matches, or `baseUrl/spec` if it
     /// matches none. As in tsc, a matched pattern whose substitutions are
-    /// all missing does not fall back to `baseUrl`.
+    /// all missing does not fall back to `baseUrl`. Where a file and a
+    /// directory's index share that path, the result says which one is meant
+    /// ([`Project::ecma_pick`]).
     pub(crate) fn ts_resolve(&self, importer: &str, spec: &str) -> Option<String> {
         let tc = self.tsconfig_for(importer)?;
-        let exists = |cand: &String| self.ecma_modules.contains(module_key(cand));
+        let resolve = |root: &str, rel: &str| {
+            let path = join(root, rel)?;
+            if !self.ecma_modules.contains(module_key(&path)) {
+                return None;
+            }
+            Some(self.ecma_pick(root, rel).unwrap_or(path))
+        };
         // TypeScript picks the matching pattern with the longest prefix
         // (an exact pattern beats every wildcard).
         let mut best: Option<(usize, &str, &[tsconfig::Substitution])> = None;
@@ -105,11 +118,31 @@ impl Project {
         if let Some((_, star, subs)) = best {
             return subs
                 .iter()
-                .filter_map(|(root, s)| join(root, &s.replacen('*', star, 1)))
-                .find(exists);
+                .find_map(|(root, s)| resolve(root, &s.replacen('*', star, 1)));
         }
         let base = tc.base_url.as_deref()?;
-        join(base, spec).filter(exists)
+        resolve(base, spec)
+    }
+
+    /// The exact module key that `rel`, read against `dir`, names when a file
+    /// and a directory's index both fit it: `src/lib` for `src/lib.ts`, or
+    /// `src/lib/index` when `rel` is written as a directory (`./lib/`, `.`,
+    /// `..`). `None` when only one can be meant, or it isn't known which.
+    pub(crate) fn ecma_pick(&self, dir: &str, rel: &str) -> Option<String> {
+        if self.ecma_pairs.is_empty() {
+            return None;
+        }
+        let path = join(dir, rel)?;
+        // `join` drops a trailing slash, so look at `rel` itself.
+        if matches!(rel.rsplit('/').next(), Some("" | "." | "..")) {
+            // A directory has no extension to drop.
+            return self
+                .ecma_pairs
+                .contains(&path)
+                .then(|| format!("{path}/index"));
+        }
+        let key = module_key(&path);
+        self.ecma_pairs.contains(key).then(|| key.to_string())
     }
 
     /// The config tsc would use for the importer: the nearest
@@ -184,6 +217,37 @@ fn is_within(dir: &str, root: &str) -> bool {
 /// A JavaScript-family path without its extension.
 fn module_key(path: &str) -> &str {
     super::ecma::stem(path)
+}
+
+/// The module keys where a file wins over the index of the directory of the
+/// same name, as `./lib` means `src/lib.ts` and not `src/lib/index.ts`.
+/// Pairs whose winner is in doubt are left out, so either file still matches:
+/// - `lib.mts`, `.cts`, `.mjs`, `.cjs`: `./lib` never names them;
+/// - `lib.js` beside a TypeScript index: it depends on tsc's
+///   `moduleResolution` which one is tried first.
+fn ecma_pairs(files: &[SourceFile]) -> HashSet<String> {
+    let is_ts = |path: &str| path.ends_with(".ts") || path.ends_with(".tsx");
+    let is_js = |path: &str| path.ends_with(".js") || path.ends_with(".jsx");
+    let ecma = || {
+        files
+            .iter()
+            .map(|f| f.path)
+            .filter(|path| super::ecma::is_ecma_path(path))
+    };
+    // Directories with an index, and whether it is a `.ts` / `.tsx` one.
+    let mut indexed: HashMap<&str, bool> = HashMap::new();
+    for path in ecma() {
+        if let Some(dir) = module_key(path).strip_suffix("/index") {
+            *indexed.entry(dir).or_default() |= is_ts(path);
+        }
+    }
+    ecma()
+        .filter_map(|path| {
+            let key = module_key(path);
+            let ts_index = *indexed.get(key)?;
+            (is_ts(path) || (is_js(path) && !ts_index)).then(|| key.to_string())
+        })
+        .collect()
 }
 
 /// JSON with comments and trailing commas (what `tsc` accepts) to JSON.
