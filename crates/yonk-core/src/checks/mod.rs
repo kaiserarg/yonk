@@ -156,6 +156,7 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod visibility_java;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1409,6 +1410,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
+    visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
