@@ -343,6 +343,133 @@ fn strict_check_ejects_a_pr_that_breaks_main() {
     assert_eq!(git(&dir, &["rev-parse", "main"]), main);
 }
 
+const LIB: &str = "export function total(xs: number[]): number {\n  return xs.length;\n}\n";
+
+/// A repo whose main has `lib.ts` with `total`, PR 1 that renames it and PR 2
+/// that calls it from a new file, queued in `order`; and the test log.
+fn clashing_pair(name: &str, order: [u64; 2]) -> (PathBuf, PathBuf) {
+    let dir = repo(name);
+    git(&dir, &["checkout", "-q", "main"]);
+    std::fs::write(dir.join("lib.ts"), LIB).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "add total"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    let rename = |s: &str| s.replace("total", "sum");
+    let caller = |_: &str| {
+        "import { total } from \"./lib\";\n\nexport function report() {\n  return total([1]);\n}\n"
+            .to_string()
+    };
+    let heads = [
+        pr(&dir, 1, &[("lib.ts", &rename)]),
+        pr(&dir, 2, &[("report.ts", &caller)]),
+    ];
+    for n in order {
+        let head = &heads[n as usize - 1];
+        ok(yonk(
+            &dir,
+            &["enqueue", "--pr", &n.to_string(), "--head", head],
+        ));
+    }
+    // They don't overlap, so only the check keeps them apart.
+    assert_eq!(status(&dir, &[])["next_batch"], serde_json::json!(order));
+    let log = dir.parent().unwrap().join("tests.log");
+    (dir, log)
+}
+
+fn strict_run(dir: &Path, log: &Path) -> String {
+    ok(yonk(
+        dir,
+        &["run", "--strict-check", "--test-cmd", &test_cmd(log)],
+    ))
+}
+
+/// The output line that ejects PR `n`.
+fn ejection(out: &str, n: u64) -> &str {
+    out.lines()
+        .find(|l| l.starts_with(&format!("ejected #{n}: yonk check")))
+        .unwrap_or_else(|| panic!("#{n} was not ejected by the check: {out}"))
+}
+
+#[test]
+fn strict_check_sees_the_prs_ahead_in_the_batch() {
+    let (dir, log) = clashing_pair("strict-pair", [1, 2]);
+    let out = strict_run(&dir, &log);
+    assert!(out.contains("landed #1 as "), "{out}");
+    let ejected = ejection(&out, 2);
+    assert!(ejected.contains("total"), "{out}");
+    assert!(ejected.contains("clashes with PR #1"), "{out}");
+    let files = git(&dir, &["ls-tree", "--name-only", "main"]);
+    assert!(!files.contains("report.ts"), "{files}");
+    assert!(show(&dir, "main:lib.ts").contains("function sum"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n");
+}
+
+#[test]
+fn strict_check_keeps_the_pair_apart_in_the_other_order() {
+    let (dir, log) = clashing_pair("strict-pair-reversed", [2, 1]);
+    let out = strict_run(&dir, &log);
+    assert!(out.contains("landed #2 as "), "{out}");
+    let ejected = ejection(&out, 1);
+    assert!(ejected.contains("total"), "{out}");
+    assert!(ejected.contains("clashes with PR #2"), "{out}");
+    assert_eq!(show(&dir, "main:lib.ts"), LIB);
+    assert!(show(&dir, "main:report.ts").contains("total([1])"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "2\n");
+}
+
+#[test]
+fn strict_check_lands_unrelated_prs_in_one_batch() {
+    let dir = repo("strict-unrelated");
+    let log = dir.parent().unwrap().join("tests.log");
+    let heads = [
+        pr(&dir, 1, &[("app.ts", &|s| s.replace("1;", "10;"))]),
+        pr(&dir, 2, &[("app.ts", &|s| s.replace("2;", "20;"))]),
+        pr(
+            &dir,
+            3,
+            &[("new.ts", &|_| {
+                "export function n() {\n  return 3;\n}\n".into()
+            })],
+        ),
+    ];
+    for (i, h) in heads.iter().enumerate() {
+        ok(yonk(
+            &dir,
+            &["enqueue", "--pr", &(i + 1).to_string(), "--head", h],
+        ));
+    }
+    let out = strict_run(&dir, &log);
+    assert!(out.contains("landed #1 #2 #3 as "), "{out}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1 2 3\n");
+}
+
+#[test]
+fn strict_check_still_ejects_a_pr_broken_against_main_alone() {
+    let dir = repo("strict-alone");
+    let log = dir.parent().unwrap().join("tests.log");
+    let good = pr(&dir, 1, &[("notes.txt", &|s| format!("{s}six\n"))]);
+    let broken = pr(
+        &dir,
+        2,
+        &[("app.ts", &|s| {
+            s.replace("\nexport function g() {\n  return 2;\n}\n", "")
+        })],
+    );
+    git(&dir, &["checkout", "-q", "main"]);
+    let caller = "import { g } from \"./app\";\n\nexport function k() {\n  return g();\n}\n";
+    std::fs::write(dir.join("caller.ts"), caller).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "call g"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &good]));
+    ok(yonk(&dir, &["enqueue", "--pr", "2", "--head", &broken]));
+    let out = strict_run(&dir, &log);
+    assert!(out.starts_with("ejected #2: yonk check"), "{out}");
+    assert!(!out.contains("clashes with"), "{out}");
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n");
+}
+
 /// A repo with PR 1 queued, and a directory outside every worktree.
 fn one_queued(name: &str) -> (PathBuf, PathBuf) {
     let dir = repo(name);

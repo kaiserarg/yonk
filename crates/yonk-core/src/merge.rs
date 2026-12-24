@@ -66,6 +66,12 @@
 //! that replace `git merge` (the merge driver, the Node binding) diff with
 //! histogram, so for them every fallback already is `git merge`'s result.
 //!
+//! A broken local, loop or `catch` variable (`checks::locals_ecma`) forces no
+//! conflict by itself. But top-level code is folded into the definition before
+//! it, so if one side deletes that definition and both edit the code, the
+//! entity merge already conflicts, and the finding keeps that conflict: git's
+//! clean text is known to be broken (bead yonk-u4red).
+//!
 //! When no unit was added, deleted, moved or renamed on either side, the
 //! whole-file line merge is clean and no definition both sides changed was
 //! caught by `entity_caught`, that line merge is returned as is, so the
@@ -754,7 +760,7 @@ fn entity_merge(
         // one side removed, the other side's new use far from it): then
         // the entity merge below decides (see `unbound`).
         let unbound = |text: &str| {
-            let names = unbound::unresolved(lang, src, parses, text);
+            let names = unbound::unresolved(lang, &changes, [&b, &o, &t], src, parses, text);
             let lost = unbound::lost(lang, [&b, &o, &t], src, parses, &names, false);
             unbound::units(
                 lang,
@@ -966,21 +972,22 @@ fn entity_merge(
             // reference in git's clean result), counted for stats. A lost
             // binding no unit is forced for (see `unbound::units`) leaves
             // git's clean result standing, flagged: still counted.
-            let (force, dangling) =
-                match lm.is_clean() && validate::may_lose_names(lang, src, parses, &changes) {
-                    true => {
-                        let names = unbound::unresolved(lang, src, parses, &lm.text);
-                        let units = [&b[..], &o[..], &t[..]];
-                        let imports = unbound::lost(lang, units, src, parses, &names, false);
-                        (
-                            unbound::units(
-                                lang, &changes, units, parses, src, &names, &imports, &lm.text,
-                            ),
-                            unbound::lost(lang, units, src, parses, &names, true).len(),
-                        )
-                    }
-                    false => (HashSet::new(), 0),
-                };
+            let (force, dangling) = match lm.is_clean()
+                && validate::may_lose_names(lang, src, parses, &changes)
+            {
+                true => {
+                    let units = [&b[..], &o[..], &t[..]];
+                    let names = unbound::unresolved(lang, &changes, units, src, parses, &lm.text);
+                    let imports = unbound::lost(lang, units, src, parses, &names, false);
+                    (
+                        unbound::units(
+                            lang, &changes, units, parses, src, &names, &imports, &lm.text,
+                        ),
+                        unbound::lost(lang, units, src, parses, &names, true).len(),
+                    )
+                }
+                false => (HashSet::new(), 0),
+            };
             if force.is_empty() {
                 return Ok(check_parents(
                     MergeReport {
@@ -2070,7 +2077,7 @@ fn unbound_fallback(
     if !validate::may_lose_names(lang, src, parses, changes) {
         return r;
     }
-    let names = unbound::unresolved(lang, src, parses, text);
+    let names = unbound::unresolved(lang, changes, units, src, parses, text);
     if names.is_empty() {
         return r;
     }
@@ -4214,9 +4221,11 @@ fn unit_merge_unchecked(
             // one statement in different tokens (`same_statement`); not for a
             // top-level literal (`object_keys` and `list_append` own those)
             // nor a type: a struct field or interface method both sides
-            // changed two ways (params and result) is a conflict.
+            // changed two ways (params and result) is a conflict; nor an
+            // import: `import_set` already refused it name by name, and only
+            // it sees new code that uses a rebound name.
             None => match whitespace::merge(texts, opts, lang).or_else(|| {
-                (!constant && kind != EntityKind::Type)
+                (!constant && !matches!(kind, EntityKind::Type | EntityKind::Import))
                     .then(|| same_statement::merge(texts, opts, lang))
                     .flatten()
             }) {
@@ -4851,6 +4860,7 @@ fn whole_conflict(
 mod header;
 
 mod comments;
+pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
 mod go_map_keys; // bead yonk-ww9aa

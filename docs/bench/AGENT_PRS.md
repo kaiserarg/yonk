@@ -111,3 +111,64 @@ Yonk leaves 7 files conflicted that git merges cleanly (weave 33, Mergiraf
 - claude-code-action `test/trigger-validation.test.ts`, merge `8be48c87cdc1`:
   one side renames the `describe` and `it` blocks the other edits. Yonk keeps
   the conflict on structure alone.
+
+## 2026-12-24: the three cal.com locale merges, run again (bead yonk-e6txn)
+
+**The conflicts are not gone.** Yonk now merges a JSON file by key around old,
+untouched duplicate keys, and that was expected to clear
+`apps/web/public/static/locales/en/common.json` in these three merges. It
+clears none of them: the results are the same as on 2026-12-23.
+
+| Merge | git | Yonk, 2026-12-23 | Yonk, 2026-12-24 | Conflict lines, before and after |
+|---|---|---|---|--:|
+| `55ee17465b6c` | conflict | conflict | conflict | 32, 32 |
+| `e08aa861ba54` | conflict | conflict | conflict | 25, 25 |
+| `3ac4342a75d6` | conflict | conflict | conflict | 25, 25 |
+
+The verdicts are for the locale file alone; the conflict lines are for the
+whole merge. The last two merges also conflict in three `packages/emails/`
+TypeScript files, as before.
+
+The old duplicate keys are not what stops Yonk here. It merges a JSON file by
+key only if it can print the parsed file back byte for byte, and otherwise
+merges it by line. A few lines, the same in base, ours and theirs, break that:
+
+- `55ee17465b6c`: 4 lines have no space after the colon. Ours also adds a second
+  `per_month` and a second `payment_successful`, each with another value than
+  the copy in base. Yonk refuses a new duplicate key on purpose.
+- `e08aa861ba54` and `3ac4342a75d6`: 5 lines are indented by 4 spaces instead of
+  2, and 2 have no space after the colon.
+
+To check this, `yonk merge` ran on edited copies of the three versions.
+"Layout tidied" rewrites only those lines, the same way in all three;
+"new duplicates dropped" removes the two copies ours adds.
+
+| Merge | Copies | Yonk |
+|---|---|---|
+| `55ee17465b6c` | unchanged | conflict |
+| `55ee17465b6c` | layout tidied | conflict |
+| `55ee17465b6c` | new duplicates dropped | conflict |
+| `55ee17465b6c` | layout tidied and new duplicates dropped | clean |
+| `e08aa861ba54` | unchanged | conflict |
+| `e08aa861ba54` | layout tidied | clean |
+| `3ac4342a75d6` | unchanged | conflict |
+| `3ac4342a75d6` | layout tidied | clean |
+
+In each clean result every top-level key has the value a three-way merge by key
+gives it: all keys either side added and all one-sided edits are there, and the
+old duplicates are all kept. So keeping the original bytes of untouched lines
+should clear the last two merges. `55ee17465b6c` should stay a conflict.
+
+The record is `bench/runs/20261224-calcom-json-rerun.json`. To repeat the run,
+put the three `[[merge]]` entries of
+`bench/runs/20261223T132600Z-agent-prs-pairs/corpus.toml` in `$W/corpus.toml`:
+
+```bash
+REPO=calcom/cal.com+pairs
+python3 -I bench/runs/agent_pairs_replay.py prepare --config $W/corpus.toml --work $W --only $REPO
+bash bench/run.sh --config $W/corpus.toml --only $REPO --filter blob:none --jobs 2 --why \
+  --tools git,yonk --yonk target/release/yonk --work $W --out $W/out.json --markdown $W/out.md
+python3 -I bench/runs/agent_pairs_replay.py strip $W
+python3 -I bench/runs/agent_pairs_replay.py extract --config $W/corpus.toml --work $W --only $REPO \
+  --yonk target/release/yonk
+```

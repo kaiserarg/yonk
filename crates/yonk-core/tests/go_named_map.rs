@@ -7,14 +7,38 @@ use yonk_core::{merge_files, MergeOptions, MergeOutcome};
 /// Entries both versions share, far enough apart for a clean line merge.
 const SHARED: [&str; 4] = ["Z1: 1", "Z2: 2", "Z3: 3", "Z4: 4"];
 
-fn file(decls: &str, ty: &str, entries: &[&str]) -> String {
-    let body: String = entries.iter().map(|e| format!("\t{e},\n")).collect();
+/// Where the literal stands: the text before its braces, `$` being its type,
+/// its closing brace's indent, and the text after that brace.
+type Place = (&'static str, &'static str, &'static str);
+
+const VAR: Place = ("var x = $", "", "\n");
+/// The same literal behind `&` and in `var (...)` groups (bead yonk-41dpo).
+const PLACES: [Place; 7] = [
+    VAR,
+    ("var x = &$", "", "\n"),
+    ("var (\n\tx = $", "\t", "\n)\n"),
+    ("var (\n\tx $ = $", "\t", "\n)\n"),
+    ("var (\n\tx = &$", "\t", "\n)\n"),
+    ("var (\n\tx *$ = &$", "\t", "\n)\n"),
+    (
+        "var (\n\tw = 1\n\n\t// x is documented.\n\tx = $",
+        "\t",
+        "\n\n\ty = 2\n)\n",
+    ),
+];
+
+fn file((open, indent, close): Place, decls: &str, ty: &str, entries: &[&str]) -> String {
+    let open = open.replace('$', ty);
+    let body: String = entries
+        .iter()
+        .map(|e| format!("{indent}\t{e},\n"))
+        .collect();
     let body = if body.is_empty() {
         body
     } else {
-        format!("\n{body}")
+        format!("\n{body}{indent}")
     };
-    format!("package p\n\n{decls}\n\nvar x = {ty}{{{body}}}\n")
+    format!("package p\n\n{decls}\n\n{open}{{{body}}}{close}")
 }
 
 fn merge([b, o, t]: [&str; 3]) -> MergeOutcome {
@@ -23,11 +47,18 @@ fn merge([b, o, t]: [&str; 3]) -> MergeOutcome {
 
 /// The base and both sides, each adding one entry: ours' at the start and
 /// theirs' at the end of `base`, or both at its end (`adjacent`).
-fn versions(decls: &str, ty: &str, base: &[&str], added: [&str; 2], adjacent: bool) -> [String; 3] {
+fn versions(
+    place: Place,
+    decls: &str,
+    ty: &str,
+    base: &[&str],
+    added: [&str; 2],
+    adjacent: bool,
+) -> [String; 3] {
     let [mut ours, mut theirs] = [base.to_vec(), base.to_vec()];
     ours.insert(if adjacent { base.len() } else { 1 }, added[0]);
     theirs.push(added[1]);
-    [base, &ours, &theirs].map(|e| file(decls, ty, e))
+    [base, &ours, &theirs].map(|e| file(place, decls, ty, e))
 }
 
 /// Merge with each side as ours, and each entry on either side.
@@ -120,12 +151,14 @@ fn equal_keys_far_apart_conflict() {
         ),
     ];
     for (name, decls, ty, added) in cases {
-        check(
-            name,
-            |a| versions(decls, ty, &SHARED, a, false),
-            *added,
-            true,
-        );
+        for place in PLACES {
+            check(
+                &format!("{name} in {}", place.0),
+                |a| versions(place, decls, ty, &SHARED, a, false),
+                *added,
+                true,
+            );
+        }
     }
 }
 
@@ -159,7 +192,14 @@ fn keys_that_may_be_equal_keep_gits_conflict_when_adjacent() {
     ];
     for (name, decls, ty, added) in cases {
         for base in [&["Z: 1"][..], &[]] {
-            check(name, |a| versions(decls, ty, base, a, true), *added, true);
+            for place in PLACES {
+                check(
+                    &format!("{name} in {}", place.0),
+                    |a| versions(place, decls, ty, base, a, true),
+                    *added,
+                    true,
+                );
+            }
         }
     }
 }
@@ -199,12 +239,14 @@ fn keys_that_cannot_clash_far_apart_stay_clean() {
         ),
     ];
     for (name, decls, ty, added) in cases {
-        check(
-            name,
-            |a| versions(decls, ty, &SHARED, a, false),
-            *added,
-            false,
-        );
+        for place in PLACES {
+            check(
+                &format!("{name} in {}", place.0),
+                |a| versions(place, decls, ty, &SHARED, a, false),
+                *added,
+                false,
+            );
+        }
     }
 }
 
@@ -249,12 +291,14 @@ fn keys_that_cannot_clash_stay_clean_when_adjacent() {
         ),
     ];
     for ((name, decls, ty, added), base) in cases {
-        check(
-            name,
-            |a| versions(decls, ty, &[base], a, true),
-            *added,
-            false,
-        );
+        for place in PLACES {
+            check(
+                &format!("{name} in {}", place.0),
+                |a| versions(place, decls, ty, &[base], a, true),
+                *added,
+                false,
+            );
+        }
     }
 }
 
@@ -262,13 +306,15 @@ fn keys_that_cannot_clash_stay_clean_when_adjacent() {
 #[test]
 fn a_clash_one_side_wrote_itself_is_not_the_merges() {
     let decls = "type M map[string]int\n\nvar A = \"x\"\n\nvar B = \"x\"";
-    let b = file(decls, "M", &SHARED);
+    let b = file(VAR, decls, "M", &SHARED);
     let o = file(
+        VAR,
         decls,
         "M",
         &["Z1: 1", "A: 5", "B: 6", "Z2: 2", "Z3: 3", "Z4: 4"],
     );
     let t = file(
+        VAR,
         decls,
         "M",
         &["Z1: 1", "A: 5", "B: 6", "Z2: 2", "Z3: 3", "Z4: 9"],
@@ -284,7 +330,7 @@ fn a_clash_one_side_wrote_itself_is_not_the_merges() {
 #[test]
 fn equal_keys_conflict_beside_structural_changes() {
     let decls = "type M map[string]int\n\nvar A = \"x\"\n\nvar B = \"x\"";
-    let [b, mut o, mut t] = versions(decls, "M", &SHARED, AB, false);
+    let [b, mut o, mut t] = versions(VAR, decls, "M", &SHARED, AB, false);
     o.push_str("\nfunc f() {}\n");
     for sides in [[&b, &o, &t], [&b, &t, &o]] {
         let m = merge(sides.map(String::as_str));
@@ -304,10 +350,12 @@ fn odd_declarations_never_hang_or_panic() {
         "type M map[string]int\n\nvar A = A\n\nvar B string",
     ] {
         for (base, adjacent) in [(&SHARED[..], false), (&["Z: 1"], true), (&[], true)] {
-            let v = versions(decls, "M", base, AB, adjacent);
-            let [b, o, t] = v.each_ref().map(String::as_str);
-            merge([b, o, t]);
-            merge([b, t, o]);
+            for place in PLACES {
+                let v = versions(place, decls, "M", base, AB, adjacent);
+                let [b, o, t] = v.each_ref().map(String::as_str);
+                merge([b, o, t]);
+                merge([b, t, o]);
+            }
         }
     }
 }

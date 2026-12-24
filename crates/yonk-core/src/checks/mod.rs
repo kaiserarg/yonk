@@ -62,14 +62,21 @@
 //!   from elsewhere or shadowed by a local looks like a dangling use. To keep
 //!   these down, a name only counts as removed when no file of the merge still
 //!   defines it, and a use only counts when the merged file has more of them
-//!   than the removing side had.
+//!   than the removing side had. For a name that only members had (methods and
+//!   fields), a use proven to be of something else does not count: in Go one
+//!   qualified by an imported package (`fmt.Errorf`) or by a local whose
+//!   type is from a package outside the merge (`t.Logf` of a `*testing.T`),
+//!   in TypeScript and JavaScript a bare name the file binds itself.
 //! - **False negatives.** Uses through strings, reflection, `getattr`,
 //!   computed properties or files outside the merge are invisible. Symbols
 //!   defined only in a file that fails to parse (or is in an unsupported
 //!   language) are treated as possibly still defined, so their uses are not
 //!   reported. Prose files (`.md`, `.markdown`, `.rst`, `.txt`, `.adoc`) are
 //!   the exception: they can't define a code binding, so they are not
-//!   consulted.
+//!   consulted. In a YAML file only a name that is a whole mapping key or a
+//!   whole scalar counts, as an OpenAPI schema or `operationId` names
+//!   generated code; one inside a sentence, a comment or a block scalar, as
+//!   in a changelog entry, does not (bead yonk-z9wn5.16).
 //! - Go's cross-file duplicate check treats a directory as one package. It
 //!   skips `_test.go` files and the repeatable names `init` and `_`, but
 //!   files split by build tags (`x_linux.go` / `x_windows.go`) can still
@@ -105,6 +112,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
+mod async_ecma;
 mod attrs_python;
 mod cases_ecma;
 mod cases_go;
@@ -131,6 +139,7 @@ mod locals_python;
 mod locals_rust;
 pub mod npm_deps;
 mod npm_lock;
+mod paths_rust;
 pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
@@ -322,7 +331,7 @@ fn check_parsed_with(
 /// Check every file a merge changed, including cross-file uses of renamed or
 /// deleted symbols. Files in unsupported languages yield no findings but are
 /// still consulted, by plain text search, before a symbol counts as gone,
-/// except prose files.
+/// except prose files and the prose in YAML files.
 pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
     check_merge_with(files, None)
 }
@@ -395,15 +404,18 @@ fn check_merge_budget(
     tree_budget: usize,
 ) -> Vec<Finding> {
     let mut analyses = Vec::with_capacity(files.len());
+    let mut yaml: Vec<String> = Vec::new();
     let mut opaque = Vec::new();
     let keep = kept_trees(files, tree_budget);
     for (f, analysis) in files.iter().zip(analyze_files(files, &keep, threads)) {
         match analysis {
             Some(a) => analyses.push(a),
             None if is_prose_path(f.path) => {} // can't define a binding
+            None if is_yaml_path(f.path) => yaml.push(yaml_names(f.merged)),
             None => opaque.push(f.merged),
         }
     }
+    opaque.extend(yaml.iter().map(String::as_str));
     // Only when a merged package.json lost a declaration (bead yonk-o8vv).
     let manifests = npm_deps::Manifests::of(files);
     let (wanted, go_mods, py_end, read) = match repo {
@@ -530,16 +542,178 @@ fn analysis_workers(parsed: usize, cores: usize) -> usize {
 /// Whether `path` is prose by its extension. Prose can name a code binding
 /// but never define it, so it must not hide a broken reference (bead
 /// yonk-9wrr, flask daca74d93a0e). `.mdx` and `.ipynb` hold code, so they
-/// stay opaque, as does any unknown or missing extension.
+/// stay opaque, as does any unknown or missing extension. YAML is in between:
+/// see [`yaml_names`].
 fn is_prose_path(path: &str) -> bool {
+    has_extension(path, &["md", "markdown", "rst", "txt", "adoc"])
+}
+
+fn is_yaml_path(path: &str) -> bool {
+    has_extension(path, &["yaml", "yml"])
+}
+
+/// Whether `path` has one of `extensions`, in any case.
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
     Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            ["md", "markdown", "rst", "txt", "adoc"]
-                .iter()
-                .any(|prose| ext.eq_ignore_ascii_case(prose))
-        })
+        .is_some_and(|ext| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+}
+
+/// The names a YAML text may define in code, one per line: every mapping key
+/// and scalar that is a single identifier. Code generators read such names
+/// (`operationId: getPet`, a schema key `Pet:`) and their output may not be in
+/// the merge. A name inside a sentence, a comment or a block scalar defines
+/// nothing, so a changelog entry must not hide a broken reference (bead
+/// yonk-z9wn5.16).
+///
+/// A line scanner, not a YAML parser: where a line can be read two ways it
+/// keeps the name, which keeps the checks silent.
+fn yaml_names(text: &str) -> String {
+    let mut names = Vec::new();
+    // The column a block scalar's lines are indented past, while in one.
+    let mut block: Option<usize> = None;
+    // Open brackets of a flow collection that spans lines.
+    let mut depth = 0;
+    for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
+        let mut rest = line.trim_start();
+        let mut column = line.len() - rest.len();
+        if rest.is_empty() || block.is_some_and(|owner| column > owner) {
+            continue;
+        }
+        block = None;
+        if rest.starts_with('#') {
+            continue;
+        }
+        if depth > 0 {
+            yaml_flow_names(rest, &mut names);
+            depth = yaml_depth(depth, rest);
+            continue;
+        }
+        let mut owner = None;
+        while let Some(after) = rest.strip_prefix(['-', '?']) {
+            let next = after.trim_start();
+            if next.len() == after.len() && !after.is_empty() {
+                break; // `-1` or `--flag`, not a list item
+            }
+            owner = Some(column);
+            column += rest.len() - next.len();
+            rest = next;
+        }
+        let rest = yaml_without_properties(rest);
+        let (key, value) = if rest.starts_with(['[', '{']) {
+            (None, rest)
+        } else {
+            yaml_split_key(rest)
+        };
+        if let Some(key) = key {
+            push_name(key, &mut names);
+            owner = Some(column);
+        }
+        let value = yaml_without_properties(value);
+        if value.starts_with(['[', '{']) {
+            yaml_flow_names(value, &mut names);
+            depth = yaml_depth(0, value);
+        } else if key.is_none() && yaml_uncommented(value).ends_with([',', ']', '}']) {
+            yaml_flow_names(value, &mut names);
+        } else if is_yaml_block_header(value) {
+            block = owner;
+        } else {
+            let scalar = yaml_quoted(value).map_or_else(|| yaml_uncommented(value), |q| q.0);
+            push_name(scalar, &mut names);
+        }
+    }
+    names.join("\n")
+}
+
+/// Keep `text` if it is one identifier.
+fn push_name<'a>(text: &'a str, names: &mut Vec<&'a str>) {
+    let text = text.trim();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if !text.is_empty() && text.chars().all(is_word) {
+        names.push(text);
+    }
+}
+
+/// The names in (a line of) a flow collection, `[A, B]` or `{a: B}`.
+fn yaml_flow_names<'a>(text: &'a str, names: &mut Vec<&'a str>) {
+    for piece in text.split([',', '[', ']', '{', '}', ':']) {
+        let piece = yaml_without_properties(yaml_uncommented(piece).trim_start());
+        push_name(piece.trim_matches([' ', '\t', '"', '\'']), names);
+    }
+}
+
+/// How many flow brackets are open after `text`, given `depth` before it.
+fn yaml_depth(depth: usize, text: &str) -> usize {
+    text.chars().fold(depth, |depth, c| match c {
+        '[' | '{' => depth + 1,
+        ']' | '}' => depth.saturating_sub(1),
+        _ => depth,
+    })
+}
+
+/// `text` without its leading anchors (`&a`) and tags (`!t`).
+fn yaml_without_properties(mut text: &str) -> &str {
+    while text.starts_with(['&', '!']) {
+        text = text
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    text
+}
+
+/// `text` up to a comment: a `#` at its start or after whitespace.
+fn yaml_uncommented(text: &str) -> &str {
+    let comment = text
+        .match_indices('#')
+        .find(|&(i, _)| i == 0 || text[..i].ends_with(char::is_whitespace));
+    comment.map_or(text, |(i, _)| &text[..i]).trim_end()
+}
+
+/// The content of the quoted scalar `text` starts with and what follows it.
+/// Without a closing quote the content is the rest of the line.
+fn yaml_quoted(text: &str) -> Option<(&str, &str)> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let body = text.strip_prefix(quote)?;
+    let mut chars = body.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' && quote == '"' {
+            chars.next();
+        } else if c == quote {
+            if quote == '\'' && chars.next_if(|&(_, c)| c == '\'').is_some() {
+                continue; // `''` is a quote inside a single-quoted scalar
+            }
+            return Some((&body[..i], &body[i + quote.len_utf8()..]));
+        }
+    }
+    Some((body, ""))
+}
+
+/// Split `key: value`; without a key, all of `text` is the value.
+fn yaml_split_key(text: &str) -> (Option<&str>, &str) {
+    if let Some((key, after)) = yaml_quoted(text) {
+        return match after.trim_start().strip_prefix(':') {
+            Some(value) => (Some(key), value.trim_start()),
+            None => (None, text),
+        };
+    }
+    let colon = text
+        .match_indices(':')
+        .map(|(i, _)| (&text[..i], &text[i + 1..]))
+        .find(|(_, value)| value.is_empty() || value.starts_with(char::is_whitespace));
+    match colon {
+        Some((key, value)) if yaml_uncommented(key) == key.trim_end() => {
+            (Some(key), value.trim_start())
+        }
+        _ => (None, text),
+    }
+}
+
+/// Whether `value` starts a block scalar: `|` or `>`, with indicators (`>-`).
+fn is_yaml_block_header(value: &str) -> bool {
+    yaml_uncommented(value)
+        .strip_prefix(['|', '>'])
+        .is_some_and(|rest| rest.chars().all(|c| matches!(c, '+' | '-' | '0'..='9')))
 }
 
 /// Whether each of `files` keeps its syntax trees: in input order, every
@@ -1170,13 +1344,14 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 }
 
 /// Run every check over the analyzed files. `opaque` holds the merged text
-/// of files that could not be analyzed, prose excluded; `context` what the checks may read
-/// beyond the merge (see [`Context`]).
+/// of files that could not be analyzed, prose excluded and YAML reduced to its
+/// [`yaml_names`]; `context` what the checks may read beyond the merge (see
+/// [`Context`]).
 fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
     let mut out = Vec::new();
     broken_enum_members(files, opaque, &mut out);
-    broken_references(files, opaque, &mut out);
-    dropped_definitions(files, opaque, &mut out);
+    broken_references(files, opaque, &context.go_modules, &mut out);
+    dropped_definitions(files, opaque, &context.go_modules, &mut out);
     privates_ecma::run(files, opaque, &mut out);
     for f in files {
         broken_imports(f, context.rebound_imports, &mut out);
@@ -1201,6 +1376,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     kwargs_python::run(files, opaque, &mut out);
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
+    async_ecma::run(files, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
@@ -1215,7 +1391,15 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 /// whose base definitions are all TypeScript enum members, only the uses that
 /// may be of the member count ([`LostMember`]), and a file
 /// [`broken_enum_members`] (which runs first) reported is not repeated.
-fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+///
+/// Uses proven to be of something else than a deleted member don't count
+/// ([`MemberFilter`]).
+fn broken_references(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    go_modules: &arity::GoModules,
+    out: &mut Vec<Finding>,
+) {
     let defined = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
     let base_names: BTreeSet<&str> = files
         .iter()
@@ -1262,6 +1446,7 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
                     }
                 }
             }
+            let filter = MemberFilter::new(files, go_modules, name);
             for (f, merged, removing) in uses {
                 let reported = lost.is_some()
                     && out.iter().any(|o| {
@@ -1270,8 +1455,11 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
                             && o.symbol == name
                             && o.side == Some(side)
                     });
-                if merged > removing && !reported {
-                    let extra = merged - removing;
+                let mut extra = merged.saturating_sub(removing);
+                if lost.is_none() {
+                    extra = filter.member_extra(f, extra, &[x]);
+                }
+                if extra > 0 && !reported {
                     out.push(Finding {
                         path: f.path.map(str::to_string),
                         kind: FindingKind::BrokenReference,
@@ -1289,6 +1477,440 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
             }
         }
     }
+}
+
+/// Tells the uses of a deleted member `name` (a method or field) from uses
+/// of other things with that name, which the counts of [`broken_references`]
+/// and [`dropped_definitions`] mix (bead yonk-z9wn5.22). It only ever lowers
+/// a count, and only for uses it can prove to be of something else.
+struct MemberFilter<'f, 'a> {
+    files: &'f [FileAnalysis<'a>],
+    go_modules: &'f arity::GoModules<'f>,
+    name: &'f str,
+    /// [`only_members`], when first needed.
+    only_members: OnceCell<bool>,
+}
+
+impl<'f, 'a> MemberFilter<'f, 'a> {
+    fn new(
+        files: &'f [FileAnalysis<'a>],
+        go_modules: &'f arity::GoModules<'f>,
+        name: &'f str,
+    ) -> Self {
+        Self {
+            files,
+            go_modules,
+            name,
+            only_members: OnceCell::new(),
+        }
+    }
+
+    /// How many of the `raw` uses that the merged `f` has more than each of
+    /// the versions `lacking` the definition may be of the member. 0 if that
+    /// is unknown (no tree).
+    fn member_extra(&self, f: &FileAnalysis, raw: usize, lacking: &[usize]) -> usize {
+        let may_filter = || {
+            *self
+                .only_members
+                .get_or_init(|| only_members(self.files, self.name))
+        };
+        if raw == 0 || !may_filter() {
+            return raw;
+        }
+        let own = |v: usize| {
+            let all = f.refs(v, self.name)?;
+            Some(all.saturating_sub(self.other_uses(f, v)?))
+        };
+        let mut before = Some(0);
+        for &v in lacking {
+            before = before.zip(own(v)).map(|(a, b)| a.max(b));
+        }
+        // At most `raw`: the other uses a side dropped make no finding.
+        own(MERGED)
+            .zip(before)
+            .map_or(0, |(merged, before)| raw.min(merged.saturating_sub(before)))
+    }
+
+    /// How many uses of the name in version `v` of `f` are proven not to be
+    /// of a member; `None` without a tree.
+    fn other_uses(&self, f: &FileAnalysis, v: usize) -> Option<usize> {
+        match f.lang {
+            Language::Go => self.go_other_uses(f, v),
+            Language::TypeScript | Language::Tsx | Language::JavaScript => {
+                let imported = f.imported(v)?.contains(self.name);
+                Some(ecma_other_uses(&*f.tree(v)?, f.src[v], self.name, imported))
+            }
+            _ => Some(0),
+        }
+    }
+
+    fn go_other_uses(&self, f: &FileAnalysis, v: usize) -> Option<usize> {
+        let scan = GoUses::new(&*f.tree(v)?, f.src[v], self.name);
+        let dir = |f: &FileAnalysis<'a>| f.path.map(go_dir);
+        // The merge may have the package: its types may have the member.
+        let foreign = |package: &str| {
+            scan.imports.get(package).is_some_and(|path| {
+                !self
+                    .files
+                    .iter()
+                    .filter(|f| f.lang == Language::Go)
+                    .filter_map(dir)
+                    .any(|d| go_dir_may_be(path, d, &self.go_modules[v]))
+            })
+        };
+        // Go forbids an import and a package-level name to be the same, but
+        // an import's name can be a wrong guess from its path.
+        let package_level = |name: &str| {
+            f.defs[v].contains_key(name)
+                || f.path.is_some()
+                    && self.files.iter().any(|g| {
+                        g.lang == Language::Go
+                            && g.path.map(go_dir) == f.path.map(go_dir)
+                            && g.defs[v].contains_key(name)
+                    })
+        };
+        let selected = scan.selected.iter().filter(|(at, operand)| {
+            let innermost = scan.bindings.get(operand).and_then(|all| {
+                all.iter()
+                    .filter(|b| b.range.contains(at))
+                    .max_by_key(|b| b.range.start)
+            });
+            match innermost {
+                Some(b) => b.package.is_some_and(foreign),
+                None => scan.imports.contains_key(operand) && !package_level(operand),
+            }
+        });
+        // No member is a type: `pkg.Name` in a type is the package's.
+        let types = scan.types.iter().filter(|p| scan.imports.contains_key(*p));
+        Some(selected.count() + types.count())
+    }
+}
+
+/// The directory of a repository-relative path, `""` at the root.
+fn go_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Whether every definition of `name` in the inputs is a member of
+/// something (`T.run`, `T.field x`), so no bare or package-qualified use can
+/// be of it. False when unsure.
+fn only_members(files: &[FileAnalysis], name: &str) -> bool {
+    files.iter().all(|f| {
+        [BASE, OURS, THEIRS].into_iter().all(|v| {
+            let members = f.entities[v]
+                .iter()
+                .filter(|e| is_definition(e))
+                .map(|e| strip_dup_suffix(&e.name))
+                .filter(|n| simple_name(n) == Some(name))
+                .all(|n| {
+                    n.rfind(['.', '/'])
+                        .is_some_and(|i| n.as_bytes().get(i) == Some(&b'.'))
+                });
+            members
+                && (!f.src[v].contains(name)
+                    || f.tree(v)
+                        .is_some_and(|t| !declared_in_group(&t, f.src[v], name)))
+        })
+    })
+}
+
+/// Whether a top-level Go, TypeScript or JavaScript declaration of several
+/// names (`const ( A = 1; B = 2 )`, `const a = 1, b = 2`, `export { x as b }`)
+/// declares `name`: its entity has the first name only.
+fn declared_in_group(tree: &Tree, src: &str, name: &str) -> bool {
+    let is_name = |n: Node| src.get(n.byte_range()) == Some(name);
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        let mut c = node.walk();
+        match node.kind() {
+            "source_file"
+            | "program"
+            | "const_declaration"
+            | "var_declaration"
+            | "var_spec_list"
+            | "type_declaration"
+            | "export_statement"
+            | "export_clause"
+            | "ambient_declaration"
+            | "lexical_declaration"
+            | "variable_declaration" => stack.extend(node.named_children(&mut c)),
+            "const_spec" | "var_spec" | "type_spec" | "type_alias" => {
+                if node.children_by_field_name("name", &mut c).any(is_name) {
+                    return true;
+                }
+            }
+            "export_specifier" => {
+                let exported = node
+                    .child_by_field_name("alias")
+                    .or_else(|| node.child_by_field_name("name"));
+                if exported.is_some_and(is_name) {
+                    return true;
+                }
+            }
+            "variable_declarator" => {
+                let pattern = node.child_by_field_name("name");
+                if pattern.is_some_and(|p| pattern_binds(p, src, name)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the Go import path `path` may be the package in `dir`, a
+/// directory of the merge. `modules` are the known modules as (directory,
+/// module path). One that holds `dir` decides it, else the end of the path.
+fn go_dir_may_be(path: &str, dir: &str, modules: &[(&str, &str)]) -> bool {
+    /// `text` after `prefix` and a `/`; all of it for an empty prefix.
+    fn below<'t>(text: &'t str, prefix: &str) -> Option<&'t str> {
+        if prefix.is_empty() {
+            return Some(text);
+        }
+        let rest = text.strip_prefix(prefix)?;
+        if rest.is_empty() {
+            return Some(rest);
+        }
+        rest.strip_prefix('/')
+    }
+    /// Whether `text` is `end` or ends in `/` and `end`.
+    fn ends_in(text: &str, end: &str) -> bool {
+        text.strip_suffix(end)
+            .is_some_and(|head| head.is_empty() || head.ends_with('/'))
+    }
+    let has_host = path.split('/').next().is_some_and(|p| p.contains('.'));
+    // `vendor/k8s.io/api`, `staging/src/k8s.io/api`.
+    if has_host && ends_in(dir, path) {
+        return true;
+    }
+    let holding = modules
+        .iter()
+        .filter_map(|(at, module)| Some((at.len(), module, below(dir, at)?)))
+        .max_by_key(|(len, ..)| *len);
+    match holding {
+        Some((_, module, rest)) => below(path, module) == Some(rest),
+        None if dir.is_empty() => path.contains('.'),
+        None => ends_in(path, dir),
+    }
+}
+
+/// A Go name bound other than by an import.
+struct GoBinding<'a> {
+    /// Where the name is visible.
+    range: Range<usize>,
+    /// `pkg`, when it is declared with the type `pkg.T` or `*pkg.T`.
+    package: Option<&'a str>,
+}
+
+/// The qualified uses of one name in a Go file, and what the file binds.
+#[derive(Default)]
+struct GoUses<'a> {
+    /// Import paths by local name.
+    imports: HashMap<&'a str, &'a str>,
+    bindings: HashMap<&'a str, Vec<GoBinding<'a>>>,
+    /// `x.name` in an expression: its offset and `x`, a plain identifier.
+    selected: Vec<(usize, &'a str)>,
+    /// `pkg.name` in a type: `pkg`.
+    types: Vec<&'a str>,
+}
+
+impl<'a> GoUses<'a> {
+    fn new(tree: &Tree, src: &'a str, name: &str) -> Self {
+        let mut out = Self::default();
+        // Ends of the scopes around the node, the innermost last.
+        let mut scopes: Vec<usize> = Vec::new();
+        walk(tree, |node| {
+            while scopes.last().is_some_and(|end| *end <= node.start_byte()) {
+                scopes.pop();
+            }
+            // From the end of a declaration to the end of its scope; a
+            // package-level name is visible in the whole file.
+            let after = || match scopes.last() {
+                Some(end) => node.end_byte()..*end,
+                None => 0..src.len(),
+            };
+            match node.kind() {
+                "block"
+                | "for_statement"
+                | "if_statement"
+                | "expression_switch_statement"
+                | "select_statement"
+                | "expression_case"
+                | "type_case"
+                | "communication_case"
+                | "default_case" => scopes.push(node.end_byte()),
+                "type_switch_statement" => {
+                    scopes.push(node.end_byte());
+                    if let (Some(alias), Some(value)) = (
+                        node.child_by_field_name("alias"),
+                        node.child_by_field_name("value"),
+                    ) {
+                        out.bind_list(alias, src, value.end_byte()..node.end_byte());
+                    }
+                }
+                "function_declaration" | "method_declaration" | "func_literal" => {
+                    let Some(body) = node.child_by_field_name("body") else {
+                        return;
+                    };
+                    for field in ["receiver", "parameters", "result"] {
+                        let Some(list) = node
+                            .child_by_field_name(field)
+                            .filter(|l| l.kind() == "parameter_list")
+                        else {
+                            continue;
+                        };
+                        let mut c = list.walk();
+                        for p in list.named_children(&mut c) {
+                            out.bind_names(p, src, body.byte_range());
+                        }
+                    }
+                }
+                "var_spec" | "const_spec" | "type_spec" | "type_alias" => {
+                    out.bind_names(node, src, after());
+                }
+                "short_var_declaration" | "range_clause" | "receive_statement" => {
+                    // `range` and a receive can also assign with a plain `=`.
+                    let mut c = node.walk();
+                    if node.children(&mut c).any(|n| n.kind() == ":=") {
+                        if let Some(left) = node.child_by_field_name("left") {
+                            out.bind_list(left, src, after());
+                        }
+                    }
+                }
+                "import_spec" => {
+                    let mut names = Vec::new();
+                    imports::bindings(Language::Go, node, src, &mut names);
+                    if let Some(path) = node_field(node, "path", src) {
+                        let path = path.trim_matches(|c| c == '"' || c == '`');
+                        out.imports.extend(names.into_iter().map(|n| (n, path)));
+                    }
+                }
+                "selector_expression" if node_field(node, "field", src) == Some(name) => {
+                    let operand = node
+                        .child_by_field_name("operand")
+                        .filter(|o| o.kind() == "identifier");
+                    if let Some(text) = operand.and_then(|o| src.get(o.byte_range())) {
+                        out.selected.push((node.start_byte(), text));
+                    }
+                }
+                "qualified_type" if node_field(node, "name", src) == Some(name) => {
+                    out.types.extend(node_field(node, "package", src));
+                }
+                _ => {}
+            }
+        });
+        out
+    }
+
+    /// Bind the names of a parameter or a `var`, `const` or `type` spec.
+    fn bind_names(&mut self, node: Node, src: &'a str, range: Range<usize>) {
+        // `xs ...pkg.T` is a slice.
+        let mut ty = node
+            .child_by_field_name("type")
+            .filter(|_| matches!(node.kind(), "parameter_declaration" | "var_spec"));
+        if let Some(pointer) = ty.filter(|t| t.kind() == "pointer_type") {
+            ty = pointer.named_child(0);
+        }
+        let package = ty
+            .filter(|t| t.kind() == "qualified_type")
+            .and_then(|t| node_field(t, "package", src));
+        let mut c = node.walk();
+        for name in node.children_by_field_name("name", &mut c) {
+            self.bind(name, src, range.clone(), package);
+        }
+    }
+
+    /// Bind each name of an expression list, of unknown type.
+    fn bind_list(&mut self, list: Node, src: &'a str, range: Range<usize>) {
+        let mut c = list.walk();
+        for name in list.named_children(&mut c) {
+            self.bind(name, src, range.clone(), None);
+        }
+    }
+
+    fn bind(&mut self, name: Node, src: &'a str, range: Range<usize>, package: Option<&'a str>) {
+        if let Some(text) = src.get(name.byte_range()) {
+            let all = self.bindings.entry(text).or_default();
+            all.push(GoBinding { range, package });
+        }
+    }
+}
+
+/// How many uses of `name` in a TypeScript or JavaScript file are bare ones
+/// of a variable the file binds: no bare name reads a member, except in the
+/// body of an enum. 0 if nothing in the file binds the name (`imported`: an
+/// import does).
+fn ecma_other_uses(tree: &Tree, src: &str, name: &str, imported: bool) -> usize {
+    let mut bound = imported;
+    let mut uses = 0;
+    let mut enum_end = 0;
+    walk(tree, |node| {
+        let binds = |field: &str| {
+            node.child_by_field_name(field)
+                .is_some_and(|p| pattern_binds(p, src, name))
+        };
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier" => {
+                let bare = node.start_byte() >= enum_end;
+                uses += usize::from(bare && src.get(node.byte_range()) == Some(name));
+            }
+            "enum_body" => enum_end = enum_end.max(node.end_byte()),
+            _ if bound => {}
+            "variable_declarator" => bound = binds("name"),
+            "arrow_function" | "catch_clause" => bound = binds("parameter"),
+            // Without `const`, `let` or `var` the loop assigns to an outer name.
+            "for_in_statement" => {
+                bound = node.child_by_field_name("kind").is_some() && binds("left");
+            }
+            "formal_parameters" => {
+                let mut c = node.walk();
+                bound = node
+                    .named_children(&mut c)
+                    .any(|p| pattern_binds(p, src, name));
+            }
+            "function_declaration"
+            | "generator_function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "class_declaration"
+            | "class" => bound = node_field(node, "name", src) == Some(name),
+            _ => {}
+        }
+    });
+    if bound {
+        uses
+    } else {
+        0
+    }
+}
+
+/// Whether the TypeScript or JavaScript binding pattern or parameter
+/// `pattern` binds `name`. Default values and keys bind nothing.
+fn pattern_binds(pattern: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![pattern];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => {
+                if src.get(node.byte_range()) == Some(name) {
+                    return true;
+                }
+            }
+            "required_parameter" | "optional_parameter" => {
+                stack.extend(node.child_by_field_name("pattern"));
+            }
+            "assignment_pattern" | "object_assignment_pattern" => {
+                stack.extend(node.child_by_field_name("left"));
+            }
+            "pair_pattern" => stack.extend(node.child_by_field_name("value")),
+            "array_pattern" | "object_pattern" | "rest_pattern" => {
+                let mut c = node.walk();
+                stack.extend(node.named_children(&mut c));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The enums one version of a TypeScript file declares, at any depth: plain,
@@ -1876,7 +2498,15 @@ fn broken_enum_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
 /// Go members are only scanned when some Go type declaration changed between
 /// versions; otherwise no field can have gone missing. Any failed scan makes
 /// the name unknown, and it is not reported.
-fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+///
+/// As in [`broken_references`], a [`MemberFilter`] drops the uses proven to
+/// be of something else.
+fn dropped_definitions(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    go_modules: &arity::GoModules,
+    out: &mut Vec<Finding>,
+) {
     let entity_in = |v: usize, name: &str| files.iter().any(|f| f.simple[v].contains(name));
     let scan_members = files.iter().any(FileAnalysis::types_changed);
     // Members per file and version; a file whose types never changed has the
@@ -1958,7 +2588,12 @@ fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
                 found.push((f, merged - baseline));
             }
         }
-        for (f, extra) in found {
+        let filter = MemberFilter::new(files, go_modules, name);
+        for (f, raw) in found {
+            let extra = filter.member_extra(f, raw, &lacking);
+            if extra == 0 {
+                continue;
+            }
             let uses = if extra == 1 { "use" } else { "uses" };
             let message = match removed_by {
                 Some(side) => format!(
@@ -2583,7 +3218,8 @@ mod parallel_tests {
     /// `n` files of each of Python, Rust, Go and TypeScript, about the same
     /// size, with changes that take the cross-file checks past their early
     /// exits: a new parameter, a new required trait item and enum variant,
-    /// a removed interface method and enum member, imported decorators.
+    /// a removed interface method and enum member, imported decorators, a
+    /// class of an interface in another file.
     fn wide_merge(n: usize) -> Vec<Fixture> {
         let mut files = Vec::new();
         let mut add = |path: String, text: &dyn Fn(bool, bool) -> String| {
@@ -2646,6 +3282,21 @@ mod parallel_tests {
                     ),
                 )
             });
+            add(format!("web/i{i}.ts"), &|ours, _| {
+                format!(
+                    "export interface Shape{i} {{\n  a(): void;\n{}}}\n",
+                    when(ours, "  b(): void;\n"),
+                )
+            });
+            add(format!("web/t{i}.ts"), &|_, theirs| {
+                format!(
+                    "import {{ Shape{i} }} from './i{i}';\n{}",
+                    when(
+                        theirs,
+                        &format!("\nexport class Impl{i} implements Shape{i} {{\n  a() {{}}\n}}\n")
+                    ),
+                )
+            });
         }
         files
     }
@@ -2672,6 +3323,12 @@ mod parallel_tests {
                 |f: &Finding| f.kind == kind && f.path.as_ref().is_some_and(|p| p.ends_with(ext));
             assert!(all.iter().any(found), "no {kind:?} in a .{ext} file");
         }
+        let implements = |f: &Finding| {
+            f.kind == FindingKind::MissingField
+                && f.path.as_ref().is_some_and(|p| p.ends_with(".ts"))
+                && f.message.contains("which implements it")
+        };
+        assert!(all.iter().any(implements), "no class lacks a member");
         for budget in [0, total / 4] {
             let keep = kept_trees(&v, budget);
             let analyses = analyze_files(&v, &keep, 4);
