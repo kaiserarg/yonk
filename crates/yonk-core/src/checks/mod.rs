@@ -174,8 +174,8 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
-mod visibility_ecma;
 mod unused_import_go;
+mod visibility_ecma;
 mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
