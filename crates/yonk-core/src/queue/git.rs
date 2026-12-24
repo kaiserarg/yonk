@@ -352,6 +352,48 @@ impl GitBackend<'_> {
         }
     }
 
+    /// Run the test command in a throwaway worktree of `candidate`.
+    fn run_tests(
+        &self,
+        base: &str,
+        candidate: &str,
+        prs: &str,
+        timeout: Option<Duration>,
+    ) -> Result<Verdict> {
+        let dir = temp_path("worktree");
+        let dir_s = dir.to_string_lossy().to_string();
+        // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
+        // too but keeps the worktree, so the cleanup below must still run.
+        let added = self
+            .git
+            .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
+        let status = added.map(|_| {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c")
+                .arg(&self.test_cmd)
+                .current_dir(&dir)
+                .env("YONK_QUEUE_BASE", base)
+                .env("YONK_QUEUE_CANDIDATE", candidate)
+                .env("YONK_QUEUE_PRS", prs)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .stdin(Stdio::null());
+            run_limited(&mut cmd, timeout)
+        });
+        let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = self.git.run(&["worktree", "prune"]);
+        let status = status?.context("running the test command")?;
+        Ok(match status {
+            Some(status) if status.success() => Verdict::Pass,
+            Some(status) => Verdict::Fail(format!("tests failed ({status})")),
+            None => Verdict::Fail(format!(
+                "tests timed out after {} s",
+                timeout.unwrap_or_default().as_secs_f64()
+            )),
+        })
+    }
+
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
     /// `batch` a merged candidate holds, and, if that is not all of them, why
     /// the batch ends there.
@@ -519,39 +561,21 @@ impl Backend for GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<Verdict> {
-        let dir = temp_path("worktree");
-        let dir_s = dir.to_string_lossy().to_string();
-        // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
-        // too but keeps the worktree, so the cleanup below must still run.
-        let added = self
-            .git
-            .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
         let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
-        let status = added.map(|_| {
-            let mut cmd = Command::new("sh");
-            cmd.arg("-c")
-                .arg(&self.test_cmd)
-                .current_dir(&dir)
-                .env("YONK_QUEUE_BASE", tip)
-                .env("YONK_QUEUE_CANDIDATE", candidate)
-                .env("YONK_QUEUE_PRS", prs.join(" "))
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .stdin(Stdio::null());
-            run_limited(&mut cmd, timeout)
-        });
-        let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = self.git.run(&["worktree", "prune"]);
-        let status = status?.context("running the test command")?;
-        Ok(match status {
-            Some(status) if status.success() => Verdict::Pass,
-            Some(status) => Verdict::Fail(format!("tests failed ({status})")),
-            None => Verdict::Fail(format!(
-                "tests timed out after {} s",
-                timeout.unwrap_or_default().as_secs_f64()
-            )),
-        })
+        self.run_tests(tip, candidate, &prs.join(" "), timeout)
+    }
+
+    /// Tests a commit with main's exact tree whose merge base with
+    /// `YONK_QUEUE_BASE` is an empty commit, so that a test command that looks
+    /// at what changed (`yonk verify`) sees every file of main as changed.
+    fn test_main(&mut self, tip: &str, timeout: Option<Duration>) -> Result<Option<Verdict>> {
+        let commit = |args: &[&str]| Ok(self.git.run(args)?.trim().to_string());
+        let no_files = self.git.run_stdin(&["mktree"], b"")?;
+        let empty = commit(&["commit-tree", no_files.trim(), "-m", "empty (yonk queue)"])?;
+        let tree = format!("{tip}^{{tree}}");
+        let msg = "Test main (yonk queue)";
+        let main = commit(&["commit-tree", &tree, "-p", tip, "-p", &empty, "-m", msg])?;
+        self.run_tests(&empty, &main, "", timeout).map(Some)
     }
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {

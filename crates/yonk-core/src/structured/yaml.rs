@@ -23,6 +23,13 @@
 //! [`Structured::Unsupported`], and the line merge runs instead. The split
 //! is a slice of the input and must print back byte for byte. The merged
 //! text is parsed again; if it no longer parses the merge is a conflict.
+//!
+//! No clean result, git's line merge included, may repeat a key in a mapping
+//! more often than base and both sides do (`added_twice`): both sides added
+//! the key at places the line merge keeps apart, and most loaders would
+//! silently drop one of the two values. That is a conflict. Plain `*.yaml`
+//! files, which have no key merge, get the same check from
+//! `structured/mod.rs`.
 
 use super::keyed::{self, Body, Entry};
 use super::{bump, gha_pins, Structured};
@@ -55,10 +62,12 @@ pub fn is_compose_name(name: &str) -> bool {
 /// 2. Otherwise the `uses:` pin rule ([`gha_pins::merge_with`]), which
 ///    resolves the same action bumped on both sides; clean wins.
 /// 3. A key-level conflict is reported, on the clashing key
-///    (`jobs.build`), only where git's line merge conflicts too, so a
-///    workflow never gets a conflict git wouldn't have. Anything else
-///    (unreadable YAML, a clash git's line merge lines up) goes to the line
-///    merge, as before.
+///    (`jobs.build`), only where git's line merge conflicts too. Anything
+///    else (unreadable YAML, a clash git's line merge lines up) goes to the
+///    line merge.
+/// 4. The one conflict git wouldn't have: a clean result, from any step or
+///    from the line merge, that repeats a key no version repeats as often
+///    (both sides added it in different places) is a conflict on that key.
 pub fn merge_gha(
     base: &str,
     ours: &str,
@@ -72,7 +81,8 @@ pub fn merge_gha(
 /// Docker Compose files ([`is_compose_name`]). The same as [`merge_gha`]
 /// without its step 2: the `uses:` pin rule is GitHub Actions' own and
 /// never runs here, so a `uses:` value changed on both sides stays a
-/// conflict. For supported inputs even a clean line merge must preserve
+/// conflict. A key both sides added is never left twice, as in
+/// [`merge_gha`]. For supported inputs even a clean line merge must preserve
 /// the edits at each path. Ambiguous overlapping removals conflict.
 pub fn merge_config(
     base: &str,
@@ -83,9 +93,196 @@ pub fn merge_config(
     merge_guarded(base, ours, theirs, diff_algorithm, false)
 }
 
+/// [`merge_deferring`], with a clean result (its own, or the line merge it
+/// defers to) that repeats a key turned into a conflict ([`added_twice`]).
+fn merge_guarded(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+    pins: bool,
+) -> Structured {
+    let sides = [base, ours, theirs];
+    let result = merge_deferring(base, ours, theirs, diff_algorithm, pins);
+    let twice = match &result {
+        Structured::Clean(text) => added_twice(sides, text),
+        Structured::Unsupported if sides.iter().all(|s| lines_ok(s)) => {
+            let opts = line::MergeOptions {
+                diff_algorithm,
+                ..line::MergeOptions::default()
+            };
+            let labels = line::Labels::default();
+            let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts);
+            lm.is_clean()
+                .then(|| added_twice(sides, &lm.text))
+                .flatten()
+        }
+        _ => None,
+    };
+    twice.map_or(result, |key| Structured::conflict_on(&key))
+}
+
+/// The key (dotted path) that `merged`, a clean merge of `sides` (base, ours
+/// and theirs), repeats within a mapping more often than any of them does:
+/// both sides added it, in different places. The smallest path when there
+/// are several; `None` when there is none, or a version can't be read.
+pub(super) fn added_twice(sides: [&str; 3], merged: &str) -> Option<String> {
+    let merged = repeats(merged)?;
+    if merged.is_empty() {
+        return None;
+    }
+    let [b, o, t] = sides.map(repeats);
+    let sides = [b?, o?, t?];
+    merged
+        .into_iter()
+        .filter(|(path, n)| !sides.iter().any(|s| s.get(path).is_some_and(|m| m >= n)))
+        .map(|(path, _)| path)
+        .min()
+        .map(|path| path.replace('\0', "."))
+}
+
+/// A block mapping open at some line, for [`repeats`].
+struct Frame {
+    indent: usize,
+    /// The path of the key it is the value of, each key ended by a NUL.
+    path: String,
+    last_key: String,
+    keys: std::collections::HashSet<String>,
+}
+
+/// The keys `text` repeats within one block mapping, by path (NUL-separated;
+/// list items and documents don't count in it), each with the number of
+/// surplus copies over all mappings at that path. `None` when the text can't
+/// be read: outside [`lines_ok`], templated (the branches of an `if` may
+/// repeat a key), or a flow collection that never closes. Unlike [`parse`]
+/// this accepts repeated keys and more than one document.
+fn repeats(text: &str) -> Option<std::collections::HashMap<String, usize>> {
+    if !lines_ok(text) {
+        return None;
+    }
+    let mut surplus = std::collections::HashMap::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    // Lines indented deeper than this are the text of a block scalar.
+    let mut block: Option<usize> = None;
+    // Open brackets of a flow collection that spans lines.
+    let mut flow = 0;
+    for (_, l) in keyed::lines(text) {
+        if let Some(limit) = block {
+            if l.trim().is_empty() || indent(l) > limit {
+                continue;
+            }
+            block = None;
+        }
+        if flow > 0 {
+            flow = flow_depth(l, flow)?;
+            continue;
+        }
+        if is_trivia(l) {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("---") {
+            if rest.is_empty() || rest.starts_with(' ') {
+                if !is_trivia(rest) {
+                    return None;
+                }
+                stack.clear();
+                continue;
+            }
+        }
+        let mut s = l.trim();
+        let end = l.trim_end().len();
+        // Each list item is a value of its own: close the mappings inside
+        // the item before it.
+        let mut dash = None;
+        while s == "-" || s.starts_with("- ") {
+            let col = end - s.len();
+            if dash.is_none() {
+                close(&mut stack, col);
+            }
+            dash = Some(col);
+            s = s[1..].trim_start();
+        }
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        if ["{{", "{%", "<%"].iter().any(|t| s.starts_with(t)) {
+            return None;
+        }
+        let col = end - s.len();
+        close(&mut stack, col);
+        let key = key_of(s).map(|(key, _)| key);
+        let is_key = key.is_some();
+        if let Some(key) = key {
+            if !stack.last().is_some_and(|f| f.indent == col) {
+                let path = stack
+                    .last()
+                    .map_or_else(String::new, |f| format!("{}{}\0", f.path, f.last_key));
+                stack.push(Frame {
+                    indent: col,
+                    path,
+                    last_key: String::new(),
+                    keys: std::collections::HashSet::new(),
+                });
+            }
+            let f = stack.last_mut()?;
+            if !f.keys.insert(key.clone()) {
+                *surplus.entry(format!("{}{key}", f.path)).or_insert(0) += 1;
+            }
+            f.last_key = key;
+        }
+        let value = s.split_once(": ").map(|(_, v)| v.trim_start());
+        let v = checked_scalar(s, value)?;
+        if v.starts_with(['[', '{']) {
+            flow = flow_depth(v, 0)?;
+        } else if v.starts_with(['|', '>']) {
+            // The text of `- |` may start in the column of the `|`.
+            block = Some(if is_key { col } else { dash? });
+        }
+    }
+    (flow == 0).then_some(surplus)
+}
+
+/// Drop the mappings indented deeper than `col`: a line there ends them.
+fn close(stack: &mut Vec<Frame>, col: usize) {
+    while stack.last().is_some_and(|f| f.indent > col) {
+        stack.pop();
+    }
+}
+
+/// The brackets still open after `l`, a line of a flow collection that
+/// starts with `depth` open. `None` when a quote does not close on the line.
+fn flow_depth(l: &str, mut depth: usize) -> Option<usize> {
+    let mut bytes = l.bytes();
+    let mut prev = b' ';
+    while let Some(c) = bytes.next() {
+        match c {
+            b'"' | b'\'' => loop {
+                match bytes.next()? {
+                    b'\\' if c == b'"' => {
+                        bytes.next()?;
+                    }
+                    q if q == c => break,
+                    _ => {}
+                }
+            },
+            b'#' if prev.is_ascii_whitespace() => break,
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    Some(depth)
+}
+
 /// [`merge`], then (with `pins`) the `uses:` pin rule, then the guard that
 /// checks whether deferring to the line merge is safe.
-fn merge_guarded(
+fn merge_deferring(
     base: &str,
     ours: &str,
     theirs: &str,
@@ -987,7 +1184,7 @@ mod tests {
 
     /// YAML outside the supported subset goes to the pin rule and then the
     /// line merge, as before; a key-level clash that git's line merge lines
-    /// up is left to git, so a workflow never gets more conflicts than git.
+    /// up is left to git, unless git's text then holds a key twice.
     #[test]
     fn gha_falls_back_and_never_conflicts_more_than_git() {
         let ([b, o, t], _) = fixture("gha_parallel_jobs");
@@ -1004,7 +1201,8 @@ mod tests {
         let t = "jobs:\n    build:\n        env:\n            A: 1\n        runs-on: x\n";
         assert_eq!(gha(b, o, t), Structured::Unsupported);
 
-        // The same key added on both sides at places git keeps apart.
+        // The same key added on both sides at places git keeps apart: its
+        // clean merge has the key twice (yonk-q8wo6).
         let (b, o, t) = (
             "a: 1\nm: 1\nz: 1\n",
             "x: 1\na: 1\nm: 1\nz: 1\n",
@@ -1012,7 +1210,7 @@ mod tests {
         );
         assert!(merge(b, o, t).is_conflict());
         assert!(git(b, o, t).is_clean());
-        assert_eq!(gha(b, o, t), Structured::Unsupported);
+        assert_eq!(gha(b, o, t).clash_key(), Some("x"));
     }
 
     /// The bead's fixtures (`tests/fixtures/data/github_workflow_*`): the

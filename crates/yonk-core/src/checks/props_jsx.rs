@@ -1,0 +1,670 @@
+//! Part of check 5, [`FindingKind::MissingField`]: one side makes a prop of a
+//! React component required, or removes one, while the other side adds a JSX
+//! element of it without that prop, or with the removed one (bead
+//! yonk-fm93b). Each side builds; the merge does not. The element is in the
+//! file that declares the component or in one that imports it by name.
+//!
+//! A finding here can make the merge driver refuse a clean merge, so every
+//! doubt means no finding:
+//!
+//! - The component is a top-level function, or a `const` that is directly a
+//!   function, declared once. Its one parameter has a type written in place
+//!   or declared once in the same file, as an interface that extends nothing
+//!   or an alias of an object type, without type parameters. This holds in
+//!   all four versions, which leaves out `forwardRef`, `memo` and `React.FC`.
+//! - The component's name has no other meaning in a file that uses it, and
+//!   nothing reads a member of it, such as `Button.defaultProps`.
+//! - An element with a spread or type arguments is not judged, and neither is
+//!   a file with a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`.
+//! - `key`, `ref`, `children`, `css`, names with a `-` or `:`, and props with
+//!   a default in the parameter's pattern don't count.
+//! - The side that changed the props has no such element left itself.
+//!
+//! Limits: only `.tsx` files are read. Default and namespace imports, barrel
+//! files, packages and path aliases are not followed, and files the merge did
+//! not change are not seen.
+
+use super::fields::ts_object_members;
+use super::keys_ecma::resolves_to;
+use super::{
+    mentions, node_field, plain_string, uses_ts, walk, FileAnalysis, Finding, FindingKind,
+    MergeSide, BASE, MERGED,
+};
+use crate::entity::EntityKind;
+use crate::Language;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use tree_sitter::{Node, Tree};
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    for home in 0..files.len() {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            check_home(files, home, side, out);
+        }
+    }
+}
+
+/// Report elements that the props `side` changed in `files[home]` break.
+fn check_home(
+    files: &[FileAnalysis],
+    home: usize,
+    side: MergeSide,
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let d = files.get(home)?;
+    let (x, y) = (side.version(), side.other().version());
+    // Texts and entities only: most merges stop here, before any tree is read.
+    if d.lang != Language::Tsx
+        || d.src[x] == d.src[BASE]
+        || d.src[MERGED] == d.src[y]
+        || !(0..4).all(|v| d.tree_ok(v))
+        || !files.iter().any(|f| may_add_element(f, y))
+        || !props_may_change(d, x)
+    {
+        return None;
+    }
+    let shapes = |v: usize| Some(components(&*d.tree(v)?, d.src[v]));
+    let (base, after) = (shapes(BASE)?, shapes(x)?);
+    let mut changed: Vec<&str> = after
+        .iter()
+        .filter(
+            |(name, shape)| matches!((shape, base.get(*name)), (Some(a), Some(Some(b))) if a != b),
+        )
+        .map(|(&name, _)| name)
+        .filter(|name| {
+            files
+                .iter()
+                .any(|f| may_add_element(f, y) && mentions(f.src[MERGED], name))
+        })
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    changed.sort_unstable();
+    let (using, merged) = (shapes(y)?, shapes(MERGED)?);
+    for name in changed {
+        let (Some(b), Some(a), Some(u), Some(m)) = (
+            known(&base, name),
+            known(&after, name),
+            known(&using, name),
+            known(&merged, name),
+        ) else {
+            continue;
+        };
+        let (missing, removed) = changes(b, a, u, m);
+        if missing.is_empty() && removed.is_empty() {
+            continue;
+        }
+        let target = Target {
+            files,
+            home,
+            name,
+            exported: exports(&*d.tree(MERGED)?, d.src[MERGED], name),
+            missing,
+            removed,
+        };
+        // An element that breaks on `side` itself: it was broken before.
+        if !(0..files.len()).all(|i| target.broken(i, x).is_some_and(|b| b.count == 0)) {
+            continue;
+        }
+        for (i, f) in files.iter().enumerate() {
+            if may_add_element(f, y) {
+                if let Some(broken) = target.added(i, y) {
+                    out.push(finding(f.path, name, side, &broken));
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// Whether version `y` of the file may have added a JSX element to the merge.
+fn may_add_element(f: &FileAnalysis, y: usize) -> bool {
+    f.lang == Language::Tsx
+        && f.src[y] != f.src[BASE]
+        && (f.src[MERGED].contains("/>") || f.src[MERGED].contains("</"))
+}
+
+/// Whether version `x` has a type, or a function with its props type written
+/// in place, that base does not have in the same words.
+fn props_may_change(d: &FileAnalysis, x: usize) -> bool {
+    let text = |v: usize, span: &std::ops::Range<usize>| d.src[v].get(span.clone());
+    let mut candidates = d.entities[x]
+        .iter()
+        .filter_map(|e| Some((e.kind, text(x, &e.span)?.trim())))
+        .filter(|(kind, text)| match kind {
+            EntityKind::Type => true,
+            EntityKind::Function | EntityKind::Constant => has_inline_type(text),
+            _ => false,
+        })
+        .peekable();
+    if candidates.peek().is_none() {
+        return false;
+    }
+    let before: HashSet<&str> = d.entities[BASE]
+        .iter()
+        .filter_map(|e| text(BASE, &e.span))
+        .map(str::trim)
+        .collect();
+    candidates.any(|(_, text)| !before.contains(text))
+}
+
+/// Whether the first parameter in `text` may be `{ .. }: { .. }` or
+/// `props: { .. }`.
+fn has_inline_type(text: &str) -> bool {
+    let Some((_, parameter)) = text.split_once('(') else {
+        return false;
+    };
+    let parameter = parameter.trim_start();
+    if parameter.starts_with('{') {
+        return parameter.contains("}: {") || parameter.contains("}:{");
+    }
+    parameter
+        .split_once(':')
+        .is_some_and(|(_, after)| after.trim_start().starts_with('{'))
+}
+
+type Names<'a> = BTreeSet<&'a str>;
+
+/// The components of one version by name; `None` if the props are unknown.
+type Shapes<'a> = HashMap<&'a str, Option<Shape<'a>>>;
+
+/// The props of component `name`, if known.
+fn known<'s, 'a>(shapes: &'s Shapes<'a>, name: &str) -> Option<&'s Shape<'a>> {
+    shapes.get(name)?.as_ref()
+}
+
+/// The props of a component.
+#[derive(Default, PartialEq, Eq)]
+struct Shape<'a> {
+    all: Names<'a>,
+    required: Names<'a>,
+    /// Those with a default in the parameter's pattern.
+    defaulted: Names<'a>,
+}
+
+/// The props that `x` made required, and those it removed, in the merge too.
+fn changes<'a>(
+    base: &Shape<'a>,
+    x: &Shape<'a>,
+    y: &Shape<'a>,
+    merged: &Shape<'a>,
+) -> (Names<'a>, Names<'a>) {
+    let missing = x.required.iter().copied().filter(|p| {
+        merged.required.contains(p)
+            && !base.required.contains(p)
+            && !y.required.contains(p)
+            && ![base, x, y, merged].iter().any(|s| s.defaulted.contains(p))
+    });
+    let removed = base
+        .all
+        .iter()
+        .copied()
+        .filter(|p| y.all.contains(p) && !x.all.contains(p) && !merged.all.contains(p));
+    (missing.collect(), removed.collect())
+}
+
+/// The statements of the module, without `export` and `declare`.
+fn declarations(tree: &Tree) -> Vec<Node<'_>> {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    root.named_children(&mut c)
+        .filter_map(|mut node| {
+            if node.kind() == "export_statement" {
+                node = node.child_by_field_name("declaration")?;
+            }
+            if node.kind() == "ambient_declaration" {
+                node = node.named_child(0)?;
+            }
+            Some(node)
+        })
+        .collect()
+}
+
+/// The top-level functions with a capitalised name, and their props.
+fn components<'a>(tree: &Tree, src: &'a str) -> Shapes<'a> {
+    let mut out = Shapes::new();
+    let mut add = |named: Node, function: Option<Node>, types: &[Node]| {
+        let name = node_field(named, "name", src)
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase()));
+        if let Some(name) = name {
+            let shape = function.and_then(|f| props(f, types, src));
+            out.entry(name).and_modify(|s| *s = None).or_insert(shape);
+        }
+    };
+    let all = declarations(tree);
+    for &node in &all {
+        match node.kind() {
+            "function_declaration" => add(node, Some(node), &all),
+            // An overload.
+            "function_signature" => add(node, None, &all),
+            "lexical_declaration" | "variable_declaration" => {
+                let constant = node_field(node, "kind", src) == Some("const");
+                let mut c = node.walk();
+                for declarator in node.named_children(&mut c) {
+                    // An annotation such as `React.FC` says more than the value.
+                    let function = declarator.child_by_field_name("value").filter(|v| {
+                        constant
+                            && declarator.child_by_field_name("type").is_none()
+                            && matches!(v.kind(), "arrow_function" | "function_expression")
+                    });
+                    add(declarator, function, &all);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The props that `function` takes; `None` if they can't be read for certain.
+fn props<'a>(function: Node, types: &[Node], src: &'a str) -> Option<Shape<'a>> {
+    if function.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let parameters = function.child_by_field_name("parameters")?;
+    let mut c = parameters.walk();
+    let mut parameters = parameters
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment");
+    let parameter = parameters.next()?;
+    if parameters.next().is_some()
+        || parameter.kind() != "required_parameter"
+        || parameter.child_by_field_name("value").is_some()
+    {
+        return None;
+    }
+    let pattern = parameter.child_by_field_name("pattern")?;
+    let mut shape = Shape::default();
+    match pattern.kind() {
+        "identifier" => {}
+        "object_pattern" => shape.defaulted = defaulted(pattern, src)?,
+        _ => return None,
+    }
+    let annotation = parameter.child_by_field_name("type")?;
+    let mut c = annotation.walk();
+    let written = annotation
+        .named_children(&mut c)
+        .find(|n| n.kind() != "comment")?;
+    let body = match written.kind() {
+        "object_type" => written,
+        "type_identifier" => declared_body(src.get(written.byte_range())?, types, src)?,
+        _ => return None,
+    };
+    for member in ts_object_members(body, src) {
+        let name = member.name.filter(|n| !n.contains('\\'))?;
+        if matches!(name, "key" | "ref" | "children" | "css") || name.contains(['-', ':']) {
+            continue;
+        }
+        shape.all.insert(name);
+        if member.required {
+            shape.required.insert(name);
+        }
+    }
+    Some(shape)
+}
+
+/// The body of the one interface or object type alias called `name`.
+fn declared_body<'t>(name: &str, types: &[Node<'t>], src: &str) -> Option<Node<'t>> {
+    let mut named = types.iter().filter(|t| {
+        matches!(
+            t.kind(),
+            "interface_declaration"
+                | "type_alias_declaration"
+                | "class_declaration"
+                | "abstract_class_declaration"
+                | "enum_declaration"
+        ) && node_field(**t, "name", src) == Some(name)
+    });
+    let declared = named.next()?;
+    if named.next().is_some() || declared.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    match declared.kind() {
+        "interface_declaration" if !has_child(*declared, "extends_type_clause") => {
+            declared.child_by_field_name("body")
+        }
+        "type_alias_declaration" => declared
+            .child_by_field_name("value")
+            .filter(|v| v.kind() == "object_type"),
+        _ => None,
+    }
+}
+
+/// The props that an object pattern gives a default: `{ a = 1, b: c = 2 }`.
+fn defaulted<'a>(pattern: Node, src: &'a str) -> Option<Names<'a>> {
+    let mut out = Names::new();
+    let mut c = pattern.walk();
+    for entry in pattern.named_children(&mut c) {
+        match entry.kind() {
+            "object_assignment_pattern" => {
+                out.insert(node_field(entry, "left", src)?);
+            }
+            "pair_pattern" => {
+                let value = entry.child_by_field_name("value")?;
+                if value.kind() == "assignment_pattern" {
+                    let key = entry.child_by_field_name("key")?;
+                    out.insert(match key.kind() {
+                        "property_identifier" => src.get(key.byte_range())?,
+                        _ => plain_string(key, src)?,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+/// Elements that don't fit the changed props.
+#[derive(Default)]
+struct Broken<'a> {
+    count: usize,
+    /// Props that some of them lack.
+    without: Names<'a>,
+    /// Removed props that some of them pass.
+    with: Names<'a>,
+}
+
+/// Component `name`, which `files[home]` declares.
+struct Target<'f, 'a> {
+    files: &'f [FileAnalysis<'a>],
+    home: usize,
+    name: &'f str,
+    /// The merged home file exports it under its name.
+    exported: bool,
+    missing: Names<'f>,
+    removed: Names<'f>,
+}
+
+impl<'f> Target<'f, '_> {
+    /// The broken elements of merged file `i`, if version `y` added some.
+    fn added(&self, i: usize, y: usize) -> Option<Broken<'f>> {
+        let merged = self.broken(i, MERGED).filter(|b| b.count > 0)?;
+        (self.broken(i, y)?.count > self.broken(i, BASE)?.count).then_some(merged)
+    }
+
+    /// The broken elements in version `v` of file `i`; `None` if the file
+    /// can't be judged.
+    fn broken(&self, i: usize, v: usize) -> Option<Broken<'f>> {
+        let f = self.files.get(i)?;
+        let src = f.src[v];
+        let mut out = Broken::default();
+        if f.lang != Language::Tsx
+            || (i != self.home && !self.exported)
+            || !mentions(src, self.name)
+        {
+            return Some(out);
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        let locals: Vec<&str> = if i == self.home {
+            vec![self.name]
+        } else {
+            imports(tree, src, self.name)
+                .into_iter()
+                .filter(|(_, source)| self.is_home(f.path, source))
+                .map(|(local, _)| local)
+                .collect()
+        };
+        if locals.is_empty() {
+            return Some(out);
+        }
+        if ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
+            .iter()
+            .any(|t| src.contains(t))
+        {
+            return None;
+        }
+        let mut known = true;
+        let mut declared = 0;
+        walk(tree, |node| {
+            if !known || !is_name(node, src, &locals) {
+                return;
+            }
+            let Some(parent) = node.parent() else {
+                return;
+            };
+            match parent.kind() {
+                "jsx_opening_element" | "jsx_self_closing_element" => {
+                    self.judge(parent, src, &mut out);
+                }
+                _ if is_declaration(parent, node) => {
+                    declared += 1;
+                    known = i == self.home && declared == 1 && is_top_level(parent);
+                }
+                _ => known = is_harmless(parent, node),
+            }
+        });
+        known.then_some(out)
+    }
+
+    /// Add `element` to `out` if it does not fit the changed props.
+    fn judge(&self, element: Node, src: &str, out: &mut Broken<'f>) {
+        if element.child_by_field_name("type_arguments").is_some() {
+            return;
+        }
+        let tag = element.child_by_field_name("name").map(|n| n.id());
+        let mut passed = HashSet::new();
+        let mut c = element.walk();
+        for child in element.named_children(&mut c) {
+            match child.kind() {
+                "jsx_attribute" => {
+                    passed.extend(child.named_child(0).and_then(|n| src.get(n.byte_range())));
+                }
+                "comment" => {}
+                _ if Some(child.id()) == tag => {}
+                _ => return, // A spread may pass anything.
+            }
+        }
+        let without = self.missing.iter().filter(|p| !passed.contains(*p));
+        let with = self.removed.iter().filter(|p| passed.contains(*p));
+        if without.clone().chain(with.clone()).next().is_some() {
+            out.count += 1;
+            out.without.extend(without);
+            out.with.extend(with);
+        }
+    }
+
+    /// Whether `source`, imported in the file at `importer`, is the declaring
+    /// file and no other file of the merge.
+    fn is_home(&self, importer: Option<&str>, source: &str) -> bool {
+        let names = |f: &FileAnalysis| {
+            uses_ts(f.lang) && resolves_to(importer, source, f.path) == Some(true)
+        };
+        self.files.get(self.home).is_some_and(names)
+            && self.files.iter().filter(|f| names(f)).count() == 1
+    }
+}
+
+/// Whether `node` is one of `names` as a value, or the name of a class, which
+/// TypeScript's grammar makes a type.
+fn is_name(node: Node, src: &str, names: &[&str]) -> bool {
+    let kind = match node.kind() {
+        "identifier"
+        | "shorthand_property_identifier"
+        | "shorthand_property_identifier_pattern" => true,
+        "type_identifier" => node.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "class_declaration" | "abstract_class_declaration" | "class"
+            )
+        }),
+        _ => false,
+    };
+    kind && src
+        .get(node.byte_range())
+        .is_some_and(|t| names.contains(&t))
+}
+
+/// Whether `node` is the name that the function or variable `parent` declares.
+fn is_declaration(parent: Node, node: Node) -> bool {
+    matches!(
+        parent.kind(),
+        "function_declaration" | "variable_declarator"
+    ) && is_field(parent, "name", node)
+}
+
+/// Whether the mention `node` of a component neither binds the name again nor
+/// can change the component.
+fn is_harmless(parent: Node, node: Node) -> bool {
+    match parent.kind() {
+        "variable_declarator" => is_field(parent, "value", node),
+        "jsx_closing_element"
+        | "import_specifier"
+        | "export_specifier"
+        | "arguments"
+        | "array"
+        | "pair"
+        | "return_statement"
+        | "jsx_expression"
+        | "type_query" => true,
+        _ => false,
+    }
+}
+
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    parent
+        .child_by_field_name(field)
+        .is_some_and(|n| n.id() == node.id())
+}
+
+fn has_child(node: Node, kind: &str) -> bool {
+    let mut c = node.walk();
+    let found = node.children(&mut c).any(|n| n.kind() == kind);
+    found
+}
+
+/// Whether the function declaration or declarator `node` is a statement of the
+/// module, exported or not.
+fn is_top_level(node: Node) -> bool {
+    let statement = match node.kind() {
+        "variable_declarator" => node.parent(),
+        _ => Some(node),
+    };
+    let around = match statement.and_then(|s| s.parent()) {
+        Some(e) if e.kind() == "export_statement" => e.parent(),
+        around => around,
+    };
+    around.is_some_and(|p| p.kind() == "program")
+}
+
+/// Whether the module exports its own `name` under that name.
+fn exports(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let found = root
+        .named_children(&mut c)
+        .filter(|n| {
+            n.kind() == "export_statement"
+                && n.child_by_field_name("source").is_none()
+                && !has_child(*n, "default")
+        })
+        .any(|statement| {
+            let mut c = statement.walk();
+            let found = statement.named_children(&mut c).any(|part| {
+                let item = match part.kind() {
+                    "function_declaration" => return node_field(part, "name", src) == Some(name),
+                    "lexical_declaration" => "variable_declarator",
+                    "export_clause" => "export_specifier",
+                    _ => return false,
+                };
+                let mut c = part.walk();
+                let found = part.named_children(&mut c).any(|n| {
+                    n.kind() == item
+                        && n.child_by_field_name("alias").is_none()
+                        && node_field(n, "name", src) == Some(name)
+                });
+                found
+            });
+            found
+        });
+    found
+}
+
+/// The local names a file's `import { name }` and `import { name as local }`
+/// bind, each with the module it comes from.
+fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let source = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+            .unwrap_or_default();
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for named in clause.named_children(&mut c) {
+                let mut c = named.walk();
+                for spec in named.named_children(&mut c) {
+                    if spec.kind() == "import_specifier"
+                        && node_field(spec, "name", src) == Some(name)
+                    {
+                        let local = node_field(spec, "alias", src)
+                            .or_else(|| node_field(spec, "name", src));
+                        out.extend(local.map(|l| (l, source)));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> Finding {
+    let (without, with) = (listed(&broken.without), listed(&broken.with));
+    let required = if broken.without.len() == 1 {
+        format!("made {without} a required prop of `{name}`")
+    } else {
+        format!("made {without} required props of `{name}`")
+    };
+    let props = if broken.with.len() == 1 {
+        "prop"
+    } else {
+        "props"
+    };
+    let it = |n: &Names| if n.len() == 1 { "it" } else { "them" };
+    let (change, element) = match (broken.without.is_empty(), broken.with.is_empty()) {
+        (false, true) => (required, format!("without {}", it(&broken.without))),
+        (true, _) => (
+            format!("removed the {props} {with} of `{name}`"),
+            format!("with {}", it(&broken.with)),
+        ),
+        (false, false) => (
+            format!("{required} and removed {with}"),
+            format!("without {without} and with {with}"),
+        ),
+    };
+    Finding {
+        path: path.map(str::to_string),
+        kind: FindingKind::MissingField,
+        symbol: name.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} {change}, but {} added `<{name}>` {element}",
+            side.name(),
+            side.other().name(),
+        ),
+    }
+}
+
+/// `` `a`, `b` and `c` ``.
+fn listed(names: &Names) -> String {
+    let mut out = String::new();
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            out.push_str(if i + 1 == names.len() { " and " } else { ", " });
+        }
+        out.push('`');
+        out.push_str(name);
+        out.push('`');
+    }
+    out
+}
