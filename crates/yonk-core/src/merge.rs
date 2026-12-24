@@ -1035,7 +1035,15 @@ fn entity_merge(
                 if kept {
                     return retry!();
                 }
-                return fallback(FallbackReason::Ambiguous);
+                let r = line_report(base, ours, theirs, &opts.line, FallbackReason::Ambiguous);
+                // A struct one side renamed can get a field from both.
+                let refused = matches!(&r.outcome, MergeOutcome::Clean(text)
+                    if go_struct_fields::doubled(lang, [base, ours, theirs], text));
+                return Ok(if refused {
+                    check_parents(r, &changes, true)
+                } else {
+                    r
+                });
             }
         }
         if !rival_units.is_empty() {
@@ -4600,10 +4608,12 @@ fn refuse_doubled(
 }
 
 /// Whether the clean merge `merged` of `texts` has a key twice in one object
-/// literal (`local_literal`) or a case twice in one `switch` (`local_cases`)
-/// where no input does.
+/// literal (`local_literal`), a case twice in one `switch` (`local_cases`) or
+/// a field twice in one Go struct (`go_struct_fields`) where no input does.
 fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
-    local_literal::doubled(lang, texts, merged) || local_cases::doubled(lang, texts, merged)
+    local_literal::doubled(lang, texts, merged)
+        || local_cases::doubled(lang, texts, merged)
+        || go_struct_fields::doubled(lang, texts, merged)
 }
 
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
@@ -5308,6 +5318,7 @@ pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
 mod go_map_keys; // bead yonk-ww9aa
+mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod list_append; // bead yonk-slg.24
 mod local_cases; // bead yonk-dmeoz
