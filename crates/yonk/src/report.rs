@@ -414,7 +414,9 @@ fn build_bundle(input: &Inputs, redactor: Option<&mut Redactor>, merge: &MergeRe
 
 /// The path to record for a redacted bundle: `file.<ext>` when that merges
 /// the redacted inputs exactly as the real file name does (same language,
-/// same structured format), else the real file name without its directories.
+/// same structured format), else the real file name without its directories,
+/// with every word that the merge does not depend on replaced by `file`
+/// (`requirements-acme.txt` becomes `requirements-file.txt`).
 fn redacted_path(orig: &Path, b: &str, o: &str, t: &str) -> String {
     let base_name = orig
         .file_name()
@@ -427,16 +429,31 @@ fn redacted_path(orig: &Path, b: &str, o: &str, t: &str) -> String {
     if generic == base_name {
         return generic;
     }
-    let same_language =
-        Language::from_path(Path::new(&generic)) == Language::from_path(Path::new(&base_name));
-    if same_language {
-        let a = yonk_merge(Path::new(&generic), b, o, t);
-        let z = yonk_merge(Path::new(&base_name), b, o, t);
-        if a.strategy == z.strategy && a.outcome == z.outcome {
-            return generic;
+    let real = yonk_merge(Path::new(&base_name), b, o, t);
+    let same = |name: &str| {
+        Language::from_path(Path::new(name)) == Language::from_path(Path::new(&base_name)) && {
+            let r = yonk_merge(Path::new(name), b, o, t);
+            r.strategy == real.strategy && r.outcome == real.outcome
+        }
+    };
+    if same(&generic) {
+        return generic;
+    }
+    let mut parts: Vec<&str> = pieces(&base_name)
+        .into_iter()
+        .map(|p| match p {
+            Piece::Word(s) | Piece::Other(s) => s,
+        })
+        .collect();
+    for i in 0..parts.len() {
+        if parts[i].starts_with(is_word_char) {
+            let word = std::mem::replace(&mut parts[i], "file");
+            if !same(&parts.concat()) {
+                parts[i] = word;
+            }
         }
     }
-    base_name
+    parts.concat()
 }
 
 /// `yonk merge` on the inputs, with the driver's defaults: entity merge, the
@@ -536,6 +553,7 @@ const KEEP: &[&str] = &[
     "number",
     "object",
     "of",
+    "override",
     "package",
     "private",
     "protected",
@@ -597,7 +615,7 @@ const KEEP: &[&str] = &[
     "classmethod",
     "staticmethod",
     "Exception",
-    // Go
+    // Go (`init` may be declared more than once, unlike any other function)
     "append",
     "byte",
     "cap",
@@ -615,6 +633,7 @@ const KEEP: &[&str] = &[
     "func",
     "go",
     "goto",
+    "init",
     "int16",
     "int32",
     "int64",
@@ -660,6 +679,44 @@ const STRING_PREFIXES: &[&str] = &[
     "RB", "Rb", "rB", "RF", "Rf", "rF", "U",
 ];
 
+/// The `__dunder__` names of the languages themselves. Any other name in
+/// double underscores is the user's own, and is redacted.
+#[rustfmt::skip]
+const DUNDERS: &[&str] = &[
+    "__abs__", "__add__", "__aenter__", "__aexit__", "__aiter__", "__all__", "__and__",
+    "__anext__", "__annotations__", "__await__", "__bases__", "__bool__", "__bytes__",
+    "__call__", "__cause__", "__ceil__", "__class__", "__class_getitem__", "__closure__",
+    "__code__", "__complex__", "__contains__", "__context__", "__copy__", "__debug__",
+    "__deepcopy__", "__defaults__", "__del__", "__delattr__", "__delete__", "__delitem__",
+    "__dict__", "__dir__", "__divmod__", "__doc__", "__enter__", "__eq__", "__exit__",
+    "__file__", "__float__", "__floor__", "__floordiv__", "__format__", "__func__",
+    "__future__", "__ge__", "__get__", "__getattr__", "__getattribute__", "__getitem__",
+    "__getnewargs__", "__getstate__", "__globals__", "__gt__", "__hash__", "__iadd__",
+    "__iand__", "__ifloordiv__", "__ilshift__", "__imatmul__", "__imod__", "__import__",
+    "__imul__", "__index__", "__init__", "__init_subclass__", "__instancecheck__", "__int__",
+    "__invert__", "__ior__", "__ipow__", "__irshift__", "__isub__", "__iter__",
+    "__itruediv__", "__ixor__", "__kwdefaults__", "__le__", "__len__", "__length_hint__",
+    "__lshift__", "__lt__", "__main__", "__match_args__", "__matmul__", "__missing__",
+    "__mod__", "__module__", "__mro__", "__mro_entries__", "__mul__", "__name__", "__ne__",
+    "__neg__", "__new__", "__next__", "__or__", "__package__", "__path__", "__pos__",
+    "__post_init__", "__pow__", "__prepare__", "__proto__", "__qualname__", "__radd__",
+    "__rand__", "__rdivmod__", "__reduce__", "__reduce_ex__", "__repr__", "__reversed__",
+    "__rfloordiv__", "__rlshift__", "__rmatmul__", "__rmod__", "__rmul__", "__ror__",
+    "__round__", "__rpow__", "__rrshift__", "__rshift__", "__rsub__", "__rtruediv__",
+    "__rxor__", "__self__", "__set__", "__set_name__", "__setattr__", "__setitem__",
+    "__setstate__", "__sizeof__", "__slots__", "__spec__", "__str__", "__sub__",
+    "__subclasscheck__", "__subclasshook__", "__traceback__", "__truediv__", "__trunc__",
+    "__version__", "__weakref__", "__wrapped__", "__xor__",
+];
+
+/// What may follow the digits of a number: the literal suffixes of the
+/// supported languages.
+#[rustfmt::skip]
+const NUMBER_SUFFIXES: &[&str] = &[
+    "", "n", "j", "J", "l", "L", "f", "F", "d", "D", "i", "u", "U", "i8", "i16", "i32", "i64",
+    "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
+];
+
 fn is_word_char(c: char) -> bool {
     c == '_' || c.is_alphanumeric()
 }
@@ -672,11 +729,14 @@ enum Piece<'a> {
 
 /// Splits `text` into words and the rest. A word right after a backslash
 /// is split after its escape letter (and the hex digits of `\x`, `\u`,
-/// `\U`), so `"\nname"` keeps its `\n` and only `name` is a word.
+/// `\U`, or the octal digits of `\033`), so `"\nname"` keeps its `\n` and
+/// only `name` is a word. A backslash that is itself escaped starts no
+/// escape: in `"\\name"` all of `name` is the word.
 fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let mut i = 0;
-    let bytes = text.as_bytes();
+    // Whether the text so far ends in an odd number of backslashes.
+    let mut escaped = false;
     while i < text.len() {
         let rest = &text[i..];
         let first = rest.chars().next().unwrap_or(' ');
@@ -687,23 +747,25 @@ fn pieces(text: &str) -> Vec<Piece<'_>> {
         };
         if !is_word_char(first) {
             out.push(Piece::Other(&rest[..len]));
+            escaped = first == '\\' && !escaped;
             i += len;
             continue;
         }
         let word = &rest[..len];
-        if i > 0 && bytes[i - 1] == b'\\' {
+        if std::mem::take(&mut escaped) {
             let esc = word.chars().next().map_or(0, char::len_utf8);
-            let hex = match &word[..esc] {
-                "x" => 2,
-                "u" => 4,
-                "U" => 8,
-                _ => 0,
+            let (digits, radix) = match &word[..esc] {
+                "x" => (2, 16),
+                "u" => (4, 16),
+                "U" => (8, 16),
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" => (2, 8),
+                _ => (0, 16),
             };
             let keep = esc
                 + word[esc..]
                     .chars()
-                    .take(hex)
-                    .take_while(char::is_ascii_hexdigit)
+                    .take(digits)
+                    .take_while(|c| c.is_digit(radix))
                     .count();
             out.push(Piece::Other(&word[..keep]));
             if keep < word.len() {
@@ -713,6 +775,17 @@ fn pieces(text: &str) -> Vec<Piece<'_>> {
             out.push(Piece::Word(word));
         }
         i += len;
+        // `\u{1f600}`: the braces hold the digits of the escape.
+        if word == "u" && matches!(out.last(), Some(Piece::Other("u"))) {
+            let code = text[i..].strip_prefix('{').and_then(|s| s.split_once('}'));
+            if let Some((code, _)) = code {
+                if (1..=6).contains(&code.len()) && code.chars().all(|c| c.is_ascii_hexdigit()) {
+                    let end = i + code.len() + 2;
+                    out.push(Piece::Other(&text[i..end]));
+                    i = end;
+                }
+            }
+        }
     }
     out
 }
@@ -771,14 +844,20 @@ impl Redactor {
     fn placeholder(&mut self, word: &str) -> &str {
         if !self.map.contains_key(word) {
             let underscores = word.len() - word.trim_start_matches('_').len();
-            let upper = word[underscores..]
-                .chars()
-                .next()
-                .is_some_and(char::is_uppercase);
-            let stem = if upper { "Id" } else { "id" };
+            let first = word[underscores..].chars().next();
+            let stem = if first.is_some_and(char::is_uppercase) {
+                "Id"
+            } else {
+                "id"
+            };
+            // `1name` is no name: it lexes as a number, then a name.
+            let digit = match first {
+                Some(d) if d.is_ascii_digit() && underscores == 0 && !is_number(word) => &word[..1],
+                _ => "",
+            };
             let candidate = loop {
                 self.next += 1;
-                let c = format!("{}{stem}{}", &word[..underscores], self.next);
+                let c = format!("{}{digit}{stem}{}", &word[..underscores], self.next);
                 if !self.taken.contains(&c) {
                     break c;
                 }
@@ -790,20 +869,41 @@ impl Redactor {
     }
 }
 
-/// Whether a word is kept: keywords, `__dunder__` names, all-underscore
-/// names, and numbers (digit-led words shorter than 8 characters, or with
-/// no letters; longer ones with letters may be hashes or keys).
+/// Whether a word is kept: keywords, the languages' own `__dunder__` names
+/// ([`DUNDERS`]), all-underscore names, and numbers (digits only, or number
+/// literals shorter than 8 characters; longer ones with letters may be
+/// hashes or keys). A digit-led word that is no literal (`2fast`) may hold a
+/// name, so it is replaced.
 fn keep(w: &str) -> bool {
-    if KEEP.contains(&w) || w.chars().all(|c| c == '_') {
+    if KEEP.contains(&w) || DUNDERS.contains(&w) || w.chars().all(|c| c == '_') {
         return true;
     }
-    if w.len() > 4 && w.starts_with("__") && w.ends_with("__") {
-        return true;
+    w.starts_with(|c: char| c.is_ascii_digit())
+        && (!w.chars().any(char::is_alphabetic) || (w.len() < 8 && is_number(w)))
+}
+
+/// Whether a word is a number literal, or the part of one before a `.` or an
+/// exponent's sign (`1e` in `1e-5`): prefixed or decimal digits, `_`
+/// between them, an exponent, a suffix ([`NUMBER_SUFFIXES`]).
+fn is_number(w: &str) -> bool {
+    fn digits(s: &str, radix: u32) -> &str {
+        s.trim_start_matches(|c: char| c == '_' || c.is_digit(radix))
     }
-    if w.starts_with(|c: char| c.is_ascii_digit()) {
-        return w.len() < 8 || !w.chars().any(char::is_alphabetic);
+    let suffix = |s: &str| NUMBER_SUFFIXES.contains(&s);
+    for (prefixes, radix) in [(["0x", "0X"], 16), (["0b", "0B"], 2), (["0o", "0O"], 8)] {
+        if let Some(rest) = prefixes.iter().find_map(|p| w.strip_prefix(p)) {
+            let end = digits(rest, radix);
+            return end.len() < rest.len() && suffix(end);
+        }
     }
-    false
+    if !w.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    let end = digits(w, 10);
+    suffix(end)
+        || end
+            .strip_prefix(['e', 'E'])
+            .is_some_and(|exp| suffix(digits(exp, 10)))
 }
 
 // ---------------------------------------------------------------------- git
@@ -1191,5 +1291,629 @@ mod tests {
         assert_eq!(stored, copy.iter().map(|&b| u32::from(b)).sum::<u32>());
         assert_eq!(&tar[1024..1029], b"hello");
         assert!(tar_header(&"x".repeat(120), 0, b'0').is_err());
+    }
+}
+
+/// The bundle of generated merges leaks no name, string, comment or path,
+/// and merges like the original.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    /// At least 256 cases; a larger `PROPTEST_CASES` raises it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// The private words. All hold `zq` in some case, which nothing else in
+    /// a bundle does, and none is a prefix or suffix of another.
+    const MARKERS: [&str; 8] = [
+        "zqfig",
+        "zqoak",
+        "Zqmaple",
+        "ZQ_FALCON",
+        "_zqcobalt",
+        "zqna\u{ef}ve",
+        "Zq\u{e9}b\u{e8}ne",
+        "zqTopaz",
+    ];
+
+    /// Escapes valid in the strings of all three languages.
+    const ESCAPES: [&str; 6] = ["\\n", "\\t", "\\\\", "\\x41", "\\u00e9", "\\101"];
+
+    /// Words that look like placeholders: no placeholder may equal them.
+    const DECOYS: [&str; 4] = ["id1", "Id2", "_id3", "1id4"];
+
+    const JUNK: [&str; 7] = [
+        "}}} \"zqoak",
+        "<<<<<<< zqfig",
+        "\0 zqTopaz \0",
+        "\u{1f600}zqoak\u{1f600}",
+        "1zqfig 0xzqfig 1e5zqoak",
+        "\\zqx41 \\\\\\\\zqfig \\u{zqoak} \\u{1f600}zqoak",
+        "''' `${zqfig",
+    ];
+
+    /// A marker as it stands in a string or comment.
+    fn phrase() -> impl Strategy<Value = String> {
+        let marker = || select(&MARKERS[..]);
+        prop_oneof![
+            3 => marker().prop_map(str::to_string),
+            2 => marker().prop_map(|m| format!("{m}2")),
+            2 => marker().prop_map(|m| format!("1{m}")),
+            2 => marker().prop_map(|m| format!("__{m}__")),
+            4 => (select(&ESCAPES[..]), marker()).prop_map(|(e, m)| format!("{e}{m}")),
+            1 => (select(&DECOYS[..]), marker()).prop_map(|(d, m)| format!("{d} {m}")),
+        ]
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Lang {
+        Ts,
+        Py,
+        Go,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Kind {
+        Function,
+        Constant,
+        Class,
+        /// Go's `func init()`, which a file may repeat; a function elsewhere.
+        Init,
+    }
+
+    /// Which variant of an item base, ours and theirs hold, if any.
+    type Versions = [Option<u8>; 3];
+
+    fn edits() -> impl Strategy<Value = Versions> {
+        let kept = (0u8..4).prop_flat_map(|base| {
+            let side =
+                prop_oneof![5 => Just(Some(base)), 1 => Just(None), 2 => (0u8..4).prop_map(Some)];
+            (Just(Some(base)), side.clone(), side)
+        });
+        let add = || prop::option::of(0u8..4);
+        prop_oneof![5 => kept, 1 => (Just(None), add(), add())].prop_map(|(b, o, t)| [b, o, t])
+    }
+
+    #[derive(Debug, Clone)]
+    struct Item {
+        kind: Kind,
+        versions: Versions,
+        /// The words of each variant.
+        phrases: Vec<String>,
+    }
+
+    fn item() -> impl Strategy<Value = Item> {
+        (
+            select(&[Kind::Function, Kind::Constant, Kind::Class, Kind::Init][..]),
+            edits(),
+            prop::collection::vec(phrase(), 4),
+        )
+            .prop_map(|(kind, versions, phrases)| Item {
+                kind,
+                versions,
+                phrases,
+            })
+    }
+
+    impl Item {
+        fn render(&self, lang: Lang, name: &str, v: u8) -> String {
+            let (s, c) = (
+                &self.phrases[usize::from(v)],
+                &self.phrases[usize::from(v + 1) % 4],
+            );
+            match (lang, self.kind) {
+                (Lang::Ts, Kind::Function | Kind::Init) => format!(
+                    "// {c}\nexport function {name}(zqArg: string): string {{\n  const zqLocal = \"{s}\";\n  return zqLocal + zqArg + {v};\n}}\n\n"
+                ),
+                (Lang::Ts, Kind::Constant) => {
+                    format!("/* {c} */\nexport const {name} = \"{s}\" + {v};\n\n")
+                }
+                (Lang::Ts, Kind::Class) => format!(
+                    "export class {name} extends ZqBase {{\n  // {c}\n  private zqField = '{s}';\n\n  override zqRun(): number {{\n    return {v};\n  }}\n}}\n\n"
+                ),
+                (Lang::Py, Kind::Function | Kind::Init) => format!(
+                    "def {name}(zqArg):\n    # {c}\n    zqLocal = \"{s}\"\n    return zqLocal, zqArg, {v}\n\n\n"
+                ),
+                (Lang::Py, Kind::Constant) => format!("# {c}\n{name} = (\"{s}\", {v})\n\n\n"),
+                (Lang::Py, Kind::Class) => format!(
+                    "class {name}(ZqBase):\n    zqField = '{s}'\n\n    def __init__(self):\n        self.zqRun = {v}  # {c}\n\n\n"
+                ),
+                (Lang::Go, Kind::Function) => format!(
+                    "// {c}\nfunc {name}(zqArg string) (string, int) {{\n\tzqLocal := \"{s}\"\n\treturn zqLocal + zqArg, {v}\n}}\n\n"
+                ),
+                (Lang::Go, Kind::Init) => {
+                    format!("func init() {{\n\t// {c}\n\t{name}Set(\"{s}\", {v})\n}}\n\n")
+                }
+                (Lang::Go, Kind::Constant) => {
+                    format!("// {c}\nvar {name} = zqPair(\"{s}\", {v})\n\n")
+                }
+                (Lang::Go, Kind::Class) => format!(
+                    "type {name} struct {{\n\t// {c}\n\tzqField [{v}]string\n\tZqRun int // {s}\n}}\n\n"
+                ),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Damage {
+        /// The version ends here.
+        Cut(Index),
+        /// This is put before a line.
+        Junk(Index, &'static str),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Source {
+        lang: Lang,
+        path: usize,
+        /// The import of each marker, by position.
+        imports: Vec<Versions>,
+        /// The name of each item is the marker at its position plus this.
+        rotate: usize,
+        items: Vec<Item>,
+        crlf: bool,
+        no_final_newline: [bool; 3],
+        no_base: bool,
+        committed: Option<usize>,
+        damage: Option<(usize, Damage)>,
+    }
+
+    fn source() -> impl Strategy<Value = Source> {
+        let damage = prop_oneof![
+            any::<Index>().prop_map(Damage::Cut),
+            (any::<Index>(), select(&JUNK[..])).prop_map(|(at, junk)| Damage::Junk(at, junk)),
+        ];
+        (
+            (select(&[Lang::Ts, Lang::Py, Lang::Go][..]), 0usize..3),
+            prop::collection::vec(edits(), 0..3),
+            0..MARKERS.len(),
+            prop::collection::vec(item(), 2..7),
+            prop::bool::weighted(0.15),
+            [
+                prop::bool::weighted(0.1),
+                prop::bool::weighted(0.1),
+                prop::bool::weighted(0.1),
+            ],
+            prop::bool::weighted(0.1),
+            prop::option::of(0usize..3),
+            prop::option::weighted(0.25, (0usize..3, damage)),
+        )
+            .prop_map(
+                |(
+                    (lang, path),
+                    imports,
+                    rotate,
+                    items,
+                    crlf,
+                    no_final_newline,
+                    no_base,
+                    committed,
+                    damage,
+                )| Source {
+                    lang,
+                    path,
+                    imports,
+                    rotate,
+                    items,
+                    crlf,
+                    no_final_newline,
+                    no_base,
+                    committed,
+                    damage,
+                },
+            )
+    }
+
+    impl Source {
+        fn version(&self, side: usize) -> String {
+            if side == 0 && self.no_base {
+                return String::new();
+            }
+            let mut s = match self.lang {
+                Lang::Go => "package zqpkg\n\n".to_string(),
+                _ => String::new(),
+            };
+            for (versions, m) in self.imports.iter().zip(MARKERS) {
+                let Some(v) = versions[side] else { continue };
+                s.push_str(&match self.lang {
+                    Lang::Ts => format!("import {{ {m}Lib }} from \"./zqdir{v}/{m}\";\n"),
+                    Lang::Py => format!("from zqdir{v}.{m} import {m}Lib\n"),
+                    Lang::Go => format!("import {m}Lib \"zqdir{v}/{m}\"\n"),
+                });
+            }
+            s.push('\n');
+            for (i, item) in self.items.iter().enumerate() {
+                if let Some(v) = item.versions[side] {
+                    let name = MARKERS[(i + self.rotate) % MARKERS.len()];
+                    s.push_str(&item.render(self.lang, name, v));
+                }
+            }
+            s.truncate(s.trim_end().len());
+            if !self.no_final_newline[side] {
+                s.push('\n');
+            }
+            match &self.damage {
+                Some((at, Damage::Cut(to))) if *at == side => {
+                    let ends: Vec<usize> =
+                        s.char_indices().map(|(i, _)| i).chain([s.len()]).collect();
+                    s.truncate(*to.get(&ends));
+                }
+                Some((at, Damage::Junk(line, junk))) if *at == side => {
+                    let starts: Vec<usize> = std::iter::once(0)
+                        .chain(s.match_indices('\n').map(|(i, _)| i + 1))
+                        .collect();
+                    s.insert_str(*line.get(&starts), &format!("{junk}\n"));
+                }
+                _ => {}
+            }
+            if self.crlf {
+                s = s.replace('\n', "\r\n");
+            }
+            s
+        }
+
+        fn inputs(&self) -> Inputs {
+            let paths = match self.lang {
+                Lang::Ts => [
+                    "zqdir/Zqmaple/zqfig.test.ts",
+                    "zqoak.ts",
+                    "zqdir/1zqfig.tsx",
+                ],
+                Lang::Py => [
+                    "zqdir/test_zqoak.py",
+                    "__zqfig__.py",
+                    "zqna\u{ef}ve/zqfig.py",
+                ],
+                Lang::Go => ["zqdir/zqoak_test.go", "ZQ_FALCON.go", "zqdir/zqfig2.go"],
+            };
+            let texts = [0, 1, 2].map(|side| self.version(side));
+            let committed = self.committed.map(|i| texts[i].clone());
+            let [base, ours, theirs] = texts;
+            Inputs {
+                path: paths[self.path].to_string(),
+                present: [!self.no_base, true, true],
+                base,
+                ours,
+                theirs,
+                committed,
+            }
+        }
+    }
+
+    fn revs() -> MergeRevs {
+        MergeRevs {
+            commit: Some("c".repeat(40)),
+            ours: "a".repeat(40),
+            theirs: "b".repeat(40),
+            base: Some("d".repeat(40)),
+        }
+    }
+
+    /// The words of a text, without the escapes the generator writes. Kept
+    /// apart from [`pieces`], which it checks.
+    fn words(text: &str) -> Vec<String> {
+        let mut plain = String::new();
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let escape = ESCAPES
+                .iter()
+                .chain(&["\\u{1f600}"])
+                .find(|e| rest.starts_with(**e));
+            plain.push(if escape.is_some() { ' ' } else { c });
+            rest = &rest[escape.map_or(c.len_utf8(), |e| e.len())..];
+        }
+        plain
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Checks a bundle against its inputs; the message says what is wrong.
+    fn check(inputs: &[Inputs], bundle: &Bundle) -> std::result::Result<(), String> {
+        let secrets: Vec<String> = MARKERS
+            .iter()
+            .map(|m| m.to_lowercase().chars().skip(1).collect())
+            .chain(["zq".to_string()])
+            .collect();
+        for (name, contents) in &bundle.files {
+            for text in [name, contents] {
+                let lower = text.to_lowercase();
+                if let Some(s) = secrets.iter().find(|s| lower.contains(*s)) {
+                    return Err(format!("{s:?} leaked in {name}:\n{contents}"));
+                }
+            }
+        }
+
+        let file = |name: &str| {
+            let found = bundle.files.iter().find(|(n, _)| n == name);
+            found
+                .map(|(_, c)| c.as_str())
+                .ok_or(format!("no {name} in the bundle"))
+        };
+        let mut to: HashMap<String, String> = HashMap::new();
+        let mut from: HashMap<String, String> = HashMap::new();
+        for (i, input) in inputs.iter().enumerate() {
+            let dir = match inputs.len() {
+                1 => String::new(),
+                _ => format!("{}/", i + 1),
+            };
+            let ext = input.path.rsplit_once('.').map_or("", |(_, e)| e);
+            let versions = [
+                ("base", Some(&input.base)),
+                ("ours", Some(&input.ours)),
+                ("theirs", Some(&input.theirs)),
+                ("committed", input.committed.as_ref()),
+            ];
+            for (stem, original) in versions {
+                let Some(original) = original else { continue };
+                let redacted = file(&format!("{dir}{stem}.{ext}"))?;
+                let lines = |s: &str| (s.matches('\n').count(), s.lines().count());
+                if lines(original) != lines(redacted) {
+                    return Err(format!("{stem}: line count changed:\n{redacted}"));
+                }
+                let (a, b) = (words(original), words(redacted));
+                if a.len() != b.len() {
+                    return Err(format!("{stem}: word count changed:\n{redacted}"));
+                }
+                for (a, b) in a.into_iter().zip(b) {
+                    let was = to.entry(a.clone()).or_insert_with(|| b.clone());
+                    if *was != b {
+                        return Err(format!("{a} became both {was} and {b}"));
+                    }
+                    let was = from.entry(b.clone()).or_insert_with(|| a.clone());
+                    if *was != a {
+                        return Err(format!("{was} and {a} both became {b}"));
+                    }
+                }
+            }
+            let report: serde_json::Value =
+                serde_json::from_str(file(&format!("{dir}report.json"))?)
+                    .map_err(|e| e.to_string())?;
+            let original = yonk_merge(
+                Path::new(&input.path),
+                &input.base,
+                &input.ours,
+                &input.theirs,
+            );
+            let clean = matches!(original.outcome, MergeOutcome::Clean(_));
+            if report["yonk"]["clean"] != clean {
+                return Err(format!(
+                    "the original's clean is {clean} ({:?}), the bundle says {}",
+                    original.strategy, report["yonk"]
+                ));
+            }
+        }
+        if bundle.redaction_changed_outcome {
+            return Err("the strategy or the conflict count changed".to_string());
+        }
+        // A placeholder that is also a word of the inputs is ambiguous.
+        match to.iter().find(|(a, b)| a != b && to.contains_key(*b)) {
+            Some((a, b)) => Err(format!("{a} became {b}, a word of the inputs")),
+            None => Ok(()),
+        }
+    }
+
+    #[test]
+    fn redacted_bundles_leak_nothing_and_merge_alike() {
+        let config = config();
+        let cases = config.cases;
+        let seen: RefCell<BTreeMap<&str, u32>> = RefCell::default();
+        let sources = prop_oneof![
+            3 => prop::collection::vec(source(), 1),
+            1 => prop::collection::vec(source(), 2),
+        ];
+        TestRunner::new(config)
+            .run(&sources, |sources| {
+                let inputs: Vec<Inputs> = sources.iter().map(Source::inputs).collect();
+                let bundle = build(&inputs, true, &revs());
+                prop_assert!(tar_archive(&bundle.files).is_ok());
+                if let Err(e) = check(&inputs, &bundle) {
+                    return Err(TestCaseError::fail(e));
+                }
+
+                let mut hit = HashSet::new();
+                for (s, i) in sources.iter().zip(&inputs) {
+                    let merged = yonk_merge(Path::new(&i.path), &i.base, &i.ours, &i.theirs);
+                    hit.insert(match s.lang {
+                        Lang::Ts => "typescript",
+                        Lang::Py => "python",
+                        Lang::Go => "go",
+                    });
+                    hit.insert(match merged.outcome {
+                        MergeOutcome::Clean(_) => "clean",
+                        MergeOutcome::Conflict { .. } => "conflict",
+                    });
+                    if merged.strategy == MergeStrategy::Entity {
+                        hit.insert("entity merge");
+                    }
+                    if s.damage.is_some() {
+                        hit.insert("damaged");
+                    }
+                    let text = format!("{}{}{}", i.base, i.ours, i.theirs);
+                    for m in MARKERS {
+                        for (form, word) in [
+                            ("digit before", format!("1{m}")),
+                            ("digit after", format!("{m}2")),
+                            ("underscores", format!("__{m}__")),
+                            ("escaped backslash", format!("\\\\{m}")),
+                            ("hex escape", format!("\\x41{m}")),
+                            ("newline escape", format!("\\n{m}")),
+                        ] {
+                            if text.contains(&word) {
+                                hit.insert(form);
+                            }
+                        }
+                        if !m.is_ascii() && text.contains(m) {
+                            hit.insert("non-ASCII");
+                        }
+                    }
+                }
+                if sources.len() == 2 {
+                    hit.insert("two files");
+                }
+                for h in hit {
+                    *seen.borrow_mut().entry(h).or_default() += 1;
+                }
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let seen = seen.into_inner();
+        eprintln!("{cases} cases: {seen:?}");
+        for what in [
+            "typescript",
+            "python",
+            "go",
+            "clean",
+            "conflict",
+            "entity merge",
+            "damaged",
+            "two files",
+            "digit before",
+            "digit after",
+            "underscores",
+            "escaped backslash",
+            "hex escape",
+            "newline escape",
+            "non-ASCII",
+        ] {
+            let n = seen.get(what).copied().unwrap_or(0);
+            assert!(n >= cases / 10, "{what}: only {n} of {cases} cases");
+        }
+    }
+
+    fn one_file(path: &str, [base, ours, theirs]: [&str; 3]) -> Inputs {
+        Inputs {
+            path: path.to_string(),
+            present: [true; 3],
+            base: base.to_string(),
+            ours: ours.to_string(),
+            theirs: theirs.to_string(),
+            committed: None,
+        }
+    }
+
+    /// The leak check is not vacuous: it fails on a bundle left as it is.
+    #[test]
+    fn unredacted_bundles_fail_the_check() {
+        let inputs = [one_file("zqdir/a.py", ["zqfig = 1\n"; 3])];
+        let bundle = build(&inputs, false, &revs());
+        assert!(bundle.files.iter().any(|(_, c)| c.contains("zqfig")));
+        let e = check(&inputs, &bundle).unwrap_err();
+        assert!(e.contains("leaked"), "{e}");
+    }
+
+    /// Shrunk cases of the bugs this property found, or that a review of the
+    /// same code did.
+    #[test]
+    fn redaction_regressions() {
+        let ts = "class A {\n  run() {\n    return 1;\n  }\n}\n";
+        let ts_ours = ts.replace("run", "override run");
+        let ts_theirs = format!("{ts}\nconst zqfig = 1;\n");
+        let go = "package p\n\nfunc A() {\n\ta(1)\n}\n\nfunc B() {\n\ta(2)\n}\n";
+        let go_ours = go.replace("func A", "func init() {\n\ta(3)\n}\n\nfunc A");
+        let go_theirs = format!("{go}\nfunc init() {{\n\ta(4)\n}}\n");
+        let cases = [
+            ("a user's own dunder", "a.py", ["__zqoak__ = 1\n"; 3]),
+            ("a short digit-led name", "a.py", ["a = \"1zqfig\"\n"; 3]),
+            (
+                "a name after `\\\\`",
+                "a.ts",
+                ["zqoak = \"\\\\zqoak\";\n"; 3],
+            ),
+            (
+                "a name after an octal escape",
+                "a.go",
+                ["var zqoak = \"\\101zqoak\"\n"; 3],
+            ),
+            (
+                "a name after `\\u{...}`",
+                "a.ts",
+                ["zqoak = \"\\u{1f600}zqoak\";\n"; 3],
+            ),
+            ("`override`", "a.ts", [ts, &ts_ours, &ts_theirs]),
+            ("repeated `init`", "a.go", [go, &go_ours, &go_theirs]),
+            (
+                "a name in a file name the merge depends on",
+                "requirements-zqoak.txt",
+                ["a==1\n", "a==1\nb==1\n", "a==1\nc==1\n"],
+            ),
+        ];
+        for (what, path, versions) in cases {
+            let inputs = [one_file(path, versions)];
+            let bundle = build(&inputs, true, &revs());
+            let leak = bundle
+                .files
+                .iter()
+                .find(|(n, c)| format!("{n}{c}").contains("qoak") || c.contains("qfig"));
+            assert!(leak.is_none(), "{what}: {leak:?}");
+            assert!(
+                !bundle.redaction_changed_outcome,
+                "{what}: merges differently"
+            );
+            if !path.contains("zqoak") {
+                check(&inputs, &bundle).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+        }
+    }
+
+    /// Numbers are kept, and nothing else that starts with a digit is.
+    #[test]
+    fn numbers_are_kept_and_digit_led_names_are_not() {
+        for n in [
+            "0",
+            "42",
+            "1_000",
+            "0x1F",
+            "0b101",
+            "0o17",
+            "10n",
+            "2j",
+            "1e5",
+            "1e",
+            "5E3f",
+            "7u8",
+            "1L",
+            "123456789",
+        ] {
+            assert!(keep(n), "{n}");
+        }
+        for w in [
+            "1a",
+            "2fast",
+            "0xzq",
+            "0x",
+            "0b12",
+            "1e5zq",
+            "10px",
+            "0xdeadbeef",
+        ] {
+            assert!(!keep(w), "{w}");
+        }
+        // Still a number, then a name.
+        assert_eq!(Redactor::new(&["2fast"]).redact("2fast"), "2id1");
+        // The digits of an escape stay, so the string stays valid.
+        for s in ["\"\\u{beef}\"", "\"\\u{1F600}\"", "\"\\033\""] {
+            assert_eq!(Redactor::new(&[s]).redact(s), s);
+        }
     }
 }
