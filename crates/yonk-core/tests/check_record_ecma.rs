@@ -206,6 +206,7 @@ fn not_flagged_in_one_file() {
         ("partial", E, E_C, "const L: Partial<Record<E, string>> = { [E.A]: 'x', [E.B]: 'y' };\n"),
         ("satisfies partial", E, E_C, "const L = { [E.A]: 'x' } satisfies Partial<Record<E, string>>;\n"),
         ("spread", E, E_C, "const L: Record<E, string> = { ...rest, [E.A]: 'x', [E.B]: 'y' };\n"),
+        ("satisfies spread", E, E_C, "const L = { ...rest, [E.A]: 'x', [E.B]: 'y' } satisfies Record<E, string>;\n"),
         ("has the member's value", E, "export enum E {\n  A = \"a\",\n  B = \"b\",\n  C = \"a\",\n}\n", ok),
         ("unknown key", E, E_C, "const L: Record<E, string> = { [E.A]: 'x', [E.B]: 'y', [key]: 'z' };\n"),
         ("another object's key", E, E_C, "const L: Record<E, string> = { [E.A]: 'x', [E.B]: 'y', [F.C]: 'z' };\n"),
