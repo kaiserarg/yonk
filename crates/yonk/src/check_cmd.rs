@@ -10,6 +10,8 @@
 //! prints the findings as text, GitHub Actions annotations (`--format
 //! github`) or JSON (`--format json`, or `--json`).
 //!
+//! `--history <N>` replays this over past changes (`check_history.rs`).
+//!
 //! The merge runs in memory on blobs read straight from the object database
 //! (`git diff --raw` + one `git cat-file --batch`), not in a checked-out
 //! worktree: the user's working tree, index, config and refs are never
@@ -58,12 +60,21 @@ pub struct PrArgs {
     /// PR mode: the repository to check (default: the current directory).
     #[arg(long, short = 'C', requires = "base")]
     pub repo: Option<PathBuf>,
+    /// Replay the last N merged changes of `HEAD` and list the ones with a
+    /// break, and how many were checked, skipped or failed to run. A squashed
+    /// change needs its pull request's head (`refs/pull/N/head`) in the clone.
+    #[arg(
+        long,
+        value_name = "N",
+        conflicts_with_all = ["rev", "base", "head", "format", "fix", "onto", "from", "hook"]
+    )]
+    pub history: Option<u32>,
 }
 
 impl PrArgs {
-    /// Whether PR mode was asked for.
+    /// Whether PR mode (or `--history`, which replays it) was asked for.
     pub fn active(&self) -> bool {
-        self.base.is_some() || self.head.is_some()
+        self.base.is_some() || self.head.is_some() || self.history.is_some()
     }
 }
 
@@ -80,6 +91,9 @@ pub enum Format {
 /// Run PR mode. Errors are reported here and exit 1 (main maps errors to 2,
 /// which this command reserves for findings).
 pub fn run(pr: &PrArgs, strict: bool, json: bool) -> Result<ExitCode> {
+    if let Some(n) = pr.history {
+        return crate::check_history::run(n, pr.repo.as_deref(), strict, json);
+    }
     let format = if json {
         Format::Json
     } else {
@@ -320,22 +334,7 @@ fn find_line(text: &str, f: &Finding) -> Option<usize> {
 pub fn render(report: &Report, format: Format, strict: bool, out: &mut dyn Write) -> Result<()> {
     match format {
         Format::Text => {
-            for l in &report.findings {
-                let f = &l.finding;
-                match (f.path.as_deref().map(one_line), l.line) {
-                    (Some(p), Some(n)) => write!(out, "{p}:{n}: ")?,
-                    (Some(p), None) => write!(out, "{p}: ")?,
-                    _ => {}
-                }
-                writeln!(out, "{}: {}", f.kind.label(), one_line(&f.message))?;
-            }
-            for p in &report.conflicts {
-                writeln!(
-                    out,
-                    "{}: conflict: the merge leaves conflicts here; not checked",
-                    one_line(p)
-                )?;
-            }
+            render_rows(report, out)?;
             writeln!(
                 out,
                 "yonk check: {} finding{} in {} changed file{}, {} conflicted",
@@ -389,13 +388,7 @@ pub fn render(report: &Report, format: Format, strict: bool, out: &mut dyn Write
             let findings: Vec<serde_json::Value> = report
                 .findings
                 .iter()
-                .map(|l| {
-                    let mut v = serde_json::to_value(&l.finding)?;
-                    if let serde_json::Value::Object(m) = &mut v {
-                        m.insert("line".into(), l.line.into());
-                    }
-                    Ok(v)
-                })
+                .map(finding_json)
                 .collect::<Result<_, serde_json::Error>>()?;
             let doc = serde_json::json!({
                 "findings": findings,
@@ -408,6 +401,37 @@ pub fn render(report: &Report, format: Format, strict: bool, out: &mut dyn Write
         }
     }
     Ok(())
+}
+
+/// The text format's lines, without the closing count: one per finding, then
+/// one per conflicted file.
+pub(crate) fn render_rows(report: &Report, out: &mut dyn Write) -> Result<()> {
+    for l in &report.findings {
+        let f = &l.finding;
+        match (f.path.as_deref().map(one_line), l.line) {
+            (Some(p), Some(n)) => write!(out, "{p}:{n}: ")?,
+            (Some(p), None) => write!(out, "{p}: ")?,
+            _ => {}
+        }
+        writeln!(out, "{}: {}", f.kind.label(), one_line(&f.message))?;
+    }
+    for p in &report.conflicts {
+        writeln!(
+            out,
+            "{}: conflict: the merge leaves conflicts here; not checked",
+            one_line(p)
+        )?;
+    }
+    Ok(())
+}
+
+/// A finding as the JSON format shows it.
+pub(crate) fn finding_json(l: &Located) -> Result<serde_json::Value, serde_json::Error> {
+    let mut v = serde_json::to_value(&l.finding)?;
+    if let serde_json::Value::Object(m) = &mut v {
+        m.insert("line".into(), l.line.into());
+    }
+    Ok(v)
 }
 
 fn title(kind: FindingKind) -> &'static str {
@@ -433,7 +457,7 @@ fn plural(n: usize) -> &'static str {
 
 /// Show line breaks as `\r` and `\n`, so that a path or message holding one
 /// stays on its line of the text format.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.replace('\r', "\\r").replace('\n', "\\n")
 }
 
@@ -905,6 +929,7 @@ mod tests {
             head: Some(head.into()),
             format: None,
             repo: Some(repo.to_path_buf()),
+            history: None,
         };
         let r = rename_plus_call();
         let broken = pr("main", "pr", r.path());

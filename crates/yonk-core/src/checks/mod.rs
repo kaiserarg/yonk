@@ -213,6 +213,7 @@ mod type_only_ecma;
 mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
+mod unused_local_go;
 mod variant_kind_rust;
 mod visibility_ecma;
 mod visibility_java;
@@ -1542,6 +1543,7 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_go::run(files, opaque, out);
     dups_go::run(files, opaque, out);
     unused_import_go::run(files, opaque, out);
+    unused_local_go::run(files, out);
 }
 
 /// The checks of Python.

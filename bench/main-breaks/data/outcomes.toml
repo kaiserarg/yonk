@@ -21,12 +21,9 @@ catchable_why = "a change in behaviour, not in names or shapes"
 
 [[break]]
 candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
-flagged = false
+flagged = true
 conflict = false
-why = "no check looks for a := that declares nothing new"
-catchable = true
-catchable_why = "in the merged function every name left of := is already declared in the same scope, and that is so in neither side: Go always rejects it"
-bead = "yonk-z9wn5.14"
+why = "names the := that declares nothing new, with its line"
 
 [[break]]
 candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
@@ -52,7 +49,7 @@ why = "names both files that import the deleted hook"
 candidate = "5104754018966296247a85cd4116e35dbe02aec9"
 flagged = false
 conflict = false
-why = "the type is looked up by a string, ['AnalyticsResponse'], and strings are not read as uses"
+why = "a string in an indexed access type is read as a use now, but not when the type is imported through an index file that passes it on under a new name (platformComponents from api-types), as here"
 catchable = true
 catchable_why = "a string in a TypeScript indexed access type can only name a member; report it when the member is gone from every file and the other side added the lookup"
 bead = "yonk-z9wn5.15"
@@ -91,29 +88,21 @@ why = "a lint rule; yonk's one finding, about MeterProvider, is unrelated and wr
 
 [[break]]
 candidate = "dbb4bd456583047ce754156ba3ee277e956c5544"
-flagged = false
+flagged = true
 conflict = false
-why = "a changelog file (.yaml) in the same merge mentions the old name, so yonk treats the name as possibly still defined; without that file it is flagged"
-catchable = true
-catchable_why = "a YAML file can't define a Go function; .md and .txt are already left out for this reason"
-bead = "yonk-z9wn5.16"
+why = "names the renamed function at the added uses; the changelog file (.yaml) that mentions the old name no longer hides it"
 
 [[break]]
 candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
-flagged = false
+flagged = true
 conflict = false
-why = "Lock came from a mutex embedded in the struct; the lost embedding is not tracked"
-catchable = true
-catchable_why = "the variable is a parameter with the struct's name as its type, the struct lost its embedded sync.Mutex, and the other side added the call"
-bead = "yonk-z9wn5.17"
+why = "names the lost embedded sync.Mutex and the added calls of Lock and Unlock"
 
 [[break]]
 candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
-flagged = false
+flagged = true
 conflict = false
-why = "the field was renamed in a dependency, whose code is not in the merge"
-catchable = false
-catchable_why = "only the dependency's source shows that the field is gone"
+why = "names the old field at all four added uses. The field itself is in a dependency; the check sees the rename because the same change renamed a field of that name in this repo's own config"
 
 [[break]]
 candidate = "62fa02ae00529049c623b90d807c818b9b5acc59"
@@ -143,12 +132,9 @@ why = "a generated report is not checked"
 
 [[break]]
 candidate = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
-flagged = false
+flagged = true
 conflict = false
-why = "required fields are checked for Rust structs, not for the variants of an enum"
-catchable = true
-catchable_why = "a variant literal without .. must name every field, as a struct literal must; the same rule applies"
-bead = "yonk-z9wn5.18"
+why = "names the enum variant, the added field and the literal without it"
 
 [[break]]
 candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
@@ -158,12 +144,9 @@ why = "names the removed variable at the added call"
 
 [[break]]
 candidate = "2293d650f544881c36907a1f92881439096acff9"
-flagged = false
+flagged = true
 conflict = false
-why = "no check follows a function that became async"
-catchable = true
-catchable_why = "report only a new call whose result goes into a variable that is never awaited, returned or chained, when the other side made that function async"
-bead = "yonk-z9wn5.19"
+why = "names the function that became async and the added call without await"
 
 [[break]]
 candidate = "ec81c0e8f45e059ab27fea47ed9470bc250890f4"
@@ -277,18 +260,12 @@ why = "names the removed field at the added use"
 
 [[break]]
 candidate = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
-flagged = false
+flagged = true
 conflict = false
-why = "the icon is a key of one object that another, unchanged file spreads into Codicon; that link is not followed"
-catchable = true
-catchable_why = "the file that spreads the object can be read from the base's tree; report the key only when no other spread or key supplies it"
-bead = "yonk-z9wn5.20"
+why = "names the renamed icon at the added use, and the object that Codicon spreads it from"
 
 [[break]]
 candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
 flagged = false
-conflict = false
-why = "duplicate keys that both sides added to one object literal are not looked for; the function is only listed as both-edited"
-catchable = true
-catchable_why = "the merged literal has a key twice, each side has it once and the base not at all: TypeScript always rejects it"
-bead = "yonk-z9wn5.21"
+conflict = true
+why = "yonk leaves the object literal in conflict, with the key once on each side, where git merges it cleanly"
